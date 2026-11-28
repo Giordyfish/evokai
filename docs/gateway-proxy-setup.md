@@ -114,6 +114,11 @@ AI catalogue.
 
 ### Claude Code
 
+!!! tip "In a terminal, use the direct address"
+    For Claude Code and Codex in a terminal, prefer the gateway's direct address (Connect → Direct address: base URL
+    and personal key). `HTTPS_PROXY` sends every host to the proxy, which refuses the hosts outside the AI catalogue,
+    so npm, git and web fetches fail.
+
 In the managed settings (the managed settings file, or the claude.ai admin settings), with the root saved as PEM on
 the PC:
 
@@ -136,6 +141,11 @@ Use the path of each system (for example `C:\ProgramData\Evokai\evokai-proxy-roo
     no proxy, and Claude Desktop still goes through the PAC.
 
 ### Codex
+
+!!! tip "In a terminal, use the direct address"
+    For Codex (and Claude Code) in a terminal, prefer the gateway's direct address (Connect → Direct address: base URL
+    and personal key). `HTTPS_PROXY` sends every host to the proxy, which refuses the hosts outside the AI catalogue,
+    so npm, git and web fetches fail.
 
 Codex takes the proxy from `HTTPS_PROXY` and the extra root certificate (the PEM file) from `CODEX_CA_CERTIFICATE`,
 else `SSL_CERT_FILE`. Set both as system variables:

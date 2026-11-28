@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
 ### Added
 
 - Modules: Evokai's applications and gateways are two modules on a shared core, installable and switchable
@@ -30,7 +32,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   written instead of neutral words ([voice](docs/voice.md)).
 - `/v1/console/me` tells which modules are on (`modules`) and whether the configuration pins them (`modulesPinned`);
   the TypeScript client reads the nested error shape (`{"error": {"code", "message"}}`) as well as the flat one.
-- The gateway proxy (preview): `evokai proxy`, a TLS-inspecting forward proxy that applies a gateway's rules to apps
+- The gateway proxy (**Preview**: Codex CLI and the Claude Code CLI verified, Claude Desktop not yet end to end,
+  GitHub Copilot and ChatGPT web best effort). For Claude Code and Codex in a terminal use the direct address
+  (base URL and personal key): `HTTPS_PROXY` sends every host to the proxy, which refuses non-AI hosts.
+  `evokai proxy`, a TLS-inspecting forward proxy that applies a gateway's rules to apps
   that cannot be pointed at a base URL (Claude Desktop's Chat, Cowork and Code tab, the Claude Code CLI). Same image
   and database as the API, mitmproxy as a library in the new `proxy` extra (in the published images). Only the
   catalogue's AI hosts are accepted (any other gets 403); `evokai proxy init-ca` makes a root and an intermediate CA
