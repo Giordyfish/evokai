@@ -11,6 +11,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PRODUCTION` | `false` (`true` in the image) | Refuse to start without signing and encryption keys |
 | `EVOKAI_PORT` | `8787` | Listen port |
 | `EVOKAI_BASE_PATH` | `/agent` | Where the API is mounted |
+| `EVOKAI_MODULES` | unset (both on) | Comma list of the [modules](modules.md) that are on: `applications`, `gateway`. Set, it pins them (the console shows them read-only); unset, a deployment owner switches them in the console. At least one; none or an unknown name stops the start |
 | `EVOKAI_SIGNING_KEY` | random in dev | HMAC key of session tokens (`evokai keygen signing`) |
 | `EVOKAI_ENCRYPTION_KEY` | random in dev | Fernet key for MCP secrets and forwarded credentials |
 | `EVOKAI_SESSION_TOKEN_DEFAULT_TTL` / `_MAX_TTL` | `300` / `900` | Session token lifetime, seconds |
@@ -570,6 +571,7 @@ application:
   storage_mode: evokai
   voice_engine: browser
   stt_filter: true              # drop the phrases recognisers make up from silence (docs/voice.md)
+  speech_redaction: true        # speak e-mails, phones, IBANs, tax codes as neutral words; false: as written
   max_output_tokens: 4000       # the longest answer of one model call (64-128000); default EVOKAI_MAX_OUTPUT_TOKENS
   locale: en
   timezone: Europe/Dublin

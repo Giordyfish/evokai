@@ -984,6 +984,17 @@
             ],
             "title": "Security Event Ttl Days"
           },
+          "speech_redaction": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Redaction"
+          },
           "storage_mode": {
             "anyOf": [
               {
@@ -2816,7 +2827,8 @@
                 "items": {
                   "enum": [
                     "anthropic",
-                    "openai"
+                    "openai",
+                    "github"
                   ],
                   "type": "string"
                 },
@@ -3764,6 +3776,30 @@
         "title": "ModuleRef",
         "type": "object"
       },
+      "ModulesChoice": {
+        "additionalProperties": false,
+        "description": "The modules to turn on.",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "enabled": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "title": "Enabled",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ModulesChoice",
+        "type": "object"
+      },
       "NavigateDef": {
         "description": "The client navigation tool.",
         "properties": {
@@ -3861,7 +3897,8 @@
             "items": {
               "enum": [
                 "anthropic",
-                "openai"
+                "openai",
+                "github"
               ],
               "type": "string"
             },
@@ -3887,6 +3924,19 @@
         "additionalProperties": false,
         "description": "A person of a gateway.",
         "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "label": {
             "maxLength": 120,
             "minLength": 1,
@@ -4108,6 +4158,40 @@
           }
         },
         "title": "PageContext",
+        "type": "object"
+      },
+      "PersonChange": {
+        "additionalProperties": false,
+        "description": "A change of a person (unset fields stay as they are).",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "PersonChange",
         "type": "object"
       },
       "PiiSettings": {
@@ -4476,6 +4560,46 @@
           "name"
         ],
         "title": "PromptRef",
+        "type": "object"
+      },
+      "ProxySettings": {
+        "additionalProperties": false,
+        "description": "The ``proxy`` console setting (it overrides ``EVOKAI_PROXY_*`` of the same names).",
+        "properties": {
+          "allowed_orgs": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^[A-Za-z0-9._:-]{1,80}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Allowed Orgs",
+            "type": "object"
+          },
+          "default_gateway": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Gateway"
+          },
+          "unidentified": {
+            "default": "block",
+            "enum": [
+              "block",
+              "record"
+            ],
+            "title": "Unidentified",
+            "type": "string"
+          }
+        },
+        "title": "ProxySettings",
         "type": "object"
       },
       "PublishBody": {
@@ -7086,7 +7210,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10370,7 +10494,7 @@
     },
     "/agent/v1/admin/gateways": {
       "get": {
-        "description": "The gateways the caller can see.\n\nReturns:\n    items (with the caller's role and the count of active people), and whether the caller\n    may create gateways (a deployment owner).",
+        "description": "The gateways the caller can see.\n\nReturns:\n    items (with the caller's role and the count of active people), whether the caller may\n    create gateways (a deployment owner), and the providers a gateway may enable in this\n    build.",
         "operationId": "list_gateways_agent_v1_admin_gateways_get",
         "responses": {
           "200": {
@@ -10534,7 +10658,7 @@
     },
     "/agent/v1/admin/gateways/{gateway_id}/people": {
       "get": {
-        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, prefix, createdAt, lastUsedAt, revoked.",
+        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked.",
         "operationId": "list_people_agent_v1_admin_gateways__gateway_id__people_get",
         "parameters": [
           {
@@ -10577,7 +10701,7 @@
         ]
       },
       "post": {
-        "description": "Give a person their personal gateway key (operators). The key is shown only now.\n\nReturns:\n    id, label, key.",
+        "description": "Give a person their personal gateway key (operators). The key is shown only now.\n\nReturns:\n    id, label, email, key.\n\nRaises:\n    Conflict: The e-mail already has a live key, on this gateway or another.",
         "operationId": "add_person_agent_v1_admin_gateways__gateway_id__people_post",
         "parameters": [
           {
@@ -10605,9 +10729,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Add Person Agent V1 Admin Gateways  Gateway Id  People Post",
                   "type": "object"
                 }
@@ -10683,6 +10805,68 @@
           }
         },
         "summary": "Revoke Person",
+        "tags": [
+          "gateways"
+        ]
+      },
+      "patch": {
+        "description": "Change a person's name or work e-mail (operators); their key stays the same.\n\nReturns:\n    id, label, email.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.",
+        "operationId": "change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Change Person Agent V1 Admin Gateways  Gateway Id  People  Key Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Person",
         "tags": [
           "gateways"
         ]
@@ -12424,6 +12608,120 @@
         "summary": "Provider Catalog",
         "tags": [
           "providers"
+        ]
+      }
+    },
+    "/agent/v1/admin/proxy": {
+      "get": {
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,\n    unidentified, surfaces, formatAlerts, refusedOrgs), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "operationId": "proxy_status_agent_v1_admin_proxy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Status Agent V1 Admin Proxy Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Status",
+        "tags": [
+          "gateway proxy"
+        ]
+      }
+    },
+    "/agent/v1/admin/proxy/settings": {
+      "delete": {
+        "description": "Forget the console setting (deployment owners): the environment applies again.\n\nReturns:\n    The settings that apply now.",
+        "operationId": "delete_proxy_settings_agent_v1_admin_proxy_settings_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Proxy Settings Agent V1 Admin Proxy Settings Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Proxy Settings",
+        "tags": [
+          "gateway proxy"
+        ]
+      },
+      "put": {
+        "description": "Set the ``proxy`` console setting (deployment owners), with an audit row.\n\nReturns:\n    The settings, as the status page shows them.\n\nRaises:\n    BadRequest: An unknown provider, too many organisations, or an unknown default gateway.",
+        "operationId": "put_proxy_settings_agent_v1_admin_proxy_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxySettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Proxy Settings Agent V1 Admin Proxy Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Proxy Settings",
+        "tags": [
+          "gateway proxy"
+        ]
+      }
+    },
+    "/agent/v1/admin/proxy/setup": {
+      "get": {
+        "description": "What a PC needs to go through the proxy (the Connect page's Company network tab).\n\nReturns:\n    configured, publicAddress, pacUrl, caUrl, caDerUrl, pacFallback, providers (served),\n    egressIps, checkUrl.",
+        "operationId": "proxy_setup_agent_v1_admin_proxy_setup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Setup Agent V1 Admin Proxy Setup Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Setup",
+        "tags": [
+          "gateway proxy"
         ]
       }
     },
@@ -15148,7 +15446,7 @@
     },
     "/agent/v1/console/me": {
       "get": {
-        "description": "Who is logged in.\n\nReturns:\n    kind (``op``, ``adm`` or ``sso``), applicationId, expiresAt, keyId and keyPrefix (admin\n    logins), email, name and roles (single sign-on), whether it owns the deployment, and the\n    deployment's facts the console needs (model allow-list, voice enabled).\n\nRaises:\n    Unauthorized: Not logged in, the login's key was revoked or its user disabled, or the\n        operator key changed.",
+        "description": "Who is logged in.\n\nReturns:\n    kind (``op``, ``adm`` or ``sso``), applicationId, expiresAt, keyId and keyPrefix (admin\n    logins), email, name and roles (single sign-on), whether it owns the deployment, and the\n    deployment's facts the console needs (model allow-list, voice enabled, the modules that\n    are on and whether the configuration pins them).\n\nRaises:\n    Unauthorized: Not logged in, the login's key was revoked or its user disabled, or the\n        operator key changed.",
         "operationId": "me_agent_v1_console_me_get",
         "responses": {
           "200": {
@@ -15279,6 +15577,72 @@
         "summary": "Models",
         "tags": [
           "console"
+        ]
+      }
+    },
+    "/agent/v1/console/modules": {
+      "get": {
+        "description": "The modules and which are on (deployment owners).\n\nReturns:\n    modules (every module), enabled (those on), pinned (set by ``EVOKAI_MODULES``).",
+        "operationId": "get_modules_agent_v1_console_modules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Modules Agent V1 Console Modules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Modules",
+        "tags": [
+          "modules"
+        ]
+      },
+      "put": {
+        "description": "Switch the modules (deployment owners), with an audit row.\n\nReturns:\n    The modules, as ``GET`` shows them.\n\nRaises:\n    Conflict: ``EVOKAI_MODULES`` pins them (``modules_pinned``).\n    BadRequest: No confirmation (``confirm_required``), no module on (``no_module``) or an\n        unknown one (``unknown_module``).",
+        "operationId": "put_modules_agent_v1_console_modules_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModulesChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Modules Agent V1 Console Modules Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Modules",
+        "tags": [
+          "modules"
         ]
       }
     },
@@ -16666,7 +17030,7 @@
     },
     "/agent/v1/session-tokens": {
       "post": {
-        "description": "Mint a short-lived session token for the browser.\n\nReturns:\n    token, expiresAt, conversationId.\n\nRaises:\n    NotFound: Unknown agent, conversation or application.\n    Conflict: The conversation is closed, or kept in another storage mode.\n    Forbidden: The agent runs on the server only.\n    NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,\n        or browser sessions, are not granted to the application (403 ``*_not_granted``).\n    BadRequest: An unknown locale, or a prompt module choice that is refused\n        (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).",
+        "description": "Mint a short-lived session token for the browser.\n\nReturns:\n    token, expiresAt, conversationId.\n\nRaises:\n    NotFound: Unknown agent, conversation or application.\n    Conflict: The conversation is closed, or kept in another storage mode.\n    Forbidden: The agent runs on the server only.\n    NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,\n        or browser sessions, are not granted to the application (403 ``*_not_granted``).\n    BadRequest: A malformed locale, or a prompt module choice that is refused\n        (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).",
         "operationId": "mint_agent_v1_session_tokens_post",
         "requestBody": {
           "content": {

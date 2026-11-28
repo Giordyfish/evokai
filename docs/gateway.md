@@ -11,7 +11,8 @@ timings, outcome), never the content.
     forwards a ChatGPT login to ChatGPT's own backend (not a public API, and the provider's terms apply), and the
     Anthropic door's 451 relies on how Claude Code treats it today. Try it with a few people before rolling it out.
 
-A gateway is not an application. It has people, a policy, usage and events, and nothing else: no agents, knowledge,
+Gateways are the `gateway` [module](modules.md): a deployment may run them alone, without the applications, or turn
+them off. A gateway is not an application. It has people, a policy, usage and events, and nothing else: no agents, knowledge,
 workflows or channels. It is never listed among applications, and no application key or session token reaches it.
 Each group of people ("Development", "Consultants") is one gateway with its own people and policy; a person belongs to
 one gateway.
@@ -20,7 +21,8 @@ one gateway.
 
 1. A deployment owner (the operator key, or a console owner of every application) creates the gateway: the console's
    **Gateways** page, or `POST /v1/admin/gateways` with `{slug, name, providers}` (`providers`: `anthropic` for
-   Claude Code, `openai` for Codex). Slugs are shared with applications.
+   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [gateway proxy](gateway-proxy.md)
+   serves). Slugs are shared with applications.
 2. An operator gives each person their **personal gateway key** on the gateway's **People** page (or
    `POST /v1/admin/gateways/{id}/people` with `{label}`, the person's name or e-mail). The key (`evk_gw_...`) is shown
    once; only its hash is stored. Revoking it (`DELETE .../people/{key_id}`) refuses the person's requests at once.
@@ -145,7 +147,9 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 - `input.secrets`: API keys, tokens, private keys, passwords in URLs and the deployment's own keys (the detectors of
   `output.secrets`);
 - `pii.model`: the guard's personal data types (`pii.types`: codice fiscale, partita IVA, IBAN, e-mail, phone,
-  card), with their checksums (the first 20 of each detector: the gateway needs which kinds a text holds);
+  card), with their checksums (the first 20 of each detector: the gateway needs which kinds a text holds). The
+  person's own e-mail and name (their key's `email` and label) never count in their own requests: Claude Code puts
+  the person's e-mail in its own context;
 - `scope`: a topic of `scope.deny` (its `refusal`, when set, is the message);
 - `abuse.rate`: requests per person per minute.
 

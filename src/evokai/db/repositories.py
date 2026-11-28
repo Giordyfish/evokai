@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
+from evokai.db.kinds import APPLICATION, GATEWAY, applications_only, gateways_only
 
 DEFAULT_TITLE = "Conversation"
 """Title of a conversation until its first message names it."""
@@ -62,10 +63,6 @@ def _tags(key: str | None) -> list[str]:
 class _Repo:
     db: Database
 
-
-APPLICATION = "agents"
-"""The kind of an application row that is an application (``gateway``: a gateway)."""
-GATEWAY = "gateway"
 
 POLICY_FIELDS = frozenset({"security", "data_protection"})
 """The application fields that make up its policy (each save of them is a new version)."""
@@ -118,16 +115,21 @@ class ApplicationRepository(_Repo):
     async def all(self, kind: str | None = APPLICATION) -> list[m.Application]:
         """Every application (operator view), never a gateway unless asked.
 
+        Rows of a module that is off are left out (``evokai.db.kinds``).
+
         Args:
-            kind: ``agents`` (the default: applications only), ``gateway``, or None for both.
+            kind: ``agents`` (the default: applications only), ``gateway``, or None for both
+                (only the core places that must see both: ``tests/test_modules_separation.py``).
 
         Returns:
             Applications by name.
         """
         async with self.db.session() as s:
             q = sa.select(m.Application).order_by(m.Application.name)
-            if kind is not None:
-                q = q.where(m.Application.kind == kind)
+            if kind == GATEWAY:
+                q = gateways_only(q)
+            elif kind is not None:
+                q = applications_only(q)
             return list((await s.execute(q)).scalars().all())
 
     async def by_slug(self, slug: str, kind: str | None = APPLICATION) -> m.Application | None:
@@ -135,16 +137,36 @@ class ApplicationRepository(_Repo):
 
         Args:
             slug: The slug.
-            kind: ``agents`` (the default), ``gateway``, or None for either.
+            kind: ``agents`` (the default), ``gateway``, or None for either (core places only).
 
         Returns:
             The application or None.
         """
         async with self.db.session() as s:
             q = sa.select(m.Application).where(m.Application.slug == slug)
-            if kind is not None:
-                q = q.where(m.Application.kind == kind)
+            if kind == GATEWAY:
+                q = gateways_only(q)
+            elif kind is not None:
+                q = applications_only(q)
             return (await s.execute(q)).scalar_one_or_none()
+
+    async def one(self, ref: str, kind: str) -> m.Application | None:
+        """A row of one kind by id or slug.
+
+        Args:
+            ref: The id or the slug.
+            kind: ``agents`` or ``gateway``.
+
+        Returns:
+            The row, or None (unknown, of the other kind, or of a module that is off).
+        """
+        async with self.db.session() as s:
+            q = sa.select(m.Application).where(
+                sa.or_(m.Application.id == ref, m.Application.slug == ref)
+            )
+            q = gateways_only(q) if kind == GATEWAY else applications_only(q)
+            rows = list((await s.execute(q)).scalars().all())
+            return next((r for r in rows if r.id == ref), rows[0] if rows else None)
 
     async def get(self, application_id: str) -> m.Application | None:
         """Find an application by id.
@@ -204,7 +226,13 @@ class ApplicationRepository(_Repo):
             return await _add_version(s, application_id, policy_content(*row), by, note)
 
     async def add_key(
-        self, application_id: str, kind: str, prefix: str, secret_hash: str, label: str = ""
+        self,
+        application_id: str,
+        kind: str,
+        prefix: str,
+        secret_hash: str,
+        label: str = "",
+        email: str | None = None,
     ) -> str:
         """Store a key's hash.
 
@@ -219,9 +247,31 @@ class ApplicationRepository(_Repo):
                 prefix=prefix,
                 secret_hash=secret_hash,
                 label=label,
+                email=email,
             )
             s.add(key)
             return key.id
+
+    async def gateway_keys_by_email(self, email: str) -> list[m.ApiKey]:
+        """The live gateway keys of an e-mail (their ``email`` field, else a label that is it).
+
+        Returns:
+            The rows (one, unless labels repeat an e-mail no key has in its own field).
+        """
+        email = email.strip().lower()
+        k = m.ApiKey
+        async with self.db.session() as s:
+            q = sa.select(k).where(k.kind == "gateway", k.revoked_at.is_(None), k.email == email)
+            rows = list((await s.execute(q)).scalars().all())
+            if rows:
+                return rows
+            q = sa.select(k).where(
+                k.kind == "gateway",
+                k.revoked_at.is_(None),
+                k.email.is_(None),
+                sa.func.lower(k.label) == email,
+            )
+            return list((await s.execute(q)).scalars().all())
 
     async def key_by_prefix(self, prefix: str) -> m.ApiKey | None:
         """Find a live key by its public prefix.
@@ -262,6 +312,13 @@ class ApplicationRepository(_Repo):
         """
         async with self.db.session() as s:
             return await s.get(m.ApiKey, key_id)
+
+    async def update_key(self, key_id: str, *, label: str, email: str | None) -> None:
+        """Change a key's label and e-mail (a gateway person's)."""
+        async with self.db.session() as s:
+            await s.execute(
+                sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(label=label, email=email)
+            )
 
     async def revoke_key(self, application_id: str, key_id: str) -> bool:
         """Revoke a key.

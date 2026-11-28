@@ -136,6 +136,8 @@ export interface SayEvent extends EventMeta {
   spoken?: string
   tagged?: string
   marks?: SayMark[]
+  /** The segment as the model wrote it (Markdown, markup, identifiers), when it differs from `text`. */
+  raw?: string
   filler?: boolean
 }
 /** The delimiters of the answers' inline markup (`docs/markup.md`), to hide it in what a chat shows. */
@@ -200,6 +202,8 @@ export interface ClientToolEvent extends EventMeta {
   name: string
   args: Record<string, unknown>
   wait: boolean
+  /** A call that waits: the `callId`s of every call the turn waits for together. */
+  batch?: string[]
   /** Stored messages only: how a call that waited ended (the page answered, or failed or never answered). */
   status?: 'done' | 'error'
 }
@@ -626,6 +630,8 @@ export interface Application {
   max_output_tokens?: number | null
   /** The deployment's default (`EVOKAI_MAX_OUTPUT_TOKENS`). */
   maxOutputTokensDefault?: number
+  /** Speak e-mails, phones, IBANs and tax codes as neutral words (true, the default) or as written. */
+  speech_redaction?: boolean
   /** Security events are deleted this many days after they happened; null = the deployment's default. */
   security_event_ttl_days?: number | null
   /** Data residency (null: no declaration). */
@@ -900,6 +906,19 @@ export interface ConsoleMe {
   deploymentOwner?: boolean
   modelAllow: string[]
   voiceEnabled: boolean
+  /** The modules that are on (`applications`, `gateway`); a module off hides its console section. */
+  modules?: EvokaiModule[]
+  /** Whether `EVOKAI_MODULES` sets them (the console shows them read-only). */
+  modulesPinned?: boolean
+}
+/** A module of Evokai: the applications (agents and everything around them) or the gateways of coding tools. */
+export type EvokaiModule = 'applications' | 'gateway'
+/** Settings, Modules: which modules are on (`GET`/`PUT /v1/console/modules`, deployment owners). */
+export interface ModulesView {
+  modules: EvokaiModule[]
+  enabled: EvokaiModule[]
+  /** Set by `EVOKAI_MODULES`: read-only. */
+  pinned: boolean
 }
 /**
  * One person's console preferences (version 1), kept per console identity (single sign-on user, admin key or the
@@ -1354,8 +1373,11 @@ export interface SecurityEvent {
   snippet: string
   details: Record<string, unknown>
 }
-/** A gateway for coding tools (`/v1/admin/gateways`): Claude Code and Codex with people's own seats. */
-export type GatewayProvider = 'anthropic' | 'openai'
+/**
+ * A gateway for coding tools (`/v1/admin/gateways`): Claude Code and Codex with people's own seats, GitHub Copilot
+ * through the gateway proxy only.
+ */
+export type GatewayProvider = 'anthropic' | 'openai' | 'github'
 export interface Gateway {
   id: string
   slug: string
@@ -1377,6 +1399,8 @@ export interface Gateway {
 export interface GatewayPerson {
   id: string
   label: string
+  /** Their work e-mail: the gateway proxy recognises the person's apps by it (one live key per e-mail). */
+  email: string | null
   prefix: string
   createdAt: string
   lastUsedAt: string | null
@@ -1412,6 +1436,64 @@ export interface GatewayUsage {
     firstByteMs: number | null
     durationMs: number
   }>
+}
+/** What a PC needs to go through the gateway proxy (`GET /v1/admin/proxy/setup`); nothing secret. */
+export interface ProxySetup {
+  /** A public address and a root certificate are both set. */
+  configured: boolean
+  /** `host:port` where PCs reach the proxy (`EVOKAI_PROXY_PUBLIC_ADDRESS`). */
+  publicAddress: string | null
+  pacUrl: string | null
+  caUrl: string | null
+  caDerUrl: string | null
+  /** `block`: AI traffic never goes around the proxy; `direct`: it does when the proxy cannot be reached. */
+  pacFallback: 'block' | 'direct'
+  /** Catalogue providers served now (enabled on an active gateway, with adapters in this build). */
+  providers: string[]
+  /** The proxy's public egress addresses, for the providers' IP allowlists. */
+  egressIps: string[]
+  /** `https://evokai.check`: answered by the proxy itself. */
+  checkUrl: string
+}
+/** The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`). */
+export interface ProxySettings {
+  allowed_orgs: Record<string, string[]>
+  unidentified: 'block' | 'record'
+  default_gateway: string | null
+}
+/** The gateway proxy's status page (`GET /v1/admin/proxy`, operators and owners of the deployment). */
+export interface ProxyStatus {
+  /** `EVOKAI_PROXY` as the API process reads it (the proxy runs as its own process). */
+  switch: 'on' | 'off'
+  configured: boolean
+  publicAddress: string | null
+  /** At least one instance wrote a heartbeat in the last three minutes. */
+  running: boolean
+  instances: Array<{ instance: string; at: string; providers: string[]; port: number | null; pcs24h: number; running: boolean }>
+  providers: string[]
+  pacFallback: 'block' | 'direct'
+  lastDay: {
+    requests: number
+    /** Gateway people with requests through the proxy. */
+    people: number
+    /** Accounts (e-mails) the proxy saw. */
+    accounts: number
+    /** Network addresses with a recognised person, from the running instances. */
+    pcs: number
+    unidentifiedRecorded: number
+    unidentifiedRefused: number
+    surfaces: Record<string, number>
+    /** `proxy.format_unknown` events of the last 7 days. */
+    formatAlerts: Array<{ at: string; gateway: string; adapter: string; why: string; host: string }>
+    /** `proxy.org_refused` events of the last 7 days, per provider and organisation. */
+    refusedOrgs: Array<{ provider: string; org: string; events: number; people: number; lastAt: string | null }>
+  }
+  settings: { value: ProxySettings; environment: ProxySettings; stored: boolean }
+  gateways: Array<{ id: string; slug: string; name: string }>
+  /** Catalogue providers (`anthropic`, `openai`, `github`). */
+  catalogue: string[]
+  /** A deployment owner: may change the settings. */
+  canEdit: boolean
 }
 export interface SecurityEventQuery {
   from?: Date | string

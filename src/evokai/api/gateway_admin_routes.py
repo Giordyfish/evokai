@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,7 +39,7 @@ router = APIRouter(prefix="/v1/admin/gateways", tags=["gateways"])
 one = APIRouter(prefix="/v1/admin/gateways/{gateway_id}", tags=["gateways"])
 """The routes of one gateway (its id or slug in the path)."""
 Svc = Annotated[Services, Depends(services)]
-Provider = Literal["anthropic", "openai"]
+Provider = Literal["anthropic", "openai", "github"]
 
 
 async def gateway_login(request: Request) -> console.ConsoleLogin:
@@ -101,9 +101,7 @@ async def gateway_access(gateway_id: str, request: Request, login: Login) -> Acc
         NotFound: No such gateway, or one the caller may not see.
     """
     svc = services(request)
-    gw = await svc.store.applications.get(gateway_id)
-    if gw is None or gw.kind != GATEWAY:
-        gw = await svc.store.applications.by_slug(gateway_id, kind=GATEWAY)
+    gw = await svc.store.applications.one(gateway_id, GATEWAY)
     role = login.role_for(gw) if gw is not None else None
     if gw is None or role is None:
         raise NotFound("Unknown gateway.", code="unknown_gateway")
@@ -149,8 +147,9 @@ async def list_gateways(svc: Svc, login: Login) -> dict[str, Any]:
     """The gateways the caller can see.
 
     Returns:
-        items (with the caller's role and the count of active people), and whether the caller
-        may create gateways (a deployment owner).
+        items (with the caller's role and the count of active people), whether the caller may
+        create gateways (a deployment owner), and the providers a gateway may enable in this
+        build.
     """
     items = []
     for gw in await svc.store.applications.all(kind=GATEWAY):
@@ -159,7 +158,11 @@ async def list_gateways(svc: Svc, login: Login) -> dict[str, Any]:
             continue
         people = sum(1 for k in await _people(svc, gw.id) if k.revoked_at is None)
         items.append(gateway_view(gw, role, people))
-    return {"items": items, "canCreate": login.deployment_owner}
+    return {
+        "items": items,
+        "canCreate": login.deployment_owner,
+        "providers": list(get_args(Provider)),
+    }
 
 
 class NewGateway(BaseModel):
@@ -169,7 +172,8 @@ class NewGateway(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
     name: str = Field(min_length=1, max_length=120)
     providers: list[Provider] = Field(min_length=1)
-    """The providers its people may reach: ``anthropic`` (Claude Code), ``openai`` (Codex)."""
+    """The providers its people may reach: ``anthropic`` (Claude Code), ``openai`` (Codex),
+    ``github`` (GitHub Copilot, through the gateway proxy only)."""
     allowed_models: list[str] = Field(default_factory=list, max_length=50)
     """Model names or globs (``claude-*``); none: every model of the enabled providers."""
 
@@ -320,13 +324,14 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
     """The people of a gateway: one personal key each (never its secret).
 
     Returns:
-        items: id, label, prefix, createdAt, lastUsedAt, revoked.
+        items: id, label, email, prefix, createdAt, lastUsedAt, revoked.
     """
     return {
         "items": [
             {
                 "id": k.id,
                 "label": k.label,
+                "email": k.email,
                 "prefix": f"evk_gw_{k.prefix}",
                 "createdAt": k.created_at.isoformat(),
                 "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
@@ -343,18 +348,32 @@ class NewPerson(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(min_length=1, max_length=120)
     """Their name or e-mail, as usage and events show it."""
+    email: str | None = Field(default=None, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    """Their work e-mail: the gateway proxy recognises the person's apps by it (one live key per
+    e-mail across every gateway)."""
 
 
 @one.post("/people", status_code=201)
-async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict[str, str]:
+async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
     """Give a person their personal gateway key (operators). The key is shown only now.
 
     Returns:
-        id, label, key.
+        id, label, email, key.
+
+    Raises:
+        Conflict: The e-mail already has a live key, on this gateway or another.
     """
+    email = body.email.strip().lower() if body.email else None
+    if email and any(
+        k.email == email for k in await svc.store.applications.gateway_keys_by_email(email)
+    ):
+        raise Conflict(
+            "This e-mail already has a live gateway key: a person belongs to one gateway.",
+            code="email_taken",
+        )
     key = generate_gateway_key()
     key_id = await svc.store.applications.add_key(
-        a.gateway.id, key.kind, key.prefix, key.secret_hash, body.label.strip()
+        a.gateway.id, key.kind, key.prefix, key.secret_hash, body.label.strip(), email
     )
     await audit.record(
         request,
@@ -362,9 +381,66 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
         "gateway.key_create",
         application_id=a.gateway.id,
         target=f"evk_gw_{key.prefix}",
-        after={"label": body.label.strip()},
+        after={"label": body.label.strip(), **({"email": email} if email else {})},
     )
-    return {"id": key_id, "label": body.label.strip(), "key": key.value}
+    return {"id": key_id, "label": body.label.strip(), "email": email, "key": key.value}
+
+
+class PersonChange(BaseModel):
+    """A change of a person (unset fields stay as they are)."""
+
+    model_config = ConfigDict(extra="forbid")
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    email: str | None = Field(
+        default=None, max_length=254, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$"
+    )
+    """Their work e-mail; an empty string removes it."""
+
+
+@one.patch("/people/{key_id}")
+async def change_person(
+    key_id: str, body: PersonChange, svc: Svc, a: Gw, request: Request
+) -> dict[str, Any]:
+    """Change a person's name or work e-mail (operators); their key stays the same.
+
+    Returns:
+        id, label, email.
+
+    Raises:
+        NotFound: Unknown or revoked key.
+        Conflict: The e-mail already has another live key, on this gateway or another.
+    """
+    row = await svc.store.applications.key(key_id)
+    if (
+        row is None
+        or row.kind != GATEWAY_KIND
+        or row.application_id != a.gateway.id
+        or row.revoked_at is not None
+    ):
+        raise NotFound("Unknown key.", code="unknown_key")
+    label = body.label.strip() if body.label is not None else row.label
+    email = row.email
+    if body.email is not None:
+        email = body.email.strip().lower() or None
+    if email and email != row.email:
+        taken = await svc.store.applications.gateway_keys_by_email(email)
+        if any(k.id != row.id and k.email == email for k in taken):
+            raise Conflict(
+                "This e-mail already has a live gateway key: a person belongs to one gateway.",
+                code="email_taken",
+            )
+    await svc.store.applications.update_key(row.id, label=label, email=email)
+    await svc.auth.forget_cached_keys()
+    await audit.record(
+        request,
+        a.login,
+        "gateway.key_update",
+        application_id=a.gateway.id,
+        target=f"evk_gw_{row.prefix}",
+        before={"label": row.label, "email": row.email},
+        after={"label": label, "email": email},
+    )
+    return {"id": row.id, "label": label, "email": email}
 
 
 @one.delete("/people/{key_id}")

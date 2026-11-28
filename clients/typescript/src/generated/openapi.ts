@@ -1596,8 +1596,9 @@ export interface paths {
          * @description The gateways the caller can see.
          *
          *     Returns:
-         *         items (with the caller's role and the count of active people), and whether the caller
-         *         may create gateways (a deployment owner).
+         *         items (with the caller's role and the count of active people), whether the caller may
+         *         create gateways (a deployment owner), and the providers a gateway may enable in this
+         *         build.
          */
         get: operations["list_gateways_agent_v1_admin_gateways_get"];
         put?: never;
@@ -1663,7 +1664,7 @@ export interface paths {
          * @description The people of a gateway: one personal key each (never its secret).
          *
          *     Returns:
-         *         items: id, label, prefix, createdAt, lastUsedAt, revoked.
+         *         items: id, label, email, prefix, createdAt, lastUsedAt, revoked.
          */
         get: operations["list_people_agent_v1_admin_gateways__gateway_id__people_get"];
         put?: never;
@@ -1672,7 +1673,10 @@ export interface paths {
          * @description Give a person their personal gateway key (operators). The key is shown only now.
          *
          *     Returns:
-         *         id, label, key.
+         *         id, label, email, key.
+         *
+         *     Raises:
+         *         Conflict: The e-mail already has a live key, on this gateway or another.
          */
         post: operations["add_person_agent_v1_admin_gateways__gateway_id__people_post"];
         delete?: never;
@@ -1704,7 +1708,18 @@ export interface paths {
         delete: operations["revoke_person_agent_v1_admin_gateways__gateway_id__people__key_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change Person
+         * @description Change a person's name or work e-mail (operators); their key stays the same.
+         *
+         *     Returns:
+         *         id, label, email.
+         *
+         *     Raises:
+         *         NotFound: Unknown or revoked key.
+         *         Conflict: The e-mail already has another live key, on this gateway or another.
+         */
+        patch: operations["change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch"];
         trace?: never;
     };
     "/agent/v1/admin/gateways/{gateway_id}/usage": {
@@ -2494,6 +2509,91 @@ export interface paths {
          *         endpoints), processors (classifiers, sandbox, speech, connections, exporters).
          */
         get: operations["provider_catalog_agent_v1_admin_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy Status
+         * @description The proxy's status page.
+         *
+         *     Returns:
+         *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
+         *         (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
+         *         unidentified, surfaces, formatAlerts, refusedOrgs), settings, gateways, catalogue, canEdit.
+         *
+         *     Raises:
+         *         Forbidden: Not an operator or owner of the deployment.
+         */
+        get: operations["proxy_status_agent_v1_admin_proxy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/proxy/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Proxy Settings
+         * @description Set the ``proxy`` console setting (deployment owners), with an audit row.
+         *
+         *     Returns:
+         *         The settings, as the status page shows them.
+         *
+         *     Raises:
+         *         BadRequest: An unknown provider, too many organisations, or an unknown default gateway.
+         */
+        put: operations["put_proxy_settings_agent_v1_admin_proxy_settings_put"];
+        post?: never;
+        /**
+         * Delete Proxy Settings
+         * @description Forget the console setting (deployment owners): the environment applies again.
+         *
+         *     Returns:
+         *         The settings that apply now.
+         */
+        delete: operations["delete_proxy_settings_agent_v1_admin_proxy_settings_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/proxy/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy Setup
+         * @description What a PC needs to go through the proxy (the Connect page's Company network tab).
+         *
+         *     Returns:
+         *         configured, publicAddress, pacUrl, caUrl, caDerUrl, pacFallback, providers (served),
+         *         egressIps, checkUrl.
+         */
+        get: operations["proxy_setup_agent_v1_admin_proxy_setup_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3583,7 +3683,8 @@ export interface paths {
          *     Returns:
          *         kind (``op``, ``adm`` or ``sso``), applicationId, expiresAt, keyId and keyPrefix (admin
          *         logins), email, name and roles (single sign-on), whether it owns the deployment, and the
-         *         deployment's facts the console needs (model allow-list, voice enabled).
+         *         deployment's facts the console needs (model allow-list, voice enabled, the modules that
+         *         are on and whether the configuration pins them).
          *
          *     Raises:
          *         Unauthorized: Not logged in, the login's key was revoked or its user disabled, or the
@@ -3653,6 +3754,41 @@ export interface paths {
          */
         get: operations["models_agent_v1_console_models_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/console/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Modules
+         * @description The modules and which are on (deployment owners).
+         *
+         *     Returns:
+         *         modules (every module), enabled (those on), pinned (set by ``EVOKAI_MODULES``).
+         */
+        get: operations["get_modules_agent_v1_console_modules_get"];
+        /**
+         * Put Modules
+         * @description Switch the modules (deployment owners), with an audit row.
+         *
+         *     Returns:
+         *         The modules, as ``GET`` shows them.
+         *
+         *     Raises:
+         *         Conflict: ``EVOKAI_MODULES`` pins them (``modules_pinned``).
+         *         BadRequest: No confirmation (``confirm_required``), no module on (``no_module``) or an
+         *             unknown one (``unknown_module``).
+         */
+        put: operations["put_modules_agent_v1_console_modules_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4398,7 +4534,7 @@ export interface paths {
          *         Forbidden: The agent runs on the server only.
          *         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
          *             or browser sessions, are not granted to the application (403 ``*_not_granted``).
-         *         BadRequest: An unknown locale, or a prompt module choice that is refused
+         *         BadRequest: A malformed locale, or a prompt module choice that is refused
          *             (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).
          */
         post: operations["mint_agent_v1_session_tokens_post"];
@@ -5522,6 +5658,8 @@ export interface components {
             residency?: components["schemas"]["Residency"] | null;
             /** Security Event Ttl Days */
             security_event_ttl_days?: number | null;
+            /** Speech Redaction */
+            speech_redaction?: boolean | null;
             /** Storage Mode */
             storage_mode?: ("evokai" | "external") | null;
             /** Stt Filter */
@@ -6312,7 +6450,7 @@ export interface components {
             /** Note */
             note?: string | null;
             /** Providers */
-            providers?: ("anthropic" | "openai")[] | null;
+            providers?: ("anthropic" | "openai" | "github")[] | null;
             security?: components["schemas"]["SecurityPolicy"] | null;
             /** Status */
             status?: ("active" | "disabled") | null;
@@ -6708,6 +6846,19 @@ export interface components {
             version?: number | null;
         };
         /**
+         * ModulesChoice
+         * @description The modules to turn on.
+         */
+        ModulesChoice: {
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm?: boolean;
+            /** Enabled */
+            enabled: string[];
+        };
+        /**
          * NavigateDef
          * @description The client navigation tool.
          */
@@ -6754,7 +6905,7 @@ export interface components {
             /** Name */
             name: string;
             /** Providers */
-            providers: ("anthropic" | "openai")[];
+            providers: ("anthropic" | "openai" | "github")[];
             /** Slug */
             slug: string;
         };
@@ -6763,6 +6914,8 @@ export interface components {
          * @description A person of a gateway.
          */
         NewPerson: {
+            /** Email */
+            email?: string | null;
             /** Label */
             label: string;
         };
@@ -6845,6 +6998,16 @@ export interface components {
             text?: string | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * PersonChange
+         * @description A change of a person (unset fields stay as they are).
+         */
+        PersonChange: {
+            /** Email */
+            email?: string | null;
+            /** Label */
+            label?: string | null;
         };
         /**
          * PiiSettings
@@ -7010,6 +7173,24 @@ export interface components {
             name: string;
             /** Version */
             version?: number | null;
+        };
+        /**
+         * ProxySettings
+         * @description The ``proxy`` console setting (it overrides ``EVOKAI_PROXY_*`` of the same names).
+         */
+        ProxySettings: {
+            /** Allowed Orgs */
+            allowed_orgs?: {
+                [key: string]: string[];
+            };
+            /** Default Gateway */
+            default_gateway?: string | null;
+            /**
+             * Unidentified
+             * @default block
+             * @enum {string}
+             */
+            unidentified?: "block" | "record";
         };
         /**
          * PublishBody
@@ -10304,7 +10485,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: string;
+                        [key: string]: unknown;
                     };
                 };
             };
@@ -10339,6 +10520,44 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };
@@ -11540,6 +11759,107 @@ export interface operations {
         };
     };
     provider_catalog_agent_v1_admin_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    proxy_status_agent_v1_admin_proxy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_proxy_settings_agent_v1_admin_proxy_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxySettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_proxy_settings_agent_v1_admin_proxy_settings_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    proxy_setup_agent_v1_admin_proxy_setup_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -13197,6 +13517,63 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_modules_agent_v1_console_modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_modules_agent_v1_console_modules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulesChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

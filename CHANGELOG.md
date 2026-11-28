@@ -8,6 +8,97 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- Modules: Evokai's applications and gateways are two modules on a shared core, installable and switchable
+  independently ([modules](docs/modules.md)). `EVOKAI_MODULES` (`applications`, `gateway`, comma separated) pins
+  them; without it a deployment owner switches them in the console (Modules page, `GET`/`PUT /v1/console/modules`)
+  with a confirmation and an audit row, and both are on until then. A module that is off answers its routes 404
+  `{"error": {"code": "module_disabled", ...}}` (no restart needed), hides its console section and stops its
+  background jobs; its data stays and retention keeps running on it. At least one module must be on.
+- `evokai module purge <applications|gateway>` deletes the data of a module that is off: it counts what would go,
+  offers a JSON export, asks for confirmation (`--yes` for scripts, `--dry-run` to count only), revokes the module's
+  keys, deletes its rows and writes one audit row.
+- A spoken segment (`say`, with markup) carries `raw`, the segment as the model wrote it, when it differs from its
+  subtitle: a client can show the answer as written one segment at a time ([markup](docs/markup.md)).
+- A `client_tool` event that waits carries `batch`, the calls the turn waits for together
+  ([client tools](docs/client-tools.md)).
+- Prompts and modules read the session's language: `{{session.locale}}` (its tag) and `{{session.language}}` (its
+  English name), so a plain module can carry a rule that follows each session, such as the language of the answers
+  ([prompt modules](docs/prompt-modules.md)). `session` is now a reserved name for module parameters.
+- Application setting `speech_redaction` (default true): `false` speaks e-mails, phone numbers, IBANs and tax codes as
+  written instead of neutral words ([voice](docs/voice.md)).
+- `/v1/console/me` tells which modules are on (`modules`) and whether the configuration pins them (`modulesPinned`);
+  the TypeScript client reads the nested error shape (`{"error": {"code", "message"}}`) as well as the flat one.
+- The gateway proxy (**Preview**: Codex CLI and the Claude Code CLI verified, Claude Desktop not yet end to end,
+  GitHub Copilot and ChatGPT web best effort). For Claude Code and Codex in a terminal use the direct address
+  (base URL and personal key): `HTTPS_PROXY` sends every host to the proxy, which refuses non-AI hosts.
+  `evokai proxy`, a TLS-inspecting forward proxy that applies a gateway's rules to apps
+  that cannot be pointed at a base URL (Claude Desktop's Chat, Cowork and Code tab, the Claude Code CLI). Same image
+  and database as the API, mitmproxy as a library in the new `proxy` extra (in the published images). Only the
+  catalogue's AI hosts are accepted (any other gets 403); `evokai proxy init-ca` makes a root and an intermediate CA
+  whose X.509 Name Constraints keep it to those hosts; answers stream as they arrive; bodies over
+  `EVOKAI_PROXY_MAX_BODY_MB` are refused. Who is asking is learned passively from the providers' own answers
+  (`/api/account`, `/api/oauth/profile`, Claude Code's OAuth token answer), keyed on the Anthropic account uuid so a
+  person seen on Desktop is recognised on the CLI, and mapped to a gateway person by e-mail; accounts outside
+  `allowed_orgs` and unidentified accounts are refused (or, with `EVOKAI_PROXY_UNIDENTIFIED=record`, recorded on
+  the default gateway `EVOKAI_PROXY_DEFAULT_GATEWAY`; without one `record` blocks). Adapters
+  for the Anthropic API (synthetic assistant answer), claude.ai Chat and Cowork (the prompt rewritten so the real
+  model says the refusal), the Cowork bridge and every other write (masked). Unknown shapes are refused
+  (`proxy.format_unknown`). One usage row per model request with its surface, security events as the base URL door,
+  no content. The API serves `/proxy.pac` and `/proxy/ca.crt`. See `docs/gateway-proxy.md`.
+- The gateway proxy serves Codex, ChatGPT and GitHub Copilot. Codex with a ChatGPT login: each `response.create` on
+  its Responses WebSocket is checked (the newest input and tool outputs) and, on a refusal, rewritten so the real
+  model repeats it (an offending tool output becomes a notice); refusals before the checks answer Codex with a
+  synthetic Responses event sequence; Responses over HTTP (`chatgpt.com/backend-api/codex/responses`,
+  `api.openai.com/v1/responses`) get a synthetic answer. Verified with the Codex CLI 0.167.2. ChatGPT's
+  `backend-api/conversation` (newest message rewritten) and GitHub Copilot's chat (synthetic chat completion
+  chunks, or the Responses and Messages formats) and inline suggestions (an empty completion) are best effort, not
+  measured. Codex and ChatGPT are identified from their login's JWT claims (e-mail, ChatGPT account as the
+  organisation); Copilot from `api.github.com/user` and `/copilot_internal/*` (everything else on `api.github.com`
+  passes unread). Records carry the surfaces `codex`, `chatgpt` and `copilot`, with tokens from
+  `response.completed` and the chat completions usage.
+- Gateways have a `github` provider switch (GitHub Copilot, served by the gateway proxy only).
+- Gateway people have an optional `email` (one live key per e-mail across every gateway).
+- The gateway proxy in the console. Gateways → People takes each person's work e-mail when they are added and edits
+  it later (`PATCH /v1/admin/gateways/{id}/people/{key_id}`, `{label, email}`, audited as `gateway.key_update`).
+  Gateways → Connect has two tabs: Direct address (the base URL snippets) and Company network: the PAC and root
+  certificate addresses, the steps for Intune on Windows and macOS (with a ready macOS configuration profile), Linux,
+  Claude Desktop's managed key `egressProxyPacUrl`, Claude Code's managed settings, Codex, VS Code and Copilot,
+  Firefox, the providers' IP allowlists with the egress address, the PAC fallback and the check page, all from
+  `GET /v1/admin/proxy/setup`. A new Gateway proxy page (deployment owners, and operators of every gateway) shows
+  whether the proxy runs (each instance reports every minute), the last day's PCs, people, accounts and requests,
+  format alerts, refused organisations and unidentified requests (`GET /v1/admin/proxy`), and lets a deployment
+  owner set the `proxy` setting (`allowed_orgs`, `unidentified`, `default_gateway`) with an audit row
+  (`PUT`/`DELETE /v1/admin/proxy/settings`). The gateway list returns the providers a gateway may enable
+  (`providers`), and the console shows a provider's switch only when the list has it. `EVOKAI_PROXY_EGRESS_IPS`
+  names the proxy's public egress addresses for the console. The staff notice template says the proxy reads all the
+  PC's AI traffic and stores none of it. The guided gateway tour covers the company network and the proxy page. New
+  page `docs/gateway-proxy-setup.md`; `docs/gateway-proxy.md` gains the whole picture, identity and its limits, the
+  fallback choice and a legal checklist.
+
+### Changed
+
+- A session token or server run takes a locale of any language: prompts read it and speech engines hear and speak it,
+  while messages and speech rules use its shipped pack, else the application's. `unknown_locale` (400) now means a
+  malformed tag only.
+- Applications and gateways are queried by kind only through `applications_only` and `gateways_only`
+  (`evokai.db.kinds`); a test fails on a query over application rows that bypasses them.
+- A gateway's `pii.model` never counts the person's own e-mail or name (their key's `email` and label) in their own
+  requests: Claude Code puts the person's e-mail in its context, so enforcing `pii.model` refused every request.
+  Anyone else's e-mail still counts.
+
+### Fixed
+
+- The `azure` extra installs `aiohttp`: the keyless Azure credential (`azure.identity.aio`) needs it and
+  `azure-identity` does not require it, so `pip install "evokai[azure]"` alone failed every turn on an `azure:` model
+  with "aiohttp package is not installed". The images were not affected (another extra brings it).
+- The chat panel keeps the error of a turn that failed before the model wrote anything: the conversation reloaded
+  after every turn has no assistant message for that turn, and the reload removed the error the person had just seen,
+  leaving the question without an answer.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added
