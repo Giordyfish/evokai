@@ -45,6 +45,7 @@ UPSTREAM_HOSTS = (
     "api.business.githubcopilot.com",
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
+    "pass.example.net",
 )
 
 

@@ -2531,7 +2531,8 @@ export interface paths {
          *     Returns:
          *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
          *         (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
-         *         unidentified, surfaces, formatAlerts, refusedOrgs), settings, gateways, catalogue, canEdit.
+         *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
+         *         last 7 days), settings, gateways, catalogue, canEdit.
          *
          *     Raises:
          *         Forbidden: Not an operator or owner of the deployment.
@@ -2561,7 +2562,10 @@ export interface paths {
          *         The settings, as the status page shows them.
          *
          *     Raises:
-         *         BadRequest: An unknown provider, too many organisations, or an unknown default gateway.
+         *         BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a
+         *             site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,
+         *             ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,
+         *             ``proxy_site_duplicate``, ``proxy_sites_too_many``).
          */
         put: operations["put_proxy_settings_agent_v1_admin_proxy_settings_put"];
         post?: never;
@@ -7185,12 +7189,24 @@ export interface components {
             };
             /** Default Gateway */
             default_gateway?: string | null;
+            /** Sites */
+            sites?: components["schemas"]["ProxySite"][] | null;
             /**
              * Unidentified
              * @default block
              * @enum {string}
              */
             unidentified?: "block" | "record";
+        };
+        /**
+         * ProxySite
+         * @description A site outside the catalogue that the PAC sends to the proxy.
+         */
+        ProxySite: {
+            /** Action */
+            action: string;
+            /** Host */
+            host: string;
         };
         /**
          * PublishBody

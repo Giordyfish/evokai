@@ -38,6 +38,7 @@ from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyser
 from mitmproxy.addons import dns_resolver as dns_addon
 from mitmproxy.master import Master
 
+from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
 from evokai.gateway.proxy.ca import Authority
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
@@ -119,10 +120,15 @@ def _response(a: Answer) -> http.Response:
     return http.Response.make(a.status, a.body, a.headers)
 
 
-def _refused(host: str) -> http.Response:
+def _refused(host: str, *, blocked: bool = False) -> http.Response:
+    why = (
+        "is blocked by the company's policy"
+        if blocked
+        else "is not one of the AI hosts this proxy serves"
+    )
     return http.Response.make(
         403,
-        f"Evokai gateway proxy: {host} is not one of the AI hosts this proxy serves.\n".encode(),
+        f"Evokai gateway proxy: {host} {why}.\n".encode(),
         {"content-type": "text/plain; charset=utf-8"},
     )
 
@@ -148,17 +154,27 @@ class EvokaiAddon:
     # Connections
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
-        """A ``CONNECT``: only the catalogue's hosts and the check host."""
+        """A ``CONNECT``: the catalogue's hosts, the check host and the sites listed to pass."""
         host, port = flow.request.host, flow.request.port
+        action = self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if self.proxy.connect(host, port) is None:
             log.info("proxy_connect_refused", extra={"port": port})
-            flow.response = _refused(host)
+            flow.response = _refused(host, blocked=action == sites.BLOCK)
 
     def tls_clienthello(self, data: Any) -> None:
-        """Tunnelled hosts pass without opening TLS."""
+        """Tunnelled hosts pass without opening TLS.
+
+        The name the client asks for (SNI) and the ``CONNECT``'s host must both be tunnelled: a
+        ``CONNECT`` to a host that is read cannot be turned into a tunnel by naming another host.
+        """
         sni = data.client_hello.sni or ""
-        if sni and self.proxy.connect(sni, 443) == "tunnel":
-            data.ignore_connection = True
+        if not sni or self.proxy.connect(sni, 443) != "tunnel":
+            return
+        server = data.context.server.address
+        if server is not None and self.proxy.connect(str(server[0]), 443) != "tunnel":
+            log.info("proxy_tunnel_mismatch")
+            return
+        data.ignore_connection = True
 
     def server_connect(self, data: Any) -> None:
         """Connect elsewhere for an overridden host (tests and the sizing run only)."""
@@ -179,8 +195,9 @@ class EvokaiAddon:
         if role == "check":
             flow.response = _response(await self.proxy.check_page(_request(flow), tls=tls))
             return
+        action = None if tls else self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if role != "intercept" or not tls:
-            flow.response = _refused(host)
+            flow.response = _refused(host, blocked=action == sites.BLOCK)
             return
         path = r.path.partition("?")[0]
         log.debug("proxy_request", extra={"method": r.method, "host": host, "path": path})

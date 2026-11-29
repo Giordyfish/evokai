@@ -12,7 +12,7 @@ same steps with this deployment's values and copy buttons: **Gateways → a gate
 
 | What | Where it comes from |
 |---|---|
-| The **PAC file** (automatic proxy configuration): the AI providers' hosts go to the proxy, everything else direct | `{base}/proxy.pac` on the API (needs `EVOKAI_PROXY_PUBLIC_ADDRESS`) |
+| The **PAC file** (automatic proxy configuration): the AI providers' hosts and the sites listed in the console go to the proxy, everything else direct | `{base}/proxy.pac` on the API (needs `EVOKAI_PROXY_PUBLIC_ADDRESS`) |
 | The proxy's **root certificate**, in the computer's trusted roots | `{base}/proxy/ca.crt` (PEM), `{base}/proxy/ca.crt?format=der` (DER, for Intune and macOS) |
 | For command-line tools, the **proxy address** (`host:port`) | `EVOKAI_PROXY_PUBLIC_ADDRESS` |
 
@@ -137,8 +137,9 @@ Use the path of each system (for example `C:\ProgramData\Evokai\evokai-proxy-roo
 !!! warning "Claude Code sends everything to the proxy"
     With `HTTPS_PROXY`, Claude Code sends all of its HTTPS traffic to the proxy, which refuses hosts outside the AI
     catalogue (403). Web fetches, remote MCP servers and plugin downloads then fail unless their hosts are listed in
-    `NO_PROXY`. Where that matters, keep Claude Code on the gateway's base URL door (Connect → Direct address): it needs
-    no proxy, and Claude Desktop still goes through the PAC.
+    `NO_PROXY`, or listed as `pass` among the proxy's other sites (console, **Gateway proxy**: tunnelled unread). Where
+    that matters, keep Claude Code on the gateway's base URL door (Connect → Direct address): it needs no proxy, and
+    Claude Desktop still goes through the PAC.
 
 ### Codex
 
@@ -218,6 +219,9 @@ The PAC's fallback is the deployment's `EVOKAI_PROXY_PAC_FALLBACK`:
   around the policy.
 - `direct`: with the proxy down PCs go straight to the providers, without checks and records. With an IP allowlist
   those requests are refused anyway.
+
+The sites passed unread follow the same fallback. The blocked sites always name only the proxy: an unreachable proxy
+never opens them.
 
 ## Check a PC
 

@@ -1455,11 +1455,23 @@ export interface ProxySetup {
   /** `https://evokai.check`: answered by the proxy itself. */
   checkUrl: string
 }
-/** The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`). */
+/**
+ * A site outside the catalogue that the PAC sends to the gateway proxy: `block` (refused) or `pass` (tunnelled
+ * without opening TLS, only counted). `host` is an exact name or `*.domain` (every subdomain, not the domain itself).
+ */
+export interface ProxySite {
+  host: string
+  action: 'block' | 'pass'
+}
+/**
+ * The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`,
+ * `_SITES`). `sites` left out of a save keeps the list saved before; sent, even empty, it replaces it.
+ */
 export interface ProxySettings {
   allowed_orgs: Record<string, string[]>
   unidentified: 'block' | 'record'
   default_gateway: string | null
+  sites?: ProxySite[]
 }
 /** The gateway proxy's status page (`GET /v1/admin/proxy`, operators and owners of the deployment). */
 export interface ProxyStatus {
@@ -1488,7 +1500,15 @@ export interface ProxyStatus {
     /** `proxy.org_refused` events of the last 7 days, per provider and organisation. */
     refusedOrgs: Array<{ provider: string; org: string; events: number; people: number; lastAt: string | null }>
   }
-  settings: { value: ProxySettings; environment: ProxySettings; stored: boolean }
+  /** Attempts on each listed site over the last 7 days, per action, summed over the proxy's instances. */
+  sites: Record<string, Partial<Record<'block' | 'pass', number>>>
+  settings: {
+    value: ProxySettings & { sites: ProxySite[] }
+    environment: ProxySettings & { sites: ProxySite[] }
+    stored: boolean
+    /** The console setting holds its own site list (else `EVOKAI_PROXY_SITES` applies). */
+    sitesStored: boolean
+  }
   gateways: Array<{ id: string; slug: string; name: string }>
   /** Catalogue providers (`anthropic`, `openai`, `github`). */
   catalogue: string[]
