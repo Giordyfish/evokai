@@ -250,22 +250,26 @@ Each surface has an adapter. It finds the text that is new in a request (the new
 since the previous assistant message, as the base URL door does), the model, and how to refuse where the person will
 read it. The checks are the gateway's own: provider enabled, model allowed, data protection, rate and token caps,
 `input.size`, `input.secrets`, `pii.model`, `scope` (RE2 only). In `enforce` a check refuses; in `monitor` it records.
+With `gateway.action: mask` ([masking](gateway.md#masking-instead-of-refusing)), `input.secrets` and `pii.model` mask
+the request and restore the answer on the adapters that know their format (the **Masking** column); every other
+adapter refuses as before, and its refusal adds that the app's format cannot be masked. Nothing is ever sent unmasked
+because an adapter cannot mask.
 The person's own e-mail and name are never a `pii.model` finding in their own requests (Claude Code puts the
 person's e-mail in its context); anyone else's still are.
 
-| Adapter | Matches | Refusal | Status |
-|---|---|---|---|
-| `anthropic.messages` | `POST api.anthropic.com/v1/messages` | a synthetic assistant answer in the public format (SSE when `stream`, JSON otherwise) | verified with the Claude Code CLI; measured in Desktop's Code tab |
-| `anthropic.count_tokens` | `POST .../v1/messages/count_tokens` | `{"input_tokens": <estimate>}`, not forwarded | tested with fixtures |
-| `claude.chat` | `POST claude.ai/api/organizations/{org}/chat_conversations/{id}/completion` (gzip JSON) | the prompt is rewritten to make the real model repeat the refusal; attachments and files are dropped | tested with fixtures; to verify with Desktop |
-| `claude.cowork` | `POST claude.ai/v1/code/sessions/{id}/events` | each user event that breaks the policy becomes a visible marker and the instruction | tested with fixtures; to verify with Desktop |
-| `claude.bridge` | WebSocket `bridge.claudeusercontent.com`, the app's JSON-RPC results | the result is replaced by a notice the agent relays | tested with fixtures; to verify with Desktop |
-| `openai.codex_ws` | WebSocket `chatgpt.com/backend-api/codex/responses` (and `api.openai.com/v1/responses`), each `response.create` from Codex; the warm-up (`generate: false`, no input) is not a model request | the person's input is rewritten to make the real model repeat the refusal, and an offending tool output becomes a notice carrying the same instruction; refusals before the checks (format, account, organisation) drop the message and answer Codex with a synthetic event sequence in the public Responses streaming format | verified with the Codex CLI 0.167.2 |
-| `openai.responses_http` | `POST chatgpt.com/backend-api/codex/responses`, `POST api.openai.com/v1/responses` (Codex without WebSocket) | a synthetic answer in the public Responses format (SSE when `stream`, JSON otherwise) | verified with the Codex CLI 0.167.2 |
-| `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | best effort, not measured |
-| `github.copilot_chat` | `POST *.githubcopilot.com/chat/completions`, and `/responses`, `/v1/messages` | a synthetic answer in the request's format: OpenAI chat completion chunks (JSON when not streaming), Responses events, Anthropic Messages events | best effort, not measured |
-| `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | best effort, not measured |
-| `mask` | any other `POST`, `PUT`, `PATCH` on an intercepted host (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | tested with fixtures |
+| Adapter | Matches | Refusal | Masking (`gateway.action: mask`) | Status |
+|---|---|---|---|---|
+| `anthropic.messages` | `POST api.anthropic.com/v1/messages` | a synthetic assistant answer in the public format (SSE when `stream`, JSON otherwise) | masked and restored (SSE and JSON, text and `tool_use` input) | verified with the Claude Code CLI; measured in Desktop's Code tab |
+| `anthropic.count_tokens` | `POST .../v1/messages/count_tokens` | `{"input_tokens": <estimate>}`, not forwarded | masked (the answer is a count) | tested with fixtures |
+| `claude.chat` | `POST claude.ai/api/organizations/{org}/chat_conversations/{id}/completion` (gzip JSON) | the prompt is rewritten to make the real model repeat the refusal; attachments and files are dropped | refuses: claude.ai keeps the conversation and shows it again outside the answer | tested with fixtures; to verify with Desktop |
+| `claude.cowork` | `POST claude.ai/v1/code/sessions/{id}/events` | each user event that breaks the policy becomes a visible marker and the instruction | refuses (same reason) | tested with fixtures; to verify with Desktop |
+| `claude.bridge` | WebSocket `bridge.claudeusercontent.com`, the app's JSON-RPC results | the result is replaced by a notice the agent relays | refuses (a file's content goes to the agent, not to a model answer) | tested with fixtures; to verify with Desktop |
+| `openai.codex_ws` | WebSocket `chatgpt.com/backend-api/codex/responses` (and `api.openai.com/v1/responses`), each `response.create` from Codex; the warm-up (`generate: false`, no input) is not a model request | the person's input is rewritten to make the real model repeat the refusal, and an offending tool output becomes a notice carrying the same instruction; refusals before the checks (format, account, organisation) drop the message and answer Codex with a synthetic event sequence in the public Responses streaming format | masked and restored on the WebSocket (placeholders kept for the connection, since the server keeps the history) | verified with the Codex CLI 0.167.2 |
+| `openai.responses_http` | `POST chatgpt.com/backend-api/codex/responses`, `POST api.openai.com/v1/responses` (Codex without WebSocket) | a synthetic answer in the public Responses format (SSE when `stream`, JSON otherwise) | masked and restored (SSE and JSON, text and function call arguments) | verified with the Codex CLI 0.167.2 |
+| `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | refuses (best effort format, server-side history) | best effort, not measured |
+| `github.copilot_chat` | `POST *.githubcopilot.com/chat/completions`, and `/responses`, `/v1/messages` | a synthetic answer in the request's format: OpenAI chat completion chunks (JSON when not streaming), Responses events, Anthropic Messages events | refuses (best effort, not measured) | best effort, not measured |
+| `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | refuses (no suggestion) | best effort, not measured |
+| `mask` | any other `POST`, `PUT`, `PATCH` on an intercepted host (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | unchanged: always `[bloccato]`, for good | tested with fixtures |
 
 **Why Codex is rewritten.** The real model answers the instruction, so Codex shows the refusal as its own reply and
 the conversation goes on server side (`previous_response_id`) without the blocked text: the server keeps the rewritten

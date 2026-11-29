@@ -11,9 +11,10 @@ are checked on each match instead: a match whose boundaries fail is cut back at 
 backtracking would, and the next search starts where a new match could begin, never inside the
 same run, so the scan stays linear. Checksums (codice fiscale, Luhn, IBAN mod 97) are the guard's.
 
-The base URL door only needs to know whether a text holds a secret or an identifier and which
-kinds: there a check blocks or records, it never changes the request. The gateway proxy's ``mask``
-adapter (titles and other writes of an app) replaces the values instead (``mask``).
+The checks only need to know whether a text holds a secret or an identifier and which kinds
+(``find_secrets``, ``find_pii``). The gateway proxy's ``mask`` adapter (titles and other writes of
+an app) replaces the values for good (``mask``); a gateway whose policy masks instead of refusing
+replaces them with placeholders it puts back in the answer (``spans``, ``evokai.gateway.masking``).
 """
 
 from __future__ import annotations
@@ -391,6 +392,51 @@ def _pii_spans(
     return out
 
 
+def spans(
+    data: bytes,
+    *,
+    secrets: bool,
+    known: tuple[str, ...] = (),
+    pii_types: frozenset[str] | set[str] | None = None,
+    allow: tuple[str, ...] = (),
+) -> list[tuple[int, int, str]]:
+    """The secrets and personal identifiers of a text's bytes, without overlaps, in text order.
+
+    Args:
+        data: The text's UTF-8 bytes.
+        secrets: Look for secrets (``input.secrets``).
+        known: The deployment's own secrets.
+        pii_types: Look for these personal data types (None or empty: none).
+        allow: Personal data values never counted (the requester's own e-mail and name).
+
+    Returns:
+        (start, end, rule or type) byte spans; the earlier, longer one wins an overlap.
+    """
+    found: list[tuple[int, int, str]] = []
+    if secrets:
+        for rule, pattern in SECRET_RULES:
+            found += [(a, b, rule) for a, b in _iter(pattern, data)]
+        for secret in known:
+            if len(secret) < 12:
+                continue
+            raw = secret.encode()
+            at = data.find(raw)
+            while at >= 0:
+                found.append((at, at + len(raw), "deployment_secret"))
+                at = data.find(raw, at + 1)
+    if pii_types:
+        found += _pii_spans(data, pii_types, None, allow)
+    found.sort(key=lambda r: (r[0], -(r[1] - r[0])))
+    out: list[tuple[int, int, str]] = []
+    pos = 0
+    for start, end, rule in found:
+        if start < pos:
+            continue
+        out.append((start, end, rule))
+        pos = end
+    return out
+
+
 def mask(
     text: str,
     *,
@@ -414,27 +460,11 @@ def mask(
         The text, and the rule or type of each value masked.
     """
     data = text.encode("utf-8", "surrogatepass")
-    spans: list[tuple[int, int, str]] = []
-    if secrets:
-        for rule, pattern in SECRET_RULES:
-            spans += [(a, b, rule) for a, b in _iter(pattern, data)]
-        for secret in known:
-            if len(secret) < 12:
-                continue
-            raw = secret.encode()
-            at = data.find(raw)
-            while at >= 0:
-                spans.append((at, at + len(raw), "deployment_secret"))
-                at = data.find(raw, at + 1)
-    if pii_types:
-        spans += _pii_spans(data, pii_types, None, allow)
-    if not spans:
+    found = spans(data, secrets=secrets, known=known, pii_types=pii_types, allow=allow)
+    if not found:
         return text, []
-    spans.sort(key=lambda r: (r[0], -(r[1] - r[0])))
     out, rules, pos = bytearray(), [], 0
-    for start, end, rule in spans:
-        if start < pos:
-            continue
+    for start, end, rule in found:
         out += data[pos:start] + replacement.encode()
         rules.append(rule)
         pos = end

@@ -11,6 +11,10 @@ decoding it (``content-encoding`` stays as the provider sent it). The tokens are
 the stream as it passes: nothing is buffered before the person's tool gets it.
 
 A person's tool that goes away cancels the request to the provider at once.
+
+A masked request (``evokai.gateway.masking``) is the one exception on the way down: its answer goes
+through a transform that puts the real values back in place of the placeholders, so it loses its
+``content-length`` (and its ``content-encoding`` when the transform decompressed it).
 """
 
 from __future__ import annotations
@@ -286,6 +290,7 @@ class Relay(Response):
         upstream: httpx.Response,
         usage: Usage,
         done: Callable[[str], Awaitable[None]],
+        transform: Any = None,
     ) -> None:
         """Hold the provider's answer.
 
@@ -294,13 +299,21 @@ class Relay(Response):
             usage: Reads the tokens from a copy of each chunk.
             done: Called once with the outcome (``forwarded``, ``upstream_error``, ``failed``,
                 ``cancelled``) when the answer has ended, whatever happened.
+            transform: Changes the answer's bytes on the way (``masking.Transform``: ``feed``
+                and ``finish``), or None to pass them as they came.
         """
         self.upstream = upstream
         self.usage = usage
         self.done = done
+        self.transform = transform
         self.status_code = upstream.status_code
         self.background = None
         self.raw_headers = downstream_headers(upstream.headers.raw)
+        if transform is not None:
+            drop = {b"content-length"}
+            if transform.decompresses:
+                drop.add(b"content-encoding")
+            self.raw_headers = [(k, v) for k, v in self.raw_headers if k not in drop]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # ruff: ignore[unused-method-argument]
         """Stream the answer."""
@@ -345,8 +358,11 @@ class Relay(Response):
             })
             async for chunk in self.upstream.aiter_raw():
                 self.usage.feed(chunk)
-                await send({"type": "http.response.body", "body": chunk, "more_body": True})
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
+                out = self.transform.feed(chunk) if self.transform is not None else chunk
+                if out:
+                    await send({"type": "http.response.body", "body": out, "more_body": True})
+            tail = self.transform.finish() if self.transform is not None else b""
+            await send({"type": "http.response.body", "body": tail, "more_body": False})
         except (httpx.HTTPError, OSError) as e:
             log.info("gateway_stream_ended", extra={"error_type": type(e).__name__})
             return "failed" if isinstance(e, httpx.HTTPError) else "cancelled"

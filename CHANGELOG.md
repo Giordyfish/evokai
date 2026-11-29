@@ -21,6 +21,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   are counted per site and day in each instance's heartbeat (no row per connection), and the console's Gateway proxy
   page lists, adds, changes and removes sites with their attempts over 7 days and suggested AI services to block in
   one click. See [the gateway proxy](docs/gateway-proxy.md#other-sites-block-or-pass-unread).
+- Gateway masking: a gateway's policy may say `gateway.action: mask` (default `refuse`), and then an enforced
+  `input.secrets` or `pii.model` no longer refuses a request: every secret and personal identifier of the whole
+  request becomes a placeholder that is stable for the person (`[EMAIL_3f9a1c07]`, a keyed hash, so the provider's
+  prompt cache keeps hitting), and the real values are put back in the answer as it streams, tool call arguments
+  included. The placeholders live in memory only; the person reads a one-line notice the first time, taken out of the
+  history again; the console records `tokenized` events. On the base URL door (Claude Code, Codex) and on the gateway
+  proxy's `anthropic.messages`, `anthropic.count_tokens`, `openai.responses_http` and `openai.codex_ws`; the other
+  adapters refuse and say why ([masking](docs/gateway.md#masking-instead-of-refusing)). The console's gateway
+  **Policy** page sets it.
 
 ### Fixed
 
