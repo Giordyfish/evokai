@@ -10,9 +10,11 @@ system prompt is not the person's.
 The input checks are ``input.size`` (``input.max_chars``), ``input.secrets``, ``pii.model`` (the
 guard's personal data types, ``pii.types``) and ``scope`` (``scope.deny``), each run with a
 linear-time matcher (``evokai.gateway.scan``). In ``monitor`` a check records a security event; in
-``enforce`` it refuses the request. A gateway never masks: changing the request would break the
-provider's prompt cache and the tool's own bookkeeping. The injection and moderation classifiers,
-hidden-text cleaning, tool controls and confirmations do not apply to a gateway.
+``enforce`` it refuses the request, unless the policy says ``gateway.action: mask``: then
+``input.secrets`` and ``pii.model`` record a ``tokenized`` event and the whole request goes on with
+its values replaced by stable placeholders that the answer gets back (``evokai.gateway.masking``,
+``mask_plan``). The injection and moderation classifiers, hidden-text cleaning, tool controls and
+confirmations do not apply to a gateway.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
+from evokai.gateway.masking import Plan
 from evokai.guard.config import Effective
 from evokai.guard.pii import PII_TYPES
 
@@ -79,6 +82,17 @@ class Checked:
     fingerprint: str = ""
     """What the controls looked at (the new text's digest, or the model): a tool that sends the
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
+    mask: Plan | None = None
+    """The request is masked before it goes (``gateway.action: mask``), with this plan."""
+
+    @property
+    def masked_new(self) -> bool:
+        """Whether the new text held values that are masked (the person is told once).
+
+        Returns:
+            True when an input check tokenised something.
+        """
+        return any(e["action"] == "tokenized" for e in self.events)
 
 
 # The new text of a request
@@ -275,6 +289,41 @@ _HINT = (
 )
 
 
+MASKED_CONTROLS = ("input.secrets", "pii.model")
+"""The controls ``gateway.action: mask`` turns from refusing to masking."""
+
+
+def masks(policy: Effective) -> bool:
+    """Whether a gateway's policy masks instead of refusing (``gateway.action: mask``).
+
+    Returns:
+        True when it does.
+    """
+    g = policy.settings.gateway
+    return bool(g and g.action == "mask")
+
+
+def mask_plan(
+    policy: Effective, *, key: bytes, known: tuple[str, ...] = (), own: tuple[str, ...] = ()
+) -> Plan | None:
+    """What a request's masking replaces: the enforced controls' values, when the policy masks.
+
+    Returns:
+        The plan, or None (nothing to mask: the policy refuses, or neither control is enforced).
+    """
+    if not masks(policy):
+        return None
+    secrets_on = policy.enforced("input.secrets")
+    types: frozenset[str] = frozenset()
+    if policy.enforced("pii.model"):
+        s = policy.settings
+        chosen = (s.pii.types if s.pii else None) or PII_TYPES
+        types = frozenset(t for t in chosen if t in PII_TYPES)
+    if not secrets_on and not types:
+        return None
+    return Plan(key, secrets_on, types, known if secrets_on else (), own)
+
+
 def text_checks(
     policy: Effective,
     text: str,
@@ -283,6 +332,7 @@ def text_checks(
     known: tuple[str, ...] = (),
     record: Any = None,
     own: tuple[str, ...] = (),
+    mask: bool = False,
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
 
@@ -294,6 +344,8 @@ def text_checks(
         record: ``record(control, rule, action, details)`` for each control that acts.
         own: The requester's own identifiers (their e-mail, their name): never a ``pii.model``
             finding in their own request (Claude Code puts the person's e-mail in its context).
+        mask: The request is masked (``mask_plan``): ``input.secrets`` and ``pii.model`` in
+            enforce record ``tokenized`` and refuse nothing.
 
     Returns:
         The block of the first enforced control that acts, or None.
@@ -303,6 +355,10 @@ def text_checks(
 
     def act(control: str, rule: str, details: dict[str, Any]) -> bool:
         enforce = policy.enforced(control)
+        if enforce and mask and control in MASKED_CONTROLS:
+            if record is not None:
+                record(control, rule, "tokenized", details)
+            return False
         if record is not None:
             record(control, rule, "blocked" if enforce else "logged", details)
         return enforce
@@ -368,7 +424,14 @@ def evaluate(policy: Effective, text: str, known: tuple[str, ...] = ()) -> dict[
     def record(control: str, _rule: str, action: str, _details: dict[str, Any]) -> None:
         controls[control] = "blocked" if action == "blocked" else "flagged"
 
-    block = text_checks(policy, text, provider="", known=known, record=record)
+    block = text_checks(
+        policy,
+        text,
+        provider="",
+        known=known,
+        record=record,
+        mask=mask_plan(policy, key=b"") is not None,
+    )
     outcome = "blocked" if block else "flagged" if controls else "allowed"
     return {"outcome": outcome, "controls": controls}
 
@@ -391,7 +454,7 @@ def event_rows(
                 control,
                 rule,
                 action,
-                "enforce" if action == "blocked" else "monitor",
+                "enforce" if action in ("blocked", "tokenized") else "monitor",
                 {**details, "provider": provider, "model": model[:120]},
                 severity=SEVERITY.get(control, "medium"),
                 direction="abuse" if control.startswith("abuse.") else "input",

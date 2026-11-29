@@ -38,6 +38,7 @@ from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyser
 from mitmproxy.addons import dns_resolver as dns_addon
 from mitmproxy.master import Master
 
+from evokai.gateway import masking
 from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
 from evokai.gateway.proxy.ca import Authority
@@ -52,6 +53,8 @@ BODY_SLACK = 4
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
+WS_RESTORE = "evokai_ws_restore"
+"""A WebSocket's masked placeholders, put back in the server's messages."""
 
 
 @dataclass
@@ -254,6 +257,8 @@ class EvokaiAddon:
             flow.response = _response(decision.verdict)
         elif isinstance(decision.verdict, Rewrite):
             flow.request.content = decision.verdict.body
+            for name, value in decision.verdict.headers.items():
+                flow.request.headers[name] = value
         if decision.pending is not None:
             flow.metadata["evokai_pending"] = decision.pending
 
@@ -272,20 +277,30 @@ class EvokaiAddon:
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
-        usage = self.proxy.usage(
-            pending,
-            flow.response.headers.get("content-type", ""),
-            flow.response.headers.get("content-encoding", ""),
-        )
-        if usage is None:
+        headers = flow.response.headers
+        content_type = headers.get("content-type", "")
+        encoding = headers.get("content-encoding", "")
+        usage = self.proxy.usage(pending, content_type, encoding)
+        transform = self.proxy.transform(pending, flow.response.status_code, content_type, encoding)
+        if usage is None and transform is None:
             flow.response.stream = True
             return
-        flow.metadata["evokai_usage"] = usage
+        if usage is not None:
+            flow.metadata["evokai_usage"] = usage
+        if transform is not None:
+            # The values go back in: the answer's length changes (and it is decompressed).
+            headers.pop("content-length", None)
+            if transform.decompresses:
+                headers.pop("content-encoding", None)
 
-        def tap(chunk: bytes) -> bytes:
-            if chunk:
+        def tap(chunk: bytes) -> bytes | list[bytes]:
+            if chunk and usage is not None:
                 usage.feed(chunk)
-            return chunk
+            if transform is None:
+                return chunk
+            out = transform.feed(chunk) if chunk else transform.finish()
+            # Never an empty chunk: on HTTP/1.1 it would end the chunked body.
+            return out if out else []
 
         flow.response.stream = tap
 
@@ -340,7 +355,15 @@ class EvokaiAddon:
         if adapter is None:
             return
         if not msg.from_client:
-            self._server_message(flow, adapter, msg.content)
+            content = msg.content
+            restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)
+            if restore is not None:
+                new = restore.message(content)
+                if new is None:
+                    msg.drop()
+                elif new is not content:
+                    msg.content = new
+            self._server_message(flow, adapter, content)
             return
         try:
             verdict = await self.proxy.frame(_request(flow), adapter, msg.content)
@@ -352,6 +375,11 @@ class EvokaiAddon:
             msg.drop()
         elif verdict.replace is not None:
             msg.content = verdict.replace
+        if verdict.restore is not None:
+            restore = flow.metadata.get(WS_RESTORE)
+            if restore is None:
+                restore = flow.metadata[WS_RESTORE] = masking.SocketRestore()
+            restore.add(*verdict.restore)
         if verdict.reply and self.inject is not None:
             for reply in verdict.reply:
                 self.inject(flow, reply)

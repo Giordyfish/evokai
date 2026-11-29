@@ -1,4 +1,4 @@
-import { classifierIn, policyFrom, settingsOf, UNSET, withClassifier } from '../src/security'
+import { classifierIn, gatewayActionIn, policyFrom, settingsOf, UNSET, withClassifier, withGatewayAction } from '../src/security'
 
 test('the policy keeps only what was chosen', () => {
   expect(policyFrom('default', { 'input.injection': 'default', 'output.secrets': 'enforce' }, {})).toEqual({
@@ -26,4 +26,15 @@ test('choosing a classifier changes only its own fields', () => {
   expect(JSON.parse(withClassifier(next!, { maxChars: 12000 })!).injection).toEqual({ threshold: 4, classifier: 'bedrock_guardrails', classifier_max_chars: 12000 })
   expect(JSON.parse(withClassifier('{"injection": {"classifier": "none"}}', { choice: UNSET })!)).toEqual({})
   expect(withClassifier('{oops', { choice: 'none' })).toBeNull()
+})
+
+test("a gateway's action is read from the settings and changes only its own field", () => {
+  expect(gatewayActionIn('{}')).toBe(UNSET)
+  expect(gatewayActionIn('{"gateway": {"action": "mask"}}')).toBe('mask')
+  expect(gatewayActionIn('{"gateway": {"action": "hide"}}')).toBe(UNSET)
+  expect(gatewayActionIn('{oops')).toBeNull()
+  const next = withGatewayAction('{"input": {"max_chars": 400000}}', 'mask')
+  expect(JSON.parse(next!)).toEqual({ input: { max_chars: 400000 }, gateway: { action: 'mask' } })
+  expect(JSON.parse(withGatewayAction(next!, UNSET)!)).toEqual({ input: { max_chars: 400000 } })
+  expect(withGatewayAction('{oops', 'refuse')).toBeNull()
 })

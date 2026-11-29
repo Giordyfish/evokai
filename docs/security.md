@@ -240,6 +240,7 @@ application:
       max_tokens_per_turn: 200000
       loop_threshold: 3
     abuse: {requests_per_minute: 30, runs_per_minute: 120, concurrent_turns: 3, max_turns_per_conversation: 200}
+    gateway: {action: refuse}         # gateways only: or mask (input.secrets and pii.model mask instead of refusing)
   security_event_ttl_days: 90         # default EVOKAI_SECURITY_EVENT_TTL_DAYS (180)
 agents:
   - name: mail-triage
@@ -311,7 +312,8 @@ A policy test is a text and the outcome the guard must give it: for the whole te
 (`controls`), each `allowed` (no control acts), `flagged` (a control records or changes the text, none refuses it) or
 `blocked` (a control refuses it). A test may name the controls the input checks run: `input.size`, `input.encoding`,
 `input.secrets`, `input.injection`, `scope`, and `untrusted.injection` when the policy treats the person's input as
-data; a [gateway](gateway.md)'s tests run the gateway's own checks, and may also name `pii.model`. They run those checks only, offline, with the effective policy (an application's: its own with the system
+data; a [gateway](gateway.md)'s tests run the gateway's own checks, and may also name `pii.model` (with
+`gateway.action: mask`, an enforced `input.secrets` or `pii.model` gives `flagged`: it masks, it does not refuse). They run those checks only, offline, with the effective policy (an application's: its own with the system
 policy's minimums and defaults; the system policy's: what an application that sets nothing gets): never a model and
 never a classifier (the injection classifier and `input.moderation` are not asked), so they cost nothing and store
 no event. A blocking control ends the checks as in a turn: the controls after it are not reached.

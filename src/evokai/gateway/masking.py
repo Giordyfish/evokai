@@ -1,0 +1,1007 @@
+"""Masking on a gateway: placeholders towards the provider, the real values back in the answer.
+
+When a gateway's policy says ``gateway.action: mask``, ``input.secrets`` and ``pii.model`` in
+``enforce`` no longer refuse a request: every secret and personal identifier of the **whole**
+request (the system prompt, the history, the new text, the tools' results and the model's earlier
+tool calls) is replaced by a placeholder such as ``[IBAN_3f9a1c07]``, and the placeholders the
+model writes back are replaced by the real values in its answer, as it streams, tool call
+arguments included. The person and their tools work as if nothing was masked; the provider never
+sees the values.
+
+- **Deterministic.** A placeholder is a keyed hash of the value (HMAC-SHA256 with a key derived
+  from the deployment's signing key, the gateway and the person's key: ``Plan.key``). The tools
+  re-send the whole history with the real values on every request; masking it again gives the
+  same bytes, so the provider's prompt cache keeps hitting. A placeholder names the kind of value
+  and 32 bits of the hash: without the key nobody can tell which value it stands for.
+- **Nothing is stored.** The placeholder to value map of a request lives in memory for as long as
+  its answer streams (on a WebSocket, as long as the connection), and is never logged.
+- **Streaming.** A placeholder split across two chunks is held back until it is whole (at most
+  ``MAX_TOKEN`` characters, from its ``[``), the way the guard's output filter holds a tail.
+- **Thinking is left alone.** Thinking and reasoning blocks carry a signature over their text:
+  they are neither masked nor restored, so the model's own placeholders stay in them.
+- **The notice.** The first answer after a request whose new text held values to mask begins
+  with one line (``NOTICE_MARK``) that says which kinds and how many were masked, never the
+  values. It is taken out of the history again on the next request, so the model never reads it
+  and the prompt cache is not disturbed.
+
+Only the formats this module knows are masked: Anthropic Messages and OpenAI Responses (HTTP,
+SSE and Codex's WebSocket events). A surface in another format refuses instead.
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+import hmac
+import json
+import re
+import zlib
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from evokai.gateway import scan
+from evokai.guard import pii
+
+HEX = 8
+"""Hex characters of the hash in a placeholder (32 bits: a collision between two values of one
+kind in a request is unlikely, and is resolved with a longer placeholder)."""
+LONG_HEX = 16
+TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]{1,39}_(?:[0-9a-f]{8}|[0-9a-f]{16})\]")
+"""A gateway placeholder (only those of the request's own map are ever put back)."""
+MAX_TOKEN = 1 + 40 + 1 + LONG_HEX + 1
+"""The longest placeholder: an open ``[`` longer than this is not one."""
+_OPEN = re.compile(r"\[[A-Za-z0-9_]*")
+NOTICE_MARK = "[Evokai]"
+"""How the notice begins: an assistant text that starts with it loses the notice's line."""
+_NOTICE = re.compile(r"\A\[Evokai\][^\n]*\n\n")
+_SEP = b"\x00"
+"""Between the texts of a request scanned at once: no detector matches across it."""
+MAX_VALUES = 50_000
+"""Placeholders a WebSocket connection remembers (the oldest are forgotten first)."""
+MAX_JSON = 16_000_000
+"""Bytes of a JSON (not streamed) answer read to restore it; a longer one passes unrestored."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a request's masking replaces, from the gateway's policy."""
+
+    key: bytes
+    """The keyed hash's key: per deployment, gateway and person (``GatewayService``)."""
+    secrets: bool
+    """Mask secrets (``input.secrets`` enforced)."""
+    pii_types: frozenset[str]
+    """Mask these personal data types (``pii.model`` enforced; empty: none)."""
+    known: tuple[str, ...] = ()
+    """The deployment's own secrets."""
+    own: tuple[str, ...] = ()
+    """The person's own e-mail and name: never masked in their own requests."""
+
+
+@dataclass
+class Masker:
+    """Masks the texts of one request and remembers each placeholder's value."""
+
+    plan: Plan
+    values: dict[str, str] = field(default_factory=dict)
+    """Placeholder to value (memory only)."""
+    kinds: dict[str, str] = field(default_factory=dict)
+    """Placeholder to the kind of its value (rule or type)."""
+    _by_value: dict[tuple[str, str], str] = field(default_factory=dict)
+
+    def token(self, kind: str, value: str) -> str:
+        """The placeholder of a value.
+
+        Returns:
+            ``[LABEL_xxxxxxxx]`` (16 hex characters when the short one is another value's).
+        """
+        known = self._by_value.get((kind, value))
+        if known is not None:
+            return known
+        digest = hmac.new(
+            self.plan.key, f"{kind}:{value}".encode("utf-8", "surrogatepass"), hashlib.sha256
+        ).hexdigest()
+        label = pii._LABELS.get(kind) or kind.upper()
+        tok = f"[{label}_{digest[:HEX]}]"
+        if self.values.get(tok, value) != value:
+            tok = f"[{label}_{digest[:LONG_HEX]}]"
+        self.values[tok] = value
+        self.kinds[tok] = kind
+        self._by_value[kind, value] = tok
+        return tok
+
+    def counts(self) -> dict[str, int]:
+        """How many distinct values of each kind were masked.
+
+        Returns:
+            Kind to count.
+        """
+        return dict(Counter(self.kinds.values()))
+
+    def texts(self, texts: list[str]) -> list[str]:
+        """Mask many texts with one scan of their bytes (joined by a separator).
+
+        A match that runs across the separator (a private key without its end line) is dropped
+        and the texts it touched are scanned again alone, as if each were scanned by itself.
+
+        Returns:
+            The texts, masked (the same objects when unchanged).
+        """
+        if not texts:
+            return []
+        p = self.plan
+        encoded = [t.encode("utf-8", "surrogatepass") for t in texts]
+        starts: list[int] = []
+        at = 0
+        for e in encoded:
+            starts.append(at)
+            at += len(e) + len(_SEP)
+        data = _SEP.join(encoded)
+        found = scan.spans(
+            data, secrets=p.secrets, known=p.known, pii_types=p.pii_types or None, allow=p.own
+        )
+        per: list[list[tuple[int, int, str]]] = [[] for _ in texts]
+        again: set[int] = set()
+        for start, end, kind in found:
+            i = bisect.bisect_right(starts, start) - 1
+            limit = starts[i] + len(encoded[i])
+            if end <= limit:
+                per[i].append((start - starts[i], end - starts[i], kind))
+                continue
+            j = bisect.bisect_right(starts, end - 1) - 1
+            again.update(range(i, j + 1))
+        out: list[str] = []
+        for i, text in enumerate(texts):
+            spans = per[i]
+            if i in again:
+                spans = scan.spans(
+                    encoded[i],
+                    secrets=p.secrets,
+                    known=p.known,
+                    pii_types=p.pii_types or None,
+                    allow=p.own,
+                )
+            out.append(self._replace(text, encoded[i], spans) if spans else text)
+        return out
+
+    def _replace(self, text: str, data: bytes, spans: list[tuple[int, int, str]]) -> str:
+        del text
+        parts: list[str] = []
+        pos = 0
+        for start, end, kind in spans:
+            parts.append(data[pos:start].decode("utf-8", "surrogatepass"))
+            parts.append(self.token(kind, data[start:end].decode("utf-8", "surrogatepass")))
+            pos = end
+        parts.append(data[pos:].decode("utf-8", "surrogatepass"))
+        return "".join(parts)
+
+
+# The request
+
+
+class _Texts:
+    """The strings of a request to mask: where each one is, so it can be written back."""
+
+    def __init__(self) -> None:
+        self.refs: list[tuple[Any, Any]] = []
+        self.groups: list[tuple[int, int, Callable[[], None]]] = []
+        """(first ref, end ref, write): a JSON string rewritten when one of its refs changed."""
+
+    def add(self, obj: Any, key: Any) -> None:
+        if isinstance(obj[key], str) and obj[key]:
+            self.refs.append((obj, key))
+
+    def walk(self, value: Any) -> None:
+        """Every string inside a JSON value (tool call arguments)."""
+        if isinstance(value, dict):
+            for k in value:
+                if isinstance(value[k], str):
+                    self.add(value, k)
+                else:
+                    self.walk(value[k])
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                if isinstance(v, str):
+                    self.add(value, i)
+                else:
+                    self.walk(v)
+
+    def json_string(self, obj: dict[str, Any], key: str) -> None:
+        """A string that holds JSON (OpenAI's tool call arguments): its own strings are masked."""
+        raw = obj.get(key)
+        if not isinstance(raw, str) or not raw:
+            return
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict | list):
+            self.add(obj, key)
+            return
+        first = len(self.refs)
+        self.walk(parsed)
+
+        def write() -> None:
+            obj[key] = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+
+        self.groups.append((first, len(self.refs), write))
+
+    def mask(self, masker: Masker) -> bool:
+        """Mask every string found and write the changed ones back.
+
+        Returns:
+            Whether anything changed.
+        """
+        if not self.refs:
+            return False
+        old = [obj[key] for obj, key in self.refs]
+        new = masker.texts(old)
+        changed: set[int] = set()
+        for i, ((obj, key), a, b) in enumerate(zip(self.refs, old, new, strict=True)):
+            if a != b:
+                obj[key] = b
+                changed.add(i)
+        for first, end, write in self.groups:
+            if any(first <= i < end for i in changed):
+                write()
+        return bool(changed)
+
+
+def strip_notice(text: str) -> str:
+    """An assistant text without the notice line the gateway put at its start.
+
+    Returns:
+        The text (unchanged when it has no notice).
+    """
+    if not text.startswith(NOTICE_MARK):
+        return text
+    return _NOTICE.sub("", text, count=1)
+
+
+def _anthropic_blocks(blocks: Any, found: _Texts) -> None:
+    for b in blocks if isinstance(blocks, list) else []:
+        if not isinstance(b, dict):
+            continue
+        kind = b.get("type")
+        if kind == "text":
+            found.add(b, "text")
+        elif kind == "tool_result":
+            if isinstance(b.get("content"), str):
+                found.add(b, "content")
+            else:
+                _anthropic_blocks(b.get("content"), found)
+        elif kind == "tool_use":
+            if isinstance(b.get("input"), dict | list):
+                found.walk(b["input"])
+        elif kind == "document":
+            src = b.get("source")
+            if isinstance(src, dict):
+                if src.get("type") == "text":
+                    found.add(src, "data")
+                elif src.get("type") == "content":
+                    _anthropic_blocks(src.get("content"), found)
+        # thinking, redacted_thinking (signed), images and the server tools' results: untouched
+
+
+def _strip_anthropic(message: dict[str, Any]) -> bool:
+    content = message.get("content")
+    if isinstance(content, str):
+        new = strip_notice(content)
+        if new != content and new:
+            message["content"] = new
+            return True
+        return False
+    if not isinstance(content, list):
+        return False
+    for i, b in enumerate(content):
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+            new = strip_notice(b["text"])
+            if new == b["text"]:
+                return False
+            if new:
+                b["text"] = new
+            elif len(content) > 1:
+                del content[i]
+            else:
+                return False
+            return True
+    return False
+
+
+def anthropic_body(body: dict[str, Any], masker: Masker) -> bool:
+    """Mask an Anthropic Messages request in place (and take the notices out of its history).
+
+    Returns:
+        Whether it changed.
+    """
+    found = _Texts()
+    stripped = False
+    system = body.get("system")
+    if isinstance(system, str):
+        found.add(body, "system")
+    else:
+        _anthropic_blocks(system, found)
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "assistant":
+            stripped = _strip_anthropic(m) or stripped
+        if isinstance(m.get("content"), str):
+            found.add(m, "content")
+        else:
+            _anthropic_blocks(m.get("content"), found)
+    return found.mask(masker) or stripped
+
+
+_PARTS = ("input_text", "output_text", "text")
+_OUTPUTS = ("function_call_output", "custom_tool_call_output", "local_shell_call_output")
+
+
+def _responses_parts(item: dict[str, Any], key: str, found: _Texts) -> None:
+    value = item.get(key)
+    if isinstance(value, str):
+        found.add(item, key)
+        return
+    for p in value if isinstance(value, list) else []:
+        if isinstance(p, dict) and p.get("type") in _PARTS:
+            found.add(p, "text")
+
+
+def _strip_responses(item: dict[str, Any]) -> bool:
+    content = item.get("content")
+    if isinstance(content, str):
+        new = strip_notice(content)
+        if new != content and new:
+            item["content"] = new
+            return True
+        return False
+    for p in content if isinstance(content, list) else []:
+        if isinstance(p, dict) and p.get("type") in _PARTS and isinstance(p.get("text"), str):
+            new = strip_notice(p["text"])
+            if new == p["text"] or not new:
+                return False
+            p["text"] = new
+            return True
+    return False
+
+
+def responses_body(body: dict[str, Any], masker: Masker) -> bool:
+    """Mask an OpenAI Responses request in place (and take the notices out of its history).
+
+    Returns:
+        Whether it changed.
+    """
+    found = _Texts()
+    stripped = False
+    if isinstance(body.get("instructions"), str):
+        found.add(body, "instructions")
+    items = body.get("input")
+    if isinstance(items, str):
+        found.add(body, "input")
+        items = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        kind = it.get("type")
+        if kind in (None, "message") and "role" in it:
+            if it.get("role") == "assistant":
+                stripped = _strip_responses(it) or stripped
+            _responses_parts(it, "content", found)
+        elif kind == "function_call":
+            found.json_string(it, "arguments")
+        elif kind == "custom_tool_call" and isinstance(it.get("input"), str):
+            found.add(it, "input")
+        elif kind in _OUTPUTS:
+            _responses_parts(it, "output", found)
+        elif kind == "local_shell_call" and isinstance(it.get("action"), dict):
+            found.walk(it["action"])
+        # reasoning (encrypted, signed) and the provider's own tool items: untouched
+    return found.mask(masker) or stripped
+
+
+@dataclass
+class Masked:
+    """A request after masking."""
+
+    body: bytes | None
+    """The new body, or None when nothing changed (the original bytes go)."""
+    values: dict[str, str]
+    counts: dict[str, int]
+
+
+def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
+    """Mask a parsed request of a known format (``anthropic`` or ``responses``).
+
+    The body is changed in place.
+
+    Returns:
+        The new bytes (when changed) and the placeholders' values.
+    """
+    masker = Masker(plan)
+    changed = (anthropic_body if kind == "anthropic" else responses_body)(body, masker)
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode() if changed else None
+    return Masked(data, masker.values, masker.counts())
+
+
+# Putting the values back
+
+
+def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
+    """Put the real values back in place of known placeholders.
+
+    Args:
+        text: The text.
+        values: Placeholder to value.
+        escape: The text is inside a JSON string (tool call arguments being streamed): each
+            value is escaped as JSON.
+
+    Returns:
+        The text (unknown placeholders stay as they are).
+    """
+    if "[" not in text or not values:
+        return text
+
+    def sub(m: re.Match[str]) -> str:
+        value = values.get(m.group(0))
+        if value is None:
+            return m.group(0)
+        return json.dumps(value, ensure_ascii=False)[1:-1] if escape else value
+
+    return TOKEN.sub(sub, text)
+
+
+def restore_any(value: Any, values: dict[str, str], key: str = "") -> Any:
+    """Put the values back in every string of a JSON value (``arguments`` strings hold JSON).
+
+    Reasoning items and ``encrypted_content`` are left as they are (they are signed).
+
+    Returns:
+        The value.
+    """
+    if isinstance(value, str):
+        return restore(value, values, escape=key == "arguments")
+    if isinstance(value, list):
+        return [restore_any(v, values, key) for v in value]
+    if isinstance(value, dict):
+        if value.get("type") in ("reasoning", "thinking", "redacted_thinking"):
+            return value
+        return {
+            k: v if k in ("encrypted_content", "signature") else restore_any(v, values, k)
+            for k, v in value.items()
+        }
+    return value
+
+
+def held(buffer: str) -> int:
+    """Where a placeholder that is still streaming starts (an open ``[`` that could become one).
+
+    Returns:
+        The index to hold back from (the length when nothing needs holding).
+    """
+    i = buffer.rfind("[")
+    if i < 0:
+        return len(buffer)
+    rest = buffer[i:]
+    if len(rest) > MAX_TOKEN or not _OPEN.fullmatch(rest):
+        return len(buffer)
+    return i
+
+
+class Channels:
+    """Streamed texts (one per content block, tool call...), each holding an open placeholder."""
+
+    def __init__(self, values: dict[str, str]) -> None:
+        """Start with a request's placeholders."""
+        self.values = values
+        self._held: dict[Any, str] = {}
+
+    def push(self, key: Any, text: str, *, escape: bool = False) -> str:
+        """Take a delta of one text.
+
+        Returns:
+            What can go out now, with the values back.
+        """
+        buf = self._held.pop(key, "") + text
+        cut = held(buf)
+        if cut < len(buf):
+            self._held[key] = buf[cut:]
+        return restore(buf[:cut], self.values, escape=escape)
+
+    def flush(self, key: Any, *, escape: bool = False) -> str:
+        """The end of one text: what was held back.
+
+        Returns:
+            The rest, with the values back.
+        """
+        return restore(self._held.pop(key, ""), self.values, escape=escape)
+
+
+def _event_end(buf: bytes) -> tuple[int, int] | None:
+    at = [(i, n) for i, n in ((buf.find(b"\n\n"), 2), (buf.find(b"\r\n\r\n"), 4)) if i >= 0]
+    if not at:
+        return None
+    i, n = min(at)
+    return i, i + n
+
+
+def _sse_data(raw: bytes) -> tuple[str | None, Any]:
+    """An SSE event's name and its data parsed as JSON.
+
+    Returns:
+        (name or None, payload or None when it is not JSON).
+    """
+    name = None
+    data: list[bytes] = []
+    for line in raw.splitlines():
+        if line.startswith(b"event:"):
+            name = line[6:].strip().decode("utf-8", "replace")
+        elif line.startswith(b"data:"):
+            data.append(line[5:].lstrip())
+    if not data:
+        return name, None
+    try:
+        return name, json.loads(b"\n".join(data))
+    except ValueError:
+        return name, None
+
+
+def _sse(name: str | None, payload: dict[str, Any]) -> bytes:
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    head = f"event: {name}\n" if name else ""
+    return f"{head}data: {data}\n\n".encode()
+
+
+class Restore:
+    """What an answer needs to get its values back: the map, the notice, and who to tell."""
+
+    def __init__(
+        self,
+        values: dict[str, str],
+        notice: str | None = None,
+        owe: Callable[[str], None] | None = None,
+    ) -> None:
+        """Hold a request's placeholders.
+
+        Args:
+            values: Placeholder to value.
+            notice: The notice line to put before the answer's text, if any.
+            owe: Called with the notice when the answer had no text to carry it.
+        """
+        self.values = values
+        self.notice = notice
+        self.owe = owe
+        self.notice_used = False
+
+    def take_notice(self) -> str:
+        """The notice, once (an empty text after that).
+
+        Returns:
+            The notice text.
+        """
+        if self.notice and not self.notice_used:
+            self.notice_used = True
+            return self.notice
+        return ""
+
+    def ended(self) -> None:
+        """The answer ended: a notice it could not carry is owed to the next one."""
+        if self.notice and not self.notice_used and self.owe is not None:
+            self.owe(self.notice)
+            self.notice_used = True
+
+
+# Anthropic Messages answers
+
+
+class AnthropicEvents:
+    """Puts the values back in Anthropic Messages stream events."""
+
+    def __init__(self, restore: Restore) -> None:
+        """Start an answer."""
+        self.r = restore
+        self.ch = Channels(restore.values)
+        self.kinds: dict[int, str] = {}
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        """One event.
+
+        Returns:
+            What goes out for it (the raw event when unchanged, nothing when it carries no text
+            yet, or a held tail before a block's end).
+        """
+        if not isinstance(payload, dict):
+            return raw
+        kind = payload.get("type")
+        idx = payload.get("index")
+        if kind == "content_block_start" and isinstance(payload.get("content_block"), dict):
+            block = payload["content_block"]
+            self.kinds[idx] = str(block.get("type") or "")
+            if block.get("type") == "text" and block.get("text"):
+                block["text"] = self.r.take_notice() + restore(block["text"], self.r.values)
+                return _sse(name, payload)
+            return raw
+        if kind == "content_block_delta" and isinstance(payload.get("delta"), dict):
+            delta = payload["delta"]
+            if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                text = self.ch.push(idx, delta["text"])
+                if text:
+                    text = self.r.take_notice() + text
+                if text == delta["text"]:
+                    return raw
+                if not text:
+                    return b""
+                delta["text"] = text
+                return _sse(name, payload)
+            if delta.get("type") == "input_json_delta" and isinstance(
+                delta.get("partial_json"), str
+            ):
+                part = self.ch.push(idx, delta["partial_json"], escape=True)
+                if part == delta["partial_json"]:
+                    return raw
+                if not part:
+                    return b""
+                delta["partial_json"] = part
+                return _sse(name, payload)
+            return raw
+        if kind == "content_block_stop":
+            block = self.kinds.get(idx, "")
+            if block == "text":
+                tail = self.ch.flush(idx)
+                delta = {"type": "text_delta", "text": tail}
+            elif block == "tool_use":
+                tail = self.ch.flush(idx, escape=True)
+                delta = {"type": "input_json_delta", "partial_json": tail}
+            else:
+                return raw
+            if not tail:
+                return raw
+            more = {"type": "content_block_delta", "index": idx, "delta": delta}
+            return _sse("content_block_delta", more) + raw
+        return raw
+
+
+def restore_message(data: Any, restore_: Restore) -> Any:
+    """Put the values back in an Anthropic Messages answer (not streamed).
+
+    Returns:
+        The answer.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("content"), list):
+        return data
+    for b in data["content"]:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "text" and isinstance(b.get("text"), str):
+            b["text"] = restore_.take_notice() + restore(b["text"], restore_.values)
+        elif b.get("type") == "tool_use":
+            b["input"] = restore_any(b.get("input"), restore_.values)
+    return data
+
+
+# OpenAI Responses answers
+
+
+_TEXT_DELTA = "response.output_text.delta"
+_TEXT_DONE = "response.output_text.done"
+_ARGS_DELTA = "response.function_call_arguments.delta"
+_ARGS_DONE = "response.function_call_arguments.done"
+_CUSTOM_DELTA = "response.custom_tool_call_input.delta"
+_CUSTOM_DONE = "response.custom_tool_call_input.done"
+_DELTAS = {
+    _TEXT_DELTA: ("text", "delta", False),
+    _ARGS_DELTA: ("arguments", "delta", True),
+    _CUSTOM_DELTA: ("input", "delta", False),
+}
+_DONES = {
+    _TEXT_DONE: ("text", "text", False),
+    _ARGS_DONE: ("arguments", "arguments", True),
+    _CUSTOM_DONE: ("input", "input", False),
+}
+
+
+class ResponsesEvents:
+    """Puts the values back in OpenAI Responses stream events (SSE data or WebSocket messages).
+
+    One instance serves one answer over HTTP, or every answer of a WebSocket connection.
+    """
+
+    def __init__(self, restore: Restore, *, extra_events: bool = True) -> None:
+        """Start.
+
+        Args:
+            restore: The placeholders and the notice.
+            extra_events: Whether an event may become two (a held tail sent as one more delta
+                before a ``done``); a WebSocket message cannot, so the tail is then in the
+                ``done`` only.
+        """
+        self.r = restore
+        self.ch = Channels(restore.values)
+        self.extra = extra_events
+        self.carrier: tuple[Any, Any] | None = None
+        """The (item id, content index) whose text begins with the notice."""
+        self._last: dict[Any, dict[str, Any]] = {}
+
+    def event(self, payload: Any) -> list[dict[str, Any]] | None:
+        """One event.
+
+        Returns:
+            The events that go out for it (None: unchanged; an empty list: nothing yet).
+        """
+        if not isinstance(payload, dict):
+            return None
+        kind = payload.get("type")
+        if kind in _DELTAS:
+            channel, field_, escape = _DELTAS[kind]
+            value = payload.get(field_)
+            if not isinstance(value, str):
+                return None
+            key = (channel, payload.get("item_id"), payload.get("content_index"))
+            text = self.ch.push(key, value, escape=escape)
+            if channel == "text" and text and (notice := self.r.take_notice()):
+                text = notice + text
+                self.carrier = (payload.get("item_id"), payload.get("content_index"))
+            self._last[key] = payload
+            if text == value:
+                return None
+            if not text:
+                return []
+            return [{**payload, field_: text}]
+        if kind in _DONES:
+            channel, field_, escape = _DONES[kind]
+            key = (channel, payload.get("item_id"), payload.get("content_index"))
+            tail = self.ch.flush(key, escape=escape)
+            last = self._last.pop(key, None)
+            out: list[dict[str, Any]] = []
+            if tail and last is not None and self.extra:
+                out.append({**last, "delta": tail})
+            value = payload.get(field_)
+            if isinstance(value, str):
+                new = restore(value, self.r.values, escape=escape)
+                if channel == "text" and self._carries(payload):
+                    new = (self.r.notice or "") + new
+                payload = {**payload, field_: new}
+            out.append(payload)
+            return out
+        if kind in ("response.content_part.done", "response.content_part.added"):
+            part = payload.get("part")
+            if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]:
+                text = restore(part["text"], self.r.values)
+                if self._carries(payload):
+                    text = (self.r.notice or "") + text
+                return [{**payload, "part": {**part, "text": text}}]
+            return None
+        if kind in ("response.output_item.done", "response.output_item.added"):
+            item = payload.get("item")
+            if isinstance(item, dict):
+                return [{**payload, "item": self._item(item)}]
+            return None
+        if isinstance(payload.get("response"), dict):
+            response = payload["response"]
+            output = response.get("output")
+            if isinstance(output, list) and output:
+                new = [self._item(i) if isinstance(i, dict) else i for i in output]
+                return [{**payload, "response": {**response, "output": new}}]
+        return None
+
+    def _carries(self, payload: dict[str, Any]) -> bool:
+        return self.carrier is not None and self.carrier == (
+            payload.get("item_id"),
+            payload.get("content_index"),
+        )
+
+    def _item(self, item: dict[str, Any]) -> dict[str, Any]:
+        new = restore_any(item, self.r.values)
+        if self.carrier is not None and item.get("id") == self.carrier[0]:
+            content = new.get("content")
+            ci = self.carrier[1] or 0
+            if isinstance(content, list) and ci < len(content) and isinstance(content[ci], dict):
+                part = content[ci]
+                if isinstance(part.get("text"), str) and not part["text"].startswith(NOTICE_MARK):
+                    content[ci] = {**part, "text": (self.r.notice or "") + part["text"]}
+        return new
+
+
+def restore_response(data: Any, restore_: Restore) -> Any:
+    """Put the values back in an OpenAI Responses answer (not streamed).
+
+    Returns:
+        The answer.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("output"), list):
+        return data
+    data = {**data, "output": restore_any(data["output"], restore_.values)}
+    for item in data["output"]:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for part in item.get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                part["text"] = restore_.take_notice() + str(part.get("text") or "")
+                return data
+    return data
+
+
+# Answers as bytes
+
+
+class Transform:
+    """An answer's bytes with the values back: streamed (SSE) or whole (JSON)."""
+
+    def __init__(self, kind: str, restore: Restore, *, sse: bool, encoding: str = "") -> None:
+        """Start.
+
+        Args:
+            kind: ``anthropic`` or ``responses``.
+            restore: The placeholders and the notice.
+            sse: A stream of events, else a JSON body.
+            encoding: ``gzip`` or ``deflate``: the provider's bytes are decompressed first (the
+                answer then goes without its ``content-encoding``).
+        """
+        self.kind = kind
+        self.r = restore
+        self.sse = sse
+        self._inflate: Any = None
+        if encoding in ("gzip", "x-gzip"):
+            self._inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == "deflate":
+            self._inflate = zlib.decompressobj()
+        self._buf = b""
+        self._too_long = False
+        self.anthropic = AnthropicEvents(restore) if kind == "anthropic" else None
+        self.responses = None if kind == "anthropic" else ResponsesEvents(restore)
+
+    @property
+    def decompresses(self) -> bool:
+        """Whether the answer goes out decompressed (without its ``content-encoding``).
+
+        Returns:
+            True for a gzip or deflate answer.
+        """
+        return self._inflate is not None
+
+    def feed(self, chunk: bytes) -> bytes:
+        """Take a chunk of the provider's answer.
+
+        Returns:
+            What goes to the tool now.
+        """
+        if self._inflate is not None and chunk:
+            chunk = self._inflate.decompress(chunk)
+        if not self.sse:
+            if self._too_long:
+                return chunk
+            self._buf += chunk
+            if len(self._buf) > MAX_JSON:
+                self._too_long = True
+                out, self._buf = self._buf, b""
+                return out
+            return b""
+        self._buf += chunk
+        out: list[bytes] = []
+        while (cut := _event_end(self._buf)) is not None:
+            raw, self._buf = self._buf[: cut[1]], self._buf[cut[1] :]
+            out.append(self._event(raw))
+        return b"".join(out)
+
+    def finish(self) -> bytes:
+        """The answer ended.
+
+        Returns:
+            What is left to send.
+        """
+        tail = b""
+        if self._inflate is not None:
+            tail = self._inflate.flush()
+        if not self.sse:
+            body, self._buf = self._buf + tail, b""
+            if self._too_long or not body:
+                self.r.ended()
+                return body
+            try:
+                data = json.loads(body)
+            except ValueError:
+                self.r.ended()
+                return body
+            fixed = (
+                restore_message(data, self.r)
+                if self.kind == "anthropic"
+                else restore_response(data, self.r)
+            )
+            self.r.ended()
+            return json.dumps(fixed, ensure_ascii=False, separators=(",", ":")).encode()
+        self._buf += tail
+        rest, self._buf = self._buf, b""
+        out = self._event(rest) if rest.strip() else rest
+        self.r.ended()
+        return out
+
+    def _event(self, raw: bytes) -> bytes:
+        name, payload = _sse_data(raw)
+        if payload is None:
+            return raw
+        if self.anthropic is not None:
+            return self.anthropic.event(name, payload, raw)
+        events = self.responses.event(payload) if self.responses is not None else None
+        if events is None:
+            return raw
+        return b"".join(_sse(e.get("type") if name else None, e) for e in events)
+
+
+def transform(kind: str, restore_: Restore, content_type: str, encoding: str) -> Transform | None:
+    """The transform of an answer, when its format can carry the values back.
+
+    Returns:
+        The transform, or None (the answer passes as it came: an error, another format, or an
+        encoding that cannot be read).
+    """
+    ct = content_type.lower()
+    enc = encoding.strip().lower()
+    if enc not in ("", "identity", "gzip", "x-gzip", "deflate"):
+        return None
+    if ct.startswith("text/event-stream"):
+        return Transform(kind, restore_, sse=True, encoding=enc)
+    if ct.startswith("application/json"):
+        return Transform(kind, restore_, sse=False, encoding=enc)
+    if not ct.strip():
+        # ChatGPT's Codex backend streams without a content type.
+        return Transform(kind, restore_, sse=True, encoding=enc)
+    return None
+
+
+class SocketRestore:
+    """The values of a WebSocket connection's requests, put back in the server's messages."""
+
+    def __init__(self) -> None:
+        """Start with no placeholders."""
+        self.restore = Restore({})
+        self.events = ResponsesEvents(self.restore, extra_events=False)
+
+    def add(self, values: dict[str, str], notice: str | None) -> None:
+        """A request of the connection was masked: its placeholders and its notice."""
+        v = self.restore.values
+        v.update(values)
+        while len(v) > MAX_VALUES:
+            v.pop(next(iter(v)))
+        if notice:
+            self.restore.notice = notice
+            self.restore.notice_used = False
+            self.events.carrier = None
+
+    def message(self, content: bytes) -> bytes | None:
+        """A message from the server.
+
+        Returns:
+            The new message, the same bytes when unchanged, or None to drop it (it carried only
+            the start of a placeholder; the rest follows).
+        """
+        if not self.restore.values and not self.restore.notice:
+            return content
+        try:
+            payload = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            return content
+        events = self.events.event(payload)
+        if events is None:
+            return content
+        if not events:
+            return None
+        return json.dumps(events[-1], ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def notice_items(counts: dict[str, int]) -> str:
+    """The kinds and counts of a notice (``2 email, 1 aws_access_key``).
+
+    Returns:
+        The text.
+    """
+    return ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
+
+
+def notice_line(text: str) -> str:
+    """The notice as it opens an answer: one line after the mark, then a blank line.
+
+    Returns:
+        The line.
+    """
+    return f"{NOTICE_MARK} {' '.join(text.split())}\n\n"

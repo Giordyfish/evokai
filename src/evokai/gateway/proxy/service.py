@@ -14,7 +14,9 @@ In order, for a request an adapter handles:
    the default gateway (``EVOKAI_PROXY_DEFAULT_GATEWAY``), whose rules, records and retention then
    apply; ``record`` without a default gateway blocks;
 4. the gateway's checks (provider, model, data protection, rate, caps, the input checks on the new
-   text); a refusal is the adapter's (a synthetic answer or a rewrite);
+   text); a refusal is the adapter's (a synthetic answer or a rewrite). With ``gateway.action:
+   mask`` an adapter that knows its format (``Adapter.masks``) forwards the request masked and
+   its answer gets the values back (``evokai.gateway.masking``); any other refuses, saying so;
 5. one usage row per model request, when its answer ends.
 """
 
@@ -33,7 +35,7 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, scan
+from evokai.gateway import checks, masking, scan
 from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -115,6 +117,8 @@ class Pending:
     size: int
     t0: float
     usage: bool = False
+    restore: tuple[str, masking.Restore] | None = None
+    """A masked request: its format and what its answer needs to get the values back."""
 
 
 @dataclass
@@ -642,6 +646,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
+            mask=bool(adapter.masks),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -657,7 +662,14 @@ class ProxyService:
                 found.offending = (
                     self._offending(who.gw, found.parts, provider, who.person.own()) or None
                 )
-            verdict = adapter.refuse(req, found, texts, texts.refusal(block.control, found.model))
+            refusal = texts.refusal(block.control, found.model)
+            if (
+                not adapter.masks
+                and block.control in checks.MASKED_CONTROLS
+                and checks.masks(self.svc.guard.policy(who.gw))
+            ):
+                refusal += " " + texts.get("mask_unsupported")
+            verdict = adapter.refuse(req, found, texts, refusal)
             decision.verdict = verdict
             if found.record:
                 # Off the request's path, as every record: the database never delays a person.
@@ -680,9 +692,25 @@ class ProxyService:
                 extra={"adapter": adapter.name, "control": block.control, "surface": found.surface},
             )
             return decision
+        restore = None
+        if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
+            masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+            if masked.body is not None:
+                decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
+            if found.record and not found.count:
+                r = await self.gws.restore_for(who.gw, who.person, checked, masked)
+                restore = (adapter.masks, r)
         if found.record:
             decision.pending = Pending(
-                who.gw, who.person, provider, found.model, found.surface, size, t0, found.usage
+                who.gw,
+                who.person,
+                provider,
+                found.model,
+                found.surface,
+                size,
+                t0,
+                found.usage,
+                restore,
             )
         return decision
 
@@ -827,6 +855,27 @@ class ProxyService:
             )
         )
 
+    @staticmethod
+    def transform(
+        pending: Pending, status: int, content_type: str, encoding: str
+    ) -> masking.Transform | None:
+        """What puts the values back in a masked request's answer.
+
+        Returns:
+            The transform, or None (not masked, an error answer, or a format it cannot read).
+        """
+        if pending.restore is None:
+            return None
+        kind, restore = pending.restore
+        out = None
+        if status < 400 and (restore.values or restore.notice):
+            out = masking.transform(kind, restore, content_type, encoding)
+            if out is None:
+                log.warning("proxy_mask_not_restored", extra={"surface": pending.surface})
+        if out is None:
+            restore.ended()
+        return out
+
     def usage(self, pending: Pending, content_type: str, encoding: str) -> Usage | None:
         """A reader of the answer's token counts, when the surface's answers carry them.
 
@@ -911,6 +960,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
+            mask=bool(adapter.masks),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -922,12 +972,23 @@ class ProxyService:
             self.gws._later(self.svc.guard.store_events(events))
         size = len(content)
         if checked.block is None:
+            replace = restore = None
+            if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
+                masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+                replace = masked.body
+                notice = None
+                if found.record:
+                    r = await self.gws.restore_for(who.gw, who.person, checked, masked)
+                    notice = r.notice
+                restore = (masked.values, notice)
             if not found.record:
-                return Frame()
+                return Frame(replace=replace, restore=restore)
             return Frame(
+                replace=replace,
+                restore=restore,
                 pending=Pending(
                     who.gw, who.person, provider, found.model, found.surface, size, t0, found.usage
-                )
+                ),
             )
         block = checked.block
         if found.parts:

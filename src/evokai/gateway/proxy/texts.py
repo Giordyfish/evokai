@@ -1,4 +1,4 @@
-"""What people read when the proxy refuses or rewrites: English and Italian.
+"""What people read when a gateway refuses, rewrites or masks: English and Italian.
 
 The language is the gateway's (``defaults.locale``; another language falls back to English), or
 ``EVOKAI_PROXY_LOCALE`` when no gateway is known. A gateway may replace any text in its settings
@@ -51,6 +51,11 @@ TEXTS: dict[str, dict[str, str]] = {
             "⛔ Request too large for the company policy (over {mb} MB): send less at once."
         ),
         "contact": "IT",
+        "masked": (
+            "The model saw placeholders instead of {items} (company policy); the real values "
+            "are back in this answer and in what your tools receive."
+        ),
+        "mask_unsupported": "This app's format cannot be masked, so the request was not sent.",
         "reason.input.secrets": "a secret or credential",
         "reason.pii.model": "personal data",
         "reason.scope": "a topic the policy does not allow",
@@ -99,6 +104,14 @@ TEXTS: dict[str, dict[str, str]] = {
             "alla volta."
         ),
         "contact": "l'IT",
+        "masked": (
+            "Il modello ha visto dei segnaposto al posto di {items} (policy aziendale); i valori "
+            "reali sono tornati in questa risposta e in ciò che ricevono i tuoi strumenti."
+        ),
+        "mask_unsupported": (
+            "Il formato di questa app non consente di mascherare i dati, quindi la richiesta non "
+            "è stata inviata."
+        ),
         "reason.input.secrets": "un segreto o una credenziale",
         "reason.pii.model": "dati personali",
         "reason.scope": "un argomento che la policy non consente",

@@ -2894,6 +2894,29 @@
         "title": "GatewayChange",
         "type": "object"
       },
+      "GatewaySettings": {
+        "additionalProperties": false,
+        "description": "What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.\n\nOnly gateways read it (``evokai.gateway``); an application's policy may carry it to no effect.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "refuse",
+                  "mask"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          }
+        },
+        "title": "GatewaySettings",
+        "type": "object"
+      },
       "GdprAnswers": {
         "additionalProperties": false,
         "description": "GDPR statements and overrides of what the configuration suggests.",
@@ -5535,6 +5558,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AbuseSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GatewaySettings"
               },
               {
                 "type": "null"

@@ -122,9 +122,11 @@ class Answer:
 
 @dataclass
 class Rewrite:
-    """The request forwarded with another body (the real model says the refusal)."""
+    """The request forwarded with another body (the model says the refusal, or it is masked)."""
 
     body: bytes
+    headers: dict[str, str] = field(default_factory=dict)
+    """Request headers to set as well (a masked request asks for an answer it can read)."""
 
 
 Verdict = Answer | Rewrite
@@ -140,6 +142,9 @@ class Frame:
     """Messages sent back to the app (a refusal in the server's own event format)."""
     pending: Any = None
     """A model request to record when the server says its answer ended (``ProxyService``)."""
+    restore: Any = None
+    """A masked message: (placeholder values, notice) for the server's answers on this
+    WebSocket (``masking.SocketRestore``)."""
 
 
 def json_answer(status: int, data: Any, **headers: str) -> Answer:
@@ -174,6 +179,9 @@ class Adapter:
     """The gateway provider whose switch and checks apply (``anthropic``, ``openai``)."""
     mask: ClassVar[bool] = False
     """Matched values are masked instead of the request being refused."""
+    masks: ClassVar[str] = ""
+    """The request format ``gateway.action: mask`` can mask and restore (``anthropic``,
+    ``responses``); empty: this surface refuses instead."""
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.
@@ -243,6 +251,8 @@ class FrameAdapter:
     """The WebSocket carries no session of its own: the identity seen last from the same PC."""
     event_surface: ClassVar[str] = ""
     """The surface named in the security events (empty: the inspection's)."""
+    masks: ClassVar[str] = ""
+    """The message format ``gateway.action: mask`` can mask and restore; empty: refuse."""
 
     def matches(self, host: str, path: str) -> bool:
         """Whether this adapter reads a WebSocket.

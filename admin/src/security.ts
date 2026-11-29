@@ -61,3 +61,33 @@ export function withClassifier(json: string, patch: { choice?: ClassifierChoice 
   else delete out.injection
   return JSON.stringify(out, null, 2)
 }
+
+/** What a gateway does with an enforced `input.secrets` or `pii.model` finding (`gateway.action`). */
+export const GATEWAY_ACTIONS = ['refuse', 'mask'] as const
+export type GatewayAction = (typeof GATEWAY_ACTIONS)[number]
+
+/** The gateway action in the settings JSON (UNSET when it says none), or null when the JSON is not valid. */
+export function gatewayActionIn(json: string): GatewayAction | typeof UNSET | null {
+  let parsed: unknown
+  try {
+    parsed = json.trim() ? JSON.parse(json) : {}
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const raw = (parsed as { gateway?: { action?: unknown } }).gateway?.action
+  return (GATEWAY_ACTIONS as readonly unknown[]).includes(raw) ? (raw as GatewayAction) : UNSET
+}
+
+/** The settings JSON with the gateway action changed (UNSET removes it); null when the JSON is not valid. */
+export function withGatewayAction(json: string, choice: GatewayAction | typeof UNSET): string | null {
+  if (gatewayActionIn(json) === null) return null
+  const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
+  const gw = { ...((settings.gateway as Record<string, unknown> | undefined) ?? {}) }
+  if (choice === UNSET) delete gw.action
+  else gw.action = choice
+  const out = { ...settings }
+  if (Object.keys(gw).length) out.gateway = gw
+  else delete out.gateway
+  return JSON.stringify(out, null, 2)
+}

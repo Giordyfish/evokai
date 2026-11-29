@@ -6464,6 +6464,16 @@ export interface components {
             tokens_per_month?: number | null;
         };
         /**
+         * GatewaySettings
+         * @description What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.
+         *
+         *     Only gateways read it (``evokai.gateway``); an application's policy may carry it to no effect.
+         */
+        GatewaySettings: {
+            /** Action */
+            action?: ("refuse" | "mask") | null;
+        };
+        /**
          * GdprAnswers
          * @description GDPR statements and overrides of what the configuration suggests.
          */
@@ -7564,6 +7574,7 @@ export interface components {
          */
         SecurityPolicy: {
             abuse?: components["schemas"]["AbuseSettings"] | null;
+            gateway?: components["schemas"]["GatewaySettings"] | null;
             injection?: components["schemas"]["InjectionSettings"] | null;
             input?: components["schemas"]["InputSettings"] | null;
             links?: components["schemas"]["LinkSettings"] | null;
