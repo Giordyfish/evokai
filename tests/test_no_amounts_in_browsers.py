@@ -36,6 +36,7 @@ async def test_the_console_gets_shares_of_the_caps_never_amounts(env: Env) -> No
     env.script.add("function:primary", [Tool("orders_month", {"period": "2026-10"})], ["Ok."])
     tok = await env.token()
     await env.chat(tok["token"], text="ottobre?")
+    await env.settled(tok["conversationId"])  # the console reads the turn's row
     console = {"X-Evokai-Console": "1"}
     login = await env.client.post("/agent/v1/console/login", json={"key": env.admin_key})
     assert login.status_code == 204

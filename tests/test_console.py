@@ -10,7 +10,7 @@ import pytest
 import evokai.core.util as util
 from evokai.api.console_routes import _migration_head
 from evokai.main import create_app
-from tests.conftest import Env, Tool
+from tests.conftest import Env, Tool, parse_sse
 
 CONSOLE = {"X-Evokai-Console": "1"}
 OPERATOR_KEY = "evk_op_test_operator_key_0123456789"  # gitleaks:allow
@@ -136,6 +136,7 @@ async def test_console_views_versions_mcp_test_and_conversations(env: Env) -> No
         headers={"Authorization": f"Bearer {tok}", "Origin": "http://evokai"},
     )
     assert r.status_code == 200
+    await env.settled(parse_sse(r.text)[-1]["conversationId"])
     items = (await env.client.get("/agent/v1/admin/conversations", headers=CONSOLE)).json()
     assert items["storage"] == "evokai" and items["items"][0]["subject"] == "ada"
     one = await env.client.get(
@@ -300,6 +301,7 @@ async def test_activity_usage_summary_skill_and_mcp_details(env: Env) -> None:
     env.script.add("function:primary", ["Ciao."])
     tok = await env.token(tags=["team:ops"])
     await env.chat(tok["token"], text="Ciao")
+    await env.settled(tok["conversationId"])  # the summary reads the turn's row
     adm = {"Authorization": f"Bearer {env.admin_key}"}
     await env.client.patch(
         "/agent/v1/admin/grants",

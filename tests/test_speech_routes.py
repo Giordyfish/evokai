@@ -7,6 +7,9 @@ import base64
 import io
 import itertools
 import json
+import sys
+import threading
+import traceback
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -283,6 +286,16 @@ async def test_engines_are_chosen_by_the_token_within_the_grants(senv: Env) -> N
 # ── the streaming socket, driven over ASGI ──────────────────────────────────────────────────────
 
 
+OPEN_STALL_SECONDS = 4
+OPEN_TIMEOUT_SECONDS = 10
+
+
+def _print_threads() -> None:
+    for ident, frame in sys._current_frames().items():
+        print(f"thread {ident} while a socket handshake waits:", file=sys.stderr)
+        traceback.print_stack(frame, file=sys.stderr)
+
+
 class Socket:
     """A WebSocket client over an ASGI app, without a network."""
 
@@ -315,7 +328,21 @@ class Socket:
 
         self.task = asyncio.create_task(self.app(self.scope, receive, send))
         await self.inbox.put({"type": "websocket.connect"})
-        return await asyncio.wait_for(self.outbox.get(), 10)
+        # The handshake takes milliseconds. On CI it once took over 10 s, also for a socket refused
+        # before any work, and never locally: a slow handshake prints every thread's stack while
+        # it waits, and a timeout every task's, so the next one names what held the loop.
+        # (A thread, not faulthandler: its one timer is pytest's hang watchdog.)
+        stall = threading.Timer(OPEN_STALL_SECONDS, _print_threads)
+        stall.daemon = True
+        stall.start()
+        try:
+            return await asyncio.wait_for(self.outbox.get(), OPEN_TIMEOUT_SECONDS)
+        except TimeoutError:
+            for task in asyncio.all_tasks():
+                task.print_stack(file=sys.stderr)
+            raise
+        finally:
+            stall.cancel()
 
     async def refused(self) -> int:
         """Open, expecting the server to accept and close at once (so browsers see the code).
