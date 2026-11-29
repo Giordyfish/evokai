@@ -10,7 +10,9 @@ Three sets:
 - the **check host** ``evokai.check``: the proxy answers it itself (is this PC going through the
   proxy, and as whom).
 
-Any other host is refused with 403: the proxy is never an open proxy. The CA's Name Constraints
+Any other host is refused with 403: the proxy is never an open proxy. An administrator may add
+sites outside the catalogue to block or to pass unread (``evokai.gateway.proxy.sites``); neither
+opens TLS. The CA's Name Constraints
 (``evokai.gateway.proxy.ca``) cover every provider's domains here plus the check host, so turning a
 provider on later needs no new CA.
 """
@@ -144,26 +146,57 @@ def is_tunnelled(host: str) -> bool:
     return any(h.matches(host) for h in TUNNELLED)
 
 
-def pac(hosts: Iterable[Host], address: str, *, fallback: str = "block") -> str:
-    """The PAC file: the catalogue's hosts and the check host go to the proxy, the rest direct.
+def pac(
+    hosts: Iterable[Host],
+    address: str,
+    *,
+    fallback: str = "block",
+    blocked: Iterable[Host] = (),
+    passed: Iterable[Host] = (),
+) -> str:
+    """The PAC file: the catalogue's hosts, the listed sites and the check host go to the proxy.
+
+    Exact names are tested first, then domains from the longest, so an exact site wins over a
+    wildcard as it does in the proxy (``sites.SiteList``). A passed site goes to the proxy over
+    HTTPS only (the proxy tunnels port 443 alone): plain HTTP to it stays direct. A blocked site
+    names only the proxy whatever the fallback: an unreachable proxy never opens it.
 
     Args:
         hosts: The intercepted hosts.
         address: The proxy's ``host:port`` as PCs reach it.
         fallback: ``block`` (only the proxy) or ``direct`` (direct when it cannot be reached).
+        blocked: The sites the proxy refuses (``sites.BLOCK``).
+        passed: The sites the proxy tunnels unread (``sites.PASS``).
 
     Returns:
         The JavaScript of the PAC file.
     """
     target = f"PROXY {address}" + ("; DIRECT" if fallback == "direct" else "")
-    exact = sorted({h.name for h in hosts if not h.wildcard} | {CHECK_HOST})
-    domains = sorted({h.name for h in hosts if h.wildcard})
+    to_proxy = f'"{target}"'
+    only_proxy = f'"PROXY {address}"'
+    https_only = f'(https ? "{target}" : "DIRECT")'
+    rules: dict[tuple[str, bool], str] = {}
+    for h in passed:
+        rules[h.name, h.wildcard] = https_only
+    for h in blocked:
+        rules[h.name, h.wildcard] = only_proxy
+    for h in hosts:
+        rules[h.name, h.wildcard] = to_proxy
+    rules[CHECK_HOST, False] = to_proxy
+    exact = sorted((name, r) for (name, wild), r in rules.items() if not wild)
+    domains = sorted(
+        ((name, r) for (name, wild), r in rules.items() if wild),
+        key=lambda x: (-len(x[0]), x[0]),
+    )
     lines = [
-        "// Evokai gateway proxy: AI hosts go through the company proxy, everything else direct.",
+        "// Evokai gateway proxy: AI hosts and listed sites go through the company proxy,",
+        "// everything else direct.",
         "function FindProxyForURL(url, host) {",
         "  host = host.toLowerCase();",
     ]
-    lines += [f'  if (host == "{name}") return "{target}";' for name in exact]
-    lines += [f'  if (dnsDomainIs(host, ".{name}")) return "{target}";' for name in domains]
+    if any(r == https_only for _, r in exact + domains):
+        lines.append('  var https = shExpMatch(url, "https:*");')
+    lines += [f'  if (host == "{name}") return {r};' for name, r in exact]
+    lines += [f'  if (dnsDomainIs(host, ".{name}")) return {r};' for name, r in domains]
     lines += ['  return "DIRECT";', "}", ""]
     return "\n".join(lines)

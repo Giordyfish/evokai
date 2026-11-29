@@ -34,7 +34,7 @@ from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
 from evokai.gateway import checks, scan
-from evokai.gateway.proxy import catalogue
+from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
     Answer,
@@ -65,6 +65,8 @@ from evokai.gateway.proxy.identity import (
     github_key,
     mask_email,
 )
+from evokai.gateway.proxy.sites import SiteList
+from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
 from evokai.identity.models import GatewayPerson
@@ -72,10 +74,13 @@ from evokai.identity.models import GatewayPerson
 log = logging.getLogger("evokai.gateway.proxy")
 
 SETTING = "proxy"
-"""The console setting that overrides ``allowed_orgs``, ``unidentified`` and ``default_gateway``."""
+"""The console setting that overrides ``allowed_orgs``, ``unidentified``, ``default_gateway`` and
+``sites``."""
 REFRESH_SECONDS = 30
 """How often the providers enabled on gateways and the console setting are read again."""
 EVENT_ONCE_SECONDS = 300
+SITE_LOG_SECONDS = 300
+"""A listed site's attempt is logged once per site, action and PC address in this time."""
 PERSON_TTL = 30
 LEARN_CLAUDE = "claude_account"
 LEARN_PROFILE = "oauth_profile"
@@ -143,6 +148,8 @@ class Settings:
     unidentified: str = "block"
     default_gateway: str | None = None
     """The default gateway's id, once resolved from its slug or id."""
+    sites: SiteList = field(default_factory=SiteList)
+    """The sites outside the catalogue, blocked or passed unread."""
 
 
 class ProxyService:
@@ -175,6 +182,12 @@ class ProxyService:
         self.settings = Settings(
             allowed_orgs={k: list(v) for k, v in (s.proxy_allowed_orgs or {}).items()},
             unidentified=s.proxy_unidentified,
+            sites=SiteList(sites.parse(s.proxy_sites, strict=False)),
+        )
+        self.site_counts = SiteCounts()
+        """Attempts per listed site and day (written with the heartbeat, ``status.beat``)."""
+        self._site_logged: TtlCache[tuple[str, str, str], bool] = TtlCache(
+            max_items=20_000, ttl_seconds=SITE_LOG_SECONDS
         )
         self.floor = m.Application(
             id="",
@@ -243,6 +256,7 @@ class ProxyService:
             allowed_orgs={str(k): [str(x) for x in v or []] for k, v in orgs.items()},
             unidentified=mode,
             default_gateway=default_id,
+            sites=SiteList(sites.effective(s, stored)),
         )
 
     async def run_refresh(self) -> None:
@@ -262,6 +276,9 @@ class ProxyService:
     def connect(self, host: str, port: int) -> str | None:
         """What a ``CONNECT`` (or a plain request) to a host gets.
 
+        The catalogue comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
+        refused. Only port 443 is ever opened or tunnelled.
+
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
         """
@@ -274,7 +291,40 @@ class ProxyService:
             return "intercept"
         if catalogue.is_tunnelled(host):
             return "tunnel"
+        site = self.settings.sites.match(host)
+        if site is not None and site.action == sites.PASS:
+            return "tunnel"
         return None
+
+    def note_site(self, host: str, client: str) -> str | None:
+        """Count an attempt on a listed site (a ``CONNECT``, or a plain request), never its content.
+
+        Counted per site and day in memory (``SiteCounts``, written with the heartbeat: no row per
+        attempt), and logged with the PC's address once per site, action and address every
+        ``SITE_LOG_SECONDS``.
+
+        Returns:
+            The site's action, or None for a host that is not listed (or is in the catalogue).
+        """
+        host = host.lower().rstrip(".")
+        if (
+            host == catalogue.CHECK_HOST
+            or any(h.matches(host) for h in self.hosts)
+            or catalogue.is_tunnelled(host)
+        ):
+            return None
+        site = self.settings.sites.match(host)
+        if site is None:
+            return None
+        self.site_counts.note(site.entry, site.action, self.clock())
+        key = (host, site.action, client or "")
+        if self._site_logged.get(key) is None:
+            self._site_logged.set(key, True)
+            log.info(
+                "proxy_site_" + ("passed" if site.action == sites.PASS else "blocked"),
+                extra={"host": host, "site": site.entry, "client": client or ""},
+            )
+        return site.action
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.

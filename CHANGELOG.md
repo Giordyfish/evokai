@@ -8,6 +8,25 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- The gateway proxy's other sites: hosts outside the AI catalogue that the PAC sends to the proxy, each `block`
+  (the proxy refuses the `CONNECT` with 403; the PAC never lets it fall back to `DIRECT`) or `pass` (tunnelled
+  without opening TLS, port 443 only, HTTPS only in the PAC). Neither opens TLS, so the CA does not change; reading a
+  listed site's content is not supported. A site is an exact name or `*.domain` (subdomains only, as the catalogue's
+  wildcards and the PAC's `dnsDomainIs`); names are normalised (lowercase, no trailing dot, IDNA) and refused with a
+  400 and a code when invalid, an IP address, a wildcard over a public suffix (`*.com`, `*.co.uk`), part of the
+  catalogue, duplicated, or past 500. Set in `EVOKAI_PROXY_SITES` (JSON) or the `sites` of the `proxy` console
+  setting, which overrides it (`PUT /v1/admin/proxy/settings`; left out of a save, the saved list is kept). Attempts
+  are counted per site and day in each instance's heartbeat (no row per connection), and the console's Gateway proxy
+  page lists, adds, changes and removes sites with their attempts over 7 days and suggested AI services to block in
+  one click. See [the gateway proxy](docs/gateway-proxy.md#other-sites-block-or-pass-unread).
+
+### Fixed
+
+- The gateway proxy tunnels a connection unread only when both the `CONNECT`'s host and the TLS name (SNI) are
+  tunnelled: a `CONNECT` to a host it reads can no longer become a tunnel by naming a tunnelled host in SNI.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

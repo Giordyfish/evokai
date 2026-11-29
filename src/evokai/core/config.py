@@ -342,6 +342,11 @@ class Settings(BaseSettings):
     """``EVOKAI_PROXY_ALLOWED_ORGS``: per provider, the organisations whose accounts may pass
     (JSON, ``{"anthropic": ["<org uuid>"]}``); a provider not listed is not checked. The ``proxy``
     console setting overrides it."""
+    proxy_sites: list[dict[str, str]] = Field(default_factory=list)
+    """``EVOKAI_PROXY_SITES``: sites outside the catalogue the PAC sends to the proxy, each blocked
+    (refused) or passed (tunnelled unread, counted): JSON, ``[{"host": "chat.example.com",
+    "action": "block"}, {"host": "*.example.org", "action": "pass"}]``. Invalid entries are skipped
+    with a warning. The ``sites`` of the ``proxy`` console setting override it."""
     proxy_contact: str = ""
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"

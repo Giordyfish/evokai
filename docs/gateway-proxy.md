@@ -32,8 +32,9 @@ console's **Gateways → Connect → Company network** shows the same steps with
                                          accounts only from the egress IP: no way around the proxy
 ```
 
-- **The PC** trusts the proxy's root and sends only the AI providers' hosts to the proxy (the PAC). Nothing else of
-  its traffic passes through Evokai.
+- **The PC** trusts the proxy's root and sends only the AI providers' hosts to the proxy (the PAC), and the
+  [other sites](#other-sites-block-or-pass-unread) an administrator lists. Nothing else of its traffic passes through
+  Evokai.
 - **The proxy** opens TLS for those hosts, learns which company account sends each request, applies the policy of
   that person's gateway, records usage and security events without content, and passes the answer on as it streams.
 - **The API** serves the PAC and the root certificate, and the console where people, gateways, the proxy's settings
@@ -57,7 +58,8 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
 - **Own process, same image.** `evokai proxy` runs from the image of the API, on the same database. The network engine
   is [mitmproxy](https://mitmproxy.org) (MIT) used as a library behind one module (`evokai.gateway.proxy.engine`),
   pinned in the `evokai[proxy]` extra that the published images include.
-- **Only the catalogue.** A `CONNECT` to any host outside the catalogue gets 403: the proxy is never an open proxy.
+- **Only the catalogue.** A `CONNECT` to any host outside the catalogue gets 403: the proxy is never an open proxy
+  (the [other sites](#other-sites-block-or-pass-unread) an administrator lists are blocked or passed unread).
   Today's catalogue for Anthropic: `api.anthropic.com`, `claude.ai`, `*.claudeusercontent.com`, `claude.com`, and
   `platform.claude.com` for identity only (Claude Code's OAuth token answer is read for its account; nothing else
   there is read or masked, and no token is logged or kept). OpenAI: `chatgpt.com`, `api.openai.com`. GitHub
@@ -72,6 +74,48 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   are read whole only on the paths an adapter inspects, up to `EVOKAI_PROXY_MAX_BODY_MB` (default 32); above that the
   request is refused with a readable message (fail closed).
 - **Upstream TLS** is verified against the public roots.
+- **A tunnel names one host.** A connection is passed without opening TLS only when both the `CONNECT`'s host and the
+  name the client asks for in TLS (SNI) are tunnelled: a `CONNECT` to a host that is read cannot become a tunnel by
+  naming another host.
+
+### Other sites: block or pass unread
+
+Besides the catalogue, an administrator may list other sites, each with an action:
+
+| Action | The PAC | The proxy | Recorded |
+|---|---|---|---|
+| `block` | sends the host to the proxy (every scheme, never `DIRECT` even with the `direct` fallback) | refuses the `CONNECT` (403) | an attempt counted |
+| `pass` | sends the host to the proxy over HTTPS only (plain HTTP stays direct) | tunnels it without opening TLS, port 443 only | an attempt counted |
+
+- **What it is for.** `block` keeps other AI services the company does not allow (a chat assistant, a search
+  assistant) off the company PCs; `pass` makes a site's use visible (how often, from which PCs) without reading it,
+  and lets a tool that sends every host to the proxy (`HTTPS_PROXY`) reach it.
+- **The browser shows a generic error.** The proxy never opens a listed site's TLS, so it cannot show a page inside
+  it: a blocked HTTPS site fails in the browser with a connection error (Chrome's `ERR_TUNNEL_CONNECTION_FAILED`, for
+  example), not a company message. Tell people which services are blocked. A command-line tool shows the proxy's 403
+  text ("blocked by the company's policy").
+- **No new certificate.** Neither action opens TLS, so the CA's Name Constraints stay as they are. Reading what a
+  person sends to a new site would need an adapter for its format and a CA that may sign for it: not part of this
+  feature.
+- **Syntax.** An exact name (`chat.example.com`) or every subdomain of a domain (`*.example.com`). As the catalogue's
+  wildcards and the PAC's `dnsDomainIs`, **`*.example.com` does not match `example.com` itself**: list both when both
+  are used. An exact site wins over a wildcard, and a longer wildcard over a shorter one. Names are kept lowercase,
+  without a trailing dot, in IDNA form (`xn--...`).
+- **Refused** (400, with the code): a name that is not a host name (`proxy_site_invalid`), an IP address
+  (`proxy_site_ip`), a wildcard over a public suffix such as `*.com`, `*.co.uk` or `*.github.io`
+  (`proxy_site_suffix`, the obvious cases, not the whole Public Suffix List), an action other than `block` or `pass`
+  (`proxy_site_action`), a site that covers a host of the catalogue or the check host, such as `claude.ai` or
+  `*.anthropic.com` (`proxy_site_catalogue`), the same site twice (`proxy_site_duplicate`), more than 500 sites
+  (`proxy_sites_too_many`).
+- **Counted, not logged per request.** Each proxy instance counts the attempts per site entry and day in memory and
+  writes them with its heartbeat every minute (`proxy.status:<host name>` in the console settings table), so a burst of
+  connections writes no row; it reads them back at start. The proxy's log names the host, the action and the PC's
+  address at most once per site, action and address every 5 minutes. No URL, no content: they are inside TLS. The
+  console shows the attempts of the last 7 days per site.
+- **Where it is set.** `EVOKAI_PROXY_SITES` (JSON, `[{"host": "chat.example.com", "action": "block"}]`; entries it
+  cannot hold are skipped with a warning), or the console's **Gateway proxy** page, whose list overrides the
+  environment's (below). The proxy applies a change within 30 seconds; PCs when they read the PAC again (it is served
+  with `max-age=300`, and browsers keep it for their own time).
 
 ### Certificates
 
@@ -148,11 +192,14 @@ whose label is their e-mail is found too. A person just added is recognised with
   the person's gateway, else the default gateway; without either it is only logged.
 
 These settings come from the environment (`EVOKAI_PROXY_ALLOWED_ORGS`, `EVOKAI_PROXY_UNIDENTIFIED`,
-`EVOKAI_PROXY_DEFAULT_GATEWAY`), and the console setting `proxy` overrides them. A deployment owner sets it on the
-console's **Gateway proxy** page (`PUT /v1/admin/proxy/settings` with `{"allowed_orgs": {"anthropic": ["<org
-uuid>"]}, "unidentified": "block", "default_gateway": "<slug or id>"}`; `DELETE` goes back to the environment). Each
-change writes an audit row (`proxy.settings`, `proxy.settings_reset`); the proxy reads it within 30 seconds. A
-default gateway left empty in the console means none, even when `EVOKAI_PROXY_DEFAULT_GATEWAY` is set.
+`EVOKAI_PROXY_DEFAULT_GATEWAY`, `EVOKAI_PROXY_SITES`), and the console setting `proxy` overrides them. A deployment
+owner sets it on the console's **Gateway proxy** page (`PUT /v1/admin/proxy/settings` with `{"allowed_orgs":
+{"anthropic": ["<org uuid>"]}, "unidentified": "block", "default_gateway": "<slug or id>", "sites": [{"host":
+"chat.example.com", "action": "block"}]}`; `DELETE` goes back to the environment). Each change writes an audit row
+(`proxy.settings`, `proxy.settings_reset`); the proxy reads it within 30 seconds, and the API's PAC follows at once. A
+default gateway left empty in the console means none, even when `EVOKAI_PROXY_DEFAULT_GATEWAY` is set. `sites` left
+out of a save keeps the list saved before (or, with none saved, `EVOKAI_PROXY_SITES`); sent, even empty, it replaces
+it.
 
 ### Identity and its limits
 
@@ -190,8 +237,9 @@ for attribution, and it has limits an administrator should know:
   is secret).
 - **Gateway proxy** (deployment owners, and single sign-on operators of every gateway, `*`): whether the proxy runs,
   the last 24 hours (PCs, people, accounts, model requests per surface, unidentified requests), format alerts
-  (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, and the settings
-  above (`GET /v1/admin/proxy`). Each running proxy instance reports every minute in the console settings table
+  (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
+  above, and the other sites with their action and attempts over the last 7 days, with suggested AI services to add
+  in one click (`GET /v1/admin/proxy`, its `sites`). Each running proxy instance reports every minute in the console settings table
   (`proxy.status:<host name>`); an instance silent for three minutes shows as not running.
 - **Gateways → Notice**: once the proxy is configured, the staff notice template says that the proxy reads all the
   PC's traffic to the AI providers and stores none of its content.
@@ -243,8 +291,11 @@ as the door, never content. Records are written off the request's path.
 
 ## PAC, root certificate and the check page
 
-- `GET {base}/proxy.pac` (public, on the API): the catalogue's hosts of the served providers and `evokai.check` go to
-  `EVOKAI_PROXY_PUBLIC_ADDRESS`, everything else direct. `EVOKAI_PROXY_PAC_FALLBACK=block` (default) names only the
+- `GET {base}/proxy.pac` (public, on the API): the catalogue's hosts of the served providers, the listed sites
+  (`block` on every scheme, `pass` on HTTPS only) and `evokai.check` go to `EVOKAI_PROXY_PUBLIC_ADDRESS`, everything
+  else direct. Exact names are tested before domains (`host == "..."`, then `dnsDomainIs(host, ".domain")` from the
+  longest), as the proxy matches them. The API keeps the providers and sites for 30 seconds and forgets them when the
+  console saves the setting. `EVOKAI_PROXY_PAC_FALLBACK=block` (default) names only the
   proxy; `direct` adds `DIRECT` for when the proxy cannot be reached. 404 until the address is set.
 - `GET {base}/proxy/ca.crt` (`?format=der` for DER): the root, read from `EVOKAI_PROXY_CA_CERT`. The API never reads
   the CA's key.
@@ -300,6 +351,7 @@ HTTPS_PROXY=http://127.0.0.1:3128 CODEX_CA_CERTIFICATE=/tmp/proxy-ca/root.crt co
 | `EVOKAI_PROXY_UNIDENTIFIED` | `block` | `block` or `record` (`record` needs a default gateway, else it blocks) |
 | `EVOKAI_PROXY_DEFAULT_GATEWAY` | | the gateway (slug or id) of unidentified requests in `record` |
 | `EVOKAI_PROXY_ALLOWED_ORGS` | `{}` | JSON, per provider: `{"anthropic": ["<org uuid>"], "openai": ["<ChatGPT account id>"], "github": ["<organisation login>"]}` |
+| `EVOKAI_PROXY_SITES` | `[]` | JSON, the [other sites](#other-sites-block-or-pass-unread): `[{"host": "chat.example.com", "action": "block"}, {"host": "*.example.org", "action": "pass"}]` (at most 500) |
 | `EVOKAI_PROXY_CONTACT` | IT | who people should ask, in refusals |
 | `EVOKAI_PROXY_LOCALE` | `en` | the language of refusals tied to no gateway |
 
@@ -344,7 +396,8 @@ miss: an engine in Go or Rust behind the same adapter interface.
   configuration profile (its `com.apple.proxy.http.global` payload with `ProxyType Auto`), Claude Desktop's managed
   keys `egressProxyPacUrl` and `egressProxyUrl`, Firefox's enterprise policy and the providers' IP allowlists. Try
   them on one test PC and one test account before a rollout.
-- Not in this release: the format watch, claude.ai uploads.
+- Not in this release: the format watch, claude.ai uploads, reading the content of a listed site (it is blocked or
+  passed unread: reading it needs an adapter and a CA that may sign for it).
 
 ## Legal checklist (Italy)
 
