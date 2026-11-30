@@ -4,7 +4,7 @@ Until November 2026 Evokai drove its own loop: `sessions/turns.py` called
 `pydantic_ai.direct.model_request_stream` step by step and ran the tools itself, `sessions/runs.py` did the
 same with `model_request`. The loop was hand-written on day one, before pydantic-ai had deferred tool
 approvals, capabilities with per-attempt hooks and a fallback that can be steered from a hook. It now runs on
-pydantic-ai's `Agent` (2.69) and the [pydantic-ai-harness](https://github.com/pydantic/pydantic-ai)
+pydantic-ai's `Agent` (2.77) and the [pydantic-ai-harness](https://github.com/pydantic/pydantic-ai)
 capabilities plug into it, while everything an application sees stays the same: the session API, every event
 and field, replay, the clients and the console.
 

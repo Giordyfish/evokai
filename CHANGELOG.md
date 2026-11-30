@@ -30,6 +30,21 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   proxy's `anthropic.messages`, `anthropic.count_tokens`, `openai.responses_http` and `openai.codex_ws`; the other
   adapters refuse and say why ([masking](docs/gateway.md#masking-instead-of-refusing)). The console's gateway
   **Policy** page sets it.
+- The capability catalog lists the capabilities new in pydantic-ai-harness 0.77 and pydantic-ai 2.77, off by default
+  like every other: `prune_tool_results`, `label_cross_model_history`, `current_time` (`timezone`, an IANA name),
+  `report_remaining_budget`, `tool_bridge`, `stream_guardrail`, `deny_unanswered`, `goal`, `model_router`,
+  `require_verification`, `report_tool_errors`, `wrap_up_at_limits`, `cdp_browser` (local: refused at save),
+  `announce_working_directory`, `report_stale_files` and `computer_use` (workspace: a remote sandbox only), and the
+  durable execution backends `temporal_durability`, `dbos_durability` and `prefect_durability` (the `prefect` extra
+  is in no image). `report_tool_errors` lets Evokai's own stops (a cap, the guard, a question that ends the turn)
+  through; `deny_unanswered`, `stream_guardrail` and `model_router` are listed but never built yet, and the console
+  says why. See [capabilities](docs/capabilities.md#the-catalog).
+
+### Changed
+
+- pydantic-ai 2.77 and pydantic-ai-harness 0.77. The harness is the only exact pin: it pins `pydantic-ai-slim`
+  exactly, so the slim requirements and the extras follow it and Dependabot moves the two together (also in the
+  capability worker). `stackone` gets the application's key as `auth`, its new name.
 
 ### Fixed
 

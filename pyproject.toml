@@ -21,8 +21,11 @@ dependencies = [
     "httpx>=0.28.1",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
-    "pydantic-ai-slim[bedrock,mistral,openai]==2.69.0",
-    "pydantic-ai-harness[codemode]==0.69.0",
+    # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
+    # requirements and the extras below stay unversioned and follow it: Dependabot then has a single line to
+    # move and cannot leave the two packages at different versions.
+    "pydantic-ai-slim[bedrock,mistral,openai]",
+    "pydantic-ai-harness[codemode]==0.77.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
@@ -54,14 +57,15 @@ azure = [
     "aiohttp>=3.14.5",
     "azure-identity>=1.27.0",
     "azure-monitor-opentelemetry-exporter>=1.0.0b59",
-    "pydantic-ai-slim[anthropic]==2.69.0",
+    "pydantic-ai-slim[anthropic]",
 ]
 # Every pydantic-ai-harness capability's dependencies (the catalog, evokai.capabilities), in the
 # image: whether one is used stays the deployment's, the grant's and the agent's choice. Leaves out
-# browser-use (it drives a browser on the machine it runs on: a separate worker) and kubernetes (its
-# grpc needs protobuf 7, the voice extra's Pipecat needs protobuf below 7). See docs/capabilities.md.
+# browser-use (it drives a browser on the machine it runs on: a separate worker), kubernetes (its
+# grpc needs protobuf 7, the voice extra's Pipecat needs protobuf below 7) and prefect (its durability
+# runs only inside a Prefect flow, and it brings Prefect's own server stack). See docs/capabilities.md.
 harness = [
-    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,boxlite,cli,codemode,coder,day-ai,daytona,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,ipython,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,pixeltable,playwright,posthog,prompt-injection-defender,prompt-injection-defender-ml,pylon,render,repair-tool-arguments,researcher,skills,slack,smol,sprites,stackone,temporal,youdotcom]==0.69.0",
+    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,boxlite,cdp-browser,cli,codemode,coder,day-ai,daytona,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,ipython,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,pixeltable,playwright,posthog,prompt-injection-defender,prompt-injection-defender-ml,pylon,render,repair-tool-arguments,researcher,skills,slack,smol,sprites,stackone,temporal,youdotcom]",
 ]
 # The lite image (the default, IMAGE=lite in the Dockerfile): the harness core with Code Mode,
 # compaction and subagents, and every extra under 30 MB installed. Left out (measured on
@@ -69,7 +73,7 @@ harness = [
 # prompt-injection-defender-ml 186 MB, playwright 168 MB, boxlite 115 MB, smol 93 MB, temporal
 # 52 MB, ipython 49 MB, daytona 38 MB. See docs/capabilities.md.
 harness-lite = [
-    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,cli,codemode,coder,day-ai,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,posthog,prompt-injection-defender,pylon,render,repair-tool-arguments,researcher,skills,slack,sprites,stackone,youdotcom]==0.69.0",
+    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,cdp-browser,cli,codemode,coder,day-ai,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,posthog,prompt-injection-defender,pylon,render,repair-tool-arguments,researcher,skills,slack,sprites,stackone,youdotcom]",
 ]
 prompt-guard = [
     "numpy>=2.5",

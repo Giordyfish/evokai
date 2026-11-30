@@ -1,7 +1,7 @@
 # Capabilities
 
 A capability adds something to an agent's runs on the pydantic-ai engine ([pydantic-ai agent](pydantic-ai-agent.md)):
-Evokai's own Code Mode, compaction and subagents, and every capability of pydantic-ai-harness 0.69. The catalog is
+Evokai's own Code Mode, compaction and subagents, and every capability of pydantic-ai-harness 0.77. The catalog is
 `evokai.capabilities`; this page lists it.
 
 ## Three switches
@@ -54,10 +54,10 @@ Capabilities are added after Evokai's own rules, which no capability can switch 
 No capability runs a shell, touches files, starts containers or a kernel, or opens ssh on the machine of the Evokai
 service:
 
-- **`local`** capabilities (local Docker, Bubblewrap, BoxLite, Smol, LocalStack, IPython, a local browser) run on the
+- **`local`** capabilities (local Docker, Bubblewrap, BoxLite, Smol, LocalStack, IPython, a local browser or Chrome) run on the
   service's own machine: they are listed, but saving an agent that enables one is refused.
 - **`workspace`** capabilities (shell, files, coder, repository context, code search, Macroscope, capability authoring,
-  harness skills) work on the run's workspace: an agent must name a remote sandbox in their settings
+  harness skills, the working directory, stale files, the screen) work on the run's workspace: an agent must name a remote sandbox in their settings
   (`config: {sandbox: e2b_sandbox}`) and enable that sandbox too; otherwise saving is refused and they are never built.
 - **`remote`** capabilities are the sandboxes that supply that workspace from outside (E2B, Modal, Daytona,
   Kubernetes, Render, Sprites, OpenSandbox, Boxd, ssh to another machine; ssh to `localhost` is refused).
@@ -69,12 +69,15 @@ service:
 The full image installs every harness extra (`evokai[harness]`); the lite image, the default, installs the extras
 under 30 MB (`evokai[harness-lite]`): a capability the lite image leaves out (pixeltable, the ML prompt-injection
 defender, playwright, boxlite, smol, temporal, ipython, daytona) shows `installed: false` with «not in the lite image»
-([deployment](deployment.md#images-lite-lite-with-voice-full)). No image has two extras:
+([deployment](deployment.md#images-lite-lite-with-voice-full)). No image has three extras:
 
 - `browser-use`: it does not resolve in Evokai's lock: browser-use 0.13.10 to 0.13.14 pin `pydantic-settings==2.15.0`
   (and 0.13.6 to 0.13.10 `anthropic==0.76.0`), and Evokai needs `pydantic-settings>=2.16.3`. It drives a browser on
   the machine it runs on anyway, so it runs in the browser worker ([Separate workers](#separate-workers)).
 - `kubernetes`: its grpc client needs protobuf 7, and the `voice` extra's Pipecat needs protobuf below 7.
+- `prefect`: `prefect_durability` runs only inside a Prefect flow, which no Evokai deployment runs (see
+  [workflows](workflows.md#the-harnesss-durable-execution-backends)), and the package brings Prefect's own server
+  stack (about 90 packages over the bare harness). The capability stays listed, `installed: false`.
 
 Installing them took the local virtual environment from 940 MB to 2.0 GB (308 locked packages).
 
@@ -148,10 +151,17 @@ Evokai provides cannot be set by an agent.
 | `tool_output_limits` | `over` (characters, the turn's tool-result limit by default) and `action` (`spill` or `truncate`). A spilled result is never written to local files: see [Stores](#stores). |
 | `refine_output` | Server runs only, at most three rounds (each one a model call under the caps). A turn's answer is shown while it is written, so it is left out of turns. |
 | `repair_tool_arguments` | Each repair is a `capability` event of the trace. |
+| `report_tool_errors` | A tool's exception becomes a failed result the model reads, except Evokai's own stops (a cap, the guard, a question that ends the turn) and the service's errors, which end the turn or run as without it. Which exceptions are reported is not a setting. |
 | `warn_on_cache_busts` | Judged across the turns of a conversation (the marks are kept per process, keyed by conversation); a collapse of the prompt cache, or a long request with caching off, is a `capability` event of the trace and a `prompt_cache_bust` log line. Nothing is shown to the person. |
 
 Capabilities add system parts to a run (a reminder, a loop nudge, a review round): Evokai's view of the history,
 rebuilt before every request, carries them to the request they belong to.
+
+Three are in the catalog but never built yet: a run that enables one leaves it out (`capability_unavailable`, the
+reason in the log). `deny_unanswered` would deny every call waiting for confirmation, which in a turn waits for the
+person and in a server run is returned to its caller; `stream_guardrail` needs a guard function, and a turn's answer
+already passes Evokai's output filter as it streams; `model_router` would name models outside the application's
+allow-lists and switch the run's model past Evokai's own choice (fallbacks, caps).
 
 ## Stores
 
@@ -196,7 +206,7 @@ with `missingCredentials` (`provider.field`) and is left out of a run (`capabili
 | `keenable` | `api_key` (`KEENABLE_API_KEY`) | `keenable_search` | an HTTP client with the key |
 | `youdotcom` | `api_key` (`YDC_API_KEY`) | `you_search`, `you_research` | a `You` client with the key |
 | `github`, `linear`, `notion`, `slack`, `google_workspace`, `posthog`, `pylon`, `ordinal`, `day_ai`, `grain`, `logfire_mcp` | `token` (`GITHUB_TOKEN`, `LINEAR_ACCESS_TOKEN`, `NOTION_ACCESS_TOKEN`, `SLACK_USER_TOKEN`, `GOOGLE_ACCESS_TOKEN`, `POSTHOG_PERSONAL_API_KEY`, `PYLON_ACCESS_TOKEN`, `ORDINAL_ACCESS_TOKEN`, `DAY_AI_ACCESS_TOKEN`, `GRAIN_ACCESS_TOKEN`, `LOGFIRE_API_KEY`) | the capability of the same name | the hosted MCP server's `auth` |
-| `stackone` | `api_key` (`STACKONE_API_KEY`) | `stackone` | `api_key` |
+| `stackone` | `api_key` (`STACKONE_API_KEY`) | `stackone` | `auth` |
 | `e2b` | `api_key` (`E2B_API_KEY`) | `e2b_sandbox` | an `e2b.E2B` client |
 | `modal` | `token_id`, `token_secret` (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) | `modal_sandbox` | `modal.Client.from_credentials` |
 | `daytona` | `api_key` (`DAYTONA_API_KEY`) | `daytona_sandbox` | an `AsyncDaytona` client |
@@ -260,6 +270,11 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `tool_output_limits` | Reduce oversized tool returns when they are produced, persisting the reduction. |  |  |  |  |
 | `system_reminders` | Inject periodic or conditional reminders to counter instruction fade in long sessions. |  |  |  |  |
 | `warn_on_cache_busts` | Warn when a conversation's prompt cache hit collapses between requests. |  |  |  |  |
+| `prune_tool_results` | Give the model a `prune_tool_result` tool to replace a tool result it just received with a summary. |  |  |  |  |
+| `label_cross_model_history` | Tell the model when earlier assistant turns in its history came from another model. |  |  |  |  |
+| `current_time` | Tell the model the current date, or the current hour, in a time zone you pick (`timezone`, an IANA name, UTC by default). |  |  |  |  |
+| `report_remaining_budget` | Tell the model how much of the run's usage limits and spend budgets remain, on every model request. |  |  |  | the run's usage limits only: `spend_limits`' budgets are not passed to it yet |
+| `tool_bridge` | Put the agent's tools behind `tool_search`, `tool_describe` and `tool_call`, so the tool list the model sees stays fixed. |  |  |  | a tool that changes data fails the run behind it (Evokai's confirmation): bridge read-only tools only (`tools`) |
 
 ### Safety and review
 
@@ -272,6 +287,8 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `input_guardrail` | Validate the user prompt before it reaches the model. |  |  |  |  |
 | `output_guardrail` | Validate the agent output as it is produced. |  |  |  |  |
 | `tool_guardrail` | Validate tool arguments before execution and tool results after it. |  |  |  |  |
+| `stream_guardrail` | Screen each streamed text, thinking and tool-call part before the caller receives it. |  |  |  | never built yet: a guard function (a turn's answer already passes Evokai's output filter as it streams) |
+| `deny_unanswered` | Deny approval-required calls and unanswered questions that nobody attended. |  |  |  | never built: a call waiting for confirmation waits for the person, or for the caller of a server run |
 | `prompt_injection_defender` | Classify tool results for indirect prompt injection and withhold the risky ones. | prompt-injection-defender |  |  |  |
 | `artifact_scanner` | Scan agent-written artifacts, such as memory files and skills, for attack patterns. |  |  |  |  |
 | `detect_loops` | Detect when an agent repeats the same actions without making progress, and interrupt it. |  |  |  |  |
@@ -284,8 +301,13 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 |---|---|---|---|---|---|
 | `advisor` | Let an agent consult another model through a provider-native tool or local fallback. |  |  |  |  |
 | `planning` | Structured task planning, with the current plan kept in front of the model. |  |  |  |  |
+| `goal` | State a run's goal and, with a verifier, keep it working until the verifier accepts the final output. |  |  |  | a verifier of the final output (without one the goal is only stated) |
+| `model_router` | Pick the model for a run from a named menu using another model. |  |  |  | never built yet: a menu of models resolved within the allow-lists, and Evokai's own model choice (fallbacks, caps) |
 | `repair_tool_arguments` | Repair malformed JSON tool arguments before they are checked. | repair-tool-arguments |  |  |  |
 | `refine_output` | Send the agent back to review and revise its output before the run ends. |  |  |  | server runs only: a turn's answer is shown while it is written |
+| `require_verification` | Send the agent back to verify its code edits before the run ends. |  |  |  | only meaningful with shell tools on a workspace |
+| `report_tool_errors` | Report an exception a tool raises to the model as a failed tool result, so the run continues. |  |  |  |  |
+| `wrap_up_at_limits` | End the run with a final answer instead of raising when a usage limit would stop it. |  |  |  |  |
 | `background_tools` | Run selected tools in the background while the agent continues. |  |  |  |  |
 | `dynamic_workflow` | Capability that lets the model orchestrate named sub-agents from a Python script. | dynamic-workflow |  |  | named agents (Evokai agents of the application) |
 | `ask_user` | Let the model ask the user multiple-choice questions mid-run. |  |  |  |  |
@@ -334,6 +356,7 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `browser_use` | A browser the agent drives. | browser-use (not in the image) |  | never (the server's machine) | in the capability worker (`workers/capability`, `CAPABILITY=browser_use`), an MCP server: [Separate workers](#separate-workers) |
 | `localstack` | Access to an emulated AWS environment via LocalStack. |  |  | never (the server's machine) |  |
 | `playwright` | A real, stateful Chromium browser the agent drives. | playwright |  | never (the server's machine) | in the capability worker (`workers/capability`, browser image, `EVOKAI_WORKER_CAPABILITY=playwright`), an MCP server |
+| `cdp_browser` | A Chrome tab the agent drives with raw Chrome DevTools Protocol commands. | cdp-browser |  | never (the server's machine) | a Chrome away from the service's machine: the capability worker does not serve it yet |
 
 ### Workspaces: shell, files, code (remote sandbox only)
 
@@ -343,6 +366,9 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `file_system` | File system access to the run's workspace, scoped to a root directory. |  |  | needs a remote sandbox |  |
 | `coder` | Autonomous coding with six tools, delegation, and context management, in the run's workspace. | coder |  | needs a remote sandbox |  |
 | `repo_context` | Discover and load a repo's accumulated coding-assistant context engineering. |  |  | needs a remote sandbox |  |
+| `announce_working_directory` | Tell the model the workspace's working directory, so it uses relative paths instead of guessing absolute ones. |  |  | needs a remote sandbox |  |
+| `report_stale_files` | Tell the model when files it read or wrote have since changed or been deleted in the workspace. |  |  | needs a remote sandbox |  |
+| `computer_use` | See and control the screen of the run's workspace through one `computer` tool. |  |  | needs a remote sandbox | a sandbox started with a desktop (its `desktop` setting) and a model that reads images |
 | `skills_dirs` | Offer Agent Skill instructions from the run's workspace as deferred capabilities. | skills |  | needs a remote sandbox | harness skills from workspace folders (Evokai's own skills are separate) |
 | `macroscope` | Runs the `macroscope` CLI code review and hands the findings to the agent. |  |  | needs a remote sandbox |  |
 | `ipython_code_mode` | Capability that gives the model a `run_code` tool backed by a persistent IPython kernel. | ipython |  | never (the server's machine) |  |
@@ -375,4 +401,7 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `pgtask_durability` | Capability that makes an agent durable by checkpointing its I/O into pgtask steps. | pgtask |  |  | through workflows: durable agent steps ([workflows](workflows.md#durable-agent-steps)) |
 | `aws_lambda_durability` | Capability that checkpoints an agent's I/O into AWS Lambda durable steps. | aws-lambda |  |  | runs only inside a durable Lambda function holding Evokai's code |
 | `render_workflows` | Route supported agent operations through an explicit Workflows app. | render | `RENDER_API_KEY` |  | runs only inside a Render Workflows app and its service |
+| `temporal_durability` | Capability that makes an agent durable by routing I/O through Temporal activities. | temporal |  |  | runs only inside a Temporal workflow: a Temporal cluster and worker running Evokai runs |
+| `dbos_durability` | Capability that makes an agent durable by routing I/O through DBOS steps. | dbos |  |  | runs only inside a DBOS workflow: DBOS's runtime and tables running Evokai runs |
+| `prefect_durability` | Capability that makes an agent durable by routing I/O through Prefect tasks. | prefect (not in the image) |  |  | runs only inside a Prefect flow: a Prefect server and worker running Evokai runs |
 

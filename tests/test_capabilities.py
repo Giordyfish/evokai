@@ -344,6 +344,24 @@ def test_each_capability_is_constructed_with_its_settings_or_refused(entry: Any)
     assert built is not None
 
 
+def test_reported_tool_errors_never_swallow_evokai_s_own_stops() -> None:
+    from pydantic_ai_harness.report_tool_errors import ToolErrorInfo
+
+    from evokai.engine.state import StopRun
+
+    built = harness.report_tool_errors(stub_context(), {})
+    fmt = built.format_error
+
+    def info(error: Exception) -> Any:
+        return ToolErrorInfo(name="lookup", args={}, tool_call_id="c1", error=error)
+
+    assert "lookup" in fmt(cast(Any, None), info(ValueError("boom")))
+    with pytest.raises(StopRun):
+        fmt(cast(Any, None), info(StopRun("limit")))
+    # Which exceptions are reported is Evokai's, never an agent's setting.
+    assert built.exceptions == (Exception,)
+
+
 def stub_context() -> Any:
     """A server run's context for Evokai's builders (no database, no person to ask).
 
