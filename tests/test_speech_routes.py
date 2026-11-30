@@ -326,11 +326,16 @@ class Socket:
         async def send(message: dict[str, Any]) -> None:
             await self.outbox.put(message)
 
+        # FastAPI builds an app's route table on its first request (about 80 ms here). Late in a CI
+        # run that build once took over 10 s on a loaded worker (the stack printed below caught it
+        # in fastapi.routing building the routes, 30 November), and every test makes a new app:
+        # build it first with a request no route answers, so the clock times the handshake only.
+        async with _client(self.app) as client:
+            await client.get("/agent/v1/__no_route__")
         self.task = asyncio.create_task(self.app(self.scope, receive, send))
         await self.inbox.put({"type": "websocket.connect"})
-        # The handshake takes milliseconds. On CI it once took over 10 s, also for a socket refused
-        # before any work, and never locally: a slow handshake prints every thread's stack while
-        # it waits, and a timeout every task's, so the next one names what held the loop.
+        # The handshake takes milliseconds: a slow one prints every thread's stack while it waits,
+        # and a timeout every task's, so the next one names what held the loop.
         # (A thread, not faulthandler: its one timer is pytest's hang watchdog.)
         stall = threading.Timer(OPEN_STALL_SECONDS, _print_threads)
         stall.daemon = True
