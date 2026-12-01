@@ -369,6 +369,7 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
   const [list, setList] = useState<ProxySite[]>(() => s.settings.value.sites.map((x) => ({ ...x })))
   const [host, setHost] = useState('')
   const [action, setAction] = useState<Action>('block')
+  const [hostError, setHostError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const edit = s.canEdit
@@ -383,7 +384,7 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
   const add = (h: string, a: Action): boolean => {
     const name = h.trim()
     const problem = !name ? t('px.siteEmpty') : list.some((x) => siteKey(x.host) === siteKey(name)) ? t('px.siteDuplicate', { host: name }) : null
-    setError(problem)
+    setHostError(problem)
     if (problem) return false
     setList((l) => [...l, { host: name, action: a }])
     return true
@@ -509,7 +510,7 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
       {edit ? (
         <>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
-            <Field label={t('px.siteHost')} id="px-site-host">
+            <Field label={t('px.siteHost')} id="px-site-host" error={hostError}>
               <input
                 id="px-site-host"
                 class="in mono"
@@ -517,7 +518,10 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
                 autocomplete="off"
                 placeholder="chat.example.com"
                 value={host}
-                onInput={(e) => setHost(e.currentTarget.value)}
+                onInput={(e) => {
+                  setHost(e.currentTarget.value)
+                  setHostError(null)
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addTyped()
                 }}

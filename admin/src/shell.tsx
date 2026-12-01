@@ -1,6 +1,6 @@
 /** The frame around every page: sidebar (brand, application switcher, sections), top bar, breadcrumbs, palette. */
 import type { ComponentChildren } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 
 import type { ConsoleApplication, ConsoleMe, CostAlert } from '@client/core/types'
 import { forApp, root } from './api'
@@ -9,7 +9,7 @@ import { assistantActive } from './assistant/choice'
 import { AssistantLauncher } from './assistant/Panel'
 import { ALERTS_CHANGED, alertText, bannerAlert } from './costs'
 import { pl } from './format'
-import { BrandMark, Empty } from './magic'
+import { BrandMark } from './magic'
 import { Access } from './pages/Access'
 import { SystemPolicy } from './pages/SystemPolicy'
 import { Gateways } from './pages/Gateways'
@@ -49,12 +49,13 @@ import { AppUsage, AllUsage } from './pages/Usage'
 import { moduleOf, moduleOn, proxyReader } from './moduleSwitch'
 import { appHref, go, type Route, type Tab, useConsole } from './state'
 import { tabCounts, tabLabel, tabs, voiceLabel } from './nav'
-import { locale, t, tn } from './i18n'
+import { t, tn } from './i18n'
 import { toggleTheme, useDark } from './theme'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
 import { GuidesMenu, TourInvite, TourOverlay } from './tours/Tour'
 import { setTourEnv } from './tours/run'
 import { LeaveDialog, UnsavedBar, whenLeaving } from './unsaved'
+import { Palette } from './palette'
 
 function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): ComponentChildren {
   // A page of a module that is off: its routes answer module_disabled, the page says why.
@@ -149,6 +150,7 @@ export function Shell({ route }: { route: Route }) {
   const [open, setOpen] = useState(false)
   const [pop, setPop] = useState(false)
   const [pal, setPal] = useState(false)
+  const switcher = useRef<HTMLButtonElement>(null)
   const dark = useDark()
   const [lastApp, setLastApp] = useState<string | null>(null)
   const fresh = app && app.slug !== lastApp
@@ -176,6 +178,14 @@ export function Shell({ route }: { route: Route }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPal(true)
+      }
+      // Escape closes the application switcher (the focus goes back to it) and the narrow-screen menu.
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setPop((was) => {
+          if (was) switcher.current?.focus()
+          return false
+        })
+        setOpen(false)
       }
     }
     const away = (e: MouseEvent) => {
@@ -249,7 +259,7 @@ export function Shell({ route }: { route: Route }) {
           <b>Evokai</b>
         </a>
         <div style="position:relative" hidden={!appsOn}>
-          <button class="switch" aria-haspopup="true" aria-expanded={pop} onClick={() => setPop(!pop)}>
+          <button class="switch" ref={switcher} aria-haspopup="true" aria-expanded={pop} aria-controls="app-switch" onClick={() => setPop(!pop)}>
             {app ? <AppAvatar slug={app.slug} name={app.name} /> : <span class="av all">E</span>}
             <span>
               {app ? app.name : t('shell.allApplications')}
@@ -263,7 +273,7 @@ export function Shell({ route }: { route: Route }) {
               <Icon name="chev" style="width:12px;height:12px;rotate:90deg" />
             </span>
           </button>
-          <div class={`pop ${pop ? 'on' : ''}`}>
+          <div id="app-switch" class={`pop ${pop ? 'on' : ''}`}>
             <a href="#/apps">
               <span class="av all">E</span>
               {t('shell.allApplications')}
@@ -365,7 +375,7 @@ export function Shell({ route }: { route: Route }) {
           <UnsavedBar />
         </main>
       </div>
-      {pal ? <Palette apps={c.apps} me={c.me} onClose={() => setPal(false)} /> : null}
+      {pal ? <Palette apps={c.apps} me={c.me} current={app?.slug ?? null} onClose={() => setPal(false)} /> : null}
       <LeaveDialog />
       {appsOn ? <AssistantLauncher state={assistant} dark={dark} /> : null}
       <TourOverlay />
@@ -442,86 +452,3 @@ function CostBanner({ app, alerts }: { app: ConsoleApplication; alerts: CostAler
   )
 }
 
-function Palette({ apps, me, onClose }: { apps: ConsoleApplication[]; me: ConsoleMe; onClose: () => void }) {
-  const [q, setQ] = useState('')
-  const [hl, setHl] = useState(0)
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => input.current?.focus(), [])
-  const all = useMemo(
-    () => [
-      ...(moduleOn(me, 'applications')
-        ? [
-            [t('page.applications'), '#/apps', t('shell.kindPage')],
-            [t('page.playground'), '#/playground', t('shell.kindPage')],
-            [t('page.usage'), '#/usage', t('shell.kindPage')],
-          ]
-        : []),
-      ...(moduleOn(me, 'gateway') ? [[t('page.gateways'), '#/gateways', t('shell.kindPage')]] : []),
-      ...(moduleOn(me, 'gateway') && proxyReader(me) ? [[t('page.proxy'), '#/proxy', t('shell.kindPage')]] : []),
-      [t('page.health'), '#/health', t('shell.kindPage')],
-      ...(me.deploymentOwner ? [[t('page.modules'), '#/modules', t('shell.kindPage')]] : []),
-      [t('page.preferences'), '#/preferences', t('shell.kindPage')],
-      ...PREF_SECTIONS().map(([k, l]) => [`${t('page.preferences')}: ${l}`, `#/preferences?s=${k}`, t('shell.kindPage')]),
-      ...apps.flatMap((a) => [
-        [a.name, appHref(a.slug), t('shell.kindApplication')],
-        ...tabs()
-          .slice(1)
-          .map(([k, l]) => [`${a.name}: ${l}`, appHref(a.slug, k), t('shell.kindApplication')]),
-      ]),
-    ],
-    [apps, me, locale()],
-  )
-  const items = all.filter((x) => x[0]!.toLowerCase().includes(q.toLowerCase()))
-  const pick = (href: string) => {
-    onClose()
-    whenLeaving(() => go(href))
-  }
-  return (
-    <div class="scrim on" onClick={(e) => (e.target as Element).classList.contains('scrim') && onClose()}>
-      <div class="pal" role="dialog" aria-label={t('shell.goTo')}>
-        <input
-          ref={input}
-          value={q}
-          placeholder={t('shell.goToPlaceholder')}
-          autocomplete="off"
-          onInput={(e) => {
-            setQ(e.currentTarget.value)
-            setHl(0)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose()
-            if (e.key === 'ArrowDown') setHl(Math.min(hl + 1, items.length - 1))
-            if (e.key === 'ArrowUp') setHl(Math.max(hl - 1, 0))
-            if (e.key === 'Enter' && items[hl]) pick(items[hl]![1]!)
-          }}
-        />
-        <ul>
-          {items.length ? (
-            items.map((x, i) => (
-              <li key={x[1]} class={i === hl ? 'hl' : ''} onClick={() => pick(x[1]!)}>
-                {x[0]}
-                <span>{x[2]}</span>
-              </li>
-            ))
-          ) : (
-            <li style="display:block;cursor:default">
-              <Empty size={64}>
-                <b>{t('shell.nothingMatches')}</b>
-                <br />
-                {t('shell.tryName')}
-              </Empty>
-            </li>
-          )}
-        </ul>
-      </div>
-    </div>
-  )
-}
-
-/** The sections of Preferences the palette can open directly. */
-const PREF_SECTIONS = (): Array<[string, string]> => [
-  ['language', t('prefs.language')],
-  ['appearance', t('prefs.appearance')],
-  ['a11y', t('prefs.a11y')],
-  ['keys', t('prefs.keyboard')],
-]
