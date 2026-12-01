@@ -4,6 +4,7 @@
  * and fills them per session. Every change is checked by the service as you type, and previewed with sample values.
  */
 import { useEffect, useMemo, useState } from 'preact/hooks'
+import { differs, useUnsaved } from '../unsaved'
 
 import type { AgentDef, ConsoleApplication, PromptVersion } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -186,12 +187,34 @@ function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersio
     }
   }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const some = (d: Record<string, unknown> | null | undefined) => (d && Object.keys(d).length ? d : null)
+  const changed = differs(
+    { name, text, description, parameters: schema.error ? rawText : schema.value, data: some(data) },
+    { name: isNew ? '' : p.id, text: cur?.text ?? '', description: cur?.description ?? '', parameters: cur?.parameters ?? null, data: some(cur?.data) },
+  )
+  const discard = () => {
+    const back = schemaToBuilder(cur?.parameters ?? null)
+    setName(isNew ? '' : p.id)
+    setText(cur?.text ?? '')
+    setDescription(cur?.description ?? '')
+    setIsModule(!!cur?.parameters)
+    setParams(back ?? [])
+    setRaw(back === null)
+    setRawText(JSON.stringify(cur?.parameters ?? { type: 'object', properties: {} }, null, 2))
+    setRows(toRows(cur?.data ?? null))
     setError(null)
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(name)) return setError(t('prm.badName'))
-    if (schema.error) return setError(schema.error)
-    if (check.unknown.length) return setError(t('prm.dataUnknown', { keys: check.unknown.join(', ') }))
+  }
+
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    setError(null)
+    const stop = (why: string) => {
+      setError(why)
+      return false
+    }
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(name)) return stop(t('prm.badName'))
+    if (schema.error) return stop(schema.error)
+    if (check.unknown.length) return stop(t('prm.dataUnknown', { keys: check.unknown.join(', ') }))
     setSaving(true)
     try {
       const version = await api.admin.prompts.put(name, { text, description, parameters: schema.value, data })
@@ -201,12 +224,15 @@ function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersio
       await c.reloadApps()
       if (isNew) go(appHref(p.app.slug, 'prompts', name))
       else await p.reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: name || t('tab.prompts'), save: () => save(), discard })
 
   const setParam = (i: number, patch: Partial<BuilderParam>) => setParams(params.map((x, k) => (k === i ? { ...x, ...patch } : x)))
   const moveParam = (i: number, d: number) => {

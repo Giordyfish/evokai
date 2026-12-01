@@ -3,6 +3,7 @@
  * long each kind of data is kept. An export made here carries no amounts.
  */
 import { useState } from 'preact/hooks'
+import { differs, useUnsaved } from '../unsaved'
 
 import type { Application, ConsoleApplication, Residency } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -111,10 +112,20 @@ function Memory({ app, a, reload }: { app: ConsoleApplication; a: Application; r
   const [ttl, setTtl] = useState(a.memory_ttl_days == null ? '' : String(a.memory_ttl_days))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const saved = { mode: a.memory_mode ?? 'on', ttl: a.memory_ttl_days == null ? '' : String(a.memory_ttl_days) }
+  const changed = differs({ mode, ttl }, saved)
+  const discard = () => {
+    setMode(saved.mode)
+    setTtl(saved.ttl)
+    setError(null)
+  }
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     const days = ttl.trim() === '' ? null : Number(ttl)
-    if (days != null && (!Number.isInteger(days) || days < 1 || days > 3650)) return setError(t('privacy.mem.ttlWhole'))
+    if (days != null && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      setError(t('privacy.mem.ttlWhole'))
+      return false
+    }
     setSaving(true)
     setError(null)
     try {
@@ -123,14 +134,18 @@ function Memory({ app, a, reload }: { app: ConsoleApplication; a: Application; r
       done(btn)
       toast(t('privacy.mem.saved'), t(`privacy.mem.m.${mode}`))
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: t('privacy.mem.title'), save: () => save(), discard })
   return (
     <Panel
+      changed={changed}
       title={
         <>
           {t('privacy.mem.title')} <Tag tone={a.memory_mode === 'off' ? '' : 'ok'} dot>{a.memory_mode ?? 'on'}</Tag>
@@ -191,13 +206,27 @@ function Residence({ app, a, reload }: { app: ConsoleApplication; a: Application
   const [ttl, setTtl] = useState(a.security_event_ttl_days == null ? '' : String(a.security_event_ttl_days))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const saved = {
+    region: r.region ?? '',
+    regions: r.model_regions ?? [],
+    models: (r.models ?? []).join('\n'),
+    ttl: a.security_event_ttl_days == null ? '' : String(a.security_event_ttl_days),
+  }
+  const changed = differs({ region, regions, models, ttl }, saved)
+  const discard = () => {
+    setRegion(saved.region)
+    setRegions(saved.regions)
+    setModels(saved.models)
+    setTtl(saved.ttl)
+    setError(null)
+  }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     const days = ttl.trim() === '' ? null : Number(ttl)
     if (days != null && (!Number.isInteger(days) || days < 1)) {
       setError(t('privacy.retentionWhole'))
-      return
+      return false
     }
     setSaving(true)
     setError(null)
@@ -208,15 +237,19 @@ function Residence({ app, a, reload }: { app: ConsoleApplication; a: Application
       toast(t('privacy.saved'), t('privacy.savedSub'))
       await c.reloadApps()
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: t('privacy.residency'), save: () => save(), discard })
 
   return (
     <Panel
+      changed={changed}
       title={t('privacy.residency')}
       actions={
         <Btn sm kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
