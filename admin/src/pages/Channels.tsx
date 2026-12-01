@@ -104,7 +104,7 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
     const described = descriptionProblem(description)
     if (described) {
       setError(described)
-      return
+      return false
     }
     setSaving(true)
     setError('')

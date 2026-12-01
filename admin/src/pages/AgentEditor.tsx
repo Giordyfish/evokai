@@ -260,7 +260,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     if (described) {
       setProblems(described)
       setSec('ins')
-      return
+      return false
     }
     setSaving(true)
     try {
