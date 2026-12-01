@@ -5,6 +5,7 @@
  * configuration without sending anything to anyone. The configuration is edited as JSON.
  */
 import { useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ChannelCheck, ChannelKind, ChannelView, ChannelsView, ConsoleApplication } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -89,14 +90,16 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
   const [text, setText] = useState(JSON.stringify(p.initial?.config ?? TEMPLATES[p.initial?.kind ?? 'email'], null, 2))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  // The form closes after a save, so what it opened with is what is saved; closing it discards the draft.
+  const { changed } = useSaved({ kind, name, agent, enabled, text })
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     let config: Record<string, unknown>
     try {
       config = JSON.parse(text) as Record<string, unknown>
     } catch {
       setError(t('ch.badJson'))
-      return
+      return false
     }
     const described = descriptionProblem(description)
     if (described) {
@@ -111,12 +114,15 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
       toast(t('ch.saved'), `${t(KIND_LABEL[kind])}: ${name.trim()}`, null)
       await p.onSaved()
       p.onClose()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: p.initial?.name ?? t('ch.newTitle'), save: () => save(), discard: p.onClose })
   return (
     <Panel title={p.initial ? t('ch.editTitle', { name: p.initial.name }) : t('ch.newTitle')}>
       <div class="grid2">

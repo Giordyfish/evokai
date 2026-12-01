@@ -5,6 +5,7 @@
  */
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type {
   ConsoleApplication,
@@ -151,6 +152,7 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const set = (patch: Partial<Form>) => setForm({ ...form, ...patch })
+  const saved = useSaved(form)
 
   // While documents are queued or ingesting, their status is read again every two seconds.
   const pending = (base?.items ?? []).some((d) => d.status === 'queued' || d.status === 'ingesting')
@@ -165,12 +167,13 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
     return () => clearInterval(id)
   }, [pending, name, api, detail])
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setSaving(true)
     try {
       const target = isNew ? form.name.trim() : (name as string)
       const r = await api.admin.knowledge.put(target, bodyOf(form, base))
+      saved.mark(form)
       sparkle(btn)
       done(btn)
       toast(t('kb.saved'), r.reingested ? tn('kb.reingested', r.reingested) : target)
@@ -178,12 +181,15 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
       await c.reloadApps()
       if (isNew) go(appHref(app.slug, 'knowledge', target))
       else await detail.reload()
+      return true
     } catch (err) {
       toast(t('kb.notSaved'), describe(err), null)
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(saved.changed, { label: name ?? (form.name || t('tab.knowledge')), save: () => save(), discard: () => setForm(saved.saved) })
   const sync = async () => {
     if (!name) return
     setSyncing(true)

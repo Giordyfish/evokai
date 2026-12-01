@@ -39,9 +39,23 @@ export function parseRoute(hash = location.hash): Route {
   return { view: 'missing', q }
 }
 
+let byCode = false
+
+/**
+ * Navigation the console does itself, after an action (a save, a delete, a pick): never held by unsaved changes
+ * (src/unsaved.tsx). Navigation the person starts (a link, Back) goes through the hash change alone and is.
+ */
 export const go = (hash: string): void => {
+  byCode = true
   if (location.hash === hash) dispatchEvent(new HashChangeEvent('hashchange'))
   else location.hash = hash
+}
+
+/** Whether the hash change being handled came from `go` (read once per change). */
+export const takeByCode = (): boolean => {
+  const was = byCode
+  byCode = false
+  return was
 }
 
 export const appHref = (slug: string, tab: Tab = 'overview', id?: string): string =>

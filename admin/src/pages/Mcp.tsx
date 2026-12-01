@@ -1,5 +1,6 @@
 /** MCP servers: the application's own tools. A server that is down loses only its own tools. */
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConnectorKind, ConsoleApplication, GrantView, McpServerInfo } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -153,13 +154,28 @@ function Detail({
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const res = useRef<HTMLDivElement>(null)
+  const values = { name, url, auth, timeout, prefix, secret, worker, kind, connector, configText }
+  const form = useSaved(values)
+  const discard = () => {
+    const s = form.saved
+    setName(s.name)
+    setUrl(s.url)
+    setAuth(s.auth)
+    setTimeoutS(s.timeout)
+    setPrefix(s.prefix)
+    setSecret(s.secret)
+    setWorker(s.worker)
+    setKind(s.kind)
+    setConnector(s.connector)
+    setConfigText(s.configText)
+  }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     const described = descriptionProblem(description)
     if (described) {
       toast(t('mcp.notSaved'), described, null)
-      return
+      return false
     }
     setSaving(true)
     try {
@@ -188,18 +204,22 @@ function Detail({
           ...(secret ? { secret } : {}),
         })
       setSecret('')
+      form.mark({ ...values, secret: '' })
       sparkle(btn)
       done(btn)
       toast(t('mcp.saved'), name)
       await c.reloadApps()
       if (isNew) go(appHref(app.slug, 'mcp', name.trim()))
       else await reload()
+      return true
     } catch (err) {
       toast(t('mcp.notSaved'), describe(err), null)
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(form.changed, { label: name || t('tab.mcp'), save: () => save(), discard })
   const test = async () => {
     if (!server) return
     setTesting(true)
