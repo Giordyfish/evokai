@@ -20,11 +20,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from evokai import audit
+from evokai import audit, renames
 from evokai.api.deps import admin_app, server_app, services
+from evokai.api.renaming import ResourcePatch, apply
 from evokai.core.errors import BadRequest, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.db.kinds import APPLICATION
 from evokai.identity.models import AppPrincipal
 from evokai.observability.tracing import CONTENT_CHARS, content_mode
 from evokai.privacy import subject_key
@@ -327,6 +329,7 @@ def summary_view(
     triggers = _triggers(defn, tz, utcnow())
     nexts = [t["nextAt"] for t in triggers if t.get("nextAt")]
     return {
+        "id": rec.workflow_id,
         "name": rec.name,
         "title": defn.title,
         "description": defn.description,
@@ -534,6 +537,7 @@ async def get_workflow(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     """
     app = await _app(svc, a)
     repo = svc.store.workflows
+    name = await repo.name_of(app.id, name) or name
     rec = await repo.active(app.id, name)
     if rec is None:
         raise NotFound("Unknown workflow.", code="unknown_workflow")
@@ -574,6 +578,7 @@ async def put_workflow(
         InvalidWorkflow: The definition has problems (``problems``: path and message each).
     """
     app = await _app(svc, a)
+    name = await svc.store.workflows.name_of(app.id, name) or name
     raw = {**body, "name": name}
     raw.pop("version", None)
     defn, problems = wd.parse(raw)
@@ -596,6 +601,58 @@ async def put_workflow(
     return {"version": defn.version, "created": created}
 
 
+@admin.patch("/{ref}")
+async def patch_workflow(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a workflow or change its description; ``ref`` is its name or its stable id.
+
+    A rename moves every version to the new name and makes a new active version with it; runs
+    and approvals follow. A webhook trigger's address changes with the name (its id works too:
+    ``/v1/workflow-hooks/{application}/{id}``). The description is part of the definition: a new
+    one is a new version.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+
+    Raises:
+        NotFound: No such workflow.
+    """
+    app = await _app(svc, a)
+    repo = svc.store.workflows
+    name = await repo.name_of(app.id, ref)
+    rec = await repo.active(app.id, name) if name else None
+    if rec is None:
+        raise NotFound("Unknown workflow.", code="unknown_workflow")
+    current = rec
+    by = a.actor or a.key_id
+
+    async def rename(new: str) -> renames.Renamed:
+        return await renames.rename_workflow(svc, app.id, current.workflow_id, new, by)
+
+    async def describe(text: str) -> None:
+        now = await repo.name_of(app.id, current.workflow_id) or current.name
+        latest = await repo.active(app.id, now)
+        if latest is None:
+            return
+        defn = wd.WorkflowDef.model_validate({**latest.definition, "description": text})
+        defn = defn.with_version()
+        await repo.put(app.id, now, defn.version, defn.content(), created_by=by)
+
+    return await apply(
+        request,
+        a,
+        "workflow",
+        body,
+        ident=current.workflow_id,
+        name=current.name,
+        description=svc.workflows.definition(current).description,
+        rename=rename,
+        describe=describe,
+        limit=2_000,
+    )
+
+
 @admin.delete("/{name}")
 async def delete_workflow(name: str, svc: Svc, a: Admin, request: Request) -> dict[str, bool]:
     """Retire a workflow: no new runs; runs going on finish with their version.
@@ -607,6 +664,7 @@ async def delete_workflow(name: str, svc: Svc, a: Admin, request: Request) -> di
         NotFound: No such workflow.
     """
     app = await _app(svc, a)
+    name = await svc.store.workflows.name_of(app.id, name) or name
     before = await svc.store.workflows.active(app.id, name)
     if before is None or not await svc.store.workflows.deactivate(app.id, name):
         raise NotFound("Unknown workflow.", code="unknown_workflow")
@@ -624,6 +682,7 @@ async def start_from_console(
         202 with the run.
     """
     app = await _app(svc, a)
+    name = await svc.store.workflows.name_of(app.id, name) or name
     r, created = await svc.workflows.start_run(
         app,
         name,
@@ -654,6 +713,7 @@ async def start_from_server(
         202 with the run (``created`` false when the idempotency key was seen before).
     """
     app = await _app(svc, a)
+    name = await svc.store.workflows.name_of(app.id, name) or name
     r, created = await svc.workflows.start_run(
         app,
         name,
@@ -805,9 +865,10 @@ async def inbound(application: str, name: str, request: Request, svc: Svc) -> JS
         NotFound: Unknown application or workflow.
         BadRequest: The body is too large.
     """
-    app = await svc.store.applications.by_slug(application)
+    app = await svc.store.applications.one(application, APPLICATION)
     if app is None or app.status != "active":
         raise NotFound("Unknown workflow webhook.", code="unknown_workflow")
+    name = await svc.store.workflows.name_of(app.id, name) or name
     body = await request.body()
     if len(body) > 512_000:
         raise BadRequest("The body is too large.", code="too_large")

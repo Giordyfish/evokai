@@ -233,6 +233,7 @@ class ApplicationRepository(_Repo):
         secret_hash: str,
         label: str = "",
         email: str | None = None,
+        description: str = "",
     ) -> str:
         """Store a key's hash.
 
@@ -248,6 +249,7 @@ class ApplicationRepository(_Repo):
                 secret_hash=secret_hash,
                 label=label,
                 email=email,
+                description=description,
             )
             s.add(key)
             return key.id
@@ -320,6 +322,13 @@ class ApplicationRepository(_Repo):
                 sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(label=label, email=email)
             )
 
+    async def describe_key(self, key_id: str, description: str) -> None:
+        """Change a key's description."""
+        async with self.db.session() as s:
+            await s.execute(
+                sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(description=description)
+            )
+
     async def revoke_key(self, application_id: str, key_id: str) -> bool:
         """Revoke a key.
 
@@ -370,10 +379,18 @@ class AgentRepository(_Repo):
                 return False
             if activate:
                 await s.execute(sa.update(a).where(*same).values(active=False))
+            # Every version of an agent shares its stable id and its description.
+            known = (
+                await s.execute(
+                    sa.select(a.agent_id, a.description).where(*same).order_by(a.created_at.desc())
+                )
+            ).first()
             s.add(
                 a(
                     id=new_id(),
                     application_id=application_id,
+                    agent_id=(known[0] if known and known[0] else new_id()),
+                    description=(known[1] if known else "") or "",
                     name=name,
                     version=version,
                     definition=definition,
@@ -383,6 +400,33 @@ class AgentRepository(_Repo):
                 )
             )
             return True
+
+    async def name_of(self, application_id: str, ref: str) -> str | None:
+        """The current name of an agent given its name or its stable id.
+
+        Returns:
+            The name, or None when no version has that name or id.
+        """
+        async with self.db.session() as s:
+            a = m.AgentRecord
+            mine = a.application_id == application_id
+            for column in (a.name, a.agent_id):
+                q = sa.select(a.name).where(mine, column == ref).limit(1)
+                found = (await s.execute(q)).scalar_one_or_none()
+                if found:
+                    return found
+            return None
+
+    async def set_description(self, application_id: str, name: str, description: str) -> bool:
+        """Set the description of an agent (on every version: it is not part of a version).
+
+        Returns:
+            Whether the agent exists.
+        """
+        async with self.db.session() as s:
+            a = m.AgentRecord
+            q = sa.update(a).where(a.application_id == application_id, a.name == name)
+            return _rowcount(await s.execute(q.values(description=description))) > 0
 
     async def publish(self, application_id: str, name: str, version: str) -> bool:
         """Make a stored version the active one (a version the red team gate let through).
@@ -509,6 +553,12 @@ class McpServerRepository(_Repo):
             else:
                 await s.execute(sa.update(r).where(r.id == row).values(**fields))
 
+    async def describe(self, server_id: str, description: str) -> None:
+        """Change a server's description."""
+        async with self.db.session() as s:
+            r = m.McpServerRecord
+            await s.execute(sa.update(r).where(r.id == server_id).values(description=description))
+
     async def seen(
         self,
         server_id: str,
@@ -582,9 +632,8 @@ class SkillRepository(_Repo):
             r = m.SkillRecord
             same = (r.application_id == application_id, r.name == name)
             row = (await s.execute(sa.select(r).where(*same))).scalar_one_or_none()
-            if row is None or row.description != description or row.body != body:
+            if row is None:
                 changed = True
-                await s.execute(sa.delete(r).where(*same))
                 s.add(
                     r(
                         id=new_id(),
@@ -594,6 +643,10 @@ class SkillRepository(_Repo):
                         body=body,
                     )
                 )
+            elif row.description != description or row.body != body:
+                # Changed in place: the row's id is the skill's stable id.
+                changed = True
+                row.description, row.body = description, body
             if files is not None:
                 f = m.SkillFileRecord
                 mine = (f.application_id == application_id, f.skill_name == name)
@@ -615,6 +668,12 @@ class SkillRepository(_Repo):
             r = m.SkillRecord
             q = sa.select(r).where(r.application_id == application_id).order_by(r.name)
             return list((await s.execute(q)).scalars().all())
+
+    async def describe(self, skill_id: str, description: str) -> None:
+        """Change a skill's description (the caller checked its limits)."""
+        async with self.db.session() as s:
+            r = m.SkillRecord
+            await s.execute(sa.update(r).where(r.id == skill_id).values(description=description))
 
     async def file_index(self, application_id: str) -> dict[str, list[tuple[str, int, str]]]:
         """The files of every skill, without their texts.
@@ -2011,6 +2070,7 @@ class PromptRepository(_Repo):
                 p(
                     id=new_id(),
                     application_id=application_id,
+                    prompt_id=(last.prompt_id if last and last.prompt_id else new_id()),
                     name=name,
                     version=version,
                     text=text,
@@ -2035,6 +2095,21 @@ class PromptRepository(_Repo):
             q = sa.select(p).where(p.application_id == application_id, p.name == name)
             q = q.where(p.version == version) if version else q.order_by(p.version.desc()).limit(1)
             return (await s.execute(q)).scalar_one_or_none()
+
+    async def name_of(self, application_id: str, ref: str) -> str | None:
+        """The current name of a prompt given its name or its stable id.
+
+        Returns:
+            The name, or None.
+        """
+        async with self.db.session() as s:
+            p = m.PromptRecord
+            for column in (p.name, p.prompt_id):
+                q = sa.select(p.name).where(p.application_id == application_id, column == ref)
+                found = (await s.execute(q.limit(1))).scalar_one_or_none()
+                if found:
+                    return found
+            return None
 
     async def all(self, application_id: str) -> list[m.PromptRecord]:
         """Every version of every prompt.
@@ -2744,6 +2819,12 @@ class EvalRepository(_Repo):
                 c(id=case_id, application_id=application_id, agent_name=agent, name=name, **fields)
             )
             return case_id
+
+    async def describe_case(self, case_id: str, description: str) -> None:
+        """Change a case's description."""
+        async with self.db.session() as s:
+            c = m.EvalCase
+            await s.execute(sa.update(c).where(c.id == case_id).values(description=description))
 
     async def delete_case(self, application_id: str, agent: str, name: str) -> bool:
         """Remove a case (its past results stay with their runs).

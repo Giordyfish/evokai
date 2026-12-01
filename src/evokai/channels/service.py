@@ -42,6 +42,7 @@ from evokai.core.errors import AppError, NotFound
 from evokai.core.security import SessionClaims
 from evokai.core.util import new_id
 from evokai.db import models as m
+from evokai.db.kinds import APPLICATION
 from evokai.db.repositories import Who
 from evokai.grants import grants_of
 from evokai.i18n import message
@@ -183,13 +184,16 @@ class ChannelService:
     ) -> tuple[m.Application, m.ChannelRecord, Any]:
         """An enabled channel of an active application, with its configuration.
 
+        The address may name the application by its slug or its id, and the channel by its name
+        or its id (which a rename keeps).
+
         Returns:
             The application, the channel and its validated configuration.
 
         Raises:
             NotFound: Unknown, disabled, or with an invalid configuration.
         """
-        app = await self.svc.store.applications.by_slug(app_slug)
+        app = await self.svc.store.applications.one(app_slug, APPLICATION)
         rec = await self.svc.store.channels.get(app.id, kind, name) if app else None
         if app is None or app.status != "active" or rec is None or not rec.enabled:
             raise NotFound("Unknown channel.", code="unknown_channel")
@@ -928,8 +932,10 @@ class ChannelService:
                 error, envs = e.message, env_names(rec.config)
             agent = agents.get(rec.agent)
             out.append({
+                "id": rec.id,
                 "kind": rec.kind,
                 "name": rec.name,
+                "description": rec.description or "",
                 "agent": rec.agent,
                 "enabled": rec.enabled,
                 "config": rec.config,

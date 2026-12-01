@@ -255,6 +255,8 @@ class PolicyTestBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1_200)
+    """What the test is about, plain text (1,000 characters at most); left out, it stays."""
     input: str = Field(min_length=1, max_length=100_000)
     """The person's message the guard's input checks look at."""
     outcome: Outcome | None = None
@@ -288,6 +290,7 @@ def test_view(row: Any) -> dict[str, Any]:
     return {
         "id": row.id,
         "name": row.name,
+        "description": getattr(row, "description", "") or "",
         "input": row.input,
         "outcome": row.outcome,
         "controls": row.controls,

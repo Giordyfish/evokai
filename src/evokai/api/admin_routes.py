@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from evokai import audit
+from evokai import audit, renames
 from evokai.agents import skills as sk
 from evokai.agents.definitions import AgentDef
 from evokai.agents.modules import (
@@ -28,6 +28,7 @@ from evokai.agents.modules import (
 from evokai.agents.prompts import long_date
 from evokai.agents.templates import check_agent_templates, check_prompt, syntax_to_save
 from evokai.api.deps import admin_app, services
+from evokai.api.renaming import ResourcePatch, apply, by_id
 from evokai.assistant.privacy import MAX_TTL_DAYS, lists_everyone, own_subject
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.voice_settings import check_voice_settings
@@ -45,11 +46,13 @@ from evokai.core.caps import (
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound
 from evokai.core.security import generate_key
 from evokai.core.util import utcnow
+from evokai.db import models as m
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import locale_of, pack
 from evokai.identity.models import AppPrincipal
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
+from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
 from evokai.protection import DataProtection, protection, stored_profile
 from evokai.sandbox.skill_scripts import unavailable_reason
@@ -64,7 +67,11 @@ Admin = Annotated[AppPrincipal, Depends(admin_app)]
 class AppPatch(BaseModel):
     """Changeable application settings."""
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    """The application's name, as people read it (its slug stays: config files, SSO rules and
+    addresses use the slug). A change is a rename in the audit log (``application.rename``)."""
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the application is for, plain text (1,000 characters at most); "" removes it."""
     monthly_cap_usd: float | None = Field(default=None, ge=0)
     """The old monthly cap, in USD (applies while ``caps`` sets no application month)."""
     daily_cap_usd: float | None = Field(default=None, ge=0)
@@ -252,6 +259,7 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "id": app.id,
         "slug": app.slug,
         "name": app.name,
+        "description": app.description or "",
         "monthly_cap_usd": app.monthly_cap_usd,
         "daily_cap_usd": app.daily_cap_usd,
         "currency": currency_of(app),
@@ -316,6 +324,12 @@ async def patch_application(
     if current is None:
         raise NotFound()
     _check_caps(body, fields, current)
+    if "name" in fields:
+        if body.name is None:
+            raise BadRequest("An application has a name.", code="invalid_name")
+        fields["name"] = check_name("application", body.name)
+    if "description" in fields:
+        fields["description"] = clean_description(body.description)
     ttl = fields.get("conversation_ttl_days", -1)
     if current.system and "conversation_ttl_days" in fields and not (ttl and ttl <= MAX_TTL_DAYS):
         raise BadRequest(
@@ -370,6 +384,15 @@ async def patch_application(
         await svc.store.applications.update(a.application_id, by=audit.actor_of(a)[0], **fields)
     after = await get_application(svc, a)
     changed = [k for k in after if before.get(k) != after.get(k)]
+    if "name" in changed:
+        await audit.record(
+            request,
+            a,
+            "application.rename",
+            target=after["slug"],
+            before={"name": before["name"]},
+            after={"name": after["name"]},
+        )
     await audit.record(
         request,
         a,
@@ -386,6 +409,8 @@ class KeyRequest(BaseModel):
 
     kind: Literal["srv", "adm"] = "srv"
     label: str = Field(default="", max_length=120)
+    """The key's name, as people read it (where it is deployed, who holds it)."""
+    description: str = Field(default="", max_length=MAX_DESCRIPTION + 200)
 
 
 @router.post("/keys")
@@ -396,11 +421,21 @@ async def create_key(body: KeyRequest, svc: Svc, a: Admin, request: Request) -> 
         The key, shown only now, and its id.
     """
     key = generate_key(body.kind)
+    description = clean_description(body.description)
     key_id = await svc.store.applications.add_key(
-        a.application_id, key.kind, key.prefix, key.secret_hash, body.label
+        a.application_id,
+        key.kind,
+        key.prefix,
+        key.secret_hash,
+        body.label,
+        description=description,
     )
     await audit.record(
-        request, a, "key.create", target=key.prefix, after={"kind": key.kind, "label": body.label}
+        request,
+        a,
+        "key.create",
+        target=key.prefix,
+        after={"kind": key.kind, "label": body.label, "description": description},
     )
     return {"id": key_id, "key": key.value}
 
@@ -420,6 +455,7 @@ async def list_keys(svc: Svc, a: Admin) -> dict[str, Any]:
                 "kind": k.kind,
                 "prefix": k.prefix,
                 "label": k.label,
+                "description": k.description or "",
                 "createdAt": k.created_at.isoformat(),
                 "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
                 "revoked": k.revoked_at is not None,
@@ -454,10 +490,54 @@ async def rotate_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
         raise NotFound()
     key = generate_key(old.kind)
     new_id = await svc.store.applications.add_key(
-        a.application_id, key.kind, key.prefix, key.secret_hash, old.label
+        a.application_id,
+        key.kind,
+        key.prefix,
+        key.secret_hash,
+        old.label,
+        description=old.description or "",
     )
     await audit.record(request, a, "key.rotate", target=key.prefix, before={"replaces": old.prefix})
     return {"id": new_id, "key": key.value, "replaces": old.id}
+
+
+@router.patch("/keys/{key_id}")
+async def patch_key(
+    key_id: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a key (its label) or describe it; its secret and prefix stay.
+
+    Returns:
+        id, name (the label), description.
+
+    Raises:
+        NotFound: Unknown key, or one of another application.
+    """
+    row = await svc.store.applications.key(key_id)
+    if row is None or row.application_id != a.application_id:
+        raise NotFound()
+    key = row
+
+    async def rename(new: str) -> renames.Renamed:
+        label = check_name("key", new)
+        await svc.store.applications.update_key(key.id, label=label, email=key.email)
+        return renames.Renamed("key", key.id, key.label, label)
+
+    async def describe(text: str) -> None:
+        await svc.store.applications.describe_key(key.id, text)
+
+    return await apply(
+        request,
+        a,
+        "key",
+        body,
+        ident=key.id,
+        name=key.label,
+        description=key.description or "",
+        rename=rename,
+        describe=describe,
+        target=lambda _n: key.prefix,
+    )
 
 
 @router.delete("/keys/{key_id}")
@@ -487,11 +567,22 @@ async def list_agents(svc: Svc, a: Admin) -> dict[str, Any]:
 
     Returns:
         items, each with its ``template_syntax`` (``legacy`` for a version saved before
-        Handlebars).
+        Handlebars), its stable ``id``, its ``description`` and who saved the active version
+        (``createdBy``: ``config`` for the config file).
     """
     rows = await svc.store.agents.active_all(a.application_id)
     return {
-        "items": [{"template_syntax": "legacy", **r.definition, "version": r.version} for r in rows]
+        "items": [
+            {
+                "template_syntax": "legacy",
+                **r.definition,
+                "version": r.version,
+                "id": r.agent_id,
+                "description": r.description or "",
+                "createdBy": r.created_by,
+            }
+            for r in rows
+        ]
     }
 
 
@@ -523,7 +614,7 @@ async def agent_types(
     app = await svc.store.applications.get(a.application_id)
     if app is None:
         raise NotFound()
-    agent = await svc.agents.active(a.application_id, name)
+    agent = await svc.agents.active(a.application_id, await _agent(svc, a.application_id, name))
     grants = await grants_of(svc.store, app)
     box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants)
     text = declarations(
@@ -578,8 +669,12 @@ async def put_agent(
         BadRequest: A prompt module that does not exist or whose parameters do not fit
             (``unknown_module``, ``module_params``).
     """
+    name = await _agent(svc, a.application_id, name)
     if body.name != name:
-        raise BadRequest("The name in the path and in the body must be the same.")
+        raise BadRequest(
+            "The name in the path and in the body must be the same (PATCH renames an agent)."
+        )
+    description = await _sent_description(request)
     # What is saved now is Handlebars; a body that is exactly a stored legacy version is a restore.
     body = await syntax_to_save(svc.store, a.application_id, body)
     for model in (body.model, *body.fallbacks, *body.models):
@@ -644,6 +739,8 @@ async def put_agent(
         activate=not hold,
     )
     svc.agents.invalidate(a.application_id, name)
+    if description is not None:
+        await _describe_agent(svc, a, request, name, description)
     run = redteam = None
     if created:
         await audit.record(
@@ -709,6 +806,7 @@ async def delete_agent(name: str, svc: Svc, a: Admin, request: Request) -> dict[
     Raises:
         NotFound: No such active agent.
     """
+    name = await _agent(svc, a.application_id, name)
     current = await svc.store.agents.active(a.application_id, name)
     if not await svc.store.agents.deactivate(a.application_id, name):
         raise NotFound()
@@ -717,6 +815,105 @@ async def delete_agent(name: str, svc: Svc, a: Admin, request: Request) -> dict[
         request, a, "agent.delete", target=name, before=current.definition if current else None
     )
     return {"ok": True}
+
+
+async def _agent(svc: Services, application_id: str, ref: str) -> str:
+    """An agent's name for a path that takes its name or its stable id.
+
+    Returns:
+        The name (the reference as it came when no agent has it as id).
+    """
+    if ref and not await svc.store.agents.active(application_id, ref):
+        return await svc.store.agents.name_of(application_id, ref) or ref
+    return ref
+
+
+async def _sent_description(request: Request) -> str | None:
+    """The ``description`` a saved agent's body carries besides its definition, if any.
+
+    It is kept with the agent, not in the definition: changing it makes no new version.
+
+    Returns:
+        The text, or None when the body has none.
+
+    Raises:
+        BadRequest: Not a text.
+    """
+    try:
+        raw = await request.json()
+    except ValueError:
+        return None
+    if not isinstance(raw, dict) or "description" not in raw:
+        return None
+    if not isinstance(raw["description"], str):
+        raise BadRequest("description is a text.", code="description")
+    return raw["description"]
+
+
+async def _describe_agent(
+    svc: Services, a: AppPrincipal, request: Request, name: str, description: str
+) -> None:
+    """Store an agent's description, with an audit entry when it changed."""
+    text = clean_description(description)
+    versions = await svc.store.agents.versions(a.application_id, name)
+    before = (versions[0].description if versions else "") or ""
+    if versions and text != before:
+        await svc.store.agents.set_description(a.application_id, name, text)
+        await audit.record(
+            request,
+            a,
+            "agent.describe",
+            target=name,
+            before={"description": before},
+            after={"description": text},
+        )
+
+
+@router.patch("/agents/{ref}")
+async def patch_agent(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename an agent or change its description; ``ref`` is its name or its stable id.
+
+    A rename keeps the agent's id and versions: every version moves to the new name, the active
+    one gets a new version that differs only by its name (published at once), and what names
+    the agent in live configuration follows (other agents' handoffs and subagents, workflows,
+    channels, open conversations, eval cases and runs, memories). Usage, traces, the audit log and
+    closed conversations keep the old name. Callers that pass the old name (a session token's
+    ``agent``, the OpenAI-compatible ``model``, ``/v1/agents/{name}/run``) must switch to the new
+    name or to the id. A description is kept with the agent, not its definition: it makes no new
+    version.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+
+    Raises:
+        NotFound: Unknown agent (``unknown_agent``).
+    """
+    name = await svc.store.agents.name_of(a.application_id, ref)
+    if name is None:
+        raise NotFound("Unknown agent.", code="unknown_agent")
+    latest = (await svc.store.agents.versions(a.application_id, name))[0]
+    agent_id = latest.agent_id
+
+    async def rename(new: str) -> renames.Renamed:
+        return await renames.rename_agent(svc, a.application_id, name, new, audit.actor_of(a)[0])
+
+    async def describe(text: str) -> None:
+        now = await svc.store.agents.name_of(a.application_id, agent_id) or name
+        await svc.store.agents.set_description(a.application_id, now, text)
+
+    return await apply(
+        request,
+        a,
+        "agent",
+        body,
+        ident=agent_id,
+        name=name,
+        description=latest.description or "",
+        rename=rename,
+        describe=describe,
+    )
 
 
 class McpServerBody(BaseModel):
@@ -734,6 +931,8 @@ class McpServerBody(BaseModel):
     worker: bool = False
     """An Evokai capability worker (``workers/capability``, ``auth: secret``): its calls carry the
     conversation, the person and the agent, and it may call models through Evokai."""
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the server is for, plain text; left out, the stored one stays."""
 
 
 @router.get("/mcp-servers")
@@ -747,7 +946,9 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     return {
         "items": [
             {
+                "id": r.id,
                 "name": r.name,
+                "description": r.description or "",
                 "url": r.url,
                 "auth": r.auth,
                 "hasSecret": bool(r.secret_encrypted),
@@ -781,8 +982,12 @@ async def put_mcp(
             leaves it out), neither or both of url and connector, or an invalid connector
             configuration (a secret in clear among them).
     """
+    name = await by_id(svc, m.McpServerRecord, a.application_id, name)
     if (body.url is None) == (body.connector is None):
         raise BadRequest("Give a url or a connector.", code="mcp_target")
+    described = (
+        {"description": clean_description(body.description)} if body.description is not None else {}
+    )
     if body.worker and (body.connector or body.auth != "secret"):
         raise BadRequest("A capability worker is a url with auth=secret.", code="worker")
     if body.connector:
@@ -798,6 +1003,7 @@ async def put_mcp(
             connector=body.connector,
             config=body.config or {},
             worker=False,
+            **described,
         )
         svc.mcp.forget(a.application_id)
         return {"ok": True}
@@ -824,6 +1030,7 @@ async def put_mcp(
         connector=None,
         config=None,
         worker=body.worker,
+        **described,
     )
     svc.mcp.forget(a.application_id)
     shown = {
@@ -865,11 +1072,55 @@ async def delete_mcp(name: str, svc: Svc, a: Admin, request: Request) -> dict[st
     Raises:
         NotFound: Unknown server.
     """
+    name = await by_id(svc, m.McpServerRecord, a.application_id, name)
     if not await svc.store.mcp_servers.delete(a.application_id, name):
         raise NotFound()
     svc.mcp.forget(a.application_id)
     await audit.record(request, a, "mcp_server.delete", target=name)
     return {"ok": True}
+
+
+@router.patch("/mcp-servers/{ref}")
+async def patch_mcp(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename an MCP server or change its description; ``ref`` is its name or its id.
+
+    Agents and workflows that use it get a new version with the new name, and its grants (the
+    server's and its tools') follow. Its tools keep their names.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+
+    Raises:
+        NotFound: Unknown server.
+    """
+    row = next(
+        (x for x in await svc.store.mcp_servers.all(a.application_id) if ref in (x.name, x.id)),
+        None,
+    )
+    if row is None:
+        raise NotFound("Unknown MCP server.", code="unknown_mcp_server")
+    server = row
+
+    async def rename(new: str) -> renames.Renamed:
+        by = audit.actor_of(a)[0]
+        return await renames.rename_mcp_server(svc, a.application_id, server.id, new, by)
+
+    async def describe(text: str) -> None:
+        await svc.store.mcp_servers.describe(server.id, text)
+
+    return await apply(
+        request,
+        a,
+        "mcp_server",
+        body,
+        ident=server.id,
+        name=server.name,
+        description=server.description or "",
+        rename=rename,
+        describe=describe,
+    )
 
 
 class SkillFileBody(BaseModel):
@@ -898,7 +1149,10 @@ class SkillFileContent(BaseModel):
 
 
 async def _skill(svc: Services, application_id: str, name: str) -> Any:
-    row = next((r for r in await svc.store.skills.all(application_id) if r.name == name), None)
+    rows = await svc.store.skills.all(application_id)
+    row = next((r for r in rows if r.name == name), None) or next(
+        (r for r in rows if r.id == name), None
+    )
     if row is None:
         raise NotFound()
     return row
@@ -952,6 +1206,7 @@ async def list_skills(svc: Svc, a: Admin) -> dict[str, Any]:
     return {
         "items": [
             {
+                "id": r.id,
                 "name": r.name,
                 "description": r.description,
                 "size": len(r.body.encode()),
@@ -973,8 +1228,10 @@ async def get_skill(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
         (runnable, reason, agents) and limits; 404 for an unknown skill.
     """
     row = await _skill(svc, a.application_id, name)
+    name = row.name
     files = (await svc.store.skills.file_index(a.application_id)).get(name, [])
     return {
+        "id": row.id,
         "name": row.name,
         "description": row.description,
         "body": row.body,
@@ -995,6 +1252,7 @@ async def put_skill(
     Returns:
         ok; 400 ``skill_limit`` when the skill breaks a limit or a path rule.
     """
+    name = await by_id(svc, m.SkillRecord, a.application_id, name)
     old = next((r for r in await svc.store.skills.all(a.application_id) if r.name == name), None)
     files = (
         [(f.path, f.content) for f in body.files]
@@ -1095,10 +1353,56 @@ async def delete_skill(name: str, svc: Svc, a: Admin, request: Request) -> dict[
     Raises:
         NotFound: Unknown skill.
     """
+    name = await by_id(svc, m.SkillRecord, a.application_id, name)
     if not await svc.store.skills.delete(a.application_id, name):
         raise NotFound()
     await audit.record(request, a, "skill.delete", target=name)
     return {"ok": True}
+
+
+@router.patch("/skills/{ref}")
+async def patch_skill(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a skill or change its description; ``ref`` is its name or its id.
+
+    Its files follow, agents that list it get a new version with the new name, and its grant
+    follows. A skill's description goes into prompts: it is never empty and has at most 1,024
+    characters.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+
+    A skill neither by name nor by id is a 404.
+
+    Raises:
+        BadRequest: An empty description (``skill_limit``).
+    """
+    row = await _skill(svc, a.application_id, ref)
+    if body.description is not None and not body.description.strip():
+        raise BadRequest("A skill needs a description.", code="skill_limit")
+    if body.description is not None:
+        _checked(row.name, body.description.strip(), row.body, [])
+
+    async def rename(new: str) -> renames.Renamed:
+        by = audit.actor_of(a)[0]
+        return await renames.rename_skill(svc, a.application_id, row.id, new, by)
+
+    async def describe(text: str) -> None:
+        await svc.store.skills.describe(row.id, text)
+
+    return await apply(
+        request,
+        a,
+        "skill",
+        body,
+        ident=row.id,
+        name=row.name,
+        description=row.description,
+        rename=rename,
+        describe=describe,
+        limit=sk.MAX_DESCRIPTION_CHARS,
+    )
 
 
 SKILL_LIMITS = {
@@ -1119,7 +1423,7 @@ class PromptBody(BaseModel):
     parameters: dict[str, Any] | None = None
     """A prompt module's parameter schema (``evokai.agents.modules``); the text is then a
     Handlebars template checked against it."""
-    description: str = Field("", max_length=500)
+    description: str = Field("", max_length=MAX_DESCRIPTION)
     data: dict[str, str] | None = None
     """A module's lookup table (key to text, at most 256 KB), read in the template as ``data``."""
 
@@ -1139,6 +1443,7 @@ async def put_prompt(
     """
     # What the body leaves out stays as the latest version has it: a text-only save (an older
     # client) keeps a module a module. Send ``parameters: null`` to make it a plain prompt.
+    name = await svc.store.prompts.name_of(a.application_id, name) or name
     last = await svc.store.prompts.get(a.application_id, name)
     sent = body.model_fields_set
     keep = last is not None
@@ -1237,6 +1542,7 @@ async def list_prompts(svc: Svc, a: Admin) -> dict[str, Any]:
     return {
         "items": [
             {
+                "id": r.prompt_id,
                 "name": r.name,
                 "version": r.version,
                 "text": r.text,
@@ -1251,11 +1557,64 @@ async def list_prompts(svc: Svc, a: Admin) -> dict[str, Any]:
     }
 
 
+@router.patch("/prompts/{ref}")
+async def patch_prompt(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a prompt (or prompt module) or change its description; ``ref`` is its name or id.
+
+    A rename moves every version to the new name; agents that use it get a new version with the
+    new name, open conversations keep their choices of it, and its grant follows. A description
+    is part of a prompt's versions: a new one is saved as the next version.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+
+    Raises:
+        NotFound: Unknown prompt (``unknown_prompt``).
+    """
+    name = await svc.store.prompts.name_of(a.application_id, ref)
+    last = await svc.store.prompts.get(a.application_id, name) if name else None
+    if name is None or last is None:
+        raise NotFound("Unknown prompt.", code="unknown_prompt")
+    prompt = last
+
+    async def rename(new: str) -> renames.Renamed:
+        by = audit.actor_of(a)[0]
+        return await renames.rename_prompt(svc, a.application_id, prompt.prompt_id, new, by)
+
+    async def describe(text: str) -> None:
+        now = await svc.store.prompts.name_of(a.application_id, prompt.prompt_id) or prompt.name
+        await svc.store.prompts.put(
+            a.application_id,
+            now,
+            prompt.text,
+            parameters=prompt.parameters,
+            description=text,
+            data=prompt.data,
+            template_syntax=prompt.template_syntax,
+        )
+
+    return await apply(
+        request,
+        a,
+        "prompt",
+        body,
+        ident=prompt.prompt_id,
+        name=prompt.name,
+        description=prompt.description or "",
+        rename=rename,
+        describe=describe,
+    )
+
+
 class VoiceBody(BaseModel):
     """A voice of a text-to-speech provider."""
 
     language: str = Field(min_length=2, max_length=16)
     name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the voice is for, plain text; left out, the stored one stays."""
     gender: str | None = Field(default=None, max_length=16)
     region: str | None = Field(default=None, max_length=40)
     settings: dict[str, Any] | None = None
@@ -1282,7 +1641,22 @@ async def put_voice(
     except ValueError as e:
         raise BadRequest(f"Voice settings: {e}.", code="settings") from e
     body = body.model_copy(update={"settings": settings})
-    await svc.store.voices.put(provider, voice_id, **body.model_dump())
+    if body.description is not None:
+        body = body.model_copy(update={"description": clean_description(body.description)})
+    before = await svc.store.voices.get(provider, voice_id)
+    fields = body.model_dump()
+    if body.description is None:  # left out: the stored one stays
+        fields["description"] = (before.description if before else "") or ""
+    await svc.store.voices.put(provider, voice_id, **fields)
+    if before is not None and before.name != body.name:
+        await audit.record(
+            request,
+            a,
+            "voice.rename",
+            target=f"{provider}/{voice_id}",
+            before={"name": before.name},
+            after={"name": body.name},
+        )
     await audit.record(
         request, a, "voice.put", target=f"{provider}/{voice_id}", after=body.model_dump()
     )
@@ -1308,6 +1682,7 @@ async def get_voice(provider: str, voice_id: str, svc: Svc, _a: Admin) -> dict[s
         "voiceId": v.voice_id,
         "language": v.language,
         "name": v.name,
+        "description": v.description or "",
         "gender": v.gender,
         "region": v.region,
         "settings": v.settings,

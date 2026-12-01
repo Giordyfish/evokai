@@ -54,10 +54,12 @@ class WorkflowRepository:
                 await s.execute(sa.update(w).where(*same).values(active=w.version == version))
                 return False
             await s.execute(sa.update(w).where(*same).values(active=False))
+            known = (await s.execute(sa.select(w.workflow_id).where(*same).limit(1))).scalar()
             s.add(
                 w(
                     id=new_id(),
                     application_id=application_id,
+                    workflow_id=known or new_id(),
                     name=name,
                     version=version,
                     definition=definition,
@@ -66,6 +68,21 @@ class WorkflowRepository:
                 )
             )
             return True
+
+    async def name_of(self, application_id: str, ref: str) -> str | None:
+        """The current name of a workflow given its name or its stable id.
+
+        Returns:
+            The name, or None.
+        """
+        w = m.WorkflowRecord
+        async with self.db.session() as s:
+            for column in (w.name, w.workflow_id):
+                q = sa.select(w.name).where(w.application_id == application_id, column == ref)
+                found = (await s.execute(q.limit(1))).scalar_one_or_none()
+                if found:
+                    return found
+            return None
 
     async def active(self, application_id: str, name: str) -> m.WorkflowRecord | None:
         """The active version of a workflow.

@@ -21,6 +21,7 @@ from evokai.guard import catalogue
 from evokai.identity import console
 from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
+from evokai.naming import check_name, clean_description
 from evokai.services import Services
 
 router = APIRouter(tags=["policies"])
@@ -68,17 +69,38 @@ async def _put_test(
         raise NotFound("Unknown policy test.", code="unknown_test")
     if test_id is None and len(await svc.store.policies.tests(owner_id)) >= policies.MAX_TESTS:
         raise Conflict(f"A policy has {policies.MAX_TESTS} tests at most.", code="too_many_tests")
-    same = await svc.store.policies.by_name(owner_id, body.name)
+    name = check_name("policy_test", body.name)
+    same = await svc.store.policies.by_name(owner_id, name)
     if same is not None and same.id != test_id:
         raise Conflict("A policy test with this name exists.", code="test_name_taken")
+    described = (
+        {"description": clean_description(body.description)} if body.description is not None else {}
+    )
     return await svc.store.policies.put_test(
         owner_id,
         test_id,
-        name=body.name,
+        name=name,
         input=body.input,
         outcome=body.outcome,
         controls=body.controls,
+        **described,
     )
+
+
+async def _renamed_test(
+    request: Request, who: Any, owner_id: str, test_id: str, before: Any, row: Any
+) -> None:
+    """Record a policy test's new name in the audit log (``policy_test.rename``)."""
+    if before is not None and before.name != row.name:
+        await audit.record(
+            request,
+            who,
+            "policy_test.rename",
+            application_id=None if owner_id == "system" else owner_id,
+            target=test_id,
+            before={"name": before.name},
+            after={"name": row.name},
+        )
 
 
 async def _run(svc: Services, owner_id: str, security: Any) -> dict[str, Any]:
@@ -280,7 +302,9 @@ async def app_put_test(
     Returns:
         The test.
     """
+    before = await svc.store.policies.test(a.application_id, test_id)
     row = await _put_test(svc, a.application_id, test_id, body)
+    await _renamed_test(request, a, a.application_id, test_id, before, row)
     await audit.record(request, a, "policy.test_put", target=body.name, after=body.model_dump())
     return policies.test_view(row)
 
@@ -490,10 +514,11 @@ async def system_put_test(
     Returns:
         The test.
     """
+    before = await svc.store.policies.test(policies.SYSTEM, test_id)
     row = await _put_test(svc, policies.SYSTEM, test_id, body)
-    await audit.record(
-        request, deployment_actor(request, svc), "system_policy.test_put", target=body.name
-    )
+    who = deployment_actor(request, svc)
+    await _renamed_test(request, who, policies.SYSTEM, test_id, before, row)
+    await audit.record(request, who, "system_policy.test_put", target=body.name)
     return policies.test_view(row)
 
 
