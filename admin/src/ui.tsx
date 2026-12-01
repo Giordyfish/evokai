@@ -271,3 +271,16 @@ export function Bar({ value, style }: { value: number; style?: string }) {
     </div>
   )
 }
+
+/**
+ * Technical details a developer needs and a person setting things up does not (field names, events, error codes):
+ * folded under «Details for developers», so the help text above it stays plain.
+ */
+export function DevNote({ children }: { children: ComponentChildren }) {
+  return (
+    <details class="devnote">
+      <summary>{t('dev.details')}</summary>
+      <div>{children}</div>
+    </details>
+  )
+}

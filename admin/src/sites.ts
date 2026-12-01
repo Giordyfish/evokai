@@ -1,10 +1,10 @@
 /**
- * The gateway proxy's site list in the console (the Gateway proxy page): suggestions and how sites compare. Kept apart
+ * The gateway proxy's site list in the console (the Proxy page): suggestions and how sites compare. Kept apart
  * from `gateway.ts` so it carries no API client (and tests import it without a browser).
  */
 
 /**
- * Common AI services an owner may block in one click on the Gateway proxy page. None is a host of the proxy's
+ * Common AI services an owner may block in one click on the Proxy page. None is a host of the proxy's
  * catalogue (the service refuses those). `*.domain` covers every subdomain but not the domain itself.
  */
 export const SUGGESTED_SITES: readonly string[] = [
