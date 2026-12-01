@@ -245,6 +245,9 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
           </>
         }
       />
+      <p class="hint" style="max-width:72ch;margin:-8px 0 16px">
+        {t('gw.intro')}
+      </p>
       <Tabs
         label={t('gw.sections')}
         current={tab}

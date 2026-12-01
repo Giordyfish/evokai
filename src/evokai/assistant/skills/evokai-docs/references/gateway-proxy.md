@@ -1,9 +1,9 @@
-# The gateway proxy
+# The proxy
 
 The [gateway's](gateway.md) base URL door works for tools that can be pointed at another address (Claude Code, Codex).
 Claude Desktop (Chat, Cowork, its Code tab), ChatGPT and GitHub Copilot cannot, and Codex signed in with ChatGPT is
-simpler to leave as it is. The **gateway proxy** applies the same gateway rules to those apps:
-it is a TLS-inspecting forward proxy that PCs reach through a PAC file, limited to the AI providers' hosts and to the
+simpler to leave as it is. The **proxy** (the console's **Proxy** page; `evokai proxy` on the command line) applies
+the same gateway rules to those apps: it is a TLS-inspecting forward proxy that PCs reach through a PAC file, limited to the AI providers' hosts and to the
 organisation's accounts.
 
 !!! warning "Preview, not yet for every employee"
@@ -13,7 +13,7 @@ organisation's accounts.
     Copilot adapters are best effort, not measured.
 
 This page is for the administrators who run the proxy and decide its rules. Setting up the PCs (Intune, macOS, Linux,
-each tool, the providers' IP allowlists) is on [Gateway proxy: setting up the PCs](gateway-proxy-setup.md); the
+each tool, the providers' IP allowlists) is on [Proxy: setting up the PCs](gateway-proxy-setup.md); the
 console's **Gateways → Connect → Company network** shows the same steps with this deployment's values.
 
 ## The whole picture
@@ -113,7 +113,7 @@ Besides the catalogue, an administrator may list other sites, each with an actio
   address at most once per site, action and address every 5 minutes. No URL, no content: they are inside TLS. The
   console shows the attempts of the last 7 days per site.
 - **Where it is set.** `EVOKAI_PROXY_SITES` (JSON, `[{"host": "chat.example.com", "action": "block"}]`; entries it
-  cannot hold are skipped with a warning), or the console's **Gateway proxy** page, whose list overrides the
+  cannot hold are skipped with a warning), or the console's **Proxy** page, whose list overrides the
   environment's (below). The proxy applies a change within 30 seconds; PCs when they read the PAC again (it is served
   with `max-age=300`, and browsers keep it for their own time).
 
@@ -193,7 +193,7 @@ whose label is their e-mail is found too. A person just added is recognised with
 
 These settings come from the environment (`EVOKAI_PROXY_ALLOWED_ORGS`, `EVOKAI_PROXY_UNIDENTIFIED`,
 `EVOKAI_PROXY_DEFAULT_GATEWAY`, `EVOKAI_PROXY_SITES`), and the console setting `proxy` overrides them. A deployment
-owner sets it on the console's **Gateway proxy** page (`PUT /v1/admin/proxy/settings` with `{"allowed_orgs":
+owner sets it on the console's **Proxy** page (`PUT /v1/admin/proxy/settings` with `{"allowed_orgs":
 {"anthropic": ["<org uuid>"]}, "unidentified": "block", "default_gateway": "<slug or id>", "sites": [{"host":
 "chat.example.com", "action": "block"}]}`; `DELETE` goes back to the environment). Each change writes an audit row
 (`proxy.settings`, `proxy.settings_reset`); the proxy reads it within 30 seconds, and the API's PAC follows at once. A
@@ -235,7 +235,7 @@ for attribution, and it has limits an administrator should know:
   ready macOS configuration profile, the providers' IP allowlists with the egress address, the PAC fallback and the
   check page. The values come from `GET /v1/admin/proxy/setup` (any console login that sees a gateway; nothing in it
   is secret).
-- **Gateway proxy** (deployment owners, and single sign-on operators of every gateway, `*`): whether the proxy runs,
+- **Proxy** (deployment owners, and single sign-on operators of every gateway, `*`): whether the proxy runs,
   the last 24 hours (PCs, people, accounts, model requests per surface, unidentified requests), format alerts
   (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
   above, and the other sites with their action and attempts over the last 7 days, with suggested AI services to add
