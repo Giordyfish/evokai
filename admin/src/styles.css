@@ -812,6 +812,22 @@ a.src-t:hover{color:var(--vi);text-decoration:underline}
   .tour-invite{flex-wrap:wrap}
   .tour-card.centred{left:16px;right:16px;top:auto;bottom:16px;width:auto;transform:none}
 }
+/* names and descriptions (pages/Naming.tsx) */
+.namedlg{padding:18px 20px;overflow:visible}
+.namedlg h3{font:600 16px var(--disp);margin-bottom:14px}
+.namedlg .nd-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.inrow{display:flex;gap:8px;align-items:center}
+.namewarn{flex-direction:column;gap:6px}
+.namewarn label{display:flex;gap:8px;align-items:center;cursor:pointer;white-space:nowrap}
+textarea.in.prose{min-height:96px;font:14px/1.5 var(--ui)}
+.in.bad{border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
+.rowmenu{position:relative;display:inline-block}
+.rowmenu .menu{position:fixed;z-index:50;list-style:none;margin:0;padding:6px;min-width:180px;background:var(--solid);border-radius:var(--r-md);box-shadow:0 18px 40px -16px rgba(0,0,0,.45),0 0 0 1px var(--hair)}
+.rowmenu .menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--tx);font:14px var(--ui);padding:8px 10px;border-radius:var(--r-sm);cursor:pointer}
+.rowmenu .menu button:hover,.rowmenu .menu button:focus-visible{background:var(--vis)}
+.desc{max-width:52ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.menu-cell{width:1%;white-space:nowrap;text-align:right}
+.ovdesc{margin:-6px 0 16px;max-width:90ch;white-space:pre-line}
 
 /* Unsaved changes (src/unsaved.tsx): the sticky bar, the marks on changed fields and panels, the leave dialog. The
    word is always written next to the colour, so the mark does not rest on colour alone. */

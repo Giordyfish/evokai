@@ -7,6 +7,7 @@ import { ago, copy, day } from '../format'
 import { Empty, Fx, RM, sparkle, toast } from '../magic'
 import { setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Panel, Tag } from '../ui'
+import { Desc, NameMenu, useNaming } from './Naming'
 import { Loads } from './common'
 import { t } from '../i18n'
 
@@ -68,6 +69,14 @@ export function Keys({ app }: { app: ConsoleApplication }) {
   const load = useLoad(() => api.admin.keys.list(), [app.id])
   const [shown, setShown] = useState<Shown | null>(null)
   const [arming, setArming] = useState<string | null>(null)
+  const naming = useNaming()
+  const nameIt = (k: ApiKeyInfo, focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'key', name: k.label, description: k.description ?? '' },
+      focus,
+      save: (patch) => api.admin.keys.patch(k.id, patch),
+      onDone: () => void load.reload(),
+    })
 
   const create = async (kind: 'srv' | 'adm', e: Event) => {
     const btn = e.currentTarget as Element
@@ -149,7 +158,11 @@ export function Keys({ app }: { app: ConsoleApplication }) {
                       <tr key={k.id}>
                         <td>
                           <code>evk_{k.kind}_{k.prefix}_••••</code>
-                          <div class="s">{k.current ? t('keys.thisSession') : k.label}</div>
+                          <div class="s">
+                            {k.label}
+                            {k.current ? ` · ${t('keys.thisSession')}` : ''}
+                          </div>
+                          <Desc text={k.description} />
                         </td>
                         <td>
                           <Tag tone={k.kind === 'srv' ? 'vi' : 'kserver'}>{k.kind === 'srv' ? 'server' : 'admin'}</Tag>
@@ -180,6 +193,7 @@ export function Keys({ app }: { app: ConsoleApplication }) {
                               ) : null}
                             </>
                           ) : null}
+                          <NameMenu name={k.label || k.prefix} onRename={() => nameIt(k, 'name')} onDescribe={() => nameIt(k, 'description')} />
                         </td>
                       </tr>
                     ))}
@@ -199,6 +213,7 @@ export function Keys({ app }: { app: ConsoleApplication }) {
         }
       </Loads>
       <AgentHint />
+      {naming.dialog}
     </>
   )
 }

@@ -5,6 +5,7 @@ import { useUnsaved } from '../unsaved'
 import type {
   ConsoleApplication,
   WorkflowDetail,
+  WorkflowSummary,
   WorkflowOutlineStep,
   WorkflowProblem,
   WorkflowRun,
@@ -35,6 +36,7 @@ import {
   workflowHref,
 } from '../workflows'
 import { Loads } from './common'
+import { Desc, NameMenu, RenameButton, useNaming } from './Naming'
 import { t, type TextKey } from '../i18n'
 
 const runStatus = (s: string): string => t(`wf.status.${s}` as TextKey)
@@ -54,6 +56,15 @@ function List({ app }: { app: ConsoleApplication }) {
   setTitle(t('tab.workflows'), app.name)
   const api = forApp(app.id)
   const list = useLoad(() => api.admin.workflows.list(), [app.id])
+  const naming = useNaming()
+  const nameIt = (w: WorkflowSummary, all: WorkflowSummary[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'workflow', name: w.name, description: w.description ?? '', descriptionMax: 2000 },
+      taken: all.map((x) => x.name),
+      focus,
+      save: (patch) => api.admin.workflows.patch(w.id ?? w.name, patch),
+      onDone: () => void list.reload(),
+    })
   const add = (
     <Btn kind="pri" href={appHref(app.slug, 'workflows', 'new')}>
       {t('wf.add')}
@@ -84,6 +95,7 @@ function List({ app }: { app: ConsoleApplication }) {
                         <th>{t('wf.runs30')}</th>
                         <th>{t('wf.lastRun')}</th>
                         <th>{t('wf.nextRun')}</th>
+                        <th />
                       </tr>
                     </thead>
                     <tbody>
@@ -94,6 +106,7 @@ function List({ app }: { app: ConsoleApplication }) {
                             <div class="s">
                               <code>{w.name}</code> · {w.version}
                             </div>
+                            <Desc text={w.description} />
                           </td>
                           <td>
                             <Tag>{triggerLabel('manual')}</Tag>{' '}
@@ -114,6 +127,13 @@ function List({ app }: { app: ConsoleApplication }) {
                           </td>
                           <td class="s">{w.lastRunAt ? ago(w.lastRunAt) : t('wf.never')}</td>
                           <td class="s">{w.nextRunAt ? dateTime(w.nextRunAt) : '·'}</td>
+                          <td class="menu-cell">
+                            <NameMenu
+                              name={w.name}
+                              onRename={() => nameIt(w, data.items, 'name')}
+                              onDescribe={() => nameIt(w, data.items, 'description')}
+                            />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -133,6 +153,7 @@ function List({ app }: { app: ConsoleApplication }) {
           </>
         )}
       </Loads>
+      {naming.dialog}
     </>
   )
 }
@@ -342,16 +363,30 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
     }
   }
 
+  const naming = useNaming()
+  const rename = () =>
+    w &&
+    naming.open({
+      target: { kind: 'workflow', name: w.name, description: w.description ?? '', descriptionMax: 2000 },
+      save: (patch) => api.admin.workflows.patch(w.id ?? w.name, patch),
+      onDone: (out) => {
+        void c.reloadApps()
+        if (out && out.name !== w.name) go(workflowHref(app.slug, out.name))
+        else onSaved()
+      },
+    })
   const byLine = problemLines(problems)
   const lines = text.split('\n')
   const gutterText = lines.map((_, i) => `${byLine.has(i + 1) ? '●' : ' '}${String(i + 1).padStart(3)}`).join('\n')
   return (
     <>
+      {naming.dialog}
       <Hero
         title={w ? w.title || w.name : t('wf.new')}
         sub={w ? (w.description || t('wf.editSub')) : t('wf.newSub')}
         actions={
           <>
+            {w ? <RenameButton onClick={rename} /> : null}
             {w ? (
               <Btn kind="ghost" busy={busy === 'run' ? t('wf.starting') : false} onClick={() => void runNow()}>
                 {t('wf.runNow')}
