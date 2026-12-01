@@ -14,6 +14,8 @@ import { blankParam, builderToSchema, dataCheck, PARAM_TYPES, schemaToBuilder, t
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, KV, Panel, Seg, Switch, Tag } from '../ui'
 import { Loads } from './common'
+import { NameMenu, RenameButton, useNaming } from './Naming'
+import { MAX_DESCRIPTION } from '../naming'
 import { ParamsForm } from './ModuleParams'
 import { isLegacyPrompt } from '../templates'
 import { num, t, type TextKey } from '../i18n'
@@ -35,6 +37,15 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
     const [prompts, agents] = await Promise.all([api.admin.prompts.list(), api.admin.agents.list()])
     return { prompts, agents }
   }, [app.id])
+  const naming = useNaming()
+  const nameIt = (p: PromptVersion, all: string[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'prompt', name: p.name, description: p.description ?? '' },
+      taken: all,
+      focus,
+      save: (patch) => api.admin.prompts.patch(p.id ?? p.name, patch),
+      onDone: () => void list.reload(),
+    })
   const add = (
     <Btn kind="pri" href={appHref(app.slug, 'prompts', 'new')}>
       {t('prm.add')}
@@ -43,7 +54,11 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
   if (id)
     return (
       <Loads load={list} what={id === 'new' ? t('prm.new') : id}>
-        {(d) => <Detail key={id} app={app} id={id} versions={d.prompts.filter((p) => p.name === id)} agents={d.agents} reload={list.reload} />}
+        {(d) => {
+          const own = d.prompts.filter((p) => p.name === id || p.id === id)
+          const names = [...new Set(d.prompts.map((p) => p.name))]
+          return <Detail key={id} app={app} id={own[0]?.name ?? id} versions={own} agents={d.agents} reload={list.reload} names={names} />
+        }}
       </Loads>
     )
   return (
@@ -64,6 +79,7 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
                       <th>{t('prm.agents')}</th>
                       <th class="r">{t('prm.version')}</th>
                       <th class="r">{t('prm.updated')}</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
@@ -84,6 +100,13 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
                           <td>{by.length ? by.map((x) => <Tag key={x}>{x}</Tag>) : <Tag>{t('prm.unused')}</Tag>}</td>
                           <td class="num">v{num(p.version)}</td>
                           <td class="num">{day(p.createdAt)}</td>
+                          <td class="menu-cell">
+                            <NameMenu
+                              name={p.name}
+                              onRename={() => nameIt(p, rows.map((x) => x.name), 'name')}
+                              onDescribe={() => nameIt(p, rows.map((x) => x.name), 'description')}
+                            />
+                          </td>
                         </tr>
                       )
                     })}
@@ -102,6 +125,7 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
           )
         }}
       </Loads>
+      {naming.dialog}
     </>
   )
 }
@@ -117,7 +141,7 @@ const TYPE_LABEL: Record<ParamType, TextKey> = {
   multi: 'prm.type.multi',
 }
 
-function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersion[]; agents: AgentDef[]; reload: () => Promise<void> }) {
+function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersion[]; agents: AgentDef[]; reload: () => Promise<void>; names: string[] }) {
   const c = useConsole()
   const api = forApp(p.app.id)
   const isNew = p.id === 'new'
@@ -126,6 +150,19 @@ function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersio
   const [name, setName] = useState(isNew ? '' : p.id)
   const [text, setText] = useState(cur?.text ?? '')
   const [description, setDescription] = useState(cur?.description ?? '')
+  const naming = useNaming()
+  const rename = () =>
+    cur &&
+    naming.open({
+      target: { kind: 'prompt', name: cur.name, description: cur.description ?? '' },
+      taken: p.names,
+      save: (patch) => api.admin.prompts.patch(cur.id ?? cur.name, patch),
+      onDone: (out) => {
+        void c.reloadApps()
+        if (out && out.name !== cur.name) go(appHref(p.app.slug, 'prompts', out.name))
+        else void p.reload()
+      },
+    })
   const [isModule, setIsModule] = useState(!!cur?.parameters)
   const initial = schemaToBuilder(cur?.parameters ?? null)
   const [params, setParams] = useState<BuilderParam[]>(initial ?? [])
@@ -241,13 +278,17 @@ function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersio
 
   return (
     <>
+      {naming.dialog}
       <Hero
         title={isNew ? t('prm.new') : p.id}
         sub={cur ? t('prm.subDetail', { version: cur.version, when: dateTime(cur.createdAt) }) : t('prm.newSub')}
         actions={
-          <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
-            {t('common.save')}
-          </Btn>
+          <>
+            {cur ? <RenameButton onClick={rename} /> : null}
+            <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
+              {t('common.save')}
+            </Btn>
+          </>
         }
       />
       {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
@@ -258,7 +299,7 @@ function Detail(p: { app: ConsoleApplication; id: string; versions: PromptVersio
               <input id="prm-name" class="in mono" value={name} disabled={!isNew} onInput={(e) => setName(e.currentTarget.value.trim())} />
             </Field>
             <Field label={t('prm.description')} id="prm-desc">
-              <input id="prm-desc" class="in" maxLength={500} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+              <input id="prm-desc" class="in" maxLength={MAX_DESCRIPTION} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
             </Field>
           </div>
           <textarea class="in mono" spellcheck={false} style="min-height:220px" value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label={t('prm.text')} />

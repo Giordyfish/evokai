@@ -33,7 +33,8 @@ const one = (id: string): string => `${BASE}/${encodeURIComponent(id)}`
 
 export const gateways = {
   list: () => consoleJson<{ items: Gateway[]; canCreate: boolean; providers?: GatewayProvider[] }>('GET', BASE),
-  create: (body: { slug: string; name: string; providers: GatewayProvider[]; allowed_models?: string[] }) => consoleJson<Gateway>('POST', BASE, body),
+  create: (body: { slug: string; name: string; description?: string; providers: GatewayProvider[]; allowed_models?: string[] }) =>
+    consoleJson<Gateway>('POST', BASE, body),
   get: (id: string) => consoleJson<Gateway>('GET', one(id)),
   patch: (id: string, body: Record<string, unknown>) => consoleJson<Gateway>('PATCH', one(id), body),
   people: (id: string) => consoleJson<{ items: GatewayPerson[] }>('GET', `${one(id)}/people`),

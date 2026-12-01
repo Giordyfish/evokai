@@ -5,6 +5,7 @@
  */
 import { useState } from 'preact/hooks'
 
+import { Desc, NameMenu, useNaming } from './Naming'
 import { describe } from '../api'
 import { ago, dateTime } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
@@ -16,6 +17,7 @@ import {
   pathText,
   type PolicyApi,
   type PolicyChange,
+  type PolicyTestCase,
   type PolicyTestResult,
   type SaveOptions,
   type Saved,
@@ -227,6 +229,25 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
   const [running, setRunning] = useState(false)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const naming = useNaming()
+  const nameIt = (x: PolicyTestCase, all: PolicyTestCase[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'policy_test', name: x.name, description: x.description ?? '' },
+      taken: all.map((y) => y.name),
+      focus,
+      save: (patch) =>
+        api
+          .putTest(x.id, {
+            name: patch.name ?? x.name,
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            input: x.input,
+            outcome: x.outcome,
+            controls: x.controls,
+          })
+          .then(() => undefined),
+      onDone: () => void load.reload(),
+    })
   const [input, setInput] = useState('')
   const [overall, setOverall] = useState<Pick>('any')
   const [per, setPer] = useState<Record<string, Pick>>({})
@@ -255,7 +276,7 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
   }
   const add = async (e: Event) => {
     const btn = e.currentTarget as Element
-    const body = newTest(name, input, overall, per)
+    const body = { ...newTest(name, input, overall, per), description: description.trim() }
     if (!body.name || !body.input.trim()) return setError(t('pol.needsName'))
     if (!body.outcome && !body.controls) return setError(t('pol.needsExpect'))
     setError(null)
@@ -264,6 +285,7 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
       done(btn)
       toast(t('pol.added'), body.name)
       setName('')
+      setDescription('')
       setInput('')
       setOverall('any')
       setPer({})
@@ -311,6 +333,7 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
                       <tr key={x.id}>
                         <td>
                           <b>{x.name}</b>
+                          <Desc text={x.description} />
                           <div class="s mono" style="overflow-wrap:anywhere;max-width:420px">
                             {x.input.length > 160 ? `${x.input.slice(0, 160)}…` : x.input}
                           </div>
@@ -330,9 +353,12 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
                         </td>
                         <td style="text-align:right">
                           {canEdit ? (
-                            <Btn sm kind="ghost" onClick={() => void remove(x.id, x.name)}>
-                              {t('pol.delete')}
-                            </Btn>
+                            <>
+                              <Btn sm kind="ghost" onClick={() => void remove(x.id, x.name)}>
+                                {t('pol.delete')}
+                              </Btn>
+                              <NameMenu name={x.name} onRename={() => nameIt(x, items, 'name')} onDescribe={() => nameIt(x, items, 'description')} />
+                            </>
                           ) : null}
                         </td>
                       </tr>
@@ -356,6 +382,9 @@ export function PolicyTests({ api, canEdit, stamp }: { api: PolicyApi; canEdit: 
               {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
               <Field label={t('pol.name')} id="pt-name">
                 <input id="pt-name" class="in" maxLength={120} value={name} onInput={(e) => setName(e.currentTarget.value)} />
+              </Field>
+              <Field label={t('name.description')} id="pt-desc">
+                <input id="pt-desc" class="in" maxLength={1000} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
               </Field>
               <Field label={t('pol.input')} hint={t('pol.inputHint')}>
                 <textarea class="in" style="min-height:80px" value={input} spellcheck={false} onInput={(e) => setInput(e.currentTarget.value)} />

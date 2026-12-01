@@ -6,7 +6,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 
-import type { AgentDef, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SkillInfo } from '@client/core/types'
+import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SkillInfo } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { type Fit, fitBadge, fitReasons } from '../fit'
 import { ago, day, modelName } from '../format'
@@ -17,6 +17,8 @@ import { rulesOf, toRow, type RuleRow } from '../askRules'
 import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
 import { Btn, Field, Hero, KV, Panel, StatusTag, Switch, Tag } from '../ui'
 import { Loads } from './common'
+import { RenameButton, useNaming } from './Naming'
+import { MAX_DESCRIPTION, descriptionProblem } from '../naming'
 import { RulesEditor } from './AskRules'
 import { ParamsForm } from './ModuleParams'
 import { capDescription } from '../capabilityText'
@@ -81,6 +83,10 @@ interface Data {
   prompts: PromptVersion[]
   /** The application, for what an agent inherits (its output cap). */
   application: Application
+  /** The agent as listed: its stable id, description and who saved its active version (none when new). */
+  item: AgentItem | undefined
+  /** The names of the application's agents (a rename must pick a free one). */
+  names: string[]
 }
 
 export function AgentEditor({ app, name }: { app: ConsoleApplication; name: string }) {
@@ -88,7 +94,7 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
   setTitle(isNew ? t('ag.new') : name, t('tab.agents'), app.name)
   const api = forApp(app.id)
   const load = useLoad<Data>(async () => {
-    const [versions, grants, servers, skills, keys, bases, prompts, application] = await Promise.all([
+    const [versions, grants, servers, skills, keys, bases, prompts, application, agents] = await Promise.all([
       isNew ? Promise.resolve([] as AgentVersion[]) : api.admin.agents.versions(name),
       api.admin.grants.get(),
       api.admin.mcpServers.list(),
@@ -97,8 +103,11 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
       api.admin.knowledge.list().then((l) => l.items),
       api.admin.prompts.list(),
       api.admin.application.get(),
+      api.admin.agents.list(),
     ])
-    return { versions, grants, servers, skills, bases, prompts, application, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
+    const item = isNew ? undefined : agents.find((a) => a.name === name || a.id === name)
+    const names = agents.map((a) => a.name)
+    return { versions, grants, servers, skills, bases, prompts, application, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
   }, [app.id, name])
   return (
     <Loads load={load} what={isNew ? t('what.newAgent') : name}>
@@ -146,6 +155,9 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   const live = data.versions.find((v) => v.active) ?? data.versions[0]
   const base: AgentDef = live ? { ...blank(), ...live.definition } : blank()
   const [draft, setDraft] = useState<AgentDef>(base)
+  const savedDescription = data.item?.description ?? ''
+  const [description, setDescription] = useState(savedDescription)
+  const naming = useNaming()
   const [sec, setSec] = useState<Sec>('ins')
   const [saving, setSaving] = useState(false)
   const [problems, setProblems] = useState<string | null>(null)
@@ -176,7 +188,8 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   }
   const vnum = data.versions.length
   const liveIndex = live ? data.versions.length - data.versions.indexOf(live) : 0
-  const dirty = (s: Sec) => SECTION_FIELDS[s].some((k) => !same(draft[k], base[k]))
+  const dirty = (s: Sec) =>
+    SECTION_FIELDS[s].some((k) => !same(draft[k], base[k])) || (s === 'ins' && description.trim() !== savedDescription.trim())
   const secs: Array<[Sec, string]> = (
     ['ins', 'mod', 'model', 'tools', 'skills', 'kb', ...(browser ? ['voice'] : []), ...(server ? ['out'] : []), ...(isNew ? [] : ['ver'])] as Sec[]
   ).map((k) => [k, t(`ag.sec.${k}`)])
@@ -227,9 +240,15 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       setSec('ins')
       return
     }
+    const described = descriptionProblem(description)
+    if (described) {
+      setProblems(described)
+      setSec('ins')
+      return
+    }
     setSaving(true)
     try {
-      const r = await api.admin.agents.put(body)
+      const r = await api.admin.agents.put({ ...body, description: description.trim() })
       sparkle(btn)
       done(btn)
       toast(r.created ? t('ag.savedAs', { n: vnum + 1 }) : t('ag.nothingNew'), t(r.created ? 'ag.newConvos' : 'ag.liveSame'))
@@ -252,6 +271,18 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       toast(t('ag.notRestored'), describe(err), null)
     }
   }
+
+  const rename = () =>
+    naming.open({
+      target: { kind: 'agent', name: base.name, description: savedDescription, fromConfig: data.item?.createdBy === 'config' },
+      taken: data.names,
+      save: (patch) => api.admin.agents.patch(data.item?.id ?? base.name, patch),
+      onDone: (out) => {
+        void c.reloadApps()
+        if (out && out.name !== base.name) go(appHref(app.slug, 'agents', out.name))
+        else void reload()
+      },
+    })
 
   const retire = async () => {
     if (!confirm(t('ag.confirmRetire', { name: base.name }))) return
@@ -384,13 +415,29 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     ins: (
       <Panel title={t('ag.sec.ins')}>
         <div class="grid g2" style="gap:0 14px">
-          <Field label={t('common.name')} id="ag-name" hint={isNew ? t('ag.nameHint') : undefined}>
-            <input id="ag-name" class="in mono" value={draft.name} disabled={!isNew} onInput={(e) => set({ name: e.currentTarget.value.trim() })} />
+          <Field label={t('common.name')} id="ag-name" hint={isNew ? t('ag.nameHint') : t('ag.nameRenameHint')}>
+            <div class="inrow">
+              <input id="ag-name" class="in mono" value={draft.name} disabled={!isNew} onInput={(e) => set({ name: e.currentTarget.value.trim() })} />
+              {isNew ? null : <RenameButton onClick={rename} />}
+            </div>
           </Field>
-          <Field label={t('ag.title')} id="ag-title">
+          <Field label={t('ag.title')} id="ag-title" hint={t('ag.titleHint')}>
             <input id="ag-title" class="in" value={draft.title ?? ''} onInput={(e) => set({ title: e.currentTarget.value })} />
           </Field>
         </div>
+        <Field
+          label={t('name.description')}
+          id="ag-desc"
+          hint={descriptionProblem(description) ?? t('ag.descriptionHint', { n: description.trim().length, max: MAX_DESCRIPTION })}
+        >
+          <textarea
+            id="ag-desc"
+            class={`in prose ${descriptionProblem(description) ? 'bad' : ''}`}
+            rows={3}
+            value={description}
+            onInput={(e) => setDescription(e.currentTarget.value)}
+          />
+        </Field>
         <Field label={t('ag.channels')}>
           <div class="flags">
             <Switch
@@ -1143,6 +1190,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   )
   return (
     <>
+      {naming.dialog}
       <Hero
         title={isNew ? draft.name || t('ag.new') : base.name}
         sub={`${draft.title || t('ag.noTitle')}. ${t(server && !browser ? 'ag.serverSub' : 'ag.browserSub')}`}

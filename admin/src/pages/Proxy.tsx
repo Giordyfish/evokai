@@ -405,6 +405,7 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
               <tr>
                 <th>{t('px.site')}</th>
                 <th>{t('px.action')}</th>
+                <th>{t('px.siteNote')}</th>
                 <th class="r">{t('px.attempts7d')}</th>
                 {edit ? <th /> : null}
               </tr>
@@ -434,6 +435,23 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
                       </select>
                     ) : (
                       <Tag tone={x.action === 'block' ? 'bad' : ''}>{labels[x.action]}</Tag>
+                    )}
+                  </td>
+                  <td>
+                    {edit ? (
+                      <input
+                        class="in"
+                        aria-label={t('px.siteNote')}
+                        maxLength={500}
+                        value={x.description ?? ''}
+                        placeholder={t('px.siteNoteHint')}
+                        onInput={(e) => {
+                          const note = e.currentTarget.value
+                          setList((l) => l.map((y, j) => (j === i ? { ...y, description: note } : y)))
+                        }}
+                      />
+                    ) : (
+                      <span class="s">{x.description}</span>
                     )}
                   </td>
                   <td class="r">{num(attempts(x.host))}</td>

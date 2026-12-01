@@ -8,6 +8,7 @@ import { Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole } from '../state'
 import { AppAvatar, Bar, Btn, Field, Hero, Icon, Panel, Tag } from '../ui'
 import { storageLabel, voiceText } from './summary'
+import { Desc } from './Naming'
 import { t } from '../i18n'
 
 function health(status: string | null) {
@@ -60,6 +61,7 @@ export function Apps() {
                     <span class="s" style="color:var(--mu);font-size:13px">
                       {a.slug}
                     </span>
+                    <Desc text={a.description} n={70} />
                   </div>
                   <span style="margin-left:auto">{health(a.mcpStatus)}</span>
                 </div>
@@ -100,6 +102,7 @@ function NewApp({ onClose }: { onClose: () => void }) {
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
   const [origins, setOrigins] = useState('')
+  const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [keys, setKeys] = useState<NewApplicationKeys | null>(null)
@@ -111,6 +114,7 @@ function NewApp({ onClose }: { onClose: () => void }) {
       const k = await root.operator.applications.create({
         slug: slug.trim(),
         name: name.trim(),
+        description: description.trim(),
         allowed_origins: origins.split(/\s+/).filter(Boolean),
       })
       setKeys(k)
@@ -166,6 +170,9 @@ function NewApp({ onClose }: { onClose: () => void }) {
             <input id="na-origins" class="in mono" value={origins} onInput={(e) => setOrigins(e.currentTarget.value)} placeholder="https://app.example" />
           </Field>
         </div>
+        <Field label={t('name.description')} id="na-desc" hint={t('apps.descriptionHint')}>
+          <textarea id="na-desc" class="in prose" rows={2} maxLength={1000} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+        </Field>
         {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:10px">{error}</p> : null}
         <div style="display:flex;gap:8px">
           <Btn kind="pri" type="submit" busy={busy ? t('apps.creating') : false}>

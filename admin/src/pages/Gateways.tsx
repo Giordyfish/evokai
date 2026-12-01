@@ -45,6 +45,7 @@ import { go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Seg, Switch, Tabs, Tag } from '../ui'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
+import { Desc, RenameButton, useNaming } from './Naming'
 import { CopyPolicy, PolicyHistory, PolicyTests } from './PolicyTools'
 import { Events, Policy, type PolicyOwner } from './Security'
 
@@ -91,6 +92,7 @@ function GatewayList() {
                             <div class="s">
                               <code>{g.slug}</code>
                             </div>
+                            <Desc text={g.description} />
                           </td>
                           <td>
                             {g.providers.map((p) => (
@@ -139,6 +141,7 @@ function StatusOf({ g }: { g: Gateway }) {
 function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
+  const [description, setDescription] = useState('')
   const [providers, setProviders] = useState<GatewayProvider[]>(['anthropic'])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -150,6 +153,7 @@ function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
       const g = await gateways.create({
         name: name.trim(),
         slug: slug || slugOf(name),
+        description: description.trim(),
         providers,
       })
       sparkle(btn)
@@ -172,6 +176,9 @@ function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
           <input id="gw-slug" class="in mono" maxLength={41} value={slug || slugOf(name)} onInput={(e) => setSlug(e.currentTarget.value)} />
         </Field>
       </div>
+      <Field label={t('name.description')} id="gw-desc" hint={t('gw.descriptionHint')}>
+        <textarea id="gw-desc" class="in prose" rows={2} maxLength={1000} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+      </Field>
       <Field label={t('gw.providers')}>
         <ProviderSwitches options={options} value={providers} onChange={setProviders} />
       </Field>
@@ -231,10 +238,19 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
     name: g.name,
     role: g.role ?? null,
   }
+  const naming = useNaming()
+  const rename = () =>
+    naming.open({
+      target: { kind: 'gateway', name: g.name, description: g.description ?? '' },
+      save: (patch) => gateways.patch(g.id, { ...patch }).then(() => undefined),
+      onDone: () => void reload(),
+    })
   return (
     <>
+      {naming.dialog}
       <Hero
         title={g.name}
+        actions={g.role === 'owner' ? <RenameButton onClick={rename} /> : undefined}
         sub={
           <>
             <StatusOf g={g} />{' '}
@@ -245,6 +261,11 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
           </>
         }
       />
+      {g.description ? (
+        <p class="hint ovdesc" title={g.description}>
+          {g.description}
+        </p>
+      ) : null}
       <Tabs
         label={t('gw.sections')}
         current={tab}

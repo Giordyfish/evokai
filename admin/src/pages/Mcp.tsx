@@ -9,6 +9,8 @@ import { done, Empty, Motes, oneshot, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Icon, Panel, Seg, StatusTag, Switch, Tag } from '../ui'
 import { Loads } from './common'
+import { Desc, NameMenu, RenameButton, useNaming } from './Naming'
+import { descriptionProblem } from '../naming'
 import { t } from '../i18n'
 
 export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null }) {
@@ -18,11 +20,20 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
     const [servers, grants] = await Promise.all([api.admin.mcpServers.list(), api.admin.grants.get()])
     return { servers, grants }
   }, [app.id])
+  const naming = useNaming()
+  const nameIt = (s: McpServerInfo, all: McpServerInfo[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'mcp_server', name: s.name, description: s.description ?? '' },
+      taken: all.map((x) => x.name),
+      focus,
+      save: (patch) => api.admin.mcpServers.patch(s.id ?? s.name, patch),
+      onDone: () => void load.reload(),
+    })
   if (id)
     return (
       <Loads load={load} what={id === 'new' ? t('what.newServer') : id}>
         {(d) => {
-          const s = d.servers.find((x) => x.name === id)
+          const s = d.servers.find((x) => x.name === id || x.id === id)
           if (!s && id !== 'new')
             return (
               <Panel>
@@ -33,7 +44,7 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
                 </Empty>
               </Panel>
             )
-          return <Detail key={id} app={app} server={s ?? null} grants={d.grants} reload={load.reload} />
+          return <Detail key={id} app={app} server={s ?? null} grants={d.grants} reload={load.reload} taken={d.servers.map((x) => x.name)} />
         }}
       </Loads>
     )
@@ -59,10 +70,12 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
                       <h2 style="font-size:19px">{s.name}</h2>
                       <code style="color:var(--mu);font-size:12px">{s.connector ? t('mcp.readyConnector', { name: s.connector }) : s.url.replace(/^https?:\/\//, '')}</code>
                     </div>
-                    <span style="margin-left:auto">
+                    <span style="margin-left:auto" class="row">
                       <StatusTag status={s.status} />
+                      <NameMenu name={s.name} onRename={() => nameIt(s, servers, 'name')} onDescribe={() => nameIt(s, servers, 'description')} />
                     </span>
                   </div>
+                  <Desc text={s.description} />
                   <div class="caps">
                     <Tag tone="vi">{s.auth}</Tag>
                     {s.tools ? <Tag>{pl(s.tools.length, 'n.tool')}</Tag> : <Tag>{t('mcp.toolsNotListed')}</Tag>}
@@ -83,15 +96,42 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
           )
         }
       </Loads>
+      {naming.dialog}
     </>
   )
 }
 
-function Detail({ app, server, grants, reload }: { app: ConsoleApplication; server: McpServerInfo | null; grants: GrantView; reload: () => Promise<void> }) {
+function Detail({
+  app,
+  server,
+  grants,
+  reload,
+  taken,
+}: {
+  app: ConsoleApplication
+  server: McpServerInfo | null
+  grants: GrantView
+  reload: () => Promise<void>
+  taken: string[]
+}) {
   const c = useConsole()
   const api = forApp(app.id)
   const isNew = !server
   const [name, setName] = useState(server?.name ?? '')
+  const [description, setDescription] = useState(server?.description ?? '')
+  const naming = useNaming()
+  const rename = () =>
+    server &&
+    naming.open({
+      target: { kind: 'mcp_server', name: server.name, description: server.description ?? '' },
+      taken,
+      save: (patch) => api.admin.mcpServers.patch(server.id ?? server.name, patch),
+      onDone: (out) => {
+        void c.reloadApps()
+        if (out && out.name !== server.name) go(appHref(app.slug, 'mcp', out.name))
+        else void reload()
+      },
+    })
   const [url, setUrl] = useState(server?.url ?? 'https://')
   const [auth, setAuth] = useState<McpServerInfo['auth']>(server?.auth ?? 'forward_user')
   const [timeout, setTimeoutS] = useState(server?.timeout_seconds ?? 60)
@@ -116,6 +156,11 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
 
   const save = async (e: Event) => {
     const btn = e.currentTarget as Element
+    const described = descriptionProblem(description)
+    if (described) {
+      toast(t('mcp.notSaved'), described, null)
+      return
+    }
     setSaving(true)
     try {
       if (kind === 'connector') {
@@ -125,7 +170,13 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
         } catch {
           throw new Error(t('mcp.configInvalid'))
         }
-        await api.admin.mcpServers.put(name.trim(), { connector, config, timeout_seconds: Number(timeout), tool_prefix: prefix })
+        await api.admin.mcpServers.put(name.trim(), {
+          connector,
+          config,
+          timeout_seconds: Number(timeout),
+          tool_prefix: prefix,
+          description: description.trim(),
+        })
       } else
         await api.admin.mcpServers.put(name.trim(), {
           url: url.trim(),
@@ -133,6 +184,7 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
           timeout_seconds: Number(timeout),
           tool_prefix: prefix,
           worker: auth === 'secret' && worker,
+          description: description.trim(),
           ...(secret ? { secret } : {}),
         })
       setSecret('')
@@ -181,6 +233,7 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
   const tools = server?.tools ?? []
   return (
     <>
+      {naming.dialog}
       <Hero
         title={isNew ? t('mcp.new') : server.name}
         sub={
@@ -194,6 +247,7 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
         }
         actions={
           <>
+            {!isNew ? <RenameButton onClick={rename} /> : null}
             {!isNew ? (
               <Btn busy={testing ? t('mcp.testing') : false} onClick={() => void test()}>
                 {t('mcp.test')}
@@ -212,6 +266,9 @@ function Detail({ app, server, grants, reload }: { app: ConsoleApplication; serv
               <input id="m-name" class="in mono" value={name} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
           ) : null}
+          <Field label={t('name.description')} id="m-desc" hint={descriptionProblem(description) ?? t('mcp.descriptionHint')}>
+            <textarea id="m-desc" class="in prose" rows={2} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+          </Field>
           {isNew ? (
             <Field label={t('mcp.kind')} hint={t('mcp.kindHint')}>
               <Seg
