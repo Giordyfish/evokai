@@ -17,6 +17,17 @@ English) until the person picks a language in Preferences (`#/preferences`, from
 bottom of the sidebar or from «Go to»), or with the EN / IT choice on the sign-in page. Dates, numbers, shares and
 relative times follow the same language; the date order and the 12 or 24 hour clock can be chosen too.
 
+## Go to
+
+«Go to» (Ctrl K, `src/palette.tsx`) lists the console's pages and settings and asks the service
+(`GET /v1/console/search?q=`) for what it finds by name, title or description: agents, MCP servers, skills, prompts,
+knowledge bases, workflows, channels, eval cases, keys, voices, gateways and their people, and the proxy's sites, only
+in the applications and gateways the signed-in person may open. `src/search.ts` says where each result opens. It is a
+modal combobox: arrows, Ctrl Home and Ctrl End move, Enter opens, Escape closes and gives the focus back.
+
+Dialogs use `Modal` (`src/ui.tsx`): the focus moves in and stays in, Escape or a click outside closes, the focus goes
+back to what opened it. `Field` with an `id` ties its hint and its `error` to the control of that id.
+
 ## Unsaved changes
 
 A page whose form is a draft until saved calls `useUnsaved(dirty, { label, save, discard })` from `src/unsaved.tsx`

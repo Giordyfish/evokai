@@ -15714,6 +15714,65 @@
         ]
       }
     },
+    "/agent/v1/console/search": {
+      "get": {
+        "description": "What the login may open whose name, title or description holds the query.\n\nReturns:\n    items: the best matches first (``kind``: agent, mcp, skill, prompt, knowledge, workflow,\n    channel, eval, key, voice, gateway, person, site), each with its application or gateway\n    ({slug, name}) and the fields the console needs to open it.",
+        "operationId": "console_search_agent_v1_console_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Console Search Agent V1 Console Search Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Console Search",
+        "tags": [
+          "console"
+        ]
+      }
+    },
     "/agent/v1/console/skills/parse": {
       "post": {
         "description": "Read a SKILL.md as the service would (front matter name and description, then the body).\n\nReturns:\n    name, description, body, size.\n\nRaises:\n    BadRequest: No front matter with a name and a description (``skill_format``), or a\n        description or body over its limit (``skill_limit``).",

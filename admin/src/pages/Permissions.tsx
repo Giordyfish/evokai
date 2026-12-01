@@ -289,7 +289,7 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
                     </span>
                   )}
                   {isSet(k) ? (
-                    <button class="rv" style="border:0;background:none;color:var(--vi);cursor:pointer;width:22px;height:22px" title={t('perms.backToDefault')} onClick={() => stage(k, null)}>
+                    <button class="rv" style="border:0;background:none;color:var(--vi);cursor:pointer;width:22px;height:22px" title={t('perms.backToDefault')} aria-label={t('perms.backToDefault')} onClick={() => stage(k, null)}>
                       <Icon name="undo" />
                     </button>
                   ) : null}

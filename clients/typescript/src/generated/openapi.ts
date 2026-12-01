@@ -3800,6 +3800,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/console/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Console Search
+         * @description What the login may open whose name, title or description holds the query.
+         *
+         *     Returns:
+         *         items: the best matches first (``kind``: agent, mcp, skill, prompt, knowledge, workflow,
+         *         channel, eval, key, voice, gateway, person, site), each with its application or gateway
+         *         ({slug, name}) and the fields the console needs to open it.
+         */
+        get: operations["console_search_agent_v1_console_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/console/skills/parse": {
         parameters: {
             query?: never;
@@ -13582,6 +13607,40 @@ export interface operations {
                 "application/json": components["schemas"]["ModulesChoice"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    console_search_agent_v1_console_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

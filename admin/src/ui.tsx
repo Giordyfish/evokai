@@ -2,7 +2,7 @@
  * Small presentational components. Pages compose these and never style by themselves, so the look lives in
  * styles.css (its tokens) and here.
  */
-import type { ComponentChildren, TargetedMouseEvent } from 'preact'
+import { cloneElement, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { appColor } from './format'
@@ -176,15 +176,44 @@ export function StatusTag({ status }: { status: string | null | undefined }) {
 }
 
 /** A labelled field; `changed` marks a value that differs from what is saved (a bar and the word, not colour alone). */
-export function Field(p: { label: ComponentChildren; children: ComponentChildren; hint?: ComponentChildren; id?: string; changed?: boolean }) {
+export function Field(p: {
+  label: ComponentChildren
+  children: ComponentChildren
+  hint?: ComponentChildren
+  id?: string
+  changed?: boolean
+  /** What is wrong with the value: shown under the field, read with it, and the field is marked invalid. */
+  error?: string | null
+}) {
+  // With an id, the control of that id is described by the hint and the error (screen readers read them with it).
+  const hintId = p.id && p.hint ? `${p.id}-hint` : undefined
+  const errorId = p.id && p.error ? `${p.id}-error` : undefined
+  const described = [errorId, hintId].filter(Boolean).join(' ') || undefined
+  const child = p.children
+  const control =
+    p.id && isValidElement(child) && (child as VNode<{ id?: string }>).props.id === p.id && (described || p.error)
+      ? cloneElement(child as VNode<Record<string, unknown>>, {
+          'aria-describedby': described,
+          'aria-invalid': p.error ? 'true' : undefined,
+        })
+      : child
   return (
-    <div class={`fld ${p.changed ? 'chg' : ''}`}>
+    <div class={`fld ${p.changed ? 'chg' : ''} ${p.error ? 'err' : ''}`}>
       <label class="lbl" for={p.id}>
         {p.label}
         {p.changed ? <ChangedMark /> : null}
       </label>
-      {p.children}
-      {p.hint ? <div class="hint">{p.hint}</div> : null}
+      {control}
+      {p.error ? (
+        <div class="hint bad" id={errorId} role="alert">
+          {p.error}
+        </div>
+      ) : null}
+      {p.hint ? (
+        <div class="hint" id={hintId}>
+          {p.hint}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -255,11 +284,22 @@ export function trapTab(e: KeyboardEvent, root: HTMLElement | null): void {
  */
 export function Modal(p: { label: string; onClose: () => void; children: ComponentChildren; cls?: string; labelledBy?: string }) {
   const box = useRef<HTMLDivElement>(null)
+  const close = useRef(p.onClose)
+  close.current = p.onClose
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null
     const root = box.current
     if (root) (root.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(root)[0] ?? root).focus()
+    // Escape closes the dialog even when the focus went outside it (a click on its padding moves it to the page).
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault()
+        close.current()
+      }
+    }
+    addEventListener('keydown', esc)
     return () => {
+      removeEventListener('keydown', esc)
       if (back && document.contains(back)) back.focus()
     }
   }, [])
