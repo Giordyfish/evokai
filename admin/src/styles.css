@@ -812,3 +812,8 @@ a.src-t:hover{color:var(--vi);text-decoration:underline}
   .tour-invite{flex-wrap:wrap}
   .tour-card.centred{left:16px;right:16px;top:auto;bottom:16px;width:auto;transform:none}
 }
+
+/* «Details for developers» (DevNote in src/ui.tsx): technical notes folded under the plain help text. */
+.devnote{margin-top:4px;font-size:12.5px;color:var(--mu)}
+.devnote summary{cursor:pointer;width:max-content;max-width:100%;border-radius:var(--r-2xs);text-decoration:underline dotted;text-underline-offset:3px}
+.devnote>div{margin-top:4px;padding:6px 10px;border-left:2px solid var(--hair);font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
