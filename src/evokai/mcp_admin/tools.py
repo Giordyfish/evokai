@@ -45,6 +45,7 @@ APPLICATION_FIELDS = (
     "stt_filter",
     "speech_redaction",
     "max_output_tokens",
+    "wait_phrases",
     "locale",
     "timezone",
     "messages",

@@ -43,6 +43,8 @@ export interface SpokenSegment {
   text: string
   /** What the voice says, when it differs from `text` (numbers in words, «1.000» → «mille»). */
   spoken?: string
+  /** A wait phrase (`say.filler`): spoken while the person waits, not part of the answer, not a subtitle. */
+  filler?: boolean
 }
 
 export interface VoiceEvents {

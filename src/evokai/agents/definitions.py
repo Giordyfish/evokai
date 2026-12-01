@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from evokai.audio.speech.markup import MarkupDef
+from evokai.audio.speech.waiting import WaitPhrasesDef
 from evokai.guard.ask import AskRule
 from evokai.guard.ask import stored as ask_stored
 from evokai.llm.caching import PromptCache
@@ -142,7 +143,11 @@ class VoiceDef(BaseModel):
     first_clause_min_chars: int = 48
     """Speak the first clause as soon as it is this long (0 = wait for the first sentence)."""
     fillers: dict[str, str] = Field(default_factory=dict)
-    """Tool name (or '*') → what to say while a tool runs longer than the filler delay."""
+    """The older single phrase: tool name (or '*') to what to say once while a tool runs longer
+    than ``EVOKAI_FILLER_AFTER_MS``. Kept for the agents that set it and no ``wait_phrases``."""
+    wait_phrases: WaitPhrasesDef | None = None
+    """What the agent says while the person waits (``evokai.audio.speech.waiting``); every field
+    left out is inherited from the application, then the deployment."""
     prompt_rule: str = (
         "The user is talking to you and your answer is also read aloud: answer in 1-3 short, "
         "natural sentences meant to be heard, with no tables or long lists; key numbers in plain "
@@ -498,6 +503,14 @@ class AgentDef(BaseModel):
                 ct.pop("custom", None)  # custom client tools came later
             if not ct.get("chart_from_tools"):
                 ct.pop("chart_from_tools", None)  # so did checked charts
+        voice = out.get("voice")
+        if isinstance(voice, dict):
+            # Wait phrases came later: an agent that sets none of them keeps its version.
+            own = self.voice.wait_phrases.stored() if self.voice.wait_phrases else None
+            if own is None:
+                voice.pop("wait_phrases", None)
+            else:
+                voice["wait_phrases"] = own
         return out
 
     def with_version(self) -> AgentDef:

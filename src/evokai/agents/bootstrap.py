@@ -24,6 +24,7 @@ from evokai.agents.modules import (
 from evokai.agents.skills import Skill, SkillError, check_skill, make_file, skills_in
 from evokai.agents.templates import check_agent_templates, check_prompt
 from evokai.audio.speech.markup import MarkupDef
+from evokai.audio.speech.waiting import WaitPhrasesDef
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import validate as validate_connector
 from evokai.core.caps import (
@@ -140,6 +141,13 @@ async def bootstrap(
         except ValueError as e:
             raise ConfigError(f"bootstrap: markup: {e}") from e
         in_defaults["markup"] = markup.model_dump(exclude_none=True)
+    if spec.get("wait_phrases") is not None:
+        try:
+            waits = WaitPhrasesDef.model_validate(spec["wait_phrases"]).stored()
+        except ValueError as e:
+            raise ConfigError(f"bootstrap: wait_phrases: {e}") from e
+        if waits:
+            in_defaults["wait_phrases"] = waits
     memory = spec.get("memory")
     if isinstance(memory, dict):
         if memory.get("mode") is not None:

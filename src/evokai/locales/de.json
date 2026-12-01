@@ -42,6 +42,14 @@
     "channel.notAvailable": "Der Assistent ist auf diesem Kanal nicht verfügbar."
   },
   "speech": {
+    "waitPhrases": [
+      "Einen Moment, ich prüfe das.",
+      "Nur eine Sekunde.",
+      "Ich sammle die Informationen.",
+      "Gleich habe ich es, nur noch einen Moment.",
+      "Ich schaue kurz nach.",
+      "Danke für die Geduld, fast fertig."
+    ],
     "hallucinations": [
       "untertitel der amara.org-community",
       "untertitel im auftrag des zdf*",

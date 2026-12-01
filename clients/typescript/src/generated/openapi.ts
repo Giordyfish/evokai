@@ -5958,6 +5958,7 @@ export interface components {
             tracing_content?: ("none" | "masked" | "full") | null;
             /** Voice Engine */
             voice_engine?: ("browser" | "server") | null;
+            wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
         };
         /**
          * AskRule
@@ -8485,6 +8486,27 @@ export interface components {
              * @default
              */
             voice_id?: string;
+            wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
+        };
+        /**
+         * WaitPhrasesDef
+         * @description Wait phrases of an agent or an application: every field left out inherits the next level.
+         */
+        WaitPhrasesDef: {
+            /** Answer After Ms */
+            answer_after_ms?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Phrases */
+            phrases?: {
+                [key: string]: string[];
+            };
+            /** Quiet Ms */
+            quiet_ms?: number | null;
+            /** Repeat Ms */
+            repeat_ms?: number | null;
+            /** Tool After Ms */
+            tool_after_ms?: number | null;
         };
         /**
          * WorkerModelCall

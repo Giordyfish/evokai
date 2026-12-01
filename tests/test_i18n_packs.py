@@ -39,6 +39,9 @@ def test_a_pack_has_its_own_speech_rules_and_calendar(code: str) -> None:
     en, own = _raw("en"), _raw(code)
     for key in ("redactions", "sourcesHeadings", "abbreviations", "yes", "no", "ordinals"):
         assert own["speech"][key], key
+    # Its own wait phrases, as many as English's, none of them English.
+    assert len(own["speech"]["waitPhrases"]) == len(en["speech"]["waitPhrases"])
+    assert not set(own["speech"]["waitPhrases"]) & set(en["speech"]["waitPhrases"])
     assert set(own["speech"]["redactions"]) == set(en["speech"]["redactions"])
     assert sorted(set(own["speech"]["ordinals"].values())) == [1, 2, 3, 4, 5]
     assert len(own["calendar"]["weekdays"]) == 7

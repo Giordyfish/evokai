@@ -42,6 +42,14 @@
     "channel.notAvailable": "El asistente no está disponible en este canal."
   },
   "speech": {
+    "waitPhrases": [
+      "Un momento, lo estoy comprobando.",
+      "Solo un segundo.",
+      "Estoy recopilando la información.",
+      "Ya casi está, un momento más.",
+      "Déjame comprobarlo.",
+      "Gracias por la paciencia, casi listo."
+    ],
     "hallucinations": [
       "subtítulos realizados por la comunidad de amara.org",
       "subtítulos por la comunidad de amara.org",

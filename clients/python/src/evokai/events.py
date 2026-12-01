@@ -56,6 +56,9 @@ class ConversationEvent(BaseEvent):
     type: Literal["conversation"] = "conversation"
     id: str
     turn_started: bool = False
+    wait_phrases: bool = False
+    """The server says the wait phrases of this turn (``say`` with ``filler``): a client that
+    speaks does not add its own."""
 
 
 class TextEvent(BaseEvent):
@@ -81,6 +84,7 @@ class SayEvent(BaseEvent):
     tagged: str | None = None
     marks: list[dict[str, Any]] = Field(default_factory=list)
     filler: bool = False
+    """A wait phrase («One moment, I'm checking.»): speak it, never show it as the answer."""
 
 
 class ReasoningEvent(BaseEvent):
