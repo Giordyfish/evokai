@@ -2,7 +2,7 @@ import { defaultFormat } from '../src/context'
 import { blocks, safeHref } from '../src/markdown'
 import { fill, it as itStrings, stringsFor } from '../src/strings'
 import { CSS } from '../src/styles'
-import { orbRgb, resolveTheme, themes, themeVars } from '../src/theme'
+import { NEUTRAL_DARK, NEUTRAL_LIGHT, NEUTRAL_ORB, orbRgb, resolveTheme, themes, themeVars } from '../src/theme'
 import { backText, pctText, renewsText, ringShare } from '../src/usage'
 
 describe('markdown', () => {
@@ -46,8 +46,17 @@ describe('texts and theme', () => {
     expect(vars['--evokai-series-3-light']).toBe('#3')
     expect(vars['--evokai-radius']).toBe('8px')
     expect(vars['--evokai-orb-main']).toBe('#00ff00')
+    expect(resolveTheme(undefined)).toBe(themes.evokai)
+    expect(resolveTheme('evokai')).toBe(themes.evokai)
+    expect(resolveTheme('neutral')).toBe(themes.neutral)
     expect(resolveTheme('bookshop')).toBe(themes.evokai)
     expect(resolveTheme('nope')).toBe(themes.evokai)
+    const neutralVars = themeVars(themes.neutral)
+    expect(neutralVars['--evokai-surface-light']).toBe(NEUTRAL_LIGHT.surface)
+    expect(neutralVars['--evokai-surface-dark']).toBe(NEUTRAL_DARK.surface)
+    expect(neutralVars['--evokai-accent-light']).toBe(NEUTRAL_LIGHT.accent)
+    expect(neutralVars['--evokai-accent-dark']).toBe(NEUTRAL_DARK.accent)
+    expect(neutralVars['--evokai-orb-main']).toBe(NEUTRAL_ORB.main)
     expect(orbRgb({ ink: '#ff0000' }).ink).toEqual([1, 0, 0])
     expect(orbRgb({ ink: 'red' }).ink).toEqual([0.5, 0.5, 0.5])
   })
