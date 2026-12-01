@@ -1087,6 +1087,16 @@
               }
             ],
             "title": "Voice Engine"
+          },
+          "wait_phrases": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitPhrasesDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "AppPatch",
@@ -7238,9 +7248,101 @@
             "default": "",
             "title": "Voice Id",
             "type": "string"
+          },
+          "wait_phrases": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitPhrasesDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "VoiceDef",
+        "type": "object"
+      },
+      "WaitPhrasesDef": {
+        "description": "Wait phrases of an agent or an application: every field left out inherits the next level.",
+        "properties": {
+          "answer_after_ms": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer After Ms"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "phrases": {
+            "additionalProperties": {
+              "items": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Phrases",
+            "type": "object"
+          },
+          "quiet_ms": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Ms"
+          },
+          "repeat_ms": {
+            "anyOf": [
+              {
+                "maximum": 120000.0,
+                "minimum": 1000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Ms"
+          },
+          "tool_after_ms": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool After Ms"
+          }
+        },
+        "title": "WaitPhrasesDef",
         "type": "object"
       },
       "WorkerModelCall": {

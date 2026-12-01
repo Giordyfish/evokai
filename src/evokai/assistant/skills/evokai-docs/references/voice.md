@@ -15,6 +15,9 @@ Three ways in, all with the session token, all mounted with `EVOKAI_VOICE_ENABLE
 
 The WebRTC voice sessions (architecture) use the same engines.
 
+While the person waits, an agent in voice mode says [wait phrases](configuration.md#wait-phrases) («One moment, I'm
+checking.»): `say` events with `filler: true`, spoken like the answer's segments and never shown or kept.
+
 ## Engines
 
 Every engine is a [Pipecat](https://docs.pipecat.ai) service; Evokai adds the timings, the grants, the caps and the data

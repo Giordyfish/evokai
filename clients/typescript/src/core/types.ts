@@ -15,6 +15,8 @@ export type ChatResult = Omit<Schemas['ChatResult'], 'events'> & { events: Evoka
 export type HistoryMessage = Schemas['HistoryMessage']
 export type PageContext = Schemas['PageContext']
 export type AgentDef = Schemas['AgentDef']
+/** Wait phrases of an agent (`voice.wait_phrases`) or an application: a field left out is inherited. */
+export type WaitPhrases = Schemas['WaitPhrasesDef']
 /**
  * An ask rule (`evokai.guard.ask`): calls of `action` (and, with `argument`, those whose value, or URL host with
  * `part: 'host'`, matches `resource`) wait for the person's confirmation. Patterns are whole values with `*` and `?`;
@@ -111,7 +113,13 @@ export interface EventMeta {
   seq?: number
 }
 
-export interface ConversationEvent extends EventMeta { type: 'conversation'; id: string; turnStarted?: boolean }
+export interface ConversationEvent extends EventMeta {
+  type: 'conversation'
+  id: string
+  turnStarted?: boolean
+  /** The server says the wait phrases of this turn (`say` with `filler`): a client does not say its own. */
+  waitPhrases?: boolean
+}
 export interface TextEvent extends EventMeta { type: 'text'; delta: string }
 /**
  * Voice mode only: a speakable segment, numbered from 0 within the turn. `text` is what is shown; `spoken`, present only
@@ -138,6 +146,10 @@ export interface SayEvent extends EventMeta {
   marks?: SayMark[]
   /** The segment as the model wrote it (Markdown, markup, identifiers), when it differs from `text`. */
   raw?: string
+  /**
+   * A wait phrase («One moment, I'm checking.»), said while the person waits: speak it, never show it as the answer
+   * or keep it in a transcript. It is not in the `text` events or the conversation.
+   */
   filler?: boolean
 }
 /** The delimiters of the answers' inline markup (`docs/markup.md`), to hide it in what a chat shows. */
@@ -630,6 +642,10 @@ export interface Application {
   max_output_tokens?: number | null
   /** The deployment's default (`EVOKAI_MAX_OUTPUT_TOKENS`). */
   maxOutputTokensDefault?: number
+  /** What every agent says while the person waits in voice mode; null or a field left out: the deployment's. */
+  wait_phrases?: WaitPhrases | null
+  /** What the application inherits: the deployment's settings and the phrases of every shipped language. */
+  waitPhrasesDefault?: Required<Omit<WaitPhrases, 'phrases'>> & { phrases: Record<string, string[]> }
   /** Speak e-mails, phones, IBANs and tax codes as neutral words (true, the default) or as written. */
   speech_redaction?: boolean
   /** Security events are deleted this many days after they happened; null = the deployment's default. */

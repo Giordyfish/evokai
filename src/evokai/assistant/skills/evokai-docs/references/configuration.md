@@ -30,7 +30,11 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_HISTORY_MESSAGES` / `_CHARS` | `30` / `60000` | History window sent to the model |
 | `EVOKAI_MAX_OUTPUT_TOKENS` | `1200` | Output cap per model call, inherited by applications and agents that do not set their own `max_output_tokens` ([answer length](#answer-length)) |
 | `EVOKAI_CLIENT_TOOL_TIMEOUT_SECONDS` | `120` | How long a turn waits for the result of a custom client tool that waits ([client tools](client-tools.md)) |
-| `EVOKAI_FILLER_AFTER_MS` | `700` | Spoken filler when a tool is slow (voice) |
+| `EVOKAI_FILLER_AFTER_MS` | `700` | When an agent's older `voice.fillers` phrase is said for a slow tool ([wait phrases](#wait-phrases)) |
+| `EVOKAI_WAIT_PHRASES` | `true` | Wait phrases in voice mode, unless an application or an agent turns them off ([wait phrases](#wait-phrases)) |
+| `EVOKAI_WAIT_ANSWER_AFTER_MS` / `_TOOL_AFTER_MS` | `4500` / `2500` | A wait phrase when the answer has not started, or a tool still runs, this long after it began |
+| `EVOKAI_WAIT_REPEAT_MS` / `_QUIET_MS` | `10000` / `3000` | Another wait phrase this often while the wait lasts; none within this long of the agent's own words |
+| `EVOKAI_WAIT_PHRASES_BY_LANGUAGE` | unset | The deployment's own wait phrases, JSON by language (`{"it": ["Un attimo."]}`), instead of the built-in ones of those languages |
 | `EVOKAI_VOICE_ENABLED` | `false` | Server voice (Pipecat over WebRTC); needs the `voice` extra |
 | `EVOKAI_ASK_RULES` | `[]` | JSON list: the deployment's default [ask rules](security.md#ask-rules), read before every application's and agent's; checked at start |
 | `EVOKAI_VOICE_STT` / `_TTS` | `fake` | Speech engines: a registered name or `module:factory` ([server speech](voice.md)) |
@@ -141,7 +145,7 @@ full are registered (never moved between applications); omitted fields are left 
 stored ones. The same settings in an application YAML go under `application:` as `caps`,
 `currency`, `exchange_rate`, `monthly_cap_usd`, `daily_cap_usd`, `subject_monthly_usd`,
 `subject_daily_usd`, `conversation_ttl_days`, `locale`, `timezone`, `messages`,
-`storage_mode`, `voice_engine`, `allowed_origins`, `max_output_tokens`. `grants` has the shape of the YAML section below.
+`storage_mode`, `voice_engine`, `allowed_origins`, `max_output_tokens`, `wait_phrases`. `grants` has the shape of the YAML section below.
 
 
 ## Answer length
@@ -154,6 +158,52 @@ The longest answer of one model call is inherited, from the most specific level 
 4. the deployment's `EVOKAI_MAX_OUTPUT_TOKENS`.
 
 Both `max_output_tokens` take 64 to 128000 tokens; leaving one out inherits the next level.
+
+## Wait phrases
+
+In voice mode an agent says a short phrase while the person waits, so the conversation does not fall silent:
+
+- when the answer is slow to start: no text yet `answer_after_ms` after the turn started (no tool needed);
+- when a tool runs long: `tool_after_ms` after it started.
+
+A phrase is picked at random among those of the session's language (the token's `locale`, else the application's),
+never the same one twice in a row, and another one follows every `repeat_ms` while the wait lasts. The model's first
+text ends the wait, and no phrase comes within `quiet_ms` of the model's own words («Let me check that.» before a
+tool). A turn that waits for the person (a question, a confirmation, a client tool it waits for) says none.
+
+They are on by default, with phrases built in for English, Italian, Spanish, French, German, Swedish and Romanian
+(`speech.waitPhrases` of each language pack, `src/evokai/locales/*.json`). A language without phrases at any level stays
+silent: a phrase in another language would be worse than none.
+
+Every setting is inherited field by field, and the phrases language by language, from the most specific level that
+sets it:
+
+1. the agent's `voice.wait_phrases` (its definition, or the console's agent editor under Voice);
+2. the application's `wait_phrases` (its YAML, `PATCH /v1/admin/application`, or the console's Limits page);
+3. the deployment's `EVOKAI_WAIT_*` (`EVOKAI_WAIT_PHRASES_BY_LANGUAGE` for its own phrases);
+4. the phrases built into Evokai.
+
+```yaml
+wait_phrases:
+  enabled: true            # false: none for this agent (or application)
+  answer_after_ms: 4500    # 0-60000
+  tool_after_ms: 2500      # 0-60000
+  repeat_ms: 10000         # 1000-120000
+  quiet_ms: 3000           # 0-60000
+  phrases:                 # by ISO 639 code, at most 20 per language
+    it: ["Un attimo, sto verificando.", "Dammi solo un momento."]
+```
+
+A wait phrase is never part of the answer: it is not in the `text` events, the stored conversation, the answer of an
+external storage application or the turn's `firstSayMs`. It comes as a `say` event with `filler: true` (in the turn's
+order of `say` indices), which a client speaks and does not show; the voice of the answer's segments in
+[server speech](voice.md#continuity-across-segments) never follows a wait phrase. The turn's `conversation` event
+carries `waitPhrases: true` when the server says them, so a client that has wait phrases of its own leaves them out.
+The turn's record counts them (`timings.waitPhrases`).
+
+An agent that set the older `voice.fillers` map (a tool name or `*` to one phrase) and nothing of `wait_phrases`
+keeps its behaviour and its version: that phrase once, when a tool runs longer than `EVOKAI_FILLER_AFTER_MS`, and
+nothing for a slow answer. Setting any of its `wait_phrases` moves it to wait phrases.
 
 ## Limits
 
@@ -573,6 +623,7 @@ application:
   stt_filter: true              # drop the phrases recognisers make up from silence (docs/voice.md)
   speech_redaction: true        # speak e-mails, phones, IBANs, tax codes as neutral words; false: as written
   max_output_tokens: 4000       # the longest answer of one model call (64-128000); default EVOKAI_MAX_OUTPUT_TOKENS
+  wait_phrases: {repeat_ms: 8000}  # what agents say while the person waits (voice); see Wait phrases
   locale: en
   timezone: Europe/Dublin
   messages: {limit.app: "..."}

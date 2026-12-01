@@ -184,7 +184,17 @@ async def _say(svc: Services, app: Any, sess: Any, turn_id: str, index: int) -> 
             turn[e["index"]] = e
     if index not in turn:
         raise NotFound("Segment not found.")
-    return _Segment(turn[index], [turn[i] for i in sorted(turn) if i < index], turn.get(index + 1))
+    # A wait phrase (``filler``) is not part of the answer: the voice of the answer's segments
+    # follows the answer's other segments, a wait phrase follows none.
+    if turn[index].get("filler"):
+        return _Segment(turn[index], [], None)
+    answer = sorted(i for i, e in turn.items() if not e.get("filler"))
+    later = [i for i in answer if i > index]
+    return _Segment(
+        turn[index],
+        [turn[i] for i in answer if i < index],
+        turn[later[0]] if later else None,
+    )
 
 
 def _spoken(e: dict[str, Any]) -> str:

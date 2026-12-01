@@ -44,6 +44,8 @@ interface Line {
   spoken: string
   /** The `say` segment it is (server speech speaks it by turn and index). */
   say?: { turnId: string; index: number }
+  /** A wait phrase (`say.filler`), not part of the answer. */
+  filler?: boolean
 }
 
 /** Both forms of a line, for the echo guard: the microphone hears the words, a transcript may write the digits. */
@@ -193,7 +195,12 @@ export class BrowserVoiceEngine implements VoiceEngine {
         if (e.turnStarted) this.agentsTurn()
       }),
       this.session.on('say', (e) =>
-        this.onSay(e.turnId ?? null, e.index, { text: e.text, spoken: e.spoken || e.text, ...(e.turnId ? { say: { turnId: e.turnId, index: e.index } } : {}) }),
+        this.onSay(e.turnId ?? null, e.index, {
+          text: e.text,
+          spoken: e.spoken || e.text,
+          ...(e.turnId ? { say: { turnId: e.turnId, index: e.index } } : {}),
+          ...(e.filler ? { filler: true } : {}),
+        }),
       ),
       this.session.on('done', () => this.settle()),
       this.stt.on('interim', (t) => this.onInterim(t)),
@@ -469,8 +476,9 @@ export class BrowserVoiceEngine implements VoiceEngine {
   }
 
   /** What a segment event carries: the shown text, and the spoken form only when it differs. */
-  private shown(line: Line): Pick<SpokenSegment, 'text' | 'spoken'> {
-    return line.spoken === line.text ? { text: line.text } : { text: line.text, spoken: line.spoken }
+  private shown(line: Line): Pick<SpokenSegment, 'text' | 'spoken' | 'filler'> {
+    const filler = line.filler ? { filler: true } : {}
+    return line.spoken === line.text ? { text: line.text, ...filler } : { text: line.text, spoken: line.spoken, ...filler }
   }
 
   /** The queued line the TTS reports by its spoken text. */

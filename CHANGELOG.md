@@ -10,6 +10,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- Wait phrases, on by default in voice mode: when the answer has not started after 4.5 seconds, or a tool still runs
+  after 2.5, the agent says a short phrase in the session's language («One moment, I'm checking.»), at random and
+  never the same twice in a row, again every 10 seconds while the wait lasts, never within 3 seconds of its own words,
+  and stops at the model's first text. Phrases are built in for en, it, es, fr, de, sv and ro (`speech.waitPhrases` of
+  the language packs); a language without phrases stays silent. On/off, the four delays and the phrases by language
+  are inherited field by field from the agent (`voice.wait_phrases`) to the application (`wait_phrases`, its YAML,
+  `PATCH /v1/admin/application`, the console's Limits page) to the deployment (`EVOKAI_WAIT_PHRASES`,
+  `EVOKAI_WAIT_ANSWER_AFTER_MS`, `EVOKAI_WAIT_TOOL_AFTER_MS`, `EVOKAI_WAIT_REPEAT_MS`, `EVOKAI_WAIT_QUIET_MS`,
+  `EVOKAI_WAIT_PHRASES_BY_LANGUAGE`). A wait phrase is a `say` event with `filler: true`: never in the `text`
+  events, the conversation, the answer or `firstSayMs`, and the turn's `conversation` event says `waitPhrases: true`
+  so a client leaves its own out. The browser voice engine marks such segments `filler` and `<evokai-chat>` does not
+  show them as subtitles. Agents with the older `voice.fillers` and no `wait_phrases` keep their version and their
+  behaviour. See [wait phrases](docs/configuration.md#wait-phrases).
 - The gateway proxy's other sites: hosts outside the AI catalogue that the PAC sends to the proxy, each `block`
   (the proxy refuses the `CONNECT` with 403; the PAC never lets it fall back to `DIRECT`) or `pass` (tunnelled
   without opening TLS, port 443 only, HTTPS only in the PAC). Neither opens TLS, so the CA does not change; reading a

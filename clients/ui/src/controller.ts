@@ -544,7 +544,10 @@ export class Controller {
       v.on('interim', (t) => this.patch({ heard: t })),
       v.on('heard', () => this.patch({ heard: '' })),
       v.on('mic', (open) => this.patch({ micOpen: open })),
-      v.on('segmentStart', (seg) => this.followLine(seg.text, seg.spoken)),
+      // A wait phrase is heard, never shown as a subtitle.
+      v.on('segmentStart', (seg) => {
+        if (!seg.filler) this.followLine(seg.text, seg.spoken)
+      }),
       v.on('boundary', ({ segment, charIndex }) => {
         if (this.st.line.text === segment.text && charIndex > this.st.line.upto) this.patch({ line: { text: segment.text, upto: charIndex } })
       }),

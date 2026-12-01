@@ -9,6 +9,7 @@ import { useEffect, useState } from 'preact/hooks'
 import type { AgentDef, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SkillInfo } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { type Fit, fitBadge, fitReasons } from '../fit'
+import { agentInherits, WaitPhrasesForm } from '../waitPhrases'
 import { ago, day, modelName } from '../format'
 import { capabilityItems, capabilityUsable, channelGranted, builtinGranted, clientGranted, codeGranted, grantedModels, attachmentsGranted, openaiConfirmGranted, knowledgeGranted, modelLevel, normalizeModel, serverGranted, skillGranted, toolGranted } from '../grants'
 import { done, Fx, HAT, sparkle, toast } from '../magic'
@@ -187,6 +188,9 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     </a>
   )
 
+  /** An agent that keeps the older single phrase of a slow tool, and sets no wait phrases. */
+  const legacyFiller =
+    Object.values(draft.voice?.fillers ?? {}).some((x) => String(x ?? '').trim()) && !draft.voice?.wait_phrases
   /** What the agent gets without a cap of its own: the application's, else the deployment's. */
   const inheritedCap = data.application.max_output_tokens ?? data.application.maxOutputTokensDefault ?? ''
   const chain = [draft.model, ...(draft.fallbacks ?? [])].filter(Boolean)
@@ -1070,21 +1074,34 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             <input class="in mono" value={draft.voice?.voice_id ?? ''} onInput={(e) => set({ voice: { ...draft.voice, voice_id: e.currentTarget.value } })} />
           </Field>
         </div>
-        <Field
-          label={t('ag.filler')}
-          hint={
-            <>
-              {t('ag.fillerHint')}
-              <DevNote>{t('ag.fillerDev')}</DevNote>
-            </>
-          }
-        >
-          <input
-            class="in"
-            value={draft.voice?.fillers?.['*'] ?? ''}
-            onInput={(e) => set({ voice: { ...draft.voice, fillers: { ...draft.voice?.fillers, '*': e.currentTarget.value } } })}
+        {legacyFiller ? (
+          <Field
+            label={t('ag.filler')}
+            hint={
+              <>
+                {t('ag.fillerHint')}
+                <DevNote>{t('ag.fillerDev')}</DevNote>
+              </>
+            }
+          >
+            <input
+              class="in"
+              value={draft.voice?.fillers?.['*'] ?? ''}
+              onInput={(e) => {
+                const text = e.currentTarget.value
+                const rest = Object.fromEntries(Object.entries(draft.voice?.fillers ?? {}).filter(([k]) => k !== '*'))
+                set({ voice: { ...draft.voice, fillers: text.trim() ? { ...rest, '*': text } : rest } })
+              }}
+            />
+          </Field>
+        ) : (
+          <WaitPhrasesForm
+            level="agent"
+            value={draft.voice?.wait_phrases}
+            inherited={agentInherits(data.application)}
+            onChange={(wait_phrases) => set({ voice: { ...draft.voice, wait_phrases } })}
           />
-        </Field>
+        )}
         <Field label={t('ag.spoken')} hint={t('ag.spokenHint')}>
           <textarea
             class="in"

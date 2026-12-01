@@ -31,6 +31,7 @@ from evokai.api.deps import admin_app, services
 from evokai.assistant.privacy import MAX_TTL_DAYS, lists_everyone, own_subject
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.voice_settings import check_voice_settings
+from evokai.audio.speech.waiting import WaitPhrasesDef, built_in_phrases, deployment_wait_phrases
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import describe as describe_connectors
 from evokai.connectors import validate as validate_connector
@@ -47,7 +48,7 @@ from evokai.core.security import generate_key
 from evokai.core.util import utcnow
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
-from evokai.i18n import locale_of, pack
+from evokai.i18n import known_locales, locale_of, pack
 from evokai.identity.models import AppPrincipal
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.privacy import Residency, residency_allows
@@ -161,6 +162,10 @@ class AppPatch(BaseModel):
     )
     """The longest answer of one model call, in tokens, for every agent of the application
     (an agent's own ``max_tokens`` wins); null: the deployment's ``EVOKAI_MAX_OUTPUT_TOKENS``."""
+    wait_phrases: WaitPhrasesDef | None = None
+    """What every agent says while the person waits in voice mode (on, the delays, the phrases by
+    language); an agent's own settings win, a field left out is the deployment's. Null: all the
+    deployment's."""
 
 
 EVAL_KEYS = ("eval_monthly_usd", "eval_judge_model", "eval_on_save", "eval_credential")
@@ -191,6 +196,7 @@ DEFAULT_KEYS = frozenset({
     "stt_filter",
     "speech_redaction",
     "max_output_tokens",
+    "wait_phrases",
 })
 """Application settings kept in its defaults."""
 
@@ -282,6 +288,8 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "speech_redaction": (app.defaults or {}).get("speech_redaction", True),
         "max_output_tokens": (app.defaults or {}).get("max_output_tokens"),
         "maxOutputTokensDefault": svc.settings.max_output_tokens,
+        "wait_phrases": (app.defaults or {}).get("wait_phrases"),
+        "waitPhrasesDefault": _wait_phrases_default(svc.settings),
         "memory_mode": (app.defaults or {}).get("memory_mode", "on"),
         "memory_ttl_days": (app.defaults or {}).get("memory_ttl_days"),
         "redteam_gate": (app.defaults or {}).get("redteam_gate", "off"),
@@ -294,6 +302,20 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
             k: v for k, v in pack(locale_of(app))["messages"].items() if k.startswith("limit.")
         },
     }
+
+
+def _wait_phrases_default(settings: Any) -> dict[str, Any]:
+    """What an application inherits of the wait phrases.
+
+    The deployment's settings, and the phrases of every language Evokai ships (or the
+    deployment's own for that language).
+
+    Returns:
+        ``enabled``, the delays and ``phrases`` by language.
+    """
+    own = deployment_wait_phrases(settings)
+    phrases = {lang: built_in_phrases(lang) for lang in sorted(known_locales())}
+    return {**own, "phrases": {**phrases, **own["phrases"]}}
 
 
 @router.patch("/application")
@@ -332,6 +354,8 @@ async def patch_application(
         )
     if "markup" in fields:
         fields["markup"] = body.markup.model_dump(exclude_none=True) if body.markup else None
+    if "wait_phrases" in fields:
+        fields["wait_phrases"] = body.wait_phrases.stored() if body.wait_phrases else None
     if "residency" in fields:
         fields["residency"] = body.residency.stored() if body.residency else None
     if "data_protection" in fields:
