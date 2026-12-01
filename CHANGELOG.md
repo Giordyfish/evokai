@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
 ### Added
 
 - Wait phrases, on by default in voice mode: when the answer has not started after 4.5 seconds, or a tool still runs
