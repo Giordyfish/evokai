@@ -11,7 +11,8 @@ import { describe, loggedOut, root, setMe } from './api'
 import { fxSrc, installPointerFx, Mage, onToast, PageLoader, preload, takeFx } from './magic'
 import { Login } from './pages/Login'
 import { Shell } from './shell'
-import { type Console, ConsoleCtx, go, parseRoute, type Route } from './state'
+import { type Console, ConsoleCtx, go, parseRoute, type Route, takeByCode } from './state'
+import { holdLeave, installLeaveGuard } from './unsaved'
 import { Btn } from './ui'
 import { detachPrefs, initPrefs, syncPrefs } from './prefs'
 import { onLocale, t } from './i18n'
@@ -19,6 +20,7 @@ import { onLocale, t } from './i18n'
 // The person's preferences (this browser's copy) before the first paint; their saved copy follows sign in.
 initPrefs()
 installPointerFx()
+installLeaveGuard()
 
 function Toast() {
   const [s, setS] = useState({ title: '', sub: '', fx: null as string | null, on: false, n: 0, attn: false })
@@ -57,7 +59,11 @@ function App() {
   const [why, setWhy] = useState<string | null>(null)
 
   useEffect(() => {
-    const on = () => setRoute(parseRoute())
+    // A page the person leaves with unsaved changes stays until they choose (src/unsaved.tsx).
+    const on = (e: HashChangeEvent) => {
+      if (!takeByCode() && holdLeave(e)) return
+      setRoute(parseRoute())
+    }
     addEventListener('hashchange', on)
     return () => removeEventListener('hashchange', on)
   }, [])

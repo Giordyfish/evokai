@@ -4,6 +4,7 @@
  * application's eval budget. Never an amount.
  */
 import { useEffect, useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalRunDetail } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -351,9 +352,11 @@ function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication;
   const [schemaText, setSchemaText] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const set = (i: number, c: EvalCheck) => setChecks(checks.map((x, k) => (k === i ? c : x)))
+  // The editor closes after a save, so what it opened with is what is saved; closing it discards the draft.
+  const { changed } = useSaved({ name, input, path, pageText, enabled, checks, schemaText })
 
-  const save = async (e: Event) => {
-    const el = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const el = e?.currentTarget as Element | undefined
     setBusy(true)
     try {
       const parsed = checks.map((c, i) => (c.type === 'json_schema' && schemaText[i] !== undefined ? { ...c, schema: JSON.parse(schemaText[i]!) as Record<string, unknown> } : c))
@@ -366,12 +369,15 @@ function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication;
       done(el)
       toast(t('evals.caseSaved'), name)
       await onClose(true)
+      return true
     } catch (err) {
       toast(t('evals.notSaved'), err instanceof SyntaxError ? t('evals.schemaInvalid') : describe(err), null)
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(changed, { label: name || t('evals.cases'), save: () => save(), discard: () => void onClose(false) })
   const remove = async () => {
     if (!initial || !confirm(t('evals.confirmRemove', { name: initial.name }))) return
     try {

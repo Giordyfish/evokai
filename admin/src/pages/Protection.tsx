@@ -2,6 +2,7 @@
  * The data protection profile of an application (residency, jurisdiction, retention, what the browser may send) and every external processor under it: allowed, or excluded and why.
  */
 import { useState } from 'preact/hooks'
+import { differs, useUnsaved } from '../unsaved'
 
 import type { Application, ConsoleApplication, DataProtectionReport, ProcessorVerdict } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -46,9 +47,34 @@ function ProfileForm({ app, a, reload }: { app: ConsoleApplication; a: Applicati
   const [storage, setStorage] = useState(Boolean(p.provider_tool_storage))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // What is saved, in the form's own shape: the draft differs from it until saved or discarded.
+  const saved = {
+    geos: p.residency?.geographies ?? [],
+    countries: (p.residency?.countries ?? []).join(', '),
+    eu: juris.includes('eu'),
+    jurisdictions: juris.filter((x) => x !== 'eu').join(', '),
+    retention: (p.retention as (typeof RETENTION)[number]) ?? 'any',
+    voices: Boolean(p.browser?.online_voices),
+    recognition: Boolean(p.browser?.online_recognition),
+    vendors: (p.browser?.vendors ?? []).join(', '),
+    storage: Boolean(p.provider_tool_storage),
+  }
+  const changed = differs({ geos, countries, eu, jurisdictions, retention, voices, recognition, vendors, storage }, saved)
+  const discard = () => {
+    setGeos(saved.geos)
+    setCountries(saved.countries)
+    setEu(saved.eu)
+    setJurisdictions(saved.jurisdictions)
+    setRetention(saved.retention)
+    setVoices(saved.voices)
+    setRecognition(saved.recognition)
+    setVendors(saved.vendors)
+    setStorage(saved.storage)
+    setError(null)
+  }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setSaving(true)
     setError(null)
     try {
@@ -59,14 +85,18 @@ function ProfileForm({ app, a, reload }: { app: ConsoleApplication; a: Applicati
       toast(t('dp.saved'), t('dp.savedSub'))
       await c.reloadApps()
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: t('dp.profileTitle'), save: () => save(), discard })
   return (
     <Panel
+      changed={changed}
       title={t('dp.profileTitle')}
       actions={
         <Btn sm kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>

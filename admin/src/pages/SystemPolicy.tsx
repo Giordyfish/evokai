@@ -4,6 +4,7 @@
  * settings used where an application sets nothing. With its versions, its tests and a copy from an application.
  */
 import { useMemo, useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type { SecurityControl, SecurityMode } from '@client/core/types'
 import { consoleJson, describe } from '../api'
@@ -61,8 +62,19 @@ function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [failures, setFailures] = useState<PolicyTestResult[] | null>(null)
+  const [opened] = useState(() => JSON.stringify({ all, modes, settings, profile }))
+  const changed = JSON.stringify({ all, modes, settings, profile }) !== opened
+  const discard = () => {
+    const o = JSON.parse(opened) as { all: Floor; modes: Record<string, Floor>; settings: string; profile: string }
+    setAll(o.all)
+    setModes(o.modes)
+    setSettings(o.settings)
+    setProfile(o.profile)
+    setError(null)
+    setFailures(null)
+  }
 
-  const save = async (e: Event | null, force = false) => {
+  const save = async (e: Event | null, force = false): Promise<boolean> => {
     const btn = e ? (e.currentTarget as Element) : null
     let s: Record<string, unknown>
     let p: Record<string, unknown>
@@ -71,7 +83,7 @@ function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) 
       p = profile.trim() ? (JSON.parse(profile) as Record<string, unknown>) : {}
     } catch {
       setError(t('sys.invalid'))
-      return
+      return false
     }
     const picked = Object.fromEntries(Object.entries(modes).filter(([, v]) => v !== NONE))
     const sec = { ...s, ...(all !== NONE ? { mode: all } : {}), ...(Object.keys(picked).length ? { modes: picked } : {}) }
@@ -90,14 +102,17 @@ function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) 
       if (v.version !== view.version) toast(t('sys.saved'), t('sys.savedSub', { n: v.version }))
       else toast(t('sys.nothingNew'), t('pol.version', { n: v.version }), null)
       onSaved(v)
+      return true
     } catch (err) {
       const f = testFailures(err)
       if (f) setFailures(f)
       else setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: t('page.systemPolicy'), save: () => save(null), discard })
 
   return (
     <>

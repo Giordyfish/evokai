@@ -175,11 +175,13 @@ export function StatusTag({ status }: { status: string | null | undefined }) {
   return <Tag>{t('common.notChecked')}</Tag>
 }
 
-export function Field(p: { label: ComponentChildren; children: ComponentChildren; hint?: ComponentChildren; id?: string }) {
+/** A labelled field; `changed` marks a value that differs from what is saved (a bar and the word, not colour alone). */
+export function Field(p: { label: ComponentChildren; children: ComponentChildren; hint?: ComponentChildren; id?: string; changed?: boolean }) {
   return (
-    <div class="fld">
+    <div class={`fld ${p.changed ? 'chg' : ''}`}>
       <label class="lbl" for={p.id}>
         {p.label}
+        {p.changed ? <ChangedMark /> : null}
       </label>
       {p.children}
       {p.hint ? <div class="hint">{p.hint}</div> : null}
@@ -187,18 +189,101 @@ export function Field(p: { label: ComponentChildren; children: ComponentChildren
   )
 }
 
-/** A panel; `tour` names the place a guided tour points at (`data-tour`, see src/tours). */
-export function Panel(p: { title?: ComponentChildren; actions?: ComponentChildren; children: ComponentChildren; cls?: string; style?: string; tour?: string }) {
+/** The word that marks a changed, unsaved value. */
+export function ChangedMark({ text }: { text?: string }) {
+  return <span class="chgmark">{text ?? t('unsaved.changed')}</span>
+}
+
+/**
+ * A panel; `tour` names the place a guided tour points at (`data-tour`, see src/tours), `changed` marks a panel whose
+ * values differ from what is saved.
+ */
+export function Panel(p: {
+  title?: ComponentChildren
+  actions?: ComponentChildren
+  children: ComponentChildren
+  cls?: string
+  style?: string
+  tour?: string
+  changed?: boolean
+}) {
   return (
-    <section class={`panel ${p.cls ?? ''}`} style={p.style} data-tour={p.tour}>
+    <section class={`panel ${p.cls ?? ''} ${p.changed ? 'chg' : ''}`} style={p.style} data-tour={p.tour}>
       {p.title ? (
         <h3>
           {p.title}
+          {p.changed ? <ChangedMark text={t('unsaved.title')} /> : null}
           {p.actions ? <span class="x">{p.actions}</span> : null}
         </h3>
       ) : null}
       {p.children}
     </section>
+  )
+}
+
+/** The elements that take the keyboard focus, in order. */
+export const focusables = (root: HTMLElement): HTMLElement[] =>
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true')
+
+/** Keeps Tab and Shift+Tab inside `root` (a modal dialog). */
+export function trapTab(e: KeyboardEvent, root: HTMLElement | null): void {
+  if (e.key !== 'Tab' || !root) return
+  const all = focusables(root)
+  if (!all.length) {
+    e.preventDefault()
+    return
+  }
+  const first = all[0]!
+  const last = all[all.length - 1]!
+  const now = document.activeElement
+  if (e.shiftKey && (now === first || !root.contains(now))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (now === last || !root.contains(now))) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+/**
+ * A modal dialog: the focus moves in (to `[data-autofocus]` or the first control) and stays in, Escape or a click
+ * outside closes it, and the focus goes back to what had it (the trigger) when it closes.
+ */
+export function Modal(p: { label: string; onClose: () => void; children: ComponentChildren; cls?: string; labelledBy?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null
+    const root = box.current
+    if (root) (root.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(root)[0] ?? root).focus()
+    return () => {
+      if (back && document.contains(back)) back.focus()
+    }
+  }, [])
+  return (
+    <div class="scrim on" onClick={(e) => e.target === e.currentTarget && p.onClose()}>
+      <div
+        class={p.cls}
+        role="dialog"
+        aria-modal="true"
+        aria-label={p.labelledBy ? undefined : p.label}
+        aria-labelledby={p.labelledBy}
+        tabIndex={-1}
+        ref={box}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            p.onClose()
+          } else trapTab(e, box.current)
+        }}
+      >
+        {p.children}
+      </div>
+    </div>
   )
 }
 
