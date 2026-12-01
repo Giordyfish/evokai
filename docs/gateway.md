@@ -21,7 +21,7 @@ one gateway.
 
 1. A deployment owner (the operator key, or a console owner of every application) creates the gateway: the console's
    **Gateways** page, or `POST /v1/admin/gateways` with `{slug, name, providers}` (`providers`: `anthropic` for
-   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [gateway proxy](gateway-proxy.md)
+   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
    serves). Slugs are shared with applications.
 2. An operator gives each person their **personal gateway key** on the gateway's **People** page (or
    `POST /v1/admin/gateways/{id}/people` with `{label}`, the person's name or e-mail). The key (`evk_gw_...`) is shown
@@ -226,7 +226,7 @@ Limits:
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
-  the [gateway proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
+  the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
   format cannot be masked.
 - The notice is stripped only while the gateway masks: if masking is turned off mid-conversation, a notice already in
   the history reaches the model.

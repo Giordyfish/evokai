@@ -834,3 +834,8 @@ tr.gone td code{text-decoration:line-through}
 .dlg p{color:var(--mu);margin-bottom:16px}
 .dlg .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 @media (max-width:640px){.unsaved{bottom:8px}.unsaved .x{width:100%}.unsaved .x .btn{flex:1}}
+
+/* «Details for developers» (DevNote in src/ui.tsx): technical notes folded under the plain help text. */
+.devnote{margin-top:4px;font-size:12.5px;color:var(--mu)}
+.devnote summary{cursor:pointer;width:max-content;max-width:100%;border-radius:var(--r-2xs);text-decoration:underline dotted;text-underline-offset:3px}
+.devnote>div{margin-top:4px;padding:6px 10px;border-left:2px solid var(--hair);font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}

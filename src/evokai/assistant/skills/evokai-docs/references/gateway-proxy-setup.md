@@ -1,6 +1,6 @@
-# Gateway proxy: setting up the PCs
+# Proxy: setting up the PCs
 
-How to put company PCs behind the [gateway proxy](gateway-proxy.md), per system and per tool. The console shows the
+How to put company PCs behind the [proxy](gateway-proxy.md), per system and per tool. The console shows the
 same steps with this deployment's values and copy buttons: **Gateways → a gateway → Connect → Company network**.
 
 !!! note "Best effort until tried on your devices"
@@ -137,7 +137,7 @@ Use the path of each system (for example `C:\ProgramData\Evokai\evokai-proxy-roo
 !!! warning "Claude Code sends everything to the proxy"
     With `HTTPS_PROXY`, Claude Code sends all of its HTTPS traffic to the proxy, which refuses hosts outside the AI
     catalogue (403). Web fetches, remote MCP servers and plugin downloads then fail unless their hosts are listed in
-    `NO_PROXY`, or listed as `pass` among the proxy's other sites (console, **Gateway proxy**: tunnelled unread). Where
+    `NO_PROXY`, or listed as `pass` among the proxy's other sites (console, **Proxy**: tunnelled unread). Where
     that matters, keep Claude Code on the gateway's base URL door (Connect → Direct address): it needs no proxy, and
     Claude Desktop still goes through the PAC.
 
@@ -209,7 +209,7 @@ console):
 
 An allowlist applies to every way into the account, not only to the AI apps: add the office's own addresses too where
 people use the providers' websites or Git directly (GitHub's list covers Git, the API and the website). An allowlist
-does not stop personal accounts: set the proxy's allowed organisations for that (console, **Gateway proxy**).
+does not stop personal accounts: set the proxy's allowed organisations for that (console, **Proxy**).
 
 ## When the proxy cannot be reached
 
