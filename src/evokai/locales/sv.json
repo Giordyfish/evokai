@@ -42,6 +42,14 @@
     "channel.notAvailable": "Assistenten är inte tillgänglig i den här kanalen."
   },
   "speech": {
+    "waitPhrases": [
+      "Ett ögonblick, jag kontrollerar.",
+      "Bara en sekund.",
+      "Jag hämtar informationen.",
+      "Snart klart, bara ett ögonblick till.",
+      "Jag kollar det åt dig.",
+      "Tack för ditt tålamod, nästan klart."
+    ],
     "hallucinations": [
       "undertexter från amara.org-gemenskapen",
       "svensktextning.nu",

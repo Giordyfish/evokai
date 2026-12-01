@@ -8,6 +8,76 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
+### Added
+
+- Wait phrases, on by default in voice mode: when the answer has not started after 4.5 seconds, or a tool still runs
+  after 2.5, the agent says a short phrase in the session's language («One moment, I'm checking.»), at random and
+  never the same twice in a row, again every 10 seconds while the wait lasts, never within 3 seconds of its own words,
+  and stops at the model's first text. Phrases are built in for en, it, es, fr, de, sv and ro (`speech.waitPhrases` of
+  the language packs); a language without phrases stays silent. On/off, the four delays and the phrases by language
+  are inherited field by field from the agent (`voice.wait_phrases`) to the application (`wait_phrases`, its YAML,
+  `PATCH /v1/admin/application`, the console's Limits page) to the deployment (`EVOKAI_WAIT_PHRASES`,
+  `EVOKAI_WAIT_ANSWER_AFTER_MS`, `EVOKAI_WAIT_TOOL_AFTER_MS`, `EVOKAI_WAIT_REPEAT_MS`, `EVOKAI_WAIT_QUIET_MS`,
+  `EVOKAI_WAIT_PHRASES_BY_LANGUAGE`). A wait phrase is a `say` event with `filler: true`: never in the `text`
+  events, the conversation, the answer or `firstSayMs`, and the turn's `conversation` event says `waitPhrases: true`
+  so a client leaves its own out. The browser voice engine marks such segments `filler` and `<evokai-chat>` does not
+  show them as subtitles. Agents with the older `voice.fillers` and no `wait_phrases` keep their version and their
+  behaviour. See [wait phrases](docs/configuration.md#wait-phrases).
+- Names, stable ids and descriptions: everything a person names can be renamed, keeps a stable id, and has an
+  optional description. Agents, prompts and workflows get a stable id shared by all their versions (`agent_id`,
+  `prompt_id`, `workflow_id`, backfilled by migration 0039); the other kinds use their row id (a skill now keeps it
+  when its text changes). Each kind has `PATCH` on its own path, by name or id, with `{name?, description?}`: a
+  rename keeps the id, moves what names the resource in live configuration (other agents' references get a new
+  version, workflows, grants, channels, open conversations, eval cases and runs, memories), leaves usage, traces, the
+  audit log and closed conversations as they were, and is recorded as `<kind>.rename`. Routes that take a name take
+  the id too, and so do session tokens' `agent`, the OpenAI-compatible `model` and the channels' and workflow hooks'
+  addresses. An application's and a gateway's slug stays a fixed handle; their name is what a rename changes. An
+  agent's description is kept outside its definition (no new version). The config file and the export carry the
+  descriptions of the application, MCP servers and agents; proxy sites, keys, policy tests, eval cases, channels and
+  voices take one too. See [names, ids and descriptions](docs/naming.md).
+- The gateway proxy's other sites: hosts outside the AI catalogue that the PAC sends to the proxy, each `block`
+  (the proxy refuses the `CONNECT` with 403; the PAC never lets it fall back to `DIRECT`) or `pass` (tunnelled
+  without opening TLS, port 443 only, HTTPS only in the PAC). Neither opens TLS, so the CA does not change; reading a
+  listed site's content is not supported. A site is an exact name or `*.domain` (subdomains only, as the catalogue's
+  wildcards and the PAC's `dnsDomainIs`); names are normalised (lowercase, no trailing dot, IDNA) and refused with a
+  400 and a code when invalid, an IP address, a wildcard over a public suffix (`*.com`, `*.co.uk`), part of the
+  catalogue, duplicated, or past 500. Set in `EVOKAI_PROXY_SITES` (JSON) or the `sites` of the `proxy` console
+  setting, which overrides it (`PUT /v1/admin/proxy/settings`; left out of a save, the saved list is kept). Attempts
+  are counted per site and day in each instance's heartbeat (no row per connection), and the console's Gateway proxy
+  page lists, adds, changes and removes sites with their attempts over 7 days and suggested AI services to block in
+  one click. See [the gateway proxy](docs/gateway-proxy.md#other-sites-block-or-pass-unread).
+- Gateway masking: a gateway's policy may say `gateway.action: mask` (default `refuse`), and then an enforced
+  `input.secrets` or `pii.model` no longer refuses a request: every secret and personal identifier of the whole
+  request becomes a placeholder that is stable for the person (`[EMAIL_3f9a1c07]`, a keyed hash, so the provider's
+  prompt cache keeps hitting), and the real values are put back in the answer as it streams, tool call arguments
+  included. The placeholders live in memory only; the person reads a one-line notice the first time, taken out of the
+  history again; the console records `tokenized` events. On the base URL door (Claude Code, Codex) and on the gateway
+  proxy's `anthropic.messages`, `anthropic.count_tokens`, `openai.responses_http` and `openai.codex_ws`; the other
+  adapters refuse and say why ([masking](docs/gateway.md#masking-instead-of-refusing)). The console's gateway
+  **Policy** page sets it.
+- The capability catalog lists the capabilities new in pydantic-ai-harness 0.77 and pydantic-ai 2.77, off by default
+  like every other: `prune_tool_results`, `label_cross_model_history`, `current_time` (`timezone`, an IANA name),
+  `report_remaining_budget`, `tool_bridge`, `stream_guardrail`, `deny_unanswered`, `goal`, `model_router`,
+  `require_verification`, `report_tool_errors`, `wrap_up_at_limits`, `cdp_browser` (local: refused at save),
+  `announce_working_directory`, `report_stale_files` and `computer_use` (workspace: a remote sandbox only), and the
+  durable execution backends `temporal_durability`, `dbos_durability` and `prefect_durability` (the `prefect` extra
+  is in no image). `report_tool_errors` lets Evokai's own stops (a cap, the guard, a question that ends the turn)
+  through; `deny_unanswered`, `stream_guardrail` and `model_router` are listed but never built yet, and the console
+  says why. See [capabilities](docs/capabilities.md#the-catalog).
+
+### Changed
+
+- pydantic-ai 2.77 and pydantic-ai-harness 0.77. The harness is the only exact pin: it pins `pydantic-ai-slim`
+  exactly, so the slim requirements and the extras follow it and Dependabot moves the two together (also in the
+  capability worker). `stackone` gets the application's key as `auth`, its new name.
+
+### Fixed
+
+- The gateway proxy tunnels a connection unread only when both the `CONNECT`'s host and the TLS name (SNI) are
+  tunnelled: a `CONNECT` to a host it reads can no longer become a tunnel by naming a tunnelled host in SNI.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

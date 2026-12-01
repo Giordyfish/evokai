@@ -378,6 +378,19 @@ class AbuseSettings(BaseModel):
     max_turns_per_conversation: int | None = Field(default=None, ge=1)
 
 
+class GatewaySettings(BaseModel):
+    """What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.
+
+    Only gateways read it (``evokai.gateway``); an application's policy may carry it to no effect.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["refuse", "mask"] | None = None
+    """``refuse`` the request (the default), or ``mask``: the request goes on with each value
+    replaced by a placeholder that is stable for the person, and the real values are put back in
+    the answer (``evokai.gateway.masking``)."""
+
+
 class SecurityPolicy(BaseModel):
     """A security policy of an application or of an agent (every field optional: unset inherits)."""
 
@@ -395,6 +408,7 @@ class SecurityPolicy(BaseModel):
     scope: ScopeSettings | None = None
     tools: ToolSettings | None = None
     abuse: AbuseSettings | None = None
+    gateway: GatewaySettings | None = None
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -446,6 +460,7 @@ DEFAULT_SETTINGS = SecurityPolicy(
         concurrent_turns=3,
         max_turns_per_conversation=200,
     ),
+    gateway=GatewaySettings(action="refuse"),
 )
 """The settings every policy starts from."""
 

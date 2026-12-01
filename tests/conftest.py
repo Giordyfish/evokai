@@ -314,6 +314,15 @@ class Env:
         assert r.status_code == 200, r.text
         return parse_sse(r.text)
 
+    async def settled(self, conversation_id: str) -> None:
+        """Wait for the conversation's turn to be recorded.
+
+        The stream ends at ``done``; the turn's last events and its row are stored a moment later.
+        """
+        running = self.svc.turns.running(conversation_id)
+        if running is not None:
+            await asyncio.wait_for(running.finished.wait(), 10)
+
 
 def parse_sse(text: str) -> list[dict[str, Any]]:
     out = []

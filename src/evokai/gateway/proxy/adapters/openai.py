@@ -197,6 +197,7 @@ class CodexSocket(FrameAdapter):
     name: ClassVar[str] = "openai.codex_ws"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    masks: ClassVar[str] = "responses"
 
     def matches(self, host: str, path: str) -> bool:
         """Whether this adapter reads a WebSocket.
@@ -296,6 +297,7 @@ class Responses(Adapter):
     name: ClassVar[str] = "openai.responses_http"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    masks: ClassVar[str] = "responses"
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.

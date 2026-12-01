@@ -748,6 +748,51 @@ def warn_on_cache_busts(ctx: Context, config: dict[str, Any]) -> Any:
     return cap
 
 
+# tool errors, and the ones Evokai does not build yet
+
+
+def report_tool_errors(_ctx: Context, config: dict[str, Any]) -> Any:
+    """``ReportToolErrors`` that lets Evokai's own stops through.
+
+    A tool's exception becomes a failed tool result the model reads, except a stop of Evokai's (a
+    cap, the guard, a question that ends the turn) or an error of the service, which still ends
+    the turn or run as without the capability. Which exceptions are reported is not a setting.
+
+    Returns:
+        The capability.
+    """
+    from pydantic_ai_harness.report_tool_errors import ReportToolErrors
+
+    from evokai.core.errors import AppError
+
+    describe = ReportToolErrors().format_error
+
+    def format_error(run: RunContext[RunState], info: Any) -> str:
+        if isinstance(info.error, (StopRun, AppError)):
+            raise info.error
+        return describe(run, info)
+
+    return caps.construct(
+        "report_tool_errors",
+        config,
+        model_of=_no_model,
+        provided={"format_error": format_error, "exceptions": (Exception,)},
+    )
+
+
+def _not_built(capability: str, reason: str) -> Callable[[Context, dict[str, Any]], Any]:
+    """A builder that leaves the capability out of every run, saying why (in the log).
+
+    Returns:
+        The builder.
+    """
+
+    def build(_ctx: Context, _config: dict[str, Any]) -> Any:
+        raise caps.CapabilityError(f"{capability} is not built by Evokai: {reason}")
+
+    return build
+
+
 @dataclass
 class CapabilityEvents(AbstractCapability[RunState]):
     """Every event a harness capability emits, as a ``capability`` event of the trace.
@@ -855,6 +900,22 @@ BUILDERS: dict[str, Callable[[Context, dict[str, Any]], Any]] = {
     "step_persistence": step_persistence,
     "conversation_search": conversation_search,
     "spend_limits": spend_limits,
+    "report_tool_errors": report_tool_errors,
+    "deny_unanswered": _not_built(
+        "deny_unanswered",
+        "a call waiting for confirmation waits for the person in a turn and is returned to the "
+        "caller of a server run; denying it would take that decision away",
+    ),
+    "stream_guardrail": _not_built(
+        "stream_guardrail",
+        "it needs a guard function, and a turn's answer already passes the output filter as it "
+        "streams",
+    ),
+    "model_router": _not_built(
+        "model_router",
+        "its menu would name models outside the application's allow-lists and switch the run's "
+        "model past Evokai's own choice (fallbacks, caps)",
+    ),
 }
 """Evokai's builder of each harness capability that needs Evokai's objects."""
 

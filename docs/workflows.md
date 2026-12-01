@@ -127,8 +127,9 @@ instance that should only serve requests). Redis is not needed: the database lea
 ### The harness's durable execution backends
 
 pydantic-ai-harness ships capabilities that make one agent run durable on an external engine (`absurd_durability`,
-`pgtask_durability`, `azure_durable_task`, `aws_lambda_durability`, `render_workflows`), and pydantic-ai has agent
-wrappers for Temporal and DBOS (installed with the `harness` extra). They all solve a narrower problem than Evokai's
+`pgtask_durability`, `azure_durable_task`, `aws_lambda_durability`, `render_workflows`), and since pydantic-ai 2.77
+Temporal, DBOS and Prefect are capabilities too (`temporal_durability`, `dbos_durability`, `prefect_durability`;
+Temporal and DBOS installed with the `harness` extra, Prefect in no image). They all solve a narrower problem than Evokai's
 workflows: they replay the model requests and tool calls an agent run already made when the engine runs the same task
 again, so a crashed run does not pay twice. Evokai's workflows keep each step durable in Evokai's own database (leases,
 retries, approvals that wait for days, versions); an `agent` step that dies runs again from its start with the same
@@ -147,8 +148,9 @@ catalog, off by default; an agent may enable one, and in a turn or server run it
 | `azure_durable_task` | Durable Task with the Azure Durable Task Scheduler | a Task Hub and scheduler endpoint in Azure, a worker registering a user-written orchestrator whose activities are the run's model requests and tool calls (streamed responses are buffered in the activity, so a turn would lose streaming) | server runs only, and outside Evokai's workflow engine |
 | `aws_lambda_durability` | AWS Lambda durable functions | a durable Lambda function in the project's region holding Evokai's code, network access to Evokai's database and the application's MCP servers, the handler starting the server run | a separate deployment of Evokai as a function; never for turns (they stream to the person) |
 | `render_workflows` | Render Workflows | a Render Workflows app (`app` is that app's object, not a setting) and its service; `RENDER_API_KEY` | as Lambda, on Render |
-| Temporal (`TemporalAgent`) | Temporal | a Temporal cluster and a worker; the agent and its deps must be serializable into the workflow: Evokai's per-turn deps are functions, so its runs would first have to be rebuilt from plain data inside the worker | not today |
-| DBOS (`DBOSAgent`) | DBOS on Postgres | DBOS's system tables and its runtime in the process that runs the agent, the same deps constraint as Temporal | not today |
+| `temporal_durability` | Temporal | a Temporal cluster and a worker; the agent and its deps must be serializable into the workflow: Evokai's per-turn deps are functions, so its runs would first have to be rebuilt from plain data inside the worker | not today |
+| `dbos_durability` | DBOS on Postgres | DBOS's system tables and its runtime in the process that runs the agent, the same deps constraint as Temporal | not today |
+| `prefect_durability` | Prefect | a Prefect server and a worker running the agent inside a flow, the same deps constraint as Temporal; the `prefect` package is in no Evokai image | not today |
 
 ### Durable agent steps
 

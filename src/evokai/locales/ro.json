@@ -42,6 +42,14 @@
     "channel.notAvailable": "Asistentul nu este disponibil pe acest canal."
   },
   "speech": {
+    "waitPhrases": [
+      "Un moment, verific.",
+      "Doar o secundă.",
+      "Adun informațiile.",
+      "Aproape gata, încă un moment.",
+      "Verific imediat pentru tine.",
+      "Mulțumesc pentru răbdare, aproape am terminat."
+    ],
     "hallucinations": [
       "subtitrare realizată de comunitatea amara.org",
       "subtitrarea realizată de *",

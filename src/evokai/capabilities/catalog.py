@@ -196,6 +196,40 @@ ENTRIES: tuple[Entry, ...] = (
         sample={"reminders": [{"content": "Stay on the person's request."}]},
     ),
     _h("warn_on_cache_busts", "WarnOnCacheBusts", "warn_on_cache_busts", "context"),
+    _h(
+        "prune_tool_results",
+        "PruneToolResults",
+        "compaction",
+        "context",
+    ),
+    _h(
+        "label_cross_model_history",
+        "LabelCrossModelHistory",
+        "label_cross_model_history",
+        "context",
+    ),
+    _h(
+        "current_time",
+        "CurrentTime",
+        "current_time",
+        "context",
+        sample={"timezone": "Europe/Rome", "precision": "hour"},
+    ),
+    _h(
+        "report_remaining_budget",
+        "ReportRemainingBudget",
+        "report_remaining_budget",
+        "context",
+        wiring="the run's usage limits only: spend_limits' budgets are not passed to it yet",
+    ),
+    _h(
+        "tool_bridge",
+        "ToolBridge",
+        "tool_bridge",
+        "context",
+        wiring="a tool that changes data fails the run behind it (Evokai's confirmation): "
+        "bridge read-only tools only (tools)",
+    ),
     # Safety and review
     _h(
         "approval_reviewer",
@@ -243,6 +277,22 @@ ENTRIES: tuple[Entry, ...] = (
     ),
     _h("tool_guardrail", "ToolGuardrail", "guardrails", "safety"),
     _h(
+        "stream_guardrail",
+        "StreamGuardrail",
+        "guardrails",
+        "safety",
+        wiring="never built yet: a guard function (a turn's answer already passes Evokai's output "
+        "filter as it streams)",
+    ),
+    _h(
+        "deny_unanswered",
+        "DenyUnanswered",
+        "deny_unanswered",
+        "safety",
+        wiring="never built: a call waiting for confirmation waits for the person, or for the caller "
+        "of a server run",
+    ),
+    _h(
         "prompt_injection_defender",
         "PromptInjectionDefender",
         "prompt_injection_defender",
@@ -263,12 +313,43 @@ ENTRIES: tuple[Entry, ...] = (
     _h("advisor", "Advisor", "advisor", "flow", sample=_MODEL, models=("model",)),
     _h("planning", "Planning", "planning", "flow"),
     _h(
+        "goal",
+        "Goal",
+        "goal",
+        "flow",
+        sample={"goal": "Answer the person's request in full."},
+        wiring="a verifier of the final output (without one the goal is only stated)",
+    ),
+    _h(
+        "model_router",
+        "ModelRouter",
+        "model_router",
+        "flow",
+        sample={
+            "router_model": "test",
+            "default": "quick",
+            "choices": {"quick": {"model": "test", "description": "Short factual questions."}},
+        },
+        models=("router_model",),
+        wiring="never built yet: a menu of models resolved within the allow-lists, and Evokai's own "
+        "model choice (fallbacks, caps)",
+    ),
+    _h(
         "refine_output",
         "RefineOutput",
         "refine_output",
         "flow",
         wiring="server runs only: a turn's answer is shown while it is written",
     ),
+    _h(
+        "require_verification",
+        "RequireVerification",
+        "require_verification",
+        "flow",
+        wiring="only meaningful with shell tools on a workspace",
+    ),
+    _h("report_tool_errors", "ReportToolErrors", "report_tool_errors", "flow"),
+    _h("wrap_up_at_limits", "WrapUpAtLimits", "wrap_up_at_limits", "flow"),
     _h(
         "repair_tool_arguments",
         "RepairToolArguments",
@@ -464,11 +545,42 @@ ENTRIES: tuple[Entry, ...] = (
         host=HOST_LOCAL,
         wiring="in the capability worker (workers/capability, browser image), an MCP server",
     ),
+    _h(
+        "cdp_browser",
+        "CDPBrowser",
+        "cdp_browser",
+        "data",
+        extra="cdp-browser",
+        host=HOST_LOCAL,
+        wiring="a Chrome away from the service's machine: the capability worker does not serve it yet",
+    ),
     # Workspaces: shell, files and code on the run's workspace (remote sandbox only)
     _h("shell", "Shell", "shell", "workspace", host=HOST_WORKSPACE),
     _h("file_system", "FileSystem", "file_system", "workspace", host=HOST_WORKSPACE),
     _h("coder", "Coder", "coder", "workspace", extra="coder", host=HOST_WORKSPACE),
     _h("repo_context", "RepoContext", "repo_context", "workspace", host=HOST_WORKSPACE),
+    _h(
+        "announce_working_directory",
+        "AnnounceWorkingDirectory",
+        "announce_working_directory",
+        "workspace",
+        host=HOST_WORKSPACE,
+    ),
+    _h(
+        "report_stale_files",
+        "ReportStaleFiles",
+        "report_stale_files",
+        "workspace",
+        host=HOST_WORKSPACE,
+    ),
+    _h(
+        "computer_use",
+        "ComputerUse",
+        "computer_use",
+        "workspace",
+        host=HOST_WORKSPACE,
+        wiring="a sandbox started with a desktop (its desktop setting) and a model that reads images",
+    ),
     _h(
         "skills_dirs",
         "Skills",
@@ -629,6 +741,30 @@ ENTRIES: tuple[Entry, ...] = (
         credentials=("RENDER_API_KEY",),
         wiring="runs only inside a Render Workflows app and its service",
     ),
+    _h(
+        "temporal_durability",
+        "TemporalDurability",
+        "temporal",
+        "durability",
+        extra="temporal",
+        wiring="runs only inside a Temporal workflow: a Temporal cluster and worker running Evokai runs",
+    ),
+    _h(
+        "dbos_durability",
+        "DBOSDurability",
+        "dbos",
+        "durability",
+        extra="dbos",
+        wiring="runs only inside a DBOS workflow: DBOS's runtime and tables running Evokai runs",
+    ),
+    _h(
+        "prefect_durability",
+        "PrefectDurability",
+        "prefect",
+        "durability",
+        extra="prefect",
+        wiring="runs only inside a Prefect flow: a Prefect server and worker running Evokai runs",
+    ),
 )
 """The catalog, in the order the console lists it."""
 
@@ -671,6 +807,13 @@ OWN_SETTINGS: dict[str, dict[str, dict[str, Any]]] = {
                     "skip_unchanged": {"type": "boolean"},
                 },
             },
+        }
+    },
+    "current_time": {
+        "timezone": {
+            "type": "string",
+            "default": "UTC",
+            "description": "An IANA time zone, such as Europe/Rome.",
         }
     },
     "tool_output_limits": {
@@ -720,6 +863,11 @@ DESCRIPTIONS: dict[str, str] = {
     "tool_output_limits": "Reduce oversized tool returns when they are produced, persisting the reduction.",
     "system_reminders": "Inject periodic or conditional reminders to counter instruction fade in long sessions.",
     "warn_on_cache_busts": "Warn when a conversation's prompt cache hit collapses between requests.",
+    "prune_tool_results": "Give the model a prune_tool_result tool to replace a tool result it just received with a summary.",
+    "label_cross_model_history": "Tell the model when earlier assistant turns in its history came from another model.",
+    "current_time": "Tell the model the current date, or the current hour, in a time zone you pick.",
+    "report_remaining_budget": "Tell the model how much of the run's usage limits and spend budgets remain, on every model request.",
+    "tool_bridge": "Put the agent's tools behind tool_search, tool_describe and tool_call, so the tool list the model sees stays fixed.",
     "approval_reviewer": "Ask a second model about each call waiting for approval, and approve the low-risk ones.",
     "permissions": "Ask before tool calls that write files or run shell commands, according to a permission mode.",
     "tool_call_judge": "Ask a second model whether a tool call may run, and block it before its body does.",
@@ -727,6 +875,8 @@ DESCRIPTIONS: dict[str, str] = {
     "input_guardrail": "Validate the user prompt before it reaches the model.",
     "output_guardrail": "Validate the agent output as it is produced.",
     "tool_guardrail": "Validate tool arguments before execution and tool results after it.",
+    "stream_guardrail": "Screen each streamed text, thinking and tool-call part before the caller receives it.",
+    "deny_unanswered": "Deny approval-required calls and unanswered questions that nobody attended.",
     "prompt_injection_defender": "Classify tool results for indirect prompt injection and withhold the risky ones.",
     "artifact_scanner": "Scan agent-written artifacts, such as memory files and skills, for attack patterns.",
     "detect_loops": "Detect when an agent repeats the same actions without making progress, and interrupt it.",
@@ -734,7 +884,12 @@ DESCRIPTIONS: dict[str, str] = {
     "spend_limits": "Accumulate spend per window and refuse a request once a window is exhausted.",
     "advisor": "Let an agent consult another model through a provider-native tool or local fallback.",
     "planning": "Structured task planning, with the current plan kept in front of the model.",
+    "goal": "State a run's goal and, with a verifier, keep it working until the verifier accepts the final output.",
+    "model_router": "Pick the model for a run from a named menu using another model.",
     "refine_output": "Send the agent back to review and revise its output before the run ends.",
+    "require_verification": "Send the agent back to verify its code edits before the run ends.",
+    "report_tool_errors": "Report an exception a tool raises to the model as a failed tool result, so the run continues.",
+    "wrap_up_at_limits": "End the run with a final answer instead of raising when a usage limit would stop it.",
     "repair_tool_arguments": "Repair malformed JSON tool arguments before they are checked.",
     "background_tools": "Run selected tools in the background while the agent continues.",
     "dynamic_workflow": "Capability that lets the model orchestrate named sub-agents from a Python script.",
@@ -769,10 +924,14 @@ DESCRIPTIONS: dict[str, str] = {
     "browser_use": "A browser the agent drives.",
     "localstack": "Access to an emulated AWS environment via LocalStack.",
     "playwright": "A real, stateful Chromium browser the agent drives.",
+    "cdp_browser": "A Chrome tab the agent drives with raw Chrome DevTools Protocol commands.",
     "shell": "Shell command execution for agents.",
     "file_system": "File system access to the run's workspace, scoped to a root directory.",
     "coder": "Autonomous coding with six tools, delegation, and context management, in the run's workspace.",
     "repo_context": "Discover and load a repo's accumulated coding-assistant context engineering.",
+    "announce_working_directory": "Tell the model the workspace's working directory, so it uses relative paths instead of guessing absolute ones.",
+    "report_stale_files": "Tell the model when files it read or wrote have since changed or been deleted in the workspace.",
+    "computer_use": "See and control the screen of the run's workspace through one computer tool.",
     "skills_dirs": "Offer Agent Skill instructions from the run's workspace as deferred capabilities.",
     "macroscope": "Runs the macroscope CLI code review and hands the findings to the agent.",
     "ipython_code_mode": "Capability that gives the model a run_code tool backed by a persistent IPython kernel.",
@@ -795,5 +954,8 @@ DESCRIPTIONS: dict[str, str] = {
     "pgtask_durability": "Capability that makes an agent durable by checkpointing its I/O into pgtask steps.",
     "aws_lambda_durability": "Capability that checkpoints an agent's I/O into AWS Lambda durable steps.",
     "render_workflows": "Route supported agent operations through an explicit Workflows app.",
+    "temporal_durability": "Capability that makes an agent durable by routing I/O through Temporal activities.",
+    "dbos_durability": "Capability that makes an agent durable by routing I/O through DBOS steps.",
+    "prefect_durability": "Capability that makes an agent durable by routing I/O through Prefect tasks.",
 }
 """What each capability does, in one line (static: the console lists the catalog without importing any capability)."""

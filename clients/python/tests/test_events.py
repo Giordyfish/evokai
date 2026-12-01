@@ -35,6 +35,11 @@ CASES: list[tuple[dict[str, Any], type, dict[str, Any]]] = [
         ConversationEvent,
         {"id": "c1", "turn_started": True},
     ),
+    (
+        {"type": "conversation", "id": "c1", "turnStarted": True, "waitPhrases": True},
+        ConversationEvent,
+        {"id": "c1", "turn_started": True, "wait_phrases": True},
+    ),
     ({"type": "text", "delta": "Ciao"}, TextEvent, {"delta": "Ciao"}),
     (
         {"type": "say", "index": 0, "text": "Hello.", "filler": True},

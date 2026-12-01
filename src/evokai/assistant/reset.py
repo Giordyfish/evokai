@@ -93,6 +93,7 @@ IDENTITY = frozenset({
     "id",
     "slug",
     "name",
+    "description",
     "status",
     "system",
     "locked",

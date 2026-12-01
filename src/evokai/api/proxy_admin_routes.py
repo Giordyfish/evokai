@@ -7,8 +7,9 @@
   page, whether the proxy runs (its instances' heartbeats), the last day's PCs, people and requests,
   format alerts, refused organisations, unidentified requests, and the ``proxy`` settings.
 - ``PUT /settings`` and ``DELETE /settings`` (deployment owners): the console setting ``proxy``
-  (``allowed_orgs`` per provider, ``unidentified``, ``default_gateway``), which overrides the
-  environment; each change writes an audit row. The proxy reads it within 30 seconds.
+  (``allowed_orgs`` per provider, ``unidentified``, ``default_gateway``, ``sites``), which
+  overrides the environment; each change writes an audit row. The proxy reads it within 30
+  seconds; the PAC served by this API process changes at once (PCs read it again within minutes).
 
 The proxy itself is never switched from here: ``EVOKAI_PROXY=on`` on its own process. Gateway
 module routes (404 ``module_disabled`` while it is off). See ``docs/gateway-proxy.md``.
@@ -25,9 +26,10 @@ from evokai import audit
 from evokai.api.channel_routes import base_url
 from evokai.api.deps import services
 from evokai.api.gateway_admin_routes import Login, gateway_login
+from evokai.api.proxy_routes import forget
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db.kinds import GATEWAY
-from evokai.gateway.proxy import catalogue, status
+from evokai.gateway.proxy import catalogue, sites, status
 from evokai.gateway.proxy.service import SETTING
 from evokai.identity import console
 from evokai.identity.roles import at_least, authorize, highest
@@ -89,9 +91,11 @@ async def _settings_view(svc: Services) -> dict[str, Any]:
         "allowed_orgs": {k: list(v) for k, v in (s.proxy_allowed_orgs or {}).items()},
         "unidentified": s.proxy_unidentified,
         "default_gateway": s.proxy_default_gateway,
+        "sites": [x.as_dict() for x in sites.parse(s.proxy_sites, strict=False)],
     }
     stored = await svc.store.console_settings.get(SETTING)
     effective = dict(environment)
+    effective["sites"] = [x.as_dict() for x in sites.effective(s, stored)]
     if isinstance(stored, dict):
         if isinstance(stored.get("allowed_orgs"), dict):
             effective["allowed_orgs"] = stored["allowed_orgs"]
@@ -99,7 +103,12 @@ async def _settings_view(svc: Services) -> dict[str, Any]:
             effective["unidentified"] = stored["unidentified"]
         if isinstance(stored.get("default_gateway"), str):
             effective["default_gateway"] = stored["default_gateway"] or None
-    return {"value": effective, "environment": environment, "stored": stored is not None}
+    return {
+        "value": effective,
+        "environment": environment,
+        "stored": stored is not None,
+        "sitesStored": isinstance(stored, dict) and isinstance(stored.get("sites"), list),
+    }
 
 
 @router.get("")
@@ -109,7 +118,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
     Returns:
         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
         (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
-        unidentified, surfaces, formatAlerts, refusedOrgs), settings, gateways, catalogue, canEdit.
+        unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
+        last 7 days), settings, gateways, catalogue, canEdit.
 
     Raises:
         Forbidden: Not an operator or owner of the deployment.
@@ -134,6 +144,7 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         "providers": await _enabled(svc),
         "pacFallback": s.proxy_pac_fallback,
         "lastDay": day,
+        "sites": status.site_attempts(beats),
         "settings": await _settings_view(svc),
         "gateways": [{"id": g.id, "slug": g.slug, "name": g.name} for g in gws],
         "catalogue": list(catalogue.INTERCEPTED),
@@ -142,6 +153,19 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
 
 
 ORG = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]{1,80}$")]
+
+
+class ProxySite(BaseModel):
+    """A site outside the catalogue that the PAC sends to the proxy."""
+
+    model_config = ConfigDict(extra="forbid")
+    host: str = Field(max_length=260)
+    """An exact name (``chat.example.com``) or every subdomain of a domain (``*.example.com``,
+    which does not match ``example.com`` itself)."""
+    action: str
+    """``block`` (the proxy refuses it) or ``pass`` (tunnelled unread, only counted)."""
+    description: str | None = Field(default=None, max_length=500)
+    """Why the site is listed, plain text (the console shows it; the proxy never reads it)."""
 
 
 class ProxySettings(BaseModel):
@@ -155,6 +179,9 @@ class ProxySettings(BaseModel):
     """``block`` (refuse with a message) or ``record`` (let through on the default gateway)."""
     default_gateway: str | None = Field(default=None, max_length=80)
     """The gateway (slug or id) of unidentified requests in ``record``."""
+    sites: list[ProxySite] | None = None
+    """The site list (at most 500). Left out, the list saved before is kept (or, with none saved,
+    ``EVOKAI_PROXY_SITES`` keeps applying); sent, even empty, it replaces it."""
 
 
 @router.put("/settings")
@@ -167,7 +194,10 @@ async def put_proxy_settings(
         The settings, as the status page shows them.
 
     Raises:
-        BadRequest: An unknown provider, too many organisations, or an unknown default gateway.
+        BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a
+            site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,
+            ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,
+            ``proxy_site_duplicate``, ``proxy_sites_too_many``).
     """
     authorize(request, deployment_role(login), svc.settings.base_path)
     orgs: dict[str, list[str]] = {}
@@ -185,15 +215,32 @@ async def put_proxy_settings(
         if gw is None:
             raise BadRequest("Unknown gateway.", code="unknown_gateway")
         default = gw.slug
+    stored = await svc.store.console_settings.get(SETTING)
+    listed: list[dict[str, str]] | None = None
+    if body.sites is not None:
+        try:
+            listed = [
+                x.as_dict()
+                for x in sites.parse(
+                    [x.model_dump(exclude_none=True) for x in body.sites], strict=True
+                )
+            ]
+        except sites.SiteError as e:
+            raise BadRequest(e.message, code=e.code) from e
+    elif isinstance(stored, dict) and isinstance(stored.get("sites"), list):
+        listed = stored["sites"]
     before = await _settings_view(svc)
     # An empty string, not null: the proxy reads a string as the console's choice (none here),
     # where a missing value would let EVOKAI_PROXY_DEFAULT_GATEWAY apply again.
-    value = {
+    value: dict[str, Any] = {
         "allowed_orgs": orgs,
         "unidentified": body.unidentified,
         "default_gateway": default or "",
     }
+    if listed is not None:
+        value["sites"] = listed
     await svc.store.console_settings.put(SETTING, value, login.actor)
+    forget()
     await audit.record(
         request, login, "proxy.settings", target="proxy", before=before["value"], after=value
     )
@@ -210,6 +257,7 @@ async def delete_proxy_settings(request: Request, svc: Svc, login: Login) -> dic
     authorize(request, deployment_role(login), svc.settings.base_path)
     before = await _settings_view(svc)
     await svc.store.console_settings.delete(SETTING)
+    forget()
     await audit.record(
         request, login, "proxy.settings_reset", target="proxy", before=before["value"]
     )

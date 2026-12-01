@@ -45,6 +45,7 @@ UPSTREAM_HOSTS = (
     "api.business.githubcopilot.com",
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
+    "pass.example.net",
 )
 
 
@@ -149,6 +150,10 @@ class FakeUpstream:
     """Seconds between SSE events."""
     stream_events: int = 0
     """Events of the never-ending Cowork stream sent so far."""
+    answer: Any = None
+    """Builds the chunks of a Messages answer from the request's body (default: the fixture)."""
+    codex_answer: Any = None
+    """Builds the events of a Codex WebSocket answer from the message (default: the fixture)."""
 
     def app(self) -> Starlette:
         async def record(request: Request) -> bytes:
@@ -167,10 +172,11 @@ class FakeUpstream:
             return body
 
         async def messages(request: Request) -> Response:
-            await record(request)
+            body = await record(request)
+            chunks = self.answer(body) if self.answer is not None else fx.ANTHROPIC_SSE
 
             async def gen() -> AsyncIterator[bytes]:
-                for c in fx.ANTHROPIC_SSE:
+                for c in chunks:
                     yield c
                     if self.delay:
                         await asyncio.sleep(self.delay)
@@ -243,7 +249,12 @@ class FakeUpstream:
                         done = {"type": "response.completed", "response": {"id": "resp_warm"}}
                         await ws.send_text(json.dumps(done))
                         continue
-                    for event in fx.responses_events():
+                    events = (
+                        self.codex_answer(text)
+                        if self.codex_answer is not None
+                        else fx.responses_events()
+                    )
+                    for event in events:
                         await ws.send_text(json.dumps(event))
 
         async def responses(request: Request) -> Response:

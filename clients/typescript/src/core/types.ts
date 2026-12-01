@@ -15,6 +15,8 @@ export type ChatResult = Omit<Schemas['ChatResult'], 'events'> & { events: Evoka
 export type HistoryMessage = Schemas['HistoryMessage']
 export type PageContext = Schemas['PageContext']
 export type AgentDef = Schemas['AgentDef']
+/** Wait phrases of an agent (`voice.wait_phrases`) or an application: a field left out is inherited. */
+export type WaitPhrases = Schemas['WaitPhrasesDef']
 /**
  * An ask rule (`evokai.guard.ask`): calls of `action` (and, with `argument`, those whose value, or URL host with
  * `part: 'host'`, matches `resource`) wait for the person's confirmation. Patterns are whole values with `*` and `?`;
@@ -23,6 +25,32 @@ export type AgentDef = Schemas['AgentDef']
  * confirmation of another list nor of a tool that changes data.
  */
 export type AskRule = Schemas['AskRule']
+/** A rename, a new description, or both (what is left out stays). */
+export interface ResourcePatch {
+  name?: string
+  description?: string
+}
+/** What a rename or a new description did. */
+export interface Renamed {
+  /** The stable id (unchanged). */
+  id: string
+  name: string
+  description: string
+  /** The old name, when it changed. */
+  before?: string
+  /** What followed the new name, one line each (`agent desk: new version 1a2b3c`). */
+  references: string[]
+}
+/** An agent as the admin API lists it: its definition, active version, stable id and description. */
+export type AgentItem = AgentDef & {
+  version: string
+  /** The agent's stable id, the same on every version: it never changes, a rename included. */
+  id?: string
+  /** What the agent is for (kept with the agent, not in its definition: no new version). */
+  description?: string
+  /** Who saved the active version: `config` (the config file), `operator`, or an admin key's id. */
+  createdBy?: string | null
+}
 export type AppPatch = Omit<Schemas['AppPatch'], 'messages'> & { messages?: Partial<Record<LimitMessageKey, string>> | null }
 export type KeyRequest = Schemas['KeyRequest']
 export type McpServerBody = Schemas['McpServerBody']
@@ -111,7 +139,13 @@ export interface EventMeta {
   seq?: number
 }
 
-export interface ConversationEvent extends EventMeta { type: 'conversation'; id: string; turnStarted?: boolean }
+export interface ConversationEvent extends EventMeta {
+  type: 'conversation'
+  id: string
+  turnStarted?: boolean
+  /** The server says the wait phrases of this turn (`say` with `filler`): a client does not say its own. */
+  waitPhrases?: boolean
+}
 export interface TextEvent extends EventMeta { type: 'text'; delta: string }
 /**
  * Voice mode only: a speakable segment, numbered from 0 within the turn. `text` is what is shown; `spoken`, present only
@@ -138,6 +172,10 @@ export interface SayEvent extends EventMeta {
   marks?: SayMark[]
   /** The segment as the model wrote it (Markdown, markup, identifiers), when it differs from `text`. */
   raw?: string
+  /**
+   * A wait phrase («One moment, I'm checking.»), said while the person waits: speak it, never show it as the answer
+   * or keep it in a transcript. It is not in the `text` events or the conversation.
+   */
   filler?: boolean
 }
 /** The delimiters of the answers' inline markup (`docs/markup.md`), to hide it in what a chat shows. */
@@ -599,8 +637,11 @@ export interface VoiceInfo {
 }
 export interface Application {
   id: string
+  /** A fixed handle (config files, single sign-on rules, addresses); the name can change. */
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   /** The old monthly cap in USD: it applies while `caps` sets no application month. */
   monthly_cap_usd: number
   daily_cap_usd: number | null
@@ -630,6 +671,10 @@ export interface Application {
   max_output_tokens?: number | null
   /** The deployment's default (`EVOKAI_MAX_OUTPUT_TOKENS`). */
   maxOutputTokensDefault?: number
+  /** What every agent says while the person waits in voice mode; null or a field left out: the deployment's. */
+  wait_phrases?: WaitPhrases | null
+  /** What the application inherits: the deployment's settings and the phrases of every shipped language. */
+  waitPhrasesDefault?: Required<Omit<WaitPhrases, 'phrases'>> & { phrases: Record<string, string[]> }
   /** Speak e-mails, phones, IBANs and tax codes as neutral words (true, the default) or as written. */
   speech_redaction?: boolean
   /** Security events are deleted this many days after they happened; null = the deployment's default. */
@@ -987,7 +1032,10 @@ export interface ApiKeyInfo {
   id: string
   kind: 'srv' | 'adm'
   prefix: string
+  /** The key's name. */
   label: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   createdAt: string
   lastUsedAt: string | null
   revoked: boolean
@@ -997,7 +1045,11 @@ export interface ApiKeyInfo {
 export type McpStatus = 'ok' | 'slow' | 'down'
 export interface McpToolInfo { name: string; description: string; readOnly: boolean | null; destructive: boolean | null; mutating: boolean }
 export interface McpServerInfo {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   url: string
   auth: 'forward_user' | 'secret' | 'none'
   hasSecret: boolean
@@ -1020,6 +1072,8 @@ export interface McpServerInfo {
 /** A ready connector an application can enable, with the JSON Schema of its configuration. */
 export interface ConnectorKind { kind: string; title: string; schema: Record<string, unknown> }
 export interface SkillInfo {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
   description: string
   size: number
@@ -1062,6 +1116,8 @@ export interface SkillDetail extends Omit<SkillInfo, 'files' | 'scripts'> {
  * parameter schema, and optionally a lookup table (`data`) its text reads with `{{lookup data <parameter>}}`.
  */
 export interface PromptVersion {
+  /** The prompt's stable id, the same on every version. */
+  id?: string
   name: string
   version: number
   text: string
@@ -1187,6 +1243,8 @@ export interface ConsoleApplication {
   id: string
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   status: string
   storageMode: StorageMode
   voiceEngine: VoiceEngineKind
@@ -1382,6 +1440,8 @@ export interface Gateway {
   id: string
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   status: 'active' | 'disabled'
   providers: GatewayProvider[]
   /** Model names or globs; empty: every model of the enabled providers. */
@@ -1455,11 +1515,25 @@ export interface ProxySetup {
   /** `https://evokai.check`: answered by the proxy itself. */
   checkUrl: string
 }
-/** The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`). */
+/**
+ * A site outside the catalogue that the PAC sends to the gateway proxy: `block` (refused) or `pass` (tunnelled
+ * without opening TLS, only counted). `host` is an exact name or `*.domain` (every subdomain, not the domain itself).
+ */
+export interface ProxySite {
+  host: string
+  action: 'block' | 'pass'
+  /** Why it is listed (500 characters at most); the proxy never reads it. */
+  description?: string
+}
+/**
+ * The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`,
+ * `_SITES`). `sites` left out of a save keeps the list saved before; sent, even empty, it replaces it.
+ */
 export interface ProxySettings {
   allowed_orgs: Record<string, string[]>
   unidentified: 'block' | 'record'
   default_gateway: string | null
+  sites?: ProxySite[]
 }
 /** The gateway proxy's status page (`GET /v1/admin/proxy`, operators and owners of the deployment). */
 export interface ProxyStatus {
@@ -1488,7 +1562,15 @@ export interface ProxyStatus {
     /** `proxy.org_refused` events of the last 7 days, per provider and organisation. */
     refusedOrgs: Array<{ provider: string; org: string; events: number; people: number; lastAt: string | null }>
   }
-  settings: { value: ProxySettings; environment: ProxySettings; stored: boolean }
+  /** Attempts on each listed site over the last 7 days, per action, summed over the proxy's instances. */
+  sites: Record<string, Partial<Record<'block' | 'pass', number>>>
+  settings: {
+    value: ProxySettings & { sites: ProxySite[] }
+    environment: ProxySettings & { sites: ProxySite[] }
+    stored: boolean
+    /** The console setting holds its own site list (else `EVOKAI_PROXY_SITES` applies). */
+    sitesStored: boolean
+  }
   gateways: Array<{ id: string; slug: string; name: string }>
   /** Catalogue providers (`anthropic`, `openai`, `github`). */
   catalogue: string[]
@@ -1733,7 +1815,11 @@ export type EvalCheck =
   | { type: 'rubric'; rubric: string }
 
 export interface EvalCase {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   input: string
   page: PageContext | null
   checks: EvalCheck[]
@@ -1741,6 +1827,8 @@ export interface EvalCase {
   updatedAt: string
 }
 export interface EvalCaseBody {
+  /** Left out, the stored one stays. */
+  description?: string
   input: string
   page?: PageContext | null
   checks?: EvalCheck[]
@@ -1986,6 +2074,8 @@ export type DocumentStatus = 'queued' | 'ingesting' | 'ready' | 'failed'
 
 /** A knowledge base with its document counts. */
 export interface KnowledgeBase {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
   title: string
   description: string
@@ -2131,6 +2221,8 @@ export interface WorkflowOutlineStep {
 }
 
 export interface WorkflowSummary {
+  /** The workflow's stable id, the same on every version. */
+  id?: string
   name: string
   title: string
   description: string
@@ -2323,8 +2415,12 @@ export type ChannelKind = 'email' | 'teams' | 'slack'
 
 /** A channel for the console: its configuration, the endpoints to copy, its environment and status. */
 export interface ChannelView {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   kind: ChannelKind
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   agent: string
   enabled: boolean
   config: Record<string, unknown>

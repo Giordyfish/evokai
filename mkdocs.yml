@@ -112,8 +112,8 @@ nav:
   - Security & compliance:
       - Security of agents: security.md
       - Gateways for coding tools: gateway.md
-      - The gateway proxy: gateway-proxy.md
-      - "Gateway proxy: setting up the PCs": gateway-proxy-setup.md
+      - The proxy: gateway-proxy.md
+      - "Proxy: setting up the PCs": gateway-proxy-setup.md
       - Red team: redteam.md
       - Data protection: data-protection.md
       - Privacy: privacy.md
@@ -121,6 +121,7 @@ nav:
       - Security assessment: security-assessment.md
   - Reference:
       - Configuration: configuration.md
+      - Names, ids and descriptions: naming.md
       - Modules: modules.md
       - Deployment: deployment.md
       - Running on Azure: azure.md

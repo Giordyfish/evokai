@@ -21,7 +21,7 @@ one gateway.
 
 1. A deployment owner (the operator key, or a console owner of every application) creates the gateway: the console's
    **Gateways** page, or `POST /v1/admin/gateways` with `{slug, name, providers}` (`providers`: `anthropic` for
-   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [gateway proxy](gateway-proxy.md)
+   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
    serves). Slugs are shared with applications.
 2. An operator gives each person their **personal gateway key** on the gateway's **People** page (or
    `POST /v1/admin/gateways/{id}/people` with `{label}`, the person's name or e-mail). The key (`evk_gw_...`) is shown
@@ -106,10 +106,11 @@ In order, before anything is forwarded; the first that refuses ends them.
 | Data protection: the gateway's profile and the system policy's both let the provider have the data | 400, 451 on the Anthropic door (`gateway.protection`, with the reasons) |
 | The person's requests per minute (`abuse.requests_per_minute` of the policy, control `abuse.rate`) | 429 with `retry-after` |
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
-| The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control) |
+| The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control); with `gateway.action: mask`, `input.secrets` and `pii.model` [mask instead](#masking-instead-of-refusing) |
 
 A token count (`count_tokens`) passes the key, provider, model and data protection checks only: it is not a model call,
-and its content is checked when it is sent for real.
+and its content is checked when it is sent for real. When the gateway masks, a count is masked the same way (without
+events), so the provider counts the masked request.
 
 A refusal is in the provider's error shape (Anthropic: `{"type": "error", "error": {"type": "invalid_request_error",
 "message": ...}}` with `x-should-retry: false`; OpenAI: `{"error": {"message", "type", "code", "param"}}`), with a
@@ -136,6 +137,8 @@ message (what the person or their files add now). For Codex: the `user` messages
 `instructions` and `developer` messages are the tool's own. The conversation's history was checked when it was new and is not
 checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked.
 A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
+Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
+history the tool re-sends still holds them.
 
 ### The guard's controls on a gateway
 
@@ -153,16 +156,80 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 - `scope`: a topic of `scope.deny` (its `refusal`, when set, is the message);
 - `abuse.rate`: requests per person per minute.
 
-In `monitor` a check records a security event and the request goes on; in `enforce` it refuses the request. A gateway
-never masks or changes a request: changing it would break the provider's prompt cache and the tool's own bookkeeping.
-The other controls do nothing on a gateway: the injection and moderation classifiers are off (their cost on bodies of
+In `monitor` a check records a security event and the request goes on; in `enforce` it refuses the request, unless
+the policy says `gateway.action: mask`: then `input.secrets` and `pii.model` [mask the request](#masking-instead-of-refusing)
+instead of refusing it. Without it a gateway never changes a request. The other controls do nothing on a gateway: the injection and moderation classifiers are off (their cost on bodies of
 hundreds of kilobytes), and tool controls, hidden-text cleaning and confirmations are the tool's own business.
 
 A new gateway starts with `input.max_chars: 400000` and `abuse.requests_per_minute: 120` (a coding tool and its
 subagents); every control keeps its default mode (`monitor`) until the policy or the system policy says otherwise.
 
 Policy tests of a gateway run the gateway's checks (so a test may expect `pii.model`), offline: no provider is called
-and nothing is stored.
+and nothing is stored. A control that masks gives `flagged`, not `blocked`.
+
+### Masking instead of refusing
+
+`gateway.action` (in the policy's settings, or the **Policy** page's "When input.secrets or pii.model is enforced")
+says what the two checks do in `enforce`: `refuse` (the default) or `mask`. It is off by default and changes nothing in
+`monitor`: a control that only records never touches the request.
+
+```json
+{"modes": {"input.secrets": "enforce", "pii.model": "enforce"}, "gateway": {"action": "mask"}}
+```
+
+With `mask`, the request goes on with every secret (the detectors of `input.secrets`) and every personal identifier of
+`pii.types` replaced by a placeholder, and the placeholders the model writes are replaced by the real values in its
+answer before it reaches the tool. The person and their tools work as if nothing was masked: a file the model writes
+gets the real value. The provider never sees it.
+
+- **The whole request.** Claude Code and Codex re-send the whole conversation, with the real values, on every
+  request. So masking covers the system prompt, the history, the new text, the tools' results and the model's earlier
+  tool calls, every time. Thinking and reasoning blocks are left alone, both ways: they carry a signature over their
+  text (the model's own placeholders stay in them, and a person who opens the thinking sees placeholders).
+- **Deterministic, so the prompt cache keeps hitting.** A placeholder is `[EMAIL_3f9a1c07]` or
+  `[AWS_ACCESS_KEY_0b12cd34]`: the kind of value and 32 bits of an HMAC-SHA256 of the value, keyed with a key derived
+  from the deployment's signing key, the gateway and the person's key. The same value always becomes the same
+  placeholder for that person, so the same history masks to the same bytes and the provider's cached prefix still
+  matches (tested: two requests' masked prefixes are byte-identical). Without the key a placeholder tells nothing
+  about its value; another person's placeholder for the same value differs. Two values of one kind whose short hashes
+  collide in a request get a 16-character hash instead.
+- **Why per person and gateway, not per conversation.** Anthropic Messages carries no conversation id in its body,
+  and a hash of the first message changes when the tool rewrites it (compaction, reminders). The person's key is in
+  every request and needs no state: every instance and every restart masks the same way. The cost is that one value
+  has one placeholder across that person's conversations, which the provider could link; it already knows the account.
+- **Nothing is stored.** The placeholder to value map of a request is kept in memory while its answer streams (on
+  Codex's WebSocket, while the connection is open, at most 50,000 placeholders), never logged, never written. The
+  next request carries the real values again and is masked the same way.
+- **Restored while streaming.** Text deltas and tool call arguments (`input_json_delta`, `function_call_arguments`,
+  `custom_tool_call_input`) get the values back as they stream, escaped as JSON inside arguments. A placeholder split
+  across chunks is held back until it is whole (at most 59 characters from its `[`, the way the guard's output filter
+  holds a tail); a WebSocket message that carried only the start of one is dropped and its text goes with the next.
+  The final events (`output_text.done`, `output_item.done`, `response.completed`) and non-streamed JSON answers are
+  restored too. The request asks the provider for an uncompressed answer (`accept-encoding: identity`); a gzip or
+  deflate answer is decompressed, and an answer in another encoding passes as it came (with placeholders).
+- **The person is told.** The answer to a request whose new text held values to mask begins with one line, in the
+  gateway's language, that names the kinds and how many, never the values: `[Evokai] The model saw placeholders
+  instead of 1 aws_access_key, 2 email (company policy); the real values are back in this answer and in what your
+  tools receive.` (once per same request: a tool's retries get it once; when that answer has no text, the next one
+  that has carries it). The line is taken out of the history on the next request, so the model never reads it and
+  the cached prefix is not disturbed. A security event per control records it in the console (action `tokenized`,
+  mode `enforce`, the kinds and counts, no values). A gateway may change the text (`proxy_messages`, key `masked`).
+- **What it costs.** Measured on a workstation with Claude Code-like bodies: the whole-body masking adds about 2 ms
+  on 127 KB, 8 ms on 528 KB without values, 13 ms on 532 KB holding 666 values and 24 ms on 1 MB holding 1,160 (the
+  same RE2 detectors as the checks, linear in the text, one scan of every string of the request at once).
+
+Limits:
+
+- Detection is rules and checksums only (the same as the checks): names, postal addresses, and personal data in free
+  text are not found and reach the provider as they are.
+- A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
+  sees its own answer with a placeholder in it.
+- A placeholder the model changes (a typo, a translation) is not put back.
+- Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
+  the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
+  format cannot be masked.
+- The notice is stripped only while the gateway masks: if masking is turned off mid-conversation, a notice already in
+  the history reaches the model.
 
 ### Linear-time matching
 

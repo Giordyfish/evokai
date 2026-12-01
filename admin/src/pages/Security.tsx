@@ -5,6 +5,7 @@
  * ever reaches this page.
  */
 import { useMemo, useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type {
   Application,
@@ -24,12 +25,16 @@ import {
   type Choice,
   type ClassifierChoice,
   classifierIn,
+  GATEWAY_ACTIONS,
+  type GatewayAction,
+  gatewayActionIn,
   INHERIT,
   MODES,
   policyFrom,
   settingsOf,
   UNSET,
   withClassifier,
+  withGatewayAction,
 } from '../security'
 import { ago, csv, dateTime, download } from '../format'
 import { DEFAULT_MIN_SCORE, GATE_MODES, type GateMode } from '../redteam'
@@ -252,15 +257,25 @@ export function Policy({
   const [note, setNote] = useState('')
   const [failures, setFailures] = useState<PolicyTestResult[] | null>(null)
   const floors = view.effective.floors ?? {}
+  const savedJson = JSON.stringify(settingsOf(view.policy), null, 2)
+  const savedModes = JSON.stringify(view.policy.modes ?? {})
+  const changed = base !== (view.policy.mode ?? INHERIT) || JSON.stringify(modes) !== savedModes || json !== savedJson
+  const discard = () => {
+    setBase(view.policy.mode ?? INHERIT)
+    setModes({ ...(view.policy.modes ?? {}) })
+    setJson(savedJson)
+    setError(null)
+    setFailures(null)
+  }
 
-  const save = async (e: Event | null, force = false) => {
+  const save = async (e: Event | null, force = false): Promise<boolean> => {
     const btn = e ? (e.currentTarget as Element) : null
     let settings: Record<string, unknown>
     try {
       settings = json.trim() ? (JSON.parse(json) as Record<string, unknown>) : {}
     } catch {
       setError(t('sec.settingsInvalid'))
-      return
+      return false
     }
     setSaving(true)
     setError(null)
@@ -276,14 +291,17 @@ export function Policy({
       setFailures(null)
       toast(t('sec.saved'), t('sec.savedSub'))
       onSaved(v)
+      return true
     } catch (err) {
       const f = testFailures(err)
       if (f) setFailures(f)
       else setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: gateway ? t('gw.tab.policy') : t('tab.security'), save: () => save(null), discard })
 
   return (
     <>
@@ -379,7 +397,7 @@ export function Policy({
         {gateway ? (
           <Panel title={t('gw.checksTitle')}>
             <p class="hint">{t('gw.checksText')}</p>
-            <p class="hint">{t('gw.neverMask')}</p>
+            <GatewayActionField view={view} json={json} setJson={setJson} />
           </Panel>
         ) : (
         <Panel title={t('sec.agents')}>
@@ -422,6 +440,39 @@ export function Policy({
         </Panel>
         )}
       </div>
+    </>
+  )
+}
+
+/**
+ * What a gateway does with an enforced `input.secrets` or `pii.model` finding: refuse the request, or mask it and put
+ * the values back in the answer (`gateway.action`, kept in the settings JSON, which stays the one source of what is saved).
+ */
+function GatewayActionField({ view, json, setJson }: { view: SecurityView; json: string; setJson: (v: string) => void }) {
+  const current = gatewayActionIn(json)
+  const labels = { [UNSET]: t('sec.inherit'), refuse: t('gw.actionRefuse'), mask: t('gw.actionMask') } as Record<GatewayAction | typeof UNSET, string>
+  const now = ((view.effective.settings.gateway ?? {}) as { action?: GatewayAction | null }).action ?? 'refuse'
+  return (
+    <>
+      {current === null ? (
+        <p class="hint" style="color:var(--s-bad)">
+          {t('sec.settingsInvalid')}
+        </p>
+      ) : (
+        <Field label={t('gw.action')} hint={t('gw.actionNow', { action: labels[now] })}>
+          <Seg
+            options={[UNSET, ...GATEWAY_ACTIONS] as const}
+            value={current}
+            labels={labels}
+            onChange={(v) => {
+              const next = withGatewayAction(json, v)
+              if (next !== null) setJson(next)
+            }}
+          />
+        </Field>
+      )}
+      <p class="hint">{t('gw.neverMask')}</p>
+      <p class="hint">{t('gw.maskHint')}</p>
     </>
   )
 }

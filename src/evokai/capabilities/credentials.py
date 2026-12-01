@@ -234,7 +234,7 @@ def kwargs(capability: str, values: Mapping[str, str]) -> dict[str, Any]:
     ):
         return {"auth": v["token"]}
     if provider == "stackone":
-        return {"api_key": v["api_key"]}
+        return {"auth": v["api_key"]}
     if provider == "exa":
         from exa_py import AsyncExa
 

@@ -37,6 +37,8 @@ class Application(Base):
     id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
     slug: Mapped[str] = mapped_column(sa.String(60), unique=True)
     name: Mapped[str] = mapped_column(sa.String(200))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="active")
     monthly_cap_usd: Mapped[float] = mapped_column(sa.Float, default=DEFAULT_MONTHLY_USD)
     """The old monthly cap, in USD: it applies while ``caps`` sets no application month."""
@@ -105,6 +107,8 @@ class ApiKey(Base):
     secret_hash: Mapped[str] = mapped_column(sa.String(128))
     scopes: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
     label: Mapped[str] = mapped_column(sa.String(120), default="")
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     email: Mapped[str | None] = mapped_column(sa.String(254))
     """A gateway person's e-mail, lower case (``gateway`` keys only): the gateway proxy maps the
     account it sees to the person by it. One live key per e-mail across every gateway."""
@@ -120,18 +124,25 @@ class AgentRecord(Base):
     __tablename__ = "evokai_agents"
     id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
     application_id: Mapped[str] = mapped_column(ID)
+    agent_id: Mapped[str] = mapped_column(ID, default="", server_default="")
+    """The agent's stable id, the same on every version: it never changes, a rename included."""
     name: Mapped[str] = mapped_column(sa.String(80))
+    """The agent's current name (a rename moves every version to the new one)."""
     version: Mapped[str] = mapped_column(sa.String(40))
     definition: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
     active: Mapped[bool] = mapped_column(sa.Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     created_by: Mapped[str | None] = mapped_column(sa.String(80))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What the agent is for, the same on every version: outside the definition, so editing it
+    makes no new version (``evokai.naming``)."""
     publish_state: Mapped[str | None] = mapped_column(sa.String(16))
     """None (published as usual), ``pending`` (saved, waiting for its red team run before it is
     published) or ``blocked`` (its security score is below the application's gate)."""
     """Who saved it: ``config`` (the config file), ``operator``, or the id of the admin key."""
     __table_args__ = (
         sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_agent_version"),
+        sa.Index("ix_evokai_agents_agent_id", "application_id", "agent_id"),
     )
 
 
@@ -147,6 +158,8 @@ class McpServerRecord(Base):
     secret_encrypted: Mapped[str | None] = mapped_column(sa.Text)
     timeout_seconds: Mapped[float] = mapped_column(sa.Float, default=60.0)
     tool_prefix: Mapped[str] = mapped_column(sa.String(40), default="")
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     tools: Mapped[list[Any] | None] = mapped_column(sa.JSON)
     """The tools it listed last time (name, description, readOnly, destructive), for the console."""
@@ -550,6 +563,8 @@ class PromptRecord(Base):
     __tablename__ = "evokai_prompts"
     id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
     application_id: Mapped[str] = mapped_column(ID)
+    prompt_id: Mapped[str] = mapped_column(ID, default="", server_default="")
+    """The prompt's stable id, the same on every version: it never changes, a rename included."""
     name: Mapped[str] = mapped_column(sa.String(80))
     version: Mapped[int] = mapped_column(sa.Integer)
     text: Mapped[str] = mapped_column(sa.Text)
@@ -566,6 +581,7 @@ class PromptRecord(Base):
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (
         sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_prompt_version"),
+        sa.Index("ix_evokai_prompts_prompt_id", "application_id", "prompt_id"),
     )
 
 
@@ -578,6 +594,8 @@ class VoiceRecord(Base):
     voice_id: Mapped[str] = mapped_column(sa.String(120))
     language: Mapped[str] = mapped_column(sa.String(16))
     name: Mapped[str] = mapped_column(sa.String(120))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     gender: Mapped[str | None] = mapped_column(sa.String(16))
     region: Mapped[str | None] = mapped_column(sa.String(40))
     """Where synthesis runs (e.g. eu-north-1, local)."""
@@ -749,6 +767,8 @@ class PolicyTest(Base):
     owner_id: Mapped[str] = mapped_column(ID)
     """The application's id, or ``system`` for the system policy's tests."""
     name: Mapped[str] = mapped_column(sa.String(120))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     input: Mapped[str] = mapped_column(sa.Text)
     outcome: Mapped[str | None] = mapped_column(sa.String(8))
     """The expected outcome of the whole text: ``allowed``, ``flagged`` or ``blocked``."""
@@ -780,6 +800,8 @@ class EvalCase(Base):
     application_id: Mapped[str] = mapped_column(ID)
     agent_name: Mapped[str] = mapped_column(sa.String(80))
     name: Mapped[str] = mapped_column(sa.String(120))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     input: Mapped[str] = mapped_column(sa.Text)
     page: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """The page context sent with the input (path, title, text), as a browser would."""
@@ -1070,6 +1092,8 @@ class WorkflowRecord(Base):
     __tablename__ = "evokai_workflows"
     id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
     application_id: Mapped[str] = mapped_column(ID)
+    workflow_id: Mapped[str] = mapped_column(ID, default="", server_default="")
+    """The workflow's stable id, the same on every version: it never changes, a rename included."""
     name: Mapped[str] = mapped_column(sa.String(80))
     version: Mapped[str] = mapped_column(sa.String(40))
     definition: Mapped[dict[str, Any]] = mapped_column(sa.JSON)
@@ -1078,6 +1102,7 @@ class WorkflowRecord(Base):
     created_by: Mapped[str | None] = mapped_column(sa.String(200))
     __table_args__ = (
         sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_workflow_version"),
+        sa.Index("ix_evokai_workflows_workflow_id", "application_id", "workflow_id"),
     )
 
 
@@ -1261,6 +1286,8 @@ class ChannelRecord(Base):
     kind: Mapped[str] = mapped_column(sa.String(16))
     """``email``, ``teams`` or ``slack``."""
     name: Mapped[str] = mapped_column(sa.String(80))
+    description: Mapped[str] = mapped_column(sa.String(1000), default="", server_default="")
+    """What it is for, in plain text (``evokai.naming.MAX_DESCRIPTION``)."""
     agent: Mapped[str] = mapped_column(sa.String(80))
     enabled: Mapped[bool] = mapped_column(sa.Boolean, default=True)
     config: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)

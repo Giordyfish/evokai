@@ -23,8 +23,9 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks
+from evokai.gateway import checks, masking
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
+from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
     Relay,
@@ -51,6 +52,8 @@ EVENT_ONCE_SECONDS = 300
 """A refused request sent again within this time (a tool's retries) records no new event."""
 USED_TTL = 30
 """Seconds a process trusts its sum of a person's tokens (token caps)."""
+OWED_TTL = 900
+"""Seconds a masking notice waits for an answer with text to carry it (this process only)."""
 
 
 class GatewayService:
@@ -80,6 +83,8 @@ class GatewayService:
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
             max_items=1_000, ttl_seconds=APP_TTL
         )
+        self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        """A masking notice per person whose answer had no text to carry it."""
 
         self._writes: set[asyncio.Task[None]] = set()
 
@@ -201,10 +206,21 @@ class GatewayService:
                     control=b.control,
                 )
             return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
+        kind = format_of(provider)
+        restore: masking.Restore | None = None
+        if found.mask is not None:
+            masked = masking.mask_request(kind, parsed, found.mask)
+            if masked.body is not None:
+                body = masked.body
+            if not count:
+                restore = await self.restore_for(gw, person, found, masked)
         base = upstream or self.upstreams[provider]
         query = request.url.query
         url = f"{base}{path}" + (f"?{query}" if query else "")
         req = build_request(self.client, url, request.headers.raw, body)
+        if restore is not None:
+            # The answer is read to put the values back: no encoding it could not read.
+            req.headers["accept-encoding"] = "identity"
         try:
             answer = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
@@ -224,6 +240,20 @@ class GatewayService:
             answer.headers.get("content-encoding", ""),
         )
 
+        transform = None
+        if restore is not None:
+            if answer.status_code < 400 and (restore.values or restore.notice):
+                transform = masking.transform(
+                    kind,
+                    restore,
+                    answer.headers.get("content-type", ""),
+                    answer.headers.get("content-encoding", ""),
+                )
+                if transform is None:
+                    log.warning("gateway_mask_not_restored", extra={"provider": provider})
+            if transform is None:
+                restore.ended()
+
         async def done(outcome: str) -> None:
             if count:
                 return
@@ -240,7 +270,42 @@ class GatewayService:
                 first_byte_ms=first_byte,
             )
 
-        return Relay(answer, usage, done)
+        return Relay(answer, usage, done, transform)
+
+    async def restore_for(
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        found: checks.Checked,
+        masked: masking.Masked,
+    ) -> masking.Restore:
+        """What a masked request's answer needs: the placeholders' values and the notice.
+
+        The notice goes with the answer to a request whose new text held values to mask (once per
+        same request: a tool's retries get it once), or with the next answer that has text when
+        the last one had none (``OWED_TTL``).
+
+        Returns:
+            The restore.
+        """
+        notice = None
+        once = f"gw:mask-notice:{person.key_id}:{found.fingerprint}"
+        if (
+            found.masked_new
+            and masked.counts
+            and await self.svc.shared.set_once(once, "1", EVENT_ONCE_SECONDS)
+        ):
+            items = masking.notice_items(masked.counts)
+            notice = masking.notice_line(Texts(gw).get("masked", items=items))
+        elif owed := self._owed.get(person.key_id):
+            notice = owed
+        if notice:
+            self._owed.pop(person.key_id)
+
+        def owe(text: str) -> None:
+            self._owed.set(person.key_id, text)
+
+        return masking.Restore(masked.values, notice, owe)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).
@@ -315,6 +380,7 @@ class GatewayService:
         count: bool,
         text: str | None = None,
         check_model: bool = True,
+        mask: bool = True,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -333,9 +399,11 @@ class GatewayService:
             text: The new text, when the caller read it from another shape (the gateway proxy's
                 surfaces).
             check_model: False for a surface that names no model (Cowork's events).
+            mask: Whether the surface can have the request masked (``gateway.action: mask``);
+                False: the masked controls refuse as in ``refuse``.
 
         Returns:
-            The events and the block, if any.
+            The events, the block, if any, and the masking plan when the request is masked.
         """
         out = checks.Checked(fingerprint=model[:120])
         settings = gw.gateway or {}
@@ -393,9 +461,16 @@ class GatewayService:
                 ),
                 reasons=[r.view() for r in verdict.reasons],
             )
+        policy = self.svc.guard.policy(gw)
+        if mask:
+            out.mask = checks.mask_plan(
+                policy,
+                key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id)),
+                known=self.svc.guard.known_secrets,
+                own=person.own(),
+            )
         if count and text is None:
             return out
-        policy = self.svc.guard.policy(gw)
         events, record = checks.event_rows(gw.id, person.label, provider, model)
         if not count:
             if block := await self._rate(person, policy, record):
@@ -418,6 +493,7 @@ class GatewayService:
             known=self.svc.guard.known_secrets,
             record=record,
             own=person.own(),
+            mask=out.mask is not None,
         )
         out.events += events
         return out
@@ -568,6 +644,15 @@ class GatewayService:
             )
         except Exception as e:
             log.warning("gateway_not_recorded", extra={"error_type": type(e).__name__})
+
+
+def format_of(provider: str) -> str:
+    """The request format a provider's door speaks, for masking.
+
+    Returns:
+        ``anthropic`` (Messages) or ``responses`` (OpenAI Responses).
+    """
+    return "anthropic" if provider == ANTHROPIC else "responses"
 
 
 def _key_message(provider: str, code: str) -> str:

@@ -38,6 +38,8 @@ from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyser
 from mitmproxy.addons import dns_resolver as dns_addon
 from mitmproxy.master import Master
 
+from evokai.gateway import masking
+from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
 from evokai.gateway.proxy.ca import Authority
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
@@ -51,6 +53,8 @@ BODY_SLACK = 4
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
+WS_RESTORE = "evokai_ws_restore"
+"""A WebSocket's masked placeholders, put back in the server's messages."""
 
 
 @dataclass
@@ -119,10 +123,15 @@ def _response(a: Answer) -> http.Response:
     return http.Response.make(a.status, a.body, a.headers)
 
 
-def _refused(host: str) -> http.Response:
+def _refused(host: str, *, blocked: bool = False) -> http.Response:
+    why = (
+        "is blocked by the company's policy"
+        if blocked
+        else "is not one of the AI hosts this proxy serves"
+    )
     return http.Response.make(
         403,
-        f"Evokai gateway proxy: {host} is not one of the AI hosts this proxy serves.\n".encode(),
+        f"Evokai gateway proxy: {host} {why}.\n".encode(),
         {"content-type": "text/plain; charset=utf-8"},
     )
 
@@ -148,17 +157,27 @@ class EvokaiAddon:
     # Connections
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
-        """A ``CONNECT``: only the catalogue's hosts and the check host."""
+        """A ``CONNECT``: the catalogue's hosts, the check host and the sites listed to pass."""
         host, port = flow.request.host, flow.request.port
+        action = self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if self.proxy.connect(host, port) is None:
             log.info("proxy_connect_refused", extra={"port": port})
-            flow.response = _refused(host)
+            flow.response = _refused(host, blocked=action == sites.BLOCK)
 
     def tls_clienthello(self, data: Any) -> None:
-        """Tunnelled hosts pass without opening TLS."""
+        """Tunnelled hosts pass without opening TLS.
+
+        The name the client asks for (SNI) and the ``CONNECT``'s host must both be tunnelled: a
+        ``CONNECT`` to a host that is read cannot be turned into a tunnel by naming another host.
+        """
         sni = data.client_hello.sni or ""
-        if sni and self.proxy.connect(sni, 443) == "tunnel":
-            data.ignore_connection = True
+        if not sni or self.proxy.connect(sni, 443) != "tunnel":
+            return
+        server = data.context.server.address
+        if server is not None and self.proxy.connect(str(server[0]), 443) != "tunnel":
+            log.info("proxy_tunnel_mismatch")
+            return
+        data.ignore_connection = True
 
     def server_connect(self, data: Any) -> None:
         """Connect elsewhere for an overridden host (tests and the sizing run only)."""
@@ -179,8 +198,9 @@ class EvokaiAddon:
         if role == "check":
             flow.response = _response(await self.proxy.check_page(_request(flow), tls=tls))
             return
+        action = None if tls else self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if role != "intercept" or not tls:
-            flow.response = _refused(host)
+            flow.response = _refused(host, blocked=action == sites.BLOCK)
             return
         path = r.path.partition("?")[0]
         log.debug("proxy_request", extra={"method": r.method, "host": host, "path": path})
@@ -237,6 +257,8 @@ class EvokaiAddon:
             flow.response = _response(decision.verdict)
         elif isinstance(decision.verdict, Rewrite):
             flow.request.content = decision.verdict.body
+            for name, value in decision.verdict.headers.items():
+                flow.request.headers[name] = value
         if decision.pending is not None:
             flow.metadata["evokai_pending"] = decision.pending
 
@@ -255,20 +277,30 @@ class EvokaiAddon:
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
-        usage = self.proxy.usage(
-            pending,
-            flow.response.headers.get("content-type", ""),
-            flow.response.headers.get("content-encoding", ""),
-        )
-        if usage is None:
+        headers = flow.response.headers
+        content_type = headers.get("content-type", "")
+        encoding = headers.get("content-encoding", "")
+        usage = self.proxy.usage(pending, content_type, encoding)
+        transform = self.proxy.transform(pending, flow.response.status_code, content_type, encoding)
+        if usage is None and transform is None:
             flow.response.stream = True
             return
-        flow.metadata["evokai_usage"] = usage
+        if usage is not None:
+            flow.metadata["evokai_usage"] = usage
+        if transform is not None:
+            # The values go back in: the answer's length changes (and it is decompressed).
+            headers.pop("content-length", None)
+            if transform.decompresses:
+                headers.pop("content-encoding", None)
 
-        def tap(chunk: bytes) -> bytes:
-            if chunk:
+        def tap(chunk: bytes) -> bytes | list[bytes]:
+            if chunk and usage is not None:
                 usage.feed(chunk)
-            return chunk
+            if transform is None:
+                return chunk
+            out = transform.feed(chunk) if chunk else transform.finish()
+            # Never an empty chunk: on HTTP/1.1 it would end the chunked body.
+            return out if out else []
 
         flow.response.stream = tap
 
@@ -323,7 +355,15 @@ class EvokaiAddon:
         if adapter is None:
             return
         if not msg.from_client:
-            self._server_message(flow, adapter, msg.content)
+            content = msg.content
+            restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)
+            if restore is not None:
+                new = restore.message(content)
+                if new is None:
+                    msg.drop()
+                elif new is not content:
+                    msg.content = new
+            self._server_message(flow, adapter, content)
             return
         try:
             verdict = await self.proxy.frame(_request(flow), adapter, msg.content)
@@ -335,6 +375,11 @@ class EvokaiAddon:
             msg.drop()
         elif verdict.replace is not None:
             msg.content = verdict.replace
+        if verdict.restore is not None:
+            restore = flow.metadata.get(WS_RESTORE)
+            if restore is None:
+                restore = flow.metadata[WS_RESTORE] = masking.SocketRestore()
+            restore.add(*verdict.restore)
         if verdict.reply and self.inject is not None:
             for reply in verdict.reply:
                 self.inject(flow, reply)

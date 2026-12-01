@@ -171,6 +171,21 @@ class Settings(BaseSettings):
     voice_ice_servers: list[str] = Field(default_factory=list)
     """STUN/TURN URLs for WebRTC. Empty = host candidates only (same network, or a public IP)."""
     filler_after_ms: int = 700
+    """How long a tool runs before an agent's older ``voice.fillers`` phrase is said."""
+    wait_phrases: bool = True
+    """Wait phrases in voice mode (``evokai.audio.speech.waiting``): on unless an application or
+    an agent turns them off."""
+    wait_answer_after_ms: int = Field(default=4_500, ge=0, le=60_000)
+    """A wait phrase when no text came this long after the turn started."""
+    wait_tool_after_ms: int = Field(default=2_500, ge=0, le=60_000)
+    """A wait phrase when a tool runs this long."""
+    wait_repeat_ms: int = Field(default=10_000, ge=1_000, le=120_000)
+    """Another wait phrase this often while the wait lasts."""
+    wait_quiet_ms: int = Field(default=3_000, ge=0, le=60_000)
+    """No wait phrase within this long of the model's own words."""
+    wait_phrases_by_language: dict[str, list[str]] = Field(default_factory=dict)
+    """The deployment's own wait phrases by language (JSON, ``{"it": ["Un attimo."]}``), instead
+    of the built-in ones of those languages."""
 
     # Modules (evokai.core.modules): the product areas this deployment runs
     modules: str | None = None
@@ -342,6 +357,11 @@ class Settings(BaseSettings):
     """``EVOKAI_PROXY_ALLOWED_ORGS``: per provider, the organisations whose accounts may pass
     (JSON, ``{"anthropic": ["<org uuid>"]}``); a provider not listed is not checked. The ``proxy``
     console setting overrides it."""
+    proxy_sites: list[dict[str, str]] = Field(default_factory=list)
+    """``EVOKAI_PROXY_SITES``: sites outside the catalogue the PAC sends to the proxy, each blocked
+    (refused) or passed (tunnelled unread, counted): JSON, ``[{"host": "chat.example.com",
+    "action": "block"}, {"host": "*.example.org", "action": "pass"}]``. Invalid entries are skipped
+    with a warning. The ``sites`` of the ``proxy`` console setting override it."""
     proxy_contact: str = ""
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"

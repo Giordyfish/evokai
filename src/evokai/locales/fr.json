@@ -42,6 +42,14 @@
     "channel.notAvailable": "L’assistant n’est pas disponible sur ce canal."
   },
   "speech": {
+    "waitPhrases": [
+      "Un instant, je vérifie.",
+      "Juste une seconde.",
+      "Je rassemble les informations.",
+      "J'y suis presque, encore un instant.",
+      "Je regarde ça pour vous.",
+      "Merci de votre patience, c'est presque fini."
+    ],
     "hallucinations": [
       "sous-titres réalisés par la communauté d'amara.org",
       "sous-titrage société radio-canada",

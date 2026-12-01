@@ -24,14 +24,16 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from evokai import audit
+from evokai import audit, renames
 from evokai.api.deps import admin_app, services
+from evokai.api.renaming import ResourcePatch, apply
 from evokai.channels import slack
 from evokai.channels.config import validate
 from evokai.channels.teams import TeamsRefused
 from evokai.connectors.base import secret
 from evokai.core.errors import AppError, BadRequest, NotFound, Unauthorized
 from evokai.identity.models import AppPrincipal
+from evokai.naming import MAX_DESCRIPTION, clean_description
 from evokai.services import Services
 from evokai.workflows.webhooks import verify as verify_hook
 
@@ -191,6 +193,8 @@ class ChannelBody(BaseModel):
     enabled: bool = True
     config: dict[str, Any] = Field(default_factory=dict)
     """Its settings (``docs/channels/README.md``): names of environment variables, never secrets."""
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the channel is for, plain text; left out, the stored one stays."""
 
 
 @admin.get("")
@@ -227,15 +231,24 @@ async def put_channel(
         BadRequest: An invalid name or configuration (or a secret in clear).
         NotFound: The application is gone.
     """
+    known = await svc.store.channels.get(a.application_id, kind, name)
+    name = known.name if known else name
     if not name.replace("-", "").replace("_", "").isalnum() or len(name) > 80:
         raise BadRequest("A channel name is letters, digits, - and _.", code="channel")
     app = await svc.store.applications.get(a.application_id)
     if app is None:
         raise NotFound()
+    description = clean_description(body.description) if body.description is not None else None
     cfg = validate(kind, body.config)
     config = cfg.model_dump(exclude_defaults=True, mode="json")
     before, _ = await svc.store.channels.put(
-        app.id, kind, name, agent=body.agent, enabled=body.enabled, config=config
+        app.id,
+        kind,
+        name,
+        agent=body.agent,
+        enabled=body.enabled,
+        config=config,
+        description=description,
     )
     await audit.record(
         request,
@@ -258,9 +271,51 @@ async def delete_channel(kind: Kind, name: str, svc: Svc, a: Admin, request: Req
     Raises:
         NotFound: No such channel.
     """
-    if not await svc.store.channels.delete(a.application_id, kind, name):
+    known = await svc.store.channels.get(a.application_id, kind, name)
+    if known is None or not await svc.store.channels.delete(a.application_id, kind, known.name):
         raise NotFound()
     await audit.record(request, a, "channel.delete", target=f"{kind}/{name}")
+
+
+@admin.patch("/{kind}/{ref}")
+async def patch_channel(
+    kind: Kind, ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a channel or change its description; ``ref`` is its name or its id.
+
+    The channel's addresses carry its name: after a rename, point the provider (the mail
+    webhook, the Teams bot's messaging endpoint, the Slack app's URLs) at the new address, or at
+    the address with the channel's id in place of its name, which a rename keeps.
+
+    Returns:
+        id, name, description, before (the old name, when renamed).
+
+    Raises:
+        NotFound: No such channel.
+    """
+    rec = await svc.store.channels.get(a.application_id, kind, ref)
+    if rec is None:
+        raise NotFound("Unknown channel.", code="unknown_channel")
+    channel = rec
+
+    async def rename(new: str) -> renames.Renamed:
+        return await renames.rename_channel(svc, a.application_id, kind, channel.id, new)
+
+    async def describe(text: str) -> None:
+        await svc.store.channels.describe(channel.id, text)
+
+    return await apply(
+        request,
+        a,
+        "channel",
+        body,
+        ident=channel.id,
+        name=channel.name,
+        description=channel.description or "",
+        rename=rename,
+        describe=describe,
+        target=lambda n: f"{kind}/{n}",
+    )
 
 
 @admin.post("/{kind}/{name}/test")

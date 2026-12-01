@@ -736,6 +736,7 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
         "allowed_orgs": {"anthropic": [fx.ORG]},
         "unidentified": "record",
         "default_gateway": "dev",
+        "sites": [],
     }
     assert r.json()["stored"] is True
     await gate.proxy.refresh()
@@ -760,9 +761,20 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
     assert gate.proxy.settings.default_gateway is None
     r = await env.client.delete(f"{PROXY}/settings", headers=OP)
     assert r.json() == {
-        "value": {"allowed_orgs": {}, "unidentified": "block", "default_gateway": "dev"},
-        "environment": {"allowed_orgs": {}, "unidentified": "block", "default_gateway": "dev"},
+        "value": {
+            "allowed_orgs": {},
+            "unidentified": "block",
+            "default_gateway": "dev",
+            "sites": [],
+        },
+        "environment": {
+            "allowed_orgs": {},
+            "unidentified": "block",
+            "default_gateway": "dev",
+            "sites": [],
+        },
         "stored": False,
+        "sitesStored": False,
     }
 
 
@@ -829,6 +841,7 @@ class Stack:
     up: FakeUpstream
     engine: Engine
     ca: TestCa
+    upstream_ca: Path | None = None
 
     @property
     def url(self) -> str:
@@ -858,7 +871,7 @@ async def stack(
             task = asyncio.create_task(engine.run())
             await asyncio.wait_for(engine.started.wait(), 10)
             try:
-                yield Stack(gate, up, engine, test)
+                yield Stack(gate, up, engine, test, upstream_ca)
             finally:
                 engine.stop()
                 await asyncio.wait_for(task, 10)

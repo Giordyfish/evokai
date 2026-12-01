@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
-from evokai import audit
+from evokai import audit, renames
 from evokai.api.deps import admin_app, services
+from evokai.api.renaming import ResourcePatch, apply, by_id
 from evokai.core.errors import BadRequest, Forbidden, NotFound
 from evokai.db import models as m
 from evokai.identity.models import AppPrincipal
@@ -127,6 +128,7 @@ def base_view(kb: m.KnowledgeBase, counts: dict[str, int] | None = None) -> dict
     """
     c = counts or {}
     return {
+        "id": kb.id,
         "name": kb.name,
         "title": kb.title,
         "description": kb.description,
@@ -176,6 +178,7 @@ def document_view(svc: Services, d: m.KnowledgeDocument) -> dict[str, Any]:
 
 
 async def _base(svc: Services, a: AppPrincipal, name: str) -> m.KnowledgeBase:
+    name = await by_id(svc, m.KnowledgeBase, a.application_id, name)
     kb = await svc.store.knowledge.base(a.application_id, name)
     if kb is None:
         raise NotFound("Unknown knowledge base.", code="unknown_knowledge_base")
@@ -248,6 +251,7 @@ async def put_base(
         BadRequest: An invalid name, an embedding model not allowed here, or a source that is
             not a document connector.
     """
+    name = await by_id(svc, m.KnowledgeBase, a.application_id, name)
     if not NAME.match(name):
         raise BadRequest("A name: lower-case letters, digits, - and _.", code="name")
     app = await _app(svc, a)
@@ -292,6 +296,45 @@ async def put_base(
             reingest += 1
     await audit.record(request, a, "knowledge.put", target=name, before=before, after=base_view(kb))
     return {**base_view(kb), "reingested": reingest}
+
+
+@router.patch("/{ref}")
+async def patch_base(
+    ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a base or change its description; ``ref`` is its name or its id.
+
+    Its documents stay; agents that search it get a new version with the new name, its grant
+    follows, and so do e-mail channels that file attachments into it. Citations already given
+    keep the old name.
+
+    Returns:
+        id, name, description, before (the old name, when renamed) and references.
+    """
+    kb = await _base(svc, a, ref)
+
+    async def rename(new: str) -> renames.Renamed:
+        by = audit.actor_of(a)[0]
+        return await renames.rename_knowledge_base(svc, a.application_id, kb.id, new, by)
+
+    async def describe(text: str) -> None:
+        await svc.store.knowledge.put_base(
+            a.application_id,
+            (await svc.store.knowledge.base_by_id(kb.id) or kb).name,
+            description=text,
+        )
+
+    return await apply(
+        request,
+        a,
+        "knowledge_base",
+        body,
+        ident=kb.id,
+        name=kb.name,
+        description=kb.description or "",
+        rename=rename,
+        describe=describe,
+    )
 
 
 @router.delete("/{name}")

@@ -3,7 +3,9 @@
  * access groups, sources), its documents with their ingestion status, uploads with progress, a re-sync of its sources
  * and a test search that shows the ranked chunks with their scores and how an answer would cite them.
  */
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type {
   ConsoleApplication,
@@ -22,6 +24,7 @@ import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { bodyOf, formOf, groups, type Form } from '../knowledge'
 import { Loads } from './common'
+import { NameMenu, RenameButton, useNaming } from './Naming'
 import { num, t, tn, type TextKey } from '../i18n'
 
 const STATUS_TONE: Record<DocumentStatus, 'ok' | 'bad' | 'vi' | undefined> = { ready: 'ok', failed: 'bad', ingesting: 'vi', queued: undefined }
@@ -31,12 +34,27 @@ export function Knowledge({ app, id }: { app: ConsoleApplication; id: string | n
   setTitle(id ? (id === 'new' ? t('kb.new') : id) : t('tab.knowledge'), app.name)
   const api = forApp(app.id)
   const list = useLoad(() => api.admin.knowledge.list(), [app.id])
+  const naming = useNaming()
+  const nameIt = (b: KnowledgeBase, all: KnowledgeBase[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'knowledge_base', name: b.name, description: b.description ?? '' },
+      taken: all.map((x) => x.name),
+      focus,
+      save: (patch) => api.admin.knowledge.patch(b.id ?? b.name, patch),
+      onDone: () => void list.reload(),
+    })
   if (id)
     return (
       <Loads load={list} what={id === 'new' ? t('kb.new') : id}>
         {(l) =>
-          id === 'new' || l.items.some((b) => b.name === id) ? (
-            <Detail key={id} app={app} list={l} name={id === 'new' ? null : id} reloadList={list.reload} />
+          id === 'new' || l.items.some((b) => b.name === id || b.id === id) ? (
+            <Detail
+              key={id}
+              app={app}
+              list={l}
+              name={id === 'new' ? null : (l.items.find((b) => b.name === id || b.id === id)?.name ?? id)}
+              reloadList={list.reload}
+            />
           ) : (
             <Panel>
               <Empty>
@@ -62,7 +80,12 @@ export function Knowledge({ app, id }: { app: ConsoleApplication; id: string | n
           items.length ? (
             <div class="grid g2">
               {items.map((b) => (
-                <BaseCard key={b.name} b={b} onOpen={() => go(appHref(app.slug, 'knowledge', b.name))} />
+                <BaseCard
+                  key={b.name}
+                  b={b}
+                  onOpen={() => go(appHref(app.slug, 'knowledge', b.name))}
+                  menu={<NameMenu name={b.name} onRename={() => nameIt(b, items, 'name')} onDescribe={() => nameIt(b, items, 'description')} />}
+                />
               ))}
             </div>
           ) : (
@@ -76,11 +99,12 @@ export function Knowledge({ app, id }: { app: ConsoleApplication; id: string | n
           )
         }
       </Loads>
+      {naming.dialog}
     </>
   )
 }
 
-function BaseCard({ b, onOpen }: { b: KnowledgeBase; onOpen: () => void }) {
+function BaseCard({ b, onOpen, menu }: { b: KnowledgeBase; onOpen: () => void; menu?: ComponentChildren }) {
   return (
     <article class="panel appc" tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
       <div class="row">
@@ -91,6 +115,7 @@ function BaseCard({ b, onOpen }: { b: KnowledgeBase; onOpen: () => void }) {
           <h2 style="font-size:19px">{b.title || b.name}</h2>
           <code style="color:var(--mu);font-size:12px">{b.name}</code>
         </div>
+        {menu ? <span style="margin-left:auto">{menu}</span> : null}
       </div>
       {b.description ? (
         <p class="hint" style="margin:10px 0 0">
@@ -127,6 +152,7 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const set = (patch: Partial<Form>) => setForm({ ...form, ...patch })
+  const saved = useSaved(form)
 
   // While documents are queued or ingesting, their status is read again every two seconds.
   const pending = (base?.items ?? []).some((d) => d.status === 'queued' || d.status === 'ingesting')
@@ -141,12 +167,13 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
     return () => clearInterval(id)
   }, [pending, name, api, detail])
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setSaving(true)
     try {
       const target = isNew ? form.name.trim() : (name as string)
       const r = await api.admin.knowledge.put(target, bodyOf(form, base))
+      saved.mark(form)
       sparkle(btn)
       done(btn)
       toast(t('kb.saved'), r.reingested ? tn('kb.reingested', r.reingested) : target)
@@ -154,12 +181,15 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
       await c.reloadApps()
       if (isNew) go(appHref(app.slug, 'knowledge', target))
       else await detail.reload()
+      return true
     } catch (err) {
       toast(t('kb.notSaved'), describe(err), null)
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(saved.changed, { label: name ?? (form.name || t('tab.knowledge')), save: () => save(), discard: () => setForm(saved.saved) })
   const sync = async () => {
     if (!name) return
     setSyncing(true)
@@ -185,13 +215,29 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
     }
   }
   const hasSources = !!(base?.sources.length)
+  const naming = useNaming()
+  const rename = () =>
+    base &&
+    naming.open({
+      target: { kind: 'knowledge_base', name: base.name, description: base.description ?? '' },
+      taken: list.items.map((b) => b.name),
+      save: (patch) => api.admin.knowledge.patch(base.id ?? base.name, patch),
+      onDone: (out) => {
+        void reloadList()
+        void c.reloadApps()
+        if (out && out.name !== base.name) go(appHref(app.slug, 'knowledge', out.name))
+        else void detail.reload()
+      },
+    })
   return (
     <>
+      {naming.dialog}
       <Hero
         title={isNew ? t('kb.new') : base?.title || (name as string)}
         sub={isNew ? t('kb.newSub') : base?.description || name}
         actions={
           <>
+            {base ? <RenameButton onClick={rename} /> : null}
             {!isNew && hasSources ? (
               <Btn busy={syncing ? t('kb.sync') : false} onClick={() => void sync()}>
                 {t('kb.sync')}

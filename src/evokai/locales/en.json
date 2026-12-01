@@ -42,6 +42,14 @@
     "channel.notAvailable": "The assistant is not available on this channel."
   },
   "speech": {
+    "waitPhrases": [
+      "One moment, I'm checking.",
+      "Just a second.",
+      "I'm gathering the information.",
+      "Almost there, just a moment more.",
+      "Let me check that for you.",
+      "Thanks for your patience, nearly done."
+    ],
     "hallucinations": [
       "thanks for watching",
       "thank you for watching",

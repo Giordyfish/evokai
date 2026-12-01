@@ -14,7 +14,9 @@ In order, for a request an adapter handles:
    the default gateway (``EVOKAI_PROXY_DEFAULT_GATEWAY``), whose rules, records and retention then
    apply; ``record`` without a default gateway blocks;
 4. the gateway's checks (provider, model, data protection, rate, caps, the input checks on the new
-   text); a refusal is the adapter's (a synthetic answer or a rewrite);
+   text); a refusal is the adapter's (a synthetic answer or a rewrite). With ``gateway.action:
+   mask`` an adapter that knows its format (``Adapter.masks``) forwards the request masked and
+   its answer gets the values back (``evokai.gateway.masking``); any other refuses, saying so;
 5. one usage row per model request, when its answer ends.
 """
 
@@ -33,8 +35,8 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, scan
-from evokai.gateway.proxy import catalogue
+from evokai.gateway import checks, masking, scan
+from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
     Answer,
@@ -65,6 +67,8 @@ from evokai.gateway.proxy.identity import (
     github_key,
     mask_email,
 )
+from evokai.gateway.proxy.sites import SiteList
+from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
 from evokai.identity.models import GatewayPerson
@@ -72,10 +76,13 @@ from evokai.identity.models import GatewayPerson
 log = logging.getLogger("evokai.gateway.proxy")
 
 SETTING = "proxy"
-"""The console setting that overrides ``allowed_orgs``, ``unidentified`` and ``default_gateway``."""
+"""The console setting that overrides ``allowed_orgs``, ``unidentified``, ``default_gateway`` and
+``sites``."""
 REFRESH_SECONDS = 30
 """How often the providers enabled on gateways and the console setting are read again."""
 EVENT_ONCE_SECONDS = 300
+SITE_LOG_SECONDS = 300
+"""A listed site's attempt is logged once per site, action and PC address in this time."""
 PERSON_TTL = 30
 LEARN_CLAUDE = "claude_account"
 LEARN_PROFILE = "oauth_profile"
@@ -110,6 +117,8 @@ class Pending:
     size: int
     t0: float
     usage: bool = False
+    restore: tuple[str, masking.Restore] | None = None
+    """A masked request: its format and what its answer needs to get the values back."""
 
 
 @dataclass
@@ -143,6 +152,8 @@ class Settings:
     unidentified: str = "block"
     default_gateway: str | None = None
     """The default gateway's id, once resolved from its slug or id."""
+    sites: SiteList = field(default_factory=SiteList)
+    """The sites outside the catalogue, blocked or passed unread."""
 
 
 class ProxyService:
@@ -175,6 +186,12 @@ class ProxyService:
         self.settings = Settings(
             allowed_orgs={k: list(v) for k, v in (s.proxy_allowed_orgs or {}).items()},
             unidentified=s.proxy_unidentified,
+            sites=SiteList(sites.parse(s.proxy_sites, strict=False)),
+        )
+        self.site_counts = SiteCounts()
+        """Attempts per listed site and day (written with the heartbeat, ``status.beat``)."""
+        self._site_logged: TtlCache[tuple[str, str, str], bool] = TtlCache(
+            max_items=20_000, ttl_seconds=SITE_LOG_SECONDS
         )
         self.floor = m.Application(
             id="",
@@ -243,6 +260,7 @@ class ProxyService:
             allowed_orgs={str(k): [str(x) for x in v or []] for k, v in orgs.items()},
             unidentified=mode,
             default_gateway=default_id,
+            sites=SiteList(sites.effective(s, stored)),
         )
 
     async def run_refresh(self) -> None:
@@ -262,6 +280,9 @@ class ProxyService:
     def connect(self, host: str, port: int) -> str | None:
         """What a ``CONNECT`` (or a plain request) to a host gets.
 
+        The catalogue comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
+        refused. Only port 443 is ever opened or tunnelled.
+
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
         """
@@ -274,7 +295,40 @@ class ProxyService:
             return "intercept"
         if catalogue.is_tunnelled(host):
             return "tunnel"
+        site = self.settings.sites.match(host)
+        if site is not None and site.action == sites.PASS:
+            return "tunnel"
         return None
+
+    def note_site(self, host: str, client: str) -> str | None:
+        """Count an attempt on a listed site (a ``CONNECT``, or a plain request), never its content.
+
+        Counted per site and day in memory (``SiteCounts``, written with the heartbeat: no row per
+        attempt), and logged with the PC's address once per site, action and address every
+        ``SITE_LOG_SECONDS``.
+
+        Returns:
+            The site's action, or None for a host that is not listed (or is in the catalogue).
+        """
+        host = host.lower().rstrip(".")
+        if (
+            host == catalogue.CHECK_HOST
+            or any(h.matches(host) for h in self.hosts)
+            or catalogue.is_tunnelled(host)
+        ):
+            return None
+        site = self.settings.sites.match(host)
+        if site is None:
+            return None
+        self.site_counts.note(site.entry, site.action, self.clock())
+        key = (host, site.action, client or "")
+        if self._site_logged.get(key) is None:
+            self._site_logged.set(key, True)
+            log.info(
+                "proxy_site_" + ("passed" if site.action == sites.PASS else "blocked"),
+                extra={"host": host, "site": site.entry, "client": client or ""},
+            )
+        return site.action
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.
@@ -592,6 +646,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
+            mask=bool(adapter.masks),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -607,7 +662,14 @@ class ProxyService:
                 found.offending = (
                     self._offending(who.gw, found.parts, provider, who.person.own()) or None
                 )
-            verdict = adapter.refuse(req, found, texts, texts.refusal(block.control, found.model))
+            refusal = texts.refusal(block.control, found.model)
+            if (
+                not adapter.masks
+                and block.control in checks.MASKED_CONTROLS
+                and checks.masks(self.svc.guard.policy(who.gw))
+            ):
+                refusal += " " + texts.get("mask_unsupported")
+            verdict = adapter.refuse(req, found, texts, refusal)
             decision.verdict = verdict
             if found.record:
                 # Off the request's path, as every record: the database never delays a person.
@@ -630,9 +692,25 @@ class ProxyService:
                 extra={"adapter": adapter.name, "control": block.control, "surface": found.surface},
             )
             return decision
+        restore = None
+        if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
+            masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+            if masked.body is not None:
+                decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
+            if found.record and not found.count:
+                r = await self.gws.restore_for(who.gw, who.person, checked, masked)
+                restore = (adapter.masks, r)
         if found.record:
             decision.pending = Pending(
-                who.gw, who.person, provider, found.model, found.surface, size, t0, found.usage
+                who.gw,
+                who.person,
+                provider,
+                found.model,
+                found.surface,
+                size,
+                t0,
+                found.usage,
+                restore,
             )
         return decision
 
@@ -777,6 +855,27 @@ class ProxyService:
             )
         )
 
+    @staticmethod
+    def transform(
+        pending: Pending, status: int, content_type: str, encoding: str
+    ) -> masking.Transform | None:
+        """What puts the values back in a masked request's answer.
+
+        Returns:
+            The transform, or None (not masked, an error answer, or a format it cannot read).
+        """
+        if pending.restore is None:
+            return None
+        kind, restore = pending.restore
+        out = None
+        if status < 400 and (restore.values or restore.notice):
+            out = masking.transform(kind, restore, content_type, encoding)
+            if out is None:
+                log.warning("proxy_mask_not_restored", extra={"surface": pending.surface})
+        if out is None:
+            restore.ended()
+        return out
+
     def usage(self, pending: Pending, content_type: str, encoding: str) -> Usage | None:
         """A reader of the answer's token counts, when the surface's answers carry them.
 
@@ -861,6 +960,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
+            mask=bool(adapter.masks),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -872,12 +972,23 @@ class ProxyService:
             self.gws._later(self.svc.guard.store_events(events))
         size = len(content)
         if checked.block is None:
+            replace = restore = None
+            if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
+                masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+                replace = masked.body
+                notice = None
+                if found.record:
+                    r = await self.gws.restore_for(who.gw, who.person, checked, masked)
+                    notice = r.notice
+                restore = (masked.values, notice)
             if not found.record:
-                return Frame()
+                return Frame(replace=replace, restore=restore)
             return Frame(
+                replace=replace,
+                restore=restore,
                 pending=Pending(
                     who.gw, who.person, provider, found.model, found.surface, size, t0, found.usage
-                )
+                ),
             )
         block = checked.block
         if found.parts:

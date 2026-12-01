@@ -4,6 +4,7 @@
  * application's eval budget. Never an amount.
  */
 import { useEffect, useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalRunDetail } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -12,6 +13,8 @@ import { ago, ms, pl } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
+import { RenameButton, useNaming } from './Naming'
+import { descriptionProblem } from '../naming'
 import { Loads } from './common'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
@@ -241,6 +244,7 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                 <CaseEditor
                   app={app}
                   agent={agent}
+                  names={cases.map((c) => c.name)}
                   initial={editing === 'new' ? null : editing}
                   onClose={async (changed) => {
                     setEditing(null)
@@ -261,6 +265,7 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                       <button type="button" onClick={() => setEditing(c)}>
                         <b>{c.name}</b>
                         {!c.enabled ? <Tag>{t('evals.caseOff')}</Tag> : null}
+                        {c.description ? <span class="s">{c.description}</span> : null}
                         <span class="s">{c.input}</span>
                         <span class="s">{c.checks.map(checkText).join(', ') || t('evals.noChecks')}</span>
                       </button>
@@ -340,9 +345,31 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
   )
 }
 
-function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication; agent: string; initial: EvalCase | null; onClose: (changed: boolean) => Promise<void> }) {
+function CaseEditor({
+  app,
+  agent,
+  initial,
+  names,
+  onClose,
+}: {
+  app: ConsoleApplication
+  agent: string
+  initial: EvalCase | null
+  names: string[]
+  onClose: (changed: boolean) => Promise<void>
+}) {
   const api = forApp(app.id)
   const [name, setName] = useState(initial?.name ?? '')
+  const [description, setDescription] = useState(initial?.description ?? '')
+  const naming = useNaming()
+  const rename = () =>
+    initial &&
+    naming.open({
+      target: { kind: 'eval_case', name: initial.name, description: initial.description ?? '' },
+      taken: names,
+      save: (patch) => api.admin.evals.patchCase(agent, initial.id ?? initial.name, patch),
+      onDone: () => void onClose(true),
+    })
   const [input, setInput] = useState(initial?.input ?? '')
   const [path, setPath] = useState(initial?.page?.path ?? '')
   const [pageText, setPageText] = useState(initial?.page?.text ?? '')
@@ -351,9 +378,16 @@ function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication;
   const [schemaText, setSchemaText] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const set = (i: number, c: EvalCheck) => setChecks(checks.map((x, k) => (k === i ? c : x)))
+  // The editor closes after a save, so what it opened with is what is saved; closing it discards the draft.
+  const { changed } = useSaved({ name, input, path, pageText, enabled, checks, schemaText })
 
-  const save = async (e: Event) => {
-    const el = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const el = e?.currentTarget as Element | undefined
+    const described = descriptionProblem(description)
+    if (described) {
+      toast(t('evals.notSaved'), described, null)
+      return false
+    }
     setBusy(true)
     try {
       const parsed = checks.map((c, i) => (c.type === 'json_schema' && schemaText[i] !== undefined ? { ...c, schema: JSON.parse(schemaText[i]!) as Record<string, unknown> } : c))
@@ -362,16 +396,20 @@ function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication;
         page: path || pageText ? { path: path || null, title: null, text: pageText || null } : null,
         checks: parsed,
         enabled,
+        description: description.trim(),
       })
       done(el)
       toast(t('evals.caseSaved'), name)
       await onClose(true)
+      return true
     } catch (err) {
       toast(t('evals.notSaved'), err instanceof SyntaxError ? t('evals.schemaInvalid') : describe(err), null)
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(changed, { label: name || t('evals.cases'), save: () => save(), discard: () => void onClose(false) })
   const remove = async () => {
     if (!initial || !confirm(t('evals.confirmRemove', { name: initial.name }))) return
     try {
@@ -383,14 +421,21 @@ function CaseEditor({ app, agent, initial, onClose }: { app: ConsoleApplication;
   }
   return (
     <div class="evedit">
+      {naming.dialog}
       <div class="grid g2" style="gap:0 14px">
         <Field label={t('common.name')} id="ev-name">
-          <input id="ev-name" class="in" value={name} disabled={!!initial} onInput={(e) => setName(e.currentTarget.value)} maxLength={120} />
+          <div class="inrow">
+            <input id="ev-name" class="in" value={name} disabled={!!initial} onInput={(e) => setName(e.currentTarget.value)} maxLength={120} />
+            {initial ? <RenameButton onClick={rename} /> : null}
+          </div>
         </Field>
         <Field label={t('evals.enabled')}>
           <Switch on={enabled} onChange={setEnabled} label={t(enabled ? 'evals.runsWithOthers' : 'evals.skipped')} />
         </Field>
       </div>
+      <Field label={t('name.description')} id="ev-desc" hint={descriptionProblem(description) ?? t('evals.descriptionHint')}>
+        <input id="ev-desc" class="in" value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+      </Field>
       <Field label={t('evals.input')} id="ev-input" hint={t('evals.inputHint')}>
         <textarea id="ev-input" class="in" style="min-height:70px;height:auto;padding:10px 12px" value={input} onInput={(e) => setInput(e.currentTarget.value)} />
       </Field>

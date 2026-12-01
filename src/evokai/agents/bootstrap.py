@@ -24,6 +24,7 @@ from evokai.agents.modules import (
 from evokai.agents.skills import Skill, SkillError, check_skill, make_file, skills_in
 from evokai.agents.templates import check_agent_templates, check_prompt
 from evokai.audio.speech.markup import MarkupDef
+from evokai.audio.speech.waiting import WaitPhrasesDef
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import validate as validate_connector
 from evokai.core.caps import (
@@ -42,6 +43,7 @@ from evokai.grants import explicit_client_tools, from_yaml, grants_of
 from evokai.guard import identifiers
 from evokai.guard.ask import check_rules
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
+from evokai.naming import clean_description
 from evokai.observability.tracing import CONTENT_MODES
 
 log = logging.getLogger("evokai.bootstrap")
@@ -95,6 +97,8 @@ async def bootstrap(
         )
         if k in spec
     }
+    if "description" in spec:
+        fields["description"] = _description(spec.get("description"), "application")
     money = _caps(spec)
     if "defaults" in money:
         money["defaults"] = {**(fields.get("defaults") or {}), **money["defaults"]}
@@ -137,6 +141,13 @@ async def bootstrap(
         except ValueError as e:
             raise ConfigError(f"bootstrap: markup: {e}") from e
         in_defaults["markup"] = markup.model_dump(exclude_none=True)
+    if spec.get("wait_phrases") is not None:
+        try:
+            waits = WaitPhrasesDef.model_validate(spec["wait_phrases"]).stored()
+        except ValueError as e:
+            raise ConfigError(f"bootstrap: wait_phrases: {e}") from e
+        if waits:
+            in_defaults["wait_phrases"] = waits
     memory = spec.get("memory")
     if isinstance(memory, dict):
         if memory.get("mode") is not None:
@@ -209,6 +220,7 @@ async def bootstrap(
                 tool_prefix=server.get("tool_prefix", ""),
                 connector=kind,
                 config=server.get("config") or {},
+                **_described(server, f"mcp server {server.get('name')}"),
             )
             continue
         secret_env = server.get("secret_env")
@@ -224,6 +236,7 @@ async def bootstrap(
             connector=None,
             config=None,
             worker=bool(server.get("worker")) and server.get("auth") == "secret",
+            **_described(server, f"mcp server {server.get('name')}"),
         )
 
     await _oauth_apps(store, keyring, app_id, data.get("oauth_apps"))
@@ -268,6 +281,8 @@ async def bootstrap(
     identifiers.of_app(app)
     grants = await grants_of(store, app) if app else None
     for raw in data.get("agents") or []:
+        described = _described(raw, f"agent {raw.get('name')}")
+        raw = {k: v for k, v in raw.items() if k != "description"}
         agent = AgentDef.model_validate({"template_syntax": "handlebars", **raw}).with_version()
         if problems := check_rules(agent.ask_rules, set()):
             raise ConfigError(f"bootstrap: agent {agent.name}: {'; '.join(problems)}")
@@ -292,10 +307,43 @@ async def bootstrap(
             app_id, agent.name, agent.version, agent.content(), created_by="config"
         ):
             log.info("agent_version", extra={"agent": agent.name, "version": agent.version})
+        if described:
+            # Kept with the agent, not in its definition: it makes no new version.
+            await store.agents.set_description(app_id, agent.name, described["description"])
 
     for raw in data.get("workflows") or []:
         await _workflow(store, app_id, raw)
     return app_id
+
+
+def _description(value: Any, where: str) -> str:
+    """A description of the file, as it is kept.
+
+    Returns:
+        The text.
+
+    Raises:
+        ConfigError: Not a text, or longer than ``evokai.naming.MAX_DESCRIPTION``.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ConfigError(f"bootstrap: {where}: description must be a text")
+    try:
+        return clean_description(value)
+    except AppError as e:
+        raise ConfigError(f"bootstrap: {where}: {e.message}") from e
+
+
+def _described(raw: Any, where: str) -> dict[str, str]:
+    """The description of an entry of the file, when it has one (else the stored one stays).
+
+    Returns:
+        ``{"description": ...}``, or nothing.
+    """
+    if not isinstance(raw, dict) or "description" not in raw:
+        return {}
+    return {"description": _description(raw.get("description"), where)}
 
 
 async def _prompt(store: Store, app_id: str, raw: Any, path: Path) -> None:

@@ -32,6 +32,7 @@ from evokai.guard import SecurityPolicy
 from evokai.identity import console
 from evokai.identity.auth import bearer
 from evokai.identity.roles import authorize
+from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.protection import DataProtection
 from evokai.services import Services
 
@@ -124,6 +125,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "id": gw.id,
         "slug": gw.slug,
         "name": gw.name,
+        "description": gw.description or "",
         "status": gw.status,
         "providers": list(g.get("providers") or []),
         "allowedModels": list(gw.allowed_models or []),
@@ -171,6 +173,8 @@ class NewGateway(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
     name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=MAX_DESCRIPTION + 200)
+    """What the gateway is for (who uses it), plain text."""
     providers: list[Provider] = Field(min_length=1)
     """The providers its people may reach: ``anthropic`` (Claude Code), ``openai`` (Codex),
     ``github`` (GitHub Copilot, through the gateway proxy only)."""
@@ -197,6 +201,7 @@ async def create_gateway(
         body.name,
         by=login.actor,
         kind=GATEWAY,
+        description=clean_description(body.description),
         gateway={"providers": sorted(set(body.providers))},
         allowed_models=body.allowed_models,
         security=initial_policy(),
@@ -231,6 +236,10 @@ class GatewayChange(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    """The gateway's name, as people read it; its slug stays (``gateway.rename`` in the audit
+    log)."""
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the gateway is for, plain text; "" removes it."""
     status: Literal["active", "disabled"] | None = None
     """``disabled``: every person's requests are refused (401) until it is active again."""
     providers: list[Provider] | None = Field(default=None, min_length=1)
@@ -264,7 +273,9 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
     fields: dict[str, Any] = {}
     settings = dict(gw.gateway or {})
     if body.name is not None:
-        fields["name"] = body.name
+        fields["name"] = check_name("gateway", body.name)
+    if body.description is not None:
+        fields["description"] = clean_description(body.description)
     if body.status is not None:
         fields["status"] = body.status
     if body.allowed_models is not None:
@@ -307,6 +318,16 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         await svc.auth.forget_cached_keys()
     fresh = await svc.store.applications.get(gw.id)
     after = gateway_view(fresh) if fresh else None
+    if after is not None and after["name"] != before["name"]:
+        await audit.record(
+            request,
+            a.login,
+            "gateway.rename",
+            application_id=gw.id,
+            target=gw.slug,
+            before={"name": before["name"]},
+            after={"name": after["name"]},
+        )
     await audit.record(
         request,
         a.login,

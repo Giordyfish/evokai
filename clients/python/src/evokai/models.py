@@ -930,6 +930,10 @@ class VoiceDef(SnakeModel):
     prompt_rule: str | None = None
     first_clause_min_chars: int | None = None
     fillers: dict[str, Any] | None = None
+    wait_phrases: dict[str, Any] | None = None
+    """What the agent says while the person waits (``enabled``, ``answer_after_ms``,
+    ``tool_after_ms``, ``repeat_ms``, ``quiet_ms``, ``phrases`` by language); left out:
+    inherited."""
 
 
 class NavigateDef(SnakeModel):

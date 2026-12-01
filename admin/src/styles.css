@@ -729,7 +729,7 @@ a.src-t:hover{color:var(--vi);text-decoration:underline}
 .stats3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 14px}
 .stats3>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--mu) 8%,transparent)}
 .stats3 b{font:600 20px var(--disp)}
-.hint.warn{color:var(--warn)}.hint.bad{color:var(--bad)}
+.hint.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.hint.bad{color:var(--bad)}
 .chmeta{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;font-size:13px;margin-bottom:8px}
 .sub4{margin:14px 0 6px;font:600 12px var(--disp);text-transform:uppercase;letter-spacing:.05em;color:var(--mu)}
 .checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -812,3 +812,59 @@ a.src-t:hover{color:var(--vi);text-decoration:underline}
   .tour-invite{flex-wrap:wrap}
   .tour-card.centred{left:16px;right:16px;top:auto;bottom:16px;width:auto;transform:none}
 }
+/* names and descriptions (pages/Naming.tsx) */
+.namedlg{padding:18px 20px;overflow:visible}
+.namedlg h3{font:600 16px var(--disp);margin-bottom:14px}
+.namedlg .nd-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.inrow{display:flex;gap:8px;align-items:center}
+.namewarn{flex-direction:column;gap:6px}
+.namewarn label{display:flex;gap:8px;align-items:center;cursor:pointer;white-space:nowrap}
+textarea.in.prose{min-height:96px;font:14px/1.5 var(--ui)}
+.in.bad{border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
+.rowmenu{position:relative;display:inline-block}
+.rowmenu .menu{position:fixed;z-index:50;list-style:none;margin:0;padding:6px;min-width:180px;background:var(--solid);border-radius:var(--r-md);box-shadow:0 18px 40px -16px rgba(0,0,0,.45),0 0 0 1px var(--hair)}
+.rowmenu .menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--tx);font:14px var(--ui);padding:8px 10px;border-radius:var(--r-sm);cursor:pointer}
+.rowmenu .menu button:hover,.rowmenu .menu button:focus-visible{background:var(--vis)}
+.desc{max-width:52ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.menu-cell{width:1%;white-space:nowrap;text-align:right}
+.ovdesc{margin:-6px 0 16px;max-width:90ch;white-space:pre-line}
+
+/* Unsaved changes (src/unsaved.tsx): the sticky bar, the marks on changed fields and panels, the leave dialog. The
+   word is always written next to the colour, so the mark does not rest on colour alone. */
+.unsaved{position:sticky;bottom:16px;z-index:45;display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0 0;padding:12px 16px;border-radius:var(--r-lg);background:var(--solid);box-shadow:inset 4px 0 0 var(--warn),0 0 0 1px color-mix(in srgb,var(--warn) 55%,transparent),0 18px 40px -16px rgba(30,10,80,.45);animation:pop .2s ease-out}
+.unsaved .ub{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 22%,transparent)}
+.unsaved .ut{flex:1;min-width:220px;display:flex;flex-direction:column}
+.unsaved .ut b{font:600 15px var(--disp)}
+.unsaved .ut .s{font-size:13px;color:var(--mu)}
+.unsaved .x{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.chgmark{display:inline-block;margin-left:8px;padding:0 7px;border-radius:999px;font:600 11px/18px var(--ui);letter-spacing:.02em;color:color-mix(in srgb,var(--warn) 75%,var(--tx));background:color-mix(in srgb,var(--warn) 14%,transparent);vertical-align:1px}
+.fld.chg{position:relative}
+.fld.chg::before{content:"";position:absolute;left:-10px;top:0;bottom:4px;width:3px;border-radius:3px;background:var(--warn)}
+.fld.chg>.in,.fld.chg>textarea.in,.fld.chg>select.in{box-shadow:0 0 0 1px color-mix(in srgb,var(--warn) 60%,transparent)}
+.panel.chg{box-shadow:var(--sh),0 0 0 1.5px color-mix(in srgb,var(--warn) 55%,transparent)}
+tr.chg td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+tr.gone td{opacity:.65}
+tr.gone td code{text-decoration:line-through}
+.dlg{width:min(480px,100%);background:var(--solid);border-radius:var(--r-xl);box-shadow:0 30px 80px -20px rgba(0,0,0,.5),0 0 0 1px var(--hair);padding:20px 22px;outline:0}
+.dlg h2{font:600 18px var(--disp);margin-bottom:8px}
+.dlg p{color:var(--mu);margin-bottom:16px}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+@media (max-width:640px){.unsaved{bottom:8px}.unsaved .x{width:100%}.unsaved .x .btn{flex:1}}
+
+/* «Go to» (src/palette.tsx): the search box, results with their kind and application, the keys line. */
+.pal{outline:0}
+.pal .palin{position:relative}
+.pal .palbusy{position:absolute;right:14px;top:50%;translate:0 -50%;display:flex}
+.pal li{align-items:flex-start}
+.pal li .pt{display:flex;flex-direction:column;min-width:0;margin:0;font-size:14.5px;color:var(--tx)}
+.pal li .pt b{font-weight:500;overflow-wrap:anywhere}
+.pal li .pt small{font-size:12.5px;color:var(--mu);overflow-wrap:anywhere}
+.pal li .pk{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;text-align:right;font-size:12px;color:var(--mu);flex:none;max-width:45%}
+.pal li .pk small{font-size:11.5px}
+.pal li.hl{box-shadow:inset 3px 0 0 var(--vi)}
+.pal .palfoot{margin:0;padding:8px 14px;border-top:1px solid var(--hair);font-size:12px;color:var(--mu)}
+
+/* «Details for developers» (DevNote in src/ui.tsx): technical notes folded under the plain help text. */
+.devnote{margin-top:4px;font-size:12.5px;color:var(--mu)}
+.devnote summary{cursor:pointer;width:max-content;max-width:100%;border-radius:var(--r-2xs);text-decoration:underline dotted;text-underline-offset:3px}
+.devnote>div{margin-top:4px;padding:6px 10px;border-left:2px solid var(--hair);font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}

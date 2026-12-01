@@ -2,17 +2,21 @@
  * The gateway proxy's status (gateway module; the operator key, or an operator or owner of every gateway): whether it
  * runs (its instances' heartbeats), the last day's PCs, people and requests, format alerts, refused organisations and
  * unidentified requests, and the `proxy` console settings (allowed organisations per provider, unidentified requests,
- * default gateway), which deployment owners change here. The proxy itself is never switched from the console.
+ * default gateway, and the list of other sites to block or pass unread, with their attempts over 7 days), which
+ * deployment owners change here. The proxy itself is never switched from the console. Both settings panels are drafts
+ * until saved: changed fields and rows are marked, and the shell's unsaved-changes bar saves or discards them.
  */
 import { useState } from 'preact/hooks'
 
-import type { ProxySettings, ProxyStatus } from '@client/core/types'
+import type { ProxySettings, ProxySite, ProxyStatus } from '@client/core/types'
 import { describe } from '../api'
 import { ago } from '../format'
 import { proxy, PROXY_APPS } from '../gateway'
+import { siteKey, SUGGESTED_SITES, unlisted } from '../sites'
 import { sparkle, toast } from '../magic'
 import { setTitle, useLoad } from '../state'
-import { Btn, Field, Hero, Panel, Seg, Tag } from '../ui'
+import { Btn, ChangedMark, Field, Hero, Panel, Seg, Tag } from '../ui'
+import { useUnsaved } from '../unsaved'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
 
@@ -204,6 +208,8 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
 
       <SettingsPanel key={JSON.stringify(s.settings)} s={s} reload={reload} />
 
+      <SitesPanel key={JSON.stringify(s.settings.value.sites)} s={s} reload={reload} />
+
       <p class="hint" style="margin-top:16px">
         {t('px.setupHint')}
       </p>
@@ -217,17 +223,25 @@ const orgLines = (v: Record<string, string[]>, p: string): string => (v[p] ?? []
 
 function SettingsPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void> }) {
   const value = s.settings.value
-  const [orgs, setOrgs] = useState<Record<string, string>>(() => Object.fromEntries(s.catalogue.map((p) => [p, orgLines(value.allowed_orgs, p)])))
+  const savedOrgs = (): Record<string, string> => Object.fromEntries(s.catalogue.map((p) => [p, orgLines(value.allowed_orgs, p)]))
+  const savedGateway = knownGateway(s) ?? ''
+  const [orgs, setOrgs] = useState<Record<string, string>>(savedOrgs)
   const [mode, setMode] = useState<ProxySettings['unidentified']>(value.unidentified)
-  const [gateway, setGateway] = useState<string>(() => {
-    const d = value.default_gateway
-    return s.gateways.find((g) => g.slug === d || g.id === d)?.slug ?? ''
-  })
+  const [gateway, setGateway] = useState<string>(savedGateway)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const edit = s.canEdit
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const before = savedOrgs()
+  const orgChanged = (p: string) => (orgs[p] ?? '') !== (before[p] ?? '')
+  const changed = edit && (s.catalogue.some(orgChanged) || mode !== value.unidentified || gateway !== savedGateway)
+  const discard = () => {
+    setOrgs(savedOrgs())
+    setMode(value.unidentified)
+    setGateway(savedGateway)
+    setError(null)
+  }
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setBusy(true)
     setError(null)
     try {
@@ -243,12 +257,15 @@ function SettingsPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<vo
       sparkle(btn)
       toast(t('px.saved'), t('px.savedSub'), null)
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(changed, { label: t('px.settings'), save: () => save(), discard })
   const reset = async () => {
     setBusy(true)
     setError(null)
@@ -267,13 +284,14 @@ function SettingsPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<vo
       title={t('px.settings')}
       style="margin-top:16px"
       tour="px-settings"
+      changed={changed}
       actions={<Tag tone={s.settings.stored ? 'vi' : ''}>{s.settings.stored ? t('px.fromConsole') : t('px.fromEnv')}</Tag>}
     >
       {!edit ? <p class="hint">{t('px.ownerOnly')}</p> : <p class="hint">{t('px.settingsHint')}</p>}
       <Field label={t('px.allowedOrgs')} hint={t('px.allowedOrgsHint')}>
         <div class="grid g2">
           {s.catalogue.map((p) => (
-            <Field key={p} label={PROXY_APPS[p] ?? p} id={`px-orgs-${p}`}>
+            <Field key={p} label={PROXY_APPS[p] ?? p} id={`px-orgs-${p}`} changed={orgChanged(p)}>
               <textarea
                 id={`px-orgs-${p}`}
                 class="in mono"
@@ -293,10 +311,10 @@ function SettingsPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<vo
         </div>
       </Field>
       <div class="grid g2">
-        <Field label={t('px.unidentifiedMode')} hint={mode === 'block' ? t('px.blockHint') : t('px.recordHint')}>
+        <Field label={t('px.unidentifiedMode')} hint={mode === 'block' ? t('px.blockHint') : t('px.recordHint')} changed={mode !== value.unidentified}>
           <Seg options={UNIDENTIFIED} value={mode} onChange={setMode} disabled={!edit} labels={{ block: t('px.block'), record: t('px.record') }} />
         </Field>
-        <Field label={t('px.defaultGateway')} hint={t('px.defaultGatewayHint')} id="px-default">
+        <Field label={t('px.defaultGateway')} hint={t('px.defaultGatewayHint')} id="px-default" changed={gateway !== savedGateway}>
           <select id="px-default" class="in" disabled={!edit} value={gateway} onChange={(e) => setGateway(e.currentTarget.value)}>
             <option value="">{t('px.noDefault')}</option>
             {s.gateways.map((g) => (
@@ -319,12 +337,255 @@ function SettingsPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<vo
       ) : null}
       {edit ? (
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <Btn kind="pri" check busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
+          <Btn kind="pri" check disabled={!changed} busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
             {t('common.save')}
           </Btn>
+          {changed ? (
+            <Btn kind="ghost" disabled={busy} onClick={discard}>
+              {t('unsaved.discard')}
+            </Btn>
+          ) : null}
           {s.settings.stored ? (
             <Btn kind="ghost" disabled={busy} onClick={() => void reset()}>
               {t('px.reset')}
+            </Btn>
+          ) : null}
+        </div>
+      ) : null}
+    </Panel>
+  )
+}
+
+const ACTIONS = ['block', 'pass'] as const
+type Action = ProxySite['action']
+
+/** The default gateway as the settings save sends it: a slug the service knows, or none. */
+const knownGateway = (s: ProxyStatus): string | null => {
+  const d = s.settings.value.default_gateway
+  return s.gateways.find((g) => g.slug === d || g.id === d)?.slug ?? null
+}
+
+function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void> }) {
+  const [list, setList] = useState<ProxySite[]>(() => s.settings.value.sites.map((x) => ({ ...x })))
+  const [host, setHost] = useState('')
+  const [action, setAction] = useState<Action>('block')
+  const [hostError, setHostError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const edit = s.canEdit
+  const saved = s.settings.value.sites
+  const changed = JSON.stringify(list) !== JSON.stringify(saved)
+  const savedAction = (host: string): Action | null => saved.find((x) => siteKey(x.host) === siteKey(host))?.action ?? null
+  const removed = saved.filter((x) => !list.some((y) => siteKey(y.host) === siteKey(x.host)))
+  const discard = () => {
+    setList(saved.map((x) => ({ ...x })))
+    setError(null)
+  }
+  const add = (h: string, a: Action): boolean => {
+    const name = h.trim()
+    const problem = !name ? t('px.siteEmpty') : list.some((x) => siteKey(x.host) === siteKey(name)) ? t('px.siteDuplicate', { host: name }) : null
+    setHostError(problem)
+    if (problem) return false
+    setList((l) => [...l, { host: name, action: a }])
+    return true
+  }
+  const addTyped = () => {
+    if (add(host, action)) setHost('')
+  }
+  const attempts = (entry: string): number => {
+    const n = s.sites[siteKey(entry)] ?? {}
+    return (n.block ?? 0) + (n.pass ?? 0)
+  }
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      // The other settings go back as they apply now: a save replaces the whole console setting.
+      const v = s.settings.value
+      await proxy.save({ allowed_orgs: v.allowed_orgs, unidentified: v.unidentified, default_gateway: knownGateway(s), sites: list })
+      sparkle(btn)
+      toast(t('px.sitesSaved'), t('px.sitesSavedSub'), null)
+      await reload()
+      return true
+    } catch (err) {
+      setError(describe(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  useUnsaved(edit && changed, { label: t('px.sites'), save: () => save(), discard })
+  const offered = unlisted(SUGGESTED_SITES, list)
+  const labels = { block: t('px.siteBlock'), pass: t('px.sitePass') }
+  return (
+    <Panel
+      title={t('px.sites')}
+      style="margin-top:16px"
+      tour="px-sites"
+      changed={edit && changed}
+      actions={<Tag tone={s.settings.sitesStored ? 'vi' : ''}>{s.settings.sitesStored ? t('px.fromConsole') : t('px.fromEnv')}</Tag>}
+    >
+      <p class="hint">{t('px.sitesHint')}</p>
+      <p class="hint">{t('px.sitesBrowserHint')}</p>
+      {!edit ? <p class="hint">{t('px.ownerOnly')}</p> : null}
+      {list.length || (edit && removed.length) ? (
+        <div class="wx">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>{t('px.site')}</th>
+                <th>{t('px.action')}</th>
+                <th>{t('px.siteNote')}</th>
+                <th class="r">{t('px.attempts7d')}</th>
+                {edit ? <th /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((x, i) => {
+                const was = savedAction(x.host)
+                const mark = !edit ? null : was === null ? t('unsaved.added') : was !== x.action ? t('unsaved.changed') : null
+                return (
+                <tr key={x.host} class={mark ? 'chg' : ''}>
+                  <td>
+                    <code>{x.host}</code>
+                    {mark ? <ChangedMark text={mark} /> : null}
+                  </td>
+                  <td>
+                    {edit ? (
+                      <select
+                        class="in"
+                        aria-label={t('px.action')}
+                        value={x.action}
+                        onChange={(e) => {
+                          const a = e.currentTarget.value as Action
+                          setList((l) => l.map((y, j) => (j === i ? { ...y, action: a } : y)))
+                        }}
+                      >
+                        {ACTIONS.map((a) => (
+                          <option key={a} value={a}>
+                            {labels[a]}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Tag tone={x.action === 'block' ? 'bad' : ''}>{labels[x.action]}</Tag>
+                    )}
+                  </td>
+                  <td>
+                    {edit ? (
+                      <input
+                        class="in"
+                        aria-label={t('px.siteNote')}
+                        maxLength={500}
+                        value={x.description ?? ''}
+                        placeholder={t('px.siteNoteHint')}
+                        onInput={(e) => {
+                          const note = e.currentTarget.value
+                          setList((l) => l.map((y, j) => (j === i ? { ...y, description: note } : y)))
+                        }}
+                      />
+                    ) : (
+                      <span class="s">{x.description}</span>
+                    )}
+                  </td>
+                  <td class="r">{num(attempts(x.host))}</td>
+                  {edit ? (
+                    <td class="r">
+                      <Btn sm kind="ghost" onClick={() => setList((l) => l.filter((_, j) => j !== i))}>
+                        {t('px.removeSite')}
+                      </Btn>
+                    </td>
+                  ) : null}
+                </tr>
+                )
+              })}
+              {edit
+                ? removed.map((x) => (
+                    <tr key={`gone:${x.host}`} class="chg gone">
+                      <td>
+                        <code>{x.host}</code>
+                        <ChangedMark text={t('unsaved.removed')} />
+                      </td>
+                      <td>
+                        <Tag tone={x.action === 'block' ? 'bad' : ''}>{labels[x.action]}</Tag>
+                      </td>
+                      <td class="r">{num(attempts(x.host))}</td>
+                      <td class="r">
+                        <Btn sm kind="ghost" onClick={() => setList((l) => [...l, { ...x }])}>
+                          {t('unsaved.restore')}
+                        </Btn>
+                      </td>
+                    </tr>
+                  ))
+                : null}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p class="s" style="margin:0 0 12px">{t('px.noSites')}</p>
+      )}
+      {edit ? (
+        <>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
+            <Field label={t('px.siteHost')} id="px-site-host" error={hostError}>
+              <input
+                id="px-site-host"
+                class="in mono"
+                spellcheck={false}
+                autocomplete="off"
+                placeholder="chat.example.com"
+                value={host}
+                onInput={(e) => {
+                  setHost(e.currentTarget.value)
+                  setHostError(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addTyped()
+                }}
+              />
+            </Field>
+            <Field label={t('px.action')} id="px-site-action">
+              <select id="px-site-action" class="in" value={action} onChange={(e) => setAction(e.currentTarget.value as Action)}>
+                {ACTIONS.map((a) => (
+                  <option key={a} value={a}>
+                    {labels[a]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div style="margin-bottom:14px">
+              <Btn kind="ghost" onClick={addTyped}>
+                {t('px.addSite')}
+              </Btn>
+            </div>
+          </div>
+          {offered.length ? (
+            <Field label={t('px.suggested')} hint={t('px.suggestedHint')}>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                {offered.map((h) => (
+                  <Btn key={h} sm kind="ghost" onClick={() => add(h, 'block')}>
+                    <code>{h}</code>
+                  </Btn>
+                ))}
+              </div>
+            </Field>
+          ) : null}
+        </>
+      ) : null}
+      {error ? (
+        <p class="hint" role="alert" style="color:var(--s-bad)">
+          {error}
+        </p>
+      ) : null}
+      {edit ? (
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <Btn kind="pri" check disabled={!changed} busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+          {changed ? (
+            <Btn kind="ghost" disabled={busy} onClick={discard}>
+              {t('unsaved.discard')}
             </Btn>
           ) : null}
         </div>

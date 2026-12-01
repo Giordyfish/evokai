@@ -45,6 +45,7 @@ from evokai.api import (
     proxy_routes,
     redteam_routes,
     run_routes,
+    search_routes,
     security_routes,
     server_routes,
     session_routes,
@@ -370,6 +371,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         privacy_routes.router,
         sso_routes.router,
         preferences_routes.router,
+        search_routes.router,
     ):
         root.include_router(r)
     if settings.voice_enabled:

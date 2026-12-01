@@ -67,6 +67,7 @@ from evokai.audio.speech.markup import Markup, markup_of
 from evokai.audio.speech.numbers import spell_numbers
 from evokai.audio.speech.replies import spoken_decision, spoken_option
 from evokai.audio.speech.speakable import SentenceSplitter, speakable
+from evokai.audio.speech.waiting import WaitTicker, legacy_fillers, wait_plan
 from evokai.core.config import Settings
 from evokai.core.errors import (
     BadRequest,
@@ -842,10 +843,20 @@ class TurnEngine:
         carried_raw: list[str] = []
         trace = self._trace(run, inp)
         voice_span: dict[str, Span | None] = {"span": None}
+        # Wait phrases (voice mode): said while the person waits, never part of the answer.
+        plan = (
+            wait_plan(run.agent, run.app, self.settings, run.session)
+            if voice and not inp.evaluation
+            else None
+        )
+        waits: list[WaitTicker] = []
 
         def emit(event: dict[str, Any]) -> dict[str, Any]:
             run.parts.add(event)
-            return run.channel.publish(event, run.turn_id)
+            out = run.channel.publish(event, run.turn_id)
+            for w in waits:
+                w.observe(event)
+            return out
 
         def say(text: str, *, filler: bool = False, last: bool = False) -> None:
             if not voice or not (text or last):
@@ -853,24 +864,35 @@ class TurnEngine:
             shown, spoken = text, None
             extra: dict[str, Any] = {}
             # With markup the segments come as written (Markdown, markup, identifiers).
-            raw = " ".join([*carried_raw, text]) if run.markup is not None else None
+            raw = (
+                (text if filler else " ".join([*carried_raw, text]))
+                if run.markup is not None
+                else None
+            )
             if run.markup is not None:
-                # Cues become marks; a segment of cues alone hands them to the next one.
+                # Cues become marks; a segment of cues alone hands them to the next one. A wait
+                # phrase keeps its own and leaves the answer's where they are.
                 f = run.markup.forms(text, run.rules)
                 said["dropped"] += f.dropped
-                marks = [{**x, "at": 0, **({"spokenAt": 0} if "spokenAt" in x else {})}
-                         for x in carried] + f.marks  # fmt: skip
-                carried.clear()
-                if not f.text and not last:
-                    carried.extend(marks)
-                    carried_raw[:] = [raw] if raw else []
-                    return
-                carried_raw.clear()
+                if filler:
+                    if not f.text:
+                        return
+                    marks = f.marks
+                else:
+                    marks = [{**x, "at": 0, **({"spokenAt": 0} if "spokenAt" in x else {})}
+                             for x in carried] + f.marks  # fmt: skip
+                    carried.clear()
+                    if not f.text and not last:
+                        carried.extend(marks)
+                        carried_raw[:] = [raw] if raw else []
+                        return
+                    carried_raw.clear()
                 shown, spoken = f.text, f.spoken
                 extra = {"marks": marks} if marks else {}
                 if f.tagged:
                     extra["tagged"] = f.tagged
-            if said["n"] == 0:
+            if voice_span["span"] is None and not filler:
+                # The answer's first segment: a wait phrase before it is not the answer.
                 run.timings["firstSayMs"] = round((time.perf_counter() - t0) * 1000)
                 voice_span["span"] = trace.event(
                     "voice",
@@ -899,7 +921,17 @@ class TurnEngine:
         guard = self._guard(run)
         if guard.policy.enforced("pii.history"):
             run.channel.persist_filter = guard.persisted
-        emit({"type": "conversation", "id": run.session.id, "turnStarted": True})
+        emit({
+            "type": "conversation",
+            "id": run.session.id,
+            "turnStarted": True,
+            # The server says the wait phrases of this turn: a client does not say its own.
+            **({"waitPhrases": True} if plan or (voice and legacy_fillers(run.agent)) else {}),
+        })
+        if plan:
+            ticker = WaitTicker(plan, lambda phrase: say(phrase, filler=True))
+            waits.append(ticker)
+            ticker.start()
         try:
             await self._run(run, inp, emit, say, splitter, t0)
             if carried:
@@ -915,6 +947,10 @@ class TurnEngine:
                 "message": message(run.app, "turn.failed", session=run.session),
             })
         finally:
+            for w in waits:
+                w.stop()
+            if said_waiting := sum(w.said for w in waits):
+                run.timings["waitPhrases"] = said_waiting  # how many, for the turn's record
             await self._drop_unkept(run, inp)
             try:
                 await self._keep_shown(run)
@@ -3226,6 +3262,13 @@ class TurnEngine:
             )
 
     def _filler(self, agent: AgentDef, tool: str, say: Any) -> asyncio.Task | None:
+        """The older single phrase of a slow tool (``voice.fillers``), for the agents that keep it.
+
+        Returns:
+            The task that says it after ``EVOKAI_FILLER_AFTER_MS``, or None.
+        """
+        if not legacy_fillers(agent):
+            return None
         text = agent.voice.fillers.get(tool) or agent.voice.fillers.get("*")
         if not text:
             return None

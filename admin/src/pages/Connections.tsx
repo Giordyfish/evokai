@@ -7,6 +7,7 @@
  */
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConnectionsAdminView, ConsoleApplication, ProviderSetupView } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -52,20 +53,33 @@ function AppForm({ app, p, onSaved }: { app: ConsoleApplication; p: ProviderSetu
   const [busy, setBusy] = useState<'save' | 'remove' | null>(null)
   const [arming, setArming] = useState(false)
   const id = `oa-${p.provider}`
-  const save = async (e: Event) => {
-    e.preventDefault()
+  const form = useSaved({ clientId, secret, writes })
+  const save = async (e?: Event): Promise<boolean> => {
+    e?.preventDefault()
     setBusy('save')
     try {
       await forApp(app.id).admin.connections.setApp(p.provider, { clientId: clientId.trim(), clientSecret: secret || undefined, writes })
       setSecret('')
+      form.mark({ clientId, secret: '', writes })
       toast(t('conn.app.saved'), p.title, null)
       await onSaved()
+      return true
     } catch (err) {
       toast(t('conn.app.notSaved'), describe(err), null)
+      return false
     } finally {
       setBusy(null)
     }
   }
+  useUnsaved(form.changed, {
+    label: p.title,
+    save: () => save(),
+    discard: () => {
+      setClientId(form.saved.clientId)
+      setSecret(form.saved.secret)
+      setWrites(form.saved.writes)
+    },
+  })
   const remove = async () => {
     if (!arming) {
       setArming(true)

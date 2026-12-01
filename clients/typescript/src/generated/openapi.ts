@@ -115,7 +115,8 @@ export interface paths {
          *
          *     Returns:
          *         items, each with its ``template_syntax`` (``legacy`` for a version saved before
-         *         Handlebars).
+         *         Handlebars), its stable ``id``, its ``description`` and who saved the active version
+         *         (``createdBy``: ``config`` for the config file).
          */
         get: operations["list_agents_agent_v1_admin_agents_get"];
         put?: never;
@@ -183,6 +184,34 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/agents/{agent}/evals/cases/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Case
+         * @description Rename a test case or change its description; ``ref`` is its name or its id.
+         *
+         *     Past results keep the name the case had when they ran.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed).
+         *
+         *     Raises:
+         *         NotFound: Unknown agent or case.
+         */
+        patch: operations["patch_case_agent_v1_admin_agents__agent__evals_cases__ref__patch"];
         trace?: never;
     };
     "/agent/v1/admin/agents/{agent}/evals/runs": {
@@ -525,7 +554,7 @@ export interface paths {
         };
         /**
          * Agent Versions
-         * @description Every version of an agent, newest first (for history and diffs).
+         * @description Every version of an agent, newest first (for history and diffs); its name or its id.
          *
          *     Returns:
          *         items: version, active, createdAt, createdBy (``config``, ``operator`` or an admin key's
@@ -541,6 +570,41 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/agents/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Agent
+         * @description Rename an agent or change its description; ``ref`` is its name or its stable id.
+         *
+         *     A rename keeps the agent's id and versions: every version moves to the new name, the active
+         *     one gets a new version that differs only by its name (published at once), and what names
+         *     the agent in live configuration follows (other agents' handoffs and subagents, workflows,
+         *     channels, open conversations, eval cases and runs, memories). Usage, traces, the audit log and
+         *     closed conversations keep the old name. Callers that pass the old name (a session token's
+         *     ``agent``, the OpenAI-compatible ``model``, ``/v1/agents/{name}/run``) must switch to the new
+         *     name or to the id. A description is kept with the agent, not its definition: it makes no new
+         *     version.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         *
+         *     Raises:
+         *         NotFound: Unknown agent (``unknown_agent``).
+         */
+        patch: operations["patch_agent_agent_v1_admin_agents__ref__patch"];
         trace?: never;
     };
     "/agent/v1/admin/application": {
@@ -1033,6 +1097,36 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/channels/{kind}/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Channel
+         * @description Rename a channel or change its description; ``ref`` is its name or its id.
+         *
+         *     The channel's addresses carry its name: after a rename, point the provider (the mail
+         *     webhook, the Teams bot's messaging endpoint, the Slack app's URLs) at the new address, or at
+         *     the address with the channel's id in place of its name, which a rename keeps.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed).
+         *
+         *     Raises:
+         *         NotFound: No such channel.
+         */
+        patch: operations["patch_channel_agent_v1_admin_channels__kind___ref__patch"];
         trace?: never;
     };
     "/agent/v1/admin/compliance/profile": {
@@ -1860,7 +1954,17 @@ export interface paths {
         delete: operations["revoke_key_agent_v1_admin_keys__key_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Key
+         * @description Rename a key (its label) or describe it; its secret and prefix stay.
+         *
+         *     Returns:
+         *         id, name (the label), description.
+         *
+         *     Raises:
+         *         NotFound: Unknown key, or one of another application.
+         */
+        patch: operations["patch_key_agent_v1_admin_keys__key_id__patch"];
         trace?: never;
     };
     "/agent/v1/admin/keys/{key_id}/rotate": {
@@ -2117,6 +2221,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/knowledge/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Base
+         * @description Rename a base or change its description; ``ref`` is its name or its id.
+         *
+         *     Its documents stay; agents that search it get a new version with the new name, its grant
+         *     follows, and so do e-mail channels that file attachments into it. Citations already given
+         *     keep the old name.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         */
+        patch: operations["patch_base_agent_v1_admin_knowledge__ref__patch"];
+        trace?: never;
+    };
     "/agent/v1/admin/mcp-servers": {
         parameters: {
             query?: never;
@@ -2204,6 +2335,35 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/mcp-servers/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Mcp
+         * @description Rename an MCP server or change its description; ``ref`` is its name or its id.
+         *
+         *     Agents and workflows that use it get a new version with the new name, and its grants (the
+         *     server's and its tools') follow. Its tools keep their names.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         *
+         *     Raises:
+         *         NotFound: Unknown server.
+         */
+        patch: operations["patch_mcp_agent_v1_admin_mcp_servers__ref__patch"];
         trace?: never;
     };
     "/agent/v1/admin/policy/copy": {
@@ -2493,6 +2653,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/prompts/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Prompt
+         * @description Rename a prompt (or prompt module) or change its description; ``ref`` is its name or id.
+         *
+         *     A rename moves every version to the new name; agents that use it get a new version with the
+         *     new name, open conversations keep their choices of it, and its grant follows. A description
+         *     is part of a prompt's versions: a new one is saved as the next version.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         *
+         *     Raises:
+         *         NotFound: Unknown prompt (``unknown_prompt``).
+         */
+        patch: operations["patch_prompt_agent_v1_admin_prompts__ref__patch"];
+        trace?: never;
+    };
     "/agent/v1/admin/providers": {
         parameters: {
             query?: never;
@@ -2531,7 +2721,8 @@ export interface paths {
          *     Returns:
          *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
          *         (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
-         *         unidentified, surfaces, formatAlerts, refusedOrgs), settings, gateways, catalogue, canEdit.
+         *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
+         *         last 7 days), settings, gateways, catalogue, canEdit.
          *
          *     Raises:
          *         Forbidden: Not an operator or owner of the deployment.
@@ -2561,7 +2752,10 @@ export interface paths {
          *         The settings, as the status page shows them.
          *
          *     Raises:
-         *         BadRequest: An unknown provider, too many organisations, or an unknown default gateway.
+         *         BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a
+         *             site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,
+         *             ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,
+         *             ``proxy_site_duplicate``, ``proxy_sites_too_many``).
          */
         put: operations["put_proxy_settings_agent_v1_admin_proxy_settings_put"];
         post?: never;
@@ -2844,6 +3038,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/skills/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Skill
+         * @description Rename a skill or change its description; ``ref`` is its name or its id.
+         *
+         *     Its files follow, agents that list it get a new version with the new name, and its grant
+         *     follows. A skill's description goes into prompts: it is never empty and has at most 1,024
+         *     characters.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         *
+         *     A skill neither by name nor by id is a 404.
+         *
+         *     Raises:
+         *         BadRequest: An empty description (``skill_limit``).
+         */
+        patch: operations["patch_skill_agent_v1_admin_skills__ref__patch"];
         trace?: never;
     };
     "/agent/v1/admin/traces": {
@@ -3225,6 +3451,37 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/workflows/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Workflow
+         * @description Rename a workflow or change its description; ``ref`` is its name or its stable id.
+         *
+         *     A rename moves every version to the new name and makes a new active version with it; runs
+         *     and approvals follow. A webhook trigger's address changes with the name (its id works too:
+         *     ``/v1/workflow-hooks/{application}/{id}``). The description is part of the definition: a new
+         *     one is a new version.
+         *
+         *     Returns:
+         *         id, name, description, before (the old name, when renamed) and references.
+         *
+         *     Raises:
+         *         NotFound: No such workflow.
+         */
+        patch: operations["patch_workflow_agent_v1_admin_workflows__ref__patch"];
         trace?: never;
     };
     "/agent/v1/agents": {
@@ -3789,6 +4046,31 @@ export interface paths {
          *             unknown one (``unknown_module``).
          */
         put: operations["put_modules_agent_v1_console_modules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/console/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Console Search
+         * @description What the login may open whose name, title or description holds the query.
+         *
+         *     Returns:
+         *         items: the best matches first (``kind``: agent, mcp, skill, prompt, knowledge, workflow,
+         *         channel, eval, key, voice, gateway, person, site), each with its application or gateway
+         *         ({slug, name}) and the fields the console needs to open it.
+         */
+        get: operations["console_search_agent_v1_console_search_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5622,6 +5904,8 @@ export interface components {
             /** Daily Cap Usd */
             daily_cap_usd?: number | null;
             data_protection?: components["schemas"]["DataProtection"] | null;
+            /** Description */
+            description?: string | null;
             /** Eval Credential */
             eval_credential?: string | null;
             /** Eval Judge Model */
@@ -5674,6 +5958,7 @@ export interface components {
             tracing_content?: ("none" | "masked" | "full") | null;
             /** Voice Engine */
             voice_engine?: ("browser" | "server") | null;
+            wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
         };
         /**
          * AskRule
@@ -5888,6 +6173,8 @@ export interface components {
             checks?: {
                 [key: string]: unknown;
             }[];
+            /** Description */
+            description?: string | null;
             /**
              * Enabled
              * @default true
@@ -5908,6 +6195,8 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            /** Description */
+            description?: string | null;
             /**
              * Enabled
              * @default true
@@ -6440,6 +6729,8 @@ export interface components {
             data_protection?: {
                 [key: string]: unknown;
             } | null;
+            /** Description */
+            description?: string | null;
             /**
              * Force
              * @default false
@@ -6458,6 +6749,16 @@ export interface components {
             tokens_per_day?: number | null;
             /** Tokens Per Month */
             tokens_per_month?: number | null;
+        };
+        /**
+         * GatewaySettings
+         * @description What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.
+         *
+         *     Only gateways read it (``evokai.gateway``); an application's policy may carry it to no effect.
+         */
+        GatewaySettings: {
+            /** Action */
+            action?: ("refuse" | "mask") | null;
         };
         /**
          * GdprAnswers
@@ -6609,6 +6910,11 @@ export interface components {
          */
         KeyRequest: {
             /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /**
              * Kind
              * @default srv
              * @enum {string}
@@ -6726,6 +7032,8 @@ export interface components {
             } | null;
             /** Connector */
             connector?: string | null;
+            /** Description */
+            description?: string | null;
             /** Secret */
             secret?: string | null;
             /**
@@ -6888,6 +7196,11 @@ export interface components {
             allowed_origins?: string[];
             /** Daily Cap Usd */
             daily_cap_usd?: number | null;
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
             /** Monthly Cap Usd */
             monthly_cap_usd?: number | null;
             /** Name */
@@ -6902,6 +7215,11 @@ export interface components {
         NewGateway: {
             /** Allowed Models */
             allowed_models?: string[];
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
             /** Name */
             name: string;
             /** Providers */
@@ -7028,6 +7346,8 @@ export interface components {
             controls?: {
                 [key: string]: "allowed" | "flagged" | "blocked";
             } | null;
+            /** Description */
+            description?: string | null;
             /** Input */
             input: string;
             /** Name */
@@ -7185,12 +7505,26 @@ export interface components {
             };
             /** Default Gateway */
             default_gateway?: string | null;
+            /** Sites */
+            sites?: components["schemas"]["ProxySite"][] | null;
             /**
              * Unidentified
              * @default block
              * @enum {string}
              */
             unidentified?: "block" | "record";
+        };
+        /**
+         * ProxySite
+         * @description A site outside the catalogue that the PAC sends to the proxy.
+         */
+        ProxySite: {
+            /** Action */
+            action: string;
+            /** Description */
+            description?: string | null;
+            /** Host */
+            host: string;
         };
         /**
          * PublishBody
@@ -7263,6 +7597,16 @@ export interface components {
             countries?: string[] | null;
             /** Geographies */
             geographies?: string[] | null;
+        };
+        /**
+         * ResourcePatch
+         * @description A new name, a new description, or both (what is left out stays).
+         */
+        ResourcePatch: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
         };
         /**
          * ResumeEntry
@@ -7548,6 +7892,7 @@ export interface components {
          */
         SecurityPolicy: {
             abuse?: components["schemas"]["AbuseSettings"] | null;
+            gateway?: components["schemas"]["GatewaySettings"] | null;
             injection?: components["schemas"]["InjectionSettings"] | null;
             input?: components["schemas"]["InputSettings"] | null;
             links?: components["schemas"]["LinkSettings"] | null;
@@ -8102,6 +8447,8 @@ export interface components {
          * @description A voice of a text-to-speech provider.
          */
         VoiceBody: {
+            /** Description */
+            description?: string | null;
             /** Gender */
             gender?: string | null;
             /** Language */
@@ -8139,6 +8486,27 @@ export interface components {
              * @default
              */
             voice_id?: string;
+            wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
+        };
+        /**
+         * WaitPhrasesDef
+         * @description Wait phrases of an agent or an application: every field left out inherits the next level.
+         */
+        WaitPhrasesDef: {
+            /** Answer After Ms */
+            answer_after_ms?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Phrases */
+            phrases?: {
+                [key: string]: string[];
+            };
+            /** Quiet Ms */
+            quiet_ms?: number | null;
+            /** Repeat Ms */
+            repeat_ms?: number | null;
+            /** Tool After Ms */
+            tool_after_ms?: number | null;
         };
         /**
          * WorkerModelCall
@@ -8405,6 +8773,44 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_case_agent_v1_admin_agents__agent__evals_cases__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };
@@ -8936,6 +9342,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_agent_agent_v1_admin_agents__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -9582,6 +10025,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_channel_agent_v1_admin_channels__kind___ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "email" | "teams" | "slack";
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -10776,6 +11257,43 @@ export interface operations {
             };
         };
     };
+    patch_key_agent_v1_admin_keys__key_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     rotate_key_agent_v1_admin_keys__key_id__rotate_post: {
         parameters: {
             query?: never;
@@ -11223,6 +11741,43 @@ export interface operations {
             };
         };
     };
+    patch_base_agent_v1_admin_knowledge__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_agent_v1_admin_mcp_servers_get: {
         parameters: {
             query?: never;
@@ -11327,6 +11882,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["McpTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_mcp_agent_v1_admin_mcp_servers__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
             };
         };
         responses: {
@@ -11744,6 +12336,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_prompt_agent_v1_admin_prompts__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };
@@ -12290,6 +12919,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_skill_agent_v1_admin_skills__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };
@@ -12881,6 +13547,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_workflow_agent_v1_admin_workflows__ref__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -13555,6 +14258,40 @@ export interface operations {
                 "application/json": components["schemas"]["ModulesChoice"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    console_search_agent_v1_console_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

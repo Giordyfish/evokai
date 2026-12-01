@@ -1,12 +1,13 @@
 [project]
 name = "evokai-capability-worker"
-version = "0.5.0"
+version = "0.6.0"
 description = "Serves one pydantic-ai-harness capability's tools over MCP for Evokai, outside its image."
 requires-python = ">=3.14,<3.15"
 license = "Apache-2.0"
 dependencies = [
-    "pydantic-ai-harness==0.69.0",
-    "pydantic-ai-slim==2.69.0",
+    # One exact pin, on the harness; it pins pydantic-ai-slim exactly (see the root pyproject.toml).
+    "pydantic-ai-harness==0.77.0",
+    "pydantic-ai-slim",
     "uvicorn>=0.38",
     "starlette>=0.50",
 ]
@@ -14,8 +15,8 @@ dependencies = [
 [project.optional-dependencies]
 # One capability per worker image: browser-use and kubernetes cannot be installed together
 # (browser-use pins pydantic and protobuf below what the kubernetes agent-sandbox client needs).
-browser = ["pydantic-ai-harness[browser-use,playwright]==0.69.0"]
-kubernetes = ["pydantic-ai-harness[kubernetes]==0.69.0"]
+browser = ["pydantic-ai-harness[browser-use,playwright]"]
+kubernetes = ["pydantic-ai-harness[kubernetes]"]
 
 [project.scripts]
 evokai-worker = "evokai_worker.server:main"

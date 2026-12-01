@@ -6,7 +6,8 @@ import { describe, forApp } from '../api'
 import { apiBase } from '../api-base'
 import { ago, bar, copy, download, modelName, pl, sharePct } from '../format'
 import { toast } from '../magic'
-import { appHref, setTitle, useLoad } from '../state'
+import { appHref, setTitle, useConsole, useLoad } from '../state'
+import { RenameButton, useNaming } from './Naming'
 import { AppAvatar, Bar, Btn, Hero, KV, Panel, Tag } from '../ui'
 import { num, t } from '../i18n'
 import { Loads } from './common'
@@ -116,6 +117,15 @@ export function Overview({ app }: { app: ConsoleApplication }) {
     },
     [app.id],
   )
+  const c = useConsole()
+  const naming = useNaming()
+  const rename = () =>
+    naming.open({
+      target: { kind: 'application', name: app.name, description: app.description ?? '' },
+      taken: c.allApps.filter((a) => a.id !== app.id).map((a) => a.name),
+      save: (patch) => api.admin.application.patch(patch),
+      onDone: () => void c.reloadApps(),
+    })
   const [exporting, setExporting] = useState(false)
   const exportYaml = async () => {
     setExporting(true)
@@ -133,6 +143,7 @@ export function Overview({ app }: { app: ConsoleApplication }) {
   const u = app.usage
   return (
     <>
+      {naming.dialog}
       <Hero
         title={app.name}
         sub={t('ov.sub', {
@@ -144,6 +155,7 @@ export function Overview({ app }: { app: ConsoleApplication }) {
         avatar={<AppAvatar slug={app.slug} name={app.name} big />}
         actions={
           <>
+            <RenameButton onClick={rename} />
             <Btn href={`#/playground?app=${encodeURIComponent(app.slug)}`}>{t('ov.openPlayground')}</Btn>
             <Btn busy={exporting ? t('ov.exporting') : false} onClick={() => void exportYaml()}>
               {t('ov.export')}
@@ -151,6 +163,11 @@ export function Overview({ app }: { app: ConsoleApplication }) {
           </>
         }
       />
+      {app.description ? (
+        <p class="hint ovdesc" title={app.description}>
+          {app.description}
+        </p>
+      ) : null}
       <div class="grid g-21">
         <div class="grid">
           <Panel title={t('ov.canUse')} actions={<Btn sm href={appHref(app.slug, 'perms')}>{t('ov.editPerms')}</Btn>}>

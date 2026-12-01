@@ -134,6 +134,7 @@ class Messages(Adapter):
     name: ClassVar[str] = "anthropic.messages"
     provider: ClassVar[str] = "anthropic"
     gateway_provider: ClassVar[str] = "anthropic"
+    masks: ClassVar[str] = "anthropic"
     path: ClassVar[str] = "/v1/messages"
 
     def matches(self, method: str, host: str, path: str) -> bool:
