@@ -42,18 +42,19 @@ class ChannelRepository:
             return list((await s.execute(q)).scalars().all())
 
     async def get(self, application_id: str, kind: str, name: str) -> m.ChannelRecord | None:
-        """One channel.
+        """One channel, by its name or its id.
 
         Returns:
             The channel, or None.
         """
+        c = m.ChannelRecord
         async with self.db.session() as s:
-            q = sa.select(m.ChannelRecord).where(
-                m.ChannelRecord.application_id == application_id,
-                m.ChannelRecord.kind == kind,
-                m.ChannelRecord.name == name,
-            )
-            return (await s.execute(q)).scalar_one_or_none()
+            mine = (c.application_id == application_id, c.kind == kind)
+            for column in (c.name, c.id):
+                q = sa.select(c).where(*mine, column == name)
+                if (row := (await s.execute(q)).scalar_one_or_none()) is not None:
+                    return row
+            return None
 
     async def by_id(self, channel_id: str) -> m.ChannelRecord | None:
         """A channel by id (the pollers).
@@ -85,8 +86,9 @@ class ChannelRepository:
         agent: str,
         enabled: bool,
         config: dict[str, Any],
+        description: str | None = None,
     ) -> tuple[m.ChannelRecord | None, m.ChannelRecord]:
-        """Create or replace a channel.
+        """Create or replace a channel (a description left out stays).
 
         Returns:
             (a copy of the channel before, or None) and the channel after.
@@ -125,10 +127,18 @@ class ChannelRepository:
             row.agent = agent
             row.enabled = enabled
             row.config = config
+            if description is not None:
+                row.description = description
             row.updated_at = utcnow()
             await s.flush()
             s.expunge(row)
             return before, row
+
+    async def describe(self, channel_id: str, description: str) -> None:
+        """Change a channel's description."""
+        async with self.db.session() as s:
+            c = m.ChannelRecord
+            await s.execute(sa.update(c).where(c.id == channel_id).values(description=description))
 
     async def delete(self, application_id: str, kind: str, name: str) -> bool:
         """Delete a channel and its threads.

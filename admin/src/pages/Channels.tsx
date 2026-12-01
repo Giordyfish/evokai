@@ -5,6 +5,7 @@
  * configuration without sending anything to anyone. The configuration is edited as JSON.
  */
 import { useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ChannelCheck, ChannelKind, ChannelView, ChannelsView, ConsoleApplication } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -12,6 +13,8 @@ import { ago, copy } from '../format'
 import { Empty, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Seg, Switch, Tag } from '../ui'
+import { Desc, RenameButton, useNaming } from './Naming'
+import { descriptionProblem } from '../naming'
 import { Loads } from './common'
 import { t, type TextKey } from '../i18n'
 
@@ -83,32 +86,43 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
   const [name, setName] = useState(p.initial?.name ?? '')
   const [agent, setAgent] = useState(p.initial?.agent ?? p.agents[0] ?? '')
   const [enabled, setEnabled] = useState(p.initial?.enabled ?? true)
+  const [description, setDescription] = useState(p.initial?.description ?? '')
   const [text, setText] = useState(JSON.stringify(p.initial?.config ?? TEMPLATES[p.initial?.kind ?? 'email'], null, 2))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  // The form closes after a save, so what it opened with is what is saved; closing it discards the draft.
+  const { changed } = useSaved({ kind, name, agent, enabled, text })
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     let config: Record<string, unknown>
     try {
       config = JSON.parse(text) as Record<string, unknown>
     } catch {
       setError(t('ch.badJson'))
-      return
+      return false
+    }
+    const described = descriptionProblem(description)
+    if (described) {
+      setError(described)
+      return false
     }
     setSaving(true)
     setError('')
     try {
-      await forApp(p.app.id).admin.channels.put(kind, name.trim(), { agent, enabled, config })
+      await forApp(p.app.id).admin.channels.put(kind, name.trim(), { agent, enabled, config, description: description.trim() })
       sparkle(btn)
       toast(t('ch.saved'), `${t(KIND_LABEL[kind])}: ${name.trim()}`, null)
       await p.onSaved()
       p.onClose()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: p.initial?.name ?? t('ch.newTitle'), save: () => save(), discard: p.onClose })
   return (
     <Panel title={p.initial ? t('ch.editTitle', { name: p.initial.name }) : t('ch.newTitle')}>
       <div class="grid2">
@@ -140,6 +154,9 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
           <Switch on={enabled} onChange={setEnabled} label={enabled ? t('ch.on') : t('ch.off')} />
         </Field>
       </div>
+      <Field label={t('name.description')} id="ch-desc" hint={descriptionProblem(description) ?? t('ch.descriptionHint')}>
+        <textarea id="ch-desc" class="in prose" rows={2} value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
+      </Field>
       <Field label={t('ch.config')} hint={t('ch.configHint')} id="ch-config">
         <textarea id="ch-config" class="in mono" spellcheck={false} style="min-height:240px;height:auto;padding:10px 12px" value={text} onInput={(e) => setText(e.currentTarget.value)} />
       </Field>
@@ -156,7 +173,27 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; initial?: Channe
   )
 }
 
-function Channel({ app, ch, onChanged, onEdit }: { app: ConsoleApplication; ch: ChannelView; onChanged: () => Promise<void>; onEdit: () => void }) {
+function Channel({
+  app,
+  ch,
+  onChanged,
+  onEdit,
+  taken,
+}: {
+  app: ConsoleApplication
+  ch: ChannelView
+  onChanged: () => Promise<void>
+  onEdit: () => void
+  taken: string[]
+}) {
+  const naming = useNaming()
+  const rename = () =>
+    naming.open({
+      target: { kind: 'channel', name: ch.name, description: ch.description ?? '' },
+      taken,
+      save: (patch) => forApp(app.id).admin.channels.patch(ch.kind, ch.id ?? ch.name, patch),
+      onDone: () => void onChanged(),
+    })
   const [checks, setChecks] = useState<ChannelCheck[] | null>(null)
   const [testing, setTesting] = useState(false)
   const [arming, setArming] = useState(false)
@@ -214,6 +251,8 @@ function Channel({ app, ch, onChanged, onEdit }: { app: ConsoleApplication; ch: 
       }
       actions={
         <>
+          {naming.dialog}
+          <RenameButton onClick={rename} />
           <Btn sm kind="ghost" onClick={onEdit}>
             {t('ch.edit')}
           </Btn>
@@ -226,6 +265,7 @@ function Channel({ app, ch, onChanged, onEdit }: { app: ConsoleApplication; ch: 
         </>
       }
     >
+      <Desc text={ch.description} n={200} />
       <div class="chmeta">
         <span>
           {t('ch.agentIs')} <a href={appHref(app.slug, 'agents', ch.agent)}>{ch.agent}</a>
@@ -299,7 +339,14 @@ export function Channels({ app }: { app: ConsoleApplication }) {
               </Panel>
             ) : null}
             {view.channels.map((ch) => (
-              <Channel key={`${ch.kind}/${ch.name}`} app={app} ch={ch} onChanged={reload} onEdit={() => setEditing(ch)} />
+              <Channel
+                key={`${ch.kind}/${ch.name}`}
+                app={app}
+                ch={ch}
+                onChanged={reload}
+                onEdit={() => setEditing(ch)}
+                taken={view.channels.filter((x) => x.kind === ch.kind).map((x) => x.name)}
+              />
             ))}
           </div>
         )}

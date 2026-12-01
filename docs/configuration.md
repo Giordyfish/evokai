@@ -607,8 +607,9 @@ Infrastructure provisions an application with a read-only file and environment v
 
 ```yaml
 application:
-  slug: bookshop
+  slug: bookshop                # a fixed handle; the name and description can change (docs/naming.md)
   name: Inkwell Books
+  description: The bookshop's back office and its agents
   server_key: "${EVOKAI_BOOKSHOP_SERVER_KEY}"   # optional; admin_key too
   allowed_origins: ["${BOOKSHOP_PUBLIC_ORIGIN}"]
   allowed_models: ["bedrock:eu.*"]
@@ -635,6 +636,7 @@ application:
     - {action: customer_get, argument: customer_code, resource: "VIP-*", label: {en: Key accounts, it: Clienti chiave}}
 mcp_servers:
   - name: bookshop
+    description: Orders, customers and stock
     url: "${BOOKSHOP_MCP_URL}"
     auth: forward_user          # or: secret, with secret_env: NAME_OF_ENV_VAR
   - name: browser               # an Evokai capability worker (docs/capabilities.md#separate-workers)
@@ -647,6 +649,7 @@ oauth_apps:                     # optional: OAuth apps of GitHub, Linear, Notion
 skills_dir: skills
 agents:
   - name: bookshop
+    description: Answers customers about orders   # kept with the agent: no new version
     model: eu.anthropic.claude-haiku-4-5-20251001-v1:0
     skills: [returns-policy, shipping-rates]
     instructions: |
@@ -659,6 +662,10 @@ workflows:                      # optional: durable workflows (docs/workflows.md
     steps:
       - ...
 ```
+
+The application, MCP servers and agents may have a `description` (left out, the stored one stays). The file finds what it declares by name: a
+resource renamed in the console must be renamed in the file too, or the next start creates it again under its old
+name ([names, ids and descriptions](naming.md)).
 
 A workflow of the file with problems stops the bootstrap with their paths (`workflow weekly-stock-report:
 steps[2].if: ...`); an unchanged one keeps its version.

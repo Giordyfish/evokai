@@ -4,6 +4,7 @@
  * share of each cap, never as an amount.
  */
 import { useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type { AppPatch, Application, CapPeriod, ConsoleApplication, LimitMessageKey, WaitPhrases } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -339,23 +340,37 @@ function Form({ app, a, reload }: { app: ConsoleApplication; a: Application; rel
   const [messages, setMessages] = useState<Partial<Record<LimitMessageKey, string>>>({ ...a.messages })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The form is mounted again after each save (its key is the application), so what it opened with is what is saved.
+  const [opened] = useState(() => JSON.stringify({ rows, currency, rate, ttl, outCap, origins, messages }))
+  const changed = JSON.stringify({ rows, currency, rate, ttl, outCap, origins, messages }) !== opened
+  const discard = () => {
+    const o = JSON.parse(opened) as { rows: CapRow[]; currency: string; rate: string; ttl: string; outCap: string; origins: string[]; messages: Partial<Record<LimitMessageKey, string>> }
+    setRows(o.rows)
+    setCurrency(o.currency)
+    setRate(o.rate)
+    setTtl(o.ttl)
+    setOutCap(o.outCap)
+    setOrigins(o.origins)
+    setMessages(o.messages)
+    setError(null)
+  }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     const caps = capsPatch(rows, currency, rate)
     if (!caps.ok) {
       setError(t(caps.error))
-      return
+      return false
     }
     const days = num(ttl)
     if (days != null && (!Number.isInteger(days) || days < 1)) {
       setError(t('limits.ttlWhole'))
-      return
+      return false
     }
     const cap = num(outCap)
     if (cap != null && (!Number.isInteger(cap) || cap < 64 || cap > 128000)) {
       setError(t('limits.outputWhole'))
-      return
+      return false
     }
     const clean = Object.fromEntries(Object.entries(messages).filter(([, v]) => v && v.trim())) as AppPatch['messages']
     const patch: AppPatch = {
@@ -374,12 +389,15 @@ function Form({ app, a, reload }: { app: ConsoleApplication; a: Application; rel
       toast(t('limits.saved'), t('limits.savedSub'))
       await c.reloadApps()
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(changed, { label: t('tab.limits'), save: () => save(), discard })
 
   return (
     <>

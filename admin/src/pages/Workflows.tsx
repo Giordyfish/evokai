@@ -1,9 +1,11 @@
 /** Workflows: the list with their runs, the definition editor with its flow, and a run's step timeline. */
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type {
   ConsoleApplication,
   WorkflowDetail,
+  WorkflowSummary,
   WorkflowOutlineStep,
   WorkflowProblem,
   WorkflowRun,
@@ -34,6 +36,7 @@ import {
   workflowHref,
 } from '../workflows'
 import { Loads } from './common'
+import { Desc, NameMenu, RenameButton, useNaming } from './Naming'
 import { t, type TextKey } from '../i18n'
 
 const runStatus = (s: string): string => t(`wf.status.${s}` as TextKey)
@@ -53,6 +56,15 @@ function List({ app }: { app: ConsoleApplication }) {
   setTitle(t('tab.workflows'), app.name)
   const api = forApp(app.id)
   const list = useLoad(() => api.admin.workflows.list(), [app.id])
+  const naming = useNaming()
+  const nameIt = (w: WorkflowSummary, all: WorkflowSummary[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'workflow', name: w.name, description: w.description ?? '', descriptionMax: 2000 },
+      taken: all.map((x) => x.name),
+      focus,
+      save: (patch) => api.admin.workflows.patch(w.id ?? w.name, patch),
+      onDone: () => void list.reload(),
+    })
   const add = (
     <Btn kind="pri" href={appHref(app.slug, 'workflows', 'new')}>
       {t('wf.add')}
@@ -83,6 +95,7 @@ function List({ app }: { app: ConsoleApplication }) {
                         <th>{t('wf.runs30')}</th>
                         <th>{t('wf.lastRun')}</th>
                         <th>{t('wf.nextRun')}</th>
+                        <th />
                       </tr>
                     </thead>
                     <tbody>
@@ -93,6 +106,7 @@ function List({ app }: { app: ConsoleApplication }) {
                             <div class="s">
                               <code>{w.name}</code> · {w.version}
                             </div>
+                            <Desc text={w.description} />
                           </td>
                           <td>
                             <Tag>{triggerLabel('manual')}</Tag>{' '}
@@ -113,6 +127,13 @@ function List({ app }: { app: ConsoleApplication }) {
                           </td>
                           <td class="s">{w.lastRunAt ? ago(w.lastRunAt) : t('wf.never')}</td>
                           <td class="s">{w.nextRunAt ? dateTime(w.nextRunAt) : '·'}</td>
+                          <td class="menu-cell">
+                            <NameMenu
+                              name={w.name}
+                              onRename={() => nameIt(w, data.items, 'name')}
+                              onDescribe={() => nameIt(w, data.items, 'description')}
+                            />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -132,6 +153,7 @@ function List({ app }: { app: ConsoleApplication }) {
           </>
         )}
       </Loads>
+      {naming.dialog}
     </>
   )
 }
@@ -238,6 +260,9 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
   const [outline, setOutline] = useState<WorkflowOutlineStep[]>(w?.outline ?? [])
   const [checked, setChecked] = useState<{ ok: boolean; version: string | null } | null>(null)
   const [busy, setBusy] = useState<'save' | 'run' | null>(null)
+  /** The text as last saved (or as it opened), in the format shown: the draft is unsaved while it differs. */
+  const [savedText, setSavedText] = useState(text)
+  const changed = text !== savedText
   const area = useRef<HTMLTextAreaElement>(null)
   const gutter = useRef<HTMLPreElement>(null)
 
@@ -260,40 +285,49 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
     api.admin.workflows
       .validate({ text, format })
       .then((v) => {
-        if (v.definition) setText(f === 'json' ? JSON.stringify(ordered(v.definition), null, 2) : toYaml(ordered(v.definition)))
+        if (v.definition) {
+          const next = f === 'json' ? JSON.stringify(ordered(v.definition), null, 2) : toYaml(ordered(v.definition))
+          // Another format of the same definition is not a change.
+          if (!changed) setSavedText(next)
+          setText(next)
+        }
         setFormat(f)
       })
       .catch(() => setFormat(f))
   }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setBusy('save')
     try {
       const v = await api.admin.workflows.validate({ text, format })
       if (!v.ok || !v.definition) {
         setProblems(v.problems)
         toast(t('wf.notSaved'), t('wf.fixProblems', { n: v.problems.length }), null)
-        return
+        return false
       }
       const nm = String(v.definition.name ?? '')
       if (w && nm !== w.name) {
         setProblems([{ path: 'name', message: t('wf.nameFixed'), line: 1 }])
-        return
+        return false
       }
       const r = await api.admin.workflows.put(nm, v.definition)
       sparkle(btn)
       done(btn)
       toast(r.created ? t('wf.savedVersion', { version: r.version }) : t('wf.unchanged'), nm)
       await c.reloadApps()
+      setSavedText(text)
       if (!w) go(workflowHref(app.slug, nm))
       else onSaved()
+      return true
     } catch (err) {
       toast(t('wf.notSaved'), describe(err), null)
+      return false
     } finally {
       setBusy(null)
     }
   }
+  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText) })
 
   const runNow = async () => {
     if (!w) return
@@ -329,16 +363,30 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
     }
   }
 
+  const naming = useNaming()
+  const rename = () =>
+    w &&
+    naming.open({
+      target: { kind: 'workflow', name: w.name, description: w.description ?? '', descriptionMax: 2000 },
+      save: (patch) => api.admin.workflows.patch(w.id ?? w.name, patch),
+      onDone: (out) => {
+        void c.reloadApps()
+        if (out && out.name !== w.name) go(workflowHref(app.slug, out.name))
+        else onSaved()
+      },
+    })
   const byLine = problemLines(problems)
   const lines = text.split('\n')
   const gutterText = lines.map((_, i) => `${byLine.has(i + 1) ? '●' : ' '}${String(i + 1).padStart(3)}`).join('\n')
   return (
     <>
+      {naming.dialog}
       <Hero
         title={w ? w.title || w.name : t('wf.new')}
         sub={w ? (w.description || t('wf.editSub')) : t('wf.newSub')}
         actions={
           <>
+            {w ? <RenameButton onClick={rename} /> : null}
             {w ? (
               <Btn kind="ghost" busy={busy === 'run' ? t('wf.starting') : false} onClick={() => void runNow()}>
                 {t('wf.runNow')}

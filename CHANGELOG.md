@@ -23,6 +23,18 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   so a client leaves its own out. The browser voice engine marks such segments `filler` and `<evokai-chat>` does not
   show them as subtitles. Agents with the older `voice.fillers` and no `wait_phrases` keep their version and their
   behaviour. See [wait phrases](docs/configuration.md#wait-phrases).
+- Names, stable ids and descriptions: everything a person names can be renamed, keeps a stable id, and has an
+  optional description. Agents, prompts and workflows get a stable id shared by all their versions (`agent_id`,
+  `prompt_id`, `workflow_id`, backfilled by migration 0039); the other kinds use their row id (a skill now keeps it
+  when its text changes). Each kind has `PATCH` on its own path, by name or id, with `{name?, description?}`: a
+  rename keeps the id, moves what names the resource in live configuration (other agents' references get a new
+  version, workflows, grants, channels, open conversations, eval cases and runs, memories), leaves usage, traces, the
+  audit log and closed conversations as they were, and is recorded as `<kind>.rename`. Routes that take a name take
+  the id too, and so do session tokens' `agent`, the OpenAI-compatible `model` and the channels' and workflow hooks'
+  addresses. An application's and a gateway's slug stays a fixed handle; their name is what a rename changes. An
+  agent's description is kept outside its definition (no new version). The config file and the export carry the
+  descriptions of the application, MCP servers and agents; proxy sites, keys, policy tests, eval cases, channels and
+  voices take one too. See [names, ids and descriptions](docs/naming.md).
 - The gateway proxy's other sites: hosts outside the AI catalogue that the PAC sends to the proxy, each `block`
   (the proxy refuses the `CONNECT` with 403; the PAC never lets it fall back to `DIRECT`) or `pass` (tunnelled
   without opening TLS, port 443 only, HTTPS only in the PAC). Neither opens TLS, so the CA does not change; reading a

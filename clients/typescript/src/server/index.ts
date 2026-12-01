@@ -13,6 +13,9 @@ import {
 import type {
   ActivityItem,
   AgentDef,
+  AgentItem,
+  Renamed,
+  ResourcePatch,
   AgentSummary,
   ConsoleApplication,
   ConsoleHealth,
@@ -386,6 +389,9 @@ export class EvokaiServer {
       /** A successor with the same kind and label, shown only now; the old key stays valid until revoked. */
       rotate: (keyId: string): Promise<{ id: string; key: string; replaces: string }> =>
         this.adminCall<{ id: string; key: string; replaces: string }>(`/keys/${enc(keyId)}/rotate`, { method: 'POST' }),
+      /** Rename a key (its label) or change its description; its secret stays. */
+      patch: (keyId: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/keys/${enc(keyId)}`, { method: 'PATCH', body }),
     },
     /**
      * Ask rules: tool calls that wait for the person's confirmation (they only add confirmations). `put` replaces the
@@ -403,16 +409,21 @@ export class EvokaiServer {
         this.adminCall<GrantView>('/grants', { method: 'PATCH', body: { changes } }),
     },
     agents: {
-      list: (): Promise<Array<AgentDef & { version: string }>> =>
-        this.adminCall<{ items: Array<AgentDef & { version: string }> }>('/agents').then((r) => r.items),
+      list: (): Promise<AgentItem[]> => this.adminCall<{ items: AgentItem[] }>('/agents').then((r) => r.items),
       /** Every version of an agent, newest first (history and diffs). */
       versions: (name: string): Promise<AgentVersion[]> =>
         this.adminCall<{ items: AgentVersion[] }>(`/agents/${enc(name)}/versions`).then((r) => r.items),
       /** Create or update; a changed definition becomes a new active version. */
-      put: (agent: AgentDef): Promise<{ version: string; created: boolean }> =>
+      put: (agent: AgentDef & { description?: string }): Promise<{ version: string; created: boolean }> =>
         this.adminCall<{ version: string; created: boolean }>(`/agents/${enc(agent.name)}`, { method: 'PUT', body: agent }),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/agents/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
+      /**
+       * Rename an agent or change its description (`ref`: its name or its stable id). A rename keeps the id; callers
+       * that use the old name must switch to the new one or to the id.
+       */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/agents/${enc(ref)}`, { method: 'PATCH', body }),
     },
     mcpServers: {
       list: (): Promise<McpServerInfo[]> =>
@@ -427,6 +438,9 @@ export class EvokaiServer {
       /** Connect and list its tools; `credential` is a user's token for forward_user servers (never stored). */
       test: (name: string, credential?: string): Promise<McpTestResult> =>
         this.adminCall<McpTestResult>(`/mcp-servers/${enc(name)}/test`, { method: 'POST', body: credential ? { credential } : {} }),
+      /** Rename it or change its description (`ref`: its name or its id); `references` says what followed. */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/mcp-servers/${enc(ref)}`, { method: 'PATCH', body }),
     },
     skills: {
       list: (): Promise<SkillInfo[]> => this.adminCall<{ items: SkillInfo[] }>('/skills').then((r) => r.items),
@@ -435,6 +449,9 @@ export class EvokaiServer {
         this.adminCall<unknown>(`/skills/${enc(name)}`, { method: 'PUT', body }).then(() => undefined),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/skills/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Rename it or change its description (`ref`: its name or its id); `references` says what followed. */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/skills/${enc(ref)}`, { method: 'PATCH', body }),
       /** The files of a skill besides SKILL.md: references, data and templates, scripts. */
       files: {
         /** One file with its text (`path` like `references/terms.md`). */
@@ -464,6 +481,9 @@ export class EvokaiServer {
       /** Render a prompt (a saved version, or the draft sent) with sample parameter values. */
       preview: (name: string, body: PromptPreview = {}): Promise<string> =>
         this.adminCall<{ text: string }>(`/prompts/${enc(name)}/preview`, { method: 'POST', body }).then((r) => r.text),
+      /** Rename a prompt with every version, or save a new description as its next version (`ref`: name or id). */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/prompts/${enc(ref)}`, { method: 'PATCH', body }),
     },
     voices: {
       /** Add or replace a voice in the deployment's catalogue (list with `voices()`). */
@@ -507,6 +527,9 @@ export class EvokaiServer {
         this.adminCall<unknown>(`/agents/${enc(agent)}/evals/cases/${enc(name)}`, { method: 'PUT', body }).then(() => undefined),
       deleteCase: (agent: string, name: string): Promise<void> =>
         this.adminCall<unknown>(`/agents/${enc(agent)}/evals/cases/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Rename a case or change its description (`ref`: its name or its id). */
+      patchCase: (agent: string, ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/agents/${enc(agent)}/evals/cases/${enc(ref)}`, { method: 'PATCH', body }),
       /** Start a run in the background (409 `eval_running` while one is going); poll `run(id)`. */
       start: (agent: string, opts: { version?: string; baseline?: string | null } = {}): Promise<string> =>
         this.adminCall<{ runId: string }>(`/agents/${enc(agent)}/evals/runs`, { method: 'POST', body: opts }).then((r) => r.runId),
@@ -568,13 +591,20 @@ export class EvokaiServer {
     /** Channels beyond the web panel: e-mail, Teams, Slack. */
     channels: {
       list: (): Promise<ChannelsView> => this.adminCall<ChannelsView>('/channels'),
-      put: (kind: ChannelKind, name: string, body: { agent: string; enabled?: boolean; config: Record<string, unknown> }): Promise<ChannelView> =>
+      put: (
+        kind: ChannelKind,
+        name: string,
+        body: { agent: string; enabled?: boolean; config: Record<string, unknown>; description?: string },
+      ): Promise<ChannelView> =>
         this.adminCall<ChannelView>(`/channels/${enc(kind)}/${enc(name)}`, { method: 'PUT', body }),
       delete: (kind: ChannelKind, name: string): Promise<void> =>
         this.adminCall<unknown>(`/channels/${enc(kind)}/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
       /** Validate without sending anything: configuration, environment, grant, agent, a login at the provider. */
       test: (kind: ChannelKind, name: string): Promise<{ ok: boolean; checks: ChannelCheck[] }> =>
         this.adminCall<{ ok: boolean; checks: ChannelCheck[] }>(`/channels/${enc(kind)}/${enc(name)}/test`, { method: 'POST' }),
+      /** Rename a channel or change its description; its addresses carry the name (the id works in them too). */
+      patch: (kind: ChannelKind, ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/channels/${enc(kind)}/${enc(ref)}`, { method: 'PATCH', body }),
     },
     knowledge: {
       list: (): Promise<KnowledgeList> => this.adminCall<KnowledgeList>('/knowledge'),
@@ -584,6 +614,9 @@ export class EvokaiServer {
         this.adminCall(`/knowledge/${enc(name)}`, { method: 'PUT', body }),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/knowledge/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Rename it or change its description (`ref`: its name or its id); `references` says what followed. */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/knowledge/${enc(ref)}`, { method: 'PATCH', body }),
       /**
        * Upload a document. An unchanged file is not ingested again (`outcome: 'unchanged'`); the same content under
        * another name is refused with 409 `duplicate`.
@@ -640,6 +673,9 @@ export class EvokaiServer {
         this.adminCall(`/workflows/${enc(name)}`, { method: 'PUT', body: definition }),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/workflows/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Rename a workflow (runs follow) or change its description (a new version); `ref`: its name or its id. */
+      patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
+        this.adminCall<Renamed>(`/workflows/${enc(ref)}`, { method: 'PATCH', body }),
       /** Start a run now. */
       start: (name: string, body: WorkflowStart = {}): Promise<WorkflowRun> =>
         this.adminCall<WorkflowRun>(`/workflows/${enc(name)}/runs`, { method: 'POST', body: { input: {}, ...body } }),

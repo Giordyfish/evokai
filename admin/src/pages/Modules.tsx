@@ -4,6 +4,7 @@
  * When `EVOKAI_MODULES` sets them the page is read-only. A change asks for confirmation and writes an audit row.
  */
 import { useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type { EvokaiModule, ModulesView } from '@client/core/types'
 import { consoleJson, describe } from '../api'
@@ -53,8 +54,8 @@ function Switches({ view, onSaved }: { view: ModulesView; onSaved: (v: ModulesVi
     setDraft(next)
   }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setBusy(true)
     setError(null)
     try {
@@ -65,12 +66,27 @@ function Switches({ view, onSaved }: { view: ModulesView; onSaved: (v: ModulesVi
       setAsking(false)
       onSaved(v)
       await c.reloadMe()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  // Turning modules on or off keeps its own confirmation: the bar opens it instead of saving at once.
+  useUnsaved(changed, {
+    label: t('modules.title'),
+    save: async () => {
+      setAsking(true)
+      return false
+    },
+    discard: () => {
+      setDraft(view.enabled)
+      setAsking(false)
+      setError(null)
+    },
+  })
 
   return (
     <Panel title={t('modules.title')} actions={view.pinned ? <Tag tone="gold">{t('modules.fromConfig')}</Tag> : null}>

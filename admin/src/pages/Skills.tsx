@@ -8,6 +8,7 @@ import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, KV, Panel, Tag } from '../ui'
 import { Loads } from './common'
+import { NameMenu, RenameButton, useNaming } from './Naming'
 import { num, t } from '../i18n'
 
 /** SKILL.md: front matter (name, description) and the body. */
@@ -35,7 +36,16 @@ export function Skills({ app, id }: { app: ConsoleApplication; id: string | null
     const [skills, agents] = await Promise.all([api.admin.skills.list(), api.admin.agents.list()])
     return { skills, agents }
   }, [app.id])
-  if (id) return <Detail key={id} app={app} id={id} agents={list.data?.agents ?? []} />
+  const naming = useNaming()
+  const nameIt = (s: { id?: string; name: string; description: string }, all: string[], focus: 'name' | 'description') =>
+    naming.open({
+      target: { kind: 'skill', name: s.name, description: s.description, descriptionMax: 1024, descriptionRequired: true },
+      taken: all,
+      focus,
+      save: (patch) => api.admin.skills.patch(s.id ?? s.name, patch),
+      onDone: () => void list.reload(),
+    })
+  if (id) return <Detail key={id} app={app} id={id} agents={list.data?.agents ?? []} names={(list.data?.skills ?? []).map((x) => x.name)} />
   const add = (
     <Btn kind="pri" href={appHref(app.slug, 'skills', 'new')}>
       {t('skills.add')}
@@ -57,6 +67,7 @@ export function Skills({ app, id }: { app: ConsoleApplication; id: string | null
                       <th>{t('skills.agents')}</th>
                       <th class="r">{t('skills.files')}</th>
                       <th class="r">{t('skills.size')}</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
@@ -73,6 +84,13 @@ export function Skills({ app, id }: { app: ConsoleApplication; id: string | null
                           <td>{by.length ? by.map((x) => <Tag key={x} tone="vi">{x}</Tag>) : <Tag>{t('skills.unused')}</Tag>}</td>
                           <td class="num">{num(s.files ?? 0)}</td>
                           <td class="num">{bytes(s.size)}</td>
+                          <td class="menu-cell">
+                            <NameMenu
+                              name={s.name}
+                              onRename={() => nameIt(s, skills.map((x) => x.name), 'name')}
+                              onDescribe={() => nameIt(s, skills.map((x) => x.name), 'description')}
+                            />
+                          </td>
                         </tr>
                       )
                     })}
@@ -91,11 +109,12 @@ export function Skills({ app, id }: { app: ConsoleApplication; id: string | null
           )
         }
       </Loads>
+      {naming.dialog}
     </>
   )
 }
 
-function Detail({ app, id, agents }: { app: ConsoleApplication; id: string; agents: AgentDef[] }) {
+function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: string; agents: AgentDef[]; names: string[] }) {
   const c = useConsole()
   const api = forApp(app.id)
   const isNew = id === 'new'
@@ -103,6 +122,7 @@ function Detail({ app, id, agents }: { app: ConsoleApplication; id: string; agen
   const [text, setText] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const naming = useNaming()
   return (
     <Loads load={load} what={isNew ? t('what.newSkill') : id}>
       {(s) => {
@@ -114,7 +134,7 @@ function Detail({ app, id, agents }: { app: ConsoleApplication; id: string; agen
             setError(t('skills.needsFront'))
             return
           }
-          if (!isNew && parsed.name !== id) {
+          if (!isNew && s && parsed.name !== s.name) {
             setError(t('skills.nameFixed'))
             return
           }
@@ -146,15 +166,32 @@ function Detail({ app, id, agents }: { app: ConsoleApplication; id: string; agen
           }
         }
         const by = usedBy(agents, s?.name ?? '')
+        const rename = () =>
+          s &&
+          naming.open({
+            target: { kind: 'skill', name: s.name, description: s.description, descriptionMax: 1024, descriptionRequired: true },
+            taken: names,
+            save: (patch) => api.admin.skills.patch(s.id ?? s.name, patch),
+            onDone: (out) => {
+              setText(null)
+              void c.reloadApps()
+              if (out && out.name !== s.name) go(appHref(app.slug, 'skills', out.name))
+              else void load.reload()
+            },
+          })
         return (
           <>
+            {naming.dialog}
             <Hero
-              title={isNew ? t('skills.new') : id}
+              title={isNew ? t('skills.new') : (s?.name ?? id)}
               sub={s?.description ?? t('skills.newSub')}
               actions={
-                <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
-                  {t('common.save')}
-                </Btn>
+                <>
+                  {s ? <RenameButton onClick={rename} /> : null}
+                  <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
+                    {t('common.save')}
+                  </Btn>
+                </>
               }
             />
             {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}

@@ -3,6 +3,7 @@
  * panel on Permissions. A rule only adds a confirmation; the service checks every rule again when it is saved.
  */
 import { useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type { AskRule, AskRulesView, ConsoleApplication } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -146,8 +147,8 @@ function AppRules({ app, view, onSaved }: { app: ConsoleApplication; view: AskRu
   const [rows, setRows] = useState<RuleRow[]>(view.rules.map(toRow))
   const [saving, setSaving] = useState(false)
   const dirty = JSON.stringify(rulesOf(rows)) !== JSON.stringify(rulesOf(view.rules.map(toRow)))
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as HTMLElement
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as HTMLElement | undefined
     setSaving(true)
     try {
       const next = await api.admin.askRules.put(rulesOf(rows))
@@ -155,12 +156,15 @@ function AppRules({ app, view, onSaved }: { app: ConsoleApplication; view: AskRu
       done(btn)
       toast(t('ask.saved'), t('ask.savedSub'))
       onSaved(next)
+      return true
     } catch (err) {
       toast(t('ask.notSaved'), describe(err), null)
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(dirty, { label: t('ask.title'), save: () => save(), discard: () => setRows(view.rules.map(toRow)) })
   return (
     <Panel
       title={t('ask.title')}

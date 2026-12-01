@@ -8,17 +8,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from evokai import renames
 from evokai.agents.prompts import PageContext
 from evokai.api.deps import admin_app, services
+from evokai.api.renaming import ResourcePatch, apply
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.evals.checks import parse_checks
 from evokai.evals.runner import MAX_CASES, EvalLimit, shares, subject_of
 from evokai.identity.models import AppPrincipal
+from evokai.naming import MAX_DESCRIPTION, clean_description
 from evokai.services import Services
 from evokai.sessions.limits import eval_cap_usd
 
@@ -36,6 +39,8 @@ class CaseBody(BaseModel):
     checks: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     """contains, not_contains, regex, json_schema, tool_called, tool_not_called, rubric."""
     enabled: bool = True
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
+    """What the case checks, plain text; left out, the stored one stays."""
 
     @field_validator("checks")
     @classmethod
@@ -49,7 +54,9 @@ class CaseBody(BaseModel):
 
 def _case(c: m.EvalCase) -> dict[str, Any]:
     return {
+        "id": c.id,
         "name": c.name,
+        "description": c.description or "",
         "input": c.input,
         "page": c.page,
         "checks": c.checks or [],
@@ -63,6 +70,22 @@ async def _app(svc: Services, a: AppPrincipal) -> m.Application:
     if app is None:
         raise NotFound()
     return app
+
+
+async def _agent_ref(svc: Services, a: AppPrincipal, ref: str) -> str:
+    """An agent's name for a path that takes its name or its stable id.
+
+    Returns:
+        The name (the reference as it came when no agent has it).
+    """
+    return await svc.store.agents.name_of(a.application_id, ref) or ref
+
+
+async def _case_of(svc: Services, a: AppPrincipal, agent: str, ref: str) -> m.EvalCase | None:
+    cases = await svc.store.evals.cases(a.application_id, agent)
+    return next((c for c in cases if c.name == ref), None) or next(
+        (c for c in cases if c.id == ref), None
+    )
 
 
 async def _agent_exists(svc: Services, a: AppPrincipal, agent: str) -> m.AgentRecord:
@@ -79,6 +102,7 @@ async def list_cases(agent: str, svc: Svc, a: Admin) -> dict[str, Any]:
     Returns:
         items.
     """
+    agent = await _agent_ref(svc, a, agent)
     return {"items": [_case(c) for c in await svc.store.evals.cases(a.application_id, agent)]}
 
 
@@ -92,6 +116,7 @@ async def put_case(agent: str, name: str, body: CaseBody, svc: Svc, a: Admin) ->
     Raises:
         BadRequest: A bad name, or too many cases.
     """
+    agent = await _agent_ref(svc, a, agent)
     await _agent_exists(svc, a, agent)
     if not name.strip() or len(name) > 120:
         raise BadRequest("A case name has 1 to 120 characters.", code="case_name")
@@ -102,6 +127,9 @@ async def put_case(agent: str, name: str, body: CaseBody, svc: Svc, a: Admin) ->
     if page is not None and page.text and not page.path:
         # The prompt shows a page by its path: a page given by its text alone is the root.
         page = page.model_copy(update={"path": "/"})
+    described = (
+        {"description": clean_description(body.description)} if body.description is not None else {}
+    )
     await svc.store.evals.put_case(
         a.application_id,
         agent,
@@ -110,6 +138,7 @@ async def put_case(agent: str, name: str, body: CaseBody, svc: Svc, a: Admin) ->
         page=page.model_dump(exclude_none=True) if page else None,
         checks=body.checks,
         enabled=body.enabled,
+        **described,
     )
     return {"ok": True}
 
@@ -124,9 +153,51 @@ async def delete_case(agent: str, name: str, svc: Svc, a: Admin) -> dict[str, bo
     Raises:
         NotFound: Unknown case.
     """
-    if not await svc.store.evals.delete_case(a.application_id, agent, name):
+    agent = await _agent_ref(svc, a, agent)
+    known = await _case_of(svc, a, agent, name)
+    if known is None or not await svc.store.evals.delete_case(a.application_id, agent, known.name):
         raise NotFound()
     return {"ok": True}
+
+
+@router.patch("/agents/{agent}/evals/cases/{ref}")
+async def patch_case(
+    agent: str, ref: str, body: ResourcePatch, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Rename a test case or change its description; ``ref`` is its name or its id.
+
+    Past results keep the name the case had when they ran.
+
+    Returns:
+        id, name, description, before (the old name, when renamed).
+
+    Raises:
+        NotFound: Unknown agent or case.
+    """
+    agent = await _agent_ref(svc, a, agent)
+    case = await _case_of(svc, a, agent, ref)
+    if case is None:
+        raise NotFound("Unknown eval case.", code="unknown_case")
+    row = case
+
+    async def rename(new: str) -> renames.Renamed:
+        return await renames.rename_eval_case(svc, a.application_id, agent, row.id, new)
+
+    async def describe(text: str) -> None:
+        await svc.store.evals.describe_case(row.id, text)
+
+    return await apply(
+        request,
+        a,
+        "eval_case",
+        body,
+        ident=row.id,
+        name=row.name,
+        description=row.description or "",
+        rename=rename,
+        describe=describe,
+        target=lambda n: f"{agent}/{n}",
+    )
 
 
 class RunBody(BaseModel):
@@ -149,6 +220,7 @@ async def start_run(agent: str, body: RunBody, svc: Svc, a: Admin) -> dict[str, 
         BadRequest: No enabled case, or an unknown version.
         Conflict: A run of this agent is going.
     """
+    agent = await _agent_ref(svc, a, agent)
     app = await _app(svc, a)
     active = await _agent_exists(svc, a, agent)
     if not any(c.enabled for c in await svc.store.evals.cases(app.id, agent)):
@@ -191,6 +263,7 @@ async def try_agent(agent: str, body: TryBody, svc: Svc, a: Admin) -> dict[str, 
     Raises:
         Conflict: The eval budget is used up (``eval_budget``).
     """
+    agent = await _agent_ref(svc, a, agent)
     app = await _app(svc, a)
     active = await _agent_exists(svc, a, agent)
     try:
@@ -255,6 +328,7 @@ async def list_runs(agent: str, svc: Svc, a: Admin, limit: int = 30) -> dict[str
     Returns:
         items, and the eval budget used this month (share).
     """
+    agent = await _agent_ref(svc, a, agent)
     app = await _app(svc, a)
     runs = await svc.store.evals.runs(app.id, agent, max(1, min(limit, 100)))
     spent = await svc.store.usage.eval_spend(app.id, utcnow())

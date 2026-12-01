@@ -29,6 +29,8 @@ export interface PolicyChange {
 export interface PolicyTestCase {
   id: string
   name: string
+  /** What the test is about (`''` when none). */
+  description?: string
   input: string
   outcome: Outcome | null
   controls: Record<string, Outcome> | null
@@ -52,6 +54,8 @@ export interface SaveOptions {
 }
 export interface NewPolicyTest {
   name: string
+  /** Left out, the stored one stays. */
+  description?: string
   input: string
   outcome?: Outcome | null
   controls?: Record<string, Outcome> | null
@@ -66,6 +70,8 @@ export interface PolicyApi {
   copy(source: { system?: boolean; application?: string }, o: SaveOptions): Promise<Saved>
   tests(): Promise<{ items: PolicyTestCase[] }>
   addTest(t: NewPolicyTest): Promise<PolicyTestCase>
+  /** Replace a test: its name and description included (a rename keeps its id). */
+  putTest(id: string, t: NewPolicyTest): Promise<PolicyTestCase>
   deleteTest(id: string): Promise<{ ok: boolean }>
   run(): Promise<{ items: PolicyTestResult[]; passed: number; failed: number }>
 }
@@ -79,6 +85,7 @@ function policyApi(call: <T>(method: string, path: string, body?: unknown) => Pr
     copy: (source, o) => call('POST', `${base}/copy`, { ...source, ...o }),
     tests: () => call('GET', `${base}/tests`),
     addTest: (t) => call('POST', `${base}/tests`, t),
+    putTest: (id, t) => call('PUT', `${base}/tests/${encodeURIComponent(id)}`, t),
     deleteTest: (id) => call('DELETE', `${base}/tests/${encodeURIComponent(id)}`),
     run: () => call('POST', `${base}/tests/run`),
   }
