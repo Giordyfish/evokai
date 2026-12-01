@@ -4,6 +4,7 @@
  * key keep working whatever is set here, so a wrong provider never locks the console.
  */
 import { useState } from 'preact/hooks'
+import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConsoleUser, SsoConfig, SsoConfigView } from '@client/core/types'
 import { describe, root } from '../api'
@@ -62,15 +63,30 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
   const [rules, setRules] = useState(JSON.stringify(c?.roles ?? EXAMPLE_ROLES, null, 2))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const values = { issuer, clientId, secret, label, domains, emails, claim, mfa, rules }
+  const form = useSaved(values)
+  const discard = () => {
+    const s = form.saved
+    setIssuer(s.issuer)
+    setClientId(s.clientId)
+    setSecret(s.secret)
+    setLabel(s.label)
+    setDomains(s.domains)
+    setEmails(s.emails)
+    setClaim(s.claim)
+    setMfa(s.mfa)
+    setRules(s.rules)
+    setError(null)
+  }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     let roles: SsoConfig['roles']
     try {
       roles = JSON.parse(rules) as SsoConfig['roles']
     } catch {
       setError(t('access.rulesInvalid'))
-      return
+      return false
     }
     const body: SsoConfig = {
       issuer: issuer.trim(),
@@ -94,13 +110,17 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
       done(btn)
       toast(t('access.saved'), t('access.savedSub'))
       setSecret('')
+      form.mark({ ...values, secret: '' })
       onSaved(v)
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(form.changed, { label: t('page.access'), save: () => save(), discard })
   const reset = async () => {
     try {
       onSaved(await root.deployment.resetSsoConfig())

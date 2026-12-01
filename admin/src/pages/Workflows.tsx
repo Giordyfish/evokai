@@ -1,5 +1,6 @@
 /** Workflows: the list with their runs, the definition editor with its flow, and a run's step timeline. */
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type {
   ConsoleApplication,
@@ -238,6 +239,9 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
   const [outline, setOutline] = useState<WorkflowOutlineStep[]>(w?.outline ?? [])
   const [checked, setChecked] = useState<{ ok: boolean; version: string | null } | null>(null)
   const [busy, setBusy] = useState<'save' | 'run' | null>(null)
+  /** The text as last saved (or as it opened), in the format shown: the draft is unsaved while it differs. */
+  const [savedText, setSavedText] = useState(text)
+  const changed = text !== savedText
   const area = useRef<HTMLTextAreaElement>(null)
   const gutter = useRef<HTMLPreElement>(null)
 
@@ -260,40 +264,49 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
     api.admin.workflows
       .validate({ text, format })
       .then((v) => {
-        if (v.definition) setText(f === 'json' ? JSON.stringify(ordered(v.definition), null, 2) : toYaml(ordered(v.definition)))
+        if (v.definition) {
+          const next = f === 'json' ? JSON.stringify(ordered(v.definition), null, 2) : toYaml(ordered(v.definition))
+          // Another format of the same definition is not a change.
+          if (!changed) setSavedText(next)
+          setText(next)
+        }
         setFormat(f)
       })
       .catch(() => setFormat(f))
   }
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setBusy('save')
     try {
       const v = await api.admin.workflows.validate({ text, format })
       if (!v.ok || !v.definition) {
         setProblems(v.problems)
         toast(t('wf.notSaved'), t('wf.fixProblems', { n: v.problems.length }), null)
-        return
+        return false
       }
       const nm = String(v.definition.name ?? '')
       if (w && nm !== w.name) {
         setProblems([{ path: 'name', message: t('wf.nameFixed'), line: 1 }])
-        return
+        return false
       }
       const r = await api.admin.workflows.put(nm, v.definition)
       sparkle(btn)
       done(btn)
       toast(r.created ? t('wf.savedVersion', { version: r.version }) : t('wf.unchanged'), nm)
       await c.reloadApps()
+      setSavedText(text)
       if (!w) go(workflowHref(app.slug, nm))
       else onSaved()
+      return true
     } catch (err) {
       toast(t('wf.notSaved'), describe(err), null)
+      return false
     } finally {
       setBusy(null)
     }
   }
+  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText) })
 
   const runNow = async () => {
     if (!w) return

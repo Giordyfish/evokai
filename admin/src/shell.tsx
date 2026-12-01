@@ -54,6 +54,7 @@ import { toggleTheme, useDark } from './theme'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
 import { GuidesMenu, TourInvite, TourOverlay } from './tours/Tour'
 import { setTourEnv } from './tours/run'
+import { LeaveDialog, UnsavedBar, whenLeaving } from './unsaved'
 
 function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): ComponentChildren {
   // A page of a module that is off: its routes answer module_disabled, the page says why.
@@ -224,7 +225,8 @@ export function Shell({ route }: { route: Route }) {
         t('page.notFound'),
     ])
 
-  const signOut = async () => {
+  const signOut = () => whenLeaving(() => void signOutNow())
+  const signOutNow = async () => {
     try {
       await root.logout()
     } finally {
@@ -322,7 +324,7 @@ export function Shell({ route }: { route: Route }) {
           <Btn kind="ic sm ghost" label={t('common.toggleTheme')} onClick={() => toggleTheme()}>
             <Icon name={dark ? 'sun' : 'moon'} />
           </Btn>
-          <Btn kind="sm ghost" onClick={() => void signOut()}>
+          <Btn kind="sm ghost" onClick={signOut}>
             {t('shell.signOut')}
           </Btn>
         </div>
@@ -360,9 +362,11 @@ export function Shell({ route }: { route: Route }) {
           ) : null}
           {app && alerts.length ? <CostBanner app={app} alerts={alerts} /> : null}
           <div class={fresh ? 'freshwrap' : ''}>{page(route, app, c.me)}</div>
+          <UnsavedBar />
         </main>
       </div>
       {pal ? <Palette apps={c.apps} me={c.me} onClose={() => setPal(false)} /> : null}
+      <LeaveDialog />
       {appsOn ? <AssistantLauncher state={assistant} dark={dark} /> : null}
       <TourOverlay />
     </div>
@@ -470,7 +474,7 @@ function Palette({ apps, me, onClose }: { apps: ConsoleApplication[]; me: Consol
   const items = all.filter((x) => x[0]!.toLowerCase().includes(q.toLowerCase()))
   const pick = (href: string) => {
     onClose()
-    go(href)
+    whenLeaving(() => go(href))
   }
   return (
     <div class="scrim on" onClick={(e) => (e.target as Element).classList.contains('scrim') && onClose()}>

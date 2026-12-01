@@ -6,6 +6,7 @@
  */
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
+import { differs, useUnsaved } from '../unsaved'
 
 import type { Gateway, GatewayPerson, GatewayProvider, GatewayUsage, ProxySetup } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -461,8 +462,8 @@ function PersonEdit({ g, k, onDone, onSaved }: { g: Gateway; k: GatewayPerson; o
   const [email, setEmail] = useState(k.email ?? '')
   const [busy, setBusy] = useState(false)
   const bad = !!email.trim() && !isEmail(email)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     setBusy(true)
     try {
       await gateways.changePerson(g.id, k.id, { label: label.trim(), email: email.trim() })
@@ -470,12 +471,15 @@ function PersonEdit({ g, k, onDone, onSaved }: { g: Gateway; k: GatewayPerson; o
       toast(t('gw.personSaved'), label.trim(), null)
       onDone()
       await onSaved()
+      return true
     } catch (err) {
       toast(t('gw.personNotSaved'), describe(err), null)
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(differs({ label, email }, { label: k.label, email: k.email ?? '' }), { label: k.label, save: () => save(), discard: onDone })
   return (
     <tr>
       <td>
@@ -553,20 +557,42 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
   const [dp, setDp] = useState(JSON.stringify(g.dataProtection ?? {}, null, 2))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
+  const saved = {
+    providers: g.providers,
+    models: g.allowedModels.join(', '),
+    perDay: g.tokensPerDay ? String(g.tokensPerDay) : '',
+    perMonth: g.tokensPerMonth ? String(g.tokensPerMonth) : '',
+    active: g.status === 'active',
+    dp: JSON.stringify(g.dataProtection ?? {}, null, 2),
+  }
+  const changed = isOwner && differs({ providers, models, perDay, perMonth, active, dp }, saved)
+  const discard = () => {
+    setProviders(saved.providers)
+    setModels(saved.models)
+    setPerDay(saved.perDay)
+    setPerMonth(saved.perMonth)
+    setActive(saved.active)
+    setDp(saved.dp)
+    setError(null)
+  }
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
     const cap = (s: string): number | null => {
       const n = Number(s.replace(/[\s.,]/g, ''))
       return s.trim() === '' ? 0 : Number.isFinite(n) && n >= 0 ? n : null
     }
     const day = cap(perDay)
     const month = cap(perMonth)
-    if (day === null || month === null) return setError(t('gw.capInvalid'))
+    if (day === null || month === null) {
+      setError(t('gw.capInvalid'))
+      return false
+    }
     let protection: Record<string, unknown>
     try {
       protection = dp.trim() ? (JSON.parse(dp) as Record<string, unknown>) : {}
     } catch {
-      return setError(t('gw.dpInvalid'))
+      setError(t('gw.dpInvalid'))
+      return false
     }
     setBusy(true)
     setError(null)
@@ -582,14 +608,18 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
       sparkle(btn)
       toast(t('gw.saved'), g.name)
       await reload()
+      return true
     } catch (err) {
       setError(describe(err))
+      return false
     } finally {
       setBusy(false)
     }
   }
+  useUnsaved(changed, { label: t('gw.settings'), save: () => save(), discard })
   return (
     <Panel
+      changed={changed}
       title={t('gw.settings')}
       actions={
         isOwner ? (

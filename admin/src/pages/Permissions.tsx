@@ -4,6 +4,7 @@
  */
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
+import { useUnsaved } from '../unsaved'
 
 import type { ConsoleApplication, GrantChange, GrantItem, GrantValue, GrantView, ModelGrant } from '@client/core/types'
 import { describe, forApp } from '../api'
@@ -201,9 +202,9 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
   }
   const hasOverrides = (g: { items: GrantItem[] }) => g.items.some((x) => isSet(x) || (x.children ?? []).some(isSet))
 
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
-    if (!staged.size) return
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    if (!staged.size) return true
     setSaving(true)
     try {
       const v = await forApp(app.id).admin.grants.change([...staged.values()])
@@ -213,12 +214,15 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
       done(btn)
       toast(t('perms.saved'), t('perms.savedSub'))
       await c.reloadApps()
+      return true
     } catch (err) {
       toast(t('perms.notSaved'), describe(err), null)
+      return false
     } finally {
       setSaving(false)
     }
   }
+  useUnsaved(staged.size > 0, { label: t('tab.perms'), save: () => save(), discard: () => setStaged(new Map()) })
 
   const prov = (x: GrantItem) =>
     isSet(x) ? (
