@@ -16,7 +16,7 @@ import { done, Fx, HAT, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { rulesOf, toRow, type RuleRow } from '../askRules'
 import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
-import { Btn, Field, Hero, KV, Panel, StatusTag, Switch, Tag } from '../ui'
+import { Btn, DevNote, Field, Hero, KV, Panel, StatusTag, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { RulesEditor } from './AskRules'
 import { ParamsForm } from './ModuleParams'
@@ -463,6 +463,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           onInput={(e) => set({ instructions: e.currentTarget.value })}
         />
         <div class="hint">{t('ag.insHint')}</div>
+        <DevNote>{t('ag.insDev')}</DevNote>
         {!isNew && isLegacy(base) ? (
           <p class="hint">
             <Tag tone="warn">{t('tpl.legacy')}</Tag> {t('tpl.legacyHint')}
@@ -564,7 +565,12 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           <Field
             label={t('ag.outputCap')}
             id="ag-out"
-            hint={t('ag.outputCapHint', { n: String(inheritedCap) })}
+            hint={
+              <>
+                {t('ag.outputCapHint', { n: String(inheritedCap) })}
+                <DevNote>{t('ag.outputCapDev')}</DevNote>
+              </>
+            }
           >
             <input
               id="ag-out"
@@ -715,8 +721,10 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
               !clientGranted(g, 'confirm'),
             )}
             <p class="hint">{t('ag.confirmCardHint')}</p>
+            <DevNote>{t('ag.confirmCardDev')}</DevNote>
             <h4>{t('ag.customTools')}</h4>
             <p class="hint">{t('ag.customToolsHint')}</p>
+            <DevNote>{t('ag.customToolsDev')}</DevNote>
             {toolRows.map((r, i) => {
               const edit = (patch: Partial<ClientToolRow>) => setToolRows(toolRows.map((x, j) => (j === i ? { ...x, ...patch } : x)))
               const issue = toolIssues[i]
@@ -1081,7 +1089,15 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             <input class="in mono" value={draft.voice?.voice_id ?? ''} onInput={(e) => set({ voice: { ...draft.voice, voice_id: e.currentTarget.value } })} />
           </Field>
         </div>
-        <Field label={t('ag.filler')} hint={t('ag.fillerHint')}>
+        <Field
+          label={t('ag.filler')}
+          hint={
+            <>
+              {t('ag.fillerHint')}
+              <DevNote>{t('ag.fillerDev')}</DevNote>
+            </>
+          }
+        >
           <input
             class="in"
             value={draft.voice?.fillers?.['*'] ?? ''}
@@ -1103,6 +1119,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
         <p class="hint" style="margin:0 0 10px">
           {t('ag.outNote')}
         </p>
+        <DevNote>{t('ag.outDev')}</DevNote>
         <textarea class="in" spellcheck={false} style="min-height:340px" value={schemaText} onInput={(e) => setSchemaText(e.currentTarget.value)} />
       </Panel>
     ),
