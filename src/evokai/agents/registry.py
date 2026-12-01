@@ -6,6 +6,7 @@ from evokai.agents.definitions import AgentDef
 from evokai.core.errors import NotFound
 from evokai.core.util import TtlCache
 from evokai.db.repositories import Store
+from evokai.naming import is_id
 
 
 class AgentRegistry:
@@ -26,7 +27,8 @@ class AgentRegistry:
 
         Args:
             application_id: Owner application.
-            name: Agent name.
+            name: Agent name, or the agent's stable id (``evokai.naming``): callers may address
+                an agent by its id, which a rename keeps.
 
         Returns:
             The definition.
@@ -40,11 +42,15 @@ class AgentRegistry:
             if hit:
                 return hit
         row = await self.store.agents.active(application_id, name)
+        if not row and is_id(name):
+            known = await self.store.agents.name_of(application_id, name)
+            row = await self.store.agents.active(application_id, known) if known else None
         if not row:
             raise NotFound("Agente sconosciuto.", code="unknown_agent")
         agent = AgentDef.model_validate({**row.definition, "version": row.version})
         self._active.set((application_id, name), row.version)
         self._versions.set((application_id, name, row.version), agent)
+        self._versions.set((application_id, row.name, row.version), agent)
         return agent
 
     def invalidate(self, application_id: str, name: str) -> None:

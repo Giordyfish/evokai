@@ -86,12 +86,18 @@ class SiteError(ValueError):
         self.message = message
 
 
+MAX_SITE_NOTE = 500
+"""Characters of a site's description."""
+
+
 @dataclass(frozen=True)
 class Site:
     """A listed site and its action."""
 
     host: Host
     action: str
+    description: str = ""
+    """Why it is listed (plain text, the console's note); the proxy never reads it."""
 
     @property
     def entry(self) -> str:
@@ -102,9 +108,12 @@ class Site:
         """The site as stored.
 
         Returns:
-            ``{"host": ..., "action": ...}``.
+            ``{"host": ..., "action": ...}``, and ``description`` when it has one.
         """
-        return {"host": self.entry, "action": self.action}
+        out = {"host": self.entry, "action": self.action}
+        if self.description:
+            out["description"] = self.description
+        return out
 
 
 def public_suffix(name: str) -> bool:
@@ -252,7 +261,9 @@ def _site(item: Any, seen: set[tuple[str, bool]]) -> Site:
     if key in seen:
         raise SiteError("proxy_site_duplicate", f"{entry}: listed twice.")
     seen.add(key)
-    return Site(host, action)
+    note = item.get("description")
+    note = " ".join(note.split())[:MAX_SITE_NOTE] if isinstance(note, str) else ""
+    return Site(host, action, note)
 
 
 def effective(settings: Any, stored: Any) -> list[Site]:

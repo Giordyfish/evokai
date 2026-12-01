@@ -250,7 +250,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     claims: dict[str, Any] = {
         "aud": app.application_id,
         "sub": body.subject,
-        "agt": body.agent,
+        "agt": agent.name,  # the name, also when the caller gave the agent's id
         "cid": conversation_id,
         "tags": body.tags,
         "ven": engine,

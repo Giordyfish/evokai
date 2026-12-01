@@ -121,6 +121,7 @@ nav:
       - Security assessment: security-assessment.md
   - Reference:
       - Configuration: configuration.md
+      - Names, ids and descriptions: naming.md
       - Modules: modules.md
       - Deployment: deployment.md
       - Running on Azure: azure.md

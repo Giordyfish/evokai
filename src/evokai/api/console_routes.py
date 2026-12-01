@@ -44,6 +44,7 @@ from evokai.identity.models import AppPrincipal
 from evokai.llm.suggestions import suggestions
 from evokai.mcp.client import McpClient
 from evokai.mcp.registry import status_of, tool_info
+from evokai.naming import clean_description
 from evokai.services import Services
 from evokai.sessions.limits import app_shares, caps_set, month_cap_usd, share_pct
 from evokai.version import __version__
@@ -285,7 +286,11 @@ class NewApplication(BaseModel):
     """A new application."""
 
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
+    """A technical handle that never changes: config files, SSO rules and addresses use it."""
     name: str = Field(min_length=1, max_length=120)
+    """The name people read; it can change later."""
+    description: str = Field(default="", max_length=1_200)
+    """What the application is for, plain text (1,000 characters at most)."""
     monthly_cap_usd: float | None = Field(default=None, ge=0)
     daily_cap_usd: float | None = Field(default=None, ge=0)
     allowed_origins: list[str] = Field(default_factory=list)
@@ -305,6 +310,7 @@ async def applications(svc: Svc) -> dict[str, Any]:
                 "id": a.id,
                 "slug": a.slug,
                 "name": a.name,
+                "description": a.description or "",
                 "status": a.status,
                 "storage_mode": a.storage_mode,
                 "monthly_cap_usd": a.monthly_cap_usd,
@@ -328,6 +334,7 @@ async def create_application(body: NewApplication, svc: Svc, request: Request) -
     if await svc.store.applications.by_slug(body.slug, kind=None):
         raise Conflict("An application with this slug already exists.", code="slug_taken")
     fields = body.model_dump(exclude={"slug", "name"}, exclude_none=True)
+    fields["description"] = clean_description(body.description)
     actor = deployment_actor(request, svc)
     app = await svc.store.applications.create(body.slug, body.name, by=actor.actor, **fields)
     keys = {}
@@ -454,7 +461,7 @@ async def parse_skill(body: SkillText, _login: ConsoleUser) -> dict[str, Any]:
 
 @router.get("/v1/admin/agents/{name}/versions", dependencies=[APPS])
 async def agent_versions(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
-    """Every version of an agent, newest first (for history and diffs).
+    """Every version of an agent, newest first (for history and diffs); its name or its id.
 
     Returns:
         items: version, active, createdAt, createdBy (``config``, ``operator`` or an admin key's
@@ -463,6 +470,7 @@ async def agent_versions(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     Raises:
         NotFound: No such agent.
     """
+    name = await svc.store.agents.name_of(a.application_id, name) or name
     rows = await svc.store.agents.versions(a.application_id, name)
     if not rows:
         raise NotFound()
@@ -793,6 +801,7 @@ async def _card(svc: Services, app: m.Application, now: datetime) -> dict[str, A
         "id": app.id,
         "slug": app.slug,
         "name": app.name,
+        "description": app.description or "",
         "status": app.status,
         "storageMode": app.storage_mode,
         "voiceEngine": defaults.get("voice_engine", "browser"),
@@ -1093,6 +1102,8 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         raise NotFound()
     d = app.defaults or {}
     spec: dict[str, Any] = {"slug": app.slug, "name": app.name}
+    if app.description:
+        spec["description"] = app.description
     settings = (
         ("monthly_cap_usd", app.monthly_cap_usd),
         ("daily_cap_usd", app.daily_cap_usd),
@@ -1129,10 +1140,16 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
     spec.update({k: v for k, v in settings if v is not None and k not in shadowed})
     servers = []
     for s in await svc.store.mcp_servers.all(app.id):
+        described = {"description": s.description} if s.description else {}
         if s.connector:
-            servers.append({"name": s.name, "connector": s.connector, "config": s.config or {}})
+            servers.append({
+                "name": s.name,
+                **described,
+                "connector": s.connector,
+                "config": s.config or {},
+            })
             continue
-        server: dict[str, Any] = {"name": s.name, "url": s.url, "auth": s.auth}
+        server: dict[str, Any] = {"name": s.name, **described, "url": s.url, "auth": s.auth}
         if s.auth == "secret":
             server["secret_env"] = "EVOKAI_MCP_" + s.name.upper().replace("-", "_") + "_SECRET"
         if s.timeout_seconds != DEFAULT_MCP_TIMEOUT:
@@ -1140,10 +1157,13 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         if s.tool_prefix:
             server["tool_prefix"] = s.tool_prefix
         servers.append(server)
-    agents = [
-        AgentDef.model_validate(r.definition).model_dump(mode="json", exclude_defaults=True)
-        for r in await svc.store.agents.active_all(app.id)
-    ]
+    agents = []
+    for r in await svc.store.agents.active_all(app.id):
+        agent = AgentDef.model_validate(r.definition).model_dump(mode="json", exclude_defaults=True)
+        if r.description:
+            # Kept with the agent, not in its definition (the file sets it the same way).
+            agent = {"name": agent.pop("name"), "description": r.description, **agent}
+        agents.append(agent)
     grants: dict[str, dict[str, Any]] = {}
     sections = {kind: section for section, kind in YAML_SECTIONS.items()}
     for r in await svc.store.grants.all(app.id):

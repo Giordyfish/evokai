@@ -164,6 +164,8 @@ class ProxySite(BaseModel):
     which does not match ``example.com`` itself)."""
     action: str
     """``block`` (the proxy refuses it) or ``pass`` (tunnelled unread, only counted)."""
+    description: str | None = Field(default=None, max_length=500)
+    """Why the site is listed, plain text (the console shows it; the proxy never reads it)."""
 
 
 class ProxySettings(BaseModel):
@@ -218,7 +220,10 @@ async def put_proxy_settings(
     if body.sites is not None:
         try:
             listed = [
-                x.as_dict() for x in sites.parse([x.model_dump() for x in body.sites], strict=True)
+                x.as_dict()
+                for x in sites.parse(
+                    [x.model_dump(exclude_none=True) for x in body.sites], strict=True
+                )
             ]
         except sites.SiteError as e:
             raise BadRequest(e.message, code=e.code) from e

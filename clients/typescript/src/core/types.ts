@@ -23,6 +23,32 @@ export type AgentDef = Schemas['AgentDef']
  * confirmation of another list nor of a tool that changes data.
  */
 export type AskRule = Schemas['AskRule']
+/** A rename, a new description, or both (what is left out stays). */
+export interface ResourcePatch {
+  name?: string
+  description?: string
+}
+/** What a rename or a new description did. */
+export interface Renamed {
+  /** The stable id (unchanged). */
+  id: string
+  name: string
+  description: string
+  /** The old name, when it changed. */
+  before?: string
+  /** What followed the new name, one line each (`agent desk: new version 1a2b3c`). */
+  references: string[]
+}
+/** An agent as the admin API lists it: its definition, active version, stable id and description. */
+export type AgentItem = AgentDef & {
+  version: string
+  /** The agent's stable id, the same on every version: it never changes, a rename included. */
+  id?: string
+  /** What the agent is for (kept with the agent, not in its definition: no new version). */
+  description?: string
+  /** Who saved the active version: `config` (the config file), `operator`, or an admin key's id. */
+  createdBy?: string | null
+}
 export type AppPatch = Omit<Schemas['AppPatch'], 'messages'> & { messages?: Partial<Record<LimitMessageKey, string>> | null }
 export type KeyRequest = Schemas['KeyRequest']
 export type McpServerBody = Schemas['McpServerBody']
@@ -599,8 +625,11 @@ export interface VoiceInfo {
 }
 export interface Application {
   id: string
+  /** A fixed handle (config files, single sign-on rules, addresses); the name can change. */
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   /** The old monthly cap in USD: it applies while `caps` sets no application month. */
   monthly_cap_usd: number
   daily_cap_usd: number | null
@@ -987,7 +1016,10 @@ export interface ApiKeyInfo {
   id: string
   kind: 'srv' | 'adm'
   prefix: string
+  /** The key's name. */
   label: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   createdAt: string
   lastUsedAt: string | null
   revoked: boolean
@@ -997,7 +1029,11 @@ export interface ApiKeyInfo {
 export type McpStatus = 'ok' | 'slow' | 'down'
 export interface McpToolInfo { name: string; description: string; readOnly: boolean | null; destructive: boolean | null; mutating: boolean }
 export interface McpServerInfo {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   url: string
   auth: 'forward_user' | 'secret' | 'none'
   hasSecret: boolean
@@ -1020,6 +1056,8 @@ export interface McpServerInfo {
 /** A ready connector an application can enable, with the JSON Schema of its configuration. */
 export interface ConnectorKind { kind: string; title: string; schema: Record<string, unknown> }
 export interface SkillInfo {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
   description: string
   size: number
@@ -1062,6 +1100,8 @@ export interface SkillDetail extends Omit<SkillInfo, 'files' | 'scripts'> {
  * parameter schema, and optionally a lookup table (`data`) its text reads with `{{lookup data <parameter>}}`.
  */
 export interface PromptVersion {
+  /** The prompt's stable id, the same on every version. */
+  id?: string
   name: string
   version: number
   text: string
@@ -1187,6 +1227,8 @@ export interface ConsoleApplication {
   id: string
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   status: string
   storageMode: StorageMode
   voiceEngine: VoiceEngineKind
@@ -1382,6 +1424,8 @@ export interface Gateway {
   id: string
   slug: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   status: 'active' | 'disabled'
   providers: GatewayProvider[]
   /** Model names or globs; empty: every model of the enabled providers. */
@@ -1462,6 +1506,8 @@ export interface ProxySetup {
 export interface ProxySite {
   host: string
   action: 'block' | 'pass'
+  /** Why it is listed (500 characters at most); the proxy never reads it. */
+  description?: string
 }
 /**
  * The `proxy` console setting (it overrides `EVOKAI_PROXY_ALLOWED_ORGS`, `_UNIDENTIFIED`, `_DEFAULT_GATEWAY`,
@@ -1753,7 +1799,11 @@ export type EvalCheck =
   | { type: 'rubric'; rubric: string }
 
 export interface EvalCase {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   input: string
   page: PageContext | null
   checks: EvalCheck[]
@@ -1761,6 +1811,8 @@ export interface EvalCase {
   updatedAt: string
 }
 export interface EvalCaseBody {
+  /** Left out, the stored one stays. */
+  description?: string
   input: string
   page?: PageContext | null
   checks?: EvalCheck[]
@@ -2006,6 +2058,8 @@ export type DocumentStatus = 'queued' | 'ingesting' | 'ready' | 'failed'
 
 /** A knowledge base with its document counts. */
 export interface KnowledgeBase {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   name: string
   title: string
   description: string
@@ -2151,6 +2205,8 @@ export interface WorkflowOutlineStep {
 }
 
 export interface WorkflowSummary {
+  /** The workflow's stable id, the same on every version. */
+  id?: string
   name: string
   title: string
   description: string
@@ -2343,8 +2399,12 @@ export type ChannelKind = 'email' | 'teams' | 'slack'
 
 /** A channel for the console: its configuration, the endpoints to copy, its environment and status. */
 export interface ChannelView {
+  /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
+  id?: string
   kind: ChannelKind
   name: string
+  /** What it is for, plain text (`''` when none). */
+  description?: string
   agent: string
   enabled: boolean
   config: Record<string, unknown>
