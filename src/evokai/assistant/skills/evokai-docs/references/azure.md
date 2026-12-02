@@ -283,3 +283,41 @@ Keep the ingress **internal** (the environment's virtual network): the applicati
 its server key and its front end reaches Evokai through it, as on AWS. The console (`{EVOKAI_BASE_PATH}/admin/`) must
 not be public: reach it through the virtual network (a jump host or a VPN), or turn it off with
 `EVOKAI_ADMIN_UI_ENABLED=false`. The health probe is `{EVOKAI_BASE_PATH}/health` on port 8787.
+
+### 6. The gateway proxy
+
+The [proxy](gateway-proxy.md) runs as its own container app, in an environment with a virtual network (external TCP
+ingress needs one), from the same image ([recommended topology](gateway-proxy.md#recommended-topology)):
+
+- its own user-assigned identity (here `evokai-proxy`), with Key Vault Secrets User on the CA key's secret and the
+  three it needs to start, and AcrPull: the API's identity gets no access to the CA key;
+- TCP ingress on 3128, 2 or more replicas, TCP probes on 3128;
+- `EVOKAI_PROXY_CA_KEY` only here; `EVOKAI_PROXY_CA_CERT` here and on the API.
+
+```bash
+PID=/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ManagedIdentity/userAssignedIdentities/evokai-proxy
+KV=https://<vault>.vault.azure.net/secrets
+az containerapp create -g <rg> -n evokai-proxy --environment <vnet env> \
+  --image <registry>/evokai:<tag> --registry-server <registry> --registry-identity $PID \
+  --user-assigned $PID --command evokai --args proxy \
+  --ingress external --transport tcp --target-port 3128 --exposed-port 3128 \
+  --min-replicas 2 --max-replicas 4 --cpu 1 --memory 2Gi \
+  --secrets "signing=keyvaultref:$KV/evokai-signing,identityref:$PID" \
+            "encryption=keyvaultref:$KV/evokai-encryption,identityref:$PID" \
+            "database=keyvaultref:$KV/evokai-database-url,identityref:$PID" \
+            "proxy-ca-key=keyvaultref:$KV/evokai-proxy-ca-key,identityref:$PID" \
+            "proxy-ca-cert=keyvaultref:$KV/evokai-proxy-ca-cert,identityref:$PID" \
+  --env-vars EVOKAI_SIGNING_KEY=secretref:signing EVOKAI_ENCRYPTION_KEY=secretref:encryption \
+             EVOKAI_DATABASE_URL=secretref:database EVOKAI_PROXY=on \
+             EVOKAI_PROXY_CA_KEY=secretref:proxy-ca-key EVOKAI_PROXY_CA_CERT=secretref:proxy-ca-cert \
+             AZURE_CLIENT_ID=<evokai-proxy client id>
+```
+
+`az containerapp create` sets no probes: add TCP probes on port 3128 (liveness, readiness and startup) with
+`az containerapp update --yaml`, as in [health probes](https://learn.microsoft.com/en-us/azure/container-apps/health-probes).
+On the API app, set `EVOKAI_PROXY_CA_CERT` (the same secret), `EVOKAI_PROXY_PUBLIC_ADDRESS` (the proxy's ingress host
+name and `:3128`, or a DNS name pointing at it) and `EVOKAI_PROXY_EGRESS_IPS`; the API serves the PAC and the root.
+For the providers' IP allowlists, give the environment's subnet a NAT gateway with a static public address. Where the
+PCs come from known networks, restrict the proxy's ingress to them (`az containerapp ingress access-restriction set`):
+the ingress sees the PC's address even though the proxy does not; check that the rules apply to your TCP ingress, as
+Microsoft documents them without saying.
