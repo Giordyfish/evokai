@@ -207,6 +207,8 @@ class EvokaiAddon:
         learn = self.proxy.learns(r.method, host, path)
         if learn:
             flow.metadata["evokai_learn"] = learn
+        if self.proxy.confirms(host) and r.headers.get("authorization"):
+            flow.metadata["evokai_confirm"] = True
         adapter = self.proxy.adapter(r.method, host, path)
         if adapter is None:
             r.stream = True
@@ -315,6 +317,12 @@ class EvokaiAddon:
             except ValueError:
                 body = b""
             await self.proxy.learn(learn, _request(flow), 200, body)
+        if flow.metadata.get("evokai_confirm") and 200 <= flow.response.status_code < 300:
+            # The upstream accepted the login: its claims may now be bound to it.
+            try:
+                await self.proxy.confirm(_request(flow))
+            except Exception as e:
+                log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
         await self._finish(
             flow, "forwarded" if flow.response.status_code < 400 else "upstream_error"
         )

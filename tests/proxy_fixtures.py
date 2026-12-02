@@ -17,6 +17,9 @@ ACCOUNT = "00000000-0000-4000-8000-000000000001"
 CONV = "00000000-0000-4000-8000-0000000000c1"
 SESSION = "cse_00000000fake"
 SESSION_KEY = "fake-session-cookie-0123456789abcdef"
+ACCESS_TOKEN = "fake-access"
+"""Claude Code's OAuth access token, as the token answer issues it."""
+OTHER_ACCESS_TOKEN = "fake-access-of-someone-else"
 EMAIL = "ada@example.com"
 SECRET = "AKIA" + "IOSFODNN7EXAMPLE"
 """AWS's own documentation example key."""
@@ -75,7 +78,7 @@ def token_answer(email: str = EMAIL, account: str = ACCOUNT, org: str = ORG) -> 
     """Claude Code's OAuth token answer (``POST platform.claude.com/v1/oauth/token``)."""
     return {
         "token_type": "Bearer",
-        "access_token": "fake-access",
+        "access_token": ACCESS_TOKEN,
         "refresh_token": "fake-refresh",
         "expires_in": 28800,
         "scope": "user:inference user:profile",

@@ -39,6 +39,7 @@ from evokai.gateway.proxy.catalogue import provider_of
 from evokai.gateway.proxy.identity import (
     Claims,
     Key,
+    anthropic_key,
     claude_ai_key,
     copilot_key,
     openai_identity,
@@ -64,16 +65,18 @@ def surface(req: Request, kind: str) -> str:
     return "desktop_chat" if ("Electron" in ua or "Claude" in ua) else "web_chat"
 
 
-def org_of(req: Request) -> str | None:
-    """The organisation a claude.ai request states.
+def org_of(req: Request) -> tuple[str, ...]:
+    """The organisations a claude.ai request names: its path's, then its header's.
+
+    Both are checked: a header naming an allowed organisation cannot stand in for another one
+    in the path (the one claude.ai serves the request for), nor the other way round.
 
     Returns:
-        ``x-organization-uuid``, else the one in the path, else None.
+        The one in the path and ``x-organization-uuid``, without repeats (maybe none).
     """
-    if value := req.header("x-organization-uuid").strip():
-        return value
     found = _ORG_IN_PATH.match(req.path)
-    return found.group(1) if found else None
+    named = (found.group(1) if found else "", req.header("x-organization-uuid").strip())
+    return tuple(dict.fromkeys(o for o in named if o))
 
 
 class _ClaudeAi(Adapter):
@@ -350,12 +353,15 @@ class Mask(Adapter):
     def key(self, req: Request) -> Key | None:
         """The session's key on the request's provider.
 
-        A claude.ai cookie, a ChatGPT login or a Copilot token.
+        A claude.ai cookie (Claude Code's credential on the Anthropic API), a ChatGPT login or
+        a Copilot token.
 
         Returns:
             The key, or None.
         """
         provider = provider_of(req.host)
+        if provider == "anthropic" and req.host == "api.anthropic.com":
+            return anthropic_key(req.header("authorization"), req.header("x-api-key"))
         if provider == "anthropic":
             return claude_ai_key(req.all("cookie"), org_of(req))
         if provider == "openai":

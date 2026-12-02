@@ -7,8 +7,10 @@
 - ``anthropic.count_tokens``: ``POST .../v1/messages/count_tokens`` carries the same text (a leak
   the probe found): a refusal answers ``{"input_tokens": <estimate>}`` without forwarding.
 
-The session key is the account uuid in ``metadata.user_id``; the account's e-mail and
-organisation come from ``GET /api/oauth/profile``.
+The session key is the credential the request sends (the OAuth access token, or an API key);
+the account's e-mail and organisation come from ``GET /api/oauth/profile`` answered for it, or from
+the token answer that issued it. The account uuid in ``metadata.user_id`` is only a hint that must
+match.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from evokai.gateway.proxy.adapters.base import (
     Verdict,
     json_answer,
 )
-from evokai.gateway.proxy.identity import Key, account_from_user_id
+from evokai.gateway.proxy.identity import Key, account_from_user_id, anthropic_key
 from evokai.gateway.proxy.texts import Texts
 
 HOST = "api.anthropic.com"
@@ -146,16 +148,23 @@ class Messages(Adapter):
         return method == "POST" and host == HOST and path == self.path
 
     def key(self, req: Request) -> Key | None:
-        """The account uuid in ``metadata.user_id``.
+        """The credential the request sends (``Authorization``, else ``x-api-key``).
 
         Returns:
             The key, or None.
         """
+        return anthropic_key(req.header("authorization"), req.header("x-api-key"))
+
+    def account_hint(self, req: Request) -> str | None:
+        """The account uuid in ``metadata.user_id``: it must be the credential's account.
+
+        Returns:
+            The uuid, or None.
+        """
         try:
-            account = account_from_user_id(req.json())
+            return account_from_user_id(req.json())
         except FormatUnknown:
             return None
-        return Key("anthropic", "account", account) if account else None
 
     def inspect(self, req: Request) -> Inspection | None:
         """The newest user turn and the tool results since the last assistant message.

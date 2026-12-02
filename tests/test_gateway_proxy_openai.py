@@ -63,22 +63,22 @@ def test_a_chatgpt_login_names_the_user_the_email_and_the_account() -> None:
     found = identity.openai_identity(bearer(fx.chatgpt_jwt(email="Ada@Example.com")))
     assert found is not None
     key, claims = found
-    assert key == identity.Key("openai", "user", fx.CHATGPT_USER, fx.CHATGPT_ACCOUNT)
+    token = fx.chatgpt_jwt(email="Ada@Example.com")
+    # The key is the credential sent (stored as a digest), never the user its claims name.
+    assert key == identity.Key("openai", "jwt", token, fx.CHATGPT_ACCOUNT)
     assert claims == identity.Claims("ada@example.com", fx.CHATGPT_USER, fx.CHATGPT_ACCOUNT)
-    # The token is never the key's value: only the user it names (stored as a digest).
-    assert fx.chatgpt_jwt() not in key.value
+    assert token not in key.digest
     # An API key names nobody; no token, no key.
     api = identity.openai_identity("Bearer sk-fake")
     assert api is not None and api[0].kind == "api_key" and api[1] is None
     assert identity.openai_identity("") is None
 
 
-def test_a_copilot_token_is_keyed_on_its_tid() -> None:
-    assert identity.copilot_tid(fx.copilot_token()) == fx.COPILOT_TID
+def test_a_copilot_token_is_keyed_whole() -> None:
     assert identity.copilot_key(bearer(fx.copilot_token())) == identity.Key(
-        "github", "tid", fx.COPILOT_TID
+        "github", "copilot", fx.copilot_token()
     )
-    assert identity.copilot_key("Bearer opaque") == identity.Key("github", "token", "opaque")
+    assert identity.copilot_key("Bearer opaque") == identity.Key("github", "copilot", "opaque")
     assert identity.github_key(f"token {fx.GITHUB_TOKEN}") == identity.Key(
         "github", "token", fx.GITHUB_TOKEN
     )
@@ -87,9 +87,10 @@ def test_a_copilot_token_is_keyed_on_its_tid() -> None:
         fx.EMAIL,
         fx.GITHUB_LOGIN,
         "a,b",
-        fx.COPILOT_TID,
     )
-    assert identity.from_copilot_token(fx.copilot_token_answer()) == fx.COPILOT_TID
+    assert identity.from_copilot_token(fx.copilot_token_answer()) == identity.Key(
+        "github", "copilot", fx.copilot_token()
+    )
 
 
 # Codex over WebSocket
@@ -225,7 +226,7 @@ def test_copilot_chat_reads_user_and_tool_messages_and_answers_in_chunks() -> No
     found = a.inspect(r)
     assert found is not None and found.text == "tool result\nnewest" and found.surface == "copilot"
     assert a.key(req("POST", host, "/x", authorization=bearer(fx.copilot_token()))) == (
-        identity.Key("github", "tid", fx.COPILOT_TID)
+        identity.Key("github", "copilot", fx.copilot_token())
     )
     events = sse_events(a.refuse(r, found, Texts(), "no").body)
     assert events[0]["object"] == "chat.completion.chunk"
@@ -386,6 +387,50 @@ async def test_a_codex_frame_is_recorded_rewritten_or_answered(gate: Gate) -> No
     assert [(r.outcome, r.surface, r.status) for r in rows] == [("blocked", "codex", 101)]
 
 
+async def test_a_chatgpt_login_is_bound_only_once_the_upstream_accepted_it(gate: Gate) -> None:
+    from evokai.gateway.proxy.identity import IdentityBook
+
+    def stored(token: str) -> Any:
+        key, _ = identity.openai_identity(bearer(token)) or (None, None)
+        assert key is not None
+        return IdentityBook(gate.env.svc.db).lookup(key)  # no caches: what the database holds
+
+    # Mallory forges a token that claims Ada: it stands for this request only.
+    forged = fx.chatgpt_jwt(user="user-mallory")
+    d = await gate.send(codex_http("hello", token=forged))
+    assert d.pending is not None and d.pending.person.label == "Ada"
+    assert await stored(forged) is None  # nothing bound before the upstream answered
+    # The upstream refused it: no 2xx, no confirm, still nothing bound.
+    # Ada's genuine token: bound once a 2xx answer confirmed it.
+    token = fx.chatgpt_jwt()
+    await gate.proxy.confirm(codex_http("hello", token=token))
+    b = await stored(token)
+    assert b is not None and b.email == fx.EMAIL and b.org_id == fx.CHATGPT_ACCOUNT
+    # A WebSocket the upstream opened is accepted: its claims are bound at the first message.
+    other = fx.chatgpt_jwt(email="stranger@example.com")
+    adapter = gate.proxy.frame_adapter("chatgpt.com", CODEX)
+    assert adapter is not None
+    await gate.proxy.frame(codex_upgrade(other), adapter, frame(fx.codex_create("hello")))
+    assert (await stored(other)).email == "stranger@example.com"
+
+
+async def test_a_copilot_token_stating_a_colleagues_tid_is_not_theirs(gate: Gate) -> None:
+    await learn_github(gate, "/copilot_internal/user", fx.copilot_user())
+    await learn_github(gate, "/copilot_internal/v2/token", fx.copilot_token_answer())
+    assert (await gate.send(copilot_chat("hello"))).verdict is None
+    # Same tid, another MAC: a token GitHub never minted through the proxy.
+    forged = fx.copilot_token().replace("fakemac", "forged")
+    r = req(
+        "POST",
+        "api.business.githubcopilot.com",
+        "/chat/completions",
+        fx.copilot_chat("hello"),
+        authorization=bearer(forged),
+    )
+    d = await gate.send(r)
+    assert d.verdict is not None and b"does not recognise this account yet" in d.verdict.body
+
+
 async def test_chatgpt_web_is_rewritten(gate: Gate) -> None:
     await gate.policy({"modes": {"input.secrets": "enforce"}})
     r = req(
@@ -458,6 +503,7 @@ async def test_a_github_login_without_email_finds_a_person_labelled_with_it(env:
 async def test_copilot_organisations_are_checked(env: Env) -> None:
     gate = await _gate(env, ("github",), proxy_allowed_orgs={"github": ["example-org"]})
     await learn_github(gate, "/copilot_internal/user", fx.copilot_user(orgs=("x", "example-org")))
+    await learn_github(gate, "/copilot_internal/v2/token", fx.copilot_token_answer())
     assert (await gate.send(copilot_chat("hello"))).verdict is None
     await learn_github(gate, "/copilot_internal/user", fx.copilot_user(orgs=("other-org",)))
     gate.proxy.book._hits._items.clear()
@@ -467,6 +513,7 @@ async def test_copilot_organisations_are_checked(env: Env) -> None:
 
 async def test_a_completion_with_a_secret_gets_no_suggestion_and_one_event(gate: Gate) -> None:
     await learn_github(gate, "/copilot_internal/user", fx.copilot_user())
+    await learn_github(gate, "/copilot_internal/v2/token", fx.copilot_token_answer())
     await gate.policy({"modes": {"input.secrets": "enforce"}})
     for prompt in ("aws = ", "aws = boto3"):
         r = req(
@@ -562,3 +609,29 @@ async def test_end_to_end_codex_http_and_copilot(tmp_path: Path) -> None:
             ("copilot", "blocked", 0, 0),
             ("copilot", "forwarded", 321, 4),
         ]
+
+
+async def test_end_to_end_only_an_accepted_login_is_bound(tmp_path: Path) -> None:
+    from evokai.gateway.proxy.identity import IdentityBook
+
+    async with stack(tmp_path, ("openai",)) as s, s.client() as pc:
+        book = IdentityBook(s.gate.env.svc.db)
+        me = "https://chatgpt.com/backend-api/me"
+        forged = fx.chatgpt_jwt(user="user-mallory")
+        s.up.refused_auth.add(bearer(forged))
+        r = await pc.get(me, headers={"authorization": bearer(forged)})
+        assert r.status_code == 401
+        key, _ = identity.openai_identity(bearer(forged)) or (None, None)
+        assert key is not None and await book.lookup(key) is None
+        token = fx.chatgpt_jwt()
+        r = await pc.get(me, headers={"authorization": bearer(token)})
+        assert r.status_code == 200
+        key, _ = identity.openai_identity(bearer(token)) or (None, None)
+        assert key is not None
+        # The answer streams to the PC before the engine's response hook binds: wait for it.
+        b = None
+        for _ in range(100):
+            if (b := await IdentityBook(s.gate.env.svc.db).lookup(key)) is not None:
+                break
+            await asyncio.sleep(0.05)
+        assert b is not None and b.email == fx.EMAIL
