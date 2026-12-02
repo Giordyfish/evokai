@@ -130,6 +130,11 @@ def build_services(
     from evokai.core import modules
 
     modules.configure(settings)
+    from evokai.connectors import base as connector_base
+    from evokai.core import outbound
+
+    outbound.configure(settings)
+    connector_base.configure(settings)
     http = http or httpx.AsyncClient(
         timeout=httpx.Timeout(30, connect=5), limits=httpx.Limits(max_connections=100)
     )

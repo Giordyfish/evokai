@@ -388,6 +388,17 @@ class Settings(BaseSettings):
     granted attachments and its agent has them on, 2 MB otherwise. Agents set lower limits."""
     knowledge_max_file_mb: int = Field(default=20, ge=1, le=200)
     """Largest document accepted (upload, address or connector), in megabytes."""
+    connector_secret_envs: list[str] = Field(default_factory=list)
+    """Environment variables connectors may read their secrets from: names, or patterns such as
+    ``CRM_*``. Variables reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model
+    providers' keys...) are never given, whatever the list says. Empty: a configuration saved
+    through the admin API may name none; one from a config file may name any variable that is not
+    reserved (as before, with a warning)."""
+    outbound_private_allow: list[str] = Field(default_factory=list)
+    """Hosts (a domain allows its subdomains) and networks (CIDR) that MCP servers, the OpenAPI
+    and IMAP connectors and the console's SSO provider may reach on a private address (loopback,
+    private, link-local, shared). Empty: public addresses only. ``["*"]``: no check (development).
+    Cloud metadata addresses are always refused (``evokai.core.outbound``)."""
     knowledge_fetch_allow: list[str] = Field(default_factory=list)
     """Domains documents may be fetched from by address (``example.org`` also allows its
     subdomains). Empty: fetching by address is off."""

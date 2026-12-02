@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import jsonschema
 
+from evokai.core import outbound
 from evokai.observability.logging import provider_operation
 from evokai.version import __version__
 
@@ -134,7 +135,16 @@ class McpClient:
         }
         if self._session:
             headers["Mcp-Session-Id"] = self._session
-        res = await self.http.post(self.url, json=body, headers=headers, timeout=self.timeout)
+        # The address is the application's choice: checked and pinned (``evokai.core.outbound``).
+        res = await outbound.request(
+            self.http,
+            "POST",
+            self.url,
+            json=body,
+            headers=headers,
+            timeout=self.timeout,
+            what=f"MCP server {self.name}",
+        )
         if sid := res.headers.get("mcp-session-id"):
             self._session = sid
         if res.status_code in (401, 403):
