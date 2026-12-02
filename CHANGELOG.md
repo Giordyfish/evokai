@@ -8,6 +8,32 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- `evokai proxy` runs as 2 or more replicas. Cowork's bridge, which carries no credential, is attributed to the
+  person of the Cowork session its opening request names (`cse_...`), learned when that person's claude.ai cookie
+  used the session with a 2xx answer and shared by every replica through the database. On SIGTERM a replica drains:
+  it stops accepting connections, lets the open ones finish for `EVOKAI_PROXY_DRAIN_SECONDS` (default 25), writes a
+  last heartbeat saying it stopped and exits. Records written off the request's path are bounded (5,000 pending per
+  process; past that a record is dropped and counted).
+- OpenTelemetry metrics of the proxy (with `EVOKAI_OTEL_ENABLED`, service `<EVOKAI_SERVICE_NAME>-proxy`):
+  `evokai.proxy.verdicts`, `evokai.proxy.refusals`, `evokai.proxy.upstream_first_byte_ms`,
+  `evokai.proxy.open_connections`, and `evokai.gateway.writes_dropped`.
+- The console's **Proxy** page lists each replica with its state (running, draining, stopped, silent) and its open
+  connections.
+
+### Changed
+
+- A PC's network address no longer stands for anyone unless `EVOKAI_PROXY_ADDRESS_IDENTITY=on`. Behind Azure
+  Container Apps' TCP ingress every connection reaches the proxy from the environment's Envoy (measured on stage:
+  `100.100.0.x`, never the PC's address), so the bridge's "identity seen last from the same PC" could be any
+  colleague's. Off (the default), the bridge needs its Cowork session, the check page does not list identities, and
+  "PCs seen" shows `-`. On, the identity per address is shared by the replicas through the database. What to do: keep
+  it off behind Container Apps, a load balancer that replaces the source address or a shared NAT.
+- Proxy heartbeats every 10 seconds instead of 60: a dead replica shows as not running after 30 seconds instead of
+  180, one that exits cleanly at once. Heartbeats of replicas gone for good (a replica's name changes at each
+  restart) are deleted once they hold no site attempts of the last 7 days.
+
 ### Security
 
 - The proxy keys every identity on a digest of the credential a request actually sends, never on what the request

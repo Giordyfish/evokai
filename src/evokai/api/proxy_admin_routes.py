@@ -117,7 +117,9 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
 
     Returns:
         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
-        (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
+        (the running ones and those gone for less than an hour, with their state and open
+        connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
+        no instance counts PCs),
         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
         last 7 days), settings, gateways, catalogue, canEdit.
 
@@ -133,14 +135,16 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
     names = {g.id: g.name for g in gws}
     beats = await status.heartbeats(svc.db)
     day = await status.last_day(svc.db, names)
-    day["pcs"] = sum(b["pcs24h"] for b in beats if b["running"])
+    counted = [b["pcs24h"] for b in beats if b["running"] and b["pcs24h"] is not None]
+    # None: no running instance counts PCs (the addresses it sees are not the PCs' own).
+    day["pcs"] = sum(counted) if counted else None
     s = svc.settings
     return {
         "switch": s.proxy,
         "configured": bool((s.proxy_public_address or "").strip() and s.proxy_ca_cert),
         "publicAddress": (s.proxy_public_address or "").strip() or None,
         "running": any(b["running"] for b in beats),
-        "instances": beats,
+        "instances": [{k: v for k, v in b.items() if k != "sites"} for b in beats if b["listed"]],
         "providers": await _enabled(svc),
         "pacFallback": s.proxy_pac_fallback,
         "lastDay": day,

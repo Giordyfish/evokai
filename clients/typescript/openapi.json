@@ -13338,7 +13338,7 @@
     },
     "/agent/v1/admin/proxy": {
       "get": {
-        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
         "operationId": "proxy_status_agent_v1_admin_proxy_get",
         "responses": {
           "200": {

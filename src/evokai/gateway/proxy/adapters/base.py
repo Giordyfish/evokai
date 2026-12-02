@@ -261,7 +261,9 @@ class FrameAdapter:
     provider: ClassVar[str] = ""
     gateway_provider: ClassVar[str] = ""
     by_address: ClassVar[bool] = False
-    """The WebSocket carries no session of its own: the identity seen last from the same PC."""
+    """The WebSocket carries no credential of its own: the person of the Cowork session it names
+    (``session``), else, only with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``, the identity seen last
+    from the same PC."""
     event_surface: ClassVar[str] = ""
     """The surface named in the security events (empty: the inspection's)."""
     masks: ClassVar[str] = ""
@@ -282,6 +284,14 @@ class FrameAdapter:
             The key, or None.
         """
         raise NotImplementedError
+
+    def session(self, upgrade: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces name none)
+        """The Cowork session the opening request names (``by_address`` adapters).
+
+        Returns:
+            The session id, or None.
+        """
+        return None
 
     def claims(self, upgrade: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
         """The account the opening request states itself.

@@ -764,8 +764,10 @@ async def test_the_status_page_counts_the_last_day_and_reads_heartbeats(gate: Ga
     env = gate.env
     v = (await env.client.get(PROXY, headers=OP)).json()
     assert v["running"] is False and v["instances"] == [] and v["canEdit"] is True
-    assert v["lastDay"]["requests"] == 0 and v["lastDay"]["pcs"] == 0
-    # A recognised person from a PC, a refusal recorded, an alert.
+    assert v["lastDay"]["requests"] == 0 and v["lastDay"]["pcs"] is None  # no instance counts PCs
+    # A recognised person from a PC (counted only where addresses are the PCs' own), a refusal
+    # recorded, an alert.
+    gate.proxy.book.by_address = True
     await gate.learn_cli()
     await gate.policy({"modes": {"input.secrets": "enforce"}})
     assert (await gate.send(cli_message(f"key {fx.SECRET}"))).verdict is not None
@@ -1091,9 +1093,16 @@ async def test_end_to_end_the_bridge_tool_result_is_replaced(tmp_path: Path) -> 
         await s.gate.policy({"modes": {"input.secrets": "enforce"}})
         async with s.client() as pc:
             await pc.get("https://claude.ai/api/account", headers={"cookie": cookie()})
+            # Cowork's session, used with Ada's cookie and accepted by claude.ai.
+            url = f"https://claude.ai/v1/code/sessions/{fx.SESSION}/events"
+            r = await pc.post(url, json=fx.cowork_body("hello"), headers={"cookie": cookie()})
+            assert r.status_code == 200
+        await s.gate.env.svc.gateway.idle()  # the session is bound off the request's path
         ctx = client_ssl(s.ca.root)
         async with websockets.connect(
-            "wss://bridge.claudeusercontent.com/bridge", proxy=s.url, ssl=ctx
+            f"wss://bridge.claudeusercontent.com/bridge?session_id={fx.SESSION}",
+            proxy=s.url,
+            ssl=ctx,
         ) as ws:
             await ws.send(fx.bridge_result("plain file").decode())
             assert "plain file" in str(await asyncio.wait_for(ws.recv(), 5))

@@ -1541,9 +1541,23 @@ export interface ProxyStatus {
   switch: 'on' | 'off'
   configured: boolean
   publicAddress: string | null
-  /** At least one instance wrote a heartbeat in the last three minutes. */
+  /** At least one instance wrote a heartbeat in the last 30 seconds (and has not stopped). */
   running: boolean
-  instances: Array<{ instance: string; at: string; providers: string[]; port: number | null; pcs24h: number; running: boolean }>
+  /**
+   * Each replica's heartbeat: the running ones, and those that stopped or went silent less than an hour ago.
+   * `pcs24h` and `connections` are null when the instance does not count them.
+   */
+  instances: Array<{
+    instance: string
+    at: string
+    state: 'running' | 'draining' | 'stopped' | 'silent'
+    running: boolean
+    listed: boolean
+    connections: number | null
+    providers: string[]
+    port: number | null
+    pcs24h: number | null
+  }>
   providers: string[]
   pacFallback: 'block' | 'direct'
   lastDay: {
@@ -1552,8 +1566,8 @@ export interface ProxyStatus {
     people: number
     /** Accounts (e-mails) the proxy saw. */
     accounts: number
-    /** Network addresses with a recognised person, from the running instances. */
-    pcs: number
+    /** Network addresses with a recognised person, from the running instances; null when none counts them. */
+    pcs: number | null
     unidentifiedRecorded: number
     unidentifiedRefused: number
     surfaces: Record<string, number>
