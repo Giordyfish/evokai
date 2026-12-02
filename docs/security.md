@@ -608,6 +608,28 @@ SSRF-safe (allow-listed domains, public addresses only, pinned, no redirects) an
 HMAC signature with a recent timestamp. Conditions and templates are parsed by a small evaluator over JSON values, never
 `eval`: no attributes, no calls but a fixed list of filters, no underscore names, bounded sizes.
 
+### Addresses applications choose
+
+An MCP server's URL, the OpenAPI connector's document and API, the IMAP connector's host and the console's SSO
+provider are chosen by whoever configures them, so Evokai never lets them point inside the deployment (LLM06, SSRF):
+
+- only `http` and `https`, without credentials in the address; a URL is checked when it is saved and again before
+  every request;
+- the host is resolved and every address it resolves to must be public: loopback, private, link-local, shared and
+  reserved addresses are refused unless the operator allows the host (a domain allows its subdomains) or its network
+  in `EVOKAI_OUTBOUND_PRIVATE_ALLOW`, for example the internal addresses of the deployment's own MCP servers
+  (`["internal.<environment>.<region>.azurecontainerapps.io", "10.0.0.0/16"]` on Azure Container Apps);
+- the cloud metadata services (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `168.63.129.16`, ...) are
+  refused whatever the list says;
+- the request goes to the checked address itself (the TLS name and `Host` stay the host's), so a second DNS answer
+  cannot redirect it, and redirects are never followed;
+- Evokai's own admin MCP server (`EVOKAI_INTERNAL_URL`, which the built-in assistant calls on this machine) is always
+  allowed; `["*"]` turns the check off for a development machine.
+
+Connectors read their secrets only from variables the operator lists (`EVOKAI_CONNECTOR_SECRET_ENVS`), never from
+those reserved to the deployment ([connector secrets](connectors/README.md#secrets)), and the audit log records every
+change of an MCP server or connector (`mcp_server.put`, configuration included: names of variables, never values).
+
 ### Connections and channels
 
 [Connections](connectors/connections.md) let an agent act as a person in Microsoft 365, Google Workspace, GitHub,

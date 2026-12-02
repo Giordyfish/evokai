@@ -36,6 +36,8 @@ from evokai.audio.speech.waiting import WaitPhrasesDef, built_in_phrases, deploy
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import describe as describe_connectors
 from evokai.connectors import validate as validate_connector
+from evokai.connectors.base import check_env_names
+from evokai.core import outbound
 from evokai.core.caps import (
     LEGACY,
     CapsSpec,
@@ -992,6 +994,20 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     }
 
 
+def _mcp_shown(row: m.McpServerRecord) -> dict[str, Any]:
+    """An MCP server as the audit log keeps it.
+
+    Never a secret; a connector's configuration in full (names of environment variables, never
+    their values).
+
+    Returns:
+        The fields.
+    """
+    if row.connector:
+        return {"connector": row.connector, "config": row.config or {}}
+    return {"url": row.url, "auth": row.auth, "hasSecret": bool(row.secret_encrypted)}
+
+
 @router.put("/mcp-servers/{name}")
 async def put_mcp(
     name: str, body: McpServerBody, svc: Svc, a: Admin, request: Request
@@ -1003,19 +1019,33 @@ async def put_mcp(
 
     Raises:
         BadRequest: auth=secret without a secret (a server that has one keeps it when the body
-            leaves it out), neither or both of url and connector, or an invalid connector
-            configuration (a secret in clear among them).
+            leaves it out), neither or both of url and connector, an address the outbound policy
+            refuses (``outbound_address``), or an invalid connector configuration (a secret in
+            clear, an environment variable a connector may not read, ``spec_file``).
     """
     name = await by_id(svc, m.McpServerRecord, a.application_id, name)
     if (body.url is None) == (body.connector is None):
         raise BadRequest("Give a url or a connector.", code="mcp_target")
+    if body.url is not None:
+        await outbound.check(body.url, "The MCP server's url")
     described = (
         {"description": clean_description(body.description)} if body.description is not None else {}
     )
     if body.worker and (body.connector or body.auth != "secret"):
         raise BadRequest("A capability worker is a url with auth=secret.", code="worker")
+    existing = next(
+        (x for x in await svc.store.mcp_servers.all(a.application_id) if x.name == name), None
+    )
     if body.connector:
         validate_connector(body.connector, body.config)
+        # Through the API a connector names only the variables the operator listed, and never
+        # reads a file: the operator's config file is where a document path may come from.
+        check_env_names(body.config, svc.settings.connector_secret_envs, listed_only=True)
+        if (body.config or {}).get("spec_file"):
+            raise BadRequest(
+                "spec_file is only for the operator's config file: give spec_url or spec.",
+                code="connector",
+            )
         await svc.store.mcp_servers.put(
             a.application_id,
             name,
@@ -1030,10 +1060,20 @@ async def put_mcp(
             **described,
         )
         svc.mcp.forget(a.application_id)
+        await audit.record(
+            request,
+            a,
+            "mcp_server.put",
+            target=name,
+            before=_mcp_shown(existing) if existing else None,
+            after={
+                "connector": body.connector,
+                "config": body.config or {},
+                "timeout_seconds": body.timeout_seconds,
+                "tool_prefix": body.tool_prefix,
+            },
+        )
         return {"ok": True}
-    existing = next(
-        (x for x in await svc.store.mcp_servers.all(a.application_id) if x.name == name), None
-    )
     kept = existing.secret_encrypted if existing and existing.auth == "secret" else None
     if body.auth == "secret" and not body.secret and not kept:
         raise BadRequest("auth=secret needs a secret.", code="secret")
@@ -1068,9 +1108,7 @@ async def put_mcp(
         a,
         "mcp_server.put",
         target=name,
-        before={"url": existing.url, "auth": existing.auth, "hasSecret": bool(kept)}
-        if existing
-        else None,
+        before=_mcp_shown(existing) if existing else None,
         after={**shown, "tool_prefix": body.tool_prefix, "hasSecret": bool(encrypted)},
     )
     return {"ok": True}

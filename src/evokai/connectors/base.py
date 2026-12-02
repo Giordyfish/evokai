@@ -8,13 +8,17 @@ confirmations). Every connector:
 - is read-only unless ``writes: true``; its write tools are annotated destructive, so a turn stops
   for the user's confirmation before any of them runs, and server runs never get them;
 - reads its secrets from environment variables named in the configuration (keys ending in
-  ``_env``); a configuration that carries a secret in clear is refused;
+  ``_env``); a configuration that carries a secret in clear is refused, and so is a variable
+  reserved to the deployment (``RESERVED_ENV_PREFIXES``) or, once the operator lists them in
+  ``EVOKAI_CONNECTOR_SECRET_ENVS``, one not on the list (the admin API requires the list);
 - limits what it reaches (tables, operations and hosts, folders) and how much it returns.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import logging
 import os
 import re
 from abc import ABC, abstractmethod
@@ -25,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from evokai.core.errors import BadRequest, ConfigError
 from evokai.mcp.client import McpTool, ToolResult
+
+log = logging.getLogger("evokai.connectors")
 
 SECRET_KEY = re.compile(
     r"(secret|password|passwd|token|api_?key|private_?key|credential|dsn)$", re.I
@@ -52,18 +58,169 @@ def plaintext_secrets(config: Any, path: str = "") -> list[str]:
     return found
 
 
+RESERVED_ENV_PREFIXES = (
+    "EVOKAI_",
+    "AWS_",
+    "AZURE_",
+    "ARM_",
+    "MSI_",
+    "IDENTITY_",
+    "ECS_",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_API_KEY",
+    "GEMINI_",
+    "VERTEX",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "MISTRAL_",
+    "COHERE_",
+    "GROQ_",
+    "XAI_",
+    "DEEPSEEK_",
+    "HF_",
+    "HUGGING",
+    "ELEVENLABS_",
+    "DEEPGRAM_",
+    "LANGFUSE_",
+    "LOGFIRE_",
+    "OTEL_",
+    "SENTRY_",
+    "APPLICATIONINSIGHTS_",
+    "KUBERNETES_",
+    "GITHUB_",
+    "ACTIONS_",
+    "REDIS",
+    "POSTGRES",
+    "PGPASS",
+    "PGUSER",
+    "PGHOST",
+    "DATABASE_URL",
+)
+"""Environment variables a connector never reads, whatever the allow-list says: the deployment's
+own settings and keys, cloud and model provider credentials, the runtime's own services."""
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,119}$")
+_unlisted_warned: set[str] = set()
+_allow: list[str] | None = None
+
+
+def configure(settings: Any) -> None:
+    """Set the process's allow-list from the settings (the services do).
+
+    Args:
+        settings: ``evokai.core.config.Settings``.
+    """
+    global _allow
+    _allow = list(settings.connector_secret_envs)
+
+
+def allowed_envs() -> list[str]:
+    """``EVOKAI_CONNECTOR_SECRET_ENVS`` (from the environment when the services did not set it).
+
+    Returns:
+        Names and patterns.
+    """
+    if _allow is None:
+        from evokai.core.config import get_settings
+
+        return list(get_settings().connector_secret_envs)
+    return _allow
+
+
+def reserved_env(name: str) -> bool:
+    """Whether an environment variable is one a connector may never read.
+
+    Returns:
+        True for the names in ``RESERVED_ENV_PREFIXES`` (case-insensitive).
+    """
+    upper = name.upper()
+    return any(upper.startswith(p) for p in RESERVED_ENV_PREFIXES)
+
+
+def _listed(name: str, allow: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern.strip()) for pattern in allow if pattern.strip())
+
+
+def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None:
+    """Why a connector may not read an environment variable, if it may not.
+
+    Args:
+        name: The variable a configuration names.
+        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS`` (names, or patterns such as ``CRM_*``).
+        listed_only: Refuse a name the list does not have even when the list is empty (a
+            configuration saved through the admin API).
+
+    Returns:
+        The reason, or None when it may.
+    """
+    if not _ENV_NAME.match(name):
+        return f"{name!r} is not an environment variable name"
+    if reserved_env(name):
+        return f"{name} is reserved to the deployment and never given to a connector"
+    if (allow or listed_only) and not _listed(name, allow):
+        return f"{name} is not in EVOKAI_CONNECTOR_SECRET_ENVS"
+    return None
+
+
+def env_names(config: Any) -> list[str]:
+    """The environment variables a configuration names (values of keys ending in ``_env``).
+
+    Returns:
+        The names, in order.
+    """
+    found: list[str] = []
+    if isinstance(config, dict):
+        for k, v in config.items():
+            if str(k).endswith("_env") and isinstance(v, str) and v:
+                found.append(v)
+            else:
+                found += env_names(v)
+    elif isinstance(config, list):
+        for v in config:
+            found += env_names(v)
+    return found
+
+
+def check_env_names(config: Any, allow: list[str], *, listed_only: bool) -> None:
+    """Refuse a configuration that names an environment variable a connector may not read.
+
+    Raises:
+        BadRequest: With every refused name and why (``connector_env``).
+    """
+    problems = [
+        r for n in env_names(config) if (r := env_refusal(n, allow, listed_only=listed_only))
+    ]
+    if problems:
+        raise BadRequest(
+            "; ".join(problems) + ". The operator lists the variables connectors may read in "
+            "EVOKAI_CONNECTOR_SECRET_ENVS.",
+            code="connector_env",
+        )
+
+
 def secret(name: str | None, what: str) -> str:
     """A secret from the environment variable a configuration names.
+
+    The variable must not be reserved to the deployment (``RESERVED_ENV_PREFIXES``) and, when the
+    operator set ``EVOKAI_CONNECTOR_SECRET_ENVS``, must be on it.
 
     Returns:
         The value.
 
     Raises:
-        ConfigError: No variable named, or it is empty.
+        ConfigError: No variable named, one a connector may not read, or it is empty.
     """
+    allow = allowed_envs()
+    if name and (why := env_refusal(name, allow, listed_only=False)):
+        raise ConfigError(f"{what}: {why}")
     value = os.environ.get(name or "", "") if name else ""
     if not value:
         raise ConfigError(f"{what}: set the environment variable {name or '(none named)'}")
+    if not allow and name not in _unlisted_warned:
+        _unlisted_warned.add(name or "")
+        log.warning(
+            "connector_secret_env_unlisted",
+            extra={"env": name, "hint": "list it in EVOKAI_CONNECTOR_SECRET_ENVS"},
+        )
     return value
 
 

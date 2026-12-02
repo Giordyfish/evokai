@@ -8,6 +8,33 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Security
+
+- Connectors no longer read any environment variable a configuration names. A tenant could set
+  `auth.secret_env: EVOKAI_SIGNING_KEY` on an OpenAPI connector with a `base_url` of its choice (the deployment's key
+  sent to its server), or `dsn_env: EVOKAI_DATABASE_URL` on a SQL connector (every application's data). Variables
+  reserved to the deployment (`EVOKAI_*`, `AWS_*`, `AZURE_*`, model providers' keys, `DATABASE_URL`, ...) are never
+  given; the admin API accepts only variables the operator lists in the new `EVOKAI_CONNECTOR_SECRET_ENVS` (names or
+  patterns), and once the list is set a connector reads nothing else at run time.
+- Addresses applications choose cannot reach inside the deployment (SSRF). MCP server URLs (checked when saved and
+  before every request), the OpenAPI connector's `spec_url`, `base_url` and calls, the IMAP connector's host and the
+  console's SSO discovery, keys and token endpoints go only to public addresses, pinned to the checked address and
+  without redirects; private ranges only where the operator allows them in the new `EVOKAI_OUTBOUND_PRIVATE_ALLOW`
+  (hosts or CIDR networks), cloud metadata addresses never.
+- The OpenAPI connector's `spec_file` (a path on the service's disk) is refused through the admin API and must be a
+  `.json`, `.yaml` or `.yml` file.
+- A connector's registration or change is now in the audit log (`mcp_server.put`, with its configuration).
+
+### Changed
+
+- **Upgrading.** A deployment whose MCP servers, OpenAPI or IMAP connectors or SSO provider are on private
+  addresses (an internal network, Azure Container Apps internal ingress, `localhost` on a developer machine) sets
+  `EVOKAI_OUTBOUND_PRIVATE_ALLOW` to those hosts or networks (`["*"]` on a developer machine), or their calls are
+  refused. Connectors saved through the console or the admin API need their variables in
+  `EVOKAI_CONNECTOR_SECRET_ENVS` to be saved again; connectors from a config file keep working without the list
+  (each variable read is logged as `connector_secret_env_unlisted`) until it is set. A connector that names a reserved
+  variable stops working: give the secret another name.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added
