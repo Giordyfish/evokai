@@ -55,7 +55,8 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
                        <----------------- streamed as it arrives <------------------------ answer
 ```
 
-- **Own process, same image.** `evokai proxy` runs from the image of the API, on the same database. The network engine
+- **Own process, same image.** `evokai proxy` runs from the image of the API, on the same database, as its own app
+  with 2 or more replicas ([recommended topology](#recommended-topology)). The network engine
   is [mitmproxy](https://mitmproxy.org) (MIT) used as a library behind one module (`evokai.gateway.proxy.engine`),
   pinned in the `evokai[proxy]` extra that the published images include.
 - **Only the catalogue.** A `CONNECT` to any host outside the catalogue gets 403: the proxy is never an open proxy
@@ -357,6 +358,42 @@ Codex (with a gateway that enables OpenAI) takes the root from `CODEX_CA_CERTIFI
 ```bash
 HTTPS_PROXY=http://127.0.0.1:3128 CODEX_CA_CERTIFICATE=/tmp/proxy-ca/root.crt codex exec "reply only: ok"
 ```
+
+## Recommended topology
+
+```
+                                   ┌─ proxy app: `evokai proxy`, 2+ replicas ─┐
+PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP probes    │── fixed egress IP ──> providers
+ │                                 └──────────────┬───────────────────────────┘
+ │                                                │ one Postgres (and Redis, for exact per minute caps)
+ └── HTTPS: /proxy.pac, /proxy/ca.crt ──> API app (console, gateways; no CA key)
+```
+
+- **Its own app or process.** Run `evokai proxy` from the same image as its own deployment (on Container Apps: its own
+  container app with the command `evokai proxy`), never inside the API's process or container. A proxy restart or
+  scale-out then never touches the API, and the API never needs the CA key.
+- **TCP ingress on the proxy's port.** PCs speak to the proxy as an explicit HTTP proxy (`CONNECT`), which an HTTP
+  ingress cannot carry: give the proxy a TCP ingress on `EVOKAI_PROXY_PORT` (3128). External only when PCs off the
+  company network must reach it (with the providers' IP allowlists, that is what keeps a laptop at home on the
+  policy); internal when every PC comes through the company network or a VPN. TCP ingress hides the PC's address from
+  the proxy: keep `EVOKAI_PROXY_ADDRESS_IDENTITY` off ([More than one replica](#more-than-one-replica)).
+- **Its own identity, the CA key only there.** The proxy's managed identity reads the intermediate CA's key (a Key
+  Vault secret, referenced as `EVOKAI_PROXY_CA_KEY`) and the secrets it needs to start: `EVOKAI_DATABASE_URL`,
+  `EVOKAI_SIGNING_KEY`, `EVOKAI_ENCRYPTION_KEY`. The API's identity must not be able to read the CA key; the API gets
+  only `EVOKAI_PROXY_CA_CERT` (public: the intermediate and the root). The proxy needs no operator key, single sign-on
+  secret, model or voice key and never migrates the database (`EVOKAI_AUTO_MIGRATE` off): leave them out of its app.
+- **2 or more replicas.** Decisions keep no state of their own; set a minimum of 2 replicas so a restart or a deploy
+  never stops the AI apps of every PC (with the PAC's `block` fallback they would stop), and add Redis when the
+  requests per minute cap must be exact across replicas.
+- **Probes and shutdown.** TCP probes on the proxy's port for liveness, readiness and startup. The platform's grace
+  period must be longer than `EVOKAI_PROXY_DRAIN_SECONDS` (25 against Container Apps' 30 by default), so a replica
+  finishes open requests before it is killed.
+- **Where the PAC is served.** By the API, at `{base}/proxy.pac` and `{base}/proxy/ca.crt` (public, nothing secret),
+  with `EVOKAI_PROXY_PUBLIC_ADDRESS` set **on the API** to the address PCs use for the proxy (the TCP ingress's host
+  name and port, or a DNS name of the company's pointing at it) and `EVOKAI_PROXY_EGRESS_IPS` to the proxy's egress
+  addresses for the console. The proxy itself serves only `evokai.check`.
+- **A fixed egress address.** Route the proxy's outbound traffic through a NAT gateway (or a firewall) with a fixed
+  public address, and put that address in the providers' IP allowlists.
 
 ## Settings
 
