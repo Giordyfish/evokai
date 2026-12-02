@@ -16,6 +16,7 @@ import hmac
 import logging
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -112,6 +113,15 @@ def _protection(app: Any) -> dict[str, Any] | None:
     return protection(app)
 
 
+def _checked_digest(text: str) -> str:
+    """The digest a checked text is remembered by.
+
+    Returns:
+        The SHA-256 of the whole text, NFC-normalised and trimmed.
+    """
+    return hashlib.sha256(unicodedata.normalize("NFC", text).strip().encode()).hexdigest()
+
+
 @dataclass
 class TurnGuard:
     """The guard of one turn or run."""
@@ -147,9 +157,11 @@ class TurnGuard:
     protection: dict[str, Any] | None = None
     """The application's data protection profile and residency (``evokai.protection``): a
     processor it excludes (a classifier, the code sandbox) is never sent data."""
-    checked: list[str] = field(default_factory=list)
-    """Every input this guard checked, as it was given and as it went on (an input guardrail
-    capability does not check them twice)."""
+    checked: set[str] = field(default_factory=set)
+    """The digests of every input this guard checked, as it was given and as it went on, and of
+    the prompts built from them (``mark_checked``): an input guardrail capability does not check
+    exactly the same text twice. Only a whole text matches (``was_checked``), never a part of one:
+    a prompt that merely contains a checked message is checked on its own."""
     neutralise: Callable[[str], str] | None = None
     """The application's inline markup made inert (``Markup.neutralise``): applied to what the
     person controls besides their typed text (attachment names and text, client tool results)
@@ -240,8 +252,20 @@ class TurnGuard:
             The (possibly cleaned) text and whether the turn may go on.
         """
         decision = await self._check_input(text)
-        self.checked += [text, decision.text]
+        self.mark_checked(text, decision.text)
         return decision
+
+    def mark_checked(self, *texts: str) -> None:
+        """Record texts as checked: the same whole text is not checked again by the guardrail."""
+        self.checked.update(_checked_digest(t) for t in texts if t)
+
+    def was_checked(self, text: str) -> bool:
+        """Whether exactly this text (normalised, as a whole) was checked in this turn or run.
+
+        Returns:
+            True only for a whole text already checked, never for one that contains it.
+        """
+        return bool(text) and _checked_digest(text) in self.checked
 
     async def _check_input(self, text: str) -> InputDecision:
         p, s = self.policy, self.policy.settings

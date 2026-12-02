@@ -8,6 +8,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Security
+
+- The `input_guardrail` capability no longer skips a prompt because it contains a message the turn already checked.
+  It compared by substring, so once a short message such as «ok» was checked, every later prompt containing it
+  reached the model unchecked, subagent tasks included. The guard now remembers digests of whole checked texts
+  (NFC-normalised, trimmed) and the exact prompt a turn builds from the checked message; anything else is checked.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added
