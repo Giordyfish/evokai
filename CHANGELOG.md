@@ -21,6 +21,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `evokai.proxy.open_connections`, and `evokai.gateway.writes_dropped`.
 - The console's **Proxy** page lists each replica with its state (running, draining, stopped, silent) and its open
   connections.
+- Key rotation. Before it, changing `EVOKAI_ENCRYPTION_KEY` made every stored secret undecryptable without a trace, and
+  changing `EVOKAI_SIGNING_KEY` ended every token and changed every keyed hash kept at rest.
+  - `EVOKAI_ENCRYPTION_KEYS` (comma-separated or a JSON list): the first encrypts, every one decrypts;
+    `EVOKAI_ENCRYPTION_KEY` still works, and next to the list it decrypts only.
+  - `evokai rekey [--check]` encrypts every stored secret again with the first key: MCP secrets, forwarded
+    credentials, OAuth connections and apps, capability credentials, the evaluation credential and alert secret, the
+    SSO client secret. It lists any value no configured key decrypts and exits with 1.
+  - Tokens (session, worker, console, delegation) carry the signing key's `kid`. Keys in `EVOKAI_SIGNING_KEYS_PREVIOUS`
+    still verify tokens and knowledge links until they expire.
+  - Keyed hashes kept at rest (subjects in revocations, erasures, audit entries, traces, channel threads; the
+    guard's keyed tokens; the operator login's fingerprint) use `EVOKAI_HASH_KEY`. It defaults to the signing key, so
+    nothing changes on upgrade. In production, previous signing keys without `EVOKAI_HASH_KEY` refuse to start.
+  - See [rotating keys](docs/deployment.md#rotating-keys).
 
 ### Changed
 
@@ -33,6 +46,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Proxy heartbeats every 10 seconds instead of 60: a dead replica shows as not running after 30 seconds instead of
   180, one that exits cleanly at once. Heartbeats of replicas gone for good (a replica's name changes at each
   restart) are deleted once they hold no site attempts of the last 7 days.
+- The `output_guardrail` capability adds nothing any more (every answer is filtered already); agents that list it
+  stay valid.
+- A stored secret that no configured key decrypts is now logged as `decrypt_failed` (and counted) instead of being
+  dropped silently; the caller still reports it as missing or unreadable.
 
 ### Security
 
@@ -77,35 +94,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   writes read only by the `mask` adapter are masked as before. A claude.ai request must have every organisation it
   names allowed: the one in its path and the one in `x-organization-uuid`.
 
-### Changed
+### Upgrading
 
-- The `output_guardrail` capability adds nothing any more (every answer is filtered already); agents that list it
-  stay valid.
-- **Upgrading.** A deployment whose MCP servers, OpenAPI or IMAP connectors or SSO provider are on private
+- A deployment whose MCP servers, OpenAPI or IMAP connectors or SSO provider are on private
   addresses (an internal network, Azure Container Apps internal ingress, `localhost` on a developer machine) sets
   `EVOKAI_OUTBOUND_PRIVATE_ALLOW` to those hosts or networks (`["*"]` on a developer machine), or their calls are
   refused. Connectors saved through the console or the admin API need their variables in
   `EVOKAI_CONNECTOR_SECRET_ENVS` to be saved again; connectors from a config file keep working without the list
   (each variable read is logged as `connector_secret_env_unlisted`) until it is set. A connector that names a reserved
   variable stops working: give the secret another name.
-- A stored secret that no configured key decrypts is now logged as `decrypt_failed` (and counted) instead of being
-  dropped silently; the caller still reports it as missing or unreadable.
-
-### Added
-
-- Key rotation. Before it, changing `EVOKAI_ENCRYPTION_KEY` made every stored secret undecryptable without a trace, and
-  changing `EVOKAI_SIGNING_KEY` ended every token and changed every keyed hash kept at rest.
-  - `EVOKAI_ENCRYPTION_KEYS` (comma-separated or a JSON list): the first encrypts, every one decrypts;
-    `EVOKAI_ENCRYPTION_KEY` still works, and next to the list it decrypts only.
-  - `evokai rekey [--check]` encrypts every stored secret again with the first key: MCP secrets, forwarded
-    credentials, OAuth connections and apps, capability credentials, the evaluation credential and alert secret, the
-    SSO client secret. It lists any value no configured key decrypts and exits with 1.
-  - Tokens (session, worker, console, delegation) carry the signing key's `kid`. Keys in `EVOKAI_SIGNING_KEYS_PREVIOUS`
-    still verify tokens and knowledge links until they expire.
-  - Keyed hashes kept at rest (subjects in revocations, erasures, audit entries, traces, channel threads; the
-    guard's keyed tokens; the operator login's fingerprint) use `EVOKAI_HASH_KEY`. It defaults to the signing key, so
-    nothing changes on upgrade. In production, previous signing keys without `EVOKAI_HASH_KEY` refuse to start.
-  - See [rotating keys](docs/deployment.md#rotating-keys).
 
 ## [0.6.0] - 2026-12-01
 
