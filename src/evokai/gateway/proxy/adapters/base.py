@@ -200,10 +200,23 @@ class Adapter:
         raise NotImplementedError
 
     def claims(self, req: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
-        """The account a request states itself (a ChatGPT JWT), bound to its key when seen.
+        """The account a request states itself (a ChatGPT JWT).
+
+        Read, never verified: it stands for the request until the upstream accepts the key, and
+        is bound to the key only then.
 
         Returns:
             The claims, or None.
+        """
+        return None
+
+    def account_hint(self, req: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
+        """An account id the request's body states (Claude Code's ``metadata.user_id``).
+
+        Never a key: a request whose hint is not its key's account is unidentified.
+
+        Returns:
+            The account id, or None.
         """
         return None
 

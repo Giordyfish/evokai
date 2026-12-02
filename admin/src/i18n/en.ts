@@ -3542,7 +3542,7 @@ export const en = {
   'px.gateway': 'Gateway',
   'px.noAlerts': 'No format alert in the last 7 days',
   'px.orgs': 'Refused organisations',
-  'px.orgsHint': 'Requests of accounts outside the allowed organisations (personal accounts, other companies), per organisation. Last 7 days.',
+  'px.orgsHint': 'Requests of accounts outside the allowed organisations (personal accounts, other companies), per organisation (- when the proxy could not tell it). Last 7 days.',
   'px.provider': 'Provider',
   'px.org': 'Organisation',
   'px.refusals': 'Refusals',

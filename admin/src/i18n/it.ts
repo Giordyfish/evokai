@@ -3540,7 +3540,7 @@ export const it: Messages = {
   'px.gateway': 'Gateway',
   'px.noAlerts': 'Nessun avviso di formato negli ultimi 7 giorni',
   'px.orgs': 'Organizzazioni rifiutate',
-  'px.orgsHint': 'Richieste di account fuori dalle organizzazioni consentite (account personali, altre aziende), per organizzazione. Ultimi 7 giorni.',
+  'px.orgsHint': 'Richieste di account fuori dalle organizzazioni consentite (account personali, altre aziende), per organizzazione (- quando il proxy non ha potuto riconoscerla). Ultimi 7 giorni.',
   'px.provider': 'Fornitore',
   'px.org': 'Organizzazione',
   'px.refusals': 'Rifiuti',

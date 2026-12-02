@@ -188,6 +188,18 @@ def test_the_session_cookie_is_read_from_every_cookie_header() -> None:
     assert fx.SESSION_KEY not in key.digest and len(key.digest) == 64
 
 
+def test_claude_code_is_keyed_on_the_credential_it_sends() -> None:
+    key = identity.anthropic_key(f"Bearer {fx.ACCESS_TOKEN}", "")
+    assert key == identity.Key("anthropic", "credential", fx.ACCESS_TOKEN)
+    assert identity.anthropic_key("", "sk-ant-fake") == identity.Key(
+        "anthropic", "credential", "sk-ant-fake"
+    )
+    assert identity.anthropic_key("", "") is None
+    # The token answer's access token is digested, the refresh token never read.
+    issued = identity.from_token_key(fx.token_answer())
+    assert issued == key and fx.ACCESS_TOKEN not in issued.digest
+
+
 def test_the_account_comes_from_metadata_user_id_in_both_spellings() -> None:
     assert identity.account_from_user_id(fx.messages_body("x")) == fx.ACCOUNT
     old = {"metadata": {"user_id": f"user_{'a' * 64}_account_{fx.ACCOUNT}_session_x"}}
@@ -214,11 +226,13 @@ def test_messages_reads_only_the_new_text_and_refuses_with_a_synthetic_answer() 
         "/v1/messages",
         fx.messages_body("newest"),
         user_agent=fx.CLI_UA,
+        authorization=f"Bearer {fx.ACCESS_TOKEN}",
     )
     assert a.matches("POST", "api.anthropic.com", "/v1/messages")
     found = a.inspect(r)
     assert found is not None and found.text == "newest" and found.surface == "claude_code"
-    assert a.key(r) == identity.Key("anthropic", "account", fx.ACCOUNT)
+    assert a.key(r) == identity.Key("anthropic", "credential", fx.ACCESS_TOKEN)
+    assert a.account_hint(r) == fx.ACCOUNT  # a hint that must match, never the key
     sse = a.refuse(r, found, Texts(), "no")
     assert isinstance(sse, Answer)
     assert sse.status == 200 and sse.headers["content-type"].startswith("text/event-stream")
@@ -373,11 +387,16 @@ class Gate:
         await self.env.svc.gateway.idle()
         return list(await self.env.svc.store.gateway.recent(application_id or self.id))
 
-    async def learn_cli(self, email: str = fx.EMAIL, org: str = fx.ORG) -> None:
-        body = json.dumps(fx.oauth_profile(email=email, org=org)).encode()
-        await self.proxy.learn(
-            "oauth_profile", req("GET", "api.anthropic.com", "/api/oauth/profile"), 200, body
-        )
+    async def learn_cli(
+        self,
+        email: str = fx.EMAIL,
+        org: str = fx.ORG,
+        token: str = fx.ACCESS_TOKEN,
+        account: str = fx.ACCOUNT,
+    ) -> None:
+        body = json.dumps(fx.oauth_profile(email=email, org=org, account=account)).encode()
+        r = req("GET", "api.anthropic.com", "/api/oauth/profile", authorization=f"Bearer {token}")
+        await self.proxy.learn("oauth_profile", r, 200, body)
 
     async def learn_desktop(self) -> None:
         body = json.dumps(fx.claude_account()).encode()
@@ -415,13 +434,14 @@ async def gate(env: Env) -> Gate:
     return await _gate(env)
 
 
-def cli_message(text: str, **kw: Any) -> Request:
+def cli_message(text: str, token: str = fx.ACCESS_TOKEN, **kw: Any) -> Request:
     return req(
         "POST",
         "api.anthropic.com",
         "/v1/messages",
         fx.messages_body(text, **kw),
         user_agent=fx.CLI_UA,
+        authorization=f"Bearer {token}",
     )
 
 
@@ -457,11 +477,31 @@ async def test_unidentified_events_go_to_the_default_gateway(env: Env) -> None:
     ]
 
 
-async def test_an_account_learned_on_desktop_is_recognised_on_the_cli(gate: Gate) -> None:
-    # claude.ai's account uuid is the one Claude Code sends in metadata.user_id.
+async def test_an_account_uuid_in_the_body_never_identifies_a_cli(gate: Gate) -> None:
+    # Ada is known (Desktop's /api/account); a CLI whose token nobody bound claims her uuid.
     await gate.learn_desktop()
+    d = await gate.send(cli_message("hello", token=fx.OTHER_ACCESS_TOKEN))
+    assert d.verdict is not None and d.pending is None
+    assert b"does not recognise this account yet" in d.verdict.body
+    # Her own token, once its profile answer passed, is recognised.
+    await gate.learn_cli()
     d = await gate.send(cli_message("hello"))
     assert d.verdict is None and d.pending is not None and d.pending.person.label == "Ada"
+
+
+async def test_a_bound_token_claiming_another_account_is_unidentified(env: Env) -> None:
+    gate = await _gate(env, proxy_default_gateway="dev")
+    # Bob's token is bound to Bob (an account in no gateway); he claims Ada's uuid in the body.
+    bob = "00000000-0000-4000-8000-00000000b0b0"
+    await gate.learn_cli(email="bob@example.com", token=fx.OTHER_ACCESS_TOKEN, account=bob)
+    await gate.learn_cli()  # Ada, with her own token
+    d = await gate.send(cli_message("hello", token=fx.OTHER_ACCESS_TOKEN, account=fx.ACCOUNT))
+    assert d.verdict is not None and d.pending is None
+    events = await gate.events()
+    assert [(e.control, e.rule) for e in events] == [("proxy.unidentified", "account_mismatch")]
+    # Ada's token with her own uuid passes.
+    ok = await gate.send(cli_message("hello"))
+    assert ok.verdict is None and ok.pending is not None and ok.pending.person.label == "Ada"
 
 
 async def test_the_oauth_token_answer_identifies_a_signed_in_cli(gate: Gate) -> None:
@@ -557,9 +597,52 @@ async def test_an_account_outside_the_organisation_is_refused(env: Env) -> None:
         user_agent=fx.ELECTRON_UA,
     )
     assert (await gate.send(ours)).verdict is None
+    # A header naming the allowed organisation cannot stand in for the one in the path.
+    spoofed = req(
+        "POST",
+        "claude.ai",
+        chat_path().replace(fx.ORG, fx.OTHER_ORG),
+        body,
+        cookie=cookie(),
+        x_organization_uuid=fx.ORG,
+        user_agent=fx.ELECTRON_UA,
+    )
+    assert (await gate.send(spoofed)).verdict is not None
     # Claude Code: the organisation its account's profile named.
     await gate.learn_cli(org=fx.OTHER_ORG)
     assert (await gate.send(cli_message("hello"))).verdict is not None
+
+
+async def test_an_organisation_that_cannot_be_told_is_refused(env: Env) -> None:
+    gate = await _gate(env, proxy_allowed_orgs={"anthropic": [fx.ORG]})
+    # Ada's profile named no organisation: identified, but her organisation is unknown.
+    profile = fx.oauth_profile()
+    profile.pop("organization")
+    r = req(
+        "GET",
+        "api.anthropic.com",
+        "/api/oauth/profile",
+        authorization=f"Bearer {fx.ACCESS_TOKEN}",
+    )
+    await gate.proxy.learn("oauth_profile", r, 200, json.dumps(profile).encode())
+    d = await gate.send(cli_message("hello"))
+    assert d.verdict is not None and b"Account outside the company" in d.verdict.body
+    # An organisation learned later lets it through.
+    await gate.learn_cli()
+    assert (await gate.send(cli_message("hello"))).verdict is None
+
+
+async def test_record_mode_still_decides_requests_with_no_binding(env: Env) -> None:
+    gate = await _gate(
+        env,
+        proxy_allowed_orgs={"anthropic": [fx.ORG]},
+        proxy_unidentified="record",
+        proxy_default_gateway="dev",
+    )
+    # No binding at all: the explicit record setting puts it on the default gateway.
+    d = await gate.send(cli_message("hello", token=fx.OTHER_ACCESS_TOKEN))
+    assert d.verdict is None and d.pending is not None
+    assert d.pending.person.label == "unidentified"
 
 
 async def test_record_mode_without_a_default_gateway_blocks(env: Env) -> None:
@@ -880,20 +963,19 @@ async def stack(
 async def test_end_to_end_claude_code_identity_usage_and_refusal(tmp_path: Path) -> None:
     async with stack(tmp_path) as s, s.client() as pc:
         await s.gate.policy({"modes": {"input.secrets": "enforce"}})
-        r = await pc.get(
-            "https://api.anthropic.com/api/oauth/profile", headers={"authorization": "Bearer fake"}
-        )
+        auth = {"authorization": f"Bearer {fx.ACCESS_TOKEN}"}
+        r = await pc.get("https://api.anthropic.com/api/oauth/profile", headers=auth)
         assert r.status_code == 200
         r = await pc.post(
             "https://api.anthropic.com/v1/messages",
             json=fx.messages_body("hello"),
-            headers={"user-agent": fx.CLI_UA},
+            headers={"user-agent": fx.CLI_UA, **auth},
         )
         assert r.status_code == 200 and r.content == b"".join(fx.ANTHROPIC_SSE)
         r = await pc.post(
             "https://api.anthropic.com/v1/messages",
             json=fx.messages_body(f"k {fx.SECRET}"),
-            headers={"user-agent": fx.CLI_UA},
+            headers={"user-agent": fx.CLI_UA, **auth},
         )
         assert r.status_code == 200 and b"a secret or credential" in r.content
         assert r.headers["x-evokai-proxy"] == "refused"
@@ -918,9 +1000,16 @@ async def test_end_to_end_a_token_refresh_identifies_the_cli(tmp_path: Path) -> 
         r = await pc.post(
             "https://api.anthropic.com/v1/messages",
             json=fx.messages_body("hello"),
-            headers={"user-agent": fx.CLI_UA},
+            headers={"user-agent": fx.CLI_UA, "authorization": f"Bearer {fx.ACCESS_TOKEN}"},
         )
         assert r.content == b"".join(fx.ANTHROPIC_SSE)
+        # Another token claiming the same account in its body is not that account.
+        r = await pc.post(
+            "https://api.anthropic.com/v1/messages",
+            json=fx.messages_body("hello"),
+            headers={"user-agent": fx.CLI_UA, "authorization": f"Bearer {fx.OTHER_ACCESS_TOKEN}"},
+        )
+        assert b"does not recognise this account yet" in r.content
 
 
 async def test_end_to_end_other_hosts_are_refused_and_the_check_host_answers(

@@ -141,49 +141,50 @@ Leaf certificates are minted per host and kept in memory; a leaf names only the 
 
 ### Who is asking (passive identity)
 
-The proxy never calls a provider with a person's credentials. It reads a key from each request and binds it to the
-account that a provider's own answer named, when that answer passes through:
+The proxy never calls a provider with a person's credentials. It keys each request on **the credential the request
+actually sends** and binds that credential to the account that a provider's own answer to it named, when that answer
+passes through. What a request says about itself (an account id in its body, a token's claims) is never enough on its
+own: a person cannot claim a colleague's account by writing the colleague's id.
 
-| Surface | Key in each request |
-|---|---|
-| claude.ai (Chat, Cowork, titles) | the `sessionKey` cookie, read from every `cookie` header (HTTP/2 splits them) |
-| Claude Code (Desktop's Code tab, the CLI) | the Anthropic account uuid in `metadata.user_id` of every `/v1/messages` body |
-| Cowork's bridge (files read on the PC) | none of its own: the identity seen last from the same PC address (best effort behind a shared NAT) |
-| Codex, ChatGPT (`chatgpt.com`, `api.openai.com`) | the ChatGPT login's JWT in `Authorization`: its claims name the user, their e-mail and the ChatGPT account (`chatgpt_account_id`) |
-| GitHub Copilot (best effort) | the Copilot token's `tid` in `Authorization` |
+| Surface | Key in each request | Bound by |
+|---|---|---|
+| claude.ai (Chat, Cowork, titles) | the `sessionKey` cookie, read from every `cookie` header (HTTP/2 splits them) | `GET claude.ai/api/account` answered for that cookie (Desktop calls it at start) |
+| Claude Code (Desktop's Code tab, the CLI) | the OAuth access token in `Authorization` (or an API key in `x-api-key`) | `GET api.anthropic.com/api/oauth/profile` answered for that token (Claude Code after signing in), or the token answer that issued it (`POST platform.claude.com/v1/oauth/token`, Claude Code's token refresh) |
+| Cowork's bridge (files read on the PC) | none of its own: the identity seen last from the same PC address (best effort behind a shared NAT) | |
+| Codex, ChatGPT (`chatgpt.com`, `api.openai.com`) | the ChatGPT login's JWT in `Authorization` | its own claims (the user, their e-mail, the ChatGPT account `chatgpt_account_id`), once the provider accepted the token |
+| GitHub Copilot (best effort) | the Copilot token in `Authorization` | the GitHub token that minted it (`GET api.github.com/copilot_internal/v2/token`) |
 
-The person is bound to the **Anthropic account uuid**, learned from any of these answers, each naming the account
-with its e-mail:
-
-- `GET claude.ai/api/account` (Desktop calls it at start; it also binds the session cookie);
-- `GET api.anthropic.com/api/oauth/profile` (Claude Code after signing in);
-- `POST platform.claude.com/v1/oauth/token` (Claude Code's token refresh; only its `account` and `organization`
-  are read).
-
-They share one value space: claude.ai's account uuid, the profile's and the token answer's are what Claude Code
-sends as `account_uuid` in `metadata.user_id` (read in the Claude Code 2.1.332 bundle). So a person seen once
-through Desktop or claude.ai is recognised on the CLI too, and a signed-in CLI, which does not call the profile
-again, is recognised at its next token refresh (or after signing out and in).
-
-**Codex and ChatGPT** need no answer: every request carries the ChatGPT login's JWT, whose claims are read (never
-verified, and trusted for nothing but attribution: a forged token is refused upstream anyway) and bound the first time
-the user is seen. An OpenAI API key names nobody: such requests are unidentified.
-
-**GitHub Copilot** (best effort, not measured): the person's GitHub token is bound to the account by `GET
-api.github.com/user` or `/copilot_internal/user` (login, the e-mail when it is public, the organisations), and the
-Copilot token that `GET /copilot_internal/v2/token` mints from it inherits that binding through its `tid`. A GitHub
-account without a public e-mail is found by a gateway person whose label is the GitHub login.
+- **Claude Code.** The account uuid Claude Code sends in `metadata.user_id` is a hint: a request whose token is bound
+  to another account is unidentified (`proxy.unidentified` with the rule `account_mismatch`). Of the token answer only
+  `account`, `organization` and a digest of the new `access_token` are read; the refresh token is never read, and no
+  token is logged or kept. A CLI signed in before it went through the proxy is recognised at its next token refresh
+  (access tokens last hours) or after signing out and in.
+- **Codex and ChatGPT** need no identity answer: every request carries the ChatGPT login's JWT. Its claims are read,
+  never verified. Until the provider accepted the token (a 2xx answer, or a WebSocket it opened) they stand for the
+  request in hand only and nothing is stored: a forged token is refused upstream and binds nothing. Once accepted, the
+  token's digest is bound to its claims, and the same token cannot claim another account later. An OpenAI API key
+  names nobody: such requests are unidentified.
+- **GitHub Copilot** (best effort, not measured): the person's GitHub token is bound to the account by `GET
+  api.github.com/user` or `/copilot_internal/user` (login, the e-mail when it is public, the organisations), and the
+  Copilot token that `GET /copilot_internal/v2/token` mints from it inherits that binding (keyed on the whole token,
+  never on the `tid` it states). A GitHub account without a public e-mail is found by a gateway person whose label is
+  the GitHub login.
 
 Only a digest of each key is stored (`evokai_gateway_proxy_identities`) with the e-mail, account and organisation,
 and an expiry 30 days after its last use. The e-mail maps to a gateway person: give each person their work e-mail
 (`POST /v1/admin/gateways/{id}/people` with `{label, email}`; one live key per e-mail across every gateway). A person
 whose label is their e-mail is found too. A person just added is recognised within 30 seconds.
 
-- **Organisation.** A claude.ai request states its organisation (`x-organization-uuid`); an Anthropic API request is
-  of the organisation its account's profile named; a Codex or ChatGPT request, of the ChatGPT account its JWT names; a
-  Copilot request, of the GitHub organisations `/copilot_internal/user` listed (one allowed is enough). When
+- **Organisation.** A claude.ai request names its organisation in its path and in `x-organization-uuid` (each one
+  named must be allowed; claude.ai itself refuses an organisation the session is not a member of); an Anthropic API
+  request is of the organisation its token's profile named; a Codex or ChatGPT request, of the ChatGPT account its JWT
+  names; a Copilot request, of the GitHub organisations `/copilot_internal/user` listed (one allowed is enough). When
   `allowed_orgs` lists organisations for the provider, a request of any other one is refused ("account outside the
-  company") whatever the rest, with a `proxy.org_refused` event.
+  company") whatever the rest, with a `proxy.org_refused` event. **An organisation the proxy cannot tell is refused
+  too** (fail closed; the event's organisation is empty, shown as `-`): an identified account whose answers named no
+  organisation, for example. Two exceptions: a write that only the `mask` adapter reads (it is masked, never a model
+  request), and a request with no binding at all, which the `unidentified` setting decides (so `record` stays an
+  explicit choice: in `record`, such a request passes on the default gateway).
 - **Unidentified.** No binding yet, or an e-mail in no gateway: `unidentified = block` (the default) refuses with a
   message to restart the app or contact IT (`proxy.unidentified` event); `record` lets the request through on the
   **default gateway** (`EVOKAI_PROXY_DEFAULT_GATEWAY`, a slug or an id), recorded as `unidentified <e-mail>`: that
@@ -216,10 +217,15 @@ for attribution, and it has limits an administrator should know:
   that is that e-mail; for GitHub Copilot, a label that is the GitHub login when the account's e-mail is not public).
   An account whose e-mail is in no gateway is unidentified, and so is an OpenAI API key (it names nobody).
 - **Organisations, where the provider states them.** claude.ai requests carry their organisation, Claude Code's
-  comes from its account's profile, a ChatGPT login's token carries its account id (`chatgpt_account_id`), and
+  comes from its token's profile, a ChatGPT login's token carries its account id (`chatgpt_account_id`), and
   GitHub's identity answers list the account's organisations. With `allowed_orgs` empty for a provider, personal
   accounts of that provider are not refused by the organisation check; the providers' IP allowlists do not stop them
-  either (they apply to the organisation's accounts only). Set `allowed_orgs` for every provider in use.
+  either (they apply to the organisation's accounts only). Set `allowed_orgs` for every provider in use, and keep
+  `unidentified = block` with it: in `record`, an account the proxy never bound passes on the default gateway.
+- **A credential, not a claim.** A binding names the credential an app sends (a session cookie, an OAuth token, a
+  login's JWT, a Copilot token), learned from the provider's answer to that credential. A provisional ChatGPT
+  identity (its token's claims, before the provider answered) can attribute one forged request to the account it
+  claims; the provider refuses that request, and nothing is bound.
 - **The bridge is best effort.** Cowork's file reads carry no key of their own: they get the identity seen last from
   the same PC address, which behind a shared address can be another person's.
 - **PCs are counted by address.** The status page's "PCs seen" counts network addresses with a recognised person;
@@ -381,7 +387,8 @@ miss: an engine in Go or Rust behind the same adapter interface.
 
 - Verified end to end with the Claude Code CLI 2.1.332 through a local `evokai proxy` and the real Anthropic API: a
   normal request forwarded with its usage recorded (tokens from the stream), a request with a test key refused with the
-  synthetic answer, the person found from the account uuid in `metadata.user_id`. The binding itself was seeded as an
+  synthetic answer, the person found from the account uuid in `metadata.user_id` (the person is now found
+  from the token's own binding, and that uuid is only a hint that must match). The binding itself was seeded as an
   identity answer would have made it (the signed-in CLI called none during the check); learning from `/api/account`,
   `/api/oauth/profile` and the token answer is tested with fixtures, the token answer also end to end.
 - Tested with sanitised fixtures and mitmproxy end to end against a local fake upstream: every adapter above,
@@ -423,9 +430,9 @@ organisation (DPO, legal, HR) needs at least the following. This list is not leg
   base URL door, the providers' own enterprise controls) are not enough, the controls on the data, and the residual
   risk.
 - **Retention.** Usage rows and security events hold no content and follow the retention of the gateway they belong
-  to (its event retention, on the gateway's Events and Notice pages). Identity bindings (a digest of the session key,
-  the account's e-mail, account and organisation ids) expire 30 days after their last use. The audit log keeps its
-  own retention. State all of them in the notice and the record of processing (art. 30).
+  to (its event retention, on the gateway's Events and Notice pages). Identity bindings (a digest of the credential an
+  app sends, the account's e-mail, account and organisation ids) expire 30 days after their last use. The audit log
+  keeps its own retention. State all of them in the notice and the record of processing (art. 30).
 - **Purpose limitation and access.** Decide who may read the gateway's usage and events (gateway roles in the
   console), and write down that they are used for security and licence management, not to evaluate people, unless the
   agreement and the notice say otherwise.

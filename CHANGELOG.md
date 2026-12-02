@@ -36,6 +36,20 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - The OpenAPI connector's `spec_file` (a path on the service's disk) is refused through the admin API and must be a
   `.json`, `.yaml` or `.yml` file.
 - A connector's registration or change is now in the audit log (`mcp_server.put`, with its configuration).
+- The proxy keys every identity on a digest of the credential a request actually sends, never on what the request
+  says about itself. Claude Code is keyed on its OAuth access token (or API key), bound by the profile answered for
+  that token or by the token answer that issued it; the account uuid in `metadata.user_id` is only a hint, and a
+  request whose token is bound to another account is unidentified (`proxy.unidentified`, rule `account_mismatch`).
+  Before, a person could write a colleague's account uuid in the body and get the colleague's gateway, caps and
+  organisation. A ChatGPT login is keyed on its whole token, and its claims are bound only after the provider accepted
+  the token (a 2xx answer or an open WebSocket); until then they stand for the request in hand and nothing is stored.
+  A Copilot token is keyed whole, never on the `tid` it states. What to do: nothing; a Claude Code CLI signed in
+  before the change is recognised at its next token refresh (access tokens last hours) or after signing out and in.
+- With `allowed_orgs` set for a provider, a request whose organisation the proxy cannot tell is refused
+  (`proxy.org_refused` with an empty organisation) instead of passing. A request with no binding at all is still
+  decided by the `unidentified` setting (`record` lets it through on the default gateway, as an explicit choice), and
+  writes read only by the `mask` adapter are masked as before. A claude.ai request must have every organisation it
+  names allowed: the one in its path and the one in `x-organization-uuid`.
 
 ### Changed
 
