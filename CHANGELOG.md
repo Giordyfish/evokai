@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
 ### Added
 
 - `evokai proxy` runs as 2 or more replicas. Cowork's bridge, which carries no credential, is attributed to the
