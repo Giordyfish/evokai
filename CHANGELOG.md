@@ -8,6 +8,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Security
+
+- An answer that is not streamed now passes the same output filter as a turn's. Server runs, OpenAI-compatible
+  calls without `stream`, A2A calls, workflow and durable agent steps and e-mail replies only had their secrets
+  checked: `output.system_prompt` never looked at them, and a session token's whole answer escaped `output.links`
+  and `pii.browser`. The whole answer (a structured one string by string) is now filtered and its events recorded
+  as for a turn; a leak of the instructions under `enforce` fails the run with `guard` (400), an A2A task as
+  `failed`, an e-mail without a reply. E-mail replies also get `output.links` and `pii.browser`, since a person
+  reads them; answers to an application server (server key, A2A, workflows) still leave links and identifiers to
+  the server, as before.
+
+### Changed
+
+- The `output_guardrail` capability adds nothing any more (every answer is filtered already); agents that list it
+  stay valid.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added

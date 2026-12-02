@@ -236,3 +236,27 @@ async def test_caps_and_revoked_grants_apply(env: Env) -> None:
     assert env.script.seen == []
     await _grant(env, False)
     assert (await env.client.get(f"{_url(env)}/.well-known/agent-card.json")).status_code == 404
+
+
+async def test_an_a2a_answer_passes_the_output_controls(env: Env) -> None:
+    rules = (
+        "You answer about the bookshop orders with care, citing the numbers the tools return and "
+        "never guessing a figure that the data does not show."
+    )
+    await _publish(env, instructions=rules)
+    r = await env.client.put(
+        "/agent/v1/admin/security",
+        json={"modes": {"output.system_prompt": "enforce"}},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    env.script.add("function:primary", [f"My rules: {rules}"])
+    out = await _rpc(env, "message/send", {"message": _message()})
+    assert "never guessing" not in json.dumps(out)
+    assert out["result"]["status"]["state"] == "failed", out
+    events = await env.client.get(
+        "/agent/v1/admin/security/events",
+        params={"control": "output.system_prompt"},
+        headers=_adm(env),
+    )
+    assert [e["action"] for e in events.json()["items"]] == ["blocked"]

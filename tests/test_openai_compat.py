@@ -249,3 +249,34 @@ async def test_caps_grants_and_the_guard_apply(env: Env) -> None:
     )
     chunks = _chunks(r.text)
     assert chunks[-1] == "[DONE]" and chunks[-2]["error"]["code"] == "limit"
+
+
+async def test_a_whole_answer_for_a_session_token_passes_the_browser_output_controls(
+    env: Env,
+) -> None:
+    # Not streamed, as streamed: links to other sites lose their address before the browser.
+    r = await env.client.put(
+        "/agent/v1/admin/security",
+        json={"modes": {"output.links": "enforce"}, "links": {"allow": ["docs.example"]}},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert r.status_code == 200, r.text
+    env.script.add(
+        "function:primary",
+        ["Read [the guide](https://docs.example/a) or [this](https://evil.example/x?d=1)."],
+    )
+    tok = await env.token()
+    r = await env.client.post(
+        URL,
+        json={"model": "helper", "messages": [{"role": "user", "content": "Where?"}]},
+        headers={"Authorization": f"Bearer {tok['token']}", "Origin": ORIGIN},
+    )
+    assert r.status_code == 200, r.text
+    content = r.json()["choices"][0]["message"]["content"]
+    assert content == "Read [the guide](https://docs.example/a) or this."
+    events = await env.client.get(
+        "/agent/v1/admin/security/events",
+        params={"control": "output.links"},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert [e["action"] for e in events.json()["items"]] == ["redacted"]

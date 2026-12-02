@@ -728,3 +728,25 @@ async def test_teams_refuses_other_tenants_and_service_urls_off_the_list(
     assert not fx.teams_posts
     rows = (await env.client.get(f"{ADMIN}/channels", headers=_admin(env))).json()["channels"]
     assert rows[0]["status"] == "error", rows
+
+
+@pytest.mark.usefixtures("fx")
+async def test_an_email_reply_passes_the_controls_on_what_a_person_reads(env: Env) -> None:
+    # A reply goes to a person as it is: links to other sites lose their address, as in a browser.
+    smtp = FakeSmtp()
+    env.svc.channels.mailer = mail.Mailer(env.svc.http, smtp=smtp.send)
+    await _channel(env, "email", "support", EMAIL)
+    r = await env.client.put(
+        "/agent/v1/admin/security",
+        json={"modes": {"output.links": "enforce"}, "links": {"allow": ["acme.example"]}},
+        headers=_admin(env),
+    )
+    assert r.status_code == 200, r.text
+    env.script.add(
+        "function:primary",
+        ["See [our hours](https://www.acme.example/hours) or [this](https://evil.example/x?d=1)."],
+    )
+    assert (await _mail(env, raw_mail())).status_code == 202
+    (reply,) = smtp.sent
+    body = reply.get_content()
+    assert "https://www.acme.example/hours" in body and "evil.example" not in body
