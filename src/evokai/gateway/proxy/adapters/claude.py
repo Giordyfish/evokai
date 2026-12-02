@@ -43,6 +43,7 @@ from evokai.gateway.proxy.identity import (
     claude_ai_key,
     copilot_key,
     openai_identity,
+    session_in,
 )
 from evokai.gateway.proxy.texts import Texts
 
@@ -50,7 +51,18 @@ HOST = "claude.ai"
 ACCOUNT_PATH = "/api/account"
 COMPLETION = re.compile(r"^/api/organizations/([^/]+)/chat_conversations/[^/]+/completion$")
 COWORK_EVENTS = re.compile(r"^/v1/code/sessions/[^/]+/events$")
+_SESSION_PATH = re.compile(r"^/v1/code/sessions/([A-Za-z0-9_-]{4,120})(?:/|$)")
 _ORG_IN_PATH = re.compile(r"^/api/organizations/([0-9a-fA-F-]{36})(?:/|$)")
+
+
+def session_of(path: str) -> str | None:
+    """The Cowork session a claude.ai path is on (``/v1/code/sessions/{id}/...``).
+
+    Returns:
+        The session id, or None.
+    """
+    found = _SESSION_PATH.match(path)
+    return found.group(1) if found else None
 
 
 def surface(req: Request, kind: str) -> str:
@@ -249,6 +261,18 @@ class Bridge(FrameAdapter):
             The key, or None.
         """
         return claude_ai_key(upgrade.all("cookie"), None)
+
+    def session(self, upgrade: Request) -> str | None:
+        """The Cowork session the bridge serves, when its opening request names one.
+
+        Looked for (``cse_...``) in the path, the query and the headers. Which of them carries it
+        is to be verified with Desktop; without one, the bridge is attributed only by address
+        (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) or is unidentified.
+
+        Returns:
+            The session id, or None.
+        """
+        return session_in(upgrade.path, upgrade.query, *(v for _, v in upgrade.headers))
 
     def matches(self, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument]
         """Whether this adapter reads a WebSocket.

@@ -378,6 +378,16 @@ class Settings(BaseSettings):
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"
     """``EVOKAI_PROXY_LOCALE``: the language of refusals tied to no gateway (``en`` or ``it``)."""
+    proxy_address_identity: Literal["on", "off"] = "off"
+    """``EVOKAI_PROXY_ADDRESS_IDENTITY``: ``on`` lets a PC's network address stand for the identity
+    last seen from it (Cowork's bridge when nothing else names its session, the check page, the
+    count of PCs). Only where the proxy sees each PC's own address: never behind Azure Container
+    Apps' TCP ingress (every connection comes from the environment's Envoy), a load balancer that
+    replaces the source address, or a NAT several people share."""
+    proxy_drain_seconds: int = 25
+    """``EVOKAI_PROXY_DRAIN_SECONDS``: on SIGTERM the proxy stops accepting connections at once and
+    lets the open ones finish for this long (keep it under the platform's grace period: 30 seconds
+    on Container Apps by default). A second signal stops it at once."""
 
     # State shared by every instance (rate counters, concurrency, sign-in codes)
     redis_url: str | None = None

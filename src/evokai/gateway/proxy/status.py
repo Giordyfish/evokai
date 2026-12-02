@@ -1,12 +1,16 @@
 """The proxy's status for the console: what the running process reports, the last day's figures.
 
-``evokai proxy`` and the API are separate processes. Each proxy instance writes a heartbeat every
-``HEARTBEAT_SECONDS`` into the console settings table (key ``proxy.status:<instance>``): when it
-wrote, the providers it serves, its port and how many PCs (network addresses with a recognised
-person) it saw in the last 24 hours, and the attempts on each listed site per day over the last
-7 days (``SiteCounts``: counted in memory, so a burst of ``CONNECT`` writes no row). The API reads
-the heartbeats and counts the rest from the records the proxy writes anyway (usage rows with a
-``surface``, ``proxy.*`` security events, identity bindings). Nothing here holds content.
+``evokai proxy`` and the API are separate processes. Each proxy instance (each replica: its host
+name) writes a heartbeat every ``HEARTBEAT_SECONDS`` into the console settings table (key
+``proxy.status:<instance>``): when it wrote, its state (``running``, ``draining`` after SIGTERM,
+``stopped`` as it exits), the connections open, the providers it serves, its port, how many PCs
+(network addresses with a recognised person, only with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) it
+saw in the last 24 hours, and the attempts on each listed site per day over the last 7 days
+(``SiteCounts``: counted in memory, so a burst of ``CONNECT`` writes no row). An instance silent
+for ``STALE_SECONDS`` is not running. Rows of instances gone for good (a replica's name changes at
+every restart) are pruned once their site counts are older than the 7 days they report. The API
+reads the heartbeats and counts the rest from the records the proxy writes anyway (usage rows
+with a ``surface``, ``proxy.*`` security events, identity bindings). Nothing here holds content.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import asyncio
 import logging
 import socket
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -27,9 +32,14 @@ log = logging.getLogger("evokai.gateway.proxy")
 
 HEARTBEAT_KEY = "proxy.status:"
 """The prefix of each instance's heartbeat in the console settings table."""
-HEARTBEAT_SECONDS = 60
-STALE_SECONDS = 180
+HEARTBEAT_SECONDS = 10
+STALE_SECONDS = 30
 """A heartbeat older than this means the instance is not running."""
+LISTED_SECONDS = 3600
+"""An instance that stopped or went silent is listed in the console this long."""
+PRUNE_SECONDS = 600
+"""How often an instance prunes the heartbeats of instances gone for good."""
+RUNNING, DRAINING, STOPPED, SILENT = "running", "draining", "stopped", "silent"
 DAY = 24 * 3600
 MAX_ADDRESSES = 100_000
 SITE_DAYS = 7
@@ -139,13 +149,23 @@ def instance_name() -> str:
     return (socket.gethostname() or "proxy")[:60]
 
 
-async def beat(svc: Any, proxy: Any, port: int, instance: str | None = None) -> None:
+async def beat(
+    svc: Any,
+    proxy: Any,
+    port: int,
+    instance: str | None = None,
+    *,
+    state: str = RUNNING,
+    connections: int | None = None,
+) -> None:
     """Write one heartbeat of this instance."""
     value = {
         "at": utcnow().isoformat(),
+        "state": state,
+        "connections": connections,
         "providers": list(proxy.providers),
         "port": int(port),
-        "pcs24h": proxy.book.addresses.count(),
+        "pcs24h": proxy.book.addresses.count() if proxy.book.by_address else None,
         "commit": getattr(svc.settings, "build_commit", "") or "",
         "sites": proxy.site_counts.snapshot(),
     }
@@ -154,21 +174,80 @@ async def beat(svc: Any, proxy: Any, port: int, instance: str | None = None) -> 
     )
 
 
-async def run_heartbeat(svc: Any, proxy: Any, port: int) -> None:
-    """Write a heartbeat now and every ``HEARTBEAT_SECONDS`` (a background task)."""
-    instance = instance_name()
+async def run_heartbeat(
+    svc: Any,
+    proxy: Any,
+    port: int,
+    state: Callable[[], tuple[str, int | None]] | None = None,
+    instance: str | None = None,
+) -> None:
+    """Write a heartbeat now and every ``HEARTBEAT_SECONDS``, prune the dead (a background task).
+
+    Args:
+        svc: Services.
+        proxy: The proxy's service (its providers, identity book, site counts).
+        port: The port it listens on.
+        state: This instance's state and open connections now (the engine's).
+        instance: The heartbeat's name (default: the host name).
+    """
+    instance = instance or instance_name()
     try:
         last = await svc.store.console_settings.get(HEARTBEAT_KEY + instance)
         if isinstance(last, dict):
             proxy.site_counts.load(last.get("sites"))
     except Exception as e:
         log.warning("proxy_site_counts_not_read", extra={"error_type": type(e).__name__})
+    last_prune = 0.0
     while True:
         try:
-            await beat(svc, proxy, port, instance)
+            now_state, connections = state() if state is not None else (RUNNING, None)
+            await beat(svc, proxy, port, instance, state=now_state, connections=connections)
+            if time.monotonic() - last_prune >= PRUNE_SECONDS:
+                last_prune = time.monotonic()
+                await prune(svc.db)
         except Exception as e:
             log.warning("proxy_heartbeat_failed", extra={"error_type": type(e).__name__})
         await asyncio.sleep(HEARTBEAT_SECONDS)
+
+
+def _has_sites(value: dict[str, Any], cut: str) -> bool:
+    days = value.get("sites")
+    return isinstance(days, dict) and any(str(d) >= cut and v for d, v in days.items())
+
+
+async def prune(db: Any, now: datetime | None = None) -> int:
+    """Delete the heartbeats of instances gone for good.
+
+    A row goes once it is older than ``SITE_DAYS`` (its site counts are too), or once the instance
+    has been silent or stopped for ``LISTED_SECONDS`` with no site counts in the last
+    ``SITE_DAYS`` days.
+
+    Returns:
+        How many rows were deleted.
+    """
+    now = now or utcnow()
+    cut = (now.astimezone(UTC).date() - timedelta(days=SITE_DAYS - 1)).isoformat()
+    c = m.ConsoleSetting
+    gone: list[str] = []
+    async with db.session() as s:
+        rows = (
+            (await s.execute(sa.select(c).where(c.key.like(f"{HEARTBEAT_KEY}%")))).scalars().all()
+        )
+        for row in rows:
+            v = dict(row.value or {})
+            try:
+                at = _aware(datetime.fromisoformat(str(v.get("at"))))
+            except ValueError:
+                gone.append(row.key)
+                continue
+            age = (now - at).total_seconds()
+            if age > SITE_DAYS * DAY or (age > LISTED_SECONDS and not _has_sites(v, cut)):
+                gone.append(row.key)
+        if gone:
+            await s.execute(sa.delete(c).where(c.key.in_(gone)))
+    if gone:
+        log.info("proxy_heartbeats_pruned", extra={"count": len(gone)})
+    return len(gone)
 
 
 def _aware(t: datetime) -> datetime:
@@ -179,7 +258,10 @@ async def heartbeats(db: Any, now: datetime | None = None) -> list[dict[str, Any
     """The instances' heartbeats, newest first, each with whether it is fresh.
 
     Returns:
-        instance, at, providers, port, pcs24h, running, sites (attempts per day, entry, action).
+        instance, at, state (``running``, ``draining``, ``stopped``, ``silent``), running (fresh
+        and not stopped), listed (running, or gone for less than ``LISTED_SECONDS``),
+        connections, providers, port, pcs24h (None when PCs are not counted), sites (attempts
+        per day, entry, action).
     """
     now = now or utcnow()
     c = m.ConsoleSetting
@@ -194,15 +276,28 @@ async def heartbeats(db: Any, now: datetime | None = None) -> list[dict[str, Any
             at = _aware(datetime.fromisoformat(str(v.get("at"))))
         except ValueError:
             continue
-        if now - at > timedelta(days=7):
+        if now - at > timedelta(days=SITE_DAYS):
             continue
+        age = (now - at).total_seconds()
+        said = str(v.get("state") or RUNNING)
+        if said == STOPPED:
+            state = STOPPED
+        elif age > STALE_SECONDS:
+            state = SILENT
+        else:
+            state = DRAINING if said == DRAINING else RUNNING
+        pcs = v.get("pcs24h", 0)
+        conns = v.get("connections")
         out.append({
             "instance": row.key[len(HEARTBEAT_KEY) :],
             "at": at.isoformat(),
+            "state": state,
+            "running": state in (RUNNING, DRAINING),
+            "listed": state in (RUNNING, DRAINING) or age <= LISTED_SECONDS,
+            "connections": int(conns) if isinstance(conns, int) else None,
             "providers": [str(p) for p in v.get("providers") or []],
             "port": v.get("port"),
-            "pcs24h": int(v.get("pcs24h") or 0),
-            "running": (now - at).total_seconds() <= STALE_SECONDS,
+            "pcs24h": int(pcs) if isinstance(pcs, int) else None,
             "sites": v.get("sites") if isinstance(v.get("sites"), dict) else {},
         })
     return sorted(out, key=lambda h: h["at"], reverse=True)

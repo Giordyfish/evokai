@@ -53,6 +53,10 @@ EVENT_ONCE_SECONDS = 300
 USED_TTL = 30
 """Seconds a process trusts its sum of a person's tokens (token caps)."""
 OWED_TTL = 900
+MAX_PENDING_WRITES = 5_000
+"""Records being written off the request's path at most at once: past it a new one is dropped (and
+counted) instead of holding memory while the database is down or slow."""
+DROPPED_LOG_SECONDS = 60
 """Seconds a masking notice waits for an answer with text to carry it (this process only)."""
 
 
@@ -87,9 +91,31 @@ class GatewayService:
         """A masking notice per person whose answer had no text to carry it."""
 
         self._writes: set[asyncio.Task[None]] = set()
+        self.dropped = 0
+        """Records dropped because ``MAX_PENDING_WRITES`` were pending."""
+        self._dropped_logged = 0.0
 
     def _later(self, write: Coroutine[Any, Any, None]) -> None:
-        """Write a record off the request's path (the forward does not wait for the database)."""
+        """Write a record off the request's path (the forward does not wait for the database).
+
+        At most ``MAX_PENDING_WRITES`` are pending: past that the record is dropped, counted
+        (``evokai.gateway.writes_dropped``) and logged at most once a minute. The request itself is
+        never held or refused for it.
+        """
+        if len(self._writes) >= MAX_PENDING_WRITES:
+            write.close()
+            self.dropped += 1
+            from evokai.observability import telemetry
+
+            telemetry.record("proxy_writes_dropped", 1)
+            now = time.monotonic()
+            if now - self._dropped_logged >= DROPPED_LOG_SECONDS:
+                self._dropped_logged = now
+                log.warning(
+                    "gateway_writes_dropped",
+                    extra={"dropped": self.dropped, "pending": len(self._writes)},
+                )
+            return
         task = asyncio.create_task(write)
         self._writes.add(task)
         task.add_done_callback(self._writes.discard)

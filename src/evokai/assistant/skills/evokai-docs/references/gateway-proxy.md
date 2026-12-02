@@ -108,8 +108,9 @@ Besides the catalogue, an administrator may list other sites, each with an actio
   `*.anthropic.com` (`proxy_site_catalogue`), the same site twice (`proxy_site_duplicate`), more than 500 sites
   (`proxy_sites_too_many`).
 - **Counted, not logged per request.** Each proxy instance counts the attempts per site entry and day in memory and
-  writes them with its heartbeat every minute (`proxy.status:<host name>` in the console settings table), so a burst of
-  connections writes no row; it reads them back at start. The proxy's log names the host, the action and the PC's
+  writes them with its heartbeat every 10 seconds (`proxy.status:<host name>` in the console settings table), so a
+  burst of connections writes no row; it reads them back at start, and the console sums every instance's (a replica
+  that is gone still counts until its days are past the 7). The proxy's log names the host, the action and the PC's
   address at most once per site, action and address every 5 minutes. No URL, no content: they are inside TLS. The
   console shows the attempts of the last 7 days per site.
 - **Where it is set.** `EVOKAI_PROXY_SITES` (JSON, `[{"host": "chat.example.com", "action": "block"}]`; entries it
@@ -150,7 +151,7 @@ own: a person cannot claim a colleague's account by writing the colleague's id.
 |---|---|---|
 | claude.ai (Chat, Cowork, titles) | the `sessionKey` cookie, read from every `cookie` header (HTTP/2 splits them) | `GET claude.ai/api/account` answered for that cookie (Desktop calls it at start) |
 | Claude Code (Desktop's Code tab, the CLI) | the OAuth access token in `Authorization` (or an API key in `x-api-key`) | `GET api.anthropic.com/api/oauth/profile` answered for that token (Claude Code after signing in), or the token answer that issued it (`POST platform.claude.com/v1/oauth/token`, Claude Code's token refresh) |
-| Cowork's bridge (files read on the PC) | none of its own: the identity seen last from the same PC address (best effort behind a shared NAT) | |
+| Cowork's bridge (files read on the PC) | none of its own: the Cowork session (`cse_...`) its opening request names | the session cookie that used that session on claude.ai with a 2xx answer; only with `EVOKAI_PROXY_ADDRESS_IDENTITY=on`, else the identity seen last from the same PC address |
 | Codex, ChatGPT (`chatgpt.com`, `api.openai.com`) | the ChatGPT login's JWT in `Authorization` | its own claims (the user, their e-mail, the ChatGPT account `chatgpt_account_id`), once the provider accepted the token |
 | GitHub Copilot (best effort) | the Copilot token in `Authorization` | the GitHub token that minted it (`GET api.github.com/copilot_internal/v2/token`) |
 
@@ -226,10 +227,17 @@ for attribution, and it has limits an administrator should know:
   login's JWT, a Copilot token), learned from the provider's answer to that credential. A provisional ChatGPT
   identity (its token's claims, before the provider answered) can attribute one forged request to the account it
   claims; the provider refuses that request, and nothing is bound.
-- **The bridge is best effort.** Cowork's file reads carry no key of their own: they get the identity seen last from
-  the same PC address, which behind a shared address can be another person's.
-- **PCs are counted by address.** The status page's "PCs seen" counts network addresses with a recognised person;
-  PCs behind one company address count once.
+- **The bridge is best effort.** Cowork's file reads carry no credential of their own: they get the person of the
+  Cowork session their opening request names, learned when that person's claude.ai session used it (shared by every
+  replica through the database). Where the bridge names its session (path, query or a header) is still to be verified
+  with Desktop: a bridge that names none is unidentified, and with `unidentified = block` its file reads are replaced
+  by the refusal.
+- **An address is nobody, by default.** Behind Azure Container Apps' TCP ingress every connection reaches the proxy
+  from the environment's Envoy (measured: `100.100.0.x` addresses, never the PC's), and behind a NAT many PCs share one
+  address. So an address stands for no identity unless `EVOKAI_PROXY_ADDRESS_IDENTITY=on`, which only fits a proxy that
+  sees each PC's own address. On, the identity seen last from an address stands for it for 15 minutes (the bridge's
+  last resort, the check page), shared by the replicas through the database, and the status page counts "PCs seen"
+  (network addresses with a recognised person; PCs behind one address count once). Off, "PCs seen" shows `-`.
 
 ### In the console
 
@@ -245,8 +253,11 @@ for attribution, and it has limits an administrator should know:
   the last 24 hours (PCs, people, accounts, model requests per surface, unidentified requests), format alerts
   (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
   above, and the other sites with their action and attempts over the last 7 days, with suggested AI services to add
-  in one click (`GET /v1/admin/proxy`, its `sites`). Each running proxy instance reports every minute in the console settings table
-  (`proxy.status:<host name>`); an instance silent for three minutes shows as not running.
+  in one click (`GET /v1/admin/proxy`, its `sites`). Each proxy instance (each replica) reports every 10 seconds in
+  the console settings table (`proxy.status:<host name>`) with its state and open connections: `running`,
+  `draining` (it got SIGTERM), `stopped` (it exited cleanly, shown at once) or `silent` (no report for 30 seconds: it
+  died). A replica that stopped or went silent stays listed for an hour; its row is deleted once it holds no attempts
+  of the last 7 days.
 - **Gateways → Notice**: once the proxy is configured, the staff notice template says that the proxy reads all the
   PC's traffic to the AI providers and stores none of its content.
 
@@ -310,7 +321,8 @@ as the door, never content. Records are written off the request's path.
 - `GET {base}/proxy/ca.crt` (`?format=der` for DER): the root, read from `EVOKAI_PROXY_CA_CERT`. The API never reads
   the CA's key.
 - `https://evokai.check` (through the proxy): the proxy answers it itself: whether the PC goes through the proxy, whether
-  its certificate is trusted, and the identities seen lately from that PC (e-mail masked) with their gateway.
+  its certificate is trusted, and, with `EVOKAI_PROXY_ADDRESS_IDENTITY=on`, the identities seen lately from that PC
+  (e-mail masked) with their gateway.
 
 **Which fallback.** With `block` an unreachable proxy stops the AI apps on every PC: nothing goes around the policy,
 and people notice at once. With `direct` the apps keep working and go straight to the providers, without checks,
@@ -364,6 +376,34 @@ HTTPS_PROXY=http://127.0.0.1:3128 CODEX_CA_CERTIFICATE=/tmp/proxy-ca/root.crt co
 | `EVOKAI_PROXY_SITES` | `[]` | JSON, the [other sites](#other-sites-block-or-pass-unread): `[{"host": "chat.example.com", "action": "block"}, {"host": "*.example.org", "action": "pass"}]` (at most 500) |
 | `EVOKAI_PROXY_CONTACT` | IT | who people should ask, in refusals |
 | `EVOKAI_PROXY_LOCALE` | `en` | the language of refusals tied to no gateway |
+| `EVOKAI_PROXY_ADDRESS_IDENTITY` | `off` | `on` lets a PC's address stand for the identity seen last from it (the bridge's last resort, the check page, "PCs seen"); only where the proxy sees each PC's own address, never behind Container Apps' TCP ingress or a shared NAT |
+| `EVOKAI_PROXY_DRAIN_SECONDS` | `25` | on SIGTERM, how long open connections may finish after the proxy stops accepting new ones (keep it under the platform's grace period) |
+
+### More than one replica
+
+Every instance of `evokai proxy` is stateless for the decisions: bindings, Cowork sessions, the console setting, the
+gateways and (with address identity on) the identity per address are in the shared database, so any replica decides
+any request the same way, and a PC may land on another replica at each connection. What each replica keeps only in
+memory is a cache (30 seconds to 5 minutes, or 5 seconds for an unknown key) and its own counts of the listed sites,
+written with its heartbeat. Two things use the shared state (`EVOKAI_REDIS_URL`) and are per process without it:
+a gateway's **requests per minute** cap (each replica counts its own, so a person may get up to one cap per replica;
+the daily and monthly token caps are read from the database, every replica within 30 seconds), and events written
+once per subject every few minutes (the same alert may appear once per replica). Run 2 or more replicas with Redis
+when the per minute cap matters.
+
+- **Draining.** On SIGTERM a replica stops accepting connections at once, lets the open ones (tunnels, streams,
+  WebSockets) finish for `EVOKAI_PROXY_DRAIN_SECONDS`, writes a last heartbeat saying it stopped and exits; a second
+  signal stops it at once. Cowork's event stream never ends: it is cut at the drain's end, and the app reconnects
+  to another replica.
+- **Records.** Usage rows and events are written off the request's path; at most 5,000 are pending per process, and
+  past that a record is dropped and counted (`evokai.gateway.writes_dropped`) rather than holding memory while the
+  database is down.
+- **Metrics.** With `EVOKAI_OTEL_ENABLED=true` (and `EVOKAI_OTEL_EXPORTER`, as for the API) the proxy exports, as the
+  service `<EVOKAI_SERVICE_NAME>-proxy`: `evokai.proxy.verdicts` (requests and WebSocket messages an adapter read, by
+  `adapter` and `outcome`: `forwarded`, `rewritten`, `answered`), `evokai.proxy.refusals` (by `reason`: a control id
+  such as `input.secrets`, or `unidentified`, `org_refused`, `format_unknown`, `too_large`, `gateway_disabled`,
+  `host`, `blocked_site`, `error`), `evokai.proxy.upstream_first_byte_ms` (from the decision to the provider's answer
+  headers, by `surface`) and `evokai.proxy.open_connections`.
 
 ## Sizing
 

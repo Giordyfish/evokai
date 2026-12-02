@@ -77,6 +77,7 @@ from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
 from evokai.identity.models import GatewayPerson
+from evokai.observability import telemetry
 
 log = logging.getLogger("evokai.gateway.proxy")
 
@@ -186,7 +187,7 @@ class ProxyService:
         http, ws = registry()
         self.adapters = adapters if adapters is not None else http
         self.frames = frames if frames is not None else ws
-        self.book = IdentityBook(svc.db)
+        self.book = IdentityBook(svc.db, by_address=s.proxy_address_identity == "on")
         self.max_body = int(s.proxy_max_body_mb) * 1024 * 1024
         self.locale = s.proxy_locale
         self.contact = s.proxy_contact
@@ -412,7 +413,7 @@ class ProxyService:
         except Exception as e:
             log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
             return
-        self.book.seen(req.client, b, self.clock())
+        await self.book.seen(req.client, b, self.clock())
         log.info("proxy_identity_learned", extra={"kind": kind})
 
     async def _learn_github(self, kind: str, req: Request, data: Any) -> None:
@@ -432,7 +433,7 @@ class ProxyService:
                 b = await self.book.lookup(gh)
                 if b is not None and (b.email or b.account_id):
                     tb = await self.book.bind(minted, b.email, b.account_id, b.org_id)
-                    self.book.seen(req.client, tb, self.clock())
+                    await self.book.seen(req.client, tb, self.clock())
                 return
             if kind == LEARN_COPILOT_USER:
                 email, login, orgs = from_copilot_user(data)
@@ -442,7 +443,7 @@ class ProxyService:
             if not email and not login:
                 return
             b = await self.book.bind(gh, email, login, orgs)
-            self.book.seen(req.client, b, self.clock())
+            await self.book.seen(req.client, b, self.clock())
             if digest := self._minted.get(gh.digest):
                 await self.book.bind_digest(digest, "github", b.email, b.account_id, b.org_id)
         except Exception as e:
@@ -504,6 +505,11 @@ class ProxyService:
             return Texts(None, locale=self.locale, contact=self.contact)
         return Texts(gw, contact=self.contact)
 
+    @staticmethod
+    def refused(reason: str, adapter: str = "") -> None:
+        """Count a refusal (OpenTelemetry ``evokai.proxy.refusals``, when metrics are on)."""
+        telemetry.record("proxy_refusals", 1, reason=reason, adapter=adapter or None)
+
     async def _event(self, who: Who, control: str, rule: str, once: str, **details: Any) -> None:
         """A proxy event, once per subject and rule every few minutes, on the request's gateway.
 
@@ -545,7 +551,7 @@ class ProxyService:
                     key.digest, key.provider, claims.email, claims.account, claims.org, True
                 )
         if binding is not None and not binding.provisional:
-            self.book.seen(req.client, binding, self.clock())
+            await self.book.seen(req.client, binding, self.clock())
         return binding
 
     async def _bind_claims(self, key: Key, claims: Claims) -> Binding | None:
@@ -626,6 +632,7 @@ class ProxyService:
             The answer.
         """
         log.warning("proxy_body_too_large", extra={"adapter": adapter.name})
+        self.refused("too_large", adapter.name)
         return adapter.failed(req, self.texts(None).get("too_large", mb=self.max_body // 1048576))
 
     async def decide(self, req: Request, adapter: Adapter) -> Decision:
@@ -650,6 +657,7 @@ class ProxyService:
                 who, "proxy.format_unknown", adapter.name, once, why=e.why, host=req.host
             )
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
+            self.refused("format_unknown", adapter.name)
             decision.verdict = adapter.failed(
                 req, texts.get("format_unknown", contact=texts.contact)
             )
@@ -670,6 +678,7 @@ class ProxyService:
                 org=org[:80],
                 surface=found.surface,
             )
+            self.refused("org_refused", adapter.name)
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
@@ -687,11 +696,13 @@ class ProxyService:
                 provider=provider,
                 surface=found.surface,
             )
+            self.refused("unidentified", adapter.name)
             decision.verdict = adapter.failed(req, texts.get("unidentified", contact=texts.contact))
             return decision
         if who.gw is None or who.person is None:  # identified implies both; keeps the types honest
             return decision
         if who.gw.status != "active":
+            self.refused("gateway_disabled", adapter.name)
             decision.verdict = adapter.failed(
                 req, texts.get("refusal_other", reason="gateway disabled", contact=texts.contact)
             )
@@ -722,6 +733,7 @@ class ProxyService:
                 found.offending = (
                     self._offending(who.gw, found.parts, provider, who.person.own()) or None
                 )
+            self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
                 not adapter.masks
@@ -773,6 +785,40 @@ class ProxyService:
                 restore,
             )
         return decision
+
+    @staticmethod
+    def session_used(
+        req: Request, key: Key | None, binding: Binding | None
+    ) -> tuple[str, Binding] | None:
+        """The Cowork session a claude.ai request with a known session cookie uses.
+
+        Returns:
+            (session id, the cookie's binding), or None.
+        """
+        if (
+            req.host != claude_adapters.HOST
+            or key is None
+            or key.kind != "cookie"
+            or binding is None
+            or binding.provisional
+        ):
+            return None
+        sid = claude_adapters.session_of(req.path)
+        return (sid, binding) if sid else None
+
+    async def session_accepted(self, req: Request) -> None:
+        """claude.ai answered 2xx to a request on a Cowork session: bind the session's person.
+
+        Any request on the session counts (the never-ending event stream too, at its headers).
+        """
+        key = claude_ai_key(req.all("cookie"), None)
+        binding = await self.book.lookup(key) if key else None
+        used = self.session_used(req, key, binding)
+        if used is not None:
+            try:
+                await self.book.bind_session(*used)
+            except Exception as e:
+                log.warning("proxy_session_not_bound", extra={"error_type": type(e).__name__})
 
     async def _who(self, binding: Binding | None, key: Key | None) -> Who:
         found = await self._person(binding.email if binding else None)
@@ -962,9 +1008,11 @@ class ProxyService:
         # A message means the upstream accepted the upgrade, and so the key it was opened with.
         binding = await self._binding(upgrade, key, adapter.claims(upgrade), accepted=True)
         if binding is None and adapter.by_address:
-            # No session of its own (the bridge): the identity seen last from the same PC.
-            recent = self.book.recent(upgrade.client, self.clock())
-            binding = recent[0] if recent else None
+            # No credential of its own (the bridge): the person of the Cowork session it names,
+            # else (only with EVOKAI_PROXY_ADDRESS_IDENTITY=on) the identity seen last from the PC.
+            binding = await self.book.session(adapter.session(upgrade))
+            if binding is None:
+                binding = await self.book.at_address(upgrade.client, self.clock())
         who = await self._who(binding, key)
         texts = self.texts(who.gw)
         once = key.digest if key else upgrade.client
@@ -973,6 +1021,7 @@ class ProxyService:
         except FormatUnknown as e:
             await self._event(who, "proxy.format_unknown", adapter.name, once, why=e.why)
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
+            self.refused("format_unknown", adapter.name)
             return adapter.failed(
                 content, None, texts, texts.get("format_unknown", contact=texts.contact)
             )
@@ -988,6 +1037,7 @@ class ProxyService:
                 org=org[:80],
                 surface=found.surface,
             )
+            self.refused("org_refused", adapter.name)
             return adapter.failed(
                 content, found, texts, texts.get("org_refused", contact=texts.contact)
             )
@@ -1000,6 +1050,7 @@ class ProxyService:
                 provider=provider,
                 surface=found.surface,
             )
+            self.refused("unidentified", adapter.name)
             return adapter.failed(
                 content, found, texts, texts.get("unidentified", contact=texts.contact)
             )
@@ -1056,6 +1107,7 @@ class ProxyService:
             found.offending = (
                 self._offending(who.gw, found.parts, provider, who.person.own()) or None
             )
+        self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})
         if found.record:
@@ -1084,7 +1136,7 @@ class ProxyService:
             A small HTML page (no-store).
         """
         it = self.locale.startswith("it")
-        recent = self.book.recent(req.client, self.clock())
+        recent = await self.book.recent(req.client, self.clock())
         lines = [
             "Questo PC passa dal proxy aziendale di Evokai."
             if it
@@ -1113,6 +1165,12 @@ class ProxyService:
                         else (" (in nessun gateway)" if it else " (in no gateway)")
                     )
                 )
+        elif not self.book.by_address:
+            lines.append(
+                "Identità: non mostrata qui (il proxy non vede l'indirizzo di ogni PC)."
+                if it
+                else "Identity: not shown here (the proxy does not see each PC's own address)."
+            )
         else:
             lines.append(
                 "Identità: nessuna ancora (apri Claude o riavvialo)."

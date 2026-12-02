@@ -67,6 +67,14 @@ RECENT_SECONDS = 900
 Cowork bridge, the check page)."""
 MISS_SECONDS = 5
 """How long an unknown key is not looked up again."""
+ADDRESS_WRITE_SECONDS = 30
+"""An identity seen from an address is written for the other instances at most this often (per
+instance, address and identity)."""
+ADDRESS_READ_SECONDS = 5
+"""How long an instance keeps what the database says about an address."""
+SESSION_WRITE_SECONDS = 600
+"""A Cowork session's person is written at most this often (per instance and session)."""
+_SESSION_ID = re.compile(r"\bcse_[A-Za-z0-9_-]{4,120}")
 
 SESSION_COOKIES = ("sessionKey", "sessionKeyV3")
 """claude.ai's session cookies, in the order the key is taken from."""
@@ -420,6 +428,36 @@ def from_token_key(data: Any) -> Key | None:
     return Key("anthropic", "credential", token) if token else None
 
 
+def session_key(session: str) -> Key:
+    """The key of a Cowork session (its id), bound to the person whose session cookie used it.
+
+    Returns:
+        The key.
+    """
+    return Key("anthropic", "session", session)
+
+
+def session_in(*values: str) -> str | None:
+    """The first Cowork session id (``cse_...``) in some values (a path, a query, headers).
+
+    Returns:
+        The id, or None.
+    """
+    for value in values:
+        if found := _SESSION_ID.search(value or ""):
+            return found.group(0)
+    return None
+
+
+def address_key(address: str) -> Key:
+    """The key under which the newest identity seen from a PC's address is shared.
+
+    Returns:
+        The key (its digest is stored, never the address).
+    """
+    return Key("address", "address", address)
+
+
 def mask_email(email: str | None) -> str:
     """An e-mail as the check page shows it (``a***@example.com``).
 
@@ -436,11 +474,37 @@ def mask_email(email: str | None) -> str:
 
 
 class IdentityBook:
-    """Bindings in the database, with short caches in front (every proxy instance shares them)."""
+    """Bindings in the database, with short caches in front (every proxy instance shares them).
 
-    def __init__(self, db: Any) -> None:
-        """Hold the database."""
+    Besides the bindings of credentials it holds two kinds of state that every instance must see:
+
+    - the person of a Cowork session (``bind_session``), learned when a request with a known
+      claude.ai session cookie used that session and claude.ai accepted it: what the bridge,
+      which carries no credential of its own, is attributed to;
+    - with ``by_address`` (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) the identity seen last from a
+      PC's address, written for the other instances (at most every
+      ``ADDRESS_WRITE_SECONDS``), expiring after ``RECENT_SECONDS``. Off, an address stands for
+      nobody: behind a shared address (Container Apps' TCP ingress, a NAT) it would be anyone's.
+    """
+
+    def __init__(self, db: Any, *, by_address: bool = False) -> None:
+        """Hold the database.
+
+        Args:
+            db: The database.
+            by_address: Let an address stand for the identity last seen from it.
+        """
         self.db = db
+        self.by_address = by_address
+        self._noted: TtlCache[tuple[str, str], bool] = TtlCache(
+            max_items=50_000, ttl_seconds=ADDRESS_WRITE_SECONDS
+        )
+        self._shared: TtlCache[str, tuple[float, Binding] | None] = TtlCache(
+            max_items=20_000, ttl_seconds=ADDRESS_READ_SECONDS
+        )
+        self._sessions: TtlCache[str, str] = TtlCache(
+            max_items=50_000, ttl_seconds=SESSION_WRITE_SECONDS
+        )
         self._hits: TtlCache[str, Binding] = TtlCache(max_items=50_000, ttl_seconds=300)
         self._misses: TtlCache[str, bool] = TtlCache(max_items=50_000, ttl_seconds=MISS_SECONDS)
         self._touched: TtlCache[str, bool] = TtlCache(max_items=50_000, ttl_seconds=TOUCH_SECONDS)
@@ -542,23 +606,119 @@ class IdentityBook:
         except Exception as e:
             log.warning("proxy_identity_not_touched", extra={"error_type": type(e).__name__})
 
-    def seen(self, address: str, b: Binding, now: float) -> None:
-        """Note an identity seen from a PC's address."""
-        if not address:
+    async def seen(self, address: str, b: Binding, now: float) -> None:
+        """Note an identity seen from a PC's address (only with ``by_address``).
+
+        Kept in memory for this instance and written for the others, at most every
+        ``ADDRESS_WRITE_SECONDS`` per address and identity.
+        """
+        if not address or not self.by_address or b.provisional:
             return
         self.addresses.note(address, now)
         items = [(t, x) for t, x in self._recent.get(address) or [] if x.key_hash != b.key_hash]
         items = [(t, x) for t, x in items if now - t < RECENT_SECONDS][-7:]
         self._recent.set(address, [*items, (now, b)])
+        if self._noted.get((address, b.key_hash)):
+            return
+        self._noted.set((address, b.key_hash), True)
+        self._shared.set(address, (now, b))
+        try:
+            await self._put_address(address, b)
+        except Exception as e:
+            log.warning("proxy_address_not_shared", extra={"error_type": type(e).__name__})
 
-    def recent(self, address: str, now: float) -> list[Binding]:
-        """The identities seen from a PC's address lately, newest first.
+    async def _put_address(self, address: str, b: Binding) -> None:
+        digest = address_key(address).digest
+        now = utcnow()
+        values = {
+            "provider": b.provider,
+            "email": b.email,
+            "account_id": b.account_id,
+            "org_id": b.org_id,
+            "last_seen": now,
+            "expires_at": now + timedelta(seconds=RECENT_SECONDS),
+        }
+        t = m.ProxyIdentity
+        async with self.db.session() as s:
+            r = await s.execute(sa.update(t).where(t.key_hash == digest).values(**values))
+            if not getattr(r, "rowcount", 0):
+                s.add(t(key_hash=digest, first_seen=now, **values))
+
+    async def _address(self, address: str) -> tuple[float, Binding] | None:
+        """The identity another instance (or this one) wrote for an address, and when.
 
         Returns:
-            The bindings.
+            (epoch seconds, binding), or None.
         """
-        items = self._recent.get(address) or []
-        return [b for t, b in reversed(items) if now - t < RECENT_SECONDS]
+        cached = self._shared.get(address)
+        if cached is not None or address in self._shared._items:
+            return cached
+        digest = address_key(address).digest
+        found = None
+        try:
+            async with self.db.session() as s:
+                row = await s.get(m.ProxyIdentity, digest)
+                if row is not None and _aware(row.expires_at) > utcnow():
+                    found = (
+                        _aware(row.last_seen).timestamp(),
+                        Binding(digest, row.provider, row.email, row.account_id, row.org_id),
+                    )
+        except Exception as e:
+            log.warning("proxy_address_not_read", extra={"error_type": type(e).__name__})
+        self._shared.set(address, found)
+        return found
+
+    async def at_address(self, address: str, now: float) -> Binding | None:
+        """The identity seen last from a PC's address by any instance (only with ``by_address``).
+
+        Returns:
+            The binding, or None.
+        """
+        if not address or not self.by_address:
+            return None
+        local = next(iter(reversed(self._recent.get(address) or [])), None)
+        shared = await self._address(address)
+        best = max((x for x in (local, shared) if x is not None), key=lambda x: x[0], default=None)
+        if best is None or now - best[0] >= RECENT_SECONDS:
+            return None
+        return best[1]
+
+    async def recent(self, address: str, now: float) -> list[Binding]:
+        """The identities seen from a PC's address lately, newest first (only with ``by_address``).
+
+        Returns:
+            The bindings: this instance's, and the newest any instance wrote.
+        """
+        if not address or not self.by_address:
+            return []
+        items = [(t, b) for t, b in self._recent.get(address) or [] if now - t < RECENT_SECONDS]
+        shared = await self._address(address)
+        if shared is not None and now - shared[0] < RECENT_SECONDS:
+            same = {(b.email, b.account_id) for _, b in items}
+            if (shared[1].email, shared[1].account_id) not in same:
+                items.append(shared)
+        return [b for _, b in sorted(items, key=lambda x: x[0], reverse=True)]
+
+    async def bind_session(self, session: str, b: Binding) -> None:
+        """Bind a Cowork session to the person whose accepted request used it.
+
+        Called after claude.ai answered a request on that session with a 2xx: it accepted the
+        session cookie for it. Written at most every ``SESSION_WRITE_SECONDS`` per instance.
+        """
+        if not session or b.provisional or self._sessions.get(session) == b.key_hash:
+            return
+        self._sessions.set(session, b.key_hash)
+        await self.bind_digest(
+            session_key(session).digest, b.provider, b.email, b.account_id, b.org_id
+        )
+
+    async def session(self, session: str | None) -> Binding | None:
+        """The person of a Cowork session, as any instance learned it.
+
+        Returns:
+            The binding, or None.
+        """
+        return await self.lookup(session_key(session)) if session else None
 
     async def purge(self, now: datetime | None = None) -> int:
         """Delete expired bindings.
