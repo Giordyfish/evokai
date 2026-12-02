@@ -107,8 +107,9 @@ def ask_user(ctx: Context, config: dict[str, Any]) -> Any:
 def input_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
     """``InputGuardrail`` backed by Evokai's guard (size, hidden text, injection, scope).
 
-    A prompt the turn or run already checked is not checked twice; any other prompt that reaches
-    the model in the run is.
+    A prompt the turn already checked, exactly as it reaches the model, is not checked twice; any
+    other prompt that reaches the model in the run is, including one that only contains a checked
+    message (a subagent's task, a prompt a capability built).
 
     Returns:
         The capability.
@@ -117,7 +118,7 @@ def input_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
 
     async def guard(run: RunContext[RunState], prompt: str) -> GuardrailResult:
         g = run.deps.guard
-        if any(c and c in prompt for c in g.checked):
+        if g.was_checked(prompt):
             return GuardrailResult.allow()
         decision = await g.check_input(prompt)
         if decision.blocked:
