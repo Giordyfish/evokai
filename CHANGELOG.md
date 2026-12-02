@@ -48,6 +48,24 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `EVOKAI_CONNECTOR_SECRET_ENVS` to be saved again; connectors from a config file keep working without the list
   (each variable read is logged as `connector_secret_env_unlisted`) until it is set. A connector that names a reserved
   variable stops working: give the secret another name.
+- A stored secret that no configured key decrypts is now logged as `decrypt_failed` (and counted) instead of being
+  dropped silently; the caller still reports it as missing or unreadable.
+
+### Added
+
+- Key rotation. Before it, changing `EVOKAI_ENCRYPTION_KEY` made every stored secret undecryptable without a trace, and
+  changing `EVOKAI_SIGNING_KEY` ended every token and changed every keyed hash kept at rest.
+  - `EVOKAI_ENCRYPTION_KEYS` (comma-separated or a JSON list): the first encrypts, every one decrypts;
+    `EVOKAI_ENCRYPTION_KEY` still works, and next to the list it decrypts only.
+  - `evokai rekey [--check]` encrypts every stored secret again with the first key: MCP secrets, forwarded
+    credentials, OAuth connections and apps, capability credentials, the evaluation credential and alert secret, the
+    SSO client secret. It lists any value no configured key decrypts and exits with 1.
+  - Tokens (session, worker, console, delegation) carry the signing key's `kid`. Keys in `EVOKAI_SIGNING_KEYS_PREVIOUS`
+    still verify tokens and knowledge links until they expire.
+  - Keyed hashes kept at rest (subjects in revocations, erasures, audit entries, traces, channel threads; the
+    guard's keyed tokens; the operator login's fingerprint) use `EVOKAI_HASH_KEY`. It defaults to the signing key, so
+    nothing changes on upgrade. In production, previous signing keys without `EVOKAI_HASH_KEY` refuse to start.
+  - See [rotating keys](docs/deployment.md#rotating-keys).
 
 ## [0.6.0] - 2026-12-01
 

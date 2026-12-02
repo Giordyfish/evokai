@@ -56,7 +56,8 @@ class Mapper:
 
         Args:
             http: The process's HTTP client.
-            signing_key: The deployment's signing key (for hashed subjects).
+            signing_key: The deployment's hash key (``Keyring.hash_key``, for hashed subjects,
+                which are kept and must outlive a rotation of the signing key).
         """
         self.http = http
         self.signing_key = signing_key

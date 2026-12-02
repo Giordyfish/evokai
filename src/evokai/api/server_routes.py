@@ -502,7 +502,7 @@ async def delete_conversation(
         )
     if not await svc.store.sessions.delete(Who(app.application_id, subject), conversation_id):
         raise NotFound()
-    key = privacy.subject_key(svc.keyring.signing_key, app.application_id, subject)[:16]
+    key = privacy.subject_key(svc.keyring.hash_key, app.application_id, subject)[:16]
     await audit.record(
         request, app, "conversation.delete", target=f"{conversation_id} subject:{key}"
     )
@@ -652,7 +652,7 @@ async def memory_consent(body: ConsentBody, svc: Svc, app: App, request: Request
     if application is None:
         raise NotFound()
     deleted = await svc.memory.set_consent(application, who, body.granted, "server")
-    key = privacy.subject_key(svc.keyring.signing_key, app.application_id, body.subject)[:16]
+    key = privacy.subject_key(svc.keyring.hash_key, app.application_id, body.subject)[:16]
     await audit.record(
         request,
         app,
@@ -677,7 +677,7 @@ async def forget(
         How many facts were deleted.
     """
     deleted = await svc.store.memories.forget(Who(app.application_id, subject), memory_id)
-    key = privacy.subject_key(svc.keyring.signing_key, app.application_id, subject)[:16]
+    key = privacy.subject_key(svc.keyring.hash_key, app.application_id, subject)[:16]
     await audit.record(
         request, app, "memory.forget", target=f"subject:{key}", after={"deleted": deleted}
     )

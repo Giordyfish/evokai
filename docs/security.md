@@ -183,6 +183,10 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
 - **Signed links**: a citation's link to a kept file is an HMAC of the deployment's signing key with a short life
   (`EVOKAI_KNOWLEDGE_LINK_TTL`, 10 minutes); the file is served with `nosniff`, as a download unless it is a PDF or plain
   text, and a sandboxing Content Security Policy for text.
+- **Keys rotate.** Secrets at rest are encrypted with the first of `EVOKAI_ENCRYPTION_KEYS` and decrypted with any of
+  them (`evokai rekey` encrypts them again with the new key); tokens carry the signing key's `kid` and previous signing
+  keys only verify; keyed hashes kept at rest use `EVOKAI_HASH_KEY`, which never changes with the signing key
+  ([rotating keys](deployment.md#rotating-keys)).
 - **Uploads** are parsed in process without macros, external entities or OCR; Office files are read as zip archives
   of XML with a size limit on what they unpack.
 - **Grants**: the `knowledge` grant turns the capability, or one base, off per application.

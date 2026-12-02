@@ -39,6 +39,35 @@ starts read them back. A key given in the environment always wins over the file.
 --rotate-operator-key` prints a new operator key (it applies from the next start, and then ends every console login
 and assistant delegation made with the old one).
 
+### Rotating keys
+
+Every key can be replaced without breaking what the old one made. What each key does, and what rotating it does:
+
+| Key | Used for | Rotating it |
+|---|---|---|
+| `EVOKAI_ENCRYPTION_KEYS` (or `EVOKAI_ENCRYPTION_KEY`) | Secrets at rest: MCP server secrets, forwarded credentials, OAuth connections and apps, capability credentials, an application's evaluation credential and alert secret, the console's SSO client secret | The new key goes first, the old ones stay after it until `evokai rekey` has encrypted everything again. A secret no configured key decrypts is logged (`decrypt_failed`) and the feature using it fails (an MCP server's «secret missing or unreadable»); nothing is decrypted silently wrong. |
+| `EVOKAI_SIGNING_KEY` | Session, worker, console and delegation tokens (JWT HS256 with the key's `kid`), knowledge links | Tokens and links signed with a key listed in `EVOKAI_SIGNING_KEYS_PREVIOUS` stay valid until they expire (15 minutes for session tokens, a day at most for the others); without it, every console login and session ends at once. |
+| `EVOKAI_HASH_KEY` | Keyed hashes kept at rest: subjects in revocations, erasures, audit entries, traces and channel threads; the guard's keyed tokens | Never rotate it: those hashes would stop matching (a revoked subject would no longer be refused). By default it is the signing key, which is why it is pinned first. |
+| `EVOKAI_OPERATOR_KEY` | The operator's console login | `evokai init --rotate-operator-key` (above). |
+
+Rotating the signing key, with the keys in your secret store:
+
+1. Set `EVOKAI_HASH_KEY` to the **current** signing key (once; skip if it is already set). Deploy.
+2. Set `EVOKAI_SIGNING_KEYS_PREVIOUS` to the current signing key and `EVOKAI_SIGNING_KEY` to a new one
+   (`evokai keygen signing`). Deploy. In production Evokai refuses to start with previous signing keys and no
+   `EVOKAI_HASH_KEY`.
+3. After a day (the longest a token lives), remove `EVOKAI_SIGNING_KEYS_PREVIOUS`.
+
+Rotating the encryption key:
+
+1. Set `EVOKAI_ENCRYPTION_KEYS` to `<new>,<old>` (`evokai keygen encryption` for the new one; the old one may also stay
+   in `EVOKAI_ENCRYPTION_KEY`, which then decrypts only). Deploy: new secrets are encrypted with the new key.
+2. Run `evokai rekey` once, against the same database and with the same keys: it encrypts every stored secret again
+   with the new key. `evokai rekey --check` counts first and changes nothing. A value no configured key decrypts is
+   listed (table, column, row) and left as it is, and the command exits with 1: find the key it was made with, or
+   set that secret again.
+3. Remove the old key from `EVOKAI_ENCRYPTION_KEYS` and `EVOKAI_ENCRYPTION_KEY`. Deploy.
+
 
 ## The admin console
 
@@ -97,6 +126,7 @@ logs a warning.
 | `evokai db-setup` | With an **owner** URL, on Postgres: creates the runtime role (`evokai_app`, password from `EVOKAI_APP_DB_PASSWORD`) and the schema (`evokai`), migrates into it and grants the role USAGE + CRUD only. Idempotent. Elsewhere it only migrates. |
 | `evokai bootstrap FILE` | Applies an application YAML (and `EVOKAI_BOOTSTRAP_APPS`) once |
 | `evokai keygen srv\|adm\|signing\|encryption` | Prints a new server key, admin key, token signing key or Fernet key |
+| `evokai rekey [--check]` | Encrypts every stored secret again with the first key of `EVOKAI_ENCRYPTION_KEYS`; `--check` only counts; exits 1 when a value no configured key decrypts is found ([rotating keys](#rotating-keys)) |
 | `evokai openapi [--out F]` | The OpenAPI schema with the voice routes (input of the TypeScript client) |
 | `evokai connectors list\|check FILE\|serve FILE` | The ready connectors and their keys; check a connector's configuration and list its tools; or serve one as a standalone MCP server (`--port`, `--token-env`) |
 | `evokai purge` | Deletes conversations past their application's time to live (the service also does it hourly) |

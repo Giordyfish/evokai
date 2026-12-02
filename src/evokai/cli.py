@@ -7,6 +7,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from evokai.core.config import Settings, get_settings
@@ -219,6 +220,30 @@ def _types(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rekey(settings: Settings, *, check: bool) -> int:
+    """``evokai rekey``: stored secrets encrypted again with the current encryption key.
+
+    Returns:
+        0, or 1 when a value no configured key decrypts was found (it is left as it is).
+    """
+    from evokai.rekey import rekey
+    from evokai.services import build_services
+
+    async def run() -> Any:
+        svc = build_services(settings)
+        try:
+            return await rekey(svc.db, svc.keyring, dry_run=check)
+        finally:
+            await svc.close()
+
+    report = asyncio.run(run())
+    verb = "would encrypt" if check else "encrypted"
+    sys.stdout.write(f"{verb} {report.rotated} stored secrets again with the current key\n")
+    for where in report.unreadable:
+        sys.stdout.write(f"unreadable with every configured key: {where}\n")
+    return 1 if report.unreadable else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point.
 
@@ -247,6 +272,13 @@ def main(argv: list[str] | None = None) -> int:
     keys.add_argument("kind", choices=["srv", "adm", "signing", "encryption"])
     sub.add_parser("selftest", help="import everything and exit")
     sub.add_parser("purge", help="delete conversations past their time to live (for cron)")
+    rekey = sub.add_parser(
+        "rekey",
+        help="encrypt every stored secret again with the first key of EVOKAI_ENCRYPTION_KEYS",
+    )
+    rekey.add_argument(
+        "--check", action="store_true", help="count only: change nothing, report unreadable values"
+    )
     conn = sub.add_parser("connectors", help="ready connectors: list, check a configuration, serve")
     conn_sub = conn.add_subparsers(dest="action", required=True)
     conn_sub.add_parser("list", help="the connector kinds and their configuration keys")
@@ -355,6 +387,8 @@ def main(argv: list[str] | None = None) -> int:
 
             sys.stdout.write(secrets.token_urlsafe(48) + "\n")
         return 0
+    if args.cmd == "rekey":
+        return _rekey(settings, check=args.check)
     if args.cmd == "purge":
         from evokai.services import build_services
 
