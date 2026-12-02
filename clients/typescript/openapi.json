@@ -12533,7 +12533,7 @@
         ]
       },
       "put": {
-        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, or an invalid connector\n        configuration (a secret in clear among them).",
+        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, an address the outbound policy\n        refuses (``outbound_address``), or an invalid connector configuration (a secret in\n        clear, an environment variable a connector may not read, ``spec_file``).",
         "operationId": "put_mcp_agent_v1_admin_mcp_servers__name__put",
         "parameters": [
           {
