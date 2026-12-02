@@ -136,6 +136,10 @@ class TurnGuard:
     channel: str
     boundary: str
     origins: list[str] = field(default_factory=list)
+    reader: bool | None = None
+    """Whether a person reads the answer as it is (``pii.browser`` and ``output.links`` apply):
+    None says so for the ``browser`` channel only; a server run answering an e-mail sets it, since
+    the reply goes to a person too."""
     vault: pii.Vault | None = None
     declared: tuple[pii.Identifier, ...] = ()
     """The application's own identifiers (``application.identifiers``)."""
@@ -836,9 +840,9 @@ class TurnGuard:
         p = self.policy
         rules = output.OutputRules(
             secrets=p.enforced("output.secrets"),
-            pii=p.enforced("pii.browser") and self.channel == "browser",
+            pii=p.enforced("pii.browser") and self.to_person,
             hold_pii=p.enforced("pii.history"),
-            links=p.enforced("output.links") and self.channel == "browser",
+            links=p.enforced("output.links") and self.to_person,
             leak=p.enforced("output.system_prompt"),
             pii_types=self._types(),
             pii_declared=self.declared,
@@ -857,7 +861,7 @@ class TurnGuard:
             False only when the control is enforced, towards the browser, for a target outside the
             allowed domains.
         """
-        if self.channel != "browser" or not self.policy.enforced("output.links"):
+        if not self.to_person or not self.policy.enforced("output.links"):
             return True
         return content.url_allowed(url, self._link_domains())
 
@@ -924,7 +928,7 @@ class TurnGuard:
                 snippet=f.raw[-400:],
                 direction="output",
             )
-        if self.channel == "browser":
+        if self.to_person:
             if c.links:
                 self.record(
                     "output.links",
@@ -947,6 +951,36 @@ class TurnGuard:
                 shown = self.vault.restore(f.raw) if self.vault else f.raw
                 spans = pii.find(shown, self._types(), self.declared)
                 self._pii_event("pii.browser", pii.counts(spans), add=True)
+
+    @property
+    def to_person(self) -> bool:
+        """Whether the answer goes to a person as it is (see ``reader``).
+
+        Returns:
+            ``reader`` when set, else whether the channel is ``browser``.
+        """
+        return self.reader if self.reader is not None else self.channel == "browser"
+
+    def filter_final(self, value: Any) -> tuple[Any, output.OutputFilter]:
+        """A finished answer that was not streamed, through the output filter a streamed one gets.
+
+        A text answer is filtered whole; a structured one string by string, with one filter (the
+        leak check reads all of them together). Tokens are put back, secrets, identifiers and links
+        are rewritten under the policy, the leak check runs, and the events are recorded as for a
+        turn (``after_output``).
+
+        Returns:
+            The answer as it may leave, and the filter (``blocked`` when the answer repeated the
+            agent's instructions: nothing may leave).
+        """
+        f = self.output_filter()
+
+        def one(text: str) -> str:
+            return f.push(text) + f.flush()
+
+        value = pii.transform_any(value, one)
+        self.after_output(f)
+        return value, f
 
     def check_final(self, value: Any) -> Any:
         """A server run's answer: tokens put back, secrets removed when enforced.

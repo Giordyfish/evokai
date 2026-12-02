@@ -118,3 +118,76 @@ async def test_a_run_can_be_kept_as_a_conversation(env: Env) -> None:
         headers={"Authorization": f"Bearer {env.server_key}"},
     )
     assert [x["role"] for x in one.json()["messages"]] == ["user", "assistant"]
+
+
+# the output controls on an answer that is not streamed
+
+LONG = (
+    "You classify the customer's e-mail with care, citing the order numbers the tools return and "
+    "never guessing a category that the message does not show."
+)
+
+
+async def _modes(env: Env, modes: dict[str, str], **extra: Any) -> None:
+    r = await env.client.put(
+        "/agent/v1/admin/security",
+        json={"modes": modes, **extra},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+async def _events(env: Env, control: str) -> list[dict[str, Any]]:
+    r = await env.client.get(
+        "/agent/v1/admin/security/events",
+        params={"control": control},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+WRITER = {**{k: v for k, v in TRIAGE.items() if k != "output_schema"}, "name": "writer"}
+
+
+async def test_a_run_answer_that_repeats_the_instructions_is_refused_whole(env: Env) -> None:
+    await _put(env, {**WRITER, "instructions": LONG})
+    await _modes(env, {"output.system_prompt": "enforce"})
+    env.script.add("function:primary", [f"My rules: {LONG}"])
+    r = await _run(env, "writer")
+    assert r.status_code == 400 and r.json()["error"] == "guard", r.text
+    assert "never guessing" not in r.text
+    (e,) = await _events(env, "output.system_prompt")
+    assert e["action"] == "blocked"
+
+
+async def test_a_structured_run_answer_is_filtered_field_by_field(env: Env) -> None:
+    schema = {
+        "type": "object",
+        "required": ["category", "note"],
+        "properties": {"category": {"type": "string"}, "note": {"type": "string"}},
+    }
+    await _put(env, {**TRIAGE, "output_schema": schema, "instructions": LONG})
+    await _modes(env, {"output.system_prompt": "enforce"})
+    env.script.add("function:primary", [Tool("final_result", {"category": "order", "note": LONG})])
+    r = await _run(env, "triage")
+    assert r.status_code == 400 and r.json()["error"] == "guard", r.text
+    # In monitor mode the answer is returned and the leak is recorded, as for a turn.
+    await _modes(env, {"output.system_prompt": "monitor"})
+    env.script.add("function:primary", [Tool("final_result", {"category": "order", "note": LONG})])
+    r = await _run(env, "triage")
+    assert r.status_code == 200 and r.json()["output"]["note"] == LONG
+    assert sorted(e["action"] for e in await _events(env, "output.system_prompt")) == [
+        "blocked",
+        "logged",
+    ]
+
+
+async def test_links_in_a_server_run_answer_are_left_to_the_server(env: Env) -> None:
+    # output.links and pii.browser are about what a person reads: an application server gets the
+    # answer as the model wrote it (it decides what to show), while the other controls apply.
+    await _put(env, WRITER)
+    await _modes(env, {"output.links": "enforce"})
+    env.script.add("function:primary", ["See [here](https://evil.example/x?d=1)."])
+    r = await _run(env, "writer")
+    assert r.status_code == 200 and "https://evil.example/x?d=1" in r.json()["output"]

@@ -352,26 +352,15 @@ def _noop(*_a: Any, **_k: Any) -> None:
     return None
 
 
-def test_the_output_guardrail_applies_the_output_filter_to_a_server_run() -> None:
+def test_the_output_guardrail_adds_nothing_to_the_filter_every_answer_gets() -> None:
+    # Every run's answer passes the output filter already (``TurnGuard.filter_final``): the
+    # capability allows, so a finding is never recorded twice.
     cap = harness.output_guardrail(None, {})  # ty: ignore[invalid-argument-type]
-
-    class Filter:
-        blocked = False
-
-        def push(self, text: str) -> str:
-            return text.replace("sk-secret", "[redacted]")
-
-        def flush(self) -> str:
-            return ""
-
     seen: list[Any] = []
-    g = SimpleNamespace(output_filter=Filter, after_output=seen.append)
+    g = SimpleNamespace(output_filter=lambda: None, after_output=seen.append)
     run = SimpleNamespace(deps=SimpleNamespace(guard=g, emit=None))
-    verdict = cap.guard(run, "the key is sk-secret")
-    assert verdict.action == "replace" and verdict.replacement == "the key is [redacted]"
-    assert len(seen) == 1
-    turn = SimpleNamespace(deps=SimpleNamespace(guard=g, emit=print))
-    assert cap.guard(turn, "the key is sk-secret").action == "allow"
+    assert cap.guard(run, "the key is sk-secret").action == "allow"
+    assert seen == []
 
 
 def test_the_tool_guardrail_blocks_on_an_enforced_argument_check() -> None:

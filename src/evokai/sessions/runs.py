@@ -298,6 +298,10 @@ class AgentRunner:
             instructions=instructions.text if instructions else agent.instructions,
             tags=tags,
         )
+        if channel == "email":
+            # The reply goes to a person as it is: the controls on what a person reads apply
+            # (``pii.browser``, ``output.links``), as in a browser.
+            guard.reader = True
         trace = guard.trace = eng.new_trace(
             trace_id=run_id,
             kind="run",
@@ -719,11 +723,20 @@ class AgentRunner:
             return result
         if gate is not None:
             result.text = result.output = gate.filter.shown
-        elif schema:
-            result.output = guard.check_final(dict(answer.output))
         else:
-            result.text = guard.check_final(_answer_text(answer.new_messages(), str(answer.output)))
-            result.output = result.text
+            # Not streamed: the whole answer goes through the same output filter as a streamed
+            # one (links, personal data, the leak check, secrets), whoever called the run.
+            final: Any = (
+                dict(answer.output)
+                if schema
+                else _answer_text(answer.new_messages(), str(answer.output))
+            )
+            final, checked = guard.filter_final(final)
+            if checked.blocked:
+                raise stopped
+            result.output = final
+            if not schema:
+                result.text = final
 
         result.timings["totalMs"] = round((time.perf_counter() - t0) * 1000)
         if store_conversation:

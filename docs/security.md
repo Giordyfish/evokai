@@ -76,6 +76,13 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 has no snippet) shows how often it happens before an owner, or the [system policy](#the-system-policy), enforces it.
 Gateways, where text leaves for a provider the organisation does not run, are where enforcing it matters most.
 
+The output controls apply to every answer, whoever asked for it: a turn's and a streamed run's as they are written,
+and the whole answer of any other run (a server run, an OpenAI-compatible call without streaming, an A2A call, a
+workflow's or a durable agent step, an e-mail reply) before it is returned, string by string for a structured answer.
+`output.secrets` and `output.system_prompt` apply everywhere; `pii.browser` and `output.links` apply where a person
+reads the answer as it is: the browser (session tokens, the OpenAI-compatible API with one) and e-mail replies. A
+leak of the instructions in an answer that was not streamed fails the run with `guard` (400) instead of returning it.
+
 Confirmation of tools that change data (`destructiveHint`, or not `readOnlyHint`) was already enforced by the turn
 engine before this layer and stays so: those calls never run without the user's yes, and server runs never get them.
 The tool policy adds tools to that list (`tools.confirm`) and removes tools altogether (`tools.deny`). Ask rules add

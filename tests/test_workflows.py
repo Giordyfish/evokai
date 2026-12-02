@@ -922,3 +922,27 @@ workflows:
     (item,) = r.json()["items"]
     assert item["name"] == "nightly-report" and item["triggers"][0]["nextAt"]
     assert item["createdBy"] == "config"
+
+
+async def test_an_agent_steps_answer_passes_the_output_controls(env: Env) -> None:
+    rules = (
+        "You draft a reply to the customer with care, citing the order numbers the tools return "
+        "and never promising a refund that the policy does not allow."
+    )
+    await _setup(env, {**WRITER, "instructions": rules})
+    await _put(
+        env,
+        {"name": "w", "steps": [{"id": "draft", "kind": "agent", "agent": "writer", "input": "x"}]},
+    )
+    # Monitor (the default): the step goes on and the leak is recorded, as in a turn.
+    env.script.add("function:writer", [f"My rules: {rules}"])
+    run = await _start(env, "w")
+    await env.svc.workflows.drain()
+    detail = await _run(env, run["id"])
+    assert detail["status"] == "done", detail
+    r = await env.client.get(
+        "/agent/v1/admin/security/events",
+        params={"control": "output.system_prompt"},
+        headers=_adm(env),
+    )
+    assert [e["action"] for e in r.json()["items"]] == ["logged"]
