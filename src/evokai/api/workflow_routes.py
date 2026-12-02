@@ -146,7 +146,7 @@ def _who(svc: Services, app: m.Application, subject: str | None, console: bool) 
     if not subject:
         return {}
     if console:
-        return {"subjectKey": subject_key(svc.keyring.signing_key, app.id, subject)[:16]}
+        return {"subjectKey": subject_key(svc.keyring.hash_key, app.id, subject)[:16]}
     return {"subject": subject}
 
 

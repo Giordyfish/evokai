@@ -1176,10 +1176,15 @@ class Guard:
         self.store = store
         self.settings = settings
         self.enabled = bool(getattr(settings, "guard_enabled", True))
-        self._key = hashlib.sha256(f"evokai-guard:{keyring.signing_key}".encode()).digest()
+        # Keyed with the hash key: what it keys is kept (tokens in stored messages) and must
+        # outlive a rotation of the signing key.
+        self._key = hashlib.sha256(f"evokai-guard:{keyring.hash_key}".encode()).digest()
         known = [
             keyring.signing_key,
+            keyring.hash_key,
+            *(getattr(settings, "signing_keys_previous", None) or []),
             getattr(settings, "encryption_key", ""),
+            *(getattr(settings, "encryption_keys", None) or []),
             getattr(settings, "operator_key", "") or "",
         ]
         self.known_secrets: tuple[str, ...] = tuple(s for s in known if s and len(s) >= 12)

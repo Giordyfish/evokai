@@ -285,9 +285,7 @@ class CostService:
                 continue
             out.append({
                 "subject": subject,
-                "subjectKey": privacy.subject_key(self.svc.keyring.signing_key, app.id, subject)[
-                    :16
-                ],
+                "subjectKey": privacy.subject_key(self.svc.keyring.hash_key, app.id, subject)[:16],
                 **best,
             })
         out.sort(key=lambda x: x["forecastPct"] or 0, reverse=True)

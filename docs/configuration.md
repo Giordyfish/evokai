@@ -12,8 +12,11 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PORT` | `8787` | Listen port |
 | `EVOKAI_BASE_PATH` | `/agent` | Where the API is mounted |
 | `EVOKAI_MODULES` | unset (both on) | Comma list of the [modules](modules.md) that are on: `applications`, `gateway`. Set, it pins them (the console shows them read-only); unset, a deployment owner switches them in the console. At least one; none or an unknown name stops the start |
-| `EVOKAI_SIGNING_KEY` | random in dev | HMAC key of session tokens (`evokai keygen signing`) |
-| `EVOKAI_ENCRYPTION_KEY` | random in dev | Fernet key for MCP secrets and forwarded credentials |
+| `EVOKAI_SIGNING_KEY` | random in dev | HMAC key of session, worker, console and delegation tokens (with its `kid`) and signed links (`evokai keygen signing`) |
+| `EVOKAI_SIGNING_KEYS_PREVIOUS` | none | Signing keys that only verify, comma-separated or a JSON list: what they signed stays valid until it expires ([rotating keys](deployment.md#rotating-keys)) |
+| `EVOKAI_HASH_KEY` | the signing key | Key of the keyed hashes kept at rest (subjects in revocations, audit entries, traces, channel threads); set it to the current signing key before rotating that one |
+| `EVOKAI_ENCRYPTION_KEYS` | none | Fernet keys for secrets at rest, comma-separated or a JSON list: the first encrypts, every one decrypts; `evokai rekey` encrypts what is stored again with the first |
+| `EVOKAI_ENCRYPTION_KEY` | random in dev | The single Fernet key of before (MCP secrets, forwarded credentials, connections); next to `EVOKAI_ENCRYPTION_KEYS` it only decrypts |
 | `EVOKAI_SESSION_TOKEN_DEFAULT_TTL` / `_MAX_TTL` | `300` / `900` | Session token lifetime, seconds |
 | `EVOKAI_DATABASE_URL` | `sqlite+aiosqlite:///./evokai.db` | Any SQLAlchemy URL; `postgres://…` is accepted |
 | `EVOKAI_DATABASE_SCHEMA` | none | Schema of the tables (Postgres: also the `search_path`) |

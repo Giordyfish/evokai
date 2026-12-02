@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from evokai.core.caps import CapSpec
 
@@ -83,9 +83,21 @@ class Settings(BaseSettings):
 
     # Security
     signing_key: str = ""
-    """HMAC key for session tokens (JWT HS256). Required in production; random in dev."""
+    """HMAC key for session, worker, console and delegation tokens (JWT HS256, with its ``kid``) and
+    signed links. Required in production; random in dev."""
+    signing_keys_previous: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    """``EVOKAI_SIGNING_KEYS_PREVIOUS``: signing keys that only verify (comma-separated or a JSON
+    list): tokens and links they signed stay valid until they expire, after a rotation."""
+    hash_key: str = ""
+    """``EVOKAI_HASH_KEY``: the key of keyed hashes kept at rest (subjects in revocations, audit
+    entries, traces, channel threads). Default: the signing key. Set it to the current signing key
+    before rotating that one: hashes made before must keep matching."""
     encryption_key: str = ""
-    """Fernet key for MCP secrets and forwarded end-user credentials. Required in production."""
+    """Fernet key for secrets at rest (MCP secrets, forwarded end-user credentials, connections).
+    Next to ``EVOKAI_ENCRYPTION_KEYS`` it decrypts only, as the last key."""
+    encryption_keys: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    """``EVOKAI_ENCRYPTION_KEYS``: Fernet keys, comma-separated or a JSON list: the first encrypts,
+    every one decrypts. ``evokai rekey`` encrypts what is stored again with the first."""
     session_token_default_ttl: int = 300
     session_token_max_ttl: int = 900
     production: bool = False
@@ -526,6 +538,18 @@ class Settings(BaseSettings):
     otel_enabled: bool = False
     """OpenTelemetry traces, metrics and logs. Off by default; exporters read OTEL_* variables."""
     service_name: str = "evokai"
+
+    @field_validator("signing_keys_previous", "encryption_keys", mode="before")
+    @classmethod
+    def _key_list(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            text = v.strip()
+            if text.startswith("["):
+                import json
+
+                return json.loads(text)
+            return [k.strip() for k in text.split(",") if k.strip()]
+        return v
 
     @field_validator("modules")
     @classmethod

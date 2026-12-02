@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import hmac
 import logging
 import re
 import time
@@ -793,9 +792,7 @@ class KnowledgeService:
     # ── links and citations ──────────────────────────────────────────────────────────────────────
 
     def _signature(self, document_id: str, expires: int) -> str:
-        key = self.svc.keyring.signing_key.encode()
-        msg = f"knowledge-file:{document_id}:{expires}".encode()
-        return hmac.new(key, msg, hashlib.sha256).hexdigest()[:40]
+        return self.svc.keyring.mac(f"knowledge-file:{document_id}:{expires}")[:40]
 
     def signed_url(self, document_id: str, page: int | None = None) -> str:
         """A short-lived link to a document's original file.
@@ -818,7 +815,8 @@ class KnowledgeService:
         """
         if expires < time.time():
             return False
-        return hmac.compare_digest(self._signature(document_id, expires), sig)
+        # Signed with the current signing key, or a previous one during a rotation.
+        return self.svc.keyring.mac_matches(f"knowledge-file:{document_id}:{expires}", sig, 40)
 
     def link(self, found: Found) -> str | None:
         """Where a citation points: the application's address of the document, or a signed link.

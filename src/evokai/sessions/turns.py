@@ -732,7 +732,7 @@ class TurnEngine:
             agent=agent.name,
             version=agent.version,
             subject=subject or "",
-            subject_key=subject_key(self.keyring.signing_key, app.id, subject or "")[:16],
+            subject_key=subject_key(self.keyring.hash_key, app.id, subject or "")[:16],
             session_id=session_id,
             mode=mode,
             channel=channel,
