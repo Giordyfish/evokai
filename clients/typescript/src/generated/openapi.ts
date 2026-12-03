@@ -2288,8 +2288,9 @@ export interface paths {
          *
          *     Raises:
          *         BadRequest: auth=secret without a secret (a server that has one keeps it when the body
-         *             leaves it out), neither or both of url and connector, or an invalid connector
-         *             configuration (a secret in clear among them).
+         *             leaves it out), neither or both of url and connector, an address the outbound policy
+         *             refuses (``outbound_address``), or an invalid connector configuration (a secret in
+         *             clear, an environment variable a connector may not read, ``spec_file``).
          */
         put: operations["put_mcp_agent_v1_admin_mcp_servers__name__put"];
         post?: never;

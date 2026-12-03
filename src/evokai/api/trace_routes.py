@@ -52,7 +52,7 @@ def _key(svc: Services, application_id: str, subject: str | None) -> str | None:
     subject = subject.strip()
     if SUBJECT_KEY.match(subject):
         return subject
-    return subject_key(svc.keyring.signing_key, application_id, subject)[:16]
+    return subject_key(svc.keyring.hash_key, application_id, subject)[:16]
 
 
 def summary(row: Any, app: m.Application) -> dict[str, Any]:

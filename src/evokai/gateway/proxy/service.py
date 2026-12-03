@@ -7,8 +7,11 @@ events are the base URL door's (``evokai.gateway.service.GatewayService``).
 In order, for a request an adapter handles:
 
 1. the adapter reads it; a shape it does not know is refused (``proxy.format_unknown``);
-2. the session's key and its binding (``identity``); the organisation must be one of
-   ``allowed_orgs`` for the provider when that is set (``proxy.org_refused``);
+2. the session's key (a digest of the credential it sends) and its binding (``identity``); an
+   account the body states that is not the binding's makes it unidentified; the organisation
+   must be one of ``allowed_orgs`` for the provider when that is set, and an organisation that
+   cannot be told is refused too (``proxy.org_refused``), but for a request with no binding at
+   all, which step 3 decides;
 3. the binding's e-mail is a gateway person; when it is not (or no binding is known yet), the
    ``unidentified`` setting blocks (``proxy.unidentified``) or, in ``record``, lets it through on
    the default gateway (``EVOKAI_PROXY_DEFAULT_GATEWAY``), whose rules, records and retention then
@@ -63,15 +66,18 @@ from evokai.gateway.proxy.identity import (
     from_copilot_user,
     from_github_user,
     from_oauth_profile,
+    from_token_key,
     from_token_response,
     github_key,
     mask_email,
+    openai_identity,
 )
 from evokai.gateway.proxy.sites import SiteList
 from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
 from evokai.identity.models import GatewayPerson
+from evokai.observability import telemetry
 
 log = logging.getLogger("evokai.gateway.proxy")
 
@@ -96,6 +102,8 @@ GITHUB_HOST = "api.github.com"
 LEARN_GITHUB_USER = "github_user"
 LEARN_COPILOT_USER = "copilot_user"
 LEARN_COPILOT_MINT = "copilot_mint"
+UNKNOWN_ORG = ""
+"""The organisation of a ``proxy.org_refused`` event when it could not be told."""
 GITHUB_LEARN = {
     "/user": LEARN_GITHUB_USER,
     "/copilot_internal/user": LEARN_COPILOT_USER,
@@ -179,7 +187,7 @@ class ProxyService:
         http, ws = registry()
         self.adapters = adapters if adapters is not None else http
         self.frames = frames if frames is not None else ws
-        self.book = IdentityBook(svc.db)
+        self.book = IdentityBook(svc.db, by_address=s.proxy_address_identity == "on")
         self.max_body = int(s.proxy_max_body_mb) * 1024 * 1024
         self.locale = s.proxy_locale
         self.contact = s.proxy_contact
@@ -215,8 +223,9 @@ class ProxyService:
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
-        self._tids: TtlCache[str, str] = TtlCache(max_items=20_000, ttl_seconds=3600)
-        """The Copilot token ``tid`` last minted for a GitHub token (by its key's digest)."""
+        self._minted: TtlCache[str, str] = TtlCache(max_items=20_000, ttl_seconds=3600)
+        """The digest of the Copilot token last minted for a GitHub token (by its key's digest),
+        until that GitHub token's account is known."""
 
     # Settings and the catalogue
 
@@ -372,11 +381,12 @@ class ProxyService:
     # Identity
 
     async def learn(self, kind: str, req: Request, status: int, body: bytes) -> None:
-        """Bind the account an answer names (and a claude.ai session cookie) to its e-mail.
+        """Bind the credential an answer was given for to the account it names.
 
-        The person is keyed on the Anthropic account uuid: every Claude Code request carries it,
-        so an account learned from Desktop's ``/api/account`` is recognised on the CLI too. Never
-        logs the answer (the token answer holds the tokens).
+        ``/api/account`` binds the claude.ai session cookie it was asked with;
+        ``/api/oauth/profile`` the token in its ``Authorization``; the OAuth token answer the
+        access token it issues (digested, never kept). Never logs the answer (the token answer
+        holds the tokens).
         """
         if status != 200 or not body:
             return
@@ -387,61 +397,55 @@ class ProxyService:
         if kind in (LEARN_GITHUB_USER, LEARN_COPILOT_USER, LEARN_COPILOT_MINT):
             await self._learn_github(kind, req, data)
             return
-        keys: list[Key] = []
         if kind == LEARN_CLAUDE:
             email, account, org = from_claude_account(data)
-            if session := claude_ai_key(req.all("cookie"), None):
-                keys.append(session)
+            key = claude_ai_key(req.all("cookie"), None)
         elif kind == LEARN_SIGNIN:
             email, account, org = from_token_response(data)
+            key = from_token_key(data)
         else:
             email, account, org = from_oauth_profile(data)
-        if account:
-            keys.append(Key("anthropic", "account", account))
-        if not keys or not email:
+            key = anthropic_adapters.Messages().key(req)
+        if key is None or not email:
             return
-        for key in keys:
-            try:
-                b = await self.book.bind(key, email, account, org)
-            except Exception as e:
-                log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
-                return
-            self.book.seen(req.client, b, self.clock())
+        try:
+            b = await self.book.bind(key, email, account, org)
+        except Exception as e:
+            log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
+            return
+        await self.book.seen(req.client, b, self.clock())
         log.info("proxy_identity_learned", extra={"kind": kind})
 
     async def _learn_github(self, kind: str, req: Request, data: Any) -> None:
         """Bind a GitHub token to its account, and the Copilot token it minted to the same one.
 
-        Never logs the answer (the token answer holds the Copilot token).
+        Never logs the answer (the token answer holds the Copilot token, digested here).
         """
         gh = github_key(req.header("authorization"))
         if gh is None:
             return
         try:
             if kind == LEARN_COPILOT_MINT:
-                tid = from_copilot_token(data)
-                if not tid:
+                minted = from_copilot_token(data)
+                if minted is None:
                     return
-                self._tids.set(gh.digest, tid)
+                self._minted.set(gh.digest, minted.digest)
                 b = await self.book.lookup(gh)
                 if b is not None and (b.email or b.account_id):
-                    tb = await self.book.bind(
-                        Key("github", "tid", tid), b.email, b.account_id, b.org_id
-                    )
-                    self.book.seen(req.client, tb, self.clock())
+                    tb = await self.book.bind(minted, b.email, b.account_id, b.org_id)
+                    await self.book.seen(req.client, tb, self.clock())
                 return
-            tracking = None
             if kind == LEARN_COPILOT_USER:
-                email, login, orgs, tracking = from_copilot_user(data)
+                email, login, orgs = from_copilot_user(data)
             else:
                 email, login = from_github_user(data)
                 orgs = None
             if not email and not login:
                 return
             b = await self.book.bind(gh, email, login, orgs)
-            self.book.seen(req.client, b, self.clock())
-            for tid in {t for t in (tracking, self._tids.get(gh.digest)) if t}:
-                await self.book.bind(Key("github", "tid", tid), b.email, b.account_id, b.org_id)
+            await self.book.seen(req.client, b, self.clock())
+            if digest := self._minted.get(gh.digest):
+                await self.book.bind_digest(digest, "github", b.email, b.account_id, b.org_id)
         except Exception as e:
             log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
             return
@@ -501,6 +505,11 @@ class ProxyService:
             return Texts(None, locale=self.locale, contact=self.contact)
         return Texts(gw, contact=self.contact)
 
+    @staticmethod
+    def refused(reason: str, adapter: str = "") -> None:
+        """Count a refusal (OpenTelemetry ``evokai.proxy.refusals``, when metrics are on)."""
+        telemetry.record("proxy_refusals", 1, reason=reason, adapter=adapter or None)
+
     async def _event(self, who: Who, control: str, rule: str, once: str, **details: Any) -> None:
         """A proxy event, once per subject and rule every few minutes, on the request's gateway.
 
@@ -521,46 +530,98 @@ class ProxyService:
         self.gws._later(self.svc.guard.store_events([row]))
 
     async def _binding(
-        self, req: Request, key: Key | None, claims: Claims | None
+        self, req: Request, key: Key | None, claims: Claims | None, *, accepted: bool = False
     ) -> Binding | None:
-        """A key's binding; a request that states its account (a ChatGPT JWT) binds it when new.
+        """A key's binding, learned from an upstream answer to that key.
+
+        A request that states its account (a ChatGPT JWT) and whose key is not bound yet stands
+        for that account provisionally: nothing is stored until the upstream accepted the key
+        (``confirm`` after a 2xx answer, or ``accepted`` for a message on a WebSocket the upstream
+        opened with it).
 
         Returns:
-            The binding, or None.
+            The binding (maybe provisional), or None.
         """
         binding = await self.book.lookup(key) if key else None
-        if key is not None and claims is not None and claims.email:
-            stale = binding is None or (binding.email, binding.org_id) != (claims.email, claims.org)
-            if stale:
-                try:
-                    binding = await self.book.bind(key, claims.email, claims.account, claims.org)
-                except Exception as e:
-                    log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
-        if binding is not None:
-            self.book.seen(req.client, binding, self.clock())
+        if binding is None and key is not None and claims is not None and claims.email:
+            if accepted:
+                binding = await self._bind_claims(key, claims)
+            else:
+                binding = Binding(
+                    key.digest, key.provider, claims.email, claims.account, claims.org, True
+                )
+        if binding is not None and not binding.provisional:
+            await self.book.seen(req.client, binding, self.clock())
         return binding
 
-    async def _identify(self, req: Request, key: Key | None, claims: Claims | None = None) -> Who:
-        """Who sends a request, from its key's binding.
+    async def _bind_claims(self, key: Key, claims: Claims) -> Binding | None:
+        try:
+            return await self.book.bind(key, claims.email, claims.account, claims.org)
+        except Exception as e:
+            log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
+            return None
+
+    @staticmethod
+    def confirms(host: str) -> bool:
+        """Whether a 2xx answer on a host confirms the claims its request's key states.
 
         Returns:
-            Who.
+            True on OpenAI's hosts (a ChatGPT login's JWT).
         """
-        return await self._who(await self._binding(req, key, claims), key)
+        return catalogue.provider_of(host.lower()) == "openai"
 
-    def _org_refused(self, provider: str, key: Key | None, binding: Binding | None) -> str | None:
+    async def confirm(self, req: Request) -> None:
+        """The upstream accepted a request's ChatGPT login: bind its digest to its claims.
+
+        Called after a 2xx answer only. A key already bound keeps its binding: the same token
+        states the same claims.
+        """
+        found = openai_identity(req.header("authorization"))
+        if found is None:
+            return
+        key, claims = found
+        if claims is None or not claims.email:
+            return
+        if await self.book.lookup(key) is None and await self._bind_claims(key, claims):
+            log.info("proxy_identity_learned", extra={"kind": "openai_login"})
+
+    def _hinted(self, adapter: Adapter, req: Request, binding: Binding | None) -> Binding | None:
+        """The binding, unless the account the request's body states is another one.
+
+        Returns:
+            The binding, or None on a mismatch (the request is then unidentified).
+        """
+        hint = adapter.account_hint(req)
+        if binding is None or not hint or not binding.account_id or hint == binding.account_id:
+            return binding
+        log.warning("proxy_account_mismatch", extra={"adapter": adapter.name})
+        return None
+
+    def _org_refused(
+        self, provider: str, key: Key | None, binding: Binding | None, *, write: bool = False
+    ) -> str | None:
         """The organisation of a request when ``allowed_orgs`` does not list it for the provider.
 
-        A GitHub account names its organisations joined by commas: one listed is enough.
+        A GitHub account names its organisations joined by commas: one listed is enough. With
+        ``allowed_orgs`` set, an organisation that cannot be told is refused too (fail closed),
+        but for a request with no binding at all (the ``unidentified`` setting decides it, so
+        ``record`` stays an explicit choice) and for a write (``mask``: masked, never a model
+        request).
 
         Returns:
-            The organisation refused, or None.
+            The organisation refused (``UNKNOWN_ORG`` when it could not be told), or None.
         """
-        org = (key.org if key else None) or (binding.org_id if binding else None)
         allowed = self.settings.allowed_orgs.get(provider) or []
-        if not allowed or not org or set(org.split(",")) & set(allowed):
+        if not allowed:
             return None
-        return org
+        if key is not None and key.stated:
+            return next((o for o in key.stated if o not in allowed), None)
+        org = (key.org if key else None) or (binding.org_id if binding else None)
+        if org:
+            return None if set(org.split(",")) & set(allowed) else org
+        if binding is None or write:
+            return None
+        return UNKNOWN_ORG
 
     # Requests
 
@@ -571,6 +632,7 @@ class ProxyService:
             The answer.
         """
         log.warning("proxy_body_too_large", extra={"adapter": adapter.name})
+        self.refused("too_large", adapter.name)
         return adapter.failed(req, self.texts(None).get("too_large", mb=self.max_body // 1048576))
 
     async def decide(self, req: Request, adapter: Adapter) -> Decision:
@@ -582,8 +644,10 @@ class ProxyService:
         t0 = time.perf_counter()
         decision = Decision(adapter=adapter.name)
         key = adapter.key(req)
-        who = await self._identify(req, key, adapter.claims(req))
-        binding = who.binding
+        bound = await self._binding(req, key, adapter.claims(req))
+        binding = self._hinted(adapter, req, bound)
+        mismatch = bound is not None and binding is None
+        who = await self._who(binding, key)
         texts = self.texts(who.gw)
         once = key.digest if key else req.client
         try:
@@ -593,6 +657,7 @@ class ProxyService:
                 who, "proxy.format_unknown", adapter.name, once, why=e.why, host=req.host
             )
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
+            self.refused("format_unknown", adapter.name)
             decision.verdict = adapter.failed(
                 req, texts.get("format_unknown", contact=texts.contact)
             )
@@ -604,7 +669,7 @@ class ProxyService:
         provider = catalogue.GATEWAY_PROVIDER.get(host_provider, adapter.gateway_provider)
         # The organisation: stated by the request (claude.ai, a ChatGPT login), else by the
         # account's answers.
-        if org := self._org_refused(host_provider, key, binding):
+        if (org := self._org_refused(host_provider, key, binding, write=adapter.mask)) is not None:
             await self._event(
                 who,
                 "proxy.org_refused",
@@ -613,25 +678,31 @@ class ProxyService:
                 org=org[:80],
                 surface=found.surface,
             )
+            self.refused("org_refused", adapter.name)
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
             decision.verdict = await self._mask(req, found, who)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
+            rule = "no_person" if binding and binding.email else "no_binding"
+            if mismatch:
+                rule = "account_mismatch"
             await self._event(
                 who,
                 "proxy.unidentified",
-                "no_person" if binding and binding.email else "no_binding",
+                rule,
                 once,
                 provider=provider,
                 surface=found.surface,
             )
+            self.refused("unidentified", adapter.name)
             decision.verdict = adapter.failed(req, texts.get("unidentified", contact=texts.contact))
             return decision
         if who.gw is None or who.person is None:  # identified implies both; keeps the types honest
             return decision
         if who.gw.status != "active":
+            self.refused("gateway_disabled", adapter.name)
             decision.verdict = adapter.failed(
                 req, texts.get("refusal_other", reason="gateway disabled", contact=texts.contact)
             )
@@ -662,6 +733,7 @@ class ProxyService:
                 found.offending = (
                     self._offending(who.gw, found.parts, provider, who.person.own()) or None
                 )
+            self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
                 not adapter.masks
@@ -713,6 +785,40 @@ class ProxyService:
                 restore,
             )
         return decision
+
+    @staticmethod
+    def session_used(
+        req: Request, key: Key | None, binding: Binding | None
+    ) -> tuple[str, Binding] | None:
+        """The Cowork session a claude.ai request with a known session cookie uses.
+
+        Returns:
+            (session id, the cookie's binding), or None.
+        """
+        if (
+            req.host != claude_adapters.HOST
+            or key is None
+            or key.kind != "cookie"
+            or binding is None
+            or binding.provisional
+        ):
+            return None
+        sid = claude_adapters.session_of(req.path)
+        return (sid, binding) if sid else None
+
+    async def session_accepted(self, req: Request) -> None:
+        """claude.ai answered 2xx to a request on a Cowork session: bind the session's person.
+
+        Any request on the session counts (the never-ending event stream too, at its headers).
+        """
+        key = claude_ai_key(req.all("cookie"), None)
+        binding = await self.book.lookup(key) if key else None
+        used = self.session_used(req, key, binding)
+        if used is not None:
+            try:
+                await self.book.bind_session(*used)
+            except Exception as e:
+                log.warning("proxy_session_not_bound", extra={"error_type": type(e).__name__})
 
     async def _who(self, binding: Binding | None, key: Key | None) -> Who:
         found = await self._person(binding.email if binding else None)
@@ -899,11 +1005,14 @@ class ProxyService:
         """
         t0 = time.perf_counter()
         key = adapter.key(upgrade)
-        binding = await self._binding(upgrade, key, adapter.claims(upgrade))
+        # A message means the upstream accepted the upgrade, and so the key it was opened with.
+        binding = await self._binding(upgrade, key, adapter.claims(upgrade), accepted=True)
         if binding is None and adapter.by_address:
-            # No session of its own (the bridge): the identity seen last from the same PC.
-            recent = self.book.recent(upgrade.client, self.clock())
-            binding = recent[0] if recent else None
+            # No credential of its own (the bridge): the person of the Cowork session it names,
+            # else (only with EVOKAI_PROXY_ADDRESS_IDENTITY=on) the identity seen last from the PC.
+            binding = await self.book.session(adapter.session(upgrade))
+            if binding is None:
+                binding = await self.book.at_address(upgrade.client, self.clock())
         who = await self._who(binding, key)
         texts = self.texts(who.gw)
         once = key.digest if key else upgrade.client
@@ -912,13 +1021,14 @@ class ProxyService:
         except FormatUnknown as e:
             await self._event(who, "proxy.format_unknown", adapter.name, once, why=e.why)
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
+            self.refused("format_unknown", adapter.name)
             return adapter.failed(
                 content, None, texts, texts.get("format_unknown", contact=texts.contact)
             )
         if found is None:
             return Frame()
         provider = adapter.gateway_provider
-        if org := self._org_refused(adapter.provider or provider, key, binding):
+        if (org := self._org_refused(adapter.provider or provider, key, binding)) is not None:
             await self._event(
                 who,
                 "proxy.org_refused",
@@ -927,6 +1037,7 @@ class ProxyService:
                 org=org[:80],
                 surface=found.surface,
             )
+            self.refused("org_refused", adapter.name)
             return adapter.failed(
                 content, found, texts, texts.get("org_refused", contact=texts.contact)
             )
@@ -939,6 +1050,7 @@ class ProxyService:
                 provider=provider,
                 surface=found.surface,
             )
+            self.refused("unidentified", adapter.name)
             return adapter.failed(
                 content, found, texts, texts.get("unidentified", contact=texts.contact)
             )
@@ -995,6 +1107,7 @@ class ProxyService:
             found.offending = (
                 self._offending(who.gw, found.parts, provider, who.person.own()) or None
             )
+        self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})
         if found.record:
@@ -1023,7 +1136,7 @@ class ProxyService:
             A small HTML page (no-store).
         """
         it = self.locale.startswith("it")
-        recent = self.book.recent(req.client, self.clock())
+        recent = await self.book.recent(req.client, self.clock())
         lines = [
             "Questo PC passa dal proxy aziendale di Evokai."
             if it
@@ -1052,6 +1165,12 @@ class ProxyService:
                         else (" (in nessun gateway)" if it else " (in no gateway)")
                     )
                 )
+        elif not self.book.by_address:
+            lines.append(
+                "Identità: non mostrata qui (il proxy non vede l'indirizzo di ogni PC)."
+                if it
+                else "Identity: not shown here (the proxy does not see each PC's own address)."
+            )
         else:
             lines.append(
                 "Identità: nessuna ancora (apri Claude o riavvialo)."

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from evokai.core.caps import CapSpec
 
@@ -83,9 +83,21 @@ class Settings(BaseSettings):
 
     # Security
     signing_key: str = ""
-    """HMAC key for session tokens (JWT HS256). Required in production; random in dev."""
+    """HMAC key for session, worker, console and delegation tokens (JWT HS256, with its ``kid``) and
+    signed links. Required in production; random in dev."""
+    signing_keys_previous: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    """``EVOKAI_SIGNING_KEYS_PREVIOUS``: signing keys that only verify (comma-separated or a JSON
+    list): tokens and links they signed stay valid until they expire, after a rotation."""
+    hash_key: str = ""
+    """``EVOKAI_HASH_KEY``: the key of keyed hashes kept at rest (subjects in revocations, audit
+    entries, traces, channel threads). Default: the signing key. Set it to the current signing key
+    before rotating that one: hashes made before must keep matching."""
     encryption_key: str = ""
-    """Fernet key for MCP secrets and forwarded end-user credentials. Required in production."""
+    """Fernet key for secrets at rest (MCP secrets, forwarded end-user credentials, connections).
+    Next to ``EVOKAI_ENCRYPTION_KEYS`` it decrypts only, as the last key."""
+    encryption_keys: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    """``EVOKAI_ENCRYPTION_KEYS``: Fernet keys, comma-separated or a JSON list: the first encrypts,
+    every one decrypts. ``evokai rekey`` encrypts what is stored again with the first."""
     session_token_default_ttl: int = 300
     session_token_max_ttl: int = 900
     production: bool = False
@@ -366,6 +378,16 @@ class Settings(BaseSettings):
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"
     """``EVOKAI_PROXY_LOCALE``: the language of refusals tied to no gateway (``en`` or ``it``)."""
+    proxy_address_identity: Literal["on", "off"] = "off"
+    """``EVOKAI_PROXY_ADDRESS_IDENTITY``: ``on`` lets a PC's network address stand for the identity
+    last seen from it (Cowork's bridge when nothing else names its session, the check page, the
+    count of PCs). Only where the proxy sees each PC's own address: never behind Azure Container
+    Apps' TCP ingress (every connection comes from the environment's Envoy), a load balancer that
+    replaces the source address, or a NAT several people share."""
+    proxy_drain_seconds: int = 25
+    """``EVOKAI_PROXY_DRAIN_SECONDS``: on SIGTERM the proxy stops accepting connections at once and
+    lets the open ones finish for this long (keep it under the platform's grace period: 30 seconds
+    on Container Apps by default). A second signal stops it at once."""
 
     # State shared by every instance (rate counters, concurrency, sign-in codes)
     redis_url: str | None = None
@@ -388,6 +410,17 @@ class Settings(BaseSettings):
     granted attachments and its agent has them on, 2 MB otherwise. Agents set lower limits."""
     knowledge_max_file_mb: int = Field(default=20, ge=1, le=200)
     """Largest document accepted (upload, address or connector), in megabytes."""
+    connector_secret_envs: list[str] = Field(default_factory=list)
+    """Environment variables connectors may read their secrets from: names, or patterns such as
+    ``CRM_*``. Variables reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model
+    providers' keys...) are never given, whatever the list says. Empty: a configuration saved
+    through the admin API may name none; one from a config file may name any variable that is not
+    reserved (as before, with a warning)."""
+    outbound_private_allow: list[str] = Field(default_factory=list)
+    """Hosts (a domain allows its subdomains) and networks (CIDR) that MCP servers, the OpenAPI
+    and IMAP connectors and the console's SSO provider may reach on a private address (loopback,
+    private, link-local, shared). Empty: public addresses only. ``["*"]``: no check (development).
+    Cloud metadata addresses are always refused (``evokai.core.outbound``)."""
     knowledge_fetch_allow: list[str] = Field(default_factory=list)
     """Domains documents may be fetched from by address (``example.org`` also allows its
     subdomains). Empty: fetching by address is off."""
@@ -526,6 +559,18 @@ class Settings(BaseSettings):
     otel_enabled: bool = False
     """OpenTelemetry traces, metrics and logs. Off by default; exporters read OTEL_* variables."""
     service_name: str = "evokai"
+
+    @field_validator("signing_keys_previous", "encryption_keys", mode="before")
+    @classmethod
+    def _key_list(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            text = v.strip()
+            if text.startswith("["):
+                import json
+
+                return json.loads(text)
+            return [k.strip() for k in text.split(",") if k.strip()]
+        return v
 
     @field_validator("modules")
     @classmethod

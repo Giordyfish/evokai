@@ -540,8 +540,9 @@ class GatewayRequest(Base):
 class ProxyIdentity(Base):
     """Who an app's session belongs to, learned by the gateway proxy from answers that pass anyway.
 
-    The key is a digest of what each request carries (a claude.ai session cookie, an account
-    id), never the value itself. No content, no token.
+    The key is a digest of the credential a request carries (a claude.ai session cookie, an OAuth
+    token, a ChatGPT login, a Copilot token), of a Cowork session id, or (with address identity on)
+    of a PC's address, never the value itself. No content, no token.
     """
 
     __tablename__ = "evokai_gateway_proxy_identities"

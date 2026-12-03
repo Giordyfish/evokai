@@ -69,6 +69,9 @@ class Residency(BaseModel):
 def subject_key(signing_key: str, application_id: str, subject: str) -> str:
     """A keyed hash of a subject (revocations and audit entries never hold the subject itself).
 
+    ``signing_key`` is the keyring's ``hash_key`` (``EVOKAI_HASH_KEY``, by default the signing
+    key): these hashes are kept, so they must not change when the signing key does.
+
     Returns:
         Hex digest.
     """

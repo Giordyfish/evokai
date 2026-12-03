@@ -7529,7 +7529,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -12533,7 +12533,7 @@
         ]
       },
       "put": {
-        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, or an invalid connector\n        configuration (a secret in clear among them).",
+        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, an address the outbound policy\n        refuses (``outbound_address``), or an invalid connector configuration (a secret in\n        clear, an environment variable a connector may not read, ``spec_file``).",
         "operationId": "put_mcp_agent_v1_admin_mcp_servers__name__put",
         "parameters": [
           {
@@ -13338,7 +13338,7 @@
     },
     "/agent/v1/admin/proxy": {
       "get": {
-        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
         "operationId": "proxy_status_agent_v1_admin_proxy_get",
         "responses": {
           "200": {

@@ -32,6 +32,7 @@ import httpx
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from evokai.core import outbound
 from evokai.core.util import TtlCache
 from evokai.identity.roles import highest
 
@@ -166,9 +167,13 @@ async def metadata(http: httpx.AsyncClient, issuer: str) -> dict[str, Any]:
     if hit is not None:
         return hit
     try:
-        r = await http.get(f"{issuer}/.well-known/openid-configuration", timeout=10)
+        r = await outbound.request(
+            http, "GET", f"{issuer}/.well-known/openid-configuration", timeout=10, what="issuer"
+        )
         r.raise_for_status()
         doc = r.json()
+    except outbound.OutboundRefused as e:
+        raise SsoError("provider", e.message) from e
     except (httpx.HTTPError, ValueError) as e:
         raise SsoError("provider", type(e).__name__) from e
     if str(doc.get("issuer", "")).rstrip("/") != issuer:
@@ -181,9 +186,11 @@ async def _keys(http: httpx.AsyncClient, uri: str, *, fresh: bool = False) -> di
     hit = None if fresh else _metadata.get(f"jwks:{uri}")
     if hit is None:
         try:
-            r = await http.get(uri, timeout=10)
+            r = await outbound.request(http, "GET", uri, timeout=10, what="jwks_uri")
             r.raise_for_status()
             hit = r.json()
+        except outbound.OutboundRefused as e:
+            raise SsoError("provider", e.message) from e
         except (httpx.HTTPError, ValueError) as e:
             raise SsoError("provider", type(e).__name__) from e
         _metadata.set(f"jwks:{uri}", hit)
@@ -245,7 +252,17 @@ async def exchange(
         else:
             form["client_secret"] = cfg.client_secret
     try:
-        r = await http.post(str(doc["token_endpoint"]), data=form, auth=auth, timeout=15)  # ty: ignore[invalid-argument-type]
+        r = await outbound.request(
+            http,
+            "POST",
+            str(doc["token_endpoint"]),
+            data=form,
+            auth=auth,
+            timeout=15,
+            what="token_endpoint",
+        )
+    except outbound.OutboundRefused as e:
+        raise SsoError("provider", e.message) from e
     except httpx.HTTPError as e:
         raise SsoError("provider", type(e).__name__) from e
     if r.status_code != 200:

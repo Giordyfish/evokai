@@ -111,4 +111,4 @@ def key_of(svc: Services, application_id: str, subject: str) -> str:
     Returns:
         16 hex characters.
     """
-    return subject_key(svc.keyring.signing_key, application_id, subject)[:16]
+    return subject_key(svc.keyring.hash_key, application_id, subject)[:16]

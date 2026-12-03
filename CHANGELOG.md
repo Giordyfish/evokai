@@ -8,6 +8,104 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
+### Added
+
+- `evokai proxy` runs as 2 or more replicas. Cowork's bridge, which carries no credential, is attributed to the
+  person of the Cowork session its opening request names (`cse_...`), learned when that person's claude.ai cookie
+  used the session with a 2xx answer and shared by every replica through the database. On SIGTERM a replica drains:
+  it stops accepting connections, lets the open ones finish for `EVOKAI_PROXY_DRAIN_SECONDS` (default 25), writes a
+  last heartbeat saying it stopped and exits. Records written off the request's path are bounded (5,000 pending per
+  process; past that a record is dropped and counted).
+- OpenTelemetry metrics of the proxy (with `EVOKAI_OTEL_ENABLED`, service `<EVOKAI_SERVICE_NAME>-proxy`):
+  `evokai.proxy.verdicts`, `evokai.proxy.refusals`, `evokai.proxy.upstream_first_byte_ms`,
+  `evokai.proxy.open_connections`, and `evokai.gateway.writes_dropped`.
+- The console's **Proxy** page lists each replica with its state (running, draining, stopped, silent) and its open
+  connections.
+- Key rotation. Before it, changing `EVOKAI_ENCRYPTION_KEY` made every stored secret undecryptable without a trace, and
+  changing `EVOKAI_SIGNING_KEY` ended every token and changed every keyed hash kept at rest.
+  - `EVOKAI_ENCRYPTION_KEYS` (comma-separated or a JSON list): the first encrypts, every one decrypts;
+    `EVOKAI_ENCRYPTION_KEY` still works, and next to the list it decrypts only.
+  - `evokai rekey [--check]` encrypts every stored secret again with the first key: MCP secrets, forwarded
+    credentials, OAuth connections and apps, capability credentials, the evaluation credential and alert secret, the
+    SSO client secret. It lists any value no configured key decrypts and exits with 1.
+  - Tokens (session, worker, console, delegation) carry the signing key's `kid`. Keys in `EVOKAI_SIGNING_KEYS_PREVIOUS`
+    still verify tokens and knowledge links until they expire.
+  - Keyed hashes kept at rest (subjects in revocations, erasures, audit entries, traces, channel threads; the
+    guard's keyed tokens; the operator login's fingerprint) use `EVOKAI_HASH_KEY`. It defaults to the signing key, so
+    nothing changes on upgrade. In production, previous signing keys without `EVOKAI_HASH_KEY` refuse to start.
+  - See [rotating keys](docs/deployment.md#rotating-keys).
+
+### Changed
+
+- A PC's network address no longer stands for anyone unless `EVOKAI_PROXY_ADDRESS_IDENTITY=on`. Behind Azure
+  Container Apps' TCP ingress every connection reaches the proxy from the environment's Envoy (measured on stage:
+  `100.100.0.x`, never the PC's address), so the bridge's "identity seen last from the same PC" could be any
+  colleague's. Off (the default), the bridge needs its Cowork session, the check page does not list identities, and
+  "PCs seen" shows `-`. On, the identity per address is shared by the replicas through the database. What to do: keep
+  it off behind Container Apps, a load balancer that replaces the source address or a shared NAT.
+- Proxy heartbeats every 10 seconds instead of 60: a dead replica shows as not running after 30 seconds instead of
+  180, one that exits cleanly at once. Heartbeats of replicas gone for good (a replica's name changes at each
+  restart) are deleted once they hold no site attempts of the last 7 days.
+- The `output_guardrail` capability adds nothing any more (every answer is filtered already); agents that list it
+  stay valid.
+- A stored secret that no configured key decrypts is now logged as `decrypt_failed` (and counted) instead of being
+  dropped silently; the caller still reports it as missing or unreadable.
+
+### Security
+
+- The `input_guardrail` capability no longer skips a prompt because it contains a message the turn already checked.
+  It compared by substring, so once a short message such as «ok» was checked, every later prompt containing it
+  reached the model unchecked, subagent tasks included. The guard now remembers digests of whole checked texts
+  (NFC-normalised, trimmed) and the exact prompt a turn builds from the checked message; anything else is checked.
+- An answer that is not streamed now passes the same output filter as a turn's. Server runs, OpenAI-compatible
+  calls without `stream`, A2A calls, workflow and durable agent steps and e-mail replies only had their secrets
+  checked: `output.system_prompt` never looked at them, and a session token's whole answer escaped `output.links`
+  and `pii.browser`. The whole answer (a structured one string by string) is now filtered and its events recorded
+  as for a turn; a leak of the instructions under `enforce` fails the run with `guard` (400), an A2A task as
+  `failed`, an e-mail without a reply. E-mail replies also get `output.links` and `pii.browser`, since a person
+  reads them; answers to an application server (server key, A2A, workflows) still leave links and identifiers to
+  the server, as before.
+- Connectors no longer read any environment variable a configuration names. A tenant could set
+  `auth.secret_env: EVOKAI_SIGNING_KEY` on an OpenAPI connector with a `base_url` of its choice (the deployment's key
+  sent to its server), or `dsn_env: EVOKAI_DATABASE_URL` on a SQL connector (every application's data). Variables
+  reserved to the deployment (`EVOKAI_*`, `AWS_*`, `AZURE_*`, model providers' keys, `DATABASE_URL`, ...) are never
+  given; the admin API accepts only variables the operator lists in the new `EVOKAI_CONNECTOR_SECRET_ENVS` (names or
+  patterns), and once the list is set a connector reads nothing else at run time.
+- Addresses applications choose cannot reach inside the deployment (SSRF). MCP server URLs (checked when saved and
+  before every request), the OpenAPI connector's `spec_url`, `base_url` and calls, the IMAP connector's host and the
+  console's SSO discovery, keys and token endpoints go only to public addresses, pinned to the checked address and
+  without redirects; private ranges only where the operator allows them in the new `EVOKAI_OUTBOUND_PRIVATE_ALLOW`
+  (hosts or CIDR networks), cloud metadata addresses never.
+- The OpenAPI connector's `spec_file` (a path on the service's disk) is refused through the admin API and must be a
+  `.json`, `.yaml` or `.yml` file.
+- A connector's registration or change is now in the audit log (`mcp_server.put`, with its configuration).
+- The proxy keys every identity on a digest of the credential a request actually sends, never on what the request
+  says about itself. Claude Code is keyed on its OAuth access token (or API key), bound by the profile answered for
+  that token or by the token answer that issued it; the account uuid in `metadata.user_id` is only a hint, and a
+  request whose token is bound to another account is unidentified (`proxy.unidentified`, rule `account_mismatch`).
+  Before, a person could write a colleague's account uuid in the body and get the colleague's gateway, caps and
+  organisation. A ChatGPT login is keyed on its whole token, and its claims are bound only after the provider accepted
+  the token (a 2xx answer or an open WebSocket); until then they stand for the request in hand and nothing is stored.
+  A Copilot token is keyed whole, never on the `tid` it states. What to do: nothing; a Claude Code CLI signed in
+  before the change is recognised at its next token refresh (access tokens last hours) or after signing out and in.
+- With `allowed_orgs` set for a provider, a request whose organisation the proxy cannot tell is refused
+  (`proxy.org_refused` with an empty organisation) instead of passing. A request with no binding at all is still
+  decided by the `unidentified` setting (`record` lets it through on the default gateway, as an explicit choice), and
+  writes read only by the `mask` adapter are masked as before. A claude.ai request must have every organisation it
+  names allowed: the one in its path and the one in `x-organization-uuid`.
+
+### Upgrading
+
+- A deployment whose MCP servers, OpenAPI or IMAP connectors or SSO provider are on private
+  addresses (an internal network, Azure Container Apps internal ingress, `localhost` on a developer machine) sets
+  `EVOKAI_OUTBOUND_PRIVATE_ALLOW` to those hosts or networks (`["*"]` on a developer machine), or their calls are
+  refused. Connectors saved through the console or the admin API need their variables in
+  `EVOKAI_CONNECTOR_SECRET_ENVS` to be saved again; connectors from a config file keep working without the list
+  (each variable read is logged as `connector_secret_env_unlisted`) until it is set. A connector that names a reserved
+  variable stops working: give the secret another name.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added

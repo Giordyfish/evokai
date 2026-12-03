@@ -51,10 +51,32 @@ with the JSON Schema of their configuration; `evokai connectors list` prints the
   offered at all.
 - **Secrets only from the environment.** Keys ending in `_env` name environment variables of the service (from your
   secret store, e.g. ECS secrets). A configuration with a secret in clear (`password`, `token`, `secret`, `dsn`,
-  `api_key`...) is refused, by the API and at start.
+  `api_key`...) is refused, by the API and at start. Which variables a connector may read is the operator's choice:
+  see [secrets](#secrets).
+- **Addresses.** Every address a connector calls (an OpenAPI document and API, an IMAP host) must resolve to a
+  public address unless the operator allows it, the same rule as MCP servers' URLs
+  ([addresses applications choose](../security.md#addresses-applications-choose)).
 - **Bounded.** Each connector reaches only what you list (tables, operations and hosts, folders) and returns at most
   `max_result_chars` (12,000 by default) per call.
 - **Fail soft.** A connector that cannot reach its system answers the model with an error message; the turn goes on.
+
+## Secrets
+
+A connector's configuration names environment variables; the operator decides which of them a connector may read:
+
+- **`EVOKAI_CONNECTOR_SECRET_ENVS`** lists them, by name or pattern (`["CRM_DATABASE_URL", "ORDERS_*"]`). A
+  configuration saved through the admin API (the console, `PUT /v1/admin/mcp-servers/{name}`) may name only listed
+  variables, and with an empty list none. Once the list is set, a connector reads nothing else at run time either,
+  whichever way its configuration was saved.
+- **Reserved variables are never given**, whatever the list says: Evokai's own settings and keys (`EVOKAI_*`), cloud
+  credentials (`AWS_*`, `AZURE_*`, `ARM_*`, `MSI_*`, `IDENTITY_*`, `ECS_*`, `GOOGLE_APPLICATION_CREDENTIALS`), model
+  and speech providers' keys (`OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `MISTRAL_*`, `HF_*`, `ELEVENLABS_*`, ...),
+  telemetry, `DATABASE_URL`, `REDIS*`, `POSTGRES*` and the like (`RESERVED_ENV_PREFIXES` in
+  `evokai/connectors/base.py`). A connector can therefore never send the signing key to an API of the application's
+  choice, nor read Evokai's own database.
+- **Upgrading**: without a list, connectors that the operator's config file declares keep working (a warning
+  `connector_secret_env_unlisted` names each variable read); set the list to the variables your connectors use, and
+  rename any that falls under a reserved prefix.
 
 ## Try a configuration outside Evokai
 

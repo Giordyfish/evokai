@@ -62,7 +62,7 @@ def _subject(svc: Services, app: AppPrincipal, subject: str) -> str:
     Returns:
         ``subject:<hash>``.
     """
-    key = privacy.subject_key(svc.keyring.signing_key, app.application_id, subject)
+    key = privacy.subject_key(svc.keyring.hash_key, app.application_id, subject)
     return f"subject:{key[:16]}"
 
 
@@ -97,7 +97,7 @@ async def erase(body: SubjectRequest, svc: Svc, app: App, request: Request) -> d
     who = Who(app.application_id, body.subject)
     # Connections first: Google's refresh tokens are revoked at Google before they are deleted.
     revoked = await svc.connections.forget_subject(app.application_id, body.subject)
-    counts, conversations = await privacy.erase_subject(svc.store, who, svc.keyring.signing_key)
+    counts, conversations = await privacy.erase_subject(svc.store, who, svc.keyring.hash_key)
     counts["connections"] = counts.get("connections", 0) + revoked
     await svc.auth.forget_revocation(app.application_id, body.subject)
     for conversation_id in conversations:
@@ -119,7 +119,7 @@ async def revoke_sessions(
         ok.
     """
     await privacy.revoke_sessions(
-        svc.store, Who(app.application_id, body.subject), svc.keyring.signing_key
+        svc.store, Who(app.application_id, body.subject), svc.keyring.hash_key
     )
     await svc.auth.forget_revocation(app.application_id, body.subject)
     await audit.record(

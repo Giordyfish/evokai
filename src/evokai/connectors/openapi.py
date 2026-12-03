@@ -20,6 +20,7 @@ import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from evokai.connectors.base import Connector, ConnectorConfig, secret
+from evokai.core import outbound
 from evokai.core.errors import ConfigError
 from evokai.mcp.client import McpTool
 
@@ -43,7 +44,9 @@ class OpenApiConfig(ConnectorConfig):
 
     spec_url: str | None = None
     spec_file: str | None = None
-    """The OpenAPI document (JSON or YAML), by URL or by path (relative: the working directory)."""
+    """The OpenAPI document (JSON or YAML), by URL or by path (relative: the working directory).
+    A path only in the operator's config file: the admin API refuses ``spec_file``, and the file
+    must be ``.json``, ``.yaml`` or ``.yml``."""
     spec: dict[str, Any] | None = None
     """Or the document itself."""
     base_url: str | None = None
@@ -61,6 +64,15 @@ class OpenApiConfig(ConnectorConfig):
     def _one_spec(self) -> OpenApiConfig:
         if sum(x is not None for x in (self.spec_url, self.spec_file, self.spec)) != 1:
             raise ValueError("give exactly one of spec_url, spec_file or spec")
+        if self.spec_file and Path(self.spec_file).suffix.lower() not in {".json", ".yaml", ".yml"}:
+            raise ValueError("spec_file must be a .json, .yaml or .yml file")
+        for field_name in ("spec_url", "base_url"):
+            value = getattr(self, field_name)
+            if value:
+                try:
+                    outbound.check_syntax(value, field_name)
+                except outbound.OutboundRefused as e:
+                    raise ValueError(e.message) from e
         return self
 
 
@@ -136,7 +148,13 @@ class OpenApiConnector(Connector):
             text = Path(self.cfg.spec_file).read_text(encoding="utf-8")
             doc = yaml.safe_load(text)
         elif doc is None:
-            r = await self.http.get(str(self.cfg.spec_url), timeout=self.cfg.timeout_seconds)
+            r = await outbound.request(
+                self.http,
+                "GET",
+                str(self.cfg.spec_url),
+                timeout=self.cfg.timeout_seconds,
+                what=f"openapi connector {self.name}: spec_url",
+            )
             r.raise_for_status()
             doc = yaml.safe_load(r.text)
         if not isinstance(doc, dict):
@@ -286,14 +304,15 @@ class OpenApiConnector(Connector):
         url = urljoin(self._base + "/", path.lstrip("/"))
         if not self.allowed(url):
             raise PermissionError(f"host not allowed: {urlparse(url).hostname}")
-        r = await self.http.request(
+        r = await outbound.request(
+            self.http,
             op.method.upper(),
             url,
             params=query,
             headers=headers,
             json=args.get("body") if op.body is not None else None,
             timeout=self.cfg.timeout_seconds,
-            follow_redirects=False,
+            what=f"openapi connector {self.name}",
         )
         try:
             answer: Any = r.json()

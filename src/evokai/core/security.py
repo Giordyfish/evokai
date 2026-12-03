@@ -5,7 +5,10 @@
   constant-time.
 - Session tokens: short-lived JWTs (HS256) an application's backend mints for one subject, one
   agent and one conversation; the browser uses them for SSE and the voice socket.
-- Secrets at rest (MCP secrets, forwarded end-user credentials): Fernet.
+- Secrets at rest (MCP secrets, forwarded end-user credentials, connections): Fernet, with
+  several keys during a rotation (``Keyring``, ``evokai rekey``).
+
+Rotating each key, and what it does, is in docs/security.md (rotating keys).
 """
 
 from __future__ import annotations
@@ -19,7 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import jwt
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from jwt import InvalidSignatureError
 
 from evokai.core.config import Settings
 from evokai.core.errors import ConfigError, Unauthorized
@@ -207,8 +211,30 @@ def _limits(raw: Any) -> dict[str, Any]:
     return out
 
 
+def key_id(signing_key: str) -> str:
+    """The id a signing key is named by in a token's header (``kid``): it says nothing of the key.
+
+    Returns:
+        12 hex characters.
+    """
+    return hashlib.sha256(f"evokai-kid:{signing_key}".encode()).hexdigest()[:12]
+
+
 class Keyring:
-    """Signing and encryption keys of the process."""
+    """Signing, hashing and encryption keys of the process.
+
+    - **Encryption** (secrets at rest): ``EVOKAI_ENCRYPTION_KEYS``, the first encrypts and every one
+      decrypts (``MultiFernet``); ``EVOKAI_ENCRYPTION_KEY``, the older single key, still works and,
+      next to a list, decrypts as the last key. ``evokai rekey`` encrypts what is stored again with
+      the first key.
+    - **Signing** (session, worker, console and delegation tokens, signed links):
+      ``EVOKAI_SIGNING_KEY`` signs, with its ``kid`` in the token's header; the keys of
+      ``EVOKAI_SIGNING_KEYS_PREVIOUS`` still verify what they signed until it expires.
+    - **Keyed hashes kept at rest** (subjects in revocations, audit entries, traces and channel
+      threads; the guard's keyed boundaries): ``EVOKAI_HASH_KEY``, by default the signing key. It
+      must not change with the signing key, or every stored hash stops matching: rotating the
+      signing key starts by setting ``EVOKAI_HASH_KEY`` to the current signing key.
+    """
 
     def __init__(self, settings: Settings) -> None:
         """Load keys; in dev, missing keys are generated for the process lifetime.
@@ -217,22 +243,45 @@ class Keyring:
             settings: Deployment settings.
 
         Raises:
-            ConfigError: In production, when a key is missing or invalid.
+            ConfigError: In production, when a key is missing or invalid, or when previous
+                signing keys are set without ``EVOKAI_HASH_KEY``.
         """
-        if settings.production and (not settings.signing_key or not settings.encryption_key):
-            raise ConfigError("EVOKAI_SIGNING_KEY and EVOKAI_ENCRYPTION_KEY are required")
-        if not settings.signing_key or not settings.encryption_key:
-            log.warning("ephemeral_keys", extra={"hint": "set EVOKAI_SIGNING_KEY/ENCRYPTION_KEY"})
+        encryption = [k for k in settings.encryption_keys if k]
+        if settings.encryption_key and settings.encryption_key not in encryption:
+            encryption.append(settings.encryption_key)
+        if settings.production and (not settings.signing_key or not encryption):
+            raise ConfigError(
+                "EVOKAI_SIGNING_KEY and EVOKAI_ENCRYPTION_KEYS (or EVOKAI_ENCRYPTION_KEY) are "
+                "required"
+            )
+        if not settings.signing_key or not encryption:
+            log.warning("ephemeral_keys", extra={"hint": "set EVOKAI_SIGNING_KEY/ENCRYPTION_KEYS"})
         self.signing_key = settings.signing_key or secrets.token_urlsafe(48)
+        self.kid = key_id(self.signing_key)
+        previous = [k for k in settings.signing_keys_previous if k and k != self.signing_key]
+        self._verifying = {key_id(k): k for k in [self.signing_key, *previous]}
+        if previous and not settings.hash_key:
+            message = (
+                "EVOKAI_SIGNING_KEYS_PREVIOUS is set without EVOKAI_HASH_KEY: set EVOKAI_HASH_KEY "
+                "to the signing key the stored hashes were made with, or they stop matching"
+            )
+            if settings.production:
+                raise ConfigError(message)
+            log.warning("hash_key_missing", extra={"hint": message})
+        self.hash_key = settings.hash_key or self.signing_key
+        """The key of keyed hashes kept at rest (``privacy.subject_key`` and the like)."""
         try:
-            self.fernet = Fernet(settings.encryption_key or Fernet.generate_key())
+            fernets = [Fernet(k) for k in encryption] or [Fernet(Fernet.generate_key())]
         except ValueError as e:
-            raise ConfigError("EVOKAI_ENCRYPTION_KEY is not a valid Fernet key") from e
+            raise ConfigError("an encryption key is not a valid Fernet key") from e
+        self.fernet = MultiFernet(fernets)
+        self.decrypt_failures = 0
+        """Stored secrets no configured key could decrypt since the process started."""
         self.default_ttl = settings.session_token_default_ttl
         self.max_ttl = settings.session_token_max_ttl
 
     def encrypt(self, text: str) -> str:
-        """Encrypt a secret for storage.
+        """Encrypt a secret for storage (with the first encryption key).
 
         Args:
             text: Plain secret.
@@ -243,18 +292,102 @@ class Keyring:
         return self.fernet.encrypt(text.encode()).decode()
 
     def decrypt(self, token: str) -> str | None:
-        """Decrypt a stored secret.
+        """Decrypt a stored secret with any configured encryption key.
+
+        A token none of them decrypts (its key was removed, or it was tampered with) is logged as
+        ``decrypt_failed`` and counted (``decrypt_failures``); the caller says what could not be
+        used (an MCP server's secret, a connection).
 
         Args:
             token: Fernet token.
 
         Returns:
-            The plain secret, or None if it cannot be decrypted (rotated key, tampering).
+            The plain secret, or None if no configured key decrypts it (or there is none).
         """
+        if not token:
+            return None
         try:
             return self.fernet.decrypt(token.encode()).decode()
         except InvalidToken:
+            self.decrypt_failures += 1
+            log.error(
+                "decrypt_failed",
+                extra={
+                    "failures": self.decrypt_failures,
+                    "hint": "a stored secret was encrypted with a key missing from "
+                    "EVOKAI_ENCRYPTION_KEYS (run evokai rekey --check)",
+                },
+            )
             return None
+
+    def rotate(self, token: str) -> str | None:
+        """A stored secret encrypted again with the first encryption key (``evokai rekey``).
+
+        Returns:
+            The new token, or None when no configured key decrypts it.
+        """
+        try:
+            return self.fernet.rotate(token.encode()).decode()
+        except InvalidToken:
+            return None
+
+    def sign(self, payload: dict[str, Any]) -> str:
+        """Sign a JWT (HS256) with the current signing key, its ``kid`` in the header.
+
+        Returns:
+            The token.
+        """
+        return jwt.encode(payload, self.signing_key, algorithm="HS256", headers={"kid": self.kid})
+
+    def unsign(self, token: str, **options: Any) -> dict[str, Any]:
+        """Verify a JWT signed with the current or a previous signing key.
+
+        The header's ``kid`` picks the key; a token from before key ids is tried with each.
+
+        Args:
+            token: The token.
+            **options: As ``jwt.decode`` (``issuer``, ``audience``, ``options``...).
+
+        Returns:
+            Its claims.
+
+        Raises:
+            InvalidSignatureError: Signed with an unknown key (``jwt.decode`` raises the other
+                ``jwt.PyJWTError``: forged, expired, malformed).
+        """
+        kid = jwt.get_unverified_header(token).get("kid")
+        if kid is not None:
+            key = self._verifying.get(str(kid))
+            if key is None:
+                raise InvalidSignatureError("unknown signing key")
+            return jwt.decode(token, key, algorithms=["HS256"], **options)
+        failure: jwt.PyJWTError | None = None
+        for key in self._verifying.values():
+            try:
+                return jwt.decode(token, key, algorithms=["HS256"], **options)
+            except InvalidSignatureError as e:
+                failure = e
+        raise failure or InvalidSignatureError("no signing key")
+
+    def mac(self, message: str, *, key: str | None = None) -> str:
+        """An HMAC-SHA256 with the current signing key (short-lived signatures, such as links).
+
+        Returns:
+            Hex digest.
+        """
+        return hmac.new((key or self.signing_key).encode(), message.encode(), "sha256").hexdigest()
+
+    def mac_matches(self, message: str, signature: str, length: int = 64) -> bool:
+        """Whether a signature was made by the current or a previous signing key.
+
+        Returns:
+            True when one of them made it (constant-time comparison).
+        """
+        given = signature.encode()
+        return any(
+            hmac.compare_digest(self.mac(message, key=k)[:length].encode(), given)
+            for k in self._verifying.values()
+        )
 
     def mint(self, claims: dict[str, Any], ttl: int | None) -> tuple[str, int, str]:
         """Sign a session token.
@@ -272,7 +405,7 @@ class Keyring:
         # ims: the issue time in milliseconds, so a revocation separates tokens of the same second.
         ims = int(time.time() * 1000)
         payload = {**claims, "iss": ISSUER, "iat": now, "ims": ims, "exp": exp, "jti": jti}
-        return jwt.encode(payload, self.signing_key, algorithm="HS256"), exp, jti
+        return self.sign(payload), exp, jti
 
     def mint_worker(self, claims: dict[str, Any], ttl: int) -> tuple[str, str]:
         """Sign a capability worker's call token (one turn or run, a few minutes at most).
@@ -289,7 +422,7 @@ class Keyring:
         jti = secrets.token_hex(16)
         exp = now + max(10, min(ttl, 600))
         payload = {**claims, "iss": WORKER_ISSUER, "iat": now, "exp": exp, "jti": jti}
-        return jwt.encode(payload, self.signing_key, algorithm="HS256"), jti
+        return self.sign(payload), jti
 
     def verify_worker(self, token: str) -> dict[str, Any]:
         """Verify a capability worker's call token.
@@ -302,10 +435,8 @@ class Keyring:
                 key is refused).
         """
         try:
-            return jwt.decode(
+            return self.unsign(
                 token,
-                self.signing_key,
-                algorithms=["HS256"],
                 issuer=WORKER_ISSUER,
                 options={
                     "require": ["exp", "iat", "jti", "sub", "aud", "tid", "cid", "agt"],
@@ -328,10 +459,8 @@ class Keyring:
             Unauthorized: Expired, forged or malformed.
         """
         try:
-            p = jwt.decode(
+            p = self.unsign(
                 token,
-                self.signing_key,
-                algorithms=["HS256"],
                 issuer=ISSUER,
                 options={"require": ["exp", "iat", "jti", "sub", "aud"], "verify_aud": False},
             )

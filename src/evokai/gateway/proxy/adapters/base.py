@@ -200,10 +200,23 @@ class Adapter:
         raise NotImplementedError
 
     def claims(self, req: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
-        """The account a request states itself (a ChatGPT JWT), bound to its key when seen.
+        """The account a request states itself (a ChatGPT JWT).
+
+        Read, never verified: it stands for the request until the upstream accepts the key, and
+        is bound to the key only then.
 
         Returns:
             The claims, or None.
+        """
+        return None
+
+    def account_hint(self, req: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
+        """An account id the request's body states (Claude Code's ``metadata.user_id``).
+
+        Never a key: a request whose hint is not its key's account is unidentified.
+
+        Returns:
+            The account id, or None.
         """
         return None
 
@@ -248,7 +261,9 @@ class FrameAdapter:
     provider: ClassVar[str] = ""
     gateway_provider: ClassVar[str] = ""
     by_address: ClassVar[bool] = False
-    """The WebSocket carries no session of its own: the identity seen last from the same PC."""
+    """The WebSocket carries no credential of its own: the person of the Cowork session it names
+    (``session``), else, only with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``, the identity seen last
+    from the same PC."""
     event_surface: ClassVar[str] = ""
     """The surface named in the security events (empty: the inspection's)."""
     masks: ClassVar[str] = ""
@@ -269,6 +284,14 @@ class FrameAdapter:
             The key, or None.
         """
         raise NotImplementedError
+
+    def session(self, upgrade: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces name none)
+        """The Cowork session the opening request names (``by_address`` adapters).
+
+        Returns:
+            The session id, or None.
+        """
+        return None
 
     def claims(self, upgrade: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
         """The account the opening request states itself.

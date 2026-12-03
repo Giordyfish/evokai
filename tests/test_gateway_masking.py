@@ -609,9 +609,8 @@ async def test_end_to_end_the_proxy_restores_a_streamed_answer(tmp_path: Any) ->
 
     async with stack(tmp_path) as s, s.client() as pc:
         await s.gate.policy(MASK)
-        await pc.get(
-            "https://api.anthropic.com/api/oauth/profile", headers={"authorization": "Bearer fake"}
-        )
+        auth = {"authorization": f"Bearer {fx.ACCESS_TOKEN}"}
+        await pc.get("https://api.anthropic.com/api/oauth/profile", headers=auth)
 
         def answer(body: bytes) -> list[bytes]:
             tokens = list(dict.fromkeys(TOKEN.findall(body.decode())))
@@ -621,7 +620,7 @@ async def test_end_to_end_the_proxy_restores_a_streamed_answer(tmp_path: Any) ->
         r = await pc.post(
             "https://api.anthropic.com/v1/messages",
             json=fx.messages_body(f"mail {EMAIL}"),
-            headers={"user-agent": fx.CLI_UA},
+            headers={"user-agent": fx.CLI_UA, **auth},
         )
         assert r.status_code == 200
         sent = next(x for x in s.up.seen if x.path == "/v1/messages")

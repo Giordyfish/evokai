@@ -27,6 +27,7 @@ from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.waiting import WaitPhrasesDef
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import validate as validate_connector
+from evokai.connectors.base import allowed_envs, check_env_names
 from evokai.core.caps import (
     DEFAULT_CURRENCY,
     DEFAULT_MONTHLY_USD,
@@ -208,6 +209,9 @@ async def bootstrap(
             kind = str(server["connector"])
             try:
                 validate_connector(kind, server.get("config"))
+                # The operator's own file may name any variable that is not reserved to the
+                # deployment (and, once EVOKAI_CONNECTOR_SECRET_ENVS is set, only listed ones).
+                check_env_names(server.get("config"), allowed_envs(), listed_only=False)
             except AppError as e:
                 raise ConfigError(f"bootstrap: mcp server {server.get('name')}: {e.message}") from e
             await store.mcp_servers.put(

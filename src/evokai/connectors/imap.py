@@ -22,6 +22,7 @@ from pydantic import Field, model_validator
 
 from evokai.connectors.base import Connector, ConnectorConfig, secret, tool
 from evokai.connectors.text import html_text
+from evokai.core import outbound
 from evokai.mcp.client import McpTool
 
 
@@ -153,6 +154,9 @@ class ImapConnector(Connector):
                 except Exception:  # ruff: ignore[try-except-pass] (closing anyway)
                     pass
 
+        # The host is the application's choice: it must resolve to an address the outbound policy
+        # allows (``evokai.core.outbound``), checked before every connection.
+        await outbound.check_host(self.cfg.host, self.cfg.port, f"IMAP connector {self.name}")
         async with self._lock:
             return await asyncio.to_thread(work)
 

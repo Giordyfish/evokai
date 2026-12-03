@@ -35,11 +35,15 @@ export function Proxy() {
 
 const code = (s: string) => <code>{s}</code>
 
-function Stat({ label, value, hint }: { label: string; value: number; hint?: string }) {
+type InstanceState = ProxyStatus['instances'][number]['state']
+const INSTANCE_TONE: Record<InstanceState, 'ok' | 'warn' | 'bad'> = { running: 'ok', draining: 'warn', stopped: 'bad', silent: 'bad' }
+const INSTANCE_LABEL: Record<InstanceState, TextKey> = { running: 'px.running', draining: 'px.draining', stopped: 'px.stopped', silent: 'px.stale' }
+
+function Stat({ label, value, hint }: { label: string; value: number | null; hint?: string }) {
   return (
     <div class="panel flat" style="padding:14px 16px;min-width:150px;flex:1">
       <div class="s">{label}</div>
-      <div style="font:600 26px var(--disp);margin-top:4px">{num(value)}</div>
+      <div style="font:600 26px var(--disp);margin-top:4px">{value === null ? '-' : num(value)}</div>
       {hint ? <div class="hint" style="margin:4px 0 0">{hint}</div> : null}
     </div>
   )
@@ -87,6 +91,7 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
                   <th>{t('px.instance')}</th>
                   <th>{t('px.lastBeat')}</th>
                   <th>{t('px.providers')}</th>
+                  <th class="r">{t('px.connections')}</th>
                   <th class="r">{t('px.pcs')}</th>
                 </tr>
               </thead>
@@ -95,13 +100,14 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
                   <tr key={i.instance}>
                     <td>
                       <code>{i.instance}</code>{' '}
-                      <Tag tone={i.running ? 'ok' : 'bad'} dot>
-                        {i.running ? t('px.running') : t('px.stale')}
+                      <Tag tone={INSTANCE_TONE[i.state]} dot>
+                        {t(INSTANCE_LABEL[i.state])}
                       </Tag>
                     </td>
                     <td class="s">{ago(i.at)}</td>
                     <td class="s">{i.providers.join(', ') || '-'}</td>
-                    <td class="r">{num(i.pcs24h)}</td>
+                    <td class="r">{i.connections === null ? '-' : num(i.connections)}</td>
+                    <td class="r">{i.pcs24h === null ? '-' : num(i.pcs24h)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -112,7 +118,7 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
 
       <h3 style="font:600 17px var(--disp);margin:24px 0 10px">{t('px.lastDay')}</h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap" data-tour="px-day">
-        <Stat label={t('px.pcs')} value={d.pcs} hint={t('px.pcsHint')} />
+        <Stat label={t('px.pcs')} value={d.pcs} hint={d.pcs === null ? t('px.pcsOff', { v: 'EVOKAI_PROXY_ADDRESS_IDENTITY' }) : t('px.pcsHint')} />
         <Stat label={t('px.people')} value={d.people} hint={t('px.peopleHint')} />
         <Stat label={t('px.accounts')} value={d.accounts} hint={t('px.accountsHint')} />
         <Stat label={t('px.requests')} value={d.requests} />
