@@ -92,14 +92,15 @@ def operator_fingerprint(keyring: Keyring, configured: str | None) -> str | None
     """A keyed fingerprint of the operator key, held by an operator login (``key_id``).
 
     A login made with the operator key ends when the key is changed or removed: its fingerprint
-    no longer matches. It is keyed with the signing key, so it says nothing about the key itself.
+    no longer matches. It is keyed with the hash key (``EVOKAI_HASH_KEY``, by default the signing
+    key), so it says nothing about the key itself and outlives a rotation of the signing key.
 
     Returns:
         32 hex characters, or None without an operator key.
     """
     if not configured:
         return None
-    mac = hmac.new(keyring.signing_key.encode(), f"evokai-operator:{configured}".encode(), "sha256")
+    mac = hmac.new(keyring.hash_key.encode(), f"evokai-operator:{configured}".encode(), "sha256")
     return mac.hexdigest()[:32]
 
 
@@ -129,7 +130,7 @@ def issue(keyring: Keyring, login: ConsoleLogin) -> str:
     }
     if login.kind == "sso":
         payload |= {"uid": login.user_id, "eml": login.email, "nam": login.name, "rol": login.roles}
-    return jwt.encode(payload, keyring.signing_key, algorithm="HS256")
+    return keyring.sign(payload)
 
 
 def read(keyring: Keyring, value: str) -> ConsoleLogin:
@@ -142,10 +143,8 @@ def read(keyring: Keyring, value: str) -> ConsoleLogin:
         Unauthorized: Expired, forged or malformed.
     """
     try:
-        p = jwt.decode(
+        p = keyring.unsign(
             value,
-            keyring.signing_key,
-            algorithms=["HS256"],
             issuer=ISSUER,
             options={"require": ["exp", "knd"], "verify_aud": False},
         )

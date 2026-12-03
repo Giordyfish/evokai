@@ -1,42 +1,41 @@
 """Who an app session belongs to, learned passively from answers that pass anyway.
 
-The proxy never calls a provider with a person's credentials. It reads a key from each request
-and binds it to the account a provider's own answer named:
+The proxy never calls a provider with a person's credentials. It keys each request on a digest of
+the **credential the request actually sends** and binds that digest to the account a provider's
+own answer to that credential named. Anything a request states about itself (an account id in its
+body, a JWT's claims) is a hint: it never binds a credential on its own, and a hint that disagrees
+with the credential's binding makes the request unidentified.
 
-- claude.ai (Chat, Cowork, titles): the ``sessionKey`` cookie (read from every ``cookie``
-  header: HTTP/2 splits them), learned from ``GET claude.ai/api/account``;
-- Claude Code (Desktop's Code tab, the CLI): the account uuid in ``metadata.user_id`` of every
-  ``/v1/messages`` body.
-
-The person is bound to the **Anthropic account uuid**, learned from any answer that names it with
-its e-mail: ``GET claude.ai/api/account`` (Desktop calls it at start), ``GET
-api.anthropic.com/api/oauth/profile`` and Claude Code's OAuth token answer (``POST
-platform.claude.com/v1/oauth/token``, read for its ``account`` and ``organization`` only). It is
-one value space: claude.ai's account ``uuid``, the profile's ``account.uuid`` and the token
-answer's ``account.uuid`` are what Claude Code stores as ``oauthAccount.accountUuid`` and sends
-as ``account_uuid`` in ``metadata.user_id`` (read in the Claude Code 2.1.332 bundle; the probe saw
-the same uuid in both). A person seen once through Desktop is so recognised on the CLI too, and a
-signed-in CLI (which does not call the profile again) is recognised at its next token refresh.
+- claude.ai (Chat, Cowork, titles): the ``sessionKey`` cookie (read from every ``cookie`` header:
+  HTTP/2 splits them), bound by ``GET claude.ai/api/account`` answered for that cookie;
+- Claude Code (Desktop's Code tab, the CLI): the OAuth access token in ``Authorization`` (or an
+  API key in ``x-api-key``), bound by ``GET api.anthropic.com/api/oauth/profile`` answered for
+  that token, or by Claude Code's OAuth token answer (``POST platform.claude.com/v1/oauth/token``),
+  whose new ``access_token`` is digested (never kept) and bound to the ``account`` beside it. The
+  account uuid in ``metadata.user_id`` of every ``/v1/messages`` body is only a hint: it must be
+  the account the token is bound to.
 
 Only a digest of the key is stored (``evokai_gateway_proxy_identities``), with the e-mail, the
 account and the organisation, and an expiry that moves with use. The e-mail maps to a gateway
 person (``email`` of their key, else a label that is that e-mail).
 
-The organisation of a claude.ai request is its ``x-organization-uuid`` header; of an Anthropic API
-request, the one its account's profile named.
+The organisation of a claude.ai request is the one in its path (else its ``x-organization-uuid``
+header): claude.ai itself refuses an organisation the session is not a member of. Of an Anthropic
+API request, the one its token's profile named.
 
-OpenAI (Codex, ChatGPT): every request carries the ChatGPT login's JWT, whose claims name the user,
-their e-mail and the ChatGPT account (workspace) they act in. The claims are read, never verified
-and never trusted for anything but attribution (a forged token is refused upstream anyway): the
-key is the user, the organisation the ``chatgpt_account_id``, and the binding is written from the
-claims the first time a key is seen (or when they change).
+OpenAI (Codex, ChatGPT): every request carries the ChatGPT login's JWT. The key is the whole
+token; its claims (the user, their e-mail, the ChatGPT account, ``chatgpt_account_id``) are read,
+never verified. Until the upstream accepted the token (a 2xx answer, or a WebSocket it opened) the
+claims only stand for the request in hand and are never stored: a forged token is refused upstream
+and binds nothing. Once accepted, the token's digest is bound to its claims; the same token cannot
+state other claims later.
 
 GitHub Copilot (best effort, not measured): chat and completion requests carry a short-lived
-Copilot token (``tid=...;exp=...;...``) minted by ``GET api.github.com/copilot_internal/v2/token``
-from the person's GitHub token. The GitHub token is bound to the account by ``GET
-api.github.com/user`` or ``/copilot_internal/user`` (login, e-mail when public, organisations), and
-the Copilot token's ``tid`` inherits that binding. A GitHub account without a public e-mail is
-found by a gateway person whose label is the GitHub login.
+Copilot token minted by ``GET api.github.com/copilot_internal/v2/token`` from the person's GitHub
+token. The GitHub token is bound to the account by ``GET api.github.com/user`` or
+``/copilot_internal/user`` (login, e-mail when public, organisations), and the digest of the
+Copilot token that answer minted inherits that binding. A GitHub account without a public e-mail
+is found by a gateway person whose label is the GitHub login.
 """
 
 from __future__ import annotations
@@ -68,6 +67,14 @@ RECENT_SECONDS = 900
 Cowork bridge, the check page)."""
 MISS_SECONDS = 5
 """How long an unknown key is not looked up again."""
+ADDRESS_WRITE_SECONDS = 30
+"""An identity seen from an address is written for the other instances at most this often (per
+instance, address and identity)."""
+ADDRESS_READ_SECONDS = 5
+"""How long an instance keeps what the database says about an address."""
+SESSION_WRITE_SECONDS = 600
+"""A Cowork session's person is written at most this often (per instance and session)."""
+_SESSION_ID = re.compile(r"\bcse_[A-Za-z0-9_-]{4,120}")
 
 SESSION_COOKIES = ("sessionKey", "sessionKeyV3")
 """claude.ai's session cookies, in the order the key is taken from."""
@@ -81,9 +88,14 @@ class Key:
 
     provider: str
     kind: str
-    """``cookie`` (claude.ai) or ``account`` (an account uuid)."""
+    """``cookie`` (claude.ai), ``credential`` (Claude Code's token or API key), ``jwt`` (a
+    ChatGPT login), ``api_key`` (an OpenAI API key), ``token`` (a GitHub token) or ``copilot`` (a
+    Copilot token)."""
     value: str
     org: str | None = None
+    stated: tuple[str, ...] = ()
+    """Every organisation the request names (claude.ai: its path's and its header's): each
+    must be allowed."""
 
     @property
     def digest(self) -> str:
@@ -114,6 +126,9 @@ class Binding:
     email: str | None
     account_id: str | None
     org_id: str | None
+    provisional: bool = False
+    """Read from the request's own claims and not (yet) confirmed by an upstream answer: it
+    stands for this request only and is never stored."""
 
 
 # Reading keys from requests
@@ -134,21 +149,23 @@ def cookies(values: list[str]) -> dict[str, str]:
     return out
 
 
-def claude_ai_key(cookie_headers: list[str], org: str | None) -> Key | None:
-    """The key of a claude.ai request: its session cookie.
+def claude_ai_key(cookie_headers: list[str], org: str | tuple[str, ...] | None) -> Key | None:
+    """The key of a claude.ai request: its session cookie, and the organisations it names.
 
     Returns:
         The key, or None when it carries no session.
     """
+    named = (org,) if isinstance(org, str) else tuple(org or ())
+    orgs = tuple(dict.fromkeys(o.strip() for o in named if o and o.strip()))
     jar = cookies(cookie_headers)
     for name in SESSION_COOKIES:
         if value := jar.get(name):
-            return Key("anthropic", "cookie", value, (org or "").strip() or None)
+            return Key("anthropic", "cookie", value, orgs[0] if orgs else None, orgs)
     return None
 
 
 def account_from_user_id(body: Any) -> str | None:
-    """The account uuid in a Messages request's ``metadata.user_id``.
+    """The account uuid in a Messages request's ``metadata.user_id`` (a hint, never a key).
 
     Claude Code sends a JSON string (``{"device_id": ..., "account_uuid": ..., "session_id":
     ...}``); older versions sent ``user_<hash>_account_<uuid>_session_<uuid>``.
@@ -172,6 +189,19 @@ def account_from_user_id(body: Any) -> str | None:
     if found := _ACCOUNT_IN_ID.search(raw):
         return found.group(1).lower()
     return None
+
+
+def anthropic_key(authorization: str, api_key: str) -> Key | None:
+    """The key of a Claude Code request: the credential it sends.
+
+    The OAuth access token in ``Authorization`` (a seat's login), else the API key in
+    ``x-api-key``. Only its digest is ever stored.
+
+    Returns:
+        The key, or None when the request carries no credential.
+    """
+    token = bearer_token(authorization) or api_key.strip()
+    return Key("anthropic", "credential", token) if token else None
 
 
 OPENAI_AUTH_CLAIM = "https://api.openai.com/auth"
@@ -207,10 +237,10 @@ def jwt_claims(token: str) -> dict[str, Any] | None:
 def openai_identity(authorization: str) -> tuple[Key, Claims | None] | None:
     """The key and the stated account of a Codex or ChatGPT request.
 
-    A ChatGPT login's JWT names the user (``chatgpt_account_user_id``, else ``chatgpt_user_id``,
-    ``user_id``, ``sub``), their e-mail and the ChatGPT account (``chatgpt_account_id``, the
-    organisation). An API key names nobody: its key is the key itself (never stored, only its
-    digest), unidentified unless bound otherwise.
+    The key is the token itself (only its digest is stored). A ChatGPT login's JWT names the
+    user (``chatgpt_account_user_id``, else ``chatgpt_user_id``, ``user_id``, ``sub``), their
+    e-mail and the ChatGPT account (``chatgpt_account_id``, the organisation): claims, read and
+    never verified. An API key names nobody: unidentified unless bound otherwise.
 
     Returns:
         (key, claims or None), or None when the request carries no token.
@@ -236,38 +266,22 @@ def openai_identity(authorization: str) -> tuple[Key, Claims | None] | None:
     email = _str(profile.get("email")) or _str(claims.get("email"))
     org = _str(auth.get("chatgpt_account_id"))
     return (
-        Key("openai", "user", user, org),
+        Key("openai", "jwt", token, org),
         Claims(email.lower() if email else None, user[:80], org[:80] if org else None),
     )
 
 
 def copilot_key(authorization: str) -> Key | None:
-    """The key of a Copilot chat or completion request: its Copilot token's ``tid``.
+    """The key of a Copilot chat or completion request: its whole Copilot token.
 
-    The token is ``tid=<tracking id>;exp=...;sku=...;...:<mac>``; one without a ``tid`` is keyed
-    on itself (only its digest is stored).
+    The token (``tid=<tracking id>;exp=...;sku=...;...:<mac>``) is keyed whole, never on the
+    ``tid`` it states: only a token GitHub's own answer minted is ever bound.
 
     Returns:
         The key, or None when the request carries no token.
     """
     token = bearer_token(authorization)
-    if not token:
-        return None
-    tid = copilot_tid(token)
-    return Key("github", "tid", tid) if tid else Key("github", "token", token)
-
-
-def copilot_tid(token: str) -> str | None:
-    """The ``tid`` field of a Copilot token.
-
-    Returns:
-        The tracking id, or None.
-    """
-    for field in token.split(":", 1)[0].split(";"):
-        name, sep, value = field.partition("=")
-        if sep and name.strip() == "tid" and value.strip():
-            return value.strip()
-    return None
+    return Key("github", "copilot", token) if token else None
 
 
 def github_key(authorization: str) -> Key | None:
@@ -361,14 +375,14 @@ def from_github_user(data: Any) -> tuple[str | None, str | None]:
     return (email.lower() if email else None), (login.lower() if login else None)
 
 
-def from_copilot_user(data: Any) -> tuple[str | None, str | None, str | None, str | None]:
+def from_copilot_user(data: Any) -> tuple[str | None, str | None, str | None]:
     """What ``GET api.github.com/copilot_internal/user`` names (best effort, not measured).
 
     Returns:
-        (email, login, organisations joined by commas, the analytics tracking id).
+        (email, login, organisations joined by commas).
     """
     if not isinstance(data, dict):
-        return None, None, None, None
+        return None, None, None
     email, login = from_github_user(data)
     names = [x for x in data.get("organization_login_list") or [] if isinstance(x, str)]
     if not names:
@@ -383,21 +397,65 @@ def from_copilot_user(data: Any) -> tuple[str | None, str | None, str | None, st
         if len(more) > 80:
             break
         orgs = more
-    return email, login, orgs or None, _str(data.get("analytics_tracking_id"))
+    return email, login, orgs or None
 
 
-def from_copilot_token(data: Any) -> str | None:
-    """The ``tid`` of the Copilot token ``GET api.github.com/copilot_internal/v2/token`` answers.
+def from_copilot_token(data: Any) -> Key | None:
+    """The key of the Copilot token ``GET api.github.com/copilot_internal/v2/token`` answers.
 
-    Only the token's ``tid`` field is read; the token is never logged or kept.
+    The token is digested, never logged or kept.
 
     Returns:
-        The tracking id, or None.
+        The key, or None.
     """
     if not isinstance(data, dict):
         return None
-    token = data.get("token")
-    return copilot_tid(token) if isinstance(token, str) else None
+    token = _str(data.get("token"))
+    return Key("github", "copilot", token) if token else None
+
+
+def from_token_key(data: Any) -> Key | None:
+    """The key of the access token in Claude Code's OAuth token answer.
+
+    The token is digested, never logged or kept; the refresh token beside it is never read.
+
+    Returns:
+        The key, or None.
+    """
+    if not isinstance(data, dict):
+        return None
+    token = _str(data.get("access_token"))
+    return Key("anthropic", "credential", token) if token else None
+
+
+def session_key(session: str) -> Key:
+    """The key of a Cowork session (its id), bound to the person whose session cookie used it.
+
+    Returns:
+        The key.
+    """
+    return Key("anthropic", "session", session)
+
+
+def session_in(*values: str) -> str | None:
+    """The first Cowork session id (``cse_...``) in some values (a path, a query, headers).
+
+    Returns:
+        The id, or None.
+    """
+    for value in values:
+        if found := _SESSION_ID.search(value or ""):
+            return found.group(0)
+    return None
+
+
+def address_key(address: str) -> Key:
+    """The key under which the newest identity seen from a PC's address is shared.
+
+    Returns:
+        The key (its digest is stored, never the address).
+    """
+    return Key("address", "address", address)
 
 
 def mask_email(email: str | None) -> str:
@@ -416,11 +474,37 @@ def mask_email(email: str | None) -> str:
 
 
 class IdentityBook:
-    """Bindings in the database, with short caches in front (every proxy instance shares them)."""
+    """Bindings in the database, with short caches in front (every proxy instance shares them).
 
-    def __init__(self, db: Any) -> None:
-        """Hold the database."""
+    Besides the bindings of credentials it holds two kinds of state that every instance must see:
+
+    - the person of a Cowork session (``bind_session``), learned when a request with a known
+      claude.ai session cookie used that session and claude.ai accepted it: what the bridge,
+      which carries no credential of its own, is attributed to;
+    - with ``by_address`` (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) the identity seen last from a
+      PC's address, written for the other instances (at most every
+      ``ADDRESS_WRITE_SECONDS``), expiring after ``RECENT_SECONDS``. Off, an address stands for
+      nobody: behind a shared address (Container Apps' TCP ingress, a NAT) it would be anyone's.
+    """
+
+    def __init__(self, db: Any, *, by_address: bool = False) -> None:
+        """Hold the database.
+
+        Args:
+            db: The database.
+            by_address: Let an address stand for the identity last seen from it.
+        """
         self.db = db
+        self.by_address = by_address
+        self._noted: TtlCache[tuple[str, str], bool] = TtlCache(
+            max_items=50_000, ttl_seconds=ADDRESS_WRITE_SECONDS
+        )
+        self._shared: TtlCache[str, tuple[float, Binding] | None] = TtlCache(
+            max_items=20_000, ttl_seconds=ADDRESS_READ_SECONDS
+        )
+        self._sessions: TtlCache[str, str] = TtlCache(
+            max_items=50_000, ttl_seconds=SESSION_WRITE_SECONDS
+        )
         self._hits: TtlCache[str, Binding] = TtlCache(max_items=50_000, ttl_seconds=300)
         self._misses: TtlCache[str, bool] = TtlCache(max_items=50_000, ttl_seconds=MISS_SECONDS)
         self._touched: TtlCache[str, bool] = TtlCache(max_items=50_000, ttl_seconds=TOUCH_SECONDS)
@@ -438,16 +522,30 @@ class IdentityBook:
         Returns:
             The binding.
         """
+        return await self.bind_digest(key.digest, key.provider, email, account_id, org_id)
+
+    async def bind_digest(
+        self,
+        digest: str,
+        provider: str,
+        email: str | None,
+        account_id: str | None,
+        org_id: str | None,
+    ) -> Binding:
+        """Store what an answer said about the account of a key known by its digest.
+
+        Returns:
+            The binding.
+        """
         now = utcnow()
-        digest = key.digest
-        b = Binding(digest, key.provider, email, account_id, org_id)
+        b = Binding(digest, provider, email, account_id, org_id)
         async with self.db.session() as s:
             row = await s.get(m.ProxyIdentity, digest)
             if row is None:
                 s.add(
                     m.ProxyIdentity(
                         key_hash=digest,
-                        provider=key.provider,
+                        provider=provider,
                         email=email,
                         account_id=account_id,
                         org_id=org_id,
@@ -462,7 +560,7 @@ class IdentityBook:
                 row.org_id = org_id or row.org_id
                 row.last_seen = now
                 row.expires_at = now + timedelta(days=BINDING_DAYS)
-                b = Binding(digest, key.provider, row.email, row.account_id, row.org_id)
+                b = Binding(digest, provider, row.email, row.account_id, row.org_id)
         self._hits.set(digest, b)
         self._misses.pop(digest)
         self._touched.set(digest, True)
@@ -508,23 +606,119 @@ class IdentityBook:
         except Exception as e:
             log.warning("proxy_identity_not_touched", extra={"error_type": type(e).__name__})
 
-    def seen(self, address: str, b: Binding, now: float) -> None:
-        """Note an identity seen from a PC's address."""
-        if not address:
+    async def seen(self, address: str, b: Binding, now: float) -> None:
+        """Note an identity seen from a PC's address (only with ``by_address``).
+
+        Kept in memory for this instance and written for the others, at most every
+        ``ADDRESS_WRITE_SECONDS`` per address and identity.
+        """
+        if not address or not self.by_address or b.provisional:
             return
         self.addresses.note(address, now)
         items = [(t, x) for t, x in self._recent.get(address) or [] if x.key_hash != b.key_hash]
         items = [(t, x) for t, x in items if now - t < RECENT_SECONDS][-7:]
         self._recent.set(address, [*items, (now, b)])
+        if self._noted.get((address, b.key_hash)):
+            return
+        self._noted.set((address, b.key_hash), True)
+        self._shared.set(address, (now, b))
+        try:
+            await self._put_address(address, b)
+        except Exception as e:
+            log.warning("proxy_address_not_shared", extra={"error_type": type(e).__name__})
 
-    def recent(self, address: str, now: float) -> list[Binding]:
-        """The identities seen from a PC's address lately, newest first.
+    async def _put_address(self, address: str, b: Binding) -> None:
+        digest = address_key(address).digest
+        now = utcnow()
+        values = {
+            "provider": b.provider,
+            "email": b.email,
+            "account_id": b.account_id,
+            "org_id": b.org_id,
+            "last_seen": now,
+            "expires_at": now + timedelta(seconds=RECENT_SECONDS),
+        }
+        t = m.ProxyIdentity
+        async with self.db.session() as s:
+            r = await s.execute(sa.update(t).where(t.key_hash == digest).values(**values))
+            if not getattr(r, "rowcount", 0):
+                s.add(t(key_hash=digest, first_seen=now, **values))
+
+    async def _address(self, address: str) -> tuple[float, Binding] | None:
+        """The identity another instance (or this one) wrote for an address, and when.
 
         Returns:
-            The bindings.
+            (epoch seconds, binding), or None.
         """
-        items = self._recent.get(address) or []
-        return [b for t, b in reversed(items) if now - t < RECENT_SECONDS]
+        cached = self._shared.get(address)
+        if cached is not None or address in self._shared._items:
+            return cached
+        digest = address_key(address).digest
+        found = None
+        try:
+            async with self.db.session() as s:
+                row = await s.get(m.ProxyIdentity, digest)
+                if row is not None and _aware(row.expires_at) > utcnow():
+                    found = (
+                        _aware(row.last_seen).timestamp(),
+                        Binding(digest, row.provider, row.email, row.account_id, row.org_id),
+                    )
+        except Exception as e:
+            log.warning("proxy_address_not_read", extra={"error_type": type(e).__name__})
+        self._shared.set(address, found)
+        return found
+
+    async def at_address(self, address: str, now: float) -> Binding | None:
+        """The identity seen last from a PC's address by any instance (only with ``by_address``).
+
+        Returns:
+            The binding, or None.
+        """
+        if not address or not self.by_address:
+            return None
+        local = next(iter(reversed(self._recent.get(address) or [])), None)
+        shared = await self._address(address)
+        best = max((x for x in (local, shared) if x is not None), key=lambda x: x[0], default=None)
+        if best is None or now - best[0] >= RECENT_SECONDS:
+            return None
+        return best[1]
+
+    async def recent(self, address: str, now: float) -> list[Binding]:
+        """The identities seen from a PC's address lately, newest first (only with ``by_address``).
+
+        Returns:
+            The bindings: this instance's, and the newest any instance wrote.
+        """
+        if not address or not self.by_address:
+            return []
+        items = [(t, b) for t, b in self._recent.get(address) or [] if now - t < RECENT_SECONDS]
+        shared = await self._address(address)
+        if shared is not None and now - shared[0] < RECENT_SECONDS:
+            same = {(b.email, b.account_id) for _, b in items}
+            if (shared[1].email, shared[1].account_id) not in same:
+                items.append(shared)
+        return [b for _, b in sorted(items, key=lambda x: x[0], reverse=True)]
+
+    async def bind_session(self, session: str, b: Binding) -> None:
+        """Bind a Cowork session to the person whose accepted request used it.
+
+        Called after claude.ai answered a request on that session with a 2xx: it accepted the
+        session cookie for it. Written at most every ``SESSION_WRITE_SECONDS`` per instance.
+        """
+        if not session or b.provisional or self._sessions.get(session) == b.key_hash:
+            return
+        self._sessions.set(session, b.key_hash)
+        await self.bind_digest(
+            session_key(session).digest, b.provider, b.email, b.account_id, b.org_id
+        )
+
+    async def session(self, session: str | None) -> Binding | None:
+        """The person of a Cowork session, as any instance learned it.
+
+        Returns:
+            The binding, or None.
+        """
+        return await self.lookup(session_key(session)) if session else None
 
     async def purge(self, now: datetime | None = None) -> int:
         """Delete expired bindings.

@@ -19,7 +19,13 @@ What it sets:
 - on a WebSocket an adapter reads, the app's messages are checked one by one, a refusal may answer
   the app with messages of the server's own format (injected), and a model request is recorded when
   the server's message that ends it passes; only the newest message of a WebSocket is kept in
-  memory (a Codex session sends 100 KB requests for hours).
+  memory (a Codex session sends 100 KB requests for hours);
+- ``stop`` drains: the proxy stops accepting connections at once, the open ones (tunnels, streams,
+  WebSockets) may finish for ``drain_seconds``, then it exits (a second ``stop``: at once);
+- with OpenTelemetry metrics on: requests and messages by outcome (``evokai.proxy.verdicts``),
+  refusals by reason (``evokai.proxy.refusals``), the time to the provider's answer headers
+  (``evokai.proxy.upstream_first_byte_ms``) and the connections open
+  (``evokai.proxy.open_connections``).
 """
 
 from __future__ import annotations
@@ -41,9 +47,11 @@ from mitmproxy.master import Master
 from evokai.gateway import masking
 from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
+from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.ca import Authority
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
 from evokai.gateway.relay import elapsed_ms
+from evokai.observability import telemetry
 
 log = logging.getLogger("evokai.gateway.proxy")
 
@@ -156,12 +164,21 @@ class EvokaiAddon:
 
     # Connections
 
+    def client_connected(self, client: Any) -> None:  # ruff: ignore[unused-method-argument]
+        """A PC connected (counted while open)."""
+        telemetry.record("proxy_connections", 1)
+
+    def client_disconnected(self, client: Any) -> None:  # ruff: ignore[unused-method-argument]
+        """A PC's connection closed."""
+        telemetry.record("proxy_connections", -1)
+
     def http_connect(self, flow: http.HTTPFlow) -> None:
         """A ``CONNECT``: the catalogue's hosts, the check host and the sites listed to pass."""
         host, port = flow.request.host, flow.request.port
         action = self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if self.proxy.connect(host, port) is None:
             log.info("proxy_connect_refused", extra={"port": port})
+            self.proxy.refused("blocked_site" if action == sites.BLOCK else "host")
             flow.response = _refused(host, blocked=action == sites.BLOCK)
 
     def tls_clienthello(self, data: Any) -> None:
@@ -207,6 +224,10 @@ class EvokaiAddon:
         learn = self.proxy.learns(r.method, host, path)
         if learn:
             flow.metadata["evokai_learn"] = learn
+        if self.proxy.confirms(host) and r.headers.get("authorization"):
+            flow.metadata["evokai_confirm"] = True
+        if host == claude_adapters.HOST and claude_adapters.session_of(path):
+            flow.metadata["evokai_session"] = True
         adapter = self.proxy.adapter(r.method, host, path)
         if adapter is None:
             r.stream = True
@@ -234,6 +255,7 @@ class EvokaiAddon:
         except ValueError:
             # A content-encoding that cannot be read is never forwarded unread (fail closed).
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": "encoding"})
+            self.proxy.refused("format_unknown", adapter.name)
             texts = self.proxy.texts(None)
             flow.response = _response(
                 adapter.failed(_request(flow), texts.get("format_unknown", contact=texts.contact))
@@ -246,6 +268,7 @@ class EvokaiAddon:
             decision = await self.proxy.decide(_request(flow, body), adapter)
         except Exception as e:  # fail closed: a bug or a database outage never lets it through
             log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
+            self.proxy.refused("error", adapter.name)
             flow.response = _response(
                 adapter.failed(
                     _request(flow),
@@ -253,6 +276,14 @@ class EvokaiAddon:
                 )
             )
             return
+        outcome = (
+            "answered"
+            if isinstance(decision.verdict, Answer)
+            else "rewritten"
+            if isinstance(decision.verdict, Rewrite)
+            else "forwarded"
+        )
+        telemetry.record("proxy_verdicts", 1, adapter=adapter.name, outcome=outcome)
         if isinstance(decision.verdict, Answer):
             flow.response = _response(decision.verdict)
         elif isinstance(decision.verdict, Rewrite):
@@ -268,6 +299,11 @@ class EvokaiAddon:
         """Stream every answer as it arrives (but the small ones that name an account)."""
         if flow.response is None:
             return
+        if flow.metadata.get("evokai_session") and 200 <= flow.response.status_code < 300:
+            # claude.ai accepted the session cookie on this Cowork session: the bridge, which
+            # carries no credential of its own, is attributed to the cookie's person (at the
+            # headers: the session's event stream never ends).
+            self.proxy.gws._later(self.proxy.session_accepted(_request(flow)))
         if flow.metadata.get("evokai_learn") and flow.response.status_code == 200:
             flow.response.stream = False
             return
@@ -277,6 +313,9 @@ class EvokaiAddon:
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
+        telemetry.record(
+            "proxy_upstream_ms", flow.metadata["evokai_first_byte"], surface=pending.surface or None
+        )
         headers = flow.response.headers
         content_type = headers.get("content-type", "")
         encoding = headers.get("content-encoding", "")
@@ -315,6 +354,12 @@ class EvokaiAddon:
             except ValueError:
                 body = b""
             await self.proxy.learn(learn, _request(flow), 200, body)
+        if flow.metadata.get("evokai_confirm") and 200 <= flow.response.status_code < 300:
+            # The upstream accepted the login: its claims may now be bound to it.
+            try:
+                await self.proxy.confirm(_request(flow))
+            except Exception as e:
+                log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
         await self._finish(
             flow, "forwarded" if flow.response.status_code < 400 else "upstream_error"
         )
@@ -369,8 +414,18 @@ class EvokaiAddon:
             verdict = await self.proxy.frame(_request(flow), adapter, msg.content)
         except Exception as e:
             log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
+            self.proxy.refused("error", adapter.name)
             msg.drop()
             return
+        if verdict.drop or verdict.replace is not None or verdict.pending is not None:
+            outcome = (
+                "answered"
+                if verdict.drop
+                else "rewritten"
+                if verdict.replace is not None and verdict.restore is None
+                else "forwarded"
+            )
+            telemetry.record("proxy_verdicts", 1, adapter=adapter.name, outcome=outcome)
         if verdict.drop:
             msg.drop()
         elif verdict.replace is not None:
@@ -426,6 +481,7 @@ class Engine:
         port: int,
         trusted_ca: str | None = None,
         overrides: dict[str, tuple[str, int]] | None = None,
+        drain_seconds: float = 0,
     ) -> None:
         """Set up (nothing listens until ``run``).
 
@@ -437,6 +493,7 @@ class Engine:
             trusted_ca: A PEM file of the upstreams' CA instead of the public roots (tests and
                 the sizing run).
             overrides: Host to (address, port) to connect to instead (tests and the sizing run).
+            drain_seconds: How long ``stop`` lets open connections finish (0: stop at once).
         """
         self.proxy = proxy
         self.authority = authority
@@ -446,6 +503,9 @@ class Engine:
         self.overrides = overrides
         self.master: Master | None = None
         self.started = asyncio.Event()
+        self.drain_seconds = drain_seconds
+        self.draining = False
+        self._drain: asyncio.Task[None] | None = None
         self._tmp = tempfile.TemporaryDirectory(prefix="evokai-proxy-")
 
     async def run(self) -> None:
@@ -507,7 +567,49 @@ class Engine:
             await asyncio.sleep(0.01)
         raise RuntimeError("the proxy did not start listening")
 
+    @property
+    def connections(self) -> int:
+        """The PCs' connections open now (tunnels and WebSockets included).
+
+        Returns:
+            The count.
+        """
+        if self.master is None:
+            return 0
+        return int(self.master.addons.get("proxyserver").active_connections())
+
+    def state(self) -> tuple[str, int]:
+        """This instance's state for its heartbeat, and its open connections.
+
+        Returns:
+            (``running`` or ``draining``, connections).
+        """
+        return ("draining" if self.draining else "running"), self.connections
+
     def stop(self) -> None:
-        """Stop serving."""
-        if self.master is not None:
+        """Stop serving: drain first (``drain_seconds``), at once when called again."""
+        if self.master is None:
+            return
+        if self.draining or self.drain_seconds <= 0:
             self.master.shutdown()
+            return
+        self.draining = True
+        self._drain = asyncio.get_running_loop().create_task(self._drained())
+
+    async def _drained(self) -> None:
+        """Stop accepting connections, wait for the open ones (at most ``drain_seconds``), exit."""
+        master = self.master
+        if master is None:
+            return
+        server = master.addons.get("proxyserver")
+        try:
+            # Closing the listening socket keeps the connections already accepted.
+            await server.servers.update([])
+        except Exception as e:
+            log.warning("proxy_drain_failed", extra={"error_type": type(e).__name__})
+        log.info("proxy_draining", extra={"connections": self.connections})
+        deadline = time.monotonic() + self.drain_seconds
+        while self.connections > 0 and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        log.info("proxy_drained", extra={"left": self.connections})
+        master.shutdown()

@@ -3,6 +3,11 @@
 ``evokai proxy`` refuses to start, with the reason, unless ``EVOKAI_PROXY=on``, the gateway
 module is on and a constrained CA is configured (``EVOKAI_PROXY_CA_KEY``,
 ``EVOKAI_PROXY_CA_CERT``). It does not migrate the database: the API does.
+
+On SIGTERM it drains: it stops accepting connections, lets the open ones finish for
+``EVOKAI_PROXY_DRAIN_SECONDS``, writes a last heartbeat saying it stopped and exits; a second
+signal stops it at once. With ``EVOKAI_OTEL_ENABLED`` it exports the proxy's metrics
+(``evokai.observability.telemetry``).
 """
 
 from __future__ import annotations
@@ -71,9 +76,10 @@ async def serve(settings: Any) -> None:
         Refused: Why the proxy must not start.
     """
     from evokai import policies
+    from evokai.gateway.proxy import status
     from evokai.gateway.proxy.engine import Engine
     from evokai.gateway.proxy.service import ProxyService
-    from evokai.gateway.proxy.status import run_heartbeat
+    from evokai.observability.telemetry import setup_telemetry
     from evokai.services import build_services
 
     authority = preflight(settings)
@@ -92,7 +98,19 @@ async def serve(settings: Any) -> None:
             ) from e
         with contextlib.suppress(Exception):
             await policies.load_system(svc.store)
-        engine = Engine(proxy, authority, host=settings.proxy_listen_host, port=settings.proxy_port)
+        setup_telemetry(
+            None,
+            enabled=settings.otel_enabled,
+            service_name=f"{settings.service_name}-proxy",
+            exporter=settings.otel_exporter,
+        )
+        engine = Engine(
+            proxy,
+            authority,
+            host=settings.proxy_listen_host,
+            port=settings.proxy_port,
+            drain_seconds=max(0, int(settings.proxy_drain_seconds)),
+        )
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             with contextlib.suppress(NotImplementedError):
@@ -100,7 +118,10 @@ async def serve(settings: Any) -> None:
         refresh = asyncio.create_task(proxy.run_refresh())
         run = asyncio.create_task(engine.run())
         await engine.started.wait()
-        heartbeat = asyncio.create_task(run_heartbeat(svc, proxy, engine.port))
+        instance = status.instance_name()
+        heartbeat = asyncio.create_task(
+            status.run_heartbeat(svc, proxy, engine.port, engine.state, instance)
+        )
         log.info(
             "proxy_listening",
             extra={"port": engine.port, "providers": proxy.providers},
@@ -116,6 +137,11 @@ async def serve(settings: Any) -> None:
             refresh.cancel()
             heartbeat.cancel()
             await svc.gateway.idle(10)
+            # The console shows this instance stopped at once, not after its heartbeat goes stale.
+            try:
+                await status.beat(svc, proxy, engine.port, instance, state=status.STOPPED)
+            except Exception as e:
+                log.warning("proxy_heartbeat_failed", extra={"error_type": type(e).__name__})
     finally:
         await svc.close()
 

@@ -134,7 +134,7 @@ class ChannelService:
             svc: The process services.
         """
         self.svc = svc
-        self.mapper = Mapper(svc.http, svc.keyring.signing_key)
+        self.mapper = Mapper(svc.http, svc.keyring.hash_key)
         self.mailer = mail.Mailer(svc.http)
         self.teams = Teams(svc.http)
         self.slack = Slack(svc.http)

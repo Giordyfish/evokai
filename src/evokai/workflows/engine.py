@@ -1724,7 +1724,7 @@ class WorkflowService:
             agent=run.workflow_name,
             version=run.workflow_version,
             subject=subject,
-            subject_key=subject_key(self.svc.keyring.signing_key, app.id, subject)[:16],
+            subject_key=subject_key(self.svc.keyring.hash_key, app.id, subject)[:16],
             session_id=None,
             channel="server",
             content=content,

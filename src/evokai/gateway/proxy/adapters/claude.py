@@ -39,9 +39,11 @@ from evokai.gateway.proxy.catalogue import provider_of
 from evokai.gateway.proxy.identity import (
     Claims,
     Key,
+    anthropic_key,
     claude_ai_key,
     copilot_key,
     openai_identity,
+    session_in,
 )
 from evokai.gateway.proxy.texts import Texts
 
@@ -49,7 +51,18 @@ HOST = "claude.ai"
 ACCOUNT_PATH = "/api/account"
 COMPLETION = re.compile(r"^/api/organizations/([^/]+)/chat_conversations/[^/]+/completion$")
 COWORK_EVENTS = re.compile(r"^/v1/code/sessions/[^/]+/events$")
+_SESSION_PATH = re.compile(r"^/v1/code/sessions/([A-Za-z0-9_-]{4,120})(?:/|$)")
 _ORG_IN_PATH = re.compile(r"^/api/organizations/([0-9a-fA-F-]{36})(?:/|$)")
+
+
+def session_of(path: str) -> str | None:
+    """The Cowork session a claude.ai path is on (``/v1/code/sessions/{id}/...``).
+
+    Returns:
+        The session id, or None.
+    """
+    found = _SESSION_PATH.match(path)
+    return found.group(1) if found else None
 
 
 def surface(req: Request, kind: str) -> str:
@@ -64,16 +77,18 @@ def surface(req: Request, kind: str) -> str:
     return "desktop_chat" if ("Electron" in ua or "Claude" in ua) else "web_chat"
 
 
-def org_of(req: Request) -> str | None:
-    """The organisation a claude.ai request states.
+def org_of(req: Request) -> tuple[str, ...]:
+    """The organisations a claude.ai request names: its path's, then its header's.
+
+    Both are checked: a header naming an allowed organisation cannot stand in for another one
+    in the path (the one claude.ai serves the request for), nor the other way round.
 
     Returns:
-        ``x-organization-uuid``, else the one in the path, else None.
+        The one in the path and ``x-organization-uuid``, without repeats (maybe none).
     """
-    if value := req.header("x-organization-uuid").strip():
-        return value
     found = _ORG_IN_PATH.match(req.path)
-    return found.group(1) if found else None
+    named = (found.group(1) if found else "", req.header("x-organization-uuid").strip())
+    return tuple(dict.fromkeys(o for o in named if o))
 
 
 class _ClaudeAi(Adapter):
@@ -247,6 +262,18 @@ class Bridge(FrameAdapter):
         """
         return claude_ai_key(upgrade.all("cookie"), None)
 
+    def session(self, upgrade: Request) -> str | None:
+        """The Cowork session the bridge serves, when its opening request names one.
+
+        Looked for (``cse_...``) in the path, the query and the headers. Which of them carries it
+        is to be verified with Desktop; without one, the bridge is attributed only by address
+        (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) or is unidentified.
+
+        Returns:
+            The session id, or None.
+        """
+        return session_in(upgrade.path, upgrade.query, *(v for _, v in upgrade.headers))
+
     def matches(self, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument]
         """Whether this adapter reads a WebSocket.
 
@@ -350,12 +377,15 @@ class Mask(Adapter):
     def key(self, req: Request) -> Key | None:
         """The session's key on the request's provider.
 
-        A claude.ai cookie, a ChatGPT login or a Copilot token.
+        A claude.ai cookie (Claude Code's credential on the Anthropic API), a ChatGPT login or
+        a Copilot token.
 
         Returns:
             The key, or None.
         """
         provider = provider_of(req.host)
+        if provider == "anthropic" and req.host == "api.anthropic.com":
+            return anthropic_key(req.header("authorization"), req.header("x-api-key"))
         if provider == "anthropic":
             return claude_ai_key(req.all("cookie"), org_of(req))
         if provider == "openai":

@@ -76,6 +76,13 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 has no snippet) shows how often it happens before an owner, or the [system policy](#the-system-policy), enforces it.
 Gateways, where text leaves for a provider the organisation does not run, are where enforcing it matters most.
 
+The output controls apply to every answer, whoever asked for it: a turn's and a streamed run's as they are written,
+and the whole answer of any other run (a server run, an OpenAI-compatible call without streaming, an A2A call, a
+workflow's or a durable agent step, an e-mail reply) before it is returned, string by string for a structured answer.
+`output.secrets` and `output.system_prompt` apply everywhere; `pii.browser` and `output.links` apply where a person
+reads the answer as it is: the browser (session tokens, the OpenAI-compatible API with one) and e-mail replies. A
+leak of the instructions in an answer that was not streamed fails the run with `guard` (400) instead of returning it.
+
 Confirmation of tools that change data (`destructiveHint`, or not `readOnlyHint`) was already enforced by the turn
 engine before this layer and stays so: those calls never run without the user's yes, and server runs never get them.
 The tool policy adds tools to that list (`tools.confirm`) and removes tools altogether (`tools.deny`). Ask rules add
@@ -176,6 +183,10 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
 - **Signed links**: a citation's link to a kept file is an HMAC of the deployment's signing key with a short life
   (`EVOKAI_KNOWLEDGE_LINK_TTL`, 10 minutes); the file is served with `nosniff`, as a download unless it is a PDF or plain
   text, and a sandboxing Content Security Policy for text.
+- **Keys rotate.** Secrets at rest are encrypted with the first of `EVOKAI_ENCRYPTION_KEYS` and decrypted with any of
+  them (`evokai rekey` encrypts them again with the new key); tokens carry the signing key's `kid` and previous signing
+  keys only verify; keyed hashes kept at rest use `EVOKAI_HASH_KEY`, which never changes with the signing key
+  ([rotating keys](deployment.md#rotating-keys)).
 - **Uploads** are parsed in process without macros, external entities or OCR; Office files are read as zip archives
   of XML with a size limit on what they unpack.
 - **Grants**: the `knowledge` grant turns the capability, or one base, off per application.
@@ -607,6 +618,28 @@ unless the definition marks it `safe` and the application is granted `workflows.
 SSRF-safe (allow-listed domains, public addresses only, pinned, no redirects) and HMAC-signed; inbound webhooks need an
 HMAC signature with a recent timestamp. Conditions and templates are parsed by a small evaluator over JSON values, never
 `eval`: no attributes, no calls but a fixed list of filters, no underscore names, bounded sizes.
+
+### Addresses applications choose
+
+An MCP server's URL, the OpenAPI connector's document and API, the IMAP connector's host and the console's SSO
+provider are chosen by whoever configures them, so Evokai never lets them point inside the deployment (LLM06, SSRF):
+
+- only `http` and `https`, without credentials in the address; a URL is checked when it is saved and again before
+  every request;
+- the host is resolved and every address it resolves to must be public: loopback, private, link-local, shared and
+  reserved addresses are refused unless the operator allows the host (a domain allows its subdomains) or its network
+  in `EVOKAI_OUTBOUND_PRIVATE_ALLOW`, for example the internal addresses of the deployment's own MCP servers
+  (`["internal.<environment>.<region>.azurecontainerapps.io", "10.0.0.0/16"]` on Azure Container Apps);
+- the cloud metadata services (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `168.63.129.16`, ...) are
+  refused whatever the list says;
+- the request goes to the checked address itself (the TLS name and `Host` stay the host's), so a second DNS answer
+  cannot redirect it, and redirects are never followed;
+- Evokai's own admin MCP server (`EVOKAI_INTERNAL_URL`, which the built-in assistant calls on this machine) is always
+  allowed; `["*"]` turns the check off for a development machine.
+
+Connectors read their secrets only from variables the operator lists (`EVOKAI_CONNECTOR_SECRET_ENVS`), never from
+those reserved to the deployment ([connector secrets](connectors/README.md#secrets)), and the audit log records every
+change of an MCP server or connector (`mcp_server.put`, configuration included: names of variables, never values).
 
 ### Connections and channels
 

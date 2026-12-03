@@ -12,7 +12,7 @@
   completion** (no suggestion) and a security event. They are not recorded as usage rows, nor
   counted by the rate limit (one per keystroke pause).
 
-Identity: the Copilot token's ``tid``, bound from ``api.github.com``'s answers
+Identity: the Copilot token (its digest), bound from ``api.github.com``'s answers
 (``evokai.gateway.proxy.identity``).
 """
 
@@ -155,7 +155,7 @@ class Chat(Adapter):
         return method == "POST" and host.endswith(".githubcopilot.com") and path in CHAT_PATHS
 
     def key(self, req: Request) -> Key | None:
-        """The Copilot token's ``tid``.
+        """The Copilot token (keyed whole, never on the ``tid`` it states).
 
         Returns:
             The key, or None.
@@ -244,7 +244,7 @@ class Completions(Adapter):
         return method == "POST" and copilot_host(host) and COMPLETIONS.match(path) is not None
 
     def key(self, req: Request) -> Key | None:
-        """The Copilot token's ``tid``.
+        """The Copilot token (keyed whole, never on the ``tid`` it states).
 
         Returns:
             The key, or None.

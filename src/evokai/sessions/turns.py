@@ -732,7 +732,7 @@ class TurnEngine:
             agent=agent.name,
             version=agent.version,
             subject=subject or "",
-            subject_key=subject_key(self.keyring.signing_key, app.id, subject or "")[:16],
+            subject_key=subject_key(self.keyring.hash_key, app.id, subject or "")[:16],
             session_id=session_id,
             mode=mode,
             channel=channel,
@@ -1164,11 +1164,13 @@ class TurnEngine:
                 await store.pending.close(who, pending.id, "superseded")
             question = open_question(shown)
             content += await self._file_blocks(run, inp, guard)
-            content.append({
-                "text": clip(
-                    f'Answer to your question "{question}": {text}' if question else text, 8_000
-                )
-            })
+            user_prompt = clip(
+                f'Answer to your question "{question}": {text}' if question else text, 8_000
+            )
+            # The prompt is the checked message (wrapped as the answer to the agent's own question,
+            # its markup made inert): the input guardrail does not check this exact text twice.
+            guard.mark_checked(user_prompt)
+            content.append({"text": user_prompt})
             message_id = await self._add(run, role="user", content=content, text=text)
             await self._keep_files(run, inp, message_id)
 

@@ -65,7 +65,7 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
     """Enable OpenTelemetry when asked and installed.
 
     Args:
-        app: The FastAPI app to instrument.
+        app: The FastAPI app to instrument (None: a process without one, ``evokai proxy``).
         enabled: The EVOKAI_OTEL_ENABLED flag.
         service_name: Resource service name.
         exporter: ``otlp`` or ``azure-monitor`` (EVOKAI_OTEL_EXPORTER).
@@ -106,13 +106,32 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
             resource=resource, metric_readers=[PeriodicExportingMetricReader(metric_exporter)]
         )
     )
-    FastAPIInstrumentor.instrument_app(app)
+    if app is not None:
+        FastAPIInstrumentor.instrument_app(app)
     HTTPXClientInstrumentor().instrument()
     _tracer = trace.get_tracer("evokai")
     meter = metrics.get_meter("evokai")
     _meter_instruments["turn_latency"] = meter.create_histogram("evokai.turn.latency_ms", unit="ms")
     _meter_instruments["model_cost"] = meter.create_counter("evokai.model.cost_micro_usd")
     _meter_instruments["stt_dropped"] = meter.create_counter("evokai.stt.dropped_phrases")
+    # The gateway proxy (evokai.gateway.proxy), recorded by `evokai proxy` only.
+    _meter_instruments["proxy_verdicts"] = meter.create_counter(
+        "evokai.proxy.verdicts", description="Requests and messages an adapter read, by outcome"
+    )
+    _meter_instruments["proxy_refusals"] = meter.create_counter(
+        "evokai.proxy.refusals", description="Refusals, by reason (a control id, or why)"
+    )
+    _meter_instruments["proxy_upstream_ms"] = meter.create_histogram(
+        "evokai.proxy.upstream_first_byte_ms",
+        unit="ms",
+        description="From the decision to the provider's answer headers",
+    )
+    _meter_instruments["proxy_connections"] = meter.create_up_down_counter(
+        "evokai.proxy.open_connections", description="PC connections open (tunnels included)"
+    )
+    _meter_instruments["proxy_writes_dropped"] = meter.create_counter(
+        "evokai.gateway.writes_dropped", description="Records not written: too many pending"
+    )
     log.info("otel_enabled", extra={"exporter": exporter})
     return True
 

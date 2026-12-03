@@ -105,7 +105,7 @@ def mint_delegation(
         claims["home"] = login.application_id or ""
     elif login.kind == "op":
         claims["kid"] = login.key_id or ""  # the operator key's fingerprint
-    return PREFIX + jwt.encode(claims, keyring.signing_key, algorithm="HS256")
+    return PREFIX + keyring.sign(claims)
 
 
 def mint_recorded(keyring: Keyring, ttl: int = 7_200) -> str:
@@ -128,7 +128,7 @@ def mint_recorded(keyring: Keyring, ttl: int = 7_200) -> str:
         "iat": now,
         "exp": now + ttl,
     }
-    return PREFIX + jwt.encode(claims, keyring.signing_key, algorithm="HS256")
+    return PREFIX + keyring.sign(claims)
 
 
 def is_recorded(keyring: Keyring, token: str) -> bool:
@@ -147,10 +147,8 @@ def is_recorded(keyring: Keyring, token: str) -> bool:
 
 def _claims(keyring: Keyring, token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(
+        return keyring.unsign(
             token[len(PREFIX) :],
-            keyring.signing_key,
-            algorithms=["HS256"],
             issuer=ISSUER,
             audience=AUDIENCE,
             options={"require": ["exp", "iat", "jti", "app", "role", "kind"]},

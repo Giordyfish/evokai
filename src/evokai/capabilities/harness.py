@@ -107,8 +107,9 @@ def ask_user(ctx: Context, config: dict[str, Any]) -> Any:
 def input_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
     """``InputGuardrail`` backed by Evokai's guard (size, hidden text, injection, scope).
 
-    A prompt the turn or run already checked is not checked twice; any other prompt that reaches
-    the model in the run is.
+    A prompt the turn already checked, exactly as it reaches the model, is not checked twice; any
+    other prompt that reaches the model in the run is, including one that only contains a checked
+    message (a subagent's task, a prompt a capability built).
 
     Returns:
         The capability.
@@ -117,7 +118,7 @@ def input_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
 
     async def guard(run: RunContext[RunState], prompt: str) -> GuardrailResult:
         g = run.deps.guard
-        if any(c and c in prompt for c in g.checked):
+        if g.was_checked(prompt):
             return GuardrailResult.allow()
         decision = await g.check_input(prompt)
         if decision.blocked:
@@ -133,26 +134,17 @@ def input_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
 def output_guardrail(_ctx: Context, config: dict[str, Any]) -> Any:
     """``OutputGuardrail`` backed by Evokai's output rules (secrets, links, personal data, leaks).
 
-    A turn's answer is filtered as it streams; this applies the same filter to a server run's
-    final answer before it is returned (a text answer; a structured one keeps the final check).
+    Every answer already goes through the output filter: a turn's and a streamed run's as they are
+    written, any other run's whole before it is returned (``TurnGuard.filter_final``), whoever
+    calls it. The capability is kept so agents that list it stay valid; it adds nothing (filtering
+    twice would record every finding twice).
 
     Returns:
         The capability.
     """
     from pydantic_ai_harness.guardrails import GuardrailResult
 
-    def guard(run: RunContext[RunState], output: Any) -> GuardrailResult:
-        if not isinstance(output, str) or run.deps.emit is not None:
-            return GuardrailResult.allow()
-        g = run.deps.guard
-        f = g.output_filter()
-        text = f.push(output) + f.flush()
-        g.after_output(f)
-        if f.blocked:
-            trace_event(run.deps, "output_guardrail", "blocked")
-            return GuardrailResult.block("The answer was withheld by the security policy.")
-        if text != output:
-            return GuardrailResult.replace(text)
+    def guard(_run: RunContext[RunState], _output: Any) -> GuardrailResult:
         return GuardrailResult.allow()
 
     return caps.construct("output_guardrail", config, model_of=_no_model, provided={"guard": guard})

@@ -154,6 +154,8 @@ class FakeUpstream:
     """Builds the chunks of a Messages answer from the request's body (default: the fixture)."""
     codex_answer: Any = None
     """Builds the events of a Codex WebSocket answer from the message (default: the fixture)."""
+    refused_auth: set[str] = field(default_factory=set)
+    """``Authorization`` values the catch-all route answers with 401 (a forged login)."""
 
     def app(self) -> Starlette:
         async def record(request: Request) -> bytes:
@@ -228,6 +230,8 @@ class FakeUpstream:
 
         async def other(request: Request) -> Response:
             await record(request)
+            if request.headers.get("authorization", "") in self.refused_auth:
+                return JSONResponse({"error": "invalid token"}, status_code=401)
             return JSONResponse({"ok": True})
 
         async def bridge(ws: WebSocket) -> None:

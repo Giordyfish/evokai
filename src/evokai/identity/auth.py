@@ -163,7 +163,7 @@ class Authenticator:
         Returns:
             Epoch seconds, 0 when never.
         """
-        key = subject_key(self.keyring.signing_key, application_id, subject)
+        key = subject_key(self.keyring.hash_key, application_id, subject)
         shared = await self.shared.get(f"auth:revoked:{key[:40]}")
         hit = self._revoked.get(key)
         if hit is None:
@@ -193,7 +193,7 @@ class Authenticator:
 
     async def forget_revocation(self, application_id: str, subject: str) -> None:
         """A subject's sessions were revoked now: every instance refuses their tokens at once."""
-        key = subject_key(self.keyring.signing_key, application_id, subject)
+        key = subject_key(self.keyring.hash_key, application_id, subject)
         self._revoked.pop(key)
         await self.shared.set(
             f"auth:revoked:{key[:40]}", str(time.time()), float(self.revocation_ttl)

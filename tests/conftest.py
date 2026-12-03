@@ -38,6 +38,12 @@ from evokai.llm.catalog import ModelCatalog
 from evokai.main import create_app
 from evokai.services import Services, build_services
 
+# The tests' servers have made-up names (``app.test``) answered by mock transports: the outbound
+# address check (``evokai.core.outbound``) has nothing to resolve. Its own tests set a policy.
+os.environ.setdefault("EVOKAI_OUTBOUND_PRIVATE_ALLOW", '["*"]')
+# Connectors in the tests read made-up variables (``CRM_DSN``); the refusals have their own tests.
+os.environ.setdefault("EVOKAI_CONNECTOR_SECRET_ENVS", '["*"]')
+
 ORIGIN = "http://app.test"
 OPERATOR_KEY = "evk_op_conftest_operator_key_0123456789"  # gitleaks:allow
 MCP_URL = "http://app.test/mcp"
