@@ -98,9 +98,39 @@ export const DARK: Palette = {
 
 export const ORB: OrbColors = { ink: '#1e0b3d', main: '#7c3aed', light: '#c4b5fd', glow: '#f5f3ff' }
 
-/** Presets by name: the default look. A brand theme is a `Theme` object of the application (or its stylesheet). */
-export const themes: Record<'evokai', Theme> = {
+export const NEUTRAL_LIGHT: Palette = {
+  ...LIGHT,
+  muted: '#eee',
+  text: '#111',
+  subtle: '#555',
+  border: '#ddd',
+  brand: '#111',
+  onBrand: '#ffffff',
+  accent: '#365573',
+  veil: '#fffb',
+  series: ['#365573', '#777', '#0f766e', '#d97706', '#be185d'],
+}
+
+export const NEUTRAL_DARK: Palette = {
+  ...DARK,
+  surface: '#111',
+  muted: '#1e1e1e',
+  text: '#f4f4f4',
+  subtle: '#aaa',
+  border: '#333',
+  brand: '#ddd',
+  onBrand: '#111',
+  accent: '#8cb0d4',
+  veil: '#111c',
+  series: ['#8cb0d4', '#777', '#2dd4bf', '#fbbf24', '#f472b6'],
+}
+
+export const NEUTRAL_ORB: OrbColors = { ink: '#111', main: '#555', light: '#ddd', glow: '#ffffff' }
+
+/** Presets by name: `evokai` (the default look) and `neutral`. A brand theme is a `Theme` object of the application (or its stylesheet). */
+export const themes: Record<'evokai' | 'neutral', Theme> = {
   evokai: {},
+  neutral: { light: NEUTRAL_LIGHT, dark: NEUTRAL_DARK, orb: NEUTRAL_ORB },
 }
 
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
