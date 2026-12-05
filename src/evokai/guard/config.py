@@ -242,6 +242,13 @@ class InjectionSettings(BaseModel):
     classifier_max_chars: int | None = Field(default=None, ge=0, le=1_000_000)
     """Characters a turn or a run may send to the classifier, the person's message and untrusted
     content together (Bedrock bills per 1,000 characters); what is over is not classified."""
+    classifier_on_error: Literal["open", "closed"] | None = None
+    """What a text the classifier could not check counts as (a timeout, a 429, a 5xx, an
+    authentication failure, a classifier that is not configured or that the data protection
+    profile excludes): ``open`` (the default) lets the rules alone decide, ``closed`` counts it as
+    an attack, so ``enforce`` blocks the message (or withholds the untrusted content) and
+    ``monitor`` records it. Either way ``classifier_unavailable`` is recorded. Text over
+    ``classifier_max_chars`` is not an error."""
 
     @field_validator("classifier", mode="before")
     @classmethod
@@ -436,7 +443,9 @@ class SecurityPolicy(BaseModel):
 
 
 DEFAULT_SETTINGS = SecurityPolicy(
-    injection=InjectionSettings(threshold=3, classifier="none", classifier_max_chars=24_000),
+    injection=InjectionSettings(
+        threshold=3, classifier="none", classifier_max_chars=24_000, classifier_on_error="open"
+    ),
     moderation=ModerationSettings(classifier="none", threshold=0.8),
     input=InputSettings(max_chars=8_000, max_run_chars=400_000),
     untrusted=UntrustedSettings(input="auto"),

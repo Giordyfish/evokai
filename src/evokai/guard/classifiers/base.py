@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -164,6 +165,38 @@ def budgeted(pieces: list[str], budget: int) -> tuple[list[str], bool]:
         kept.append(p)
         left -= len(p)
     return kept, False
+
+
+def error_class(reason: str | None) -> str | None:
+    """The kind of a classifier failure, for logs, metrics and events (a short, closed set).
+
+    Args:
+        reason: What the classifier or the engine said (``timeout``, ``HTTP 429``, an exception's
+            name, a configuration reason).
+
+    Returns:
+        ``timeout``, ``rate_limited``, ``auth``, ``server``, ``client``, ``unavailable``,
+        ``excluded`` or ``error``; None when there was no failure.
+    """
+    if not reason:
+        return None
+    r = reason.lower()
+    if "timeout" in r or "timedout" in r:
+        return "timeout"
+    if r.startswith("data_protection:"):
+        return "excluded"
+    if m := re.match(r"http (\d{3})", r):
+        code = int(m.group(1))
+        if code == 429:
+            return "rate_limited"
+        if code in (401, 403):
+            return "auth"
+        return "server" if code >= 500 else "client"
+    if "credential" in r or "authentication" in r:
+        return "auth"
+    if "is not set" in r or "install the" in r or "unknown classifier" in r or "must be" in r:
+        return "unavailable"
+    return "error"
 
 
 class Custom:

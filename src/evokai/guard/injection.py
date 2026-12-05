@@ -214,6 +214,9 @@ class Verdict:
     """The normalised text around the first match (for the event, redacted later)."""
     classifier: float | None = None
     """The classifier's score, when one was asked (its 3 points are in ``score`` at 0.8 or more)."""
+    unchecked: bool = False
+    """The classifier could not check the text and the policy fails closed: it counts as flagged,
+    and untrusted content is withheld whole."""
 
     def flagged(self, threshold: int) -> bool:
         """Whether the score reaches the threshold.

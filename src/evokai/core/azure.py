@@ -35,6 +35,7 @@ DYNAMIC_SESSIONS = "https://dynamicsessions.io/.default"
 TokenProvider = Callable[[], Awaitable[str]]
 
 _credential: Any = None
+_managed: dict[str | None, Any] = {}
 
 
 def credential() -> Any:
@@ -59,23 +60,74 @@ def credential() -> Any:
 
 
 def set_credential(value: Any) -> None:
-    """Use this credential (tests, or an application that builds its own); None resets it."""
+    """Use this credential (tests, or an application that builds its own); None resets it.
+
+    It also forgets the managed identity credentials :func:`managed_identity` made.
+    """
     global _credential
     _credential = value
+    _managed.clear()
 
 
-def token_provider(scope: str) -> TokenProvider:
+def available() -> bool:
+    """Whether ``azure-identity`` is installed (the 'azure' extra), without importing it.
+
+    Returns:
+        True when a keyless Azure connection can be built.
+    """
+    from importlib.util import find_spec
+
+    try:
+        return find_spec("azure.identity") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def managed_identity(client_id: str | None = None) -> Any:
+    """A managed identity credential (``ManagedIdentityCredential``), one per client id.
+
+    Unlike :func:`credential` it tries nothing else: no environment, no Azure CLI sign-in. For a
+    component that must authenticate as the workload's identity and nothing else.
+
+    Args:
+        client_id: The client id of a user-assigned managed identity; None for the system-assigned
+            one.
+
+    Returns:
+        An async token credential.
+
+    Raises:
+        ConfigError: ``azure-identity`` is not installed.
+    """
+    if client_id not in _managed:
+        try:
+            from azure.identity.aio import ManagedIdentityCredential
+        except ImportError as e:
+            raise ConfigError(
+                "a managed identity needs azure-identity: install the 'azure' extra"
+            ) from e
+        _managed[client_id] = (
+            ManagedIdentityCredential(client_id=client_id)
+            if client_id
+            else ManagedIdentityCredential()
+        )
+    return _managed[client_id]
+
+
+def token_provider(scope: str, cred: Any = None) -> TokenProvider:
     """A function that returns a fresh bearer token for a scope, refreshed before it expires.
 
     Args:
         scope: The resource's ``.default`` scope (:data:`COGNITIVE_SERVICES`, :data:`FOUNDRY`,
             :data:`DYNAMIC_SESSIONS`).
+        cred: The credential to ask (default: the process's, :func:`credential`); for example
+            :func:`managed_identity`.
 
     Returns:
         An async callable returning the token (what the OpenAI and Anthropic SDKs call
         ``azure_ad_token_provider``).
     """
-    cred = credential()
+    cred = cred if cred is not None else credential()
     from azure.identity.aio import get_bearer_token_provider
 
     return get_bearer_token_provider(cred, scope)

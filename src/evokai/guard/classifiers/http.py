@@ -16,11 +16,13 @@ kept apart:
   responsible AI filters (``model_armor``) and a Llama Guard served by the deployment behind an
   OpenAI-compatible chat endpoint (``llama_guard``).
 
-Every classifier fails open like the built-in ones: a timeout, an error or a missing key never
-blocks a turn; the turn records ``classifier_unavailable`` and goes on with the rules. Requests
-carry no retries and a short timeout; texts go in pieces no longer than each API accepts, at most
-the turn's character budget in all. Scores follow one scale: 0.95 for an attack or harmful content
-the service is sure of, 0.8 for a medium confidence, 0.5 for a low one.
+A failing classifier (a timeout, an error, a missing key) records ``classifier_unavailable``; by
+default the turn goes on with the rules (fail open), and a policy with
+``injection.classifier_on_error: closed`` treats what could not be checked as an attack instead
+(``evokai.guard.engine``). Requests carry a short timeout and no retries, except Azure's, which
+honour a 429's ``Retry-After`` within the classification's time; texts go in pieces no longer than
+each API accepts, at most the turn's character budget in all. Scores follow one scale: 0.95 for an
+attack or harmful content the service is sure of, 0.8 for a medium confidence, 0.5 for a low one.
 """
 
 from __future__ import annotations
@@ -28,10 +30,15 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any, ClassVar, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -39,6 +46,8 @@ from evokai.guard.classifiers.base import Result, Source, Status, budgeted, wind
 
 OVERLAP = 100
 CONCURRENCY = 4
+_DEADLINE: ContextVar[float | None] = ContextVar("evokai_classifier_deadline", default=None)
+"""When the classification in progress must be over (``time.monotonic()``), for retries."""
 LEVELS = {"HIGH": 0.95, "MEDIUM_AND_ABOVE": 0.8, "MEDIUM": 0.8, "LOW_AND_ABOVE": 0.5, "LOW": 0.5}
 """Model Armor's confidence levels as scores."""
 AZURE_SEVERITY = {0: 0.0, 1: 0.3, 2: 0.5, 3: 0.6, 4: 0.8, 5: 0.85, 6: 0.95, 7: 0.95}
@@ -145,7 +154,7 @@ class HttpClassifier:
         """
         if reason := self.missing():
             raise RuntimeError(reason)
-        pieces, capped = budgeted(windows(text, self.piece_chars, OVERLAP), budget)
+        pieces, capped = budgeted(self.split(text), budget)
         result = Result(capped=capped)
         if not pieces:
             return result
@@ -158,7 +167,13 @@ class HttpClassifier:
                 sent.add(i)
                 return await self.call(piece, source)
 
-        tasks = [asyncio.create_task(one(i, p)) for i, p in enumerate(pieces)]
+        # The pieces' tasks copy the deadline with the context they start in; the caller's is left
+        # as it was.
+        mark = _DEADLINE.set(time.monotonic() + self.timeout)
+        try:
+            tasks = [asyncio.create_task(one(i, p)) for i, p in enumerate(pieces)]
+        finally:
+            _DEADLINE.reset(mark)
         _done, pending = await asyncio.wait(tasks, timeout=self.timeout)
         for t in pending:
             t.cancel()
@@ -184,6 +199,14 @@ class HttpClassifier:
         self.last_error = result.error
         result.latency_ms = round((time.perf_counter() - t0) * 1000)
         return result
+
+    def split(self, text: str) -> list[str]:
+        """Cut a text into the pieces the API accepts, one request each.
+
+        Returns:
+            Overlapping pieces of at most ``piece_chars`` characters.
+        """
+        return windows(text, self.piece_chars, OVERLAP)
 
     def units(self, piece: str) -> int:
         """The units a piece is billed for (in the catalog price's unit).
@@ -211,66 +234,211 @@ class ClassifierHttpError(Exception):
 
 
 def _error_name(e: BaseException) -> str:
+    if isinstance(e, httpx.TimeoutException | TimeoutError):
+        return "timeout"
     return (str(e) if isinstance(e, ClassifierHttpError) else type(e).__name__)[:80]
+
+
+def _time_left(default: float) -> float:
+    """Seconds left before the classification in progress must be over.
+
+    Returns:
+        What is left of the deadline, or ``default`` outside a classification.
+    """
+    deadline = _DEADLINE.get()
+    return default if deadline is None else deadline - time.monotonic()
+
+
+def retry_after(headers: httpx.Headers) -> float | None:
+    """How long a 429 answer asks to wait, in seconds.
+
+    Reads ``retry-after-ms`` and ``x-ms-retry-after-ms`` (milliseconds, what Azure services add),
+    then ``Retry-After`` (seconds, or an HTTP date).
+
+    Returns:
+        Seconds (0 or more), or None when the answer does not say.
+    """
+    for name in ("retry-after-ms", "x-ms-retry-after-ms"):
+        if (v := headers.get(name)) is not None:
+            try:
+                return max(0.0, float(v) / 1000)
+            except ValueError:
+                pass
+    v = headers.get("retry-after")
+    if v is None:
+        return None
+    try:
+        return max(0.0, float(v))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(v)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 def _env(name: str | None) -> str | None:
     return os.environ.get(name) if name else None
 
 
+PROMPT_SHIELDS_MAX = 10_000
+"""Prompt Shields' input limits (Azure AI Content Safety service limits, read 5 December 2026):
+a user prompt of at most 10K characters, and at most five documents with 10K characters in all.
+Evokai counts UTF-16 code units, which are never fewer than the characters the service counts."""
+RETRIES = 2
+"""Extra attempts after a 429, each only when its wait fits the classification's deadline."""
+RETRY_WAIT_MAX = 2.0
+"""The longest ``Retry-After`` honoured (seconds); a longer one fails the piece at once."""
+RETRY_WAIT_DEFAULT = 0.25
+"""The wait after a 429 that names none."""
+AzureAuth = Literal["key", "managed_identity", "default_credential"]
+_ERROR_CODE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def content_safety_endpoint(value: str | None) -> str:
+    """The base of a Content Safety endpoint, as the deployment wrote it.
+
+    Takes a Content Safety resource (``https://<name>.cognitiveservices.azure.com``) or an AI
+    Services multi-service resource (the same host, or ``https://<name>.services.ai.azure.com``);
+    a trailing ``/`` or ``/contentsafety`` copied from the portal is dropped. The region is the
+    resource's and is never part of the URL; the data protection profile reads it from the
+    provider catalog (``EVOKAI_PROVIDERS_FILE``).
+
+    Returns:
+        The endpoint without a trailing slash (empty when unset).
+    """
+    url = (value or "").strip().rstrip("/")
+    if url.lower().endswith("/contentsafety"):
+        url = url[: -len("/contentsafety")].rstrip("/")
+    return url
+
+
 class AzurePromptShields(HttpClassifier):
-    """Azure AI Content Safety Prompt Shields (``text:shieldPrompt``)."""
+    """Azure AI Content Safety Prompt Shields (``text:shieldPrompt``).
+
+    The person's message goes as the ``userPrompt`` (direct attacks, jailbreaks), untrusted content
+    (tool results, documents, pages, e-mails) as one of the ``documents`` (indirect attacks).
+    Texts longer than the API takes are **chunked, not truncated**: overlapping pieces of at most
+    10,000 characters, one request each, up to the turn's character budget. One document per
+    request: the five documents a request may carry share the same 10,000 characters, so packing
+    them would save no request and only make a failure cost more.
+    """
 
     id = "azure_prompt_shields"
     processor = "azure-prompt-shields"
     detects = "injection"
     API_VERSION = "2024-09-01"
+    piece_chars = PROMPT_SHIELDS_MAX
 
-    def __init__(self, endpoint: str | None, key: str | None, **kw: Any) -> None:
+    def __init__(
+        self,
+        endpoint: str | None,
+        key: str | None,
+        *,
+        auth: AzureAuth | None = None,
+        client_id: str | None = None,
+        **kw: Any,
+    ) -> None:
         """Bind the resource.
 
         Args:
-            endpoint: The Content Safety resource (``EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT``).
-            key: Its key (``EVOKAI_AZURE_CONTENT_SAFETY_KEY``); without one, a Microsoft Entra ID
-                token of the managed identity (``evokai.core.azure``, the 'azure' extra), which
-                needs the Cognitive Services User role on the resource.
+            endpoint: The Content Safety or AI Services resource
+                (``EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT``).
+            key: Its key (``EVOKAI_AZURE_CONTENT_SAFETY_KEY``, from the environment or a secret
+                store reference, never from a YAML file).
+            auth: ``key``, ``managed_identity`` or ``default_credential``
+                (``EVOKAI_AZURE_CONTENT_SAFETY_AUTH``). Unset: ``key`` when there is a key, else
+                ``managed_identity`` when a client id is given, else ``default_credential``.
+            client_id: The client id of a user-assigned managed identity
+                (``EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID``), with ``managed_identity``.
             **kw: ``timeout``, ``http``.
         """
         super().__init__(**kw)
-        self.endpoint = (endpoint or "").rstrip("/")
-        self.key = key
+        self.endpoint = content_safety_endpoint(endpoint)
+        self.key = key or None
+        self.client_id = client_id or None
+        self.auth_mode: AzureAuth = auth or (
+            "key" if self.key else "managed_identity" if self.client_id else "default_credential"
+        )
         self._token: Callable[[], Awaitable[str]] | None = None
 
     def missing(self) -> str | None:
-        """What is not configured.
+        """What is not configured, or configured so that no request could succeed.
 
         Returns:
             The reason, or None.
         """
         if not self.endpoint:
             return "EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT is not set"
+        parts = urlsplit(self.endpoint)
+        if not parts.hostname or not (
+            parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK)
+        ):
+            return "EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT must be an https URL"
+        if self.auth_mode == "key":
+            return None if self.key else "EVOKAI_AZURE_CONTENT_SAFETY_KEY is not set"
+        if self.client_id and self.auth_mode != "managed_identity":
+            return (
+                "EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID must be used with "
+                "EVOKAI_AZURE_CONTENT_SAFETY_AUTH=managed_identity"
+            )
+        from evokai.core import azure
+
+        if not azure.available():
+            return "Microsoft Entra ID sign-in needs azure-identity: install the 'azure' extra"
         return None
 
     async def auth(self) -> dict[str, str]:
-        """The resource's key, or an Entra ID bearer token without one.
+        """The resource's key, or a Microsoft Entra ID bearer token.
 
+        The token is for ``https://cognitiveservices.azure.com/.default``, from the managed identity
+        (system-assigned, or the user-assigned one of the client id) or the process's default
+        credential chain; the identity needs the Cognitive Services User role on the resource.
         https://learn.microsoft.com/en-us/azure/ai-services/authentication
 
         Returns:
             The header.
         """
-        if self.key:
-            return {"Ocp-Apim-Subscription-Key": self.key}
+        if self.auth_mode == "key":
+            return {"Ocp-Apim-Subscription-Key": self.key or ""}
         if self._token is None:
-            from evokai.core.azure import COGNITIVE_SERVICES, token_provider
+            from evokai.core import azure
 
-            self._token = token_provider(COGNITIVE_SERVICES)
+            cred = (
+                azure.managed_identity(self.client_id)
+                if self.auth_mode == "managed_identity"
+                else None
+            )
+            self._token = azure.token_provider(azure.COGNITIVE_SERVICES, cred)
         return {"Authorization": f"Bearer {await self._token()}"}
 
     async def warm_up(self) -> None:
         """Fetch the first Entra ID token at start, so the first check is not slowed by it."""
-        if not self.key and self.endpoint:
+        if self.auth_mode != "key" and not self.missing():
             await self.auth()
+
+    def split(self, text: str) -> list[str]:
+        """Overlapping pieces of at most 10,000 characters (UTF-16 code units).
+
+        Returns:
+            The pieces, one request each.
+        """
+        out: list[str] = []
+        for piece in windows(text, PROMPT_SHIELDS_MAX, OVERLAP):
+            if _utf16(piece) <= PROMPT_SHIELDS_MAX:
+                out.append(piece)
+            else:
+                # Characters outside the Basic Multilingual Plane count twice in UTF-16.
+                out.extend(windows(piece, PROMPT_SHIELDS_MAX // 2, OVERLAP))
+        return out
 
     def units(self, piece: str) -> int:
         """Text records of up to 1,000 characters.
@@ -280,15 +448,54 @@ class AzurePromptShields(HttpClassifier):
         """
         return math.ceil(len(piece) / 1000)
 
+    async def _post(
+        self, url: str, body: dict[str, Any], headers: dict[str, str]
+    ) -> dict[str, Any]:
+        """Post with a short timeout; after a 429, wait what ``Retry-After`` says and try again.
+
+        At most :data:`RETRIES` more times, and only when the wait is at most
+        :data:`RETRY_WAIT_MAX` and fits what is left of the classification's time.
+
+        Returns:
+            The answer's JSON.
+
+        Raises:
+            ClassifierHttpError: The service refused or failed the request.
+        """
+        attempt = 0
+        while True:
+            left = _time_left(self.timeout)
+            r = await self.http.post(url, json=body, headers=headers, timeout=max(0.05, left))
+            if r.status_code == 429 and attempt < RETRIES:
+                wait = retry_after(r.headers)
+                wait = RETRY_WAIT_DEFAULT if wait is None else wait
+                if wait <= RETRY_WAIT_MAX and wait + 0.05 < _time_left(self.timeout):
+                    attempt += 1
+                    await asyncio.sleep(wait)
+                    continue
+            if r.status_code >= 400:
+                raise ClassifierHttpError(_azure_error(r))
+            try:
+                answer = r.json()
+            except ValueError as e:
+                raise ClassifierHttpError("malformed answer") from e
+            if not isinstance(answer, dict):
+                raise ClassifierHttpError("malformed answer")
+            return answer
+
     async def call(self, piece: str, source: Source) -> Call:
         """Ask Prompt Shields: the message as the user prompt, untrusted content as a document.
 
         Returns:
             0.95 when an attack is detected, else 0.
+
+        Raises:
+            ClassifierHttpError: The answer does not carry the analysis asked for.
         """
-        body = (
+        user = source == "user"
+        body: dict[str, Any] = (
             {"userPrompt": piece, "documents": []}
-            if source == "user"
+            if user
             else {"userPrompt": "", "documents": [piece]}
         )
         r = await self._post(
@@ -296,10 +503,44 @@ class AzurePromptShields(HttpClassifier):
             body,
             await self.auth(),
         )
-        hit = bool((r.get("userPromptAnalysis") or {}).get("attackDetected")) or any(
-            bool(d.get("attackDetected")) for d in r.get("documentsAnalysis") or []
-        )
+        prompt = r.get("userPromptAnalysis")
+        docs = r.get("documentsAnalysis")
+        if user:
+            if not isinstance(prompt, dict) or not isinstance(prompt.get("attackDetected"), bool):
+                raise ClassifierHttpError("malformed answer")
+            hit = prompt["attackDetected"]
+        else:
+            if (
+                not isinstance(docs, list)
+                or len(docs) != 1
+                or not isinstance(docs[0], dict)
+                or not isinstance(docs[0].get("attackDetected"), bool)
+            ):
+                raise ClassifierHttpError("malformed answer")
+            hit = docs[0]["attackDetected"] or (
+                isinstance(prompt, dict) and prompt.get("attackDetected") is True
+            )
         return Call(0.95 if hit else 0.0, self.units(piece))
+
+
+def _azure_error(r: httpx.Response) -> str:
+    """``HTTP <status>`` and the service's error code when it gives one.
+
+    Never its message, which may quote the text.
+
+    Returns:
+        The error.
+    """
+    code = r.headers.get("x-ms-error-code")
+    if not code:
+        try:
+            err = r.json().get("error") or {}
+            code = err.get("code") if isinstance(err, dict) else None
+        except Exception:
+            code = None
+    if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+        return f"HTTP {r.status_code} {code}"
+    return f"HTTP {r.status_code}"
 
 
 class AzureContentSafety(AzurePromptShields):
@@ -621,9 +862,13 @@ def from_settings(settings: Any, http: httpx.AsyncClient | None = None) -> list[
     t = getattr(settings, "guard_classifier_timeout_ms", 1500) / 1000
     endpoint = getattr(settings, "azure_content_safety_endpoint", None)
     key = getattr(settings, "azure_content_safety_key", None)
+    azure: dict[str, Any] = {
+        "auth": getattr(settings, "azure_content_safety_auth", None),
+        "client_id": getattr(settings, "azure_content_safety_client_id", None),
+    }
     return [
-        AzurePromptShields(endpoint, key, timeout=t, http=http),
-        AzureContentSafety(endpoint, key, timeout=t, http=http),
+        AzurePromptShields(endpoint, key, timeout=t, http=http, **azure),
+        AzureContentSafety(endpoint, key, timeout=t, http=http, **azure),
         ModelArmor(
             getattr(settings, "model_armor_template", None),
             endpoint=getattr(settings, "model_armor_endpoint", None),

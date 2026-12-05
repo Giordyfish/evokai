@@ -1313,6 +1313,9 @@ class InjectionSettings(SnakeModel):
     classifier: str | None = None
     threshold: int | None = None
     classifier_max_chars: int | None = None
+    classifier_on_error: str | None = None
+    """``open`` (the default: a text the classifier could not check is left to the rules) or
+    ``closed`` (it counts as an attack)."""
 
 
 class ModerationSettings(SnakeModel):

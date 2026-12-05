@@ -59,6 +59,8 @@ class Neutralized:
 
 
 REMOVED = "[removed by Evokai: instruction-like text]"
+UNCHECKED = "[withheld by Evokai: the injection classifier could not check this content]"
+"""What replaces untrusted content the classifier could not check, when the policy fails closed."""
 
 
 def neutralize(
@@ -78,6 +80,9 @@ def neutralize(
     verdict = verdict or injection.scan(text)
     if not enforce or not verdict.flagged(threshold):
         return Neutralized(text, verdict)
+    if verdict.unchecked:
+        # The classifier could not check it and the policy fails closed: nothing of it is kept.
+        return Neutralized(UNCHECKED, verdict, 1)
     out, removed = [], 0
     for line in text.splitlines(keepends=True):
         if injection.scan(line).score >= 2:

@@ -30,6 +30,8 @@ import {
   gatewayActionIn,
   INHERIT,
   MODES,
+  ON_ERROR,
+  type OnError,
   policyFrom,
   settingsOf,
   UNSET,
@@ -494,7 +496,15 @@ function ClassifierPanel({ view, json, setJson }: { view: SecurityView; json: st
     const next = withClassifier(json, patch)
     if (next !== null) setJson(next)
   }
-  const effective = (view.effective.settings.injection ?? {}) as { classifier?: string | boolean; classifier_max_chars?: number }
+  const effective = (view.effective.settings.injection ?? {}) as {
+    classifier?: string | boolean
+    classifier_max_chars?: number
+    classifier_on_error?: OnError
+  }
+  const onErrorLabels = { [UNSET]: t('sec.inherit'), open: t('sec.clf.onError.open'), closed: t('sec.clf.onError.closed') } as Record<
+    OnError | typeof UNSET,
+    string
+  >
   const now = effective.classifier === true ? 'default' : effective.classifier === false ? 'none' : (effective.classifier ?? 'none')
   const nowName = now === 'default' ? (view.defaultClassifier ? classifierName(view.defaultClassifier) : classifierName('none')) : classifierName(now)
   const available = new Map(view.classifiers.map((c) => [c.id, c.available]))
@@ -571,6 +581,11 @@ function ClassifierPanel({ view, json, setJson }: { view: SecurityView; json: st
               set({ maxChars: v === '' ? null : Math.max(0, Math.floor(Number(v))) })
             }}
           />
+        </Field>
+      ) : null}
+      {current ? (
+        <Field label={t('sec.clf.onError')} hint={t('sec.clf.onErrorHint', { now: onErrorLabels[effective.classifier_on_error ?? 'open'] })}>
+          <Seg options={[UNSET, ...ON_ERROR] as const} value={current.onError} labels={onErrorLabels} onChange={(v) => set({ onError: v })} />
         </Field>
       ) : null}
     </Panel>

@@ -28,12 +28,13 @@ from evokai.db import models as m
 from evokai.guard import content, identifiers, injection, output, pii, secrets
 from evokai.guard import tools as tp
 from evokai.guard.ask import AskMatch, AskRules
-from evokai.guard.classifiers import STRONG, Classifiers, Result, Source
+from evokai.guard.classifiers import STRONG, Classifiers, Result, Source, error_class
 from evokai.guard.config import Effective, resolve
 from evokai.guard.logfilter import log_masking
 from evokai.guard.text import normalize, strip_invisible
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
+from evokai.observability import telemetry
 
 CLIENT_TOOL_PREFIX = "client_"
 """The model-facing prefix of custom client tools (``evokai.tools.custom.PREFIX``)."""
@@ -376,8 +377,10 @@ class TurnGuard:
 
         A score of 0.8 or more adds one strong rule (``classifier``, 3 points). Asked only when the
         rules alone do not reach the threshold (its answer could not change the outcome otherwise,
-        and it may be billed). Fails open: a missing, failing or slow classifier records
-        ``classifier_unavailable`` once per turn and the verdict stays the rules' own.
+        and it may be billed). A missing, excluded, failing or slow classifier records
+        ``classifier_unavailable`` once per turn; then ``injection.classifier_on_error`` decides:
+        ``open`` (the default) leaves the verdict to the rules, ``closed`` flags the text
+        (:meth:`_classifier_failed`).
         """
         s = self.policy.settings.injection
         cid = self.guard.classifiers.resolve(s.classifier if s else None)
@@ -386,13 +389,13 @@ class TurnGuard:
         clf = self.guard.classifiers.get(cid)
         status = clf.status() if clf is not None else None
         if clf is None or status is None or not status.available:
-            reason = status.reason if status else "unknown classifier"
-            self._classifier_event(control, cid, "classifier_unavailable", {"reason": reason}, tool)
+            reason = (status.reason if status else None) or "unknown classifier"
+            self._classifier_failed(
+                verdict, text, control, cid, reason, tool, outcome="unavailable"
+            )
             return
         if excluded := self._excluded(cid):
-            self._classifier_event(
-                control, cid, "classifier_unavailable", {"reason": excluded}, tool
-            )
+            self._classifier_failed(verdict, text, control, cid, excluded, tool, outcome="excluded")
             return
         if self._classifier_left is None:
             self._classifier_left = (
@@ -407,7 +410,11 @@ class TurnGuard:
                 {"limit": s.classifier_max_chars if s else None},
                 tool,
             )
+            telemetry.record(
+                "guard_classifier_checks", 1, classifier=cid, control=control, outcome="capped"
+            )
             return
+        t0 = time.perf_counter()
         try:
             result = await asyncio.wait_for(
                 clf.classify(text, source=source, budget=budget), clf.timeout + 0.5
@@ -416,16 +423,14 @@ class TurnGuard:
             reason = "timeout" if isinstance(e, TimeoutError) else type(e).__name__
             if isinstance(e, RuntimeError) and str(e):
                 reason = str(e)[:200]
-            log.warning("guard_classifier_failed", extra={"classifier": cid, "error": reason})
-            self._classifier_event(control, cid, "classifier_unavailable", {"reason": reason}, tool)
+            latency = round((time.perf_counter() - t0) * 1000)
+            self._classifier_failed(
+                verdict, text, control, cid, reason, tool, outcome="error", latency_ms=latency
+            )
             return
         self._classifier_left = max(0, budget - result.chars)
         if clf.billed and (result.units or result.calls):
             await self.guard.record_classifier_usage(self, cid, result)
-        if result.error:
-            self._classifier_event(
-                control, cid, "classifier_unavailable", {"reason": result.error}, tool
-            )
         if result.capped:
             self._classifier_event(
                 control,
@@ -435,11 +440,115 @@ class TurnGuard:
                 tool,
             )
         verdict.classifier = round(result.score, 3)
-        if result.score >= STRONG:
+        attack = result.score >= STRONG
+        if attack:
             verdict.score += 3
             verdict.rules.append("classifier")
             if not verdict.snippet:
                 verdict.snippet = text[:200]
+        if result.error and not attack:
+            self._classifier_failed(
+                verdict,
+                text,
+                control,
+                cid,
+                result.error,
+                tool,
+                outcome="error",
+                latency_ms=result.latency_ms,
+            )
+            return
+        if result.error:
+            # The attack was found anyway: the failure of another piece changes nothing.
+            self._classifier_event(
+                control, cid, "classifier_unavailable", {"reason": result.error}, tool
+            )
+        outcome = "attack" if attack else "clean"
+        log.info(
+            "guard_classifier_checked",
+            extra={
+                "classifier": cid,
+                "control": control,
+                "decision": outcome,
+                "score": verdict.classifier,
+                "latency_ms": result.latency_ms,
+                "calls": result.calls,
+                "chars": result.chars,
+                "error": error_class(result.error),
+            },
+        )
+        telemetry.record(
+            "guard_classifier_checks",
+            1,
+            classifier=cid,
+            control=control,
+            outcome=outcome,
+            error=error_class(result.error),
+        )
+        telemetry.record(
+            "guard_classifier_latency", result.latency_ms, classifier=cid, outcome=outcome
+        )
+
+    def _classifier_failed(
+        self,
+        verdict: injection.Verdict,
+        text: str,
+        control: str,
+        cid: str,
+        reason: str,
+        tool: str | None,
+        *,
+        outcome: str,
+        latency_ms: int | None = None,
+    ) -> None:
+        """A text the classifier could not check: log, count and record it, then apply the policy.
+
+        ``injection.classifier_on_error: open`` (the default) leaves the verdict to the rules;
+        ``closed`` raises it to the threshold with the rule ``classifier_fail_closed``, so the
+        control blocks (enforce) or records (monitor) the text as if the classifier had flagged it.
+        Never logs the text.
+        """
+        s = self.policy.settings.injection
+        on_error = (s.classifier_on_error if s else None) or "open"
+        kind = error_class(reason)
+        log.warning(
+            "guard_classifier_failed",
+            extra={
+                "classifier": cid,
+                "control": control,
+                "error": kind,
+                "reason": reason[:200],
+                "on_error": on_error,
+                "latency_ms": latency_ms,
+            },
+        )
+        telemetry.record(
+            "guard_classifier_checks",
+            1,
+            classifier=cid,
+            control=control,
+            outcome=outcome,
+            error=kind,
+            on_error=on_error,
+        )
+        if latency_ms is not None:
+            telemetry.record(
+                "guard_classifier_latency", latency_ms, classifier=cid, outcome=outcome
+            )
+        self._classifier_event(
+            control,
+            cid,
+            "classifier_unavailable",
+            {"reason": reason, "errorClass": kind, "onError": on_error},
+            tool,
+        )
+        if on_error != "closed":
+            return
+        verdict.unchecked = True
+        verdict.score = max(verdict.score, self._threshold())
+        verdict.rules.append("classifier_fail_closed")
+        if not verdict.snippet:
+            verdict.snippet = text[:200]
 
     def _excluded(self, cid: str) -> str | None:
         """Why the application's data protection profile keeps texts from a classifier.
