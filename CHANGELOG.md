@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-05
+
 ### Added
 
 - Azure AI Content Safety Prompt Shields is a complete injection classifier (`injection.classifier:
