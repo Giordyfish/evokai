@@ -114,6 +114,16 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
     _meter_instruments["turn_latency"] = meter.create_histogram("evokai.turn.latency_ms", unit="ms")
     _meter_instruments["model_cost"] = meter.create_counter("evokai.model.cost_micro_usd")
     _meter_instruments["stt_dropped"] = meter.create_counter("evokai.stt.dropped_phrases")
+    # The guard's injection classifiers (evokai.guard.engine): outcome, error class, latency.
+    _meter_instruments["guard_classifier_checks"] = meter.create_counter(
+        "evokai.guard.classifier.checks",
+        description="Injection classifier checks, by classifier, control, outcome and error class",
+    )
+    _meter_instruments["guard_classifier_latency"] = meter.create_histogram(
+        "evokai.guard.classifier.latency_ms",
+        unit="ms",
+        description="How long an injection classifier check took",
+    )
     # The gateway proxy (evokai.gateway.proxy), recorded by `evokai proxy` only.
     _meter_instruments["proxy_verdicts"] = meter.create_counter(
         "evokai.proxy.verdicts", description="Requests and messages an adapter read, by outcome"

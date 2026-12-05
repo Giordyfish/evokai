@@ -5,6 +5,7 @@ import { act } from 'react'
 import { defineElements, EvokaiChatElement, type EvokaiVoiceElement } from '../src/elements'
 import { EvokaiChat } from '../src/react'
 import { trapFocus } from '../src/stage'
+import { NEUTRAL_DARK, NEUTRAL_LIGHT, NEUTRAL_ORB } from '../src/theme'
 import { fakeEvokai, tick } from './fake'
 
 defineElements()
@@ -319,6 +320,28 @@ describe('<evokai-chat>', () => {
     expect(el.style.getPropertyValue('--evokai-brand-light')).toBe('#123456')
     expect(el.style.getPropertyValue('--evokai-orb-main')).toBe('#00ff00')
     expect(el.getAttribute('scheme')).toBe('dark')
+  })
+
+  test('the neutral preset works as an attribute and as a property, while evokai stays the default', async () => {
+    const { el: def } = await mounted()
+    expect(def.theme).toBeNull()
+    expect(def.style.getPropertyValue('--evokai-surface-light')).toBe('')
+    expect(def.style.getPropertyValue('--evokai-orb-main')).toBe('')
+
+    const { el: byAttr } = await mounted([], { theme: 'neutral' })
+    expect(byAttr.getAttribute('theme')).toBe('neutral')
+    expect(byAttr.theme).toBe('neutral')
+    expect(byAttr.style.getPropertyValue('--evokai-surface-light')).toBe(NEUTRAL_LIGHT.surface)
+    expect(byAttr.style.getPropertyValue('--evokai-text-dark')).toBe(NEUTRAL_DARK.text)
+    expect(byAttr.style.getPropertyValue('--evokai-orb-main')).toBe(NEUTRAL_ORB.main)
+
+    const { el: byProp } = await mounted()
+    byProp.theme = 'neutral'
+    await tick()
+    expect(byProp.theme).toBe('neutral')
+    expect(byProp.style.getPropertyValue('--evokai-surface-light')).toBe(NEUTRAL_LIGHT.surface)
+    expect(byProp.style.getPropertyValue('--evokai-surface-dark')).toBe(NEUTRAL_DARK.surface)
+    expect(byProp.style.getPropertyValue('--evokai-orb-ink')).toBe(NEUTRAL_ORB.ink)
   })
 })
 

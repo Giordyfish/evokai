@@ -8,6 +8,27 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-05
+
+### Added
+
+- Azure AI Content Safety Prompt Shields is a complete injection classifier (`injection.classifier:
+  azure_prompt_shields`, or `EVOKAI_GUARD_CLASSIFIER_DEFAULT=azure_prompt_shields`): the person's message goes as the
+  user prompt, tool results and documents as a document; texts over the service's 10,000 characters are chunked
+  (counted in UTF-16 code units), never truncated; an answer without the analysis asked for is an error, not a clean
+  text. Sign-in with a key or a Microsoft Entra ID token: `EVOKAI_AZURE_CONTENT_SAFETY_AUTH` (`key`,
+  `managed_identity`, `default_credential`) and `EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID` for a user-assigned managed
+  identity. The endpoint may be a Content Safety or an AI Services resource. A 429 is retried at most twice within the
+  check's timeout, after the wait its `Retry-After` asks. Errors carry the status and the service's code, never its
+  message.
+- `injection.classifier_on_error`: `open` (the default, unchanged behaviour) lets a turn go on with the rules when the
+  classifier fails; `closed` counts a text the classifier could not check as an attack (rule
+  `classifier_fail_closed`): `enforce` refuses the message or withholds the untrusted content, `monitor` records it.
+  The console's Security page sets it under the classifier.
+- Every injection classifier check is logged (`guard_classifier_checked`, `guard_classifier_failed` with an error
+  class) and, with OpenTelemetry on, measured (`evokai.guard.classifier.checks`,
+  `evokai.guard.classifier.latency_ms`). `classifier_unavailable` events carry `errorClass` and `onError`.
+
 ## [0.7.0] - 2026-12-02
 
 ### Added

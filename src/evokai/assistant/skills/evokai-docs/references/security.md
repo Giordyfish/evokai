@@ -231,7 +231,7 @@ application:
       tools.policy: enforce
       untrusted.spotlight: enforce
       input.injection: enforce        # refuse jailbreaks outright
-    injection: {threshold: 3, classifier: none, classifier_max_chars: 24000}   # or bedrock_guardrails, prompt_guard
+    injection: {threshold: 3, classifier: none, classifier_max_chars: 24000, classifier_on_error: open}   # or bedrock_guardrails, prompt_guard, azure_prompt_shields; closed
     input: {max_chars: 8000, max_run_chars: 400000}
     untrusted: {input: auto}          # auto: server-run inputs are data, chat messages are not
     pii:
@@ -408,11 +408,11 @@ security:
 | `none` (the default) | rules only |
 | `bedrock_guardrails` | the prompt attack filter of Amazon Bedrock Guardrails, through `ApplyGuardrail` |
 | `prompt_guard` | Meta Llama Prompt Guard 2 86M, run on the service's own CPU |
-| `azure_prompt_shields` | Azure AI Content Safety Prompt Shields (`text:shieldPrompt`, API 2024-09-01): the person's message as the user prompt (jailbreaks), untrusted content as documents (indirect attacks); `EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT` and `_KEY` (without a key, a Microsoft Entra ID token of the managed identity, [Azure](azure.md)); billed per 1,000-character text record |
+| `azure_prompt_shields` | Azure AI Content Safety Prompt Shields (`text:shieldPrompt`, API 2024-09-01): the person's message as the user prompt (jailbreaks), untrusted content as documents (indirect attacks); a key or a Microsoft Entra ID token ([below](#azure-ai-content-safety-prompt-shields)); billed per 1,000-character text record |
 | `model_armor` | Google Model Armor `sanitizeUserPrompt` with a template whose prompt injection and jailbreak filter is on (`EVOKAI_MODEL_ARMOR_TEMPLATE`, the token from `EVOKAI_MODEL_ARMOR_TOKEN` or Application Default Credentials), at the template location's regional host |
 | `mistral_moderation` | the `jailbreaking` category of Mistral's moderation model (`/v1/moderations`, `MISTRAL_API_KEY`, `EVOKAI_MISTRAL_MODERATION_URL` for its EU endpoint); Mistral's guide documents the category, its API reference examples do not show it yet: without it the score is 0 |
 | `custom` | a third-party classifier loaded from `EVOKAI_GUARD_CLASSIFIER=module:factory` (an object with `async score(text) -> float`) |
-| `default` | the deployment's choice: `EVOKAI_GUARD_CLASSIFIER_DEFAULT`, else `custom` when configured, else the first available of Bedrock Guardrails and Prompt Guard. The old `true` and `false` are read as `default` and `none` |
+| `default` | the deployment's choice: `EVOKAI_GUARD_CLASSIFIER_DEFAULT` (`azure_prompt_shields` among its values), else `custom` when configured, else the first available of Bedrock Guardrails and Prompt Guard. The old `true` and `false` are read as `default` and `none` |
 
 An unknown value is refused (400). The console's Security page shows the choice, what applies, and which classifiers
 this deployment can actually use, with the reason when it cannot (`GET /v1/admin/security`: `classifiers` with `id`,
@@ -454,9 +454,29 @@ could not change the outcome, and it may be billed); otherwise its score is adde
 mode, content the classifier flags loses the lines that read as instructions, or all of it when no line does
 (`[removed by Evokai: instruction-like text]`). The event's details carry the classifier's score.
 
-**It never blocks a turn by itself failing.** A missing model, an error or a timeout (1.5 s for Bedrock, 3 s for
-Prompt Guard, configurable) lets the turn go on with the rules alone and records `classifier_unavailable` (severity
-low, once per turn, the reason in the details). The console shows the last failure next to the classifier.
+**When it fails: open by default, closed on request.** A missing model, an error or a timeout (1.5 s for Bedrock and
+the HTTP classifiers, 3 s for Prompt Guard, configurable) records `classifier_unavailable` (severity low, once per
+turn, with the `reason`, its `errorClass` and the policy's `onError` in the details) and a warning in the log
+(`guard_classifier_failed`). Then `injection.classifier_on_error` decides:
+
+- `open` (the default): the turn goes on with the rules alone;
+- `closed`: a text the classifier could not check counts as an attack (rule `classifier_fail_closed`, raised to the
+  threshold). In `enforce` the person's message is refused and untrusted content is withheld whole
+  (`[withheld by Evokai: the injection classifier could not check this content]`); in `monitor` the event is recorded
+  as `logged` and nothing changes.
+
+Fail closed covers a timeout, a 429 that does not clear, a 5xx, an authentication failure, an answer without the
+analysis asked for, a classifier the deployment has not configured and one the data protection profile excludes.
+Text over the turn's budget (below) is not an error: it is checked by the rules and records `classifier_capped`. The
+system policy can set `classifier_on_error` as the deployment's default; an application or an agent overrides it like
+any other setting. The console shows the last failure next to the classifier, and the setting under it.
+
+**What is logged and measured.** Every check logs `guard_classifier_checked` (classifier, control, decision
+`attack` or `clean`, score, latency, requests, characters) or `guard_classifier_failed` (the error class: `timeout`,
+`rate_limited`, `auth`, `server`, `client`, `unavailable`, `excluded`, `error`). Never the text and never a key.
+With OpenTelemetry on, the counter `evokai.guard.classifier.checks` (attributes `classifier`, `control`, `outcome`,
+`error`, `on_error`) and the histogram `evokai.guard.classifier.latency_ms` measure the same. A billed classifier's
+calls are usage records of kind `guard` with their latency, as below.
 
 **Budget.** `injection.classifier_max_chars` (24,000 by default) is what a turn or a run may send to the classifier,
 the message and the untrusted content together. What is over is checked by the rules only and records
@@ -494,6 +514,82 @@ the message and the untrusted content together. What is over is checked by the r
   `EVOKAI_AWS_REGION`), `EVOKAI_GUARDRAIL_TIMEOUT_MS`; the task role needs `bedrock:ApplyGuardrail` on the guardrail
   and on the guardrail profile `eu.guardrail.v1:0` in each of its destination Regions (from eu-north-1:
   eu-central-1, eu-west-1, eu-west-3, eu-north-1). Credentials come from the default AWS chain.
+
+### Azure AI Content Safety Prompt Shields
+
+- **What is sent**: the person's message as the `userPrompt` (direct attacks, jailbreaks), with `documents: []`;
+  untrusted content (tool results, retrieved documents, pages, e-mails, a server run's input) as the only element of
+  `documents` (indirect attacks), with an empty `userPrompt`. Never the system prompt (Microsoft asks not to send it),
+  nothing else of the conversation. `POST {endpoint}/contentsafety/text:shieldPrompt?api-version=2024-09-01`, the
+  current GA version.
+- **Score**: `attackDetected: true` (in `userPromptAnalysis`, or in the document's entry of `documentsAnalysis`)
+  scores 0.95, one strong rule; `false` scores 0. An answer without the analysis asked for, or with a value that is
+  not a boolean, is an error (`malformed answer`), never a clean text.
+- **Limits, chunked, not truncated**: the service takes a user prompt of at most 10,000 characters and at most five
+  documents with 10,000 characters in all. Evokai cuts a longer text into pieces of at most 10,000 characters that
+  overlap by 100 (cuts fall on spaces), counted in UTF-16 code units so that emoji and other characters outside the
+  Basic Multilingual Plane never push a piece over. Each piece is its own request (up to 4 at a time) and the text's
+  score is the highest of its pieces, so an injection at the end of a long tool result is still seen. One document
+  per request: the five documents of a request share the same 10,000 characters, so packing them would save no
+  request. What a turn sends is bounded by `injection.classifier_max_chars` (24,000 by default, at most three
+  requests).
+- **Sign-in, two ways** (`EVOKAI_AZURE_CONTENT_SAFETY_AUTH`):
+    - `key`: the resource's key in `Ocp-Apim-Subscription-Key`, from `EVOKAI_AZURE_CONTENT_SAFETY_KEY`. The key comes
+      from the environment or a secret store reference (a Container Apps secret backed by Key Vault, a Kubernetes
+      secret), never from the application YAML.
+    - `managed_identity`: a Microsoft Entra ID token for `https://cognitiveservices.azure.com/.default` from the
+      managed identity only: the user-assigned one whose client id is `EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID`, else
+      the system-assigned one.
+    - `default_credential`: the same token from the default credential chain the rest of Evokai uses on Azure
+      (environment, workload identity, managed identity, Azure CLI; [Azure](azure.md#the-managed-identity)).
+
+    Unset, it is `key` when a key is set, else `managed_identity` when a client id is set, else `default_credential`.
+    The identity needs the **Cognitive Services User** role on the resource. Entra ID needs the `azure` extra
+    (`azure-identity`); without it the classifier is unavailable with the reason `install the 'azure' extra`. The
+    first token is fetched when the service starts, then cached and refreshed before it expires.
+- **Endpoint**: `EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT`, a Content Safety resource
+  (`https://<name>.cognitiveservices.azure.com`) or an AI Services multi-service resource (the same host, or
+  `https://<name>.services.ai.azure.com`); a trailing `/contentsafety` copied from the portal is dropped. It must be
+  `https`. The region is the resource's and is never part of a request; for the data protection profile, declare it
+  in `EVOKAI_PROVIDERS_FILE` (the catalog entry `azure-prompt-shields` lists every region the service runs in).
+- **Errors and 429**: each request has the classification's timeout (`EVOKAI_GUARD_CLASSIFIER_TIMEOUT_MS`, 1.5 s, for
+  the whole check, retries included). A 429 is retried at most twice, after the wait its `retry-after-ms`,
+  `x-ms-retry-after-ms` or `Retry-After` header asks (0.25 s when none), and only when that wait is at most 2 s and
+  fits in what is left of the timeout; otherwise the piece fails at once with `HTTP 429`. Other errors are not
+  retried. An error carries the status and the service's error code (`HTTP 401 PermissionDenied`), never its message.
+  What happens next is `classifier_on_error` ([above](#injection-classifiers)).
+- **Languages**: Microsoft trains and evaluates Prompt Shields primarily on English.
+- **Cost**: billed per text record of up to 1,000 characters (S0; F0 is free with 5 requests per second). Each check
+  is a usage record of kind `guard` (model `azure_prompt_shields`, the records in `input_tokens`) that counts against
+  the caps.
+
+```yaml
+# The application YAML: the choice and the error policy (never a key)
+application:
+  security:
+    modes: {input.injection: enforce, untrusted.injection: enforce}
+    injection:
+      classifier: azure_prompt_shields
+      classifier_max_chars: 24000
+      classifier_on_error: closed     # open (default): go on with the rules; closed: count it as an attack
+```
+
+```bash
+# The deployment's environment
+EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT=https://<name>.cognitiveservices.azure.com
+EVOKAI_AZURE_CONTENT_SAFETY_AUTH=managed_identity
+EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID=00000000-0000-0000-0000-000000000000   # a user-assigned identity; unset: system-assigned
+EVOKAI_GUARD_CLASSIFIER_TIMEOUT_MS=1500
+# or, with a key from the secret store:
+# EVOKAI_AZURE_CONTENT_SAFETY_AUTH=key
+# EVOKAI_AZURE_CONTENT_SAFETY_KEY=<from the secret store>
+```
+
+Sources (read 5 December 2026): [Prompt Shields](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/concepts/jailbreak-detection),
+[the REST reference](https://learn.microsoft.com/en-us/rest/api/contentsafety/text-operations/shield-prompt?view=rest-contentsafety-2024-09-01),
+[the quickstart](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/quickstart-jailbreak),
+[input limits](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/region-availability),
+[authentication](https://learn.microsoft.com/en-us/azure/ai-services/authentication).
 
 ### Llama Prompt Guard 2 (local)
 

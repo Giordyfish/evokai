@@ -154,7 +154,7 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `conversations-url` | | Your conversation list (or `listConversations`); without one the history button is hidden |
 | `title`, `app-name` | `Assistant`, none | The assistant's name (`{title}` in the texts) and your application's (`{app}`) |
 | `locale` | `en` | `en` or `it` for the texts (other languages show English texts); speech rules and voices also in `es`, `fr`, `de`, `ro`, `sv` |
-| `theme` | `evokai` | A preset (`evokai`) or, as a property, a `Theme` object |
+| `theme` | `evokai` | A preset (`evokai` or `neutral`) or, as a property, a `Theme` object |
 | `unstyled` | | Drop the default look; only the tokens and a reset remain (see [Skins](#skins)) |
 | `scheme` | system | `light` or `dark` |
 | `position` | `bottom-right` | `bottom-left` moves the launcher and the panel, and mirrors the bubble |
@@ -262,6 +262,15 @@ see the list under [Skins](#skins). Everything is drawn with the theme's tokens 
 `danger`), so it follows skins and both schemes.
 
 ## Theming
+
+Two presets are built in: `evokai` (violet, the default) and `neutral` (greys for surfaces and text, a single sober
+accent, light and dark palettes, and a grey orb):
+
+```html
+<evokai-chat base-url="/agent" token-url="/api/agent/token" theme="neutral"></evokai-chat>
+```
+
+The same as a property: `chat.theme = 'neutral'` (or `theme="neutral"` on `<EvokaiChat>`).
 
 Everything is a CSS custom property, so your stylesheet can theme the components:
 

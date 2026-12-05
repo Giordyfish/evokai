@@ -2721,7 +2721,9 @@ export interface paths {
          *
          *     Returns:
          *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
-         *         (heartbeats), providers, pacFallback, lastDay (requests, people, accounts, pcs,
+         *         (the running ones and those gone for less than an hour, with their state and open
+         *         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
+         *         no instance counts PCs),
          *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
          *         last 7 days), settings, gateways, catalogue, canEdit.
          *
@@ -6884,6 +6886,8 @@ export interface components {
             classifier?: ("none" | "default" | "bedrock_guardrails" | "prompt_guard" | "azure_prompt_shields" | "model_armor" | "mistral_moderation" | "custom") | null;
             /** Classifier Max Chars */
             classifier_max_chars?: number | null;
+            /** Classifier On Error */
+            classifier_on_error?: ("open" | "closed") | null;
             /** Threshold */
             threshold?: number | null;
         };

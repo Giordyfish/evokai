@@ -130,9 +130,11 @@ Sources: [Analyze Document](https://learn.microsoft.com/en-us/rest/api/aiservice
 
 ## Guard classifiers
 
-`azure_prompt_shields` and `azure_content_safety` take `EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT`; without
-`EVOKAI_AZURE_CONTENT_SAFETY_KEY` they send an Entra ID token (the **Cognitive Services User** role on the Content
-Safety resource), fetched once at start ([security](security.md#injection-classifiers)).
+`azure_prompt_shields` and `azure_content_safety` take `EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT` (a Content Safety or an
+AI Services resource); without `EVOKAI_AZURE_CONTENT_SAFETY_KEY` they send an Entra ID token (the **Cognitive Services
+User** role on the resource), fetched once at start. `EVOKAI_AZURE_CONTENT_SAFETY_AUTH=managed_identity` takes the
+token from the managed identity only (`EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID` for a user-assigned one),
+`default_credential` from the default chain below ([Prompt Shields](security.md#azure-ai-content-safety-prompt-shields)).
 Source: [authentication to Azure AI services](https://learn.microsoft.com/en-us/azure/ai-services/authentication).
 
 ## The managed identity

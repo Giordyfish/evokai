@@ -960,7 +960,7 @@ export const it: Messages = {
   'sec.excerpt': 'Estratto (mascherato)',
   'sec.noMatch': 'Nessun evento corrisponde.',
   'sec.clf.title': 'Classificatore di injection',
-  'sec.clf.sub': "Le regole conoscono l'inglese e l'italiano. Un modello classificatore riconosce anche altre lingue e le parafrasi: un punteggio di 0,8 o più vale come una regola forte, sul messaggio della persona e sull'output degli strumenti, sulle pagine, sui documenti e sulle e-mail. Se non risponde o è lento, il turno prosegue senza e viene registrato un evento.",
+  'sec.clf.sub': "Le regole conoscono l'inglese e l'italiano. Un modello classificatore riconosce anche altre lingue e le parafrasi: un punteggio di 0,8 o più vale come una regola forte, sul messaggio della persona e sull'output degli strumenti, sulle pagine, sui documenti e sulle e-mail. Se non risponde o è lento viene registrato un evento e decide l'impostazione qui sotto: il turno prosegue con le regole (fail open) oppure il testo conta come un attacco (fail closed).",
   'sec.clf.choice': 'Classificatore',
   'sec.clf.here': 'In questo deployment',
   'sec.clf.now': 'Ora si applica: {name}',
@@ -981,6 +981,10 @@ export const it: Messages = {
   'sec.clf.maxChars': 'Caratteri per turno',
   'sec.clf.maxCharsHint': 'Il massimo che un turno invia al classificatore, messaggio e output degli strumenti insieme; oltre, controllano solo le regole. Vuoto: {n}.',
   'sec.clf.agent': 'classificatore: {name}',
+  'sec.clf.onError': 'Se il classificatore non risponde',
+  'sec.clf.onError.open': 'Prosegui con le regole (fail open)',
+  'sec.clf.onError.closed': 'Consideralo un attacco (fail closed)',
+  'sec.clf.onErrorHint': "Un timeout, un limite di frequenza, un errore del servizio o di accesso, oppure un classificatore che questo deployment non può usare. Con fail closed, in enforce il messaggio viene bloccato e l'output degli strumenti trattenuto; in monitor viene solo registrato. Ora vale: {now}.",
 
   // Setup
   'setup.s.app': 'Applicazione',

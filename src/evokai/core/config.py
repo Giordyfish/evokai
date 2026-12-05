@@ -265,12 +265,15 @@ class Settings(BaseSettings):
     guard_classifier: str | None = None
     """Optional third-party injection classifier, ``module:factory`` (the ``custom`` choice)."""
     guard_classifier_timeout_ms: int = Field(default=1_500, ge=50, le=30_000)
-    """How long the ``custom`` classifier may take before a turn goes on without it."""
+    """How long the ``custom`` classifier and the HTTP classifiers (``azure_prompt_shields``,
+    ``model_armor``...) may take, retries included, before a turn goes on without them."""
     guard_classifier_default: (
-        Literal["bedrock_guardrails", "prompt_guard", "custom", "none"] | None
+        Literal["bedrock_guardrails", "prompt_guard", "azure_prompt_shields", "custom", "none"]
+        | None
     ) = None
     """``EVOKAI_GUARD_CLASSIFIER_DEFAULT``: what a policy's ``classifier: default`` (or ``true``)
-    means: ``bedrock_guardrails``, ``prompt_guard``, ``custom`` or ``none``. Unset: ``custom`` when
+    means: ``bedrock_guardrails``, ``prompt_guard``, ``azure_prompt_shields``, ``custom`` or
+    ``none``. Unset: ``custom`` when
     configured, else the first available of Bedrock Guardrails and Prompt Guard."""
     guardrail_id: str | None = None
     """``EVOKAI_GUARDRAIL_ID``: the Bedrock guardrail (prompt attack filter only) for
@@ -295,8 +298,18 @@ class Settings(BaseSettings):
     ``azure_content_safety``; declare its region in ``EVOKAI_PROVIDERS_FILE`` for the data
     protection profile."""
     azure_content_safety_key: str | None = None
-    """``EVOKAI_AZURE_CONTENT_SAFETY_KEY``: its key; unset, a Microsoft Entra ID token of the
-    managed identity (``evokai.core.azure``)."""
+    """``EVOKAI_AZURE_CONTENT_SAFETY_KEY``: its key (from the environment or a secret store
+    reference, never a YAML file); unset, a Microsoft Entra ID token (``evokai.core.azure``)."""
+    azure_content_safety_auth: Literal["key", "managed_identity", "default_credential"] | None = (
+        None
+    )
+    """``EVOKAI_AZURE_CONTENT_SAFETY_AUTH``: how Evokai signs in to the resource: ``key``,
+    ``managed_identity`` (an Entra ID token of the managed identity only) or ``default_credential``
+    (the default credential chain). Unset: ``key`` when a key is set, else ``managed_identity``
+    when a client id is set, else ``default_credential``."""
+    azure_content_safety_client_id: str | None = None
+    """``EVOKAI_AZURE_CONTENT_SAFETY_CLIENT_ID``: the client id of a user-assigned managed identity
+    (with ``managed_identity``; unset, the system-assigned one)."""
     model_armor_template: str | None = None
     """``EVOKAI_MODEL_ARMOR_TEMPLATE``: ``projects/{p}/locations/{l}/templates/{t}`` of a Google
     Model Armor template (prompt injection and jailbreak filter, responsible AI filters) for
