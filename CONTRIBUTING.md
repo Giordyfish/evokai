@@ -33,6 +33,11 @@ scripts/ci.sh worker     # the capability worker
 EVOKAI_TEST_DATABASE_URL=postgresql://... scripts/ci.sh service   # the suite on Postgres too
 ```
 
+CI runs the service gates in parts, as parallel jobs, with the same functions: `scripts/ci.sh service-checks` (repo
+checks, ruff, the docs skill, ty and the OpenAPI check, no tests), `scripts/ci.sh service-sqlite` (the suite on
+SQLite, on Python 3.12 and 3.14) and `scripts/ci.sh service-postgres` (the suite on Postgres, on Python 3.14; it needs
+`EVOKAI_TEST_DATABASE_URL`). `scripts/ci.sh service` is still all of them in one go.
+
 The repo checks refuse the em dash character (U+2014) anywhere and scan the tree for secrets with
 [gitleaks](https://github.com/gitleaks/gitleaks) (installed if missing). A pull request that changes the HTTP API
 regenerates the schema and the client's types:
