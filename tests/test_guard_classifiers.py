@@ -384,7 +384,12 @@ async def test_a_failing_classifier_never_blocks_a_turn(env: Env) -> None:
     assert events[-1]["reason"] == "end_turn"
     (e,) = await _events(env, rule="classifier_unavailable")
     assert e["severity"] == "low" and e["action"] == "logged"
-    assert e["details"] == {"classifier": "bedrock_guardrails", "reason": "boom"}
+    assert e["details"] == {
+        "classifier": "bedrock_guardrails",
+        "reason": "boom",
+        "errorClass": "error",
+        "onError": "open",
+    }
 
 
 async def test_a_slow_classifier_times_out_and_the_turn_goes_on(env: Env) -> None:

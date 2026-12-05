@@ -21,8 +21,9 @@ reach it.
 ``none`` turns the classifier off; ``default`` (and the old ``true``) means the deployment's own
 choice. A classifier's score of 0.8 or more counts as one strong rule (3 points) in the verdict.
 
-Every classifier fails open: a timeout, an error or a missing model never blocks a turn, it records
-a ``classifier_unavailable`` security event instead.
+A timeout, an error or a missing model records a ``classifier_unavailable`` security event; by
+default the turn goes on with the rules (fail open), and ``injection.classifier_on_error: closed``
+counts the text the classifier could not check as an attack instead.
 """
 
 from evokai.guard.classifiers.base import (
@@ -37,6 +38,7 @@ from evokai.guard.classifiers.base import (
     Source,
     Status,
     budgeted,
+    error_class,
     windows,
 )
 from evokai.guard.classifiers.registry import Classifiers
@@ -54,5 +56,6 @@ __all__ = [
     "Source",
     "Status",
     "budgeted",
+    "error_class",
     "windows",
 ]

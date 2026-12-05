@@ -27,8 +27,14 @@ export type ClassifierChoice = (typeof CLASSIFIER_CHOICES)[number]
 /** No classifier chosen at this scope: the one above (or the defaults, none) decides. Not `default`, which is a choice. */
 export const UNSET = 'inherit'
 
+/** What a text the classifier could not check counts as (`injection.classifier_on_error`): left to the rules, or an attack. */
+export const ON_ERROR = ['open', 'closed'] as const
+export type OnError = (typeof ON_ERROR)[number]
+
 /** The classifier part of the settings JSON, or null when the JSON is not valid. */
-export function classifierIn(json: string): { choice: ClassifierChoice | typeof UNSET; maxChars: number | null } | null {
+export function classifierIn(
+  json: string,
+): { choice: ClassifierChoice | typeof UNSET; maxChars: number | null; onError: OnError | typeof UNSET } | null {
   let parsed: unknown
   try {
     parsed = json.trim() ? JSON.parse(json) : {}
@@ -36,15 +42,19 @@ export function classifierIn(json: string): { choice: ClassifierChoice | typeof 
     return null
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const inj = (parsed as { injection?: { classifier?: unknown; classifier_max_chars?: unknown } }).injection ?? {}
+  const inj = (parsed as { injection?: { classifier?: unknown; classifier_max_chars?: unknown; classifier_on_error?: unknown } }).injection ?? {}
   const raw = inj.classifier === true ? 'default' : inj.classifier === false ? 'none' : inj.classifier
   const choice = (CLASSIFIER_CHOICES as readonly unknown[]).includes(raw) ? (raw as ClassifierChoice) : UNSET
   const maxChars = typeof inj.classifier_max_chars === 'number' ? inj.classifier_max_chars : null
-  return { choice, maxChars }
+  const onError = (ON_ERROR as readonly unknown[]).includes(inj.classifier_on_error) ? (inj.classifier_on_error as OnError) : UNSET
+  return { choice, maxChars, onError }
 }
 
-/** The settings JSON with the classifier choice (or its per-turn characters) changed; null when the JSON is not valid. */
-export function withClassifier(json: string, patch: { choice?: ClassifierChoice | typeof UNSET; maxChars?: number | null }): string | null {
+/** The settings JSON with the classifier choice (its per-turn characters, what a failure counts as) changed; null when the JSON is not valid. */
+export function withClassifier(
+  json: string,
+  patch: { choice?: ClassifierChoice | typeof UNSET; maxChars?: number | null; onError?: OnError | typeof UNSET },
+): string | null {
   if (classifierIn(json) === null) return null
   const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
   const inj = { ...((settings.injection as Record<string, unknown> | undefined) ?? {}) }
@@ -55,6 +65,10 @@ export function withClassifier(json: string, patch: { choice?: ClassifierChoice 
   if (patch.maxChars !== undefined) {
     if (patch.maxChars === null) delete inj.classifier_max_chars
     else inj.classifier_max_chars = patch.maxChars
+  }
+  if (patch.onError !== undefined) {
+    if (patch.onError === UNSET) delete inj.classifier_on_error
+    else inj.classifier_on_error = patch.onError
   }
   const out = { ...settings }
   if (Object.keys(inj).length) out.injection = inj

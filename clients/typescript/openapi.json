@@ -3247,6 +3247,21 @@
             ],
             "title": "Classifier Max Chars"
           },
+          "classifier_on_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classifier On Error"
+          },
           "threshold": {
             "anyOf": [
               {

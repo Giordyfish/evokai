@@ -962,7 +962,7 @@ export const en = {
   'sec.excerpt': 'Excerpt (masked)',
   'sec.noMatch': 'No events match.',
   'sec.clf.title': 'Injection classifier',
-  'sec.clf.sub': "The rules know English and Italian. A classifier model also recognises other languages and paraphrases: a score of 0.8 or more counts as one strong rule, on the person's message and on tool output, pages, documents and e-mails. When it is down or slow the turn goes on without it and an event is recorded.",
+  'sec.clf.sub': "The rules know English and Italian. A classifier model also recognises other languages and paraphrases: a score of 0.8 or more counts as one strong rule, on the person's message and on tool output, pages, documents and e-mails. When it is down or slow an event is recorded and the setting below decides: the turn goes on with the rules (fail open) or the text counts as an attack (fail closed).",
   'sec.clf.choice': 'Classifier',
   'sec.clf.here': 'In this deployment',
   'sec.clf.now': 'Applies now: {name}',
@@ -983,6 +983,10 @@ export const en = {
   'sec.clf.maxChars': 'Characters per turn',
   'sec.clf.maxCharsHint': 'The most a turn sends to the classifier, message and tool output together; beyond it only the rules check. Empty: {n}.',
   'sec.clf.agent': 'classifier: {name}',
+  'sec.clf.onError': 'When the classifier fails',
+  'sec.clf.onError.open': 'Go on with the rules (fail open)',
+  'sec.clf.onError.closed': 'Count it as an attack (fail closed)',
+  'sec.clf.onErrorHint': 'A timeout, a rate limit, a server or sign-in error, or a classifier this deployment cannot use. In enforce, fail closed blocks the message and withholds the tool output; in monitor it only records them. Applies now: {now}.',
 
   // Setup
   'setup.s.app': 'Application',
