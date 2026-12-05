@@ -3,7 +3,11 @@
 # the client). Postgres is optional: with EVOKAI_TEST_DATABASE_URL the suite runs on it too.
 #
 #   scripts/ci.sh            service + client + Python client + console gates
-#   scripts/ci.sh service    service only
+#   scripts/ci.sh service    service only (both databases when EVOKAI_TEST_DATABASE_URL is set)
+#   scripts/ci.sh service-checks     repo checks, ruff, the docs skill, ty and the OpenAPI check (no pytest)
+#   scripts/ci.sh service-sqlite     the service suite on SQLite only
+#   scripts/ci.sh service-postgres   the service suite on Postgres only (needs EVOKAI_TEST_DATABASE_URL)
+#   (service = service-checks + service-sqlite + service-postgres when the URL is set: CI runs them as separate jobs)
 #   scripts/ci.sh client     client only
 #   scripts/ci.sh python     the Python client only (clients/python, its own uv project)
 #   scripts/ci.sh ui         the UI components only (builds the client first)
@@ -24,9 +28,12 @@ repo() {
   scripts/check-secrets.sh
 }
 
-service() {
+service_sync() {
   echo "== service: sync"
   uv sync --locked --all-extras --dev
+}
+
+service_lint() {
   echo "== service: ruff"
   uv run --no-sync ruff check src tests migrations
   uv run --no-sync ruff format --check src tests migrations
@@ -34,20 +41,41 @@ service() {
   uv run --no-sync python scripts/assistant_docs.py --check
   echo "== service: ty"
   uv run --no-sync ty check
-  # A test stuck for 2 minutes prints every thread's stack (which test, where), and the suite is stopped after 20:
-  # a hang fails the gate with its cause in the log instead of holding the build until its own timeout.
-  local pytest_hang=(-o faulthandler_timeout=120)
-  # The suite runs on every core (pytest-xdist): each test has its own database schema and settings.
-  pytest_hang+=(-n "${EVOKAI_TEST_WORKERS:-auto}")
+}
+
+# A test stuck for 2 minutes prints every thread's stack (which test, where), and the suite is stopped after 20:
+# a hang fails the gate with its cause in the log instead of holding the build until its own timeout.
+# The suite runs on every core (pytest-xdist): each test has its own database schema and settings.
+service_pytest() {
+  timeout --kill-after=30 1200 uv run --no-sync pytest -q -o faulthandler_timeout=120 -n "${EVOKAI_TEST_WORKERS:-auto}"
+}
+
+service_sqlite() {
   echo "== service: pytest (SQLite)"
-  EVOKAI_TEST_DATABASE_URL= timeout --kill-after=30 1200 uv run --no-sync pytest -q "${pytest_hang[@]}"
-  if [[ -n "${EVOKAI_TEST_DATABASE_URL:-}" ]]; then
-    echo "== service: pytest (Postgres)"
-    timeout --kill-after=30 1200 uv run --no-sync pytest -q "${pytest_hang[@]}"
+  EVOKAI_TEST_DATABASE_URL= service_pytest
+}
+
+service_postgres() {
+  if [[ -z "${EVOKAI_TEST_DATABASE_URL:-}" ]]; then
+    echo "service-postgres needs EVOKAI_TEST_DATABASE_URL (postgresql://...)" >&2
+    return 1
   fi
+  echo "== service: pytest (Postgres)"
+  service_pytest
+}
+
+service_openapi() {
   echo "== service: OpenAPI schema is current"
   uv run --no-sync evokai openapi --out /tmp/evokai-openapi.json
   diff -q /tmp/evokai-openapi.json clients/typescript/openapi.json
+}
+
+service() {
+  service_sync
+  service_lint
+  service_sqlite
+  if [[ -n "${EVOKAI_TEST_DATABASE_URL:-}" ]]; then service_postgres; fi
+  service_openapi
 }
 
 client() {
@@ -109,11 +137,14 @@ console() {
 case "$what" in
   all) repo; service; client; python_client; ui; console; worker ;;
   service) repo; service ;;
+  service-checks) repo; service_sync; service_lint; service_openapi ;;
+  service-sqlite) service_sync; service_sqlite ;;
+  service-postgres) service_sync; service_postgres ;;
   client) client ;;
   python) python_client ;;
   ui) ui ;;
   console) console ;;
   worker) worker ;;
-  *) echo "usage: $0 [all|service|client|python|ui|console|worker]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|service|service-checks|service-sqlite|service-postgres|client|python|ui|console|worker]" >&2; exit 2 ;;
 esac
 echo "== all gates green"

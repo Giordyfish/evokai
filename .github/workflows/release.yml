@@ -1,9 +1,11 @@
 # A release, from a tag vX.Y.Z (see docs/releasing.md for the one-time setup):
-#   - every gate (the CI workflow), unless the CI workflow already passed on this very commit (the push to main that the
-#     tag points at): then that run is waited for and reused instead of running the same tests again;
-#   - the service image in three variants, linux/amd64 and linux/arm64, to ghcr.io/giordyfish/evokai, signed
-#     (keyless): lite (<version>, latest), lite with the voice stack (<version>-voice) and full, which carries the
-#     voice stack too (<version>-full);
+#   - every gate (the CI workflow), unless the CI workflow already passed, on a push, on a commit with the same tree as
+#     the tagged one (the tagged commit itself, or the develop head that the release pull request merged): then that
+#     run is reused (waited for while it runs) instead of running the same tests again;
+#   - the service image in three variants, linux/amd64 and linux/arm64 (each built and smoke-tested on a native
+#     runner, then joined in one multi-arch index), to ghcr.io/giordyfish/evokai, signed (keyless): lite (<version>,
+#     latest), lite with the voice stack (<version>-voice) and full, which carries the voice stack too
+#     (<version>-full);
 #   - the Python client (evokai-client) and its alias (evokai) to PyPI with trusted publishing: no token in the
 #     repository;
 #   - the npm packages @evokai/evokai-client, @evokai/evokai-ui and the alias evokai, with trusted publishing and
@@ -55,15 +57,20 @@ jobs:
             || { echo "::error file=clients/aliases/python/pyproject.toml::dependency is not evokai-client==$version"; fail=1; }
           exit $fail
 
-  # The commit a release tag points at is on main, whose push ran the CI workflow already: wait for that run and reuse
-  # it. Only when there is none (or it did not pass) do the gates run here.
+  # Every gate must have passed on the tagged tree. A CI run on a push checks out exactly its head commit, and a commit
+  # with the same tree has the same code, the same CI workflow and the same scripts/ci.sh, so a successful push run on
+  # any commit with this tree proves the gates: the push to main the tag points at, or the develop head that the
+  # release pull request merged (a merge of develop into main has develop's tree when main is an ancestor of develop).
+  # Pull request runs are never reused: they test a merge with their base, whose tree is not their head's. Without a
+  # successful run on this tree, one still in progress is waited for; when there is none, the gates run here.
   ci:
-    name: CI passed on this commit
+    name: CI passed on this tree
     needs: versions
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      actions: read   # read the CI runs of this commit
+      actions: read    # read the CI runs
+      contents: read   # read the commits' trees
     outputs:
       green: ${{ steps.c.outputs.green }}
     steps:
@@ -73,15 +80,37 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)
+          parents=$(gh api "repos/$REPO/git/commits/$SHA" --jq '.parents[].sha')
+          echo "Tag on $SHA, tree $tree"
+          # The push runs of the CI workflow in this repository whose head commit has this tree: among the latest 100,
+          # and among those of the tagged commit and its parents in case they are older.
+          runs() {
+            {
+              gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&per_page=100" --jq '.workflow_runs[]'
+              for c in "$SHA" $parents; do
+                gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&head_sha=$c" --jq '.workflow_runs[]'
+              done
+            } | jq -s --arg tree "$tree" --arg repo "$REPO" \
+              '[unique_by(.id)[] | select(.event == "push" and .head_repository.full_name == $repo
+                and .head_commit.tree_id == $tree) | {id, head_sha, status, conclusion, html_url}]'
+          }
           green=false
           for _ in $(seq 1 110); do
-            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push" \
-              --jq '[.workflow_runs[] | {status, conclusion}]')
-            if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<< "$runs")" -gt 0 ]; then green=true; break; fi
-            if [ "$(jq '[.[] | select(.status != "completed")] | length' <<< "$runs")" -eq 0 ]; then break; fi
+            r=$(runs)
+            for url in $(jq -r '.[] | select(.conclusion == "success") | .html_url' <<< "$r"); do
+              head=$(jq -r --arg u "$url" '.[] | select(.html_url == $u) | .head_sha' <<< "$r")
+              # The tree of the run's commit, read from git rather than from the run's summary.
+              if [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ]; then
+                echo "CI passed on $head, the same tree: $url"
+                green=true
+                break 2
+              fi
+            done
+            if [ "$(jq '[.[] | select(.status != "completed")] | length' <<< "$r")" -eq 0 ]; then break; fi
             sleep 30
           done
-          echo "CI on $SHA passed: $green"
+          echo "CI passed on tree $tree: $green"
           echo "green=$green" >> "$GITHUB_OUTPUT"
 
   gates:
@@ -90,20 +119,101 @@ jobs:
     if: ${{ !cancelled() && needs.ci.result == 'success' && needs.ci.outputs.green != 'true' }}
     uses: ./.github/workflows/ci.yml
 
-  image:
-    name: Image (${{ matrix.flavour }}${{ matrix.voice == '1' && ', voice' || '' }})
+  # Each image is built for each architecture on a runner of that architecture (no emulation), pushed by digest only (no
+  # tag yet) with its provenance and SBOM attestations, and smoke-tested there. The "image" jobs below then join the two
+  # digests of a flavour into one multi-arch index, tag it and sign it.
+  image-build:
+    name: Image build (${{ matrix.flavour }}${{ matrix.voice == '1' && ', voice' || '' }}, ${{ matrix.platform }})
     needs: [versions, ci, gates]
-    # Published only after tests passed: the CI run of this commit, or the gates here.
+    # Built only after tests passed: the CI run of this tree, or the gates here.
     if: ${{ !cancelled() && needs.versions.result == 'success' && needs.ci.result == 'success' && (needs.gates.result == 'success' || (needs.gates.result == 'skipped' && needs.ci.outputs.green == 'true')) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write   # push to ghcr.io
-      id-token: write   # keyless signing (Sigstore)
     # Server speech (Pipecat, Silero, Smart Turn) needs the voice stack, which the lite image leaves out to stay small:
     # lite with voice is an image of its own, and full, every extra that resolves, carries it. Voice stays off at run
     # time until EVOKAI_VOICE_ENABLED=true, whatever the image.
+    strategy:
+      fail-fast: false
+      matrix:
+        flavour: [lite, full]
+        voice: ["0", "1"]
+        platform: [linux/amd64, linux/arm64]
+        exclude:
+          - {flavour: full, voice: "0"}   # full always carries the voice stack
+        include:
+          - {platform: linux/amd64, runner: ubuntu-latest, arch: amd64}
+          - {platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false   # a release builds from nothing cached
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runtime
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            IMAGE=${{ matrix.flavour }}
+            VOICE=${{ matrix.voice }}
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/Giordyfish/evokai
+            org.opencontainers.image.version=${{ needs.versions.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+      - name: Smoke test (read-only, no network, uid 1001)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          FLAVOUR: ${{ matrix.flavour }}
+          VOICE: ${{ matrix.voice }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          voice=$([ "$VOICE" = 1 ] && echo yes || echo no)
+          # selftest loads the voice models offline when the stack is there (voice=yes).
+          docker run --rm --platform "$PLATFORM" --read-only --tmpfs /tmp --network none --cap-drop ALL \
+            --user 1001:1001 "$IMAGE@$DIGEST" selftest | tee /dev/stderr | grep -q "flavour=$FLAVOUR voice=$voice "
+      # Only a digest that passed its smoke test reaches the job that tags the image.
+      - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.flavour }}-${{ matrix.voice }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true   # a re-run of the job replaces the digest of its earlier attempt
+
+  image:
+    name: Image (${{ matrix.flavour }}${{ matrix.voice == '1' && ', voice' || '' }})
+    needs: [versions, ci, gates, image-build]
+    # Published only after tests passed (the same condition as the builds). Each flavour is tagged when both of its
+    # architectures were built and smoke-tested, whatever happened to the other flavours.
+    if: ${{ !cancelled() && needs.versions.result == 'success' && needs.ci.result == 'success' && (needs.gates.result == 'success' || (needs.gates.result == 'skipped' && needs.ci.outputs.green == 'true')) && (needs.image-build.result == 'success' || needs.image-build.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io
+      id-token: write   # keyless signing (Sigstore)
     strategy:
       fail-fast: false
       matrix:
@@ -115,10 +225,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-${{ matrix.flavour }}-${{ matrix.voice }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          cache-binary: false   # a release builds from nothing cached
+          cache-binary: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -139,47 +253,35 @@ jobs:
             case "$v" in *-*) ;; *) tags="$tags,$IMAGE:latest" ;; esac
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
-      - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: runtime
-          platforms: linux/amd64,linux/arm64
-          build-args: |
-            IMAGE=${{ matrix.flavour }}
-            VOICE=${{ matrix.voice }}
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/Giordyfish/evokai
-            org.opencontainers.image.version=${{ needs.versions.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=Apache-2.0
-          push: true
-          provenance: mode=max
-          sbom: true
-      - name: Smoke test (read-only, no network, uid 1001)
+      - name: Join the architectures in one index and tag it
+        id: index
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          FLAVOUR: ${{ matrix.flavour }}
-          VOICE: ${{ matrix.voice }}
+          TAGS: ${{ steps.tags.outputs.tags }}
         run: |
-          ref="$IMAGE@$DIGEST"
-          voice=$([ "$VOICE" = 1 ] && echo yes || echo no)
-          for platform in linux/amd64 linux/arm64; do
-            # selftest loads the voice models offline when the stack is there (voice=yes).
-            docker run --rm --platform "$platform" --read-only --tmpfs /tmp --network none --cap-drop ALL \
-              --user 1001:1001 "$ref" selftest | tee /dev/stderr | grep -q "flavour=$FLAVOUR voice=$voice "
-          done
+          cd "$RUNNER_TEMP/digests"
+          digests=(*)
+          [ "${#digests[@]}" -eq 2 ] || { echo "::error::expected the digests of linux/amd64 and linux/arm64, found: ${digests[*]}"; exit 1; }
+          args=()
+          for t in ${TAGS//,/ }; do args+=(-t "$t"); done
+          docker buildx imagetools create "${args[@]}" "${digests[@]/#/$IMAGE@sha256:}"
+          digest=$(docker buildx imagetools inspect "${TAGS%%,*}" --format '{{json .Manifest}}' | jq -r .digest)
+          # The index must hold exactly the two architectures (attestation manifests aside).
+          platforms=$(docker buildx imagetools inspect "$IMAGE@$digest" --raw \
+            | jq -r '[.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
+                | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')
+          [ "$platforms" = "linux/amd64,linux/arm64" ] || { echo "::error::index $digest holds $platforms"; exit 1; }
+          echo "$IMAGE@$digest: $platforms"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Sign the digest (keyless)
         env:
           REVISION: ${{ github.sha }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.index.outputs.digest }}
         run: scripts/sign-image.sh "$IMAGE@$DIGEST"
 
   pypi:
     name: PyPI (evokai-client)
     needs: [versions, ci, gates]
-    # Published only after tests passed: the CI run of this commit, or the gates here.
+    # Published only after tests passed: the CI run of this tree, or the gates here.
     if: ${{ !cancelled() && needs.versions.result == 'success' && needs.ci.result == 'success' && (needs.gates.result == 'success' || (needs.gates.result == 'skipped' && needs.ci.outputs.green == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -233,7 +335,7 @@ jobs:
   npm:
     name: npm (@evokai/evokai-client, @evokai/evokai-ui, evokai)
     needs: [versions, ci, gates]
-    # Published only after tests passed: the CI run of this commit, or the gates here.
+    # Published only after tests passed: the CI run of this tree, or the gates here.
     if: ${{ !cancelled() && needs.versions.result == 'success' && needs.ci.result == 'success' && (needs.gates.result == 'success' || (needs.gates.result == 'skipped' && needs.ci.outputs.green == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

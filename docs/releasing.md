@@ -2,12 +2,12 @@
 
 Work lands on `develop`; `main` holds what is released and changes only through a pull request from `develop` (or a
 `hotfix/...` branch). A release is a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` then makes sure every
-gate passed on that commit (it waits for the CI run of the push to `main` and reuses it; without one, it runs the CI
-workflow itself) and publishes:
+gate passed on that commit's tree (see [how a release proves the gates](#how-a-release-proves-the-gates)) and
+publishes:
 
 | What | Where | How |
 |---|---|---|
-| The service image, linux/amd64 and linux/arm64: `lite`, `lite` with the voice stack, and `full` (with the voice stack) ([images](deployment.md#images-lite-lite-with-voice-full)) | `ghcr.io/giordyfish/evokai:X.Y.Z` (and `latest`), `ghcr.io/giordyfish/evokai:X.Y.Z-voice`, `ghcr.io/giordyfish/evokai:X.Y.Z-full` | `GITHUB_TOKEN`, each smoke-tested (`evokai selftest` must report its flavour and `voice=yes` or `voice=no` as built) and signed keyless with cosign (`scripts/sign-image.sh`), with build provenance and an SBOM attestation |
+| The service image, linux/amd64 and linux/arm64: `lite`, `lite` with the voice stack, and `full` (with the voice stack) ([images](deployment.md#images-lite-lite-with-voice-full)) | `ghcr.io/giordyfish/evokai:X.Y.Z` (and `latest`), `ghcr.io/giordyfish/evokai:X.Y.Z-voice`, `ghcr.io/giordyfish/evokai:X.Y.Z-full` | `GITHUB_TOKEN`, each architecture built and smoke-tested on its own native runner (`evokai selftest` must report its flavour and `voice=yes` or `voice=no` as built), then joined in one multi-arch index, tagged and signed keyless with cosign (`scripts/sign-image.sh`), with build provenance and an SBOM attestation |
 | The Python client `evokai-client` | [PyPI](https://pypi.org/project/evokai-client/) | trusted publishing (OpenID Connect): no token in the repository |
 | `@evokai/evokai-client` and `@evokai/evokai-ui` | [npm](https://www.npmjs.com/org/evokai) | `npm publish --provenance` with the `NPM_TOKEN` secret |
 | The aliases `evokai` on PyPI (installs `evokai-client`) and `evokai` on npm (re-exports `@evokai/evokai-client`) | PyPI and npm | as above ([clients/aliases](../clients/aliases)) |
@@ -18,6 +18,33 @@ worker (`workers/capability`) is built from its own Dockerfile and is not publis
 
 A tag with a suffix (`v0.2.0-rc.1`) is a pre-release: the image gets no `latest` tag and npm gets the `next`
 dist-tag.
+
+## How a release proves the gates
+
+Nothing is published unless every gate of the CI workflow passed on exactly the code that is tagged. The job **CI
+passed on this tree** looks for a successful CI run, triggered by a push to `main` or `develop`, whose commit has the
+same git tree as the tagged commit (it reads each tree from git, not from the run's summary). The same tree means the
+same code, the same `.github/workflows/ci.yml` and the same `scripts/ci.sh`, so that run proves the gates. Usually it
+is the run of the `develop` head that the release pull request merged: a merge of `develop` into `main` has the tree
+of `develop`'s head whenever `main` is an ancestor of `develop`, so the release reuses that run and starts building at
+once instead of running the same tests again. Pull request runs are never reused, since they test a merge with their
+base branch rather than their head commit.
+
+When no such run has succeeded, the job waits for one that is still running on that tree (the push to `main`, for
+instance). When there is none, the job **Gates** runs the whole CI workflow on the tag itself, and every publishing job
+waits for it. A tag on a tree that never passed CI therefore cannot publish.
+
+## How the images are built
+
+Each image (`lite`, `lite` with voice, `full`) is built once per architecture, linux/amd64 on `ubuntu-latest` and
+linux/arm64 on `ubuntu-24.04-arm` (free for public repositories), natively, without emulation. Each build pushes its
+image by digest only, with its provenance (`mode=max`) and SBOM attestations, and runs the smoke test (read-only root,
+no network, no capabilities, uid 1001) on that architecture. Only a digest that passed its smoke test is handed on.
+Then one job per image joins the two digests in a multi-arch index with `docker buildx imagetools create`, checks
+that the index holds exactly linux/amd64 and linux/arm64, tags it (`X.Y.Z`, `latest`, `-voice`, `-full`) and signs
+the index digest keyless with `scripts/sign-image.sh`, from `release.yml` itself, so the signing identity is the
+release workflow. No tag points at an image before both of its architectures passed. Each image is tagged on its
+own: a failed build of one image does not hold back the others, and **Re-run failed jobs** finishes it.
 
 ## Cutting a release
 
@@ -47,7 +74,12 @@ dist-tag.
 - **Rulesets**: `main` takes changes only through a pull request with the CI checks green (no direct push, no force
   push, no deletion; the check **Pull request source** refuses any branch other than `develop` or `hotfix/...`);
   `develop` takes pull requests with the CI checks green, and the maintainer may push to it directly. For the DCO
-  sign-off to be enforced too, add the DCO GitHub App.
+  sign-off to be enforced too, add the DCO GitHub App. The required checks, on both branches, are every job of the CI
+  workflow: `service (Python 3.12)` (which also runs the repo checks, ruff, ty, the docs skill and the OpenAPI
+  check), `service (Python 3.14)`, `service (Postgres, Python 3.14)`, `Python client (Python 3.10)`,
+  `Python client (Python 3.15)`, `TypeScript client (Node 22)`, `TypeScript client (Node 26)`,
+  `UI components (Node 22)`, `UI components (Node 26)`, `Admin console`, `Capability worker`,
+  `Quick start (Docker)` and `Workflow security (zizmor)`, plus `Pull request source` on `main`.
 - The actions in both workflows are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) keeps them current,
   and the CI job **Workflow security** runs zizmor on every change.
 
