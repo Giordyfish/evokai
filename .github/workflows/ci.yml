@@ -89,6 +89,21 @@ jobs:
         with:
           version: "0.13.8"
           enable-cache: true
+      # A throwaway database: durability off (each test creates and drops its own schema, so the suite is mostly DDL
+      # waiting on disk flushes). Queries and their results are unchanged.
+      - name: Postgres without durability
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          for s in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            docker exec "$PG" psql -U evokai -d evokai_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET $s"
+          done
+          docker exec "$PG" psql -U evokai -d evokai_test -v ON_ERROR_STOP=1 -c "SELECT pg_reload_conf()"
+          for _ in $(seq 1 10); do
+            [ "$(docker exec "$PG" psql -U evokai -d evokai_test -Atc "SHOW fsync")" = off ] && exit 0
+            sleep 1
+          done
+          echo "::error::Postgres did not take fsync = off"; exit 1
       - run: scripts/ci.sh service-postgres
 
   python-client:
