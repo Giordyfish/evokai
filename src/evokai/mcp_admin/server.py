@@ -31,7 +31,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import yaml
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers, get_http_request
@@ -75,10 +75,10 @@ _application: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 
-class ForwardAuth(httpx.Auth):
+class ForwardAuth(httpx2.Auth):
     """Carries the MCP caller's ``Authorization`` and address onto the in-process request."""
 
-    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+    def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
         """Set the headers.
 
         Yields:
@@ -147,7 +147,7 @@ class _Fields:
             (t.method, _template(base + t.path), t) for t in ADMIN_TOOLS if t.fields is not None
         ]
 
-    async def __call__(self, request: httpx.Request) -> None:
+    async def __call__(self, request: httpx2.Request) -> None:
         for method, pattern, spec in self.rules:
             if request.method == method and pattern.match(request.url.path):
                 body = json.loads(request.content or b"{}")
@@ -212,7 +212,7 @@ def add_list_applications(server: FastMCP, answer: Any) -> None:
         name=LIST_APPLICATIONS,
         description="The applications you may act on, with your role on each. Name one by its "
         "slug as application on every other tool.",
-        annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False),
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False),
     )
 
 
@@ -228,7 +228,7 @@ def build_admin_mcp(app: FastAPI, settings: Settings) -> FastMCP:
 
 
 def admin_provider(
-    app: FastAPI, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None
+    app: FastAPI, settings: Settings, *, transport: httpx2.AsyncBaseTransport | None = None
 ) -> OpenAPIProvider:
     """The allow-listed admin routes of an app as tools.
 
@@ -264,9 +264,9 @@ def admin_provider(
             tool.description = t.description
         reads = required(t.method, t.path) == "viewer"
         tool.annotations = (
-            ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+            ToolAnnotations(read_only_hint=True, destructive_hint=False)
             if reads
-            else ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+            else ToolAnnotations(read_only_hint=False, destructive_hint=True)
         )
         schema = dict(tool.parameters)
         properties = dict(schema.get("properties") or {})
@@ -283,8 +283,8 @@ def admin_provider(
         schema["properties"] = {APPLICATION_ARG: APPLICATION_SCHEMA, **properties}
         tool.parameters = schema
 
-    client = httpx.AsyncClient(
-        transport=transport or httpx.ASGITransport(app=app),
+    client = httpx2.AsyncClient(
+        transport=transport or httpx2.ASGITransport(app=app),
         base_url="http://evokai",
         auth=ForwardAuth(),
         event_hooks={"request": [_Fields(base)]},
@@ -320,7 +320,7 @@ async def _recorded_applications(_authorization: str | None) -> list[dict[str, A
     return list(data.get("applications") or [])
 
 
-def recorded_transport(base: str, path: Path = RECORDED) -> httpx.MockTransport:
+def recorded_transport(base: str, path: Path = RECORDED) -> httpx2.MockTransport:
     """Answers the admin tools' requests from recorded responses (the assistant's evals).
 
     No request leaves it: a read not recorded answers ``{"items": []}``, a change ``{"ok": true}``.
@@ -331,14 +331,14 @@ def recorded_transport(base: str, path: Path = RECORDED) -> httpx.MockTransport:
     responses = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("responses") or {}
     routes = [(t.method, _template(base + t.path), f"{t.method} {t.path}") for t in ADMIN_TOOLS]
 
-    def answer(request: httpx.Request) -> httpx.Response:
+    def answer(request: httpx2.Request) -> httpx2.Response:
         key = next(
             (k for m, p, k in routes if m == request.method and p.match(request.url.path)), ""
         )
         default: dict[str, Any] = {"items": []} if request.method == "GET" else {"ok": True}
-        return httpx.Response(200, json=responses.get(key, default))
+        return httpx2.Response(200, json=responses.get(key, default))
 
-    return httpx.MockTransport(answer)
+    return httpx2.MockTransport(answer)
 
 
 class AdminMcp:

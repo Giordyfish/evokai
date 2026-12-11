@@ -17,8 +17,10 @@ dependencies = [
     "fastapi>=0.165.0",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=3.4,<3.5",
+    "fastmcp>=4.2.6,<4.3",
     "httpx>=0.29.0",
+    # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
+    "httpx2>=2.16.0",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
     # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
