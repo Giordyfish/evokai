@@ -14,13 +14,13 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "cryptography>=50.0.2",
-    "fastapi>=0.165.0",
+    "fastapi>=0.165.2",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.6,<4.3",
+    "fastmcp>=4.2.7,<4.3",
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
-    "httpx2>=2.16.0",
+    "httpx2>=2.18.1",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
     # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
@@ -29,15 +29,15 @@ dependencies = [
     "pydantic-ai-slim[bedrock,mistral,openai]",
     "pydantic-ai-harness[codemode]==0.77.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
-    "pypdf>=7.2.0",
+    "pypdf>=7.3.1",
     "pyyaml>=6.0.4",
     "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
     "num2words>=0.5.14",
-    "google-re2>=1.1.20251105",
+    "google-re2>=1.1.20261208",
 ]
 
 [project.optional-dependencies]
@@ -106,7 +106,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
-    "ty>=1.0.0",
+    "ty>=1.3.0",
     "onnx>=1.19",
     "fakeredis>=2.41.0",
     "pytest-recording>=0.15",

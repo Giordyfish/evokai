@@ -6,7 +6,7 @@ requires-python = ">=3.14,<3.15"
 license = "Apache-2.0"
 dependencies = [
     # One exact pin, on the harness; it pins pydantic-ai-slim exactly (see the root pyproject.toml).
-    "pydantic-ai-harness==0.77.0",
+    "pydantic-ai-harness==0.79.0",
     "pydantic-ai-slim",
     "uvicorn>=0.38",
     "starlette>=0.50",
