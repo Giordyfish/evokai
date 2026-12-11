@@ -58,7 +58,7 @@ azure = [
     # azure.identity.aio (the keyless credential) runs its HTTP calls on aiohttp, which azure-identity does not require.
     "aiohttp>=3.14.5",
     "azure-identity>=1.27.1",
-    "azure-monitor-opentelemetry-exporter>=1.0.0b59",
+    "azure-monitor-opentelemetry-exporter>=1.0.0b60",
     "pydantic-ai-slim[anthropic]",
 ]
 # Every pydantic-ai-harness capability's dependencies (the catalog, evokai.capabilities), in the
