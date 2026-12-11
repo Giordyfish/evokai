@@ -18,7 +18,7 @@ dependencies = [
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
     "fastmcp>=3.4,<3.5",
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
     # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
@@ -29,7 +29,7 @@ dependencies = [
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
-    "pypdf>=7.1.1",
+    "pypdf>=7.2.0",
     "pyyaml>=6.0.4",
     "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2.1.9",
@@ -40,9 +40,9 @@ dependencies = [
 
 [project.optional-dependencies]
 otel = [
-  "opentelemetry-api>=1.39.1",
+  "opentelemetry-api>=1.45.3",
   "opentelemetry-sdk>=1.39.1",
-  "opentelemetry-exporter-otlp-proto-http>=1.39.1",
+  "opentelemetry-exporter-otlp-proto-http>=1.45.3",
   "opentelemetry-instrumentation-fastapi>=0.60b1",
   "opentelemetry-instrumentation-httpx>=0.60b1",
 ]
@@ -55,7 +55,7 @@ voice = [
 azure = [
     # azure.identity.aio (the keyless credential) runs its HTTP calls on aiohttp, which azure-identity does not require.
     "aiohttp>=3.14.5",
-    "azure-identity>=1.27.0",
+    "azure-identity>=1.27.1",
     "azure-monitor-opentelemetry-exporter>=1.0.0b59",
     "pydantic-ai-slim[anthropic]",
 ]
@@ -93,9 +93,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "opentelemetry-api>=1.39.1",
+    "opentelemetry-api>=1.45.3",
     "opentelemetry-sdk>=1.39.1",
-    "opentelemetry-exporter-otlp-proto-http>=1.39.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.3",
     "opentelemetry-instrumentation-fastapi>=0.60b1",
     "opentelemetry-instrumentation-httpx>=0.60b1",
     "detect-secrets>=1.5.0",
