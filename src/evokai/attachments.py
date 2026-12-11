@@ -128,7 +128,8 @@ def clean_name(name: str) -> str:
 
 
 _MARKUP_ANYWHERE = re.compile(
-    rb"<\s*(!doctype|html|svg|\?xml|script|body|head|iframe|object|embed)\b|<[a-z][^>]*\son[a-z]+\s*="
+    rb"<\s*(!doctype|html|svg|\?xml|script|body|head|iframe|object|embed)\b|<[a-z][^>]*\son[a-z]+\s*=",
+    re.IGNORECASE,
 )
 """Markup that a browser would render or run, anywhere in a text file's first 8 KB."""
 
