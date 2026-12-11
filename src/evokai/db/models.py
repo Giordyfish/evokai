@@ -1212,6 +1212,16 @@ class WorkflowApproval(Base):
     """``console``, ``api`` or ``timeout``."""
     comment: Mapped[str | None] = mapped_column(sa.String(2000))
     decided_at: Mapped[datetime | None] = mapped_column(TS)
+    edit_schema: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """The schema of the proposal the approver may correct (``edit``); None: nothing to correct."""
+    edit_fields: Mapped[list[str] | None] = mapped_column(sa.JSON)
+    """The top-level fields the approver may change (None: all of them)."""
+    proposal: Mapped[Any] = mapped_column(sa.JSON, nullable=True)
+    """The agent step's output as proposed, masked like ``details`` in a masked run."""
+    corrected: Mapped[Any] = mapped_column(sa.JSON, nullable=True)
+    """The output as the approver corrected it (None: approved as proposed)."""
+    changes: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """``[{field, before, after}]``, the top-level fields the approver changed."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (
         sa.Index("ix_evokai_workflow_approvals_queue", "application_id", "status", "created_at"),

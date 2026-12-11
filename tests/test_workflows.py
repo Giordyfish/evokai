@@ -1011,3 +1011,201 @@ async def test_edit_fields_need_an_object_output(env: Env) -> None:
     assert await _problems(env, _with_edit(MAIL, {"from": "draft", "fields": ["text"]})) == [
         "steps[3].edit.fields: draft answers text: fields need an output_schema"
     ]
+
+
+async def _decide_with(
+    env: Env, approval_id: str, values: Any, decision: str = "approve"
+) -> httpx.Response:
+    return await env.client.post(
+        f"/agent/v1/workflows/approvals/{approval_id}",
+        json={
+            "decision": decision,
+            "values": values,
+            "by": {"name": "Ada", "groups": ["backoffice"]},
+        },
+        headers=_srv(env),
+    )
+
+
+def _mail_edit() -> dict[str, Any]:
+    defn = _with_edit(MAIL, {"from": "draft"})
+    defn["steps"][4] = {
+        **defn["steps"][4],
+        "arguments": {"reply": "{{ steps.approve.output.values }}", "key": "{{ step.key }}"},
+    }
+    return defn
+
+
+async def _waiting_mail(env: Env, draft: str = "Dear customer, fixed.") -> tuple[str, str]:
+    await _setup(env)
+    await _put(env, _mail_edit())
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    env.script.add("function:writer", [draft])
+    started = await _start(env, "mail", input={"text": "Order arrived twice"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    return started["id"], a["id"]
+
+
+TRIAGE_FLOW = {
+    "name": "sort",
+    "steps": [
+        {"id": "classify", "kind": "agent", "agent": "triage", "input": "{{ input.text }}"},
+        {"id": "check", "kind": "approval", "question": "Right?", "edit": {"from": "classify"}},
+    ],
+}
+
+
+async def test_the_approver_corrects_the_draft_before_it_is_sent(env: Env) -> None:
+    run_id, approval_id = await _waiting_mail(env)
+    (a,) = await _approvals(env)
+    assert a["edit"] == {
+        "schema": {"type": "string"},
+        "fields": None,
+        "proposal": "Dear customer, fixed.",
+    }
+    r = await _decide_with(env, approval_id, "Dear customer, refunded.")
+    assert r.status_code == 200, r.text
+    assert r.json()["changes"] == [
+        {"field": "text", "before": "Dear customer, fixed.", "after": "Dear customer, refunded."}
+    ]
+    await env.svc.workflows.drain()
+    run = await _run(env, run_id)
+    assert run["status"] == "done", run
+    assert env.mcp.calls[0][1]["reply"] == "Dear customer, refunded."
+    out = _steps(run)["approve"]["output"]
+    assert out["edited"] is True and out["values"] == "Dear customer, refunded."
+    assert out["changes"] == [
+        {"field": "text", "before": "Dear customer, fixed.", "after": "Dear customer, refunded."}
+    ]
+    assert _steps(run)["draft"]["output"] == "Dear customer, fixed."
+    audit = await env.client.get("/agent/v1/admin/audit", headers=_adm(env))
+    (entry,) = [x for x in audit.json()["items"] if x["action"] == "workflow.approval.decide"]
+    assert entry["after"]["edited"] == ["text"]
+    assert "refunded" not in json.dumps(entry)
+
+
+async def test_a_category_outside_the_enum_is_refused(env: Env) -> None:
+    await _setup(env)
+    await _put(env, TRIAGE_FLOW)
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    await _start(env, "sort", input={"text": "x"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    assert a["edit"]["schema"] == TRIAGE["output_schema"]
+    r = await _decide_with(env, a["id"], {"category": "billing"})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_values"
+    assert r.json()["problems"][0].startswith("category:")
+    assert (await _approvals(env))[0]["status"] == "pending"
+    r = await _decide_with(env, a["id"], {"category": "technical"})
+    assert r.status_code == 200 and r.json()["values"] == {"category": "technical"}
+
+
+async def test_values_with_a_rejection_are_refused(env: Env) -> None:
+    _, approval_id = await _waiting_mail(env)
+    r = await _decide_with(env, approval_id, "x", decision="reject")
+    assert r.status_code == 400 and r.json()["error"] == "values_on_reject"
+
+
+async def test_values_on_an_approval_without_edit_are_refused(env: Env) -> None:
+    await _setup(env)
+    await _put(env, MAIL)
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    await _start(env, "mail", input={"text": "x"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    assert a["edit"] is None
+    r = await _decide_with(env, a["id"], "x")
+    assert r.status_code == 400 and r.json()["error"] == "not_editable"
+
+
+async def test_a_skipped_agent_step_leaves_nothing_to_correct(env: Env) -> None:
+    await _setup(env)
+    await _put(
+        env,
+        {
+            "name": "maybe",
+            "steps": [
+                {"id": "gate", "kind": "condition", "if": "input.draft", "else": "ask"},
+                {"id": "draft", "kind": "agent", "agent": "writer", "input": "x"},
+                {"id": "ask", "kind": "approval", "question": "Go?", "edit": {"from": "draft"}},
+            ],
+        },
+    )
+    run = await _start(env, "maybe", input={"draft": False})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    assert a["edit"] is None
+    r = await _decide_with(env, a["id"], "x")
+    assert r.status_code == 400 and r.json()["error"] == "not_editable"
+    assert (await _decide(env, a["id"], "approve")).status_code == 200
+    await env.svc.workflows.drain()
+    detail = await _run(env, run["id"])
+    assert detail["status"] == "done", detail
+    assert "values" not in _steps(detail)["ask"]["output"]
+
+
+async def test_a_masked_run_stores_a_masked_proposal(env: Env) -> None:
+    await env.client.put(
+        "/agent/v1/admin/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
+    )
+    _, approval_id = await _waiting_mail(env, draft="Write to mario.rossi@example.com today.")
+    (a,) = await _approvals(env)
+    assert "[EMAIL" in a["edit"]["proposal"] and "mario.rossi" not in json.dumps(a)
+    r = await _decide_with(env, approval_id, "Write to luigi.verdi@example.com now.")
+    assert r.status_code == 200, r.text
+    assert "luigi.verdi" not in json.dumps(r.json())
+
+
+async def test_a_second_decision_with_values_is_refused(env: Env) -> None:
+    _, approval_id = await _waiting_mail(env)
+    assert (await _decide_with(env, approval_id, "First.")).status_code == 200
+    r = await _decide_with(env, approval_id, "Second.")
+    assert r.status_code == 409 and r.json()["error"] == "decided"
+    (a,) = await _approvals(env, status="approved")
+    assert a["values"] == "First."
+
+
+async def test_an_approval_timed_out_to_approve_keeps_the_proposal(env: Env) -> None:
+    await _setup(env)
+    await _put(
+        env,
+        {
+            "name": "late",
+            "steps": [
+                {"id": "draft", "kind": "agent", "agent": "writer", "input": "x"},
+                {
+                    "id": "ask",
+                    "kind": "approval",
+                    "question": "Go?",
+                    "timeout_seconds": 60,
+                    "on_timeout": "approve",
+                    "edit": {"from": "draft"},
+                },
+            ],
+        },
+    )
+    env.script.add("function:writer", ["As drafted."])
+    run = await _start(env, "late")
+    svc: WorkflowService = env.svc.workflows
+    await svc.drain()
+    later = datetime.now(UTC) + timedelta(seconds=120)
+    svc.now = lambda: later
+    await svc.drain()
+    out = _steps(await _run(env, run["id"]))["ask"]["output"]
+    assert out["via"] == "timeout"
+    assert out["values"] == "As drafted." and out["changes"] == [] and out["edited"] is False
+
+
+async def test_a_plain_approval_output_is_unchanged(env: Env) -> None:
+    await _setup(env)
+    await _put(env, MAIL)
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    started = await _start(env, "mail", input={"text": "x"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    assert "values" not in a and "changes" not in a
+    await _decide(env, a["id"], "approve", ["backoffice"])
+    await env.svc.workflows.drain()
+    out = _steps(await _run(env, started["id"]))["approve"]["output"]
+    assert set(out) == {"approved", "decision", "by", "via", "comment", "at"}

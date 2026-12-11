@@ -70,6 +70,9 @@ class DecisionBody(BaseModel):
 
     decision: Literal["approve", "reject"]
     comment: str | None = Field(default=None, max_length=2_000)
+    values: dict[str, Any] | str | None = None
+    """With an approval whose step corrects a proposal (``edit``): the changed fields, or the whole
+    text of an agent that answers text."""
 
 
 class Decider(BaseModel):
@@ -204,7 +207,27 @@ def approval_view(
         "decidedVia": a.decided_via,
         "comment": a.comment,
         "decidedAt": _iso(a.decided_at),
+        "edit": (
+            {"schema": a.edit_schema, "fields": a.edit_fields, "proposal": a.proposal}
+            if a.edit_schema is not None
+            else None
+        ),
+        **_corrected(a),
         **_who(svc, app, a.subject, console),
+    }
+
+
+def _corrected(a: m.WorkflowApproval) -> dict[str, Any]:
+    """A decided approval's values and changes, when its step corrects a proposal.
+
+    Returns:
+        ``{values, changes}``, or nothing.
+    """
+    if a.edit_schema is None or a.status == "pending":
+        return {}
+    return {
+        "values": a.corrected if a.corrected is not None else a.proposal,
+        "changes": a.changes or [],
     }
 
 
@@ -546,13 +569,18 @@ async def decide(
         by=a.actor or f"key:{a.key_id[:8]}",
         via="console",
         role=a.role,
+        values=body.values,
     )
     await audit.record(
         request,
         a,
         "workflow.approval.decide",
         target=f"{x.workflow_name}/{x.run_id}/{x.step_id}",
-        after={"decision": x.status, "comment": bool(x.comment)},
+        after={
+            "decision": x.status,
+            "comment": bool(x.comment),
+            "edited": [c["field"] for c in x.changes or []],
+        },
     )
     return approval_view(svc, app, x, console=a.console)
 
@@ -868,13 +896,19 @@ async def server_decide(
         by=body.by.name,
         via="api",
         groups=body.by.groups,
+        values=body.values,
     )
     await audit.record(
         request,
         a,
         "workflow.approval.decide",
         target=f"{x.workflow_name}/{x.run_id}/{x.step_id}",
-        after={"decision": x.status, "comment": bool(x.comment), "via": "api"},
+        after={
+            "decision": x.status,
+            "comment": bool(x.comment),
+            "via": "api",
+            "edited": [c["field"] for c in x.changes or []],
+        },
     )
     return approval_view(svc, app, x, console=a.console)
 
