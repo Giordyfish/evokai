@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 ### Added
 
 - Approve with corrections: an approval step with `edit: {from, fields}` lets the approver correct the proposal of an
