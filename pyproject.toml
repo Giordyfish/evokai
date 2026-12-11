@@ -116,6 +116,11 @@ docs = [
     "mkdocs-material>=9.8.2",
 ]
 
+[tool.uv]
+# mitmproxy pins tornado<=6.5.10 for mitmweb, which Evokai never starts (the proxy uses
+# mitmproxy's core only). The override keeps the lockfile on a tornado without known advisories.
+override-dependencies = ["tornado>=6.6.2"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
