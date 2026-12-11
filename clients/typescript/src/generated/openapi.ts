@@ -6645,6 +6645,10 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            } | string | null;
         };
         /**
          * DocumentPatch
@@ -7926,6 +7930,10 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            } | string | null;
         };
         /**
          * SessionBody

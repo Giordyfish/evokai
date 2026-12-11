@@ -695,6 +695,10 @@ a.src-t:hover{color:var(--vi);text-decoration:underline}
 .apdet{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0 0 10px;font-size:13.5px}.apdet dt{color:var(--mu)}.apdet dd{margin:0;white-space:pre-wrap}
 .apsum{margin:4px 0 10px 18px;font-size:14px}
 .apdo{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-top:12px}
+.corr-box{margin-top:12px;display:grid;gap:8px}.corr-box>:first-child{justify-self:start}
+textarea.in.corr-json{min-height:96px}
+.corr{display:grid;gap:0 14px}.corr .corr{padding-left:12px;border-left:2px solid var(--hair2)}.corr-ro{color:var(--mu);white-space:pre-wrap}
+.corr-diff del{color:var(--mu)}.corr-diff ins{text-decoration:none;font-weight:600}
 @media (max-width:640px){.apdo{grid-template-columns:1fr}}
 .pgimg{display:block;max-width:100%;height:auto;margin-top:6px;border-radius:6px}
 /* Compliance packs */

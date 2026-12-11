@@ -2227,6 +2227,8 @@ export interface WorkflowOutlineStep {
   else?: string
   next?: string
   approval?: string
+  /** An approval that lets the approver correct an earlier agent step's proposal. */
+  edit?: { from: string; fields: string[] | null }
   question?: string
   seconds?: number
   until?: string
@@ -2327,9 +2329,24 @@ export interface WorkflowApproval {
   decidedVia: 'console' | 'api' | 'timeout' | null
   comment: string | null
   decidedAt: string | null
+  /** What the approver may correct (an approval step with `edit` whose agent step ran), else null. */
+  edit: WorkflowApprovalEdit | null
+  /** Once decided, with `edit`: the output as approved (the proposal when nothing was changed). */
+  values?: unknown
+  /** Once decided, with `edit`: the top-level fields the approver changed (`text` for a text answer). */
+  changes?: WorkflowChange[]
   subject?: string
   subjectKey?: string
 }
+/** The proposal of an earlier agent step, its JSON schema and the fields the approver may change. */
+export interface WorkflowApprovalEdit {
+  /** The agent's output schema; `{ type: 'string' }` for an agent that answers text. */
+  schema: Record<string, unknown>
+  /** The top-level fields the approver may change; null: all of them. */
+  fields: string[] | null
+  proposal: unknown
+}
+export interface WorkflowChange { field: string; before: unknown; after: unknown }
 export interface WorkflowRunDetail extends WorkflowRun {
   input: unknown
   output: unknown
@@ -2361,7 +2378,12 @@ export interface WorkflowApprovalQuery {
   groups?: string[]
   subject?: string
 }
-export interface WorkflowDecision { decision: 'approve' | 'reject'; comment?: string }
+export interface WorkflowDecision {
+  decision: 'approve' | 'reject'
+  comment?: string
+  /** With an approval that has `edit`: the changed fields only, or the whole new text of a text answer. Approve only. */
+  values?: Record<string, unknown> | string
+}
 /** A decision taken in the application's own interface, for one of its users (it vouches for their groups). */
 export interface WorkflowServerDecision extends WorkflowDecision { by: { name: string; groups?: string[] } }
 

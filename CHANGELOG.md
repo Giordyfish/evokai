@@ -8,6 +8,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Approve with corrections: an approval step with `edit: {from, fields}` lets the approver correct the proposal of an
+  earlier agent step, checked against that step's output schema, before approving; later steps read
+  `steps.<id>.output.values`, and the output also carries `changes` and `edited`. Pending approvals carry
+  `edit: {schema, fields, proposal}` for a back office's own form; the decision sends only the changed `values`
+  (400 `invalid_values` with `problems`, `field_not_editable`, `values_on_reject`, `not_editable`). The console's
+  Approvals page draws the form from the schema and shows what changed. The audit records the changed field names,
+  never the values. Migration `0040` adds the approval's columns.
+
 ### Security
 
 - Regexes over text a model or a person writes no longer backtrack quadratically on hostile input (found by CodeQL
