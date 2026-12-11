@@ -8,6 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
+### Added
+
+- Approve with corrections: an approval step with `edit: {from, fields}` lets the approver correct the proposal of an
+  earlier agent step, checked against that step's output schema, before approving; later steps read
+  `steps.<id>.output.values`, and the output also carries `changes` and `edited`. Pending approvals carry
+  `edit: {schema, fields, proposal}` for a back office's own form; the decision sends only the changed `values`
+  (400 `invalid_values` with `problems`, `field_not_editable`, `values_on_reject`, `not_editable`). The console's
+  Approvals page draws the form from the schema and shows what changed. The audit records the changed field names,
+  never the values. Migration `0040` adds the approval's columns.
+
+### Security
+
+- Regexes over text a model or a person writes no longer backtrack quadratically on hostile input (found by CodeQL
+  and by measuring): the chat's inline Markdown in `@evokai/evokai-ui` (8,000 backticks froze the page for 36 s),
+  image, link and e-mail patterns of the speech text on the server and in the TypeScript client, a skill file's front
+  matter, a spoken word's edges in voice alignment, and `joinUrl`. Link text and image alt text are at most 1,000
+  characters, their address 2,000, an e-mail's local part 64. The UI bundle budget is 0.5 KB higher.
+- The markup check of text attachments ignores case by itself, not only because the text is lowercased first.
+- Dependencies: filelock 4.5.0, tornado 6.6.2 (through a uv override: mitmproxy pins it for mitmweb, which the proxy
+  never starts), cross-spawn 7.1.2 and minimatch 11.0.12 in the TypeScript lockfiles, and the Python bookshop example
+  on fastapi 0.167 and python-dotenv 1.2.4.
+
 ## [0.8.0] - 2026-12-05
 
 ### Added

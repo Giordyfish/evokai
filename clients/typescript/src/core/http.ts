@@ -92,7 +92,10 @@ export async function errorFromResponse(res: Response): Promise<EvokaiError> {
 }
 
 export function joinUrl(baseUrl: string, path: string): string {
-  return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
+  // A loop, not /\/+$/: that regex is quadratic on a long run of slashes.
+  let end = baseUrl.length
+  while (end > 0 && baseUrl[end - 1] === '/') end--
+  return `${baseUrl.slice(0, end)}/${path.replace(/^\/+/, '')}`
 }
 
 export type Query = Record<string, string | number | boolean | string[] | null | undefined>

@@ -250,7 +250,19 @@ async def transcribe(
 # ── timings ─────────────────────────────────────────────────────────────────────────────────────
 
 _WORD = re.compile(r"\S+")
-_EDGES = re.compile(r"^\W+|\W+$")
+_LEADING = re.compile(r"^\W+")
+
+
+def _edges(word: str) -> str:
+    r"""The word without the punctuation around it.
+
+    ``\W+$`` would be quadratic on a long run of spaces: the trailing run is cut from the
+    reversed word with the anchored ``^\W+`` instead.
+
+    Returns:
+        The word, trimmed.
+    """
+    return _LEADING.sub("", _LEADING.sub("", word)[::-1])[::-1]
 
 
 class Aligner:
@@ -295,7 +307,7 @@ class Aligner:
         """
         if "[" in word or "]" in word:
             return []
-        core = _EDGES.sub("", word).lower() or word.lower()
+        core = _edges(word).lower() or word.lower()
         at = self._lower.find(core, self._cursor)
         if at < 0:
             return []

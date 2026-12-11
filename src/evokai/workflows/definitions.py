@@ -121,6 +121,15 @@ class Approvers(_Model):
     any user the application vouches for."""
 
 
+class ApprovalEdit(_Model):
+    """What the approver may correct before approving: the proposal of an earlier agent step."""
+
+    from_: str = Field(alias="from", pattern=STEP_ID)
+    """The agent step whose output is the proposal; it comes before the approval."""
+    fields: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    """The top-level fields the approver may change (default all of them)."""
+
+
 class ApprovalStep(_Step):
     """A person's decision."""
 
@@ -139,6 +148,9 @@ class ApprovalStep(_Step):
     on_reject: Literal["end", "continue"] = "end"
     """``end``: a rejection ends the run (status ``rejected``); ``continue``: the run goes on and a
     condition can read ``steps.<id>.output.approved``."""
+    edit: ApprovalEdit | None = None
+    """Let the approver correct an earlier agent step's proposal; later steps read the corrected
+    values in ``steps.<id>.output.values``."""
 
 
 class ConditionStep(_Step):
@@ -355,6 +367,37 @@ def _path(loc: tuple[Any, ...]) -> str:
     return out
 
 
+def _edit_problems(
+    defn: WorkflowDef, s: ApprovalStep, base: str, order: dict[str, int]
+) -> list[Problem]:
+    """The problems of an approval's ``edit``: an earlier agent step, fields of its schema.
+
+    Returns:
+        The problems.
+    """
+    if s.edit is None:
+        return []
+    src = s.edit.from_
+    path = f"{base}.edit.from"
+    if src not in order:
+        return [Problem(path=path, message=f"unknown step {src}")]
+    a = defn.step(src)
+    if not isinstance(a, AgentStep):
+        return [Problem(path=path, message=f"{src} is not an agent step")]
+    if order[a.id] > order[s.id]:
+        return [Problem(path=path, message=f"{src} comes after {s.id}")]
+    props = (a.output_schema or {}).get("properties")
+    if s.edit.fields and a.output_schema is not None and isinstance(props, dict):
+        return [
+            Problem(
+                path=f"{base}.edit.fields", message=f"{f} is not a field of {src}'s output_schema"
+            )
+            for f in s.edit.fields
+            if f not in props
+        ]
+    return []
+
+
 def check(defn: WorkflowDef) -> list[Problem]:
     """The problems of a parsed definition that its types cannot catch.
 
@@ -419,6 +462,8 @@ def check(defn: WorkflowDef) -> list[Problem]:
                     )
         elif isinstance(s, ApprovalStep):
             templated = {"question": s.question, "summary": s.summary, "details": s.details}
+            if s.edit is not None:
+                problems += _edit_problems(defn, s, base, order)
         elif isinstance(s, WaitStep):
             if (s.seconds is None) == (s.until is None):
                 problems.append(
@@ -580,6 +625,19 @@ def line_of(text: str, path: str) -> int | None:
     return best.start_mark.line + 1 if best is not None else None
 
 
+def _edit_outline(edit: Any) -> dict[str, Any] | None:
+    """An approval's ``edit`` as the outline shows it (``{from, fields}``).
+
+    Returns:
+        It, or None.
+    """
+    if isinstance(edit, ApprovalEdit):
+        return edit.model_dump(by_alias=True)
+    if isinstance(edit, dict):
+        return {"from": edit.get("from"), "fields": edit.get("fields")}
+    return None
+
+
 def outline(defn: WorkflowDef | None, raw: Any = None) -> list[dict[str, Any]]:
     """The steps as the console draws them (a vertical flow).
 
@@ -605,6 +663,7 @@ def outline(defn: WorkflowDef | None, raw: Any = None) -> list[dict[str, Any]]:
             "else": get("else") if isinstance(s, dict) else getattr(s, "else_", None),
             "next": get("next"),
             "approval": get("approval"),
+            "edit": _edit_outline(get("edit")),
             "question": get("question"),
             "seconds": get("seconds"),
             "until": get("until"),

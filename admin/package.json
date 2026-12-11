@@ -1,6 +1,6 @@
 {
   "name": "@evokai/evokai-console",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The Evokai admin console: a static single-page app served by the service at {EVOKAI_BASE_PATH}/admin.",
   "private": true,
   "type": "module",
@@ -19,8 +19,8 @@
   },
   "devDependencies": {
     "typescript": "~5.9.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"

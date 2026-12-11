@@ -14,6 +14,7 @@ actions, as themselves, within the limits you set.
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-7c3aed?style=flat-square)](LICENSE)
 [![Python 3.12 to 3.14](https://img.shields.io/badge/python-3.12%20to%203.14-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A5-db2777?style=flat-square&logo=githubsponsors&logoColor=white)](#support-evokai)
+[![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/autonomous-agents/evokai/)
 
 [Documentation](https://giordyfish.github.io/evokai/) · [What you get](#what-you-get) · [Governance](#governance-built-in) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Client](#the-typescript-client) · [Guides](#documentation) · [Contributing](#contributing) · [Support](#support-evokai)
 

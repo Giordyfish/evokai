@@ -9,7 +9,8 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 // +0.5 KB in November 2026: a custom orb (a slotted element or images per state) travelling in place of the orb.
 // +0.5 KB in November 2026: client tools, your own tool cards (toolRenderers) and regenerating the last answer.
 // +1.5 KB in November 2026: attachments (the paper clip, drop and paste, previews, the files of each question, EN+IT).
-const BUDGET_KB = { 'index.js': 49.5, 'react.js': 50 }
+// +0.5 KB in December 2026: Markdown and speech regexes bounded, so a hostile answer can not freeze the page.
+const BUDGET_KB = { 'index.js': 50, 'react.js': 50.5 }
 const CLIENT_BUDGET_KB = 60
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024

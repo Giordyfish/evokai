@@ -53,6 +53,7 @@ from evokai.privacy import subject_key
 from evokai.tools.labels import render_label
 from evokai.workflows import expressions as ex
 from evokai.workflows import webhooks
+from evokai.workflows.corrections import TEXT_SCHEMA, apply_correction
 from evokai.workflows.cron import Cron, CronError, zone
 from evokai.workflows.definitions import (
     END,
@@ -1385,6 +1386,7 @@ class WorkflowService:
                 summary = self._summary(app, defn, sdef, ctx)
                 details = ex.render(sdef.details, ctx)
                 expires = now + timedelta(seconds=sdef.timeout_seconds or 7 * 86_400)
+                edit = await self._edit(app, defn, sdef, ctx)
                 row = a(
                     id=new_id(),
                     application_id=app.id,
@@ -1401,6 +1403,9 @@ class WorkflowService:
                     expires_at=expires,
                     created_at=now,
                 )
+                if edit is not None:
+                    row.edit_schema, row.edit_fields = edit[0], edit[1]
+                    row.proposal = self._stored(run, edit[2])
                 s.add(row)
                 return Outcome(status="waiting", due_at=expires, meta={"approvalId": row.id})
             expires = _aware(row.expires_at) or now
@@ -1427,10 +1432,40 @@ class WorkflowService:
             "comment": row.comment,
             "at": _iso(row.decided_at),
         }
+        if row.edit_schema is not None:
+            output["values"] = row.corrected if row.corrected is not None else row.proposal
+            output["changes"] = row.changes or []
+            output["edited"] = bool(row.changes)
         meta = {"approvalId": row.id, "decision": row.status, "via": row.decided_via}
         if not approved and sdef.on_reject == "end":
             return Outcome(output=output, end="rejected", meta=meta)
         return Outcome(output=output, meta=meta)
+
+    async def _edit(
+        self, app: m.Application, defn: WorkflowDef, sdef: ApprovalStep, ctx: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[str] | None, Any] | None:
+        """What the approver may correct: the schema, the fields and the agent step's proposal.
+
+        Returns:
+            ``(schema, fields, proposal)``, or None when there is nothing to correct (no ``edit``,
+            or the agent step did not run, as on the other branch of a condition).
+        """
+        if sdef.edit is None:
+            return None
+        src = defn.step(sdef.edit.from_)
+        done = ctx["steps"].get(sdef.edit.from_) or {}
+        if not isinstance(src, AgentStep) or done.get("status") != "done":
+            return None
+        proposal = done.get("output")
+        if proposal is None:
+            return None
+        schema = src.output_schema
+        if schema is None:
+            try:
+                schema = (await self.svc.agents.active(app.id, src.agent)).output_schema
+            except NotFound:
+                return None
+        return schema or TEXT_SCHEMA, sdef.edit.fields, proposal
 
     def _wait(
         self, sdef: WaitStep, row: m.WorkflowStep, ctx: dict[str, Any], tz: ZoneInfo
@@ -1608,6 +1643,7 @@ class WorkflowService:
         via: str,
         role: str | None = None,
         groups: list[str] | None = None,
+        values: Any = None,
     ) -> m.WorkflowApproval:
         """Approve or reject: the run goes on from the approval step.
 
@@ -1620,6 +1656,10 @@ class WorkflowService:
             via: ``console`` or ``api``.
             role: The console role of whoever decided (``console``).
             groups: The groups the application vouches the user is in (``api``).
+            values: The approver's correction of the proposal (``edit``): the changed fields, or
+                the whole text of a text answer. Refused (400) with a rejection
+                (``values_on_reject``), on an approval with nothing to correct (``not_editable``)
+                and when the schema refuses them (``invalid_values``, ``field_not_editable``).
 
         Returns:
             The decided approval.
@@ -1651,11 +1691,13 @@ class WorkflowService:
                         "The user is not in a group that may approve this step.",
                         code="not_approver",
                     )
+            correction = await self._correction(s, row, approve, values)
             res = await s.execute(
                 sa
                 .update(a)
                 .where(a.id == row.id, a.status == "pending")
                 .values(
+                    **correction,
                     status="approved" if approve else "rejected",
                     decided_by=by[:200],
                     decided_via=via,
@@ -1681,6 +1723,33 @@ class WorkflowService:
             extra={"runId": run_id, "decision": decided.status, "via": via},
         )
         return decided
+
+    @staticmethod
+    async def _correction(
+        s: Any, row: m.WorkflowApproval, approve: bool, values: Any
+    ) -> dict[str, Any]:
+        """The columns a decision with values writes: the corrected output and its changes.
+
+        Returns:
+            ``{corrected, changes}``, masked like the proposal in a masked run; empty without
+            values.
+
+        Raises:
+            BadRequest: See ``decide``.
+        """
+        if values is None:
+            return {}
+        if not approve:
+            raise BadRequest("A rejection carries no corrected values.", code="values_on_reject")
+        if row.edit_schema is None:
+            raise BadRequest("This approval has nothing to correct.", code="not_editable")
+        corrected, changes = apply_correction(
+            row.edit_schema, row.edit_fields, row.proposal, values
+        )
+        run = await s.get(m.WorkflowRun, row.run_id)
+        if run is not None and run.masked:
+            corrected, changes = mask_value(corrected), mask_value(changes)
+        return {"corrected": corrected, "changes": changes}
 
     # traces
 

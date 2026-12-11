@@ -14,7 +14,7 @@ const IDENTIFIERS: Array<[RegExp, keyof LocalePack['speech']['redactions']]> = [
   [/\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b/gi, 'taxCode'],
   [/\bIT\d{2}[A-Z]\d{10}[0-9A-Z]{12}\b/gi, 'iban'],
   [/\b\d{11}\b/g, 'vat'],
-  [/[\w.+-]+@[\w-]+\.[\w.-]+/g, 'email'],
+  [/[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}/g, 'email'],
   [/(?:\+39\s?)?\b3\d{2}[\s.]?\d{6,7}\b/g, 'phone'],
 ]
 
@@ -65,8 +65,8 @@ export function speakable(markdown: string, locale?: LocaleInput): string {
     .split('\n')
     .filter((l) => !/^\s*\|/.test(l))
     .join('\n')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^\][]{0,1000}\]\([^)]{0,2000}\)/g, ' ')
+    .replace(/\[([^\][]{1,1000})\]\([^)]{0,2000}\)/g, '$1')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s*/gm, '')
     .replace(/^\s*[-*•]\s+/gm, '')

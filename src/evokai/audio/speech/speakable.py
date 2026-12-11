@@ -25,7 +25,7 @@ REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b", re.I), "taxCode"),
     (re.compile(r"\bIT\d{2}[A-Z]\d{10}[0-9A-Z]{12}\b", re.I), "iban"),
     (re.compile(r"\b\d{11}\b"), "vat"),
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "email"),
+    (re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}"), "email"),
     (re.compile(r"(?:\+39\s?)?\b3\d{2}[\s.]?\d{6,7}\b"), "phone"),
 ]
 """Identifier formats (tax code, IBAN, VAT, e-mail, mobile) and the redaction key whose
@@ -34,8 +34,8 @@ found first, with the guard's own detection, and said the way each one asks."""
 
 _CODE = re.compile(r"```[\s\S]*?```")
 _TABLE_LINE = re.compile(r"^\s*\|")
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_IMAGE = re.compile(r"!\[[^\][]{0,1000}\]\([^)]{0,2000}\)")
+_LINK = re.compile(r"\[([^\][]{1,1000})\]\([^)]{0,2000}\)")
 _INLINE_CODE = re.compile(r"`([^`]*)`")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
 _BULLET = re.compile(r"^\s*[-*•]\s+", re.M)
