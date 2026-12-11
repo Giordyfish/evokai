@@ -48,7 +48,7 @@ agent or MCP server the application does not have, each with its path and its li
 | --- | --- | --- |
 | `agent` | `agent` (it must allow the `server` channel), `input` (a template, or `[{role, text}]`), `attachments` (`[{name, text, mediaType}]`), `output_schema` (JSON Schema of an object, default the agent's own), `groups` (knowledge access) | The structured answer, or the text |
 | `tool` | `server`, `tool` (its own name on the server), `arguments` (templates), `approval` (the approval step that authorises it), `safe`, `label` and `label_values` (what the approval shows) | The tool's result (parsed when it is JSON) |
-| `approval` | `question`, `summary` (lines; default the labels of the tool steps it authorises), `details` (facts shown with the question), `approvers` (`roles`, `groups`), `timeout_seconds` (default 7 days), `on_timeout` (`reject` or `approve`), `on_reject` (`end` or `continue`) | `{approved, decision, by, via, comment, at}` |
+| `approval` | `question`, `summary` (lines; default the labels of the tool steps it authorises), `details` (facts shown with the question), `approvers` (`roles`, `groups`), `timeout_seconds` (default 7 days), `on_timeout` (`reject` or `approve`), `on_reject` (`end` or `continue`), `edit` (`from`, an earlier agent step whose proposal the approver may correct, and `fields`) | `{approved, decision, by, via, comment, at}`, with `edit` also `{values, changes, edited}` |
 | `condition` | `if` (an expression), `then`, `else` (a later step or `end`; default the next step) | `{value}` |
 | `wait` | `seconds`, or `until` (a template of an ISO date, read as midnight in the workflow's zone, or an ISO time) | `{until}` |
 | `parallel` | `branches: [{name, steps}]` (2 to 10); jumps stay inside a branch, `end` ends the branch | `{<branch name>: output of its last step}` |
@@ -107,6 +107,42 @@ labels of the tool steps it authorises, in the label grammar agents used before 
   run goes on at once. When the time runs out, `on_timeout` applies, recorded as decided by `timeout`.
 - A rejection ends the run as `rejected` (`on_reject: end`, the default), or lets a condition read
   `steps.<id>.output.approved` (`on_reject: continue`). A tool step whose approval was not given is skipped.
+
+### Approve with corrections
+
+An approval step with `edit` lets the approver correct the proposal of an earlier agent step before approving it, so
+the rest of the run uses what the person decided rather than what the agent proposed:
+
+```yaml
+- id: approve
+  kind: approval
+  question: "Send the reminder?"
+  edit:
+    from: draft          # an earlier agent step
+    fields: [message]    # optional: the top-level fields that may change; default all of them
+```
+
+- The form follows the agent step's `output_schema`, else its agent's. An agent that answers text has one text field,
+  `text`, and the proposal is the text itself; `fields` is refused for it, since a text has no fields. Saving the
+  definition fails when `from` is not an agent step, comes after the approval, or a listed field is not in the schema.
+- A pending approval carries `edit: {schema, fields, proposal}` (`null` without `edit`, or when the agent step did not
+  run on this path), so a back office can draw the same form the console draws.
+- The decision sends only what changed, `values` (an object of top-level fields, or the whole string for a text
+  answer): `{decision: "approve", values: {message: "..."}, comment, by}`. They are merged over the proposal and
+  checked against the schema restricted to `fields`. Errors are 400: `invalid_values` with a `problems` list naming
+  each failing path (`priority: 9 is greater than the maximum of 5`), `field_not_editable`, `values_on_reject` (a
+  rejection carries no values) and `not_editable` (nothing to correct).
+- The approval step's output adds `values` (the corrected proposal, or the original when nothing changed),
+  `changes` (`[{field, before, after}]`) and `edited`. Later steps read `steps.<id>.output.values`, or
+  `steps.<id>.output.values.<field>`. The agent step's own output is never rewritten. An approval decided by its
+  timeout keeps the original values.
+- The audit entry `workflow.approval.decide` records the names of the changed fields (`edited`), never their values;
+  the values and changes live on the approval and in the run, stored like every step output (masked when `pii.history`
+  is enforced).
+- In the console, **Correct** («Correggi») opens a form generated from the schema: a select for an `enum`, a text
+  field (a text area when long or `format: textarea`), a number field, a switch, a group for a nested object, JSON for
+  arrays and anything else, an empty choice for a nullable field, the fields outside `fields` read-only. It lists what
+  changed before **Approve with corrections** («Approva con correzioni»), and a decided approval keeps the list.
 
 ## Durability
 
@@ -259,7 +295,7 @@ Which one to use:
 ## Example 1: weekly overdue-returns reminder, with an approval
 
 Every Monday at nine (Dublin time): read how many returns are overdue (a label was sent, no parcel came back); if
-any, an agent drafts the reminder, a member of staff approves it, the reminders go out (the request id lets the
+any, an agent drafts the reminder, a member of staff approves it (correcting the text if needed), the reminders go out (the request id lets the
 bookshop's back office deduplicate a retried call), and three days later the returns are checked again.
 
 ```yaml
@@ -295,6 +331,7 @@ steps:
     question: "Send the overdue returns reminder to {{ steps.status.output.customers | length }} customers?"
     details:
       message: "{{ steps.draft.output.text }}"
+    edit: {from: draft}
     approvers: {roles: [operator]}
     timeout_seconds: 259200
   - id: send
@@ -304,7 +341,7 @@ steps:
     approval: approve
     arguments:
       since: "{{ input.since }}"
-      message: "{{ steps.draft.output.text }}"
+      message: "{{ steps.approve.output.values }}"
       requestId: "{{ step.key }}"
     label: "Send the overdue returns reminder of {since} to the customers concerned"
   - id: grace
@@ -323,7 +360,9 @@ output:
 
 `bookshop-backoffice` is an MCP server of the back office authenticated with a secret (`auth: secret`, `secret_env`),
 whose `returns_send_reminders` is annotated as changing data: without the approval the step would fail with
-`approval_required`. The approval shows «Send the overdue returns reminder of 2026-11-16 to the customers concerned».
+`approval_required`. The approval shows «Send the overdue returns reminder of 2026-11-16 to the customers concerned»
+and the drafted text, which the approver may correct: `reminder-writer` answers text, so the corrected reminder is
+`steps.approve.output.values` (the draft itself when nothing was changed).
 
 ## Example 2: customer e-mail triage, specialist agent, approval, reply
 
