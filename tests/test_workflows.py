@@ -946,3 +946,68 @@ async def test_an_agent_steps_answer_passes_the_output_controls(env: Env) -> Non
         headers=_adm(env),
     )
     assert [e["action"] for e in r.json()["items"]] == ["logged"]
+
+
+# Approval with correction
+
+
+def _with_edit(defn: dict[str, Any], edit: dict[str, Any]) -> dict[str, Any]:
+    steps = [dict(s) for s in defn["steps"]]
+    steps[3] = {**steps[3], "edit": edit}
+    return {**defn, "steps": steps}
+
+
+async def _problems(env: Env, defn: dict[str, Any]) -> list[str]:
+    r = await env.client.put(
+        f"/agent/v1/admin/workflows/{defn['name']}", json=defn, headers=_adm(env)
+    )
+    assert r.status_code == 400, r.text
+    return r.json()["problems"]
+
+
+async def test_an_approval_may_correct_an_earlier_agent_step(env: Env) -> None:
+    await _setup(env)
+    await _put(env, _with_edit(MAIL, {"from": "draft"}))
+    saved = (await env.client.get("/agent/v1/admin/workflows/mail", headers=_adm(env))).json()
+    approve = next(s for s in saved["outline"] if s["id"] == "approve")
+    assert approve["edit"] == {"from": "draft", "fields": None}
+
+
+async def test_edit_must_name_an_earlier_agent_step(env: Env) -> None:
+    await _setup(env)
+    assert await _problems(env, _with_edit(MAIL, {"from": "nobody"})) == [
+        "steps[3].edit.from: unknown step nobody"
+    ]
+    assert await _problems(env, _with_edit(MAIL, {"from": "route"})) == [
+        "steps[3].edit.from: route is not an agent step"
+    ]
+    assert await _problems(env, _with_edit(MAIL, {"from": "send"})) == [
+        "steps[3].edit.from: send is not an agent step",
+    ]
+    later = _with_edit(MAIL, {"from": "late"})
+    later["steps"].insert(4, {"id": "late", "kind": "agent", "agent": "writer", "input": "x"})
+    assert await _problems(env, later) == ["steps[3].edit.from: late comes after approve"]
+
+
+async def test_edit_fields_must_exist_in_the_step_schema(env: Env) -> None:
+    await _setup(env)
+    defn = _with_edit(MAIL, {"from": "classify", "fields": ["colour"]})
+    defn["steps"][0] = {
+        **defn["steps"][0],
+        "output_schema": {"type": "object", "properties": {"category": {"type": "string"}}},
+    }
+    assert await _problems(env, defn) == [
+        "steps[3].edit.fields: colour is not a field of classify's output_schema"
+    ]
+    # Without a step schema, the agent's own schema is the one checked.
+    defn = _with_edit(MAIL, {"from": "classify", "fields": ["colour"]})
+    assert await _problems(env, defn) == [
+        "steps[3].edit.fields: colour is not a field of agent triage's output_schema"
+    ]
+
+
+async def test_edit_fields_need_an_object_output(env: Env) -> None:
+    await _setup(env)
+    assert await _problems(env, _with_edit(MAIL, {"from": "draft", "fields": ["text"]})) == [
+        "steps[3].edit.fields: draft answers text: fields need an output_schema"
+    ]

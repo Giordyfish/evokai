@@ -282,6 +282,36 @@ async def _app(svc: Services, a: AppPrincipal) -> m.Application:
     return app
 
 
+def _edit_field_problems(
+    defn: wd.WorkflowDef, edit: wd.ApprovalEdit, path: str, agents: dict[str, Any]
+) -> list[wd.Problem]:
+    """An approval's ``edit.fields`` against the agent's own schema, when the step sets none.
+
+    Returns:
+        The problems (the step's own schema is checked with the definition).
+    """
+    src = defn.step(edit.from_)
+    agent = agents.get(src.agent) if isinstance(src, wd.AgentStep) else None
+    if agent is None or src.output_schema is not None:
+        return []
+    props = (agent.definition.get("output_schema") or {}).get("properties")
+    if not isinstance(props, dict):
+        return [
+            wd.Problem(
+                path=f"{path}.edit.fields",
+                message=f"{src.id} answers text: fields need an output_schema",
+            )
+        ]
+    return [
+        wd.Problem(
+            path=f"{path}.edit.fields",
+            message=f"{f} is not a field of agent {src.agent}'s output_schema",
+        )
+        for f in edit.fields or []
+        if f not in props
+    ]
+
+
 async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -> list[wd.Problem]:
     """Agents and MCP servers a definition names that the application lacks.
 
@@ -306,6 +336,8 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
                 )
         elif isinstance(s, wd.ToolStep) and s.server not in servers:
             out.append(wd.Problem(path=f"{path}.server", message=f"unknown MCP server {s.server}"))
+        elif isinstance(s, wd.ApprovalStep) and s.edit is not None and s.edit.fields:
+            out += _edit_field_problems(defn, s.edit, path, agents)
     for i, t in enumerate(defn.triggers):
         if t.kind == "event" and t.agent and t.agent not in agents:
             out.append(wd.Problem(path=f"triggers[{i}].agent", message=f"unknown agent {t.agent}"))
