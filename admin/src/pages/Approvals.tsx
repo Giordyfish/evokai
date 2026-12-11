@@ -2,13 +2,15 @@
 import { useState } from 'preact/hooks'
 
 import type { ConsoleApplication, WorkflowApproval } from '@client/core/types'
-import { describe, forApp } from '../api'
+import { describe, EvokaiError, forApp } from '../api'
+import { changedValues, diffValues } from '../correction'
 import { ago, dateTime } from '../format'
 import { Empty, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Panel, Seg, Tag } from '../ui'
 import { runHref } from '../workflows'
 import { Loads } from './common'
+import { Changes, CorrectionForm } from './CorrectionForm'
 import { t, type TextKey } from '../i18n'
 
 const FILTERS = ['pending', 'approved', 'rejected', 'all'] as const
@@ -51,16 +53,23 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
   const api = forApp(app.id)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
-  const decide = async (decision: 'approve' | 'reject', e: Event) => {
+  const [correcting, setCorrecting] = useState(false)
+  const [draft, setDraft] = useState<unknown>(() => a.edit?.proposal)
+  const [problems, setProblems] = useState<string[]>([])
+  const changes = a.edit && correcting ? diffValues(a.edit.proposal, draft) : []
+  const decide = async (decision: 'approve' | 'reject', e: Event, corrected = false) => {
     const btn = e.currentTarget as Element
     setBusy(decision)
+    setProblems([])
     try {
-      await api.admin.workflows.decide(a.id, { decision, comment: comment.trim() || undefined })
+      const values = corrected && a.edit ? changedValues(a.edit.proposal, draft) : undefined
+      await api.admin.workflows.decide(a.id, { decision, comment: comment.trim() || undefined, values })
       if (decision === 'approve') sparkle(btn)
       toast(decision === 'approve' ? t('ap.approved') : t('ap.rejected'), a.workflow, decision === 'approve' ? 'flame' : null)
       await c.reloadApps()
       onDecided()
     } catch (err) {
+      if (err instanceof EvokaiError) setProblems((err.body as { problems?: string[] } | undefined)?.problems ?? [])
       toast(t('ap.notDecided'), describe(err), null)
     } finally {
       setBusy(null)
@@ -117,6 +126,29 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
           </>
         ) : null}
       </p>
+      {a.status === 'pending' && a.edit ? (
+        <div class="corr-box">
+          <Btn kind="ghost" onClick={() => setCorrecting(!correcting)}>
+            {correcting ? t('ap.correctClose') : t('ap.correct')}
+          </Btn>
+          {correcting ? (
+            <>
+              <p class="hint">{t('ap.correctHint', { step: a.step })}</p>
+              <CorrectionForm
+                schema={a.edit.schema}
+                fields={a.edit.fields}
+                proposal={a.edit.proposal}
+                value={draft}
+                onChange={setDraft}
+                problems={problems}
+                idPrefix={`ap-${a.id}`}
+              />
+              <Changes changes={changes} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {a.status !== 'pending' && a.changes?.length ? <Changes changes={a.changes} /> : null}
       {a.status === 'pending' ? (
         <div class="apdo">
           <input
@@ -130,9 +162,15 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
           <Btn kind="ghost danger" busy={busy === 'reject' ? t('ap.rejecting') : false} onClick={(e) => void decide('reject', e)}>
             {t('ap.reject')}
           </Btn>
-          <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} onClick={(e) => void decide('approve', e)}>
-            {t('ap.approve')}
-          </Btn>
+          {changes.length ? (
+            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} onClick={(e) => void decide('approve', e, true)}>
+              {t('ap.approveCorrected')}
+            </Btn>
+          ) : (
+            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} onClick={(e) => void decide('approve', e)}>
+              {t('ap.approve')}
+            </Btn>
+          )}
         </div>
       ) : (
         <p class="hint">
