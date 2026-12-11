@@ -56,7 +56,7 @@ DATA_DIRS = ("assets", "data")
 """Folders whose files a script finds next to it in the sandbox."""
 SKILL_FILE = "SKILL.md"
 
-_FRONT = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.S)
+_FRONT = re.compile(r"^---[ \t\r]*\n(.*?)\n---\s*\n?(.*)$", re.S)
 _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 _IGNORED = {"__pycache__", "node_modules"}
 
