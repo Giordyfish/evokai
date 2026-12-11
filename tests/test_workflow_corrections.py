@@ -85,3 +85,28 @@ def test_values_must_be_an_object_for_an_object_schema() -> None:
 def test_changes_follow_the_schema_order() -> None:
     _, changes = apply_correction(AB, None, {"a": "x", "b": 1}, {"b": 2, "a": "y"})
     assert [c["field"] for c in changes] == ["a", "b"]
+
+
+def test_a_field_left_as_proposed_is_not_checked_again() -> None:
+    # A masked run stores "[PHONE]", which no longer matches the pattern the agent's answer met.
+    schema = {
+        "type": "object",
+        "properties": {
+            "phone": {"type": "string", "pattern": "^[0-9 +]+$"},
+            "note": {"type": "string"},
+        },
+    }
+    proposal = {"phone": "[PHONE]", "note": "call"}
+    corrected, changes = apply_correction(schema, ["note"], proposal, {"note": "call tomorrow"})
+    assert corrected == {"phone": "[PHONE]", "note": "call tomorrow"}
+    assert [c["field"] for c in changes] == ["note"]
+
+
+def test_a_changed_field_that_breaks_the_pattern_is_still_refused() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"phone": {"type": "string", "pattern": "^[0-9 +]+$"}},
+    }
+    with pytest.raises(CorrectionError) as e:
+        apply_correction(schema, None, {"phone": "123"}, {"phone": "abc"})
+    assert e.value.code == "invalid_values" and e.value.extra["problems"][0].startswith("phone:")

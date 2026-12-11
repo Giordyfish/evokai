@@ -2230,6 +2230,7 @@ export const en = {
   'ap.emptyValue': 'Empty',
   'ap.readOnly': 'Not editable in this step',
   'ap.invalidJson': 'Not valid JSON',
+  'ap.enterNumber': 'Enter a number',
   'perms.g.workflows': 'Workflows',
   'perms.g.workflowsNote': 'Whether workflows run, and whether their tool steps may change data without a person deciding.',
   'perms.workflowsAll': 'Workflows',

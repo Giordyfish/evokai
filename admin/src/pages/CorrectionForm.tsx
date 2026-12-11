@@ -7,7 +7,7 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 
-import { fieldControl, isText, nullable, propsOf, shownValue, type Change } from '../correction'
+import { fieldControl, isText, nullable, propsOf, readJson, readNumber, shownValue, type Change } from '../correction'
 import { Field, Switch } from '../ui'
 import { t } from '../i18n'
 
@@ -30,6 +30,8 @@ export function CorrectionForm(p: {
   onChange: (v: unknown) => void
   problems: string[]
   idPrefix: string
+  /** Told when a field holds what cannot be sent (a cleared required number, JSON that does not parse). */
+  onValidity: (path: string, ok: boolean) => void
 }) {
   if (isText(p.schema)) {
     const id = `${p.idPrefix}-text`
@@ -49,6 +51,7 @@ export function CorrectionForm(p: {
       problems={p.problems}
       path=""
       idPrefix={p.idPrefix}
+      onValidity={p.onValidity}
     />
   )
 }
@@ -62,6 +65,7 @@ function Group(p: {
   problems: string[]
   path: string
   idPrefix: string
+  onValidity: (path: string, ok: boolean) => void
 }) {
   const set = (name: string, v: unknown) => p.onChange({ ...p.value, [name]: v })
   return (
@@ -94,6 +98,7 @@ function Group(p: {
                 problems={p.problems}
                 path={path}
                 idPrefix={p.idPrefix}
+                onValidity={p.onValidity}
               />
             </Field>
           )
@@ -125,17 +130,19 @@ function Group(p: {
         }
         if (control === 'number')
           return (
-            <Field key={name} label={label} id={id} hint={hint} changed={changed} error={error}>
-              <input
-                id={id}
-                class="in"
-                type="number"
-                step={prop.type === 'integer' || (Array.isArray(prop.type) && prop.type.includes('integer')) ? 1 : 'any'}
-                value={typeof value === 'number' ? String(value) : ''}
-                placeholder={nullable(prop) ? t('ap.emptyValue') : undefined}
-                onInput={(e) => set(name, e.currentTarget.value === '' ? (nullable(prop) ? null : undefined) : Number(e.currentTarget.value))}
-              />
-            </Field>
+            <NumberField
+              key={name}
+              id={id}
+              label={label}
+              hint={hint}
+              value={value}
+              integer={prop.type === 'integer' || (Array.isArray(prop.type) && prop.type.includes('integer'))}
+              nullable={nullable(prop)}
+              changed={changed}
+              error={error}
+              onChange={(v) => set(name, v)}
+              onValidity={(ok) => p.onValidity(path, ok)}
+            />
           )
         if (control === 'text' || control === 'textarea') {
           const text = typeof value === 'string' ? value : ''
@@ -150,14 +157,51 @@ function Group(p: {
             </Field>
           )
         }
-        return <JsonField key={name} id={id} label={label} hint={hint} value={value} changed={changed} error={error} onChange={(v) => set(name, v)} />
+        return <JsonField key={name} id={id} label={label} hint={hint} value={value} changed={changed} error={error} onChange={(v) => set(name, v)} onValidity={(ok) => p.onValidity(path, ok)} />
       })}
     </div>
   )
 }
 
-/** A field edited as JSON: what is typed stays as typed until it parses. */
-function JsonField(p: { id: string; label: ComponentChildren; hint?: string; value: unknown; changed: boolean; error: string | null; onChange: (v: unknown) => void }) {
+type FieldProps = {
+  id: string
+  label: ComponentChildren
+  hint?: string
+  value: unknown
+  changed: boolean
+  error: string | null
+  onChange: (v: unknown) => void
+  onValidity: (ok: boolean) => void
+}
+
+/** A number: what is typed stays as typed; a cleared required number blocks the approval instead of vanishing. */
+function NumberField(p: FieldProps & { integer: boolean; nullable: boolean }) {
+  const [text, setText] = useState(() => (typeof p.value === 'number' ? String(p.value) : ''))
+  const [bad, setBad] = useState(false)
+  return (
+    <Field label={p.label} id={p.id} hint={p.hint} changed={p.changed} error={bad ? t('ap.enterNumber') : p.error}>
+      <input
+        id={p.id}
+        class="in"
+        type="number"
+        step={p.integer ? 1 : 'any'}
+        value={text}
+        placeholder={p.nullable ? t('ap.emptyValue') : undefined}
+        onInput={(e) => {
+          const raw = e.currentTarget.value
+          setText(raw)
+          const read = readNumber(raw, p.nullable)
+          if (read.ok) p.onChange(read.value)
+          setBad(!read.ok)
+          p.onValidity(read.ok)
+        }}
+      />
+    </Field>
+  )
+}
+
+/** A field edited as JSON: what is typed stays as typed; while it does not parse, the approval waits. */
+function JsonField(p: FieldProps) {
   const [text, setText] = useState(() => (p.value === undefined ? '' : JSON.stringify(p.value, null, 2)))
   const [bad, setBad] = useState(false)
   return (
@@ -170,12 +214,10 @@ function JsonField(p: { id: string; label: ComponentChildren; hint?: string; val
         onInput={(e) => {
           const raw = e.currentTarget.value
           setText(raw)
-          try {
-            p.onChange(JSON.parse(raw))
-            setBad(false)
-          } catch {
-            setBad(true)
-          }
+          const read = readJson(raw)
+          if (read.ok) p.onChange(read.value)
+          setBad(!read.ok)
+          p.onValidity(read.ok)
         }}
       />
     </Field>

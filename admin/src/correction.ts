@@ -62,3 +62,22 @@ export function changedValues(before: unknown, after: unknown): Json | string {
 
 /** A value as the list of changes shows it. */
 export const shownValue = (v: unknown): string => (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v))
+
+/** What a field's input reads: a value to put in the draft, or `ok: false` when it cannot go to the service. */
+export type Read = { ok: true; value: unknown } | { ok: false }
+
+/** A number input: empty is null on a nullable field and invalid otherwise (never `undefined`, which JSON drops). */
+export function readNumber(raw: string, isNullable: boolean): Read {
+  if (raw.trim() === '') return isNullable ? { ok: true, value: null } : { ok: false }
+  const n = Number(raw)
+  return Number.isFinite(n) ? { ok: true, value: n } : { ok: false }
+}
+
+/** A JSON field: what does not parse is invalid, so the last value that did is never sent in its place. */
+export function readJson(raw: string): Read {
+  try {
+    return { ok: true, value: JSON.parse(raw) }
+  } catch {
+    return { ok: false }
+  }
+}

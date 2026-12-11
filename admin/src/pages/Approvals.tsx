@@ -56,6 +56,10 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
   const [correcting, setCorrecting] = useState(false)
   const [draft, setDraft] = useState<unknown>(() => a.edit?.proposal)
   const [problems, setProblems] = useState<string[]>([])
+  const [invalid, setInvalid] = useState<string[]>([])
+  const blocked = correcting && invalid.length > 0
+  const onValidity = (path: string, ok: boolean) =>
+    setInvalid((xs) => (ok ? xs.filter((x) => x !== path) : xs.includes(path) ? xs : [...xs, path]))
   const changes = a.edit && correcting ? diffValues(a.edit.proposal, draft) : []
   const decide = async (decision: 'approve' | 'reject', e: Event, corrected = false) => {
     const btn = e.currentTarget as Element
@@ -128,7 +132,10 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
       </p>
       {a.status === 'pending' && a.edit ? (
         <div class="corr-box">
-          <Btn kind="ghost" onClick={() => setCorrecting(!correcting)}>
+          <Btn kind="ghost" onClick={() => {
+              setCorrecting(!correcting)
+              setInvalid([])
+            }}>
             {correcting ? t('ap.correctClose') : t('ap.correct')}
           </Btn>
           {correcting ? (
@@ -142,6 +149,7 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
                 onChange={setDraft}
                 problems={problems}
                 idPrefix={`ap-${a.id}`}
+                onValidity={onValidity}
               />
               <Changes changes={changes} />
             </>
@@ -163,11 +171,11 @@ function Card({ app, a, onDecided }: { app: ConsoleApplication; a: WorkflowAppro
             {t('ap.reject')}
           </Btn>
           {changes.length ? (
-            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} onClick={(e) => void decide('approve', e, true)}>
+            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} disabled={blocked} onClick={(e) => void decide('approve', e, true)}>
               {t('ap.approveCorrected')}
             </Btn>
           ) : (
-            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} onClick={(e) => void decide('approve', e)}>
+            <Btn kind="pri" fx="confirm" busy={busy === 'approve' ? t('ap.approving') : false} disabled={blocked} onClick={(e) => void decide('approve', e)}>
               {t('ap.approve')}
             </Btn>
           )}

@@ -330,7 +330,7 @@ steps:
     kind: approval
     question: "Send the overdue returns reminder to {{ steps.status.output.customers | length }} customers?"
     details:
-      message: "{{ steps.draft.output.text }}"
+      message: "{{ steps.draft.output }}"
     edit: {from: draft}
     approvers: {roles: [operator]}
     timeout_seconds: 259200

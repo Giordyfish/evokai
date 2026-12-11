@@ -2228,6 +2228,7 @@ export const it: Messages = {
   'ap.emptyValue': 'Vuoto',
   'ap.readOnly': 'Non modificabile in questo passo',
   'ap.invalidJson': 'JSON non valido',
+  'ap.enterNumber': 'Inserisci un numero',
   'perms.g.workflows': 'Workflow',
   'perms.g.workflowsNote': 'Se i workflow girano, e se i loro passi con strumenti possono cambiare dati senza la decisione di una persona.',
   'perms.workflowsAll': 'Workflow',

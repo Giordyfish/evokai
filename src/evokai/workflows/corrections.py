@@ -37,9 +37,25 @@ def _is_text(schema: dict[str, Any]) -> bool:
     return schema.get("type") == "string"
 
 
-def _problems(schema: dict[str, Any], value: Any, root: str) -> list[str]:
+def _problems(
+    schema: dict[str, Any], value: Any, root: str, sent: set[str] | None = None
+) -> list[str]:
+    """The schema's problems with ``value``, each prefixed with its path.
+
+    With ``sent``, a problem inside a top-level field the approver did not send is left out: the
+    agent's answer already met the schema there, and a masked run stores placeholders (``[PHONE]``)
+    that may no longer match a pattern the approver cannot change.
+
+    Returns:
+        One ``path: message`` line per problem, in path order.
+    """
     errors = sorted(
-        Draft202012Validator(schema).iter_errors(value), key=lambda e: list(e.absolute_path)
+        (
+            e
+            for e in Draft202012Validator(schema).iter_errors(value)
+            if sent is None or not e.absolute_path or e.absolute_path[0] in sent
+        ),
+        key=lambda e: list(e.absolute_path),
     )
     return [f"{'.'.join(str(p) for p in e.absolute_path) or root}: {e.message}" for e in errors]
 
@@ -84,7 +100,7 @@ def apply_correction(
             raise CorrectionError("field_not_editable", refused)
     before = proposal if isinstance(proposal, dict) else {}
     corrected = {**before, **values}
-    problems = _problems(schema, corrected, "values")
+    problems = _problems(schema, corrected, "values", set(values))
     if problems:
         raise CorrectionError("invalid_values", problems)
     keys = order + [k for k in values if k not in order]

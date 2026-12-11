@@ -1,5 +1,5 @@
 /** Correcting an agent's proposal before approving: the control of each field, what changed, what is sent. */
-import { changedValues, diffValues, fieldControl, nullable } from '../src/correction'
+import { changedValues, diffValues, fieldControl, nullable, readJson, readNumber } from '../src/correction'
 
 describe('fieldControl', () => {
   it('maps each schema to its control', () => {
@@ -42,5 +42,24 @@ describe('changedValues', () => {
   it('sends only the changed fields, or the whole text', () => {
     expect(changedValues({ a: 1, b: 2 }, { a: 1, b: 3 })).toEqual({ b: 3 })
     expect(changedValues('Hi', 'Hello')).toBe('Hello')
+  })
+})
+
+describe('readNumber', () => {
+  it('reads a number, and an empty field as null only when the field is nullable', () => {
+    expect(readNumber('4', false)).toEqual({ ok: true, value: 4 })
+    expect(readNumber('-1.5', false)).toEqual({ ok: true, value: -1.5 })
+    expect(readNumber('', true)).toEqual({ ok: true, value: null })
+    // a required number cleared (or a browser's "" for "-" or "1e") is invalid, never undefined
+    expect(readNumber('', false)).toEqual({ ok: false })
+    expect(readNumber('  ', false)).toEqual({ ok: false })
+  })
+})
+
+describe('readJson', () => {
+  it('reads JSON, and refuses what does not parse instead of keeping the last value', () => {
+    expect(readJson('["a","c"]')).toEqual({ ok: true, value: ['a', 'c'] })
+    expect(readJson('["a","c"')).toEqual({ ok: false })
+    expect(readJson('')).toEqual({ ok: false })
   })
 })
