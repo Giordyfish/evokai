@@ -8,6 +8,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- Fewer database round trips per request: on a deployment whose database is in another region (25 ms away) they were
+  almost all of a request's time. Measured on Postgres with the same requests a chat panel makes (warm), before and
+  after: `POST /v1/session-tokens` 37 to 11, `GET /v1/session` 43 to 6, `GET /v1/session/conversation` 31 to 5,
+  `GET /v1/session/connections` 36 to 5, one chat message 174 to 48.
+  - A pooled connection is checked before use only after `EVOKAI_DATABASE_PING_AFTER_IDLE_SECONDS` (default 30) of
+    idleness, instead of at every checkout (three round trips each on asyncpg); a stale one is still replaced before
+    use. `0` restores the check at every use.
+  - Reads on the hot paths run without a transaction (one round trip instead of three): under Postgres's read
+    committed isolation each statement sees what it saw inside one.
+  - A session request reads its application once (the row its token was checked against), a conversation's time to
+    live comes with its row, and a turn's events and the session's last event number are written in one transaction.
+  - `scripts/db-roundtrips.sh` prints each request's round trips and the code that makes them, and
+    `tests/test_db_roundtrips.py` fails when a request goes over its budget (Postgres runs only).
+
 ## [0.9.0] - 2026-12-11
 
 ### Added

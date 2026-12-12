@@ -70,7 +70,7 @@ class Candidates(BaseModel):
 async def _server(svc: Services, s: SessionPrincipal) -> Any:
     if s.claims.voice_engine != "server":
         raise Conflict("This session uses browser voice.", code="voice_engine")
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise NotFound()
     grants = await grants_of(svc.store, app)
