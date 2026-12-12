@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-12
+
 ### Changed
 
 - Fewer database round trips per request: on a deployment whose database is in another region (25 ms away) they were
