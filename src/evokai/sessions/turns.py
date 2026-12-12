@@ -353,7 +353,8 @@ class TurnEngine:
         """
         c = inp.principal.claims
         who = inp.principal.who
-        app = await self.store.applications.get(c.application_id)
+        # A request's principal carries the application its token was checked against.
+        app = inp.principal.app or await self.store.applications.get(c.application_id)
         if app is None:
             raise Unauthorized()
         grants = await grants_of(self.store, app)

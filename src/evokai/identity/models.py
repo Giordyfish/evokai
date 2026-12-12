@@ -10,6 +10,7 @@ Two kinds of callers:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from evokai.core.security import SessionClaims
 from evokai.db.repositories import Who
@@ -65,6 +66,10 @@ class SessionPrincipal:
 
     claims: SessionClaims
     origins: list[str] = field(default_factory=list)
+    app: Any = field(default=None, compare=False, repr=False)
+    """The application row read when the token was checked, for the rest of that one request
+    (it need not be read again). None where the principal outlives a request (a socket): the
+    application is read when it is needed."""
 
     @property
     def who(self) -> Who:

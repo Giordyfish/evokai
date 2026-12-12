@@ -49,7 +49,7 @@ async def info(svc: Svc, s: Sess) -> dict[str, Any]:
         Session info.
     """
     c = s.claims
-    app = await svc.store.applications.get(c.application_id)
+    app = s.app or await svc.store.applications.get(c.application_id)
     # After a handoff the conversation goes on with another agent than the token's.
     conv = await svc.store.sessions.get(s.who, c.conversation_id)
     agent = conv.agent_name if conv is not None else c.agent
@@ -124,7 +124,7 @@ async def takes_attachments(svc: Services, authorization: str | None) -> bool:
         return False
     try:
         s = await svc.auth.session(token)
-        app = await svc.store.applications.get(s.claims.application_id)
+        app = s.app or await svc.store.applications.get(s.claims.application_id)
         if app is None:
             return False
         grants = await grants_of(svc.store, app)
@@ -285,7 +285,7 @@ async def events(svc: Svc, s: Sess, after: Annotated[int, Query(ge=0)] = 0) -> d
     sess = await svc.store.sessions.get(s.who, s.claims.conversation_id)
     if not sess:
         return {"events": []}
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     storage = sess.storage_mode or (app.storage_mode if app else "evokai")
     channel = await svc.hub.get(sess.id, persist=storage == "evokai")
     return {"events": await channel.replay(after)}
@@ -665,7 +665,7 @@ async def report_bug(body: BugReportBody, svc: Svc, s: Sess) -> dict[str, str]:
 
 
 async def _memory_app(svc: Services, s: SessionPrincipal) -> Any:
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise NotFound()
     return app
