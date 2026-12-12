@@ -174,7 +174,7 @@ class ApplicationRepository(_Repo):
         Returns:
             The application or None.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             return await s.get(m.Application, application_id)
 
     async def create(
@@ -312,7 +312,7 @@ class ApplicationRepository(_Repo):
         Returns:
             The key row or None.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             return await s.get(m.ApiKey, key_id)
 
     async def update_key(self, key_id: str, *, label: str, email: str | None) -> None:
@@ -587,7 +587,7 @@ class McpServerRepository(_Repo):
         Returns:
             Records ordered by name.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             r = m.McpServerRecord
             q = sa.select(r).where(r.application_id == application_id).order_by(r.name)
             return list((await s.execute(q)).scalars().all())
@@ -664,7 +664,7 @@ class SkillRepository(_Repo):
         Returns:
             Records ordered by name.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             r = m.SkillRecord
             q = sa.select(r).where(r.application_id == application_id).order_by(r.name)
             return list((await s.execute(q)).scalars().all())
@@ -682,7 +682,7 @@ class SkillRepository(_Repo):
             Skill name to (path, size, title), by path.
         """
         out: dict[str, list[tuple[str, int, str]]] = {}
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             f = m.SkillFileRecord
             q = (
                 sa
@@ -805,7 +805,7 @@ class CredentialRepository(_Repo):
         Returns:
             The encrypted value, or None if missing or expired.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             c = m.SessionCredential
             q = sa.select(c.encrypted).where(
                 c.token_id == token_id, c.application_id == application_id, c.expires_at > utcnow()
@@ -832,16 +832,24 @@ class SessionRepository(_Repo):
         Returns:
             The session or None.
         """
-        async with self.db.session() as s:
-            q = sa.select(m.Session).where(
-                m.Session.id == session_id,
-                m.Session.application_id == w.application_id,
-                m.Session.subject == w.subject,
+        a = m.Application
+        async with self.db.read() as s:
+            # The application's time to live comes with the row: one round trip, not two.
+            q = (
+                sa
+                .select(m.Session, a.conversation_ttl_days, a.storage_mode)
+                .outerjoin(a, a.id == m.Session.application_id)
+                .where(
+                    m.Session.id == session_id,
+                    m.Session.application_id == w.application_id,
+                    m.Session.subject == w.subject,
+                )
             )
-            sess = (await s.execute(q)).scalar_one_or_none()
-            if sess is None:
+            row = (await s.execute(q)).first()
+            if row is None:
                 return None
-            cutoff, app_mode = await _cutoff(s, w.application_id)
+            sess = row[0]
+            cutoff, app_mode = _cutoff_of(row[1], row[2])
             expired = (
                 cutoff is not None
                 and (sess.storage_mode or app_mode) == "evokai"
@@ -855,7 +863,7 @@ class SessionRepository(_Repo):
         Returns:
             True if the id is taken.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = sa.select(m.Session.id).where(m.Session.id == session_id)
             return (await s.execute(q)).scalar_one_or_none() is not None
 
@@ -1032,7 +1040,7 @@ class SessionRepository(_Repo):
         Returns:
             The thread.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = sa.select(m.Thread).where(m.Thread.session_id == session_id)
             return (await s.execute(q)).scalar_one()
 
@@ -1264,12 +1272,6 @@ class SessionRepository(_Repo):
                 sess.status = "closed"
             return sess.exit_attempts
 
-    async def set_last_seq(self, session_id: str, seq: int) -> None:
-        """Record the last event number sent."""
-        async with self.db.session() as s:
-            q = sa.update(m.Session).where(m.Session.id == session_id)
-            await s.execute(q.values(last_seq=seq, updated_at=utcnow()))
-
 
 class AttachmentRepository(_Repo):
     """Files attached to chat messages (``evokai.attachments``), by owner and conversation."""
@@ -1413,7 +1415,7 @@ class MessageRepository(_Repo):
         Returns:
             Messages.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(m.Message)
@@ -1436,7 +1438,7 @@ class MessageRepository(_Repo):
         Returns:
             Messages.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(m.Message)
@@ -1490,7 +1492,7 @@ class SummaryRepository(_Repo):
         Returns:
             The row, or None.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = sa.select(m.ConversationSummary).where(
                 m.ConversationSummary.session_id == session_id,
                 m.ConversationSummary.application_id == w.application_id,
@@ -1588,7 +1590,7 @@ class TurnRepository(_Repo):
         Returns:
             The count.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(sa.func.count())
@@ -1661,10 +1663,12 @@ class EventRepository(_Repo):
     """Persisted events, for replay."""
 
     async def append(self, session_id: str, rows: list[dict[str, Any]]) -> None:
-        """Store events."""
+        """Store events and record the last one's number on the session, in one transaction."""
         if not rows:
             return
         async with self.db.session() as s:
+            q = sa.update(m.Session).where(m.Session.id == session_id)
+            await s.execute(q.values(last_seq=rows[-1]["seq"], updated_at=utcnow()))
             s.add_all([
                 m.Event(
                     session_id=session_id,
@@ -1698,7 +1702,7 @@ class EventRepository(_Repo):
         Returns:
             0 when there are none.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = sa.select(sa.func.coalesce(sa.func.max(m.Event.seq), 0)).where(
                 m.Event.session_id == session_id
             )
@@ -1714,7 +1718,7 @@ class PendingRepository(_Repo):
         Returns:
             The pending action or None.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             p = m.PendingAction
             q = (
                 sa
@@ -1876,7 +1880,7 @@ class UsageRepository(_Repo):
                 sa.func.coalesce(sa.func.sum(sa.case((cond, u.cost_micro_usd), else_=zero)), 0)
             )
         first = min(start for start, _ in windows.values())
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = sa.select(*cols).where(
                 u.application_id == w.application_id, u.created_at >= first, u.kind != "eval"
             )
@@ -2219,7 +2223,7 @@ class GrantRepository(_Repo):
         Returns:
             Rows by kind and name.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             g = m.Grant
             q = sa.select(g).where(g.application_id == application_id).order_by(g.kind, g.name)
             return list((await s.execute(q)).scalars().all())
@@ -3332,10 +3336,19 @@ async def _cutoff(s: Any, application_id: str) -> tuple[datetime | None, str]:
     row = (await s.execute(q)).first()
     if row is None:
         return None, "evokai"
-    mode = str(row[1] or "evokai")
-    if not row[0]:
+    return _cutoff_of(row[0], row[1])
+
+
+def _cutoff_of(ttl_days: int | None, storage_mode: str | None) -> tuple[datetime | None, str]:
+    """``_cutoff`` from the application's two columns, read with another row.
+
+    Returns:
+        The cutoff (None without a time to live) and the application's storage mode.
+    """
+    mode = str(storage_mode or "evokai")
+    if not ttl_days:
         return None, mode
-    return utcnow() - timedelta(days=int(row[0])), mode
+    return utcnow() - timedelta(days=int(ttl_days)), mode
 
 
 def _stored_here(app_mode: str) -> Any:

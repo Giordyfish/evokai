@@ -26,7 +26,7 @@ import logging
 import secrets
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect
@@ -118,7 +118,7 @@ def _dropped(engine: str, where: str, count: int = 1) -> None:
 
 async def _context(svc: Services, s: SessionPrincipal) -> tuple[Any, Any, Any, Any]:
     c = s.claims
-    app = await svc.store.applications.get(c.application_id)
+    app = s.app or await svc.store.applications.get(c.application_id)
     if app is None:
         raise NotFound()
     sess = await svc.store.sessions.get(s.who, c.conversation_id)
@@ -551,7 +551,8 @@ async def _ws_principal(svc: Services, ws: WebSocket) -> SessionPrincipal:
     origin = ws.headers.get("origin")
     if not (origin and same_origin(ws, origin)) and not origin_allowed(origin, principal.origins):
         raise _Refused(4403, "origin")
-    return principal
+    # The socket lives for minutes: its turns read the application afresh, not this copy.
+    return replace(principal, app=None)
 
 
 async def _refuse(ws: WebSocket, code: int, reason: str) -> None:

@@ -53,7 +53,7 @@ class ConnectionRepository:
         Returns:
             Connections by provider.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(m.OAuthConnection)
@@ -203,7 +203,7 @@ class ConnectionRepository:
         Returns:
             Apps by provider.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(m.OAuthApp)

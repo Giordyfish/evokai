@@ -88,7 +88,7 @@ async def my_connections(svc: Svc, s: Sess) -> dict[str, Any]:
     Raises:
         NotFound: The application is gone.
     """
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise NotFound()
     return {"connections": await svc.connections.view(app, s.claims.subject)}
@@ -108,7 +108,7 @@ async def start_connection(
     Raises:
         NotFound: The application is gone or has no such provider.
     """
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise NotFound()
     return await svc.connections.start(

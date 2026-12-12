@@ -91,7 +91,6 @@ class SessionChannel:
             if not rows:
                 return
             await self.store.events.append(self.session_id, rows)
-            await self.store.sessions.set_last_seq(self.session_id, rows[-1]["seq"])
 
     async def replay(self, after: int) -> list[dict[str, Any]]:
         """Events after a number, persisted first.

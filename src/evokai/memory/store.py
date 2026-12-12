@@ -68,7 +68,7 @@ class MemoryRepository:
         Returns:
             Rows.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             r = m.Memory
             q = (
                 sa
@@ -89,7 +89,7 @@ class MemoryRepository:
         Returns:
             Rows.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             r = m.Memory
             q = (
                 sa
@@ -242,7 +242,7 @@ class MemoryRepository:
         Returns:
             The row or None.
         """
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             c = m.MemoryConsent
             q = sa.select(c).where(c.application_id == w.application_id, c.subject == w.subject)
             return (await s.execute(q)).scalar_one_or_none()

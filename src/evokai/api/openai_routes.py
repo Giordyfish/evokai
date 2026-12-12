@@ -113,7 +113,7 @@ async def caller(request: Request) -> Caller:
             raise Unauthorized()
         return Caller(app=app)
     s = await deps.session(request)
-    app = await svc.store.applications.get(s.claims.application_id)
+    app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise Unauthorized()
     return Caller(app=app, session=s)

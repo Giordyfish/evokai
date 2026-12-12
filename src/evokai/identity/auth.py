@@ -250,7 +250,7 @@ class Authenticator:
             raise Unauthorized("Application not active.", code="application")
         if claims.issued_at <= await self._revoked_at(claims.application_id, claims.subject):
             raise Unauthorized("Session revoked.", code="token")
-        return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []))
+        return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
 
 
 def bearer(authorization: str | None) -> str | None:
