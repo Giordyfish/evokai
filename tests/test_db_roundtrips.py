@@ -82,11 +82,11 @@ agents:
 """
 
 BUDGETS = {
-    "POST /v1/session-tokens": 12,  # 37 on 0.9.0
-    "GET /v1/session": 7,  # 43
-    "GET /v1/session/conversation": 6,  # 31
-    "GET /v1/session/connections": 6,  # 36
-    "POST /v1/session/chat": 52,  # 174
+    "POST /v1/session-tokens": 7,  # 37 on 0.9.0, 11 on 0.9.1
+    "GET /v1/session": 7,  # 43, 6
+    "GET /v1/session/conversation": 6,  # 31, 5
+    "GET /v1/session/connections": 6,  # 36, 5
+    "POST /v1/session/chat": 31,  # 174, 47
 }
 """The most round trips each request may make, warm (after ``WARM_ROUNDS``)."""
 
@@ -164,8 +164,10 @@ async def test_a_panel_opening_and_a_message_stay_within_their_round_trip_budget
 PHASES = ("started", "first text", "done", "after done")
 
 TURN_BUDGETS = {
-    "a second message": {"started": 99, "first text": 99, "done": 99, "after done": 99},
-    "a message with a tool call": {"started": 99, "first text": 99, "done": 99, "after done": 99},
+    # 0.9.1: 8, 23, 36 and 7 after done (194, 562, 875 and 1042 ms at 23 ms a round trip).
+    "a second message": {"started": 6, "first text": 17, "done": 20, "after done": 10},
+    # 0.9.1: 14, 43, 56 and 7 after done (337, 1047, 1360 and 1529 ms).
+    "a message with a tool call": {"started": 6, "first text": 21, "done": 24, "after done": 10},
 }
 """The most round trips each phase of a warm turn may make (counted from the request)."""
 

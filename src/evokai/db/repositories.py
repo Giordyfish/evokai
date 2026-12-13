@@ -788,8 +788,8 @@ class CredentialRepository(_Repo):
     async def put(
         self, token_id: str, application_id: str, encrypted: str, expires_at: datetime
     ) -> None:
-        """Store a credential."""
-        async with self.db.session() as s:
+        """Store a credential (one statement)."""
+        async with self.db.write() as s:
             s.add(
                 m.SessionCredential(
                     token_id=token_id,
@@ -821,6 +821,29 @@ class CredentialRepository(_Repo):
         async with self.db.session() as s:
             q = sa.delete(m.SessionCredential).where(m.SessionCredential.expires_at <= utcnow())
             return _rowcount(await s.execute(q))
+
+
+def _row(obj: Any) -> dict[str, Any]:
+    """The values the ORM would insert for a new object, its Python defaults filled in.
+
+    The columns set on the object (None included: a JSON column then stores JSON null, as the
+    ORM does), and the columns with a Python default, which is also set on the object. A column
+    neither set nor with such a default is left out (the database's default or NULL).
+
+    Returns:
+        By attribute name, the value to insert.
+    """
+    state = obj.__dict__
+    row: dict[str, Any] = {}
+    for attr in sa.inspect(type(obj)).column_attrs:
+        col = attr.columns[0]
+        if attr.key in state:
+            row[attr.key] = state[attr.key]
+        elif col.default is not None and (col.default.is_scalar or col.default.is_callable):
+            value = col.default.arg if col.default.is_scalar else col.default.arg(None)
+            setattr(obj, attr.key, value)
+            row[attr.key] = value
+    return row
 
 
 class SessionRepository(_Repo):
@@ -981,23 +1004,30 @@ class SessionRepository(_Repo):
         Returns:
             The session and its thread.
         """
+        sess = m.Session(
+            id=session_id or new_id(),
+            application_id=w.application_id,
+            subject=w.subject,
+            tags=tags,
+            agent_name=agent_name,
+            agent_version=agent_version,
+            title=(title or DEFAULT_TITLE)[:120],
+            consent=consent,
+            exit_code_hash=exit_code_hash,
+            voice_engine=voice_engine,
+            storage_mode=storage_mode,
+            prompt_options=prompt_options,
+            client_tools=client_tools,
+        )
+        thread = m.Thread(id=new_id(), session_id=sess.id)
+        if self.db.engine.dialect.name == "postgresql":
+            # One statement, the session's insert a CTE of the thread's: one round trip
+            # instead of four (BEGIN, two INSERTs, COMMIT), as atomic as the transaction.
+            new_session = sa.insert(m.Session).values(_row(sess)).cte("new_session")
+            async with self.db.write() as s:
+                await s.execute(sa.insert(m.Thread).values(_row(thread)).add_cte(new_session))
+            return sess, thread
         async with self.db.session() as s:
-            sess = m.Session(
-                id=session_id or new_id(),
-                application_id=w.application_id,
-                subject=w.subject,
-                tags=tags,
-                agent_name=agent_name,
-                agent_version=agent_version,
-                title=(title or DEFAULT_TITLE)[:120],
-                consent=consent,
-                exit_code_hash=exit_code_hash,
-                voice_engine=voice_engine,
-                storage_mode=storage_mode,
-                prompt_options=prompt_options,
-                client_tools=client_tools,
-            )
-            thread = m.Thread(id=new_id(), session_id=sess.id)
             s.add_all([sess, thread])
             return sess, thread
 

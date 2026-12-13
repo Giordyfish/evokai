@@ -30,10 +30,11 @@ async def together(*aws: Awaitable[Any]) -> tuple[Any, ...]:
     except BaseException:
         await cancel(*tasks)
         raise
-    failed = [t for t in tasks if t.done() and not t.cancelled() and t.exception() is not None]
-    if failed:
-        await cancel(*tasks)
-        raise failed[0].exception()  # type: ignore[misc]
+    for t in tasks:
+        error = t.exception() if t.done() and not t.cancelled() else None
+        if error is not None:
+            await cancel(*tasks)
+            raise error
     return tuple(t.result() for t in tasks)
 
 

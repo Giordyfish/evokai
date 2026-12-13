@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -19,11 +20,12 @@ from evokai.agents.modules import (
 from evokai.api.deps import server_app, services
 from evokai.assistant.privacy import own_subject
 from evokai.audio.choice import SpeechChoice, check_speech, speech_view
+from evokai.core.aio import together
 from evokai.core.caps import CapSpec, caps_of, currency_of, rate_of, zone_of
 from evokai.core.caps import window as cap_window
 from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from evokai.core.security import hash_code
-from evokai.core.util import utcnow
+from evokai.core.util import new_id, utcnow
 from evokai.db.repositories import DEFAULT_TITLE, Who
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.i18n import is_language_tag
@@ -224,29 +226,35 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         mode = kept
     stored = (existing.prompt_options if existing else None) or {}
     options = await _prompt_options(svc, application, agent, grants, body, stored)
+    # The conversation's writes, the credential, the consent and the reads of the answer do not
+    # depend on each other: they go together, once the token (and its id) is minted.
+    writes: list[Awaitable[Any]] = []
     if existing:
         conversation_id = existing.id
         if existing.voice_engine != engine:
-            await svc.store.sessions.set_voice_engine(existing.id, engine)
+            writes.append(svc.store.sessions.set_voice_engine(existing.id, engine))
         if options is not None and options != stored:
-            await svc.store.sessions.set_prompt_options(existing.id, options)
+            writes.append(svc.store.sessions.set_prompt_options(existing.id, options))
         if session_tools is not None:
-            await svc.store.sessions.set_client_tools(existing.id, session_tools or None)
+            writes.append(svc.store.sessions.set_client_tools(existing.id, session_tools or None))
     else:
-        sess, _ = await svc.store.sessions.create(
-            who,
-            agent.name,
-            agent.version,
-            DEFAULT_TITLE,
-            body.tags,
-            consent=body.consent.model_dump(mode="json") if body.consent else None,
-            exit_code_hash=hash_code(body.exitCode) if body.exitCode else None,
-            voice_engine=engine,
-            storage_mode=mode,
-            prompt_options=options,
-            client_tools=session_tools or None,
+        conversation_id = new_id()
+        writes.append(
+            svc.store.sessions.create(
+                who,
+                agent.name,
+                agent.version,
+                DEFAULT_TITLE,
+                body.tags,
+                session_id=conversation_id,
+                consent=body.consent.model_dump(mode="json") if body.consent else None,
+                exit_code_hash=hash_code(body.exitCode) if body.exitCode else None,
+                voice_engine=engine,
+                storage_mode=mode,
+                prompt_options=options,
+                client_tools=session_tools or None,
+            )
         )
-        conversation_id = sess.id
     claims: dict[str, Any] = {
         "aud": app.application_id,
         "sub": body.subject,
@@ -272,23 +280,33 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         claims["grp"] = sorted(set(body.groups))
     token, exp, jti = svc.keyring.mint(claims, body.ttlSeconds)
     if body.forwardCredential:
-        await svc.store.credentials.put(
-            jti,
-            app.application_id,
-            svc.keyring.encrypt(body.forwardCredential),
-            datetime.fromtimestamp(exp, UTC),
+        writes.append(
+            svc.store.credentials.put(
+                jti,
+                app.application_id,
+                svc.keyring.encrypt(body.forwardCredential),
+                datetime.fromtimestamp(exp, UTC),
+            )
         )
-    if body.memoryConsent is not None and svc.memory is not None:
-        await svc.memory.set_consent(application, who, body.memoryConsent, "token")
-    caps = await cap_state(
-        svc.store,
-        application,
-        who,
-        utcnow(),
-        body.limits.model_dump(exclude_none=True) if body.limits else None,
+
+    async def memory() -> Any:
+        if body.memoryConsent is not None and svc.memory is not None:
+            await svc.memory.set_consent(application, who, body.memoryConsent, "token")
+        return await svc.memory.state(application, who)
+
+    caps, state, *_ = await together(
+        cap_state(
+            svc.store,
+            application,
+            who,
+            utcnow(),
+            body.limits.model_dump(exclude_none=True) if body.limits else None,
+        ),
+        memory(),
+        *writes,
     )
     return {
-        "memory": (await svc.memory.state(application, who)).view(),
+        "memory": state.view(),
         "token": token,
         "expiresAt": exp,
         "conversationId": conversation_id,

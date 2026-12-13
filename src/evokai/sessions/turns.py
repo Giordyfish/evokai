@@ -281,6 +281,25 @@ class _Cancelled(Exception):
     pass
 
 
+UI_ONLY = frozenset({"ui_navigate", "ui_chart", "ui_diagram"})
+"""The client tools that only show something (``client_tools.end_turn_after_ui``)."""
+
+
+def _answered_with_ui(response: ModelResponse, ok: dict[str, bool]) -> bool:
+    """Whether a step wrote an answer and called only tools that show it, all shown.
+
+    Returns:
+        True when the turn may end on it (``client_tools.end_turn_after_ui``).
+    """
+    calls = [p for p in response.parts if isinstance(p, ToolCallPart)]
+    wrote = any(isinstance(p, TextPart) and p.content.strip() for p in response.parts)
+    return (
+        wrote
+        and bool(calls)
+        and all(c.tool_name in UI_ONLY and ok.get(c.tool_call_id) for c in calls)
+    )
+
+
 class TurnEngine:
     """Runs turns. One instance per process."""
 
@@ -975,11 +994,14 @@ class TurnEngine:
                 w.stop()
             if said_waiting := sum(w.said for w in waits):
                 run.timings["waitPhrases"] = said_waiting  # how many, for the turn's record
+            # Its last messages (a turn that stopped early), its row and the usage of its calls are
+            # stored before ``done``: the next turn's caps count this one's spend, as before.
+            writes, run.writes = run.writes, []
             try:
-                await self._stored(run)  # a turn that stopped early: its last messages
+                await all_of(self._stored(run), *writes)
             except Exception as e:
-                log.warning(
-                    "messages_not_stored", extra={"turnId": run.turn_id, "error": error_class(e)}
+                log.error(
+                    "turn_writes_failed", extra={"turnId": run.turn_id, "error": error_class(e)}
                 )
             await self._drop_unkept(run, inp)
             try:
@@ -1017,15 +1039,12 @@ class TurnEngine:
             run.handle.answered = True
             emit(done)
 
-            async def finish() -> None:
-                # The turn's row is updated once it is written (``open``), and so is its usage.
-                writes, run.writes = run.writes, []
-                await all_of(*writes)
-                await self.store.turns.finish(run.turn_id, run.status, run.reason, run.timings)
-
             try:
                 await all_of(
-                    guard.flush(), self.store_trace(trace_row), run.channel.flush(), finish()
+                    guard.flush(),
+                    self.store_trace(trace_row),
+                    run.channel.flush(),
+                    self.store.turns.finish(run.turn_id, run.status, run.reason, run.timings),
                 )
             finally:
                 run.channel.persist_filter = None
@@ -2224,6 +2243,11 @@ class TurnEngine:
                             if any(e["type"] == "ask" for e in rs.events):
                                 run.reason = "ask"
                                 return
+                            if run.agent.client_tools.end_turn_after_ui and _answered_with_ui(
+                                response, rs.ok
+                            ):
+                                run.reason = "end_turn"
+                                return
                             if rs.tool_calls >= max_calls:
                                 emit({
                                     "type": "text",
@@ -2333,19 +2357,38 @@ class TurnEngine:
         figures: set[float] = rs.extra.setdefault("toolFigures", set())
         mutating = toolbox.mutating() | {n for n in app_names if guard.forced_confirmation(n)}
 
+        # ``reuse_read_only_answers``: a call the model repeats with the same arguments in the same
+        # turn, of a tool its server marks read-only, gets the answer it got the first time (the
+        # guard checks it as any call; its card shows as any call). Any other tool forgets them.
+        readable = (
+            {t.name for t in toolbox.tools if t.read_only is True} - mutating
+            if agent.reuse_read_only_answers
+            else set()
+        )
+        answered: dict[tuple[str, str], Any] = rs.extra.setdefault("answered", {})
+        rs.extra["readable"] = readable
+
         def app_tool(name: str) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
-                filler = (
-                    self._filler(agent, name, say)
-                    if inp.mode == "voice" and rs.confirm is None
-                    else None
-                )
-                try:
-                    r = await toolbox.call(name, args)
-                finally:
-                    if filler:
-                        filler.cancel()
+                same = (name, json.dumps(args, sort_keys=True, default=str))
+                if name in readable and same in answered:
+                    r = answered[same]
+                    if span is not None:
+                        span.set(reused=True)
+                else:
+                    filler = (
+                        self._filler(agent, name, say)
+                        if inp.mode == "voice" and rs.confirm is None
+                        else None
+                    )
+                    try:
+                        r = await toolbox.call(name, args)
+                    finally:
+                        if filler:
+                            filler.cancel()
+                    if name in readable and r.ok and not r.connect:
+                        answered[same] = r
                 emit({
                     "type": "tool",
                     "name": name,

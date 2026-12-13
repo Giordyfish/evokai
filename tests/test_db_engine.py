@@ -7,6 +7,7 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
@@ -163,9 +164,9 @@ async def test_a_write_of_one_statement_is_one_round_trip_and_commits(tmp_path: 
 
 async def test_the_pool_hands_out_its_last_used_connection_and_keeps_statements() -> None:
     db = Database(Settings(database_url="postgresql://u:p@db/x"))
-    pool = db.engine.pool
-    assert pool._pool.use_lifo is True  # type: ignore[attr-defined]
-    assert (pool.size(), pool._max_overflow) == (10, 10)  # type: ignore[attr-defined]
+    pool: Any = db.engine.pool
+    assert pool._pool.use_lifo is True
+    assert (pool.size(), pool._max_overflow) == (10, 10)
     await db.close()
     db = Database(
         Settings(
@@ -174,5 +175,6 @@ async def test_the_pool_hands_out_its_last_used_connection_and_keeps_statements(
             database_max_overflow=1,
         )
     )
-    assert (db.engine.pool.size(), db.engine.pool._max_overflow) == (3, 1)  # type: ignore[attr-defined]
+    pool = cast(Any, db.engine.pool)
+    assert (pool.size(), pool._max_overflow) == (3, 1)
     await db.close()
