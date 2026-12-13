@@ -8,6 +8,47 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-13
+
+### Added
+
+- `client_tools.end_turn_after_ui` (agent, off by default): a model step that wrote its answer and called only
+  `ui_navigate`, `ui_chart` or `ui_diagram` ends the turn once they are shown, without one more model call (about a
+  second less). Off by default because that call is where a model may comment on its chart.
+- `reuse_read_only_answers` (agent, off by default): a read-only MCP call the model repeats in the same turn, with the
+  same arguments and no other tool in between, gets the first call's answer instead of a second call to the server.
+  Off by default because a read-only tool may answer differently the second time.
+- `EVOKAI_DATABASE_POOL_SIZE` and `EVOKAI_DATABASE_MAX_OVERFLOW` (`10` and `10`; were SQLAlchemy's `5` and `10`).
+
+### Changed
+
+- A turn answers sooner: fewer database waits before the first text and before `done`, and none of the writes the
+  person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between Vita's app and its
+  database), a warm second message, 0.9.1 then now: started 194 to 76 ms, first text 562 to 208 ms, `done` 875 to
+  260 ms (round trips 8, 23, 36 to 5, 16, 19); a message with a tool call: started 337 to 76 ms, first text 1047 to
+  287 ms, `done` 1360 to 339 ms. One chat message 47 to 29 round trips, `POST /v1/session-tokens` 11 to 6. Nothing
+  else changes: the same checks of keys, revocations and grants on every request, the same rows, in the same order.
+  - The reads a turn needs (grants and conversation, credential, skills, instructions, memory, history) are made
+    together on at most a few connections instead of one after another; a conversation, its turn count and its
+    thread come in one read. What calls out or may write (the MCP servers, the prompt modules, recall) still starts
+    only once the person's message is accepted, and the caps are read right before each model call as before.
+  - One-statement writes run without a transaction (one round trip instead of three); a message and its
+    conversation's `updated_at` are one statement, and so are a new conversation and its thread.
+  - The messages between model steps and the usage of each call are stored in order in the background; the turn
+    waits for them before the caps are read again and before `done`, and a stopped turn no longer cancels them. The
+    trace, the security events and the turn's events are written right after `done`; the response ends once they
+    are stored.
+  - The pool hands out its most recently used connection (prepared statements are kept: 500 per connection) and
+    checks an idle one with one round trip instead of three.
+- An MCP server's tool list is reused for five minutes (was one) for the same server, as configured, and the same
+  forwarded credential (for a delegated connector, the same person). A failed call, a change to the application's
+  servers or a change to the server's configuration lists again; the grants filter the list at every turn as before.
+  On Vita a list took 1.7 to 2 s on the first turn of almost every conversation.
+- At start the service imports the model providers' modules and opens database connections in the background (the
+  first turn after a start took about a second more), and the connection to an Azure OpenAI endpoint stays open
+  for two minutes between calls (it was closed after five seconds of idleness, so a person's next message paid a
+  new TLS handshake).
+
 ## [0.9.1] - 2026-12-12
 
 ### Changed

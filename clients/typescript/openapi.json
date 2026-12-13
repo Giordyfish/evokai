@@ -321,6 +321,11 @@
             "title": "Prompt Cache",
             "type": "string"
           },
+          "reuse_read_only_answers": {
+            "default": false,
+            "title": "Reuse Read Only Answers",
+            "type": "boolean"
+          },
           "security": {
             "anyOf": [
               {
@@ -2047,6 +2052,11 @@
           "diagram": {
             "default": true,
             "title": "Diagram",
+            "type": "boolean"
+          },
+          "end_turn_after_ui": {
+            "default": false,
+            "title": "End Turn After Ui",
             "type": "boolean"
           },
           "memory": {
@@ -7574,7 +7584,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.9.1"
+    "version": "0.9.2"
   },
   "openapi": "3.1.0",
   "paths": {

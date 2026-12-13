@@ -224,6 +224,10 @@ class GuardedToolset(WrapperToolset[RunState]):
             spec = specs.get(name) or st.tools.get(name)
         args = guard.call_args(dict(tool_args or {}))
         st.args.setdefault(cid, args)
+        if name not in st.extra.get("readable", ()):
+            # Any other tool may change what a read-only one would answer: answers kept for
+            # ``reuse_read_only_answers`` are forgotten.
+            st.extra.get("answered", {}).clear()
         approved = ctx.tool_call_approved
         if not approved and not st.nested:
             st.tool_calls += 1

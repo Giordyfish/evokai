@@ -125,6 +125,11 @@ class ClientToolsDef(BaseModel):
     diagram: bool = True
     ask: bool = True
     memory: bool = True
+    end_turn_after_ui: bool = False
+    """A model step that wrote its answer and called only ``ui_navigate``, ``ui_chart`` or
+    ``ui_diagram`` ends the turn once they are shown, without one more model call (about a second
+    less). Off by default: that call is where a model comments on the chart it drew, and with
+    this on a model that would have done so does not."""
     custom: list[ClientToolDef] = Field(default_factory=list, max_length=32)
     """Client tools of the application's own (``docs/client-tools.md``)."""
 
@@ -289,6 +294,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "show_reasoning": False,
     "show_tool_args": False,
     "max_output_tokens": None,
+    "reuse_read_only_answers": False,
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -333,6 +339,12 @@ class AgentDef(BaseModel):
     confirm_values: dict[str, dict[str, str]] = Field(default_factory=dict)
     """Tables of words for ``{{map field "table"}}`` in the label templates."""
     max_tool_calls_per_turn: int = 6
+    reuse_read_only_answers: bool = False
+    """A call the model repeats in the same turn, same tool and same arguments, of a tool its
+    server marks read-only, gets the answer of the first call instead of a second call to the
+    server, as long as no other kind of tool ran in between (a model that lists the same records
+    twice saves a round trip). Off by default: a read-only tool may still answer differently the
+    second time (a status that changes, a page still loading)."""
     max_output_tokens: int | None = Field(default=None, ge=64, le=128_000)
     """The longest answer of one model call, in tokens; None inherits the application's
     ``max_output_tokens``, then the deployment's ``EVOKAI_MAX_OUTPUT_TOKENS``. A ``max_tokens`` in
@@ -503,6 +515,8 @@ class AgentDef(BaseModel):
                 ct.pop("custom", None)  # custom client tools came later
             if not ct.get("chart_from_tools"):
                 ct.pop("chart_from_tools", None)  # so did checked charts
+            if not ct.get("end_turn_after_ui"):
+                ct.pop("end_turn_after_ui", None)  # and the turn that ends on its UI tools
         voice = out.get("voice")
         if isinstance(voice, dict):
             # Wait phrases came later: an agent that sets none of them keeps its version.

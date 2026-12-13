@@ -137,7 +137,13 @@ class Settings(BaseSettings):
     database_ping_after_idle_seconds: float = Field(default=30.0, ge=0)
     """A pooled connection idle for longer than this is checked (a ping) before it is used again,
     and replaced if the check fails; one used more recently is not. 0 checks every time (each
-    check is up to three round trips, ``BEGIN``, a ping, ``ROLLBACK``)."""
+    check is one round trip on Postgres)."""
+    database_pool_size: int = Field(default=10, ge=1)
+    """Connections the pool keeps (not SQLite): opened when needed, the one used last reused first.
+    A turn reads several things at once, up to four connections."""
+    database_max_overflow: int = Field(default=10, ge=0)
+    """Connections the pool may open beyond ``database_pool_size`` for a moment (closed when
+    returned)."""
     db_ca_file: str | None = Field(
         default=None, validation_alias=AliasChoices("EVOKAI_DB_CA_FILE", "EVOKAI_DATABASE_CA_FILE")
     )

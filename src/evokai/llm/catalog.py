@@ -114,6 +114,38 @@ def _v1_base_url(endpoint: str) -> str | None:
     return None
 
 
+MODEL_KEEPALIVE_SECONDS = 120.0
+"""How long an idle connection to an Azure model endpoint is kept for the next call (the HTTP
+client's default is 5 seconds: a person's next message, seconds later, paid a new TCP and TLS
+handshake). Below the 4 minutes after which Azure's load balancers drop an idle connection."""
+
+_model_http: Any = None
+
+
+def model_http_client() -> Any:
+    """The HTTP client shared by the Azure OpenAI models: the SDK's defaults, longer keep-alive.
+
+    Built once per process (its TLS context too), the first time a model needs it or at start
+    (``evokai.warmup``).
+
+    Returns:
+        An ``httpx2.AsyncClient``.
+    """
+    global _model_http
+    if _model_http is None:
+        import httpx2
+        from openai import DefaultAsyncHttpxClient
+
+        _model_http = DefaultAsyncHttpxClient(
+            limits=httpx2.Limits(
+                max_connections=1000,
+                max_keepalive_connections=100,
+                keepalive_expiry=MODEL_KEEPALIVE_SECONDS,
+            )
+        )
+    return _model_http
+
+
 def azure_provider(
     base_url: str, api_version: str | None, key: str | None, *, http_client: Any = None
 ) -> Any:
@@ -149,6 +181,8 @@ def azure_provider(
     if v1 is None and not api_version:
         raise ConfigError(f"azure: {base_url} needs an api_version (or a /openai/v1 base URL)")
     key = key or os.environ.get("AZURE_OPENAI_API_KEY") or None
+    if http_client is None:
+        http_client = model_http_client()
     if key is not None:
         return AzureProvider(
             azure_endpoint=base_url, api_version=api_version, api_key=key, http_client=http_client
