@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 
 from evokai.db import models as m
@@ -99,11 +100,15 @@ async def _usage_rows(env: Env) -> int:
 
 
 async def test_a_turn_past_its_done_is_over_for_readers_and_a_rewrite_waits_for_it(
-    env: Env,
+    env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A slow database (Postgres under load): the turn has sent done, its stream is closed, and it
-    # is still storing its row. The conversation must not call it running, and a rewrite must
-    # wait for it instead of refusing it or deleting its events while it still writes them.
+    # A slow database (Postgres under load): the turn has sent done, its stream is closed (it
+    # waits for the turn's last writes only so long), and it is still storing its row. The
+    # conversation must not call it running, and a rewrite must wait for it instead of refusing
+    # it or deleting its events while it still writes them.
+    from evokai.api import session_routes
+
+    monkeypatch.setattr(session_routes, "AFTER_DONE_SECONDS", 0.0)
     finish = env.svc.store.turns.finish
     slow = asyncio.Event()
 

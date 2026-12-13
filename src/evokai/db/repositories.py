@@ -857,6 +857,45 @@ class SessionRepository(_Repo):
             )
             return None if expired else sess
 
+    async def opening(self, w: Who, session_id: str) -> tuple[m.Session | None, int, str | None]:
+        """What a turn's opening reads of its conversation, in one round trip.
+
+        Returns:
+            The conversation as ``get`` returns it (None when missing or expired), how many turns
+            it has had, and its thread's id (None when it has none).
+        """
+        a = m.Application
+        turns = (
+            sa
+            .select(sa.func.count())
+            .select_from(m.Turn)
+            .where(m.Turn.session_id == m.Session.id)
+            .scalar_subquery()
+        )
+        thread = sa.select(m.Thread.id).where(m.Thread.session_id == m.Session.id).scalar_subquery()
+        async with self.db.read() as s:
+            q = (
+                sa
+                .select(m.Session, a.conversation_ttl_days, a.storage_mode, turns, thread)
+                .outerjoin(a, a.id == m.Session.application_id)
+                .where(
+                    m.Session.id == session_id,
+                    m.Session.application_id == w.application_id,
+                    m.Session.subject == w.subject,
+                )
+            )
+            row = (await s.execute(q)).first()
+        if row is None:
+            return None, 0, None
+        sess = row[0]
+        cutoff, app_mode = _cutoff_of(row[1], row[2])
+        expired = (
+            cutoff is not None
+            and (sess.storage_mode or app_mode) == "evokai"
+            and _aware(sess.updated_at) <= cutoff
+        )
+        return (None, 0, None) if expired else (sess, int(row[3] or 0), row[4])
+
     async def exists(self, session_id: str) -> bool:
         """Whether a conversation row exists at all (expired ones included).
 
@@ -1221,7 +1260,7 @@ class SessionRepository(_Repo):
 
     async def set_title(self, session_id: str, title: str) -> None:
         """Rename a conversation (its first message)."""
-        async with self.db.session() as s:
+        async with self.db.write() as s:
             q = sa.update(m.Session).where(
                 m.Session.id == session_id, m.Session.title == DEFAULT_TITLE
             )
@@ -1379,19 +1418,58 @@ class MessageRepository(_Repo):
         events: list[Any] | None = None,
         turn_id: str | None = None,
         interrupted: bool = False,
+        message_id: str | None = None,
     ) -> str:
-        """Append a message.
+        """Append a message (under ``message_id`` when given).
+
+        On Postgres one statement (one round trip): the insert takes the next position and the
+        conversation's ``updated_at`` is touched in a ``WITH`` of the same statement. Elsewhere
+        the two in one transaction.
 
         Returns:
             The message id.
         """
+        msg_id = message_id or new_id()
+        if self.db.engine.dialect.name == "postgresql":
+            touched = (
+                sa
+                .update(m.Session)
+                .where(m.Session.id == session_id)
+                .values(updated_at=utcnow())
+                .returning(m.Session.id)
+                .cte("touched")
+            )
+            nxt = (
+                sa
+                .select(sa.func.coalesce(sa.func.max(m.Message.position), 0) + 1)
+                .where(m.Message.thread_id == thread_id)
+                .scalar_subquery()
+            )
+            row: dict[str, Any] = {
+                "id": msg_id,
+                "thread_id": thread_id,
+                "session_id": session_id,
+                "application_id": w.application_id,
+                "subject": w.subject,
+                "turn_id": turn_id,
+                "position": nxt,
+                "role": role,
+                "content": content,
+                "text": text,
+                "events": events or None,
+                "interrupted": interrupted,
+                "created_at": utcnow(),
+            }
+            async with self.db.write() as s:
+                await s.execute(sa.insert(m.Message).values(row).add_cte(touched))
+            return msg_id
         async with self.db.session() as s:
             q = sa.select(sa.func.coalesce(sa.func.max(m.Message.position), 0)).where(
                 m.Message.thread_id == thread_id
             )
             pos = (await s.execute(q)).scalar_one()
             msg = m.Message(
-                id=new_id(),
+                id=msg_id,
                 thread_id=thread_id,
                 session_id=session_id,
                 application_id=w.application_id,
@@ -1447,6 +1525,45 @@ class MessageRepository(_Repo):
                     m.Message.application_id == w.application_id,
                     m.Message.subject == w.subject,
                     m.Message.position > after_position,
+                )
+                .order_by(m.Message.position.desc())
+                .limit(limit)
+            )
+            rows = (await s.execute(q)).scalars().all()
+        return list(reversed(rows))
+
+    async def after_summary(
+        self, w: Who, thread_id: str, session_id: str, limit: int = 400
+    ) -> list[m.Message]:
+        """``since`` the position the conversation's summary covers (0 without one).
+
+        The summary's position is read in the same statement: one round trip, so it can be read
+        together with the summary itself instead of after it.
+
+        Returns:
+            Messages, oldest first.
+        """
+        cs = m.ConversationSummary
+        up_to = sa.func.coalesce(
+            sa
+            .select(cs.up_to_position)
+            .where(
+                cs.session_id == session_id,
+                cs.application_id == w.application_id,
+                cs.subject == w.subject,
+            )
+            .scalar_subquery(),
+            0,
+        )
+        async with self.db.read() as s:
+            q = (
+                sa
+                .select(m.Message)
+                .where(
+                    m.Message.thread_id == thread_id,
+                    m.Message.application_id == w.application_id,
+                    m.Message.subject == w.subject,
+                    m.Message.position > up_to,
                 )
                 .order_by(m.Message.position.desc())
                 .limit(limit)
@@ -1573,7 +1690,7 @@ class TurnRepository(_Repo):
 
     async def start(self, w: Who, session_id: str, mode: str, turn_id: str) -> None:
         """Record a turn start."""
-        async with self.db.session() as s:
+        async with self.db.write() as s:
             s.add(
                 m.Turn(
                     id=turn_id,
@@ -1601,7 +1718,7 @@ class TurnRepository(_Repo):
 
     async def finish(self, turn_id: str, status: str, reason: str | None, timings: dict) -> None:
         """Record a turn's outcome."""
-        async with self.db.session() as s:
+        async with self.db.write() as s:
             q = sa.update(m.Turn).where(m.Turn.id == turn_id)
             await s.execute(
                 q.values(status=status, reason=reason, timings=timings, ended_at=utcnow())
@@ -1808,7 +1925,8 @@ class UsageRepository(_Repo):
             Whether a record was written.
         """
         key = fields.get("dedup_key")
-        async with self.db.session() as s:
+        # Without a key the record is one INSERT: one round trip, with no transaction around it.
+        async with self.db.session() if key is not None else self.db.write() as s:
             if key is not None:
                 q = sa.select(m.UsageRecord.id).where(m.UsageRecord.dedup_key == key)
                 if (await s.execute(q)).scalar_one_or_none() is not None:

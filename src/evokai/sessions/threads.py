@@ -208,8 +208,19 @@ class EvokaiThreads:
         rows = await self.repo.since(self.who, self.thread_id, position, limit)
         return [_message(r) for r in rows]
 
-    async def add(self, message: ThreadMessage, turn_id: str) -> str | None:
-        """Store a message.
+    async def after_summary(self, limit: int) -> list[ThreadMessage]:
+        """``since`` the position the conversation's summary covers, read in one statement.
+
+        Returns:
+            Messages, oldest first.
+        """
+        rows = await self.repo.after_summary(self.who, self.thread_id, self.session_id, limit)
+        return [_message(r) for r in rows]
+
+    async def add(
+        self, message: ThreadMessage, turn_id: str, *, message_id: str | None = None
+    ) -> str | None:
+        """Store a message (with ``message_id``, under that id).
 
         Returns:
             Its id.
@@ -224,6 +235,7 @@ class EvokaiThreads:
             events=message.events,
             turn_id=turn_id,
             interrupted=message.interrupted,
+            message_id=message_id,
         )
 
 

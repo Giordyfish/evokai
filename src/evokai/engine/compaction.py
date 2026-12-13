@@ -428,9 +428,21 @@ class Compactor:
         Returns:
             The state.
         """
-        row = await self.engine.store.summaries.get(run.who, run.session.id)
-        up_to = row.up_to_position if row else 0
-        messages = await run.threads.since(up_to, LOAD_LIMIT)
+        from evokai.core.aio import together
+        from evokai.sessions.threads import EvokaiThreads
+
+        summaries = self.engine.store.summaries
+        if isinstance(run.threads, EvokaiThreads):
+            # The summary and the messages after it, read together (only this conversation's
+            # turn writes its summary, and one turn of a conversation runs at a time).
+            row, messages = await together(
+                summaries.get(run.who, run.session.id), run.threads.after_summary(LOAD_LIMIT)
+            )
+            up_to = row.up_to_position if row else 0
+        else:
+            row = await summaries.get(run.who, run.session.id)
+            up_to = row.up_to_position if row else 0
+            messages = await run.threads.since(up_to, LOAD_LIMIT)
         return State(summary=row.summary if row else None, up_to=up_to, messages=messages)
 
     @staticmethod
