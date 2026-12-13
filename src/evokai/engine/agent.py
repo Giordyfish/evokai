@@ -18,6 +18,7 @@ from pydantic_ai.output import OutputSpec
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.toolsets import AbstractToolset
 
+from evokai.engine.batches import BatchCapability
 from evokai.engine.capability import EvokaiCapability
 from evokai.engine.state import RunState
 
@@ -64,7 +65,7 @@ def build_agent(
         system_prompt=system_prompt or (),
         deps_type=RunState,
         toolsets=[toolset] if toolset is not None else None,
-        capabilities=[EvokaiCapability(batches=batches), *capabilities],
+        capabilities=[*([BatchCapability()] if batches else []), EvokaiCapability(), *capabilities],
         retries={"output": output_retries, "tools": 1},
         name="evokai",
     )

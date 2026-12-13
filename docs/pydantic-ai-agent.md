@@ -92,13 +92,13 @@ in the order the model wrote them. An agent with `batch_tool_calls: true` (`evok
   reads and navigates then needs one model call less (about a second).
 - **Runs reads together.** The read-only calls of an MCP server reached over HTTP that sit next to each other in the
   step run at the same time: the step waits for the slowest instead of their sum. pydantic-ai runs the step in
-  `parallel_ordered_events` mode and only those tools are not `sequential` (`BatchToolset`, the toolset the model's
-  step calls); every other call (a tool that changes data or that an ask rule may stop, a client tool, a connector or
+  `parallel_ordered_events` mode and only those tools are not `sequential` (`BatchToolset`, the outermost toolset,
+  from `BatchCapability`, the outermost capability, added only when the setting is on); every other call (a tool that changes data or that an ask rule may stop, a client tool, a connector or
   a capability worker, code, knowledge, a handoff, `run_code`, a subagent) is a barrier and runs alone, as before:
-  what comes before it has ended, what comes after it has not started. A Code Mode program sees every tool
-  `sequential` (`AloneToolset`), so its functions are typed and called as without batches.
+  what comes before it has ended, what comes after it has not started. The toolsets inside are unchanged, so a
+  Code Mode program's functions are typed and called as before, one after the other.
 - **Keeps the order whatever answers first.** Each call takes its place in the step when its task starts
-  (`EvokaiCapability.wrap_tool_execute`, before anything in it can wait). Its checks (tool policy, arguments,
+  (`BatchCapability.wrap_tool_execute`, before anything in it can wait). Its checks (tool policy, arguments,
   egress, loop, rate), its count against the cap, its trace span and its `start` event come after those of the calls
   before it; its `done` or `error` event, the guard's checks of its result, what a chart may show and the end of its
   span come after every call of the step started and the calls before it finished. The results reach the model and

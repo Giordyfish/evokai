@@ -500,3 +500,38 @@ async def test_a_step_cancelled_while_its_calls_wait_ends_the_turn(tmp_path: Pat
         env.script.add("function:primary", ["Ciao."])
         nxt = await env.chat(tok["token"], text="Ciao")
         assert types(nxt)[-1] == "done" and "error" not in types(nxt)
+
+
+async def test_a_program_in_a_step_runs_alone_between_the_reads(tmp_path: Path) -> None:
+    async with _slow_env(tmp_path) as (env, slow):
+        env.svc.settings.capabilities = ["*"]
+        r = await env.client.patch(
+            "/agent/v1/admin/grants",
+            json={"changes": [{"kind": "capability", "name": "code_mode", "value": True}]},
+            headers=_adm(env),
+        )
+        assert r.status_code == 200, r.text
+        await _batches(env, capabilities={"code_mode": {"enabled": True, "config": {}}})
+        program = "a = orders_month(period='2026-09')\nb = orders_month(period='2026-10')\n[a, b]"
+        env.script.add(
+            "function:primary",
+            [
+                Tool("orders_month", {"period": "2026-11"}, "a"),
+                Tool("run_code", {"code": program}, "b"),
+                Tool("stock_report", {}, "c"),
+            ],
+            ["Fatto."],
+        )
+        tok = await env.token()
+        ev = await env.chat(tok["token"], text="Tre mesi e il magazzino?")
+        assert ev[-1]["reason"] == "end_turn" and "error" not in types(ev)
+        # The program runs alone, after the read before it and before the one after it; its own
+        # calls one after the other.
+        assert slow.peak == 1
+        assert [t for _, t in slow.log[::2]] == [
+            'orders_month:{"period": "2026-11"}',
+            'orders_month:{"period": "2026-09"}',
+            'orders_month:{"period": "2026-10"}',
+            "stock_report:{}",
+        ]
+        assert list(_returns(env.script.seen[-1][1])) == ["a", "b", "c"]

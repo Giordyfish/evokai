@@ -24,7 +24,8 @@ the model wrote, whatever answers first:
   are in flight at once.
 
 The order holds without counting on timing: a call takes its place (``Slot``) when pydantic-ai's
-task for it starts, before anything in it can wait, and a call that ends without reaching the
+task for it starts, in the outermost capability (``BatchCapability``), before anything in it can
+wait, and a call that ends without reaching the
 toolset (a capability refused it) gives its place up, so nothing waits forever.
 """
 
@@ -38,7 +39,11 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pydantic_ai import RunContext
-from pydantic_ai.toolsets import WrapperToolset
+from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
+from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.tool_manager import ToolManager
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
 
 from evokai.engine.state import RunState
@@ -213,9 +218,9 @@ class BatchToolset(WrapperToolset[RunState]):
     """The tools of an agent with ``batch_tool_calls``, as the model's step calls them.
 
     pydantic-ai runs calls of tools that are not ``sequential`` at the same time; Evokai's tools
-    are all ``sequential``. Here the read-only calls of MCP servers (``PARALLEL``) are not, and
-    every other tool is (a capability's own tools included). A Code Mode program sees them all
-    ``sequential`` again (``AloneToolset``), typed and called as before.
+    are all ``sequential``. Here, the outermost toolset, the read-only calls of MCP servers
+    (``PARALLEL``) are not, and every other tool is, whichever capability added it. The toolsets
+    inside are unchanged: a Code Mode program sees its functions typed and called as before.
     """
 
     async def get_tools(self, ctx: RunContext[RunState]) -> dict[str, ToolsetTool[RunState]]:
@@ -236,24 +241,53 @@ class BatchToolset(WrapperToolset[RunState]):
 
 
 @dataclass
-class AloneToolset(WrapperToolset[RunState]):
-    """Every tool ``sequential``, as without batches: what a Code Mode program sees.
+class BatchCapability(AbstractCapability[RunState]):
+    """``batch_tool_calls``: the outermost capability of the agent, only when it is on.
 
-    A program's functions are typed from their tools (a ``sequential`` tool is a plain function,
-    any other an ``async`` one); with or without ``batch_tool_calls`` they stay plain functions,
-    called one after the other.
+    Outermost (first in the list, and in the ``outermost`` tier that Code Mode and loop detection
+    also take), so its toolset is the one the model's step is segmented by, and its hook is the
+    first code each call's task runs.
     """
 
-    async def get_tools(self, ctx: RunContext[RunState]) -> dict[str, ToolsetTool[RunState]]:
-        """The tools, each one alone.
+    def get_ordering(self) -> CapabilityOrdering:
+        """Outside every other capability.
 
         Returns:
-            Name to tool.
+            The ordering.
         """
-        tools = await self.wrapped.get_tools(ctx)
-        return {
-            n: t
-            if t.tool_def.sequential
-            else replace(t, tool_def=replace(t.tool_def, sequential=True))
-            for n, t in tools.items()
-        }
+        return CapabilityOrdering(position="outermost")
+
+    def get_wrapper_toolset(
+        self, toolset: AbstractToolset[RunState]
+    ) -> AbstractToolset[RunState] | None:
+        """The toolset that marks the calls that may run together.
+
+        Returns:
+            The wrapper.
+        """
+        return BatchToolset(wrapped=toolset)
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[RunState],
+        *,
+        call: ToolCallPart,  # ruff: ignore[unused-method-argument]
+        tool_def: ToolDefinition,
+        args: Any,
+        handler: Any,
+    ) -> Any:
+        """A call that may run with others takes its place in the step first.
+
+        Any call runs with the run-scoped mode set back to ``sequential``, as without batches
+        (Code Mode reads it for a program's calls; a subagent's run inherits it).
+
+        Returns:
+            What the call returned.
+        """
+        batch = ctx.deps.extra.get("batch")
+        if batch is None or tool_def.sequential:
+            with ToolManager.parallel_execution_mode("sequential"):
+                return await handler(args)
+        # Before anything can wait: the calls of the step take their places in the model's order.
+        with batch.slot().taken(), ToolManager.parallel_execution_mode("sequential"):
+            return await handler(args)

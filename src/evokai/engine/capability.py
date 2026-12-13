@@ -39,12 +39,8 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.settings import ModelSettings
-from pydantic_ai.tool_manager import ToolManager
-from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset
 
 from evokai.core.util import clip
-from evokai.engine.batches import BatchToolset
 from evokai.engine.messages import rename_unknown, restore_names
 from evokai.engine.state import Attempt, RunState
 from evokai.engine.tools import UNKNOWN_TOOL
@@ -91,47 +87,6 @@ def with_added_parts(view: list[Any], messages: list[Any]) -> list[Any]:
 @dataclass
 class EvokaiCapability(AbstractCapability[RunState]):
     """Caps, history view, prompt caching, fallback, traces and usage of every model call."""
-
-    batches: bool = False
-    """The agent's ``batch_tool_calls``: the read-only MCP calls of a step may run together
-    (``evokai.engine.batches``)."""
-
-    def get_wrapper_toolset(
-        self, toolset: AbstractToolset[RunState]
-    ) -> AbstractToolset[RunState] | None:
-        """With ``batch_tool_calls``, the outermost toolset marks the calls that may run together.
-
-        Returns:
-            The wrapper, or None (the toolset as it is).
-        """
-        return BatchToolset(wrapped=toolset) if self.batches else None
-
-    async def wrap_tool_execute(
-        self,
-        ctx: RunContext[RunState],
-        *,
-        call: ToolCallPart,  # ruff: ignore[unused-method-argument]
-        tool_def: ToolDefinition,
-        args: Any,
-        handler: Any,
-    ) -> Any:
-        """A call that may run with others takes its place in the step first.
-
-        Any other call runs as before: alone, and a program's calls one after the other.
-
-        Returns:
-            What the call returned.
-        """
-        batch = ctx.deps.extra.get("batch") if self.batches else None
-        if batch is None:
-            return await handler(args)
-        if tool_def.sequential:
-            # Alone, as without batches (Code Mode reads this mode for its program's calls).
-            with ToolManager.parallel_execution_mode("sequential"):
-                return await handler(args)
-        # Before anything can wait: the calls of the step take their places in the model's order.
-        with batch.slot().taken(), ToolManager.parallel_execution_mode("sequential"):
-            return await handler(args)
 
     async def before_model_request(
         self, ctx: RunContext[RunState], request_context: ModelRequestContext
