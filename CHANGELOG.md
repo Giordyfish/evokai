@@ -8,6 +8,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- Document skills: a requested number of slides now counts the title slide; the shared data reference says an object of plain values is a table of `_key` and `value`, and that a change keeps its sign (no «in calo di -61,5»). Seen on a first real deployment: decks with one slide more than asked, and a retry when a count by category was put in a table.
+
 ## [0.10.0] - 2026-12-13
 
 ### Added

@@ -74,7 +74,9 @@ Example: `{{change_pct(sales.json:totals.revenue, sales.json:totals.previous)|pc
 | `text` | anything | as it is | as it is |
 
 Negative numbers get a minus sign; a null value prints `n.d.` (it) or `n/a` (en). Choose the
-language with `"locale": "it"` (default) or `"en"`.
+language with `"locale": "it"` (default) or `"en"`. A change keeps its sign, so do not name its
+direction before it: write «una variazione di {{x.json:changePoints|num1}} punti», not «in calo di
+{{x.json:changePoints|num1}} punti» (that prints «in calo di -61,5»).
 
 ## Tables
 
@@ -91,7 +93,8 @@ language with `"locale": "it"` (default) or `"en"`.
 ```
 
 - `source`: a reference to a list of objects. A list of plain values gives rows `{"value": v}`; an
-  object of objects gives one row per key, the key under `_key`.
+  object of objects gives one row per key, the key under `_key`; an object of plain values gives
+  rows `{"_key": k, "value": v}` (columns `_key` and `value`).
 - `columns`: `key` (a key of the rows, or a dotted path inside a row like `customer.name`),
   `header` (placeholders allowed; default from the key), `format`, `width` (optional, in cm),
   `compute` (optional). Without `columns`, the first 8 keys are shown.
