@@ -411,7 +411,7 @@ def test_nothing_in_a_file_acts_on_its_own() -> None:
         ),
         POLICY,
     )
-    assert checked.kind == "docx" and "https://ok.example/" in checked.text.split()
+    assert checked.kind == "docx" and checked.text.split().count("https://ok.example/") == 1
     assert "IT60X0542811101000000123456" in checked.text  # runs joined: the checks see it whole
     sheet = "xl/worksheets/sheet1.xml"
     assert (
@@ -460,7 +460,7 @@ def test_nothing_in_a_file_acts_on_its_own() -> None:
         )
     )
     checked = fl.inspect("a.pdf", ok, POLICY)
-    assert checked.kind == "pdf" and "https://ok.example/" in checked.text.split()
+    assert checked.kind == "pdf" and checked.text.split().count("https://ok.example/") == 1
     for change in (
         lambda w: _link(
             w,
