@@ -23,7 +23,16 @@ from typing import TYPE_CHECKING, Any
 
 from evokai.agents.skills import Skill
 from evokai.sandbox.interpreter import Interpreter
-from evokai.sandbox.tool import CodeOutcome, compose
+from evokai.sandbox.tool import (
+    FILES_SCHEMA,
+    TYPED,
+    CodeOutcome,
+    SandboxCall,
+    compose,
+    parse_files,
+    run_options,
+    typed_figures,
+)
 
 if TYPE_CHECKING:
     from evokai.guard.engine import TurnGuard
@@ -51,7 +60,9 @@ def tool_def(skills: list[Skill]) -> dict[str, Any]:
             "Run a script of a skill (listed when you load the skill) in an isolated sandbox "
             "with no internet. Pass the skill, the script's path and its arguments as a JSON "
             "object; the script reads them from stdin. You get what it prints and the files it "
-            "saves under output/. You cannot change the script's code."
+            "saves under output/. You cannot change the script's code. Pass data from a tool "
+            "with files: [{name, fromTool}] (written under input/), never by copying its figures "
+            "into args."
         ),
         "schema": {
             "type": "object",
@@ -59,6 +70,7 @@ def tool_def(skills: list[Skill]) -> dict[str, Any]:
                 "name": {"type": "string", "enum": names, "description": "The skill"},
                 "script": {"type": "string", "description": "Path, like scripts/compute.py"},
                 "args": {"type": "object", "description": "The script's input, as JSON"},
+                "files": FILES_SCHEMA,
             },
             "required": ["name", "script"],
         },
@@ -91,6 +103,10 @@ def parse_args(args: dict[str, Any], skills: dict[str, Skill]) -> tuple[Skill, s
     return skill, script, text
 
 
+RESERVED = frozenset({ARGS_FILE})
+"""Input names a call's own files may not take."""
+
+
 def runner(script: str, names: dict[str, str], timeout: float) -> str:
     """The code that lays out the skill in the sandbox and runs one script (written by Evokai).
 
@@ -102,15 +118,20 @@ def runner(script: str, names: dict[str, str], timeout: float) -> str:
     Returns:
         Python source.
     """
-    return f"""import json, os, subprocess, sys
+    return f"""import json, os, shutil, subprocess, sys
 NAMES = json.loads({json.dumps(json.dumps(names))})
 SCRIPT = {json.dumps(script)}
 root = os.path.abspath({json.dumps(SKILL_DIR)})
+if os.path.isdir(root):  # a kept session: an earlier call's copy, read-only, goes first
+    for here, _, _ in os.walk(root):
+        os.chmod(here, 0o755)
+    shutil.rmtree(root)
 for src, rel in NAMES.items():
     dst = os.path.join(root, *rel.split("/"))
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with open(os.path.join("input", src), encoding="utf-8") as f:
         text = f.read()
+    os.remove(os.path.join("input", src))
     with open(dst, "w", encoding="utf-8") as f:
         f.write(text)
     os.chmod(dst, 0o444)
@@ -143,20 +164,23 @@ async def run_script(
     guard: TurnGuard | None,
     *,
     timeout: float,
+    call: SandboxCall | None = None,
 ) -> CodeOutcome:
     """Run one ``skill_run`` call.
 
     Args:
         interpreter: The sandbox.
-        args: The model's arguments (name, script, args).
+        args: The model's arguments (name, script, args, files).
         skills: The skills the agent may use.
         files_of: ``async (skill name) -> [(path, text)]``: the stored files of a skill.
         guard: The turn's guard.
         timeout: Seconds for the whole call (as ``code_run``).
+        call: The turn's session, tool results, figures and file policy.
 
     Returns:
         The outcome (a failure is an outcome, never raised).
     """
+    call = call or SandboxCall()
     base = {
         "type": "code",
         "sandbox": interpreter.kind,
@@ -169,6 +193,22 @@ async def run_script(
         return CodeOutcome(ok=False, text=parsed, attrs={**base, "outcome": "error"})
     skill, script, args_json = parsed
     base |= {"skill": skill.name, "script": script}
+    own = parse_files(args.get("files"), call.results)
+    if isinstance(own, str):
+        return CodeOutcome(ok=False, text=own, attrs={**base, "outcome": "error"})
+    if any(n in RESERVED or n.startswith("skill-") for n, _ in own):
+        return CodeOutcome(
+            ok=False,
+            text=f"A file may not be named {ARGS_FILE} or skill-*.",
+            attrs={**base, "outcome": "error"},
+        )
+    typed = typed_figures(args_json, call.figures or set())
+    if typed:
+        return CodeOutcome(
+            ok=False,
+            text=TYPED.format(shown=", ".join(typed), what="args"),
+            attrs={**base, "outcome": "error", "typedFigures": len(typed)},
+        )
     stored = dict(await files_of(skill.name))
     if script not in stored:
         return CodeOutcome(
@@ -176,10 +216,11 @@ async def run_script(
         )
     wanted = [p for p, _ in sorted(stored.items()) if _copied(skill, p)]
     names = {f"skill-{i}.txt": p for i, p in enumerate(wanted)}
-    files = [(n, stored[p]) for n, p in names.items()] + [(ARGS_FILE, args_json)]
+    files = [(n, stored[p]) for n, p in names.items()] + [(ARGS_FILE, args_json), *own]
     code = runner(script, names, max(5.0, timeout * 0.8))
+    opts = run_options(interpreter, call)
     try:
-        ex = await interpreter.run(code, files, timeout=timeout)
+        ex = await interpreter.run(code, files, timeout=timeout, **opts)
     except Exception as e:
         return CodeOutcome(
             ok=False,
@@ -191,8 +232,13 @@ async def run_script(
         **base,
         **out.attrs,
         "type": "code",
-        "filesIn": len(wanted),
+        "filesIn": len(wanted) + len(own),
+        "filesFromTools": sum(
+            1 for f in args.get("files") or [] if isinstance(f, dict) and f.get("fromTool")
+        ),
         "argsChars": len(args_json),
+        "keptSession": "session" in opts,
+        "newSession": ex.new_session,
     }
     out.code_chars = len(stored[script])
     out.ran = True

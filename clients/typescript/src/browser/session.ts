@@ -30,6 +30,7 @@ import type {
   VoiceActivity,
   HistoryMessage,
   LimitErrorEvent,
+  MadeFile,
   PageContext,
   SessionConversation,
   Memory,
@@ -125,6 +126,17 @@ type EventListener = (event: SessionEvent) => void
 
 const REFRESH_MARGIN_S = 30
 
+/** Seconds a made file's link must still last for `EvokaiSession.downloadFile` to use it as is. */
+export const FILE_LINK_MARGIN_S = 15
+
+/**
+ * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
+ * seconds). Past it, ask for a fresh link (`EvokaiSession.fileLink`).
+ */
+export function fileLinkFresh(file: Pick<MadeFile, 'expiresAt'>, now = Date.now(), margin = FILE_LINK_MARGIN_S): boolean {
+  return typeof file.expiresAt === 'number' && file.expiresAt - now / 1000 > margin
+}
+
 export class EvokaiSession {
   readonly store = new SessionStore()
   private readonly baseUrl: string
@@ -138,6 +150,8 @@ export class EvokaiSession {
   private readonly renderers = new Map<string, (part: ToolPart) => void>()
   private readonly controllers = new Set<AbortController>()
   private replaying: Promise<void> | null = null
+  /** The freshest link of each made file this session asked for (`fileLink`). */
+  private readonly links = new Map<string, MadeFile>()
   /** Local preview URLs of images just sent, revoked once no message shows them (`fileRef`). */
   private readonly previews = new Set<string>()
 
@@ -441,6 +455,51 @@ export class EvokaiSession {
     if (res.status === 401 && this.opts.getToken) res = await get(await this.getAccessToken(true))
     if (!res.ok) throw await errorFromResponse(res)
     return res.blob()
+  }
+
+  /**
+   * A fresh download link for a file the agent made in this conversation (`POST /v1/session/files/{id}/link`): the
+   * link of a `file` event lasts a few minutes. Rejects with an `EvokaiNotFoundError` (`unknown_file`) when the file
+   * or its conversation is gone.
+   */
+  async fileLink(id: string): Promise<MadeFile> {
+    const file = await this.call<MadeFile>(`/v1/session/files/${encodeURIComponent(id)}/link`, { method: 'POST' })
+    this.links.set(id, file)
+    return file
+  }
+
+  /**
+   * Where to download a made file from: its own link while it lasts more than `FILE_LINK_MARGIN_S`, else a fresh one
+   * (`fileLink`). The address is under the session's `baseUrl`; the link itself is the credential.
+   */
+  async fileHref(file: MadeFile): Promise<string> {
+    const known = this.links.get(file.id)
+    const best = known && known.expiresAt > file.expiresAt ? known : file
+    const link = fileLinkFresh(best) ? best : await this.fileLink(file.id)
+    return link.path ? joinUrl(this.baseUrl, link.path) : (link.url ?? joinUrl(this.baseUrl, `/v1/files/${encodeURIComponent(file.id)}`))
+  }
+
+  /**
+   * Save a file the agent made (a `file` event, a `file` part): renews its link when needed (`fileHref`), then clicks
+   * a hidden `<a href download>`, and the browser saves what the service answers as an attachment. The bytes never
+   * pass through the page's memory. Rejects like `fileLink` (`unknown_file`: the file is no longer available).
+   */
+  async downloadFile(file: MadeFile): Promise<void> {
+    const href = await this.fileHref(file)
+    const doc = (globalThis as { document?: Document }).document
+    if (!doc) throw new Error('EvokaiSession.downloadFile needs a document: use fileHref outside a browser')
+    const a = doc.createElement('a')
+    a.href = href
+    a.download = file.name
+    a.rel = 'noopener'
+    a.hidden = true
+    const host = doc.body ?? doc.documentElement
+    host.append(a)
+    try {
+      a.click()
+    } finally {
+      a.remove()
+    }
   }
 
   private async post(body: Record<string, unknown>, token: string, signal: AbortSignal, path = '/v1/session/chat'): Promise<Response> {

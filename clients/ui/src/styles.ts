@@ -182,6 +182,15 @@ a.src-title:hover{text-decoration:underline;color:var(--ek-brand)}
 .file img{width:28px;height:28px;object-fit:cover;border-radius:6px}
 .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .shot{max-width:160px;max-height:160px;border-radius:12px;object-fit:cover}
+.filecard{display:flex;flex-direction:column;gap:6px;max-width:100%}
+.fcrow{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 12px;border-radius:14px;background:var(--ek-muted);border:1px solid var(--ek-border)}
+.fic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:var(--ek-surface);color:var(--ek-brand);box-shadow:inset 0 0 0 1px var(--ek-border)}
+.fmeta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.fmeta .fname{font-size:13px;font-weight:500;color:var(--ek-text)}
+.finfo{font-size:11px;color:var(--ek-subtle);font-variant-numeric:tabular-nums}
+.fdl{display:inline-flex;align-items:center;gap:6px;flex:none;padding:7px 12px;border-radius:999px;font-size:12.5px;font-weight:500;background:var(--ek-brand);color:var(--ek-on-brand);transition:opacity .15s}
+.fdl:hover:not(:disabled){opacity:.9}
+.fdl[aria-busy=true]{cursor:progress}
 .fb{display:flex;gap:4px;color:color-mix(in oklab,var(--ek-subtle) 70%,transparent)}
 .fb button{padding:4px;border-radius:6px}.fb button:hover{color:var(--ek-text)}
 .fb button[aria-pressed=true]{color:var(--ek-accent)}

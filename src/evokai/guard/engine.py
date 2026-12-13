@@ -981,6 +981,63 @@ class TurnGuard:
             return True
         return content.url_allowed(url, self._link_domains())
 
+    def file_refusal(self, text: str) -> str | None:
+        """Whether a file made for the person may reach them, read as an answer would be.
+
+        An answer gets its secrets, personal data and links filtered on the way out; a file
+        cannot be edited, so a file that holds what an enforced control would filter is not
+        given at all (and the control records it). Controls on but not enforced record it only.
+
+        Args:
+            text: The file's text, link targets included (``evokai.sandbox.files.inspect``).
+
+        Returns:
+            What it holds that may not reach the person (for the model), or None.
+        """
+        if not text:
+            return None
+        p = self.policy
+        found = secrets.find(text, self.guard.known_secrets) if p.on("output.secrets") else []
+        if found:
+            blocked = p.enforced("output.secrets")
+            self.record(
+                "output.secrets",
+                found[0].rule,
+                "blocked" if blocked else "logged",
+                details={"count": len(found), "in": "file"},
+                direction="output",
+            )
+            if blocked:
+                return "a secret or credential"
+        if not self.to_person:
+            return None
+        if p.on("pii.browser"):
+            shown = self.vault.restore(text) if self.vault else text
+            spans = pii.find(shown, self._types(), self.declared)
+            if spans:
+                blocked = p.enforced("pii.browser")
+                self.record(
+                    "pii.browser",
+                    "personal_data",
+                    "blocked" if blocked else "logged",
+                    details={"types": pii.counts(spans), "in": "file"},
+                    direction="browser",
+                )
+                if blocked:
+                    return "personal data the application does not show"
+        if p.on("output.links") and (bad := content.bad_links(text, self._link_domains())):
+            blocked = p.enforced("output.links")
+            self.record(
+                "output.links",
+                "disallowed_target",
+                "blocked" if blocked else "logged",
+                details={"links": [x.url[:200] for x in bad[:10]], "in": "file"},
+                direction="output",
+            )
+            if blocked:
+                return "a link to a site the application does not allow"
+        return None
+
     def _link_domains(self) -> list[str]:
         links = self.policy.settings.links
         return content.origin_hosts(self.origins) + list((links.allow if links else None) or [])

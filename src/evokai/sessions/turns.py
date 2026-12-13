@@ -132,12 +132,13 @@ from evokai.protection import protection
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
+from evokai.sandbox.tool import FILES_NOTE as CODE_FILES_NOTE
 from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
+from evokai.sandbox.tool import SandboxCall, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
-from evokai.sandbox.tool import run_code
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
@@ -1383,7 +1384,8 @@ class TurnEngine:
         if kbs:
             notes = f"{notes}\n\n{CITE_NOTE}" if notes else CITE_NOTE
         if code_on:
-            notes = f"{notes}\n\n{CODE_NOTE}" if notes else CODE_NOTE
+            note = CODE_FILES_NOTE if self.files_policy(run) else CODE_NOTE
+            notes = f"{notes}\n\n{note}" if notes else note
 
         candidates = self._candidates(agent, run.app, claims.model, run.grants)
         if inp.evaluation and inp.model_override:
@@ -2444,6 +2446,7 @@ class TurnEngine:
         assert emit is not None  # ruff: ignore[assert] (a turn always emits)
         app_names = toolbox.names()
         figures: set[float] = rs.extra.setdefault("toolFigures", set())
+        results: list[tuple[str, str]] = rs.extra.setdefault("toolResults", [])
         mutating = toolbox.mutating() | {n for n in app_names if guard.forced_confirmation(n)}
 
         # ``reuse_read_only_answers``: a call the model repeats with the same arguments in the same
@@ -2510,6 +2513,8 @@ class TurnEngine:
                 if r.ok:
                     # What a chart may show (``client_tools.chart_from_tools``).
                     figures.update(visuals.numbers_in(r.text))
+                    # What a sandbox call may write as a file (``fromTool``).
+                    results.append((name, r.text))
                 return ToolResult(ok=r.ok, text=clip(text_out, settings.tool_result_chars))
 
             return handle
@@ -2640,27 +2645,51 @@ class TurnEngine:
                 )
             )
 
+        deliver = self.files_policy(run) if self.code is not None else None
+        kept_session = self.sandbox_session(run)
+
+        def sandbox_call(purpose: str = "code") -> SandboxCall:
+            return SandboxCall(
+                session=self.sandbox_session(run, purpose),
+                results=results,
+                # Figures typed into code are refused where the code makes documents.
+                figures=figures if deliver is not None else None,
+                deliver=deliver,
+            )
+
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
+                refused = await self.sandbox_refused(run, rs)
+                if refused:
+                    if span is not None:
+                        span.set(outcome="error", type="code", limited=True)
+                    return ToolResult(False, refused)
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
                 result = await runner(args)
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
+                given = await self.keep_files(run, rs, result)
                 emit({
                     "type": "tool",
                     "name": name,
                     "status": "done" if result.ok else "error",
                     **_call(cid),
                 })
-                text_out = await guard.tool_result(name, result.text)
+                text = result.text
+                if given:
+                    text += (
+                        "\n\nFiles:\n" + "\n".join(given) + "\nThe person sees a download card "
+                        "for each file given: do not paste their content or a link."
+                    )
+                text_out = await guard.tool_result(name, text)
                 if span is not None:
-                    span.set(**result.attrs)
+                    span.set(**result.attrs, filesGiven=sum(1 for g in given if "given to" in g))
                 return ToolResult(ok=result.ok, text=clip(text_out, settings.tool_result_chars))
 
             return handle
 
         if self.code_offered(agent, run.grants, guard) and CODE_TOOL not in app_names:
-            cd = code_tool()
+            cd = code_tool(kept=kept_session is not None, files=deliver is not None)
             out.append(
                 ToolSpec(
                     name=CODE_TOOL,
@@ -2677,6 +2706,7 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
+                            call=sandbox_call(),
                         ),
                     ),
                     kind="code",
@@ -2702,6 +2732,7 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
+                            call=sandbox_call("skill"),
                         ),
                     ),
                     kind="skill_run",
@@ -3084,6 +3115,119 @@ class TurnEngine:
             and guard.offered(CODE_TOOL)
         )
 
+    def files_policy(self, run: TurnRun) -> Any:
+        """What the person may get from the code sandbox in this turn (``code.files``).
+
+        The agent turns it on, the sandbox reads files back (Azure sessions) and the conversation
+        is stored by Evokai (the files are kept with it).
+
+        Returns:
+            The ``evokai.sandbox.files.FilePolicy``, or None.
+        """
+        code = run.agent.code
+        if (
+            code is None
+            or code.files is None
+            or not code.files.enabled
+            or run.storage != "evokai"
+            or self.code is None
+            or not getattr(self.code.interpreter, "delivers_files", False)
+        ):
+            return None
+        from evokai.sandbox.files import policy_of
+
+        return policy_of(code.files)
+
+    def sandbox_session(self, run: TurnRun, purpose: str = "code") -> str | None:
+        """The conversation's own sandbox session for ``code_run`` or ``skill_run``.
+
+        One of each per conversation, named by a keyed hash of the application, the person and
+        the conversation, so nobody can name another's (``sandbox_session_id``).
+
+        Returns:
+            The session identifier, or None when the sandbox does not keep sessions.
+        """
+        if self.code is None or not getattr(self.code.interpreter, "keeps_sessions", False):
+            return None
+        return sandbox_session_id(
+            self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
+        )
+
+    async def sandbox_refused(self, run: TurnRun, rs: RunState) -> str | None:
+        """Whether one more sandbox call goes over the turn's or the person's day's limit.
+
+        Counts the call when it may run.
+
+        Returns:
+            What to tell the model, or None.
+        """
+        code = run.agent.code
+        if code is None:
+            return None
+        made = int(rs.extra.get("sandboxCalls", 0))
+        if made >= code.max_calls_per_turn:
+            return (
+                f"Limit reached: {code.max_calls_per_turn} sandbox calls in one turn. Answer with "
+                "what you have."
+            )
+        day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        if await self.store.usage.code_calls(run.who, day) >= code.max_calls_per_day:
+            return (
+                "Limit reached: this person has used the sandbox as much as allowed today. Tell "
+                "them, and answer without it."
+            )
+        rs.extra["sandboxCalls"] = made + 1
+        return None
+
+    async def keep_files(self, run: TurnRun, rs: RunState, out: Any) -> list[str]:
+        """Keep the files a sandbox call made for the person and announce each with an event.
+
+        Each is checked again from its bytes (kind, size, nothing that acts on its own) and read
+        as an answer would be (``output.secrets``, ``pii.browser``, ``output.links``); the
+        conversation's total stays within ``max_conversation_mb``.
+
+        Returns:
+            What to tell the model about them (lines).
+        """
+        from evokai.sandbox import files as fl
+
+        policy = self.files_policy(run)
+        code = run.agent.code
+        if policy is None or not out.files or code is None or code.files is None:
+            return []
+        room = code.files.max_conversation_mb * 1024 * 1024 - await self.store.attachments.total(
+            run.who, run.session.id
+        )
+        kept: list[tuple[str, str, str, bytes]] = []
+        lines: list[str] = []
+        for f in out.files[: policy.max_files]:
+            checked = await asyncio.to_thread(fl.inspect, f.name, f.data or b"", policy)
+            kind = checked.kind
+            if kind is None:
+                lines.append(f"{f.name}: not given ({checked.reason}).")
+                continue
+            refused = rs.guard.file_refusal(checked.text)
+            if refused:
+                lines.append(f"{f.name}: not given (it holds {refused}).")
+                continue
+            if len(f.data) > room:
+                lines.append(f"{f.name}: not given (the conversation keeps no more files).")
+                continue
+            room -= len(f.data)
+            kept.append((new_id(), fl.display_name(f.name), fl.MEDIA_TYPES[kind], f.data))
+        await self.store.attachments.add_made(run.who, run.session.id, kept)
+        for file_id, name, _media, data in kept:
+            row = await self.store.attachments.made_in(run.who, run.session.id, file_id)
+            if row is None:
+                continue
+            path, expires = fl.sign(self.keyring, row, self.settings.file_link_ttl)
+            rs.show({
+                "type": "file",
+                "file": fl.view(row, path, expires, self.settings.public_url),
+            })
+            lines.append(f"{name}: given to the person ({max(1, len(data) // 1024)} kB).")
+        return lines
+
     def code_protected(self, guard: TurnGuard) -> bool:
         """Whether the application's data protection profile lets data reach the code sandbox.
 
@@ -3127,13 +3271,16 @@ class TurnEngine:
         session_id: str | None,
         turn_id: str | None,
         evaluation: bool = False,
+        call: SandboxCall | None = None,
     ) -> Any:
         """Run ``code_run`` in the sandbox and record its session time as usage.
 
         Returns:
             The outcome (``evokai.sandbox.tool.CodeOutcome``).
         """
-        out = await run_code(self.code.interpreter, args, guard, timeout=self.code.timeout)
+        out = await run_code(
+            self.code.interpreter, args, guard, timeout=self.code.timeout, call=call
+        )
         await self._code_usage(
             out,
             who,
@@ -3158,6 +3305,7 @@ class TurnEngine:
         session_id: str | None,
         turn_id: str | None,
         evaluation: bool = False,
+        call: SandboxCall | None = None,
     ) -> Any:
         """Run ``skill_run`` (a skill's script) in the sandbox and record its usage like code.
 
@@ -3169,7 +3317,13 @@ class TurnEngine:
             return await self.store.skills.files(application_id, name)
 
         out = await sandbox_skill_script(
-            self.code.interpreter, args, skills, files_of, guard, timeout=self.code.timeout
+            self.code.interpreter,
+            args,
+            skills,
+            files_of,
+            guard,
+            timeout=self.code.timeout,
+            call=call,
         )
         await self._code_usage(
             out,
@@ -3193,9 +3347,19 @@ class TurnEngine:
         turn_id: str | None,
         evaluation: bool,
     ) -> None:
-        """Record a sandbox session as usage of kind ``code`` (its cost estimated, never shown)."""
+        """Record a sandbox session as usage of kind ``code`` (its cost estimated, never shown).
+
+        A sandbox billed per session hour (``EVOKAI_CODE_USD_PER_SESSION_HOUR``) costs an hour
+        when a call starts its session (every call of a throwaway session, the first of a kept
+        one); the other calls of a kept session cost nothing more. A kept session busy past an
+        hour is billed more than this estimate says (the pool's cooldown ends an idle one).
+        """
         if out.ran:
-            cost = code_cost(out.session_ms, self.code.usd_per_second)
+            hour = float(getattr(self.settings, "code_usd_per_session_hour", 0) or 0)
+            if not hour:
+                cost = code_cost(out.session_ms, self.code.usd_per_second)
+            else:
+                cost = round(hour * 1_000_000) if out.attrs.get("newSession", True) else 0
             await self.store.usage.record(
                 who,
                 tags,

@@ -98,6 +98,8 @@ async def erase(body: SubjectRequest, svc: Svc, app: App, request: Request) -> d
     # Connections first: Google's refresh tokens are revoked at Google before they are deleted.
     revoked = await svc.connections.forget_subject(app.application_id, body.subject)
     counts, conversations = await privacy.erase_subject(svc.store, who, svc.keyring.hash_key)
+    if svc.code is not None:
+        await svc.code.forget(svc.keyring, app.application_id, body.subject, conversations)
     counts["connections"] = counts.get("connections", 0) + revoked
     await svc.auth.forget_revocation(app.application_id, body.subject)
     for conversation_id in conversations:

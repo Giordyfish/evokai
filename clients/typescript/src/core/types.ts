@@ -131,6 +131,23 @@ export interface CompareDiagram {
 }
 export type Diagram = StepsDiagram | TreeDiagram | CompareDiagram
 
+/**
+ * A file the agent made in its code sandbox for the person (Excel, Word, PowerPoint, PDF, CSV, PNG). `path` is a
+ * short-lived bearer link for this one file, relative to the API base (the session's `baseUrl`); `url` is the same link
+ * absolute when the service knows its own address (else null); `expiresAt` is when the link stops working (epoch
+ * seconds). A GET of the link answers the bytes as a download. Ask for a fresh link with `EvokaiSession.fileLink`, or
+ * let `EvokaiSession.downloadFile` decide.
+ */
+export interface MadeFile {
+  id: string
+  name: string
+  mediaType: string
+  size: number
+  path: string
+  url: string | null
+  expiresAt: number
+}
+
 // ── events ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Every streamed event carries the turn it belongs to and a per-session sequence number (for replay). */
@@ -206,6 +223,8 @@ export type ToolStatus = 'start' | 'done' | 'error' | 'args' | 'waiting' | 'skip
 export interface ReasoningEvent extends EventMeta { type: 'reasoning'; delta: string }
 export interface ChartEvent extends EventMeta { type: 'chart'; chart: Chart }
 export interface DiagramEvent extends EventMeta { type: 'diagram'; diagram: Diagram }
+/** The agent gives the person a file it made (`MadeFile`): show it with a download button. Kept in history like `chart`. */
+export interface FileEvent extends EventMeta { type: 'file'; file: MadeFile }
 export interface AskEvent extends EventMeta {
   type: 'ask'
   askId: string
@@ -355,7 +374,7 @@ export type ConnectionProvider = 'microsoft365' | 'google' | 'github' | 'linear'
 export interface ConnectEvent extends EventMeta { type: 'connect'; provider: ConnectionProvider; title: string; server: string }
 
 export type EvokaiEvent =
-  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | AskEvent | NavigateEvent
+  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
   | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
   | ConnectEvent | RewrittenEvent | ClientToolEvent
 
@@ -481,9 +500,9 @@ export interface AttachmentRef {
 
 /**
  * A stored message. `events` is what the person was shown with it: since services with ordered parts, every event that
- * drew something (`text` with the deltas joined, `tool` with its last status, `client_tool`, `chart`, `diagram`, `ask`,
- * `navigate`, `connect`, `confirm`, `citation`, `handoff`, `error`) in the order it was shown, so `fromStored` rebuilds
- * the conversation as it looked live. Older messages have no `text` event: their `text` goes before their events.
+ * drew something (`text` with the deltas joined, `tool` with its last status, `client_tool`, `chart`, `diagram`,
+ * `file`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff`, `error`) in the order it was shown, so
+ * `fromStored` rebuilds the conversation as it looked live. Older messages have no `text` event: their `text` goes before their events.
  */
 export interface StoredMessage {
   id: string

@@ -1,7 +1,9 @@
 """Code interpreters: where ``code_run`` executes Python, isolated from Evokai and the network.
 
-Two implementations, both with a session per call (nothing survives between calls, so one person's
-data never meets another's):
+Two implementations. AgentCore takes a session per call; Azure takes one per call too, unless the
+caller names a session to keep (``code_run`` names one per conversation, so the files of one call
+are there for the next; a conversation is one person's, so one person's data never meets
+another's):
 
 - Amazon Bedrock AgentCore Code Interpreter (``EVOKAI_CODE_SANDBOX=agentcore``, the default): start,
   write the input files, execute, list and read ``output/``, stop. The AWS-managed interpreter
@@ -10,7 +12,8 @@ data never meets another's):
 - Azure Container Apps dynamic sessions, a Python code interpreter session pool
   (``EVOKAI_CODE_SANDBOX=azure``, :class:`ContainerAppsInterpreter`): each session is isolated by a
   Hyper-V boundary; Evokai reaches the pool's management endpoint with a Microsoft Entra ID token of
-  its managed identity (Azure ContainerApps Session Executor role).
+  its managed identity (Azure ContainerApps Session Executor role). It can also read back the
+  documents the code saved (``delivers_files``), for the person to download.
 
 boto3 is synchronous: a call runs in a thread. Past the timeout the session is stopped from
 another thread, which ends the execution server side; what the sandbox printed until then is lost.
@@ -22,16 +25,14 @@ container next to it, is not made safe by this module (see ``docs/code.md``).
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 log = logging.getLogger("evokai.sandbox")
 
@@ -83,12 +84,19 @@ class Execution:
     timed_out: bool = False
     files: list[OutputFile] = field(default_factory=list)
     """Images and text files read back (within the caps)."""
+    delivered: list[OutputFile] = field(default_factory=list)
+    """Files of ``output/`` read back whole for the person (bytes), as the call's
+    ``deliver`` policy allows."""
+    undelivered: list[str] = field(default_factory=list)
+    """Files the person would get but that are over the policy's size or count."""
     skipped: list[str] = field(default_factory=list)
     """Output files listed but not read (another type, or over the caps)."""
     session_ms: int = 0
     """From the session's start to its stop: what is billed."""
     execution_ms: int = 0
     session_id: str = ""
+    new_session: bool = True
+    """Whether the call started its session (a kept one found from an earlier call: False)."""
 
 
 class Interpreter(Protocol):
@@ -103,8 +111,20 @@ class Interpreter(Protocol):
     region: str
     identifier: str
 
-    async def run(self, code: str, files: list[tuple[str, str]], *, timeout: float) -> Execution:
-        """Run Python with some input files; collect stdout, stderr and ``output/``."""
+    async def run(
+        self,
+        code: str,
+        files: Sequence[tuple[str, str | bytes]],
+        *,
+        timeout: float,
+        session: str | None = None,
+        deliver: Any = None,
+    ) -> Execution:
+        """Run Python with some input files; collect stdout, stderr and ``output/``.
+
+        ``session`` and ``deliver`` are used only by an interpreter that says so
+        (``keeps_sessions``, ``delivers_files``); others run a fresh session and ignore them.
+        """
         ...
 
 
@@ -195,17 +215,31 @@ class AgentCoreInterpreter:
             ),
         )
 
-    async def run(self, code: str, files: list[tuple[str, str]], *, timeout: float) -> Execution:
+    async def run(
+        self,
+        code: str,
+        files: Sequence[tuple[str, str | bytes]],
+        *,
+        timeout: float,
+        session: str | None = None,
+        deliver: Any = None,
+    ) -> Execution:
         """Run Python in a fresh session.
 
         Args:
             code: The Python source.
-            files: (name, text) written under ``input/`` first.
+            files: (name, text) written under ``input/`` first (bytes are read as UTF-8).
             timeout: Seconds for the whole call; past it the session is stopped.
+            session: Ignored: every call has its own session here.
+            deliver: Ignored: only images and text files come back.
 
         Returns:
             The execution (``timed_out`` when the timeout stopped it).
         """
+        del session, deliver
+        files = [
+            (n, t if isinstance(t, str) else bytes(t).decode("utf-8", "replace")) for n, t in files
+        ]
         out = Execution()
         state: dict[str, Any] = {}
         t0 = time.perf_counter()
@@ -246,7 +280,7 @@ class AgentCoreInterpreter:
     def _run(
         self,
         code: str,
-        files: list[tuple[str, str]],
+        files: list[tuple[str, Any]],
         out: Execution,
         state: dict[str, Any],
         session_seconds: int,
@@ -364,34 +398,38 @@ AZURE_EUROPE = frozenset({
 the only ones the Azure sandbox runs in (like ``eu-*`` on AWS)."""
 
 SESSIONS_API = "2025-10-02-preview"
-"""Executions (``/executions``) of the code interpreter session pool."""
+"""Executions (``/executions``) and files (``/files``) of the code interpreter session pool."""
 SESSION_API = "2025-02-02-preview"
 """Deleting a session (``DELETE /session``)."""
 WORKDIR = "/mnt/data"
 """Where a session's files live; ``input/`` and ``output/`` are made under it."""
+DELIVERED_DIR = "delivered"
+"""Where a kept session moves what ``output/`` held before the next call (the code may reuse it)."""
+MAX_TEXT_BYTES = 1_000_000
+"""Bytes of a text file of ``output/`` read back for the model (it gets the first 4,000
+characters of it anyway)."""
 
-_SETUP = """
-import json as _j, os as _o
-_o.makedirs({work!r} + "/input", exist_ok=True)
-_o.makedirs({work!r} + "/output", exist_ok=True)
-_o.chdir({work!r})
-for _n, _t in _j.loads({files!r}):
-    with open("input/" + _n, "w", encoding="utf-8") as _f:
-        _f.write(_t)
+_PREPARE = """
+import os as _o, shutil as _s
+_w = {work!r}
+_m = _o.path.join(_w, ".evokai-session")
+print("new" if not _o.path.exists(_m) else "kept")
+open(_m, "a").close()
+for _d in ("input", "output", {delivered!r}):
+    _o.makedirs(_o.path.join(_w, _d), exist_ok=True)
+for _n in _o.listdir(_o.path.join(_w, "output")):
+    _src, _dst = _o.path.join(_w, "output", _n), _o.path.join(_w, {delivered!r}, _n)
+    if _o.path.isdir(_dst) and not _o.path.islink(_dst):
+        _s.rmtree(_dst)
+    elif _o.path.lexists(_dst):
+        _o.remove(_dst)
+    _s.move(_src, _dst)
+_o.chdir(_w)
 """
+"""Run before every call: the folders, an empty ``output/`` (what a kept session's earlier calls
+left there moves to ``delivered/``), and the working directory. It prints ``new`` in a session
+it has not prepared before (what an hour of the pool's price is charged on)."""
 
-_COLLECT = """
-import base64 as _b, json as _j, os as _o
-_d, _r = {work!r} + "/output", []
-for _n in sorted(_o.listdir(_d)) if _o.path.isdir(_d) else []:
-    _p = _o.path.join(_d, _n)
-    if not _o.path.isfile(_p):
-        continue
-    _s = _o.path.getsize(_p)
-    _r.append([_n, _s, _b.b64encode(open(_p, "rb").read()).decode() if _s <= {cap} else None])
-print({marker!r} + _j.dumps(_r))
-"""
-_MARKER = "EVOKAI_OUTPUT_FILES:"
 _OK = ("success", "succeeded")
 
 
@@ -407,44 +445,68 @@ def azure_region_of(endpoint: str) -> str:
     return host.split(".", 1)[0] if host.endswith(".dynamicsessions.io") else ""
 
 
-class ContainerAppsInterpreter:
-    """Azure Container Apps dynamic sessions (Python code interpreter), one session per call.
+class SessionPoolError(RuntimeError):
+    """The session pool answered with an error (its HTTP status, never its body)."""
 
-    REST, read 26 November 2026 (not verified against a live Azure account):
-    ``POST {pool}/executions?api-version=2025-10-02-preview&identifier=<id>`` with
-    ``{"properties": {"codeInputType": "inline", "executionType": "synchronous", "code": ...}}``
-    answers ``{"properties": {"status", "stdout", "stderr", "executionResult",
-    "executionTimeInMilliseconds"}}``; ``DELETE {pool}/session?api-version=2025-02-02-preview&
-    identifier=<id>`` ends the session. Bearer token for ``https://dynamicsessions.io/.default``.
-    Inputs are written and ``output/`` is read back by two extra executions in the same session, so
-    only documented calls are used. An execution runs at most 220 seconds.
+
+class ContainerAppsInterpreter:
+    """Azure Container Apps dynamic sessions (Python code interpreter).
+
+    A call runs in a new session that is deleted at its end, or, when the caller names one, in
+    that session, which is kept: the next call with the same identifier finds the files (and the
+    Python state) the earlier ones left, until the pool's cooldown ends it.
+
+    REST, verified against a live pool in Italy North on 13 December 2026:
+
+    - ``POST {pool}/executions?api-version=2025-10-02-preview&identifier=<id>`` with
+      ``{"codeInputType": "inline", "executionType": "synchronous", "code": ...}`` answers
+      ``{"status": "Succeeded", "result": {"stdout", "stderr", "executionResult",
+      "executionTimeInMilliseconds"}}``;
+    - ``POST {pool}/files?...&path=input`` (multipart, field ``file``) writes a file under
+      ``/mnt/data/input``; ``GET {pool}/files?...&path=output`` lists a folder
+      (``{"value": [{"name", "type", "sizeInBytes"}]}``); ``GET {pool}/files/<name>/content?...
+      &path=output`` reads one (the pool refuses symlinks and ``..``);
+    - ``DELETE {pool}/session?api-version=2025-02-02-preview&identifier=<id>`` ends a session.
+
+    Bearer token for ``https://dynamicsessions.io/.default``. Output goes through the files API, not
+    printed: an execution's output is rate limited (about 1 MB a second). An execution runs at
+    most 220 seconds.
     https://learn.microsoft.com/en-us/azure/container-apps/sessions-code-interpreter
-    https://learn.microsoft.com/en-us/azure/container-apps/sessions-tutorial-nodejs
     """
 
     kind = "azure-sessions"
     processor = "azure-container-apps-sessions"
     usage_model = "azure:container-apps-sessions"
+    keeps_sessions = True
+    """A caller may name a session that outlives the call (one per conversation)."""
+    delivers_files = True
+    """Binary files of ``output/`` (documents) can be read back for the person."""
 
-    def __init__(self, endpoint: str, *, http: Any = None, token: Any = None) -> None:
+    def __init__(
+        self, endpoint: str, *, http: Any = None, token: Any = None, workdir: str = WORKDIR
+    ) -> None:
         """Bind the session pool.
 
         Args:
             endpoint: The pool's management endpoint (``poolManagementEndpoint``).
             http: An ``httpx.AsyncClient`` (tests pass a mock transport).
             token: An async callable returning a bearer token (default: the managed identity).
+            workdir: The sessions' file folder (``/mnt/data``; a test pool may use another).
 
         Raises:
-            ValueError: The endpoint is not a session pool in a European region.
+            ValueError: The endpoint is not https, or not a session pool in a European region.
         """
         self.endpoint = endpoint.rstrip("/")
         self.region = azure_region_of(self.endpoint)
+        if urlsplit(self.endpoint).scheme != "https":
+            raise ValueError("the session pool endpoint must be https")
         if self.region not in AZURE_EUROPE:
             raise ValueError(
                 "the session pool must be in a European Azure region, not "
                 f"{self.region or endpoint}"
             )
         self.identifier = self.endpoint.rsplit("/", 1)[-1]
+        self.workdir = workdir
         self._http = http
         self._token = token
 
@@ -468,38 +530,95 @@ class ContainerAppsInterpreter:
             self._token = token_provider(DYNAMIC_SESSIONS)
         return {"Authorization": f"Bearer {await self._token()}"}
 
+    @staticmethod
+    def _check(r: Any) -> None:
+        if r.status_code >= 400:
+            raise SessionPoolError(f"session pool: HTTP {r.status_code}")
+
     async def _execute(self, session: str, code: str) -> dict[str, Any]:
         r = await self.http.post(
             f"{self.endpoint}/executions",
             params={"api-version": SESSIONS_API, "identifier": session},
-            json={
-                "properties": {
-                    "codeInputType": "inline",
-                    "executionType": "synchronous",
-                    "code": code,
-                }
-            },
+            json={"codeInputType": "inline", "executionType": "synchronous", "code": code},
             headers=await self._headers(),
         )
-        if r.status_code >= 400:
-            raise RuntimeError(f"session pool: HTTP {r.status_code}")
-        return dict(r.json().get("properties") or {})
+        self._check(r)
+        body = dict(r.json() or {})
+        result = dict(body.get("result") or {})
+        return {"status": str(body.get("status") or ""), **result}
 
-    async def run(self, code: str, files: list[tuple[str, str]], *, timeout: float) -> Execution:
-        """Run Python in a fresh session, then delete it.
+    async def _upload(self, session: str, name: str, data: bytes) -> None:
+        r = await self.http.post(
+            f"{self.endpoint}/files",
+            params={"api-version": SESSIONS_API, "identifier": session, "path": INPUT_DIR},
+            files={"file": (name, data, "application/octet-stream")},
+            headers=await self._headers(),
+        )
+        self._check(r)
+
+    async def _list(self, session: str) -> list[tuple[str, int]]:
+        r = await self.http.get(
+            f"{self.endpoint}/files",
+            params={"api-version": SESSIONS_API, "identifier": session, "path": OUTPUT_DIR},
+            headers=await self._headers(),
+        )
+        self._check(r)
+        return [
+            (str(f.get("name") or ""), int(f.get("sizeInBytes") or 0))
+            for f in (r.json() or {}).get("value") or []
+            if f.get("type") == "file" and f.get("name")
+        ]
+
+    async def _read(self, session: str, name: str, most: int) -> bytes | None:
+        """A file of ``output/``, or None when it is larger than ``most`` bytes.
+
+        The listing's size is only what the file was then: a kept session may still be writing
+        it, so the read stops past the cap instead of holding whatever comes.
+
+        Returns:
+            The bytes, or None.
+        """
+        async with self.http.stream(
+            "GET",
+            f"{self.endpoint}/files/{quote(name, safe='')}/content",
+            params={"api-version": SESSIONS_API, "identifier": session, "path": OUTPUT_DIR},
+            headers=await self._headers(),
+        ) as r:
+            self._check(r)
+            data = bytearray()
+            async for chunk in r.aiter_bytes():
+                data += chunk
+                if len(data) > most:
+                    return None
+        return bytes(data)
+
+    async def run(
+        self,
+        code: str,
+        files: Sequence[tuple[str, str | bytes]],
+        *,
+        timeout: float,
+        session: str | None = None,
+        deliver: Any = None,
+    ) -> Execution:
+        """Run Python in a session.
 
         Args:
             code: The Python source.
-            files: (name, text) written under ``input/`` first.
-            timeout: Seconds for the whole call; past it the session is deleted.
+            files: (name, text or bytes) written under ``input/`` first.
+            timeout: Seconds for the whole call; past it a new session is deleted (a kept one
+                is left to the pool's cooldown).
+            session: A session to use and keep (its identifier); None: a new one, deleted.
+            deliver: What the person may get (``evokai.sandbox.files.FilePolicy``): those files
+                of ``output/`` are read back whole, as bytes.
 
         Returns:
             The execution (``timed_out`` when the timeout stopped it).
         """
-        out = Execution(session_id=f"evokai-{uuid.uuid4().hex}")
+        out = Execution(session_id=session or f"evokai-{uuid.uuid4().hex}")
         t0 = time.perf_counter()
         try:
-            await asyncio.wait_for(self._run(out, code, files), timeout)
+            await asyncio.wait_for(self._run(out, code, files, deliver), timeout)
         except TimeoutError:
             out.timed_out = True
             out.error = True
@@ -507,16 +626,29 @@ class ContainerAppsInterpreter:
             out.error = True
             out.stderr += f"\n[sandbox error: {str(e)[:200]}]"
         finally:
-            await self._delete(out.session_id)
+            if session is None:
+                await self.end(out.session_id)
         out.session_ms = round((time.perf_counter() - t0) * 1000)
         return out
 
-    async def _run(self, out: Execution, code: str, files: list[tuple[str, str]]) -> None:
-        setup = _SETUP.format(work=WORKDIR, files=json.dumps(files))
-        prepared = await self._execute(out.session_id, setup)
-        if str(prepared.get("status", "")).lower() not in _OK:
+    async def _run(
+        self,
+        out: Execution,
+        code: str,
+        files: Sequence[tuple[str, str | bytes]],
+        deliver: Any,
+    ) -> None:
+        ident = out.session_id
+        prepared = await self._execute(
+            ident, _PREPARE.format(work=self.workdir, delivered=DELIVERED_DIR)
+        )
+        if prepared["status"].lower() not in _OK:
             raise RuntimeError("the session could not be prepared")
-        p = await self._execute(out.session_id, code)
+        out.new_session = str(prepared.get("stdout") or "").strip() != "kept"
+        for name, content in files:
+            data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+            await self._upload(ident, name, data)
+        p = await self._execute(ident, code)
         out.stdout = str(p.get("stdout") or "")
         result = p.get("executionResult")
         if result not in (None, ""):
@@ -524,31 +656,45 @@ class ContainerAppsInterpreter:
             out.stdout += sep + str(result)
         out.stderr = str(p.get("stderr") or "")
         out.execution_ms = int(p.get("executionTimeInMilliseconds") or 0)
-        out.error = str(p.get("status", "")).lower() not in _OK
-        collect = _COLLECT.format(work=WORKDIR, cap=MAX_IMAGE_BYTES, marker=_MARKER)
-        collected = await self._execute(out.session_id, collect)
-        self._collect(out, str(collected.get("stdout") or ""))
+        out.error = p["status"].lower() not in _OK
+        await self._collect(out, deliver)
 
-    def _collect(self, out: Execution, stdout: str) -> None:
-        """Keep the images and text files of ``output/`` (within the caps)."""
-        line = next((x for x in stdout.splitlines() if x.startswith(_MARKER)), None)
-        if line is None:
-            return
-        images = texts = 0
-        for name, _size, b64 in json.loads(line[len(_MARKER) :]):
-            media = _media_type(str(name), None)
-            data = base64.b64decode(b64) if b64 is not None else None
-            if media in IMAGE_TYPES and images < MAX_IMAGES and data is not None:
+    async def _collect(self, out: Execution, deliver: Any) -> None:
+        """Read back ``output/``: images and texts within the caps, and the person's files."""
+        images = texts = delivered = 0
+        for name, size in sorted(await self._list(out.session_id)):
+            media = _media_type(name, None)
+            for_person = deliver is not None and deliver.wants(name)
+            as_image = media in IMAGE_TYPES and images < MAX_IMAGES and size <= MAX_IMAGE_BYTES
+            as_text = _is_text(name, media) and texts < MAX_TEXT_FILES and size <= MAX_TEXT_BYTES
+            if for_person and (delivered >= deliver.max_files or size > deliver.max_bytes):
+                out.undelivered.append(name)
+                for_person = False
+            if not (as_image or as_text or for_person):
+                if name not in out.undelivered:
+                    out.skipped.append(name)
+                continue
+            most = max(
+                deliver.max_bytes if for_person else 0,
+                MAX_IMAGE_BYTES if as_image else 0,
+                MAX_TEXT_BYTES if as_text else 0,
+            )
+            data = await self._read(out.session_id, name, most)
+            if data is None:
+                (out.undelivered if for_person else out.skipped).append(name)
+                continue
+            if for_person:
+                delivered += 1
+                out.delivered.append(OutputFile(name, media, data=data))
+            if as_image:
                 images += 1
-                out.files.append(OutputFile(str(name), media, data=data))
-            elif _is_text(str(name), media) and texts < MAX_TEXT_FILES and data is not None:
+                out.files.append(OutputFile(name, media, data=data))
+            elif as_text:
                 texts += 1
-                text = data.decode("utf-8", "replace")
-                out.files.append(OutputFile(str(name), media, text=text))
-            else:
-                out.skipped.append(str(name))
+                out.files.append(OutputFile(name, media, text=data.decode("utf-8", "replace")))
 
-    async def _delete(self, session: str) -> None:
+    async def end(self, session: str) -> None:
+        """Delete a session (best effort: the pool's cooldown ends it anyway)."""
         try:
             await self.http.delete(
                 f"{self.endpoint}/session",

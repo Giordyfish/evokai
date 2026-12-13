@@ -178,6 +178,8 @@ class FakeMcp:
     (with a text block that is NOT its JSON copy, so a test sees which one Evokai used)."""
     bad_structured: bool = False
     """The structured content does not match the declared schema."""
+    extra: dict[str, Any] = field(default_factory=dict)
+    """More fields every read call returns (figures a test needs)."""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -225,7 +227,7 @@ class FakeMcp:
         if method == "tools/call":
             name, args = body["params"]["name"], body["params"].get("arguments", {})
             self.calls.append((name, args))
-            text = json.dumps({"tool": name, "args": args, "orders": 24})
+            text = json.dumps({"tool": name, "args": args, "orders": 24, **self.extra})
             result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
             if self.structured and name == "orders_month":
                 orders: Any = "many" if self.bad_structured else 31

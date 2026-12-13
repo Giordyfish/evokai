@@ -8,6 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Files for the person: an agent with `code.files` (off by default; needs the application's `code` grant) gives the
+  person the documents its code saved under `output/` (xlsx, docx, pptx, pdf, csv, png), checked from their bytes and
+  capped in size and number. They are kept with the conversation and deleted with it, announced by a `file` event and
+  downloaded through a short-lived link signed for that person (`/v1/files/<id>`, `EVOKAI_FILE_LINK_TTL`, fresh links
+  from `POST /v1/session/files/<id>/link`). `<evokai-chat>` shows a download card; the TypeScript client has the event,
+  `fileLink` and a download helper.
+- `fromTool` files: `code_run` and `skill_run` take `files: [{name, fromTool, call?}]`, the result an application tool
+  returned in the turn, written as it returned it; with `code.files` on, a figure a tool returned may not be typed into
+  the code or a script's arguments.
+- Standard skills `excel`, `word`, `powerpoint` and `pdf` (`standard_skills` in the application's file): documents
+  from tool results with Italian number and date formats by default.
+- A file for the person may hold nothing that acts on its own (macros, embedded objects, external links and
+  templates, fetching fields and formulas; PDF scripts and actions; CSV formula cells), and its text goes through the
+  output checks of an answer (`output.secrets`, `pii.browser`, `output.links`): when an enforced control finds
+  something, the file is not given.
+- Azure Container Apps sessions keep two sessions per conversation, one for `code_run` and one for `skill_run` (a
+  keyed hash of the application, the person and the conversation), ended when the conversation is deleted or erased;
+  `skill_run` takes `files` too. The pool endpoint must be `https`.
+- Sandbox limits per agent: `code.max_calls_per_turn` (6) and `code.max_calls_per_day` per person (60, server runs
+  included).
+- `EVOKAI_CODE_USD_PER_SESSION_HOUR`: the estimate for a sandbox billed per session hour.
+
 ### Changed
 
 - A turn that reaches its tool-call cap (`max_tool_calls_per_turn`) no longer ends on the canned «maximum number of
@@ -20,6 +44,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   turn with reason `max_steps` as before (a cap, the guard or a cancellation during it end the turn as they always
   do); the trace carries `finalCall`. On Anthropic a changed `tool_choice` re-writes the prompt cache of that one call.
   `detect_loops` with `action: stop`, server runs and subagents are unchanged.
+
+### Fixed
+
+- The Azure Container Apps sessions sandbox speaks the pool's real API (request and answer shapes, the files API for
+  inputs and outputs), verified against a live pool; it had only been written from the documentation.
 
 ## [0.9.3] - 2026-12-13
 

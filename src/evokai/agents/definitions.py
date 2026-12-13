@@ -189,12 +189,48 @@ class MemoryDef(BaseModel):
     """Semantic facts and episodes recalled per turn (preferences are always recalled)."""
 
 
+FileKind = Literal["xlsx", "docx", "pptx", "pdf", "csv", "png"]
+"""Kinds of files the agent may give the person (``evokai.sandbox.files.KINDS``)."""
+_ALL_FILE_KINDS: list[FileKind] = ["xlsx", "docx", "pptx", "pdf", "csv", "png"]
+
+
+class FilesDef(BaseModel):
+    """Files the code sandbox saves under ``output/`` that the person downloads.
+
+    See ``evokai.sandbox.files``. Needs a sandbox that reads files back (Azure sessions).
+    """
+
+    enabled: bool = False
+    """Give the person the allowed files the code saved (browser conversations stored by Evokai)."""
+    types: list[FileKind] = Field(default_factory=lambda: list(_ALL_FILE_KINDS))
+    """The kinds given, checked against the bytes (the name's extension must match them)."""
+    max_file_mb: int = Field(default=10, ge=1, le=50)
+    """Largest file, in MB."""
+    max_files: int = Field(default=5, ge=1, le=10)
+    """Files one call gives."""
+    max_conversation_mb: int = Field(default=50, ge=1, le=1000)
+    """Everything kept for one conversation (attachments and files together), in MB."""
+
+    @field_validator("types")
+    @classmethod
+    def _types(cls, v: list[FileKind]) -> list[FileKind]:
+        if not v:
+            raise ValueError("code.files.types needs at least one kind")
+        return list(dict.fromkeys(v))
+
+
 class CodeDef(BaseModel):
     """Isolated code execution for the agent (``evokai.sandbox``): the ``code_run`` tool."""
 
     enabled: bool = False
     """Offer ``code_run`` (also needs ``EVOKAI_CODE_ENABLED`` and the application's ``code``
     grant)."""
+    files: FilesDef | None = None
+    """Files the code saves that the person gets (None: none, the default)."""
+    max_calls_per_turn: int = Field(default=6, ge=1, le=50)
+    """Sandbox calls (``code_run`` and ``skill_run`` together) one turn may make."""
+    max_calls_per_day: int = Field(default=60, ge=1, le=10_000)
+    """Sandbox calls one person may make in a day (UTC), across the application's agents."""
 
 
 AttachmentKind = Literal["png", "jpeg", "webp", "gif", "pdf", "docx", "pptx", "txt", "md", "csv"]

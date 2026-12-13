@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,12 +30,20 @@ class FakeInterpreter:
     region: str = "eu-north-1"
     identifier: str = "aws.codeinterpreter.v1"
     result: Execution = field(default_factory=lambda: Execution(stdout="42\n", exit_code=0))
-    calls: list[tuple[str, list[tuple[str, str]]]] = field(default_factory=list)
+    calls: list[tuple[str, list[tuple[str, str | bytes]]]] = field(default_factory=list)
     delay: float = 0.0
 
-    async def run(self, code: str, files: list[tuple[str, str]], *, timeout: float) -> Execution:
-        del timeout
-        self.calls.append((code, files))
+    async def run(
+        self,
+        code: str,
+        files: Sequence[tuple[str, str | bytes]],
+        *,
+        timeout: float,
+        session: str | None = None,
+        deliver: Any = None,
+    ) -> Execution:
+        del timeout, session, deliver
+        self.calls.append((code, list(files)))
         if self.delay:
             await asyncio.sleep(self.delay)
         return self.result

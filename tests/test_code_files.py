@@ -1,0 +1,758 @@
+"""Files the agent makes for the person: kept sessions, the pool, delivery, links and limits.
+
+The Azure session pool is tested end to end against a pool that really runs the code; then the
+engine with a fake interpreter: delivery, links, limits and figures from tools.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] (the fake pool runs Python)
+import sys
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from evokai.agents.definitions import FilesDef
+from evokai.db import models as m
+from evokai.sandbox import files as fl
+from evokai.sandbox import interpreter as it
+from evokai.sandbox.interpreter import Execution, OutputFile
+from evokai.sandbox.tool import (
+    CodeService,
+    SandboxCall,
+    parse_args,
+    sandbox_session_id,
+    typed_figures,
+)
+from tests.conftest import Env, Tool
+from tests.test_code_run import AWS_KEY
+
+POOL = "https://italynorth.dynamicsessions.io/subscriptions/0000/resourceGroups/rg/sessionPools/p"
+
+
+def _office(kind: str, *, macro: bool = False) -> bytes:
+    part = {"xlsx": "xl/workbook.xml", "docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(part[kind], "<x/>")
+        if macro:
+            z.writestr("xl/vbaProject.bin", b"\x00")
+    return buf.getvalue()
+
+
+XLSX = _office("xlsx")
+
+
+def _pdf(text: str = "Vendite di novembre: 1.234,50 euro") -> bytes:
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, text)
+    c.save()
+    return buf.getvalue()
+
+
+PDF = _pdf()
+POLICY = fl.policy_of(FilesDef(enabled=True))
+
+
+async def _token() -> str:
+    await asyncio.sleep(0)
+    return "tok-sessions"
+
+
+class RunningPool:
+    """A session pool that runs each execution for real (a Python process in the session's own
+    folder), with the files API, as the live pool answered on 13/12/2026."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.requests: list[httpx.Request] = []
+
+    def _dir(self, request: httpx.Request) -> Path:
+        ident = request.url.params["identifier"]
+        assert ident and "/" not in ident
+        d = self.root / ident
+        d.mkdir(exist_ok=True)
+        return d
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        assert request.headers["authorization"] == "Bearer tok-sessions"
+        path = request.url.path
+        if request.method == "DELETE":
+            shutil.rmtree(self.root / request.url.params["identifier"], ignore_errors=True)
+            return httpx.Response(204)
+        here = self._dir(request)
+        if path.endswith("/executions"):
+            assert request.url.params["api-version"] == "2025-10-02-preview"
+            body = json.loads(request.content)
+            assert body["codeInputType"] == "inline" and body["executionType"] == "synchronous"
+            code = body["code"].replace("/mnt/data", str(here))
+            p = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-c", code],
+                cwd=here,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "identifier": request.url.params["identifier"],
+                    "status": "Succeeded" if p.returncode == 0 else "Failed",
+                    "result": {
+                        "stdout": p.stdout,
+                        "stderr": p.stderr,
+                        "executionResult": "",
+                        "executionTimeInMilliseconds": 5,
+                    },
+                },
+            )
+        folder = request.url.params.get("path", "")
+        if ".." in folder:
+            return httpx.Response(400)
+        target = here / folder
+        if path.endswith("/files") and request.method == "POST":
+            target.mkdir(parents=True, exist_ok=True)
+            boundary = request.headers["content-type"].split("boundary=")[1].encode()
+            part = request.content.split(b"--" + boundary)[1]
+            head, _, data = part.partition(b"\r\n\r\n")
+            name = head.split(b'filename="')[1].split(b'"')[0].decode()
+            (target / name).write_bytes(data[:-2])
+            return httpx.Response(200, json={"name": name, "type": "file"})
+        if path.endswith("/files"):
+            items = (
+                [
+                    {
+                        "name": f.name,
+                        "type": "directory" if f.is_dir() else "file",
+                        "sizeInBytes": f.stat().st_size,
+                    }
+                    for f in sorted(target.iterdir())
+                ]
+                if target.is_dir()
+                else []
+            )
+            return httpx.Response(200, json={"value": items})
+        if path.endswith("/content"):
+            name = path.split("/files/", 1)[1].rsplit("/content", 1)[0]
+            f = target / name
+            if f.is_symlink():
+                return httpx.Response(400, json={"message": "ERR_SYMLINK_NOT_ALLOWED"})
+            if not f.is_file():
+                return httpx.Response(404)
+            return httpx.Response(200, content=f.read_bytes())
+        return httpx.Response(404)
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self))
+
+
+def _pool(tmp_path: Path) -> tuple[RunningPool, it.ContainerAppsInterpreter]:
+    pool = RunningPool(tmp_path)
+    return pool, it.ContainerAppsInterpreter(POOL, http=pool.client(), token=_token)
+
+
+WRITE = """
+import os, zipfile
+data = open("input/sales.json").read()
+print("read", len(data))
+with zipfile.ZipFile("output/Vendite novembre.xlsx", "w") as z:
+    z.writestr("[Content_Types].xml", "<Types/>")
+    z.writestr("xl/workbook.xml", data)
+open("output/table.csv", "w").write("a,b\\n1,2\\n")
+open("output/page.html", "w").write("<html><script>x</script></html>")
+open("output/big.pdf", "wb").write(b"%PDF-1.7" + b"0" * (11 * 1024 * 1024))
+open("work.tmp", "w").write("kept")
+"""
+
+
+async def test_a_kept_session_runs_for_real_and_gives_the_allowed_files(tmp_path: Path) -> None:
+    pool, sandbox = _pool(tmp_path)
+    ident = "evokai-" + "a" * 48
+    out = await sandbox.run(
+        WRITE, [("sales.json", '{"total": 1234.5}')], timeout=60, session=ident, deliver=POLICY
+    )
+    assert not out.error, out.stderr
+    assert "read 17" in out.stdout
+    assert [f.name for f in out.delivered] == ["Vendite novembre.xlsx", "table.csv"]
+    book = out.delivered[0].data
+    assert book is not None and book.startswith(b"PK")
+    assert out.undelivered == ["big.pdf"] and out.skipped == ["page.html"]
+    assert [f.name for f in out.files] == ["table.csv"]  # text for the model, as before
+    # Kept: no DELETE; the next call finds the working file, and output/ starts empty.
+    assert not any(r.method == "DELETE" for r in pool.requests)
+    again = await sandbox.run(
+        "import os\nprint(sorted(os.listdir('output')), open('work.tmp').read(), "
+        "sorted(os.listdir('delivered')))",
+        [],
+        timeout=60,
+        session=ident,
+        deliver=POLICY,
+    )
+    assert "[] kept" in again.stdout and "Vendite novembre.xlsx" in again.stdout
+    assert again.delivered == []
+    # The input went through the files API, not inside the code.
+    uploads = [r for r in pool.requests if r.method == "POST" and r.url.path.endswith("/files")]
+    assert uploads and uploads[0].url.params["path"] == "input"
+    assert all(
+        "1234.5" not in r.content.decode("utf-8", "ignore")
+        for r in pool.requests
+        if r.url.path.endswith("/executions")
+    )
+    await sandbox.end(ident)
+    assert not (tmp_path / ident).exists()
+
+
+async def test_a_new_session_is_deleted_and_nothing_is_given_without_a_policy(
+    tmp_path: Path,
+) -> None:
+    pool, sandbox = _pool(tmp_path)
+    out = await sandbox.run(WRITE, [("sales.json", "{}")], timeout=60)
+    assert not out.error and out.delivered == []
+    assert "Vendite novembre.xlsx" in out.skipped
+    assert pool.requests[-1].method == "DELETE"
+    assert out.session_id.startswith("evokai-") and not (tmp_path / out.session_id).exists()
+
+
+async def test_failures_and_timeouts_still_delete_a_new_session(tmp_path: Path) -> None:
+    pool, sandbox = _pool(tmp_path)
+    out = await sandbox.run("1/0", [], timeout=60)
+    assert out.error and "ZeroDivisionError" in out.stderr
+    assert pool.requests[-1].method == "DELETE"
+
+    class Down(RunningPool):
+        async def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/executions"):
+                self.requests.append(request)
+                return httpx.Response(500, text="secret detail")
+            return await super().__call__(request)
+
+    down = Down(tmp_path)
+    out = await it.ContainerAppsInterpreter(POOL, http=down.client(), token=_token).run(
+        "x", [], timeout=60
+    )
+    assert out.error and "HTTP 500" in out.stderr and "secret detail" not in out.stderr
+    assert down.requests[-1].method == "DELETE"
+
+    pool, sandbox = _pool(tmp_path)
+    out = await sandbox.run("import time\ntime.sleep(5)", [], timeout=1)
+    assert out.timed_out and out.error and pool.requests[-1].method == "DELETE"
+
+
+async def test_skill_scripts_run_again_in_a_kept_session(tmp_path: Path) -> None:
+    from evokai.agents.skills import Skill, make_file
+    from evokai.sandbox.skill_scripts import run_script
+
+    _, sandbox = _pool(tmp_path)
+    script = (
+        "import json, sys\nargs = json.load(sys.stdin)\n"
+        "open('output/r.csv','w').write(open('input/d.json').read())\nprint('ok', args['n'])\n"
+    )
+    skill = Skill("rep", "Report", "body", (make_file("scripts/run.py", script),))
+
+    async def files_of(name: str) -> list[tuple[str, str]]:
+        await asyncio.sleep(0)
+        return [("scripts/run.py", script)] if name == "rep" else []
+
+    call = SandboxCall(
+        session="evokai-" + "b" * 48, results=[("orders_month", "x,y\n1,2\n")], deliver=POLICY
+    )
+    args = {
+        "name": "rep",
+        "script": "scripts/run.py",
+        "args": {"n": 1},
+        "files": [{"name": "d.json", "fromTool": "orders_month"}],
+    }
+    for _ in range(2):  # the second run replaces the read-only copy of the first
+        out = await run_script(sandbox, args, {"rep": skill}, files_of, None, timeout=60, call=call)
+        assert out.ok, out.text
+        assert "ok 1" in out.text and [f.name for f in out.files] == ["r.csv"]
+        assert out.files[0].data == b"x,y\n1,2\n"
+
+
+def test_the_bytes_must_be_what_the_name_says() -> None:
+    assert fl.checked_kind("a.xlsx", XLSX, POLICY) == "xlsx"
+    assert fl.checked_kind("a.docx", XLSX, POLICY) is None  # a workbook named as a document
+    assert fl.checked_kind("a.xlsx", _office("xlsx", macro=True), POLICY) is None
+    assert fl.checked_kind("a.pdf", PDF, POLICY) == "pdf"
+    assert fl.checked_kind("a.xlsx", PDF, POLICY) is None
+    assert fl.checked_kind("a.csv", b"a,b\n1,2\n", POLICY) == "csv"
+    assert fl.checked_kind("a.csv", b"<html><script>1</script>", POLICY) is None
+    assert fl.checked_kind("a.png", PDF, POLICY) is None
+    assert fl.checked_kind("a.exe", b"MZ", POLICY) is None
+    assert fl.checked_kind(".hidden.pdf", PDF, POLICY) is None
+    only = fl.policy_of(FilesDef(enabled=True, types=["pdf"], max_file_mb=1))
+    assert fl.checked_kind("a.xlsx", XLSX, only) is None
+    assert fl.checked_kind("a.pdf", PDF + b"0" * (2 * 1024 * 1024), only) is None
+    assert fl.display_name("a/b\\c\x07.pdf") == "c.pdf"
+    d = fl.disposition("Vendite «novembre».xlsx")
+    assert d.startswith('attachment; filename="Vendite _novembre_.xlsx"')
+    assert "filename*=UTF-8''Vendite%20%C2%ABnovembre%C2%BB.xlsx" in d
+
+
+def _package(kind: str, parts: dict[str, str | bytes]) -> bytes:
+    base = {"xlsx": "xl/workbook.xml", "docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", parts.pop("[Content_Types].xml", "<Types/>"))
+        z.writestr(base[kind], parts.pop(base[kind], "<x/>"))
+        for name, data in parts.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def _rel(type_: str, target: str, external: bool = True) -> str:
+    mode = ' TargetMode="External"' if external else ""
+    return (
+        '<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/'
+        f'officeDocument/2006/relationships/{type_}" Target="{target}"{mode}/></Relationships>'
+    )
+
+
+def test_nothing_in_a_file_acts_on_its_own() -> None:
+    def kind(name: str, data: bytes) -> str | None:
+        return fl.inspect(name, data, POLICY).kind
+
+    # Office: external templates, images and objects, embedded binaries, macro content types,
+    # remote fields and formulas are refused; web links and ordinary formulas stay.
+    for bad in (
+        {"word/_rels/settings.xml.rels": _rel("attachedTemplate", "evil.dotm", external=False)},
+        {"word/_rels/document.xml.rels": _rel("image", "https://x.example/p.png")},
+        {"word/embeddings/oleObject1.bin": b"\x00"},
+        {"word/activeX/activeX1.xml": "<x/>"},
+        {
+            "[Content_Types].xml": '<Types><Override ContentType="application/'
+            'vnd.ms-word.document.macroEnabled.main+xml"/></Types>'
+        },
+        {
+            "word/document.xml": '<w:document><w:instrText xml:space="preserve"> '
+            'INCLUDEPICTURE "https://x.example/a" </w:instrText></w:document>'
+        },
+    ):
+        assert kind("a.docx", _package("docx", dict(bad))) is None, bad
+    hyperlink = _package(
+        "docx", {"word/_rels/document.xml.rels": _rel("hyperlink", "https://ok.example/")}
+    )
+    checked = fl.inspect("a.docx", hyperlink, POLICY)
+    assert checked.kind == "docx" and "https://ok.example/" in checked.text
+    sheet = "xl/worksheets/sheet1.xml"
+    assert kind("a.xlsx", _package("xlsx", {sheet: "<c><f>SUM(B2:B9)</f></c>"})) == "xlsx"
+    assert (
+        kind("a.xlsx", _package("xlsx", {sheet: '<c><f>WEBSERVICE("https://x.example")</f></c>'}))
+        is None
+    )
+    assert kind("a.xlsx", _package("xlsx", {sheet: "<c><f>cmd|' /c calc'!A0</f></c>"})) is None
+    assert kind("a.xlsx", _package("xlsx", {"xl/externalLinks/externalLink1.xml": "<x/>"})) is None
+    # A chart's own workbook inside a presentation is checked as a workbook.
+    chart_book = _package("xlsx", {sheet: "<c><v>42</v></c>"})
+    assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": chart_book})) == "pptx"
+    macro_book = _package("xlsx", {"xl/vbaProject.bin": b"\x00"})
+    assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": macro_book})) is None
+    # PDF: scripts and actions, even written with #xx escapes; the text is read for the checks.
+    assert "1.234,50" in fl.inspect("a.pdf", PDF, POLICY).text
+    end = PDF.rindex(b"%%EOF")
+    for action in (b"/JavaScript", b"/J#61vaScript", b"/Launch", b"/OpenAction", b"/EmbeddedFile"):
+        bad_pdf = PDF[:end] + b"9 0 obj << /S " + action + b" >> endobj\n" + PDF[end:]
+        assert kind("a.pdf", bad_pdf) is None, action
+    # CSV: no cell a spreadsheet would run.
+    assert kind("a.csv", b"a;b\n-12,5;-3%\nx;-\n") == "csv"
+    for cell in ("=1+1", "+39 06 1234", "@SUM(A1)", "-2+3+cmd|' /c calc'!A0"):
+        assert kind("a.csv", f'a\n"{cell}"\n'.encode()) is None, cell
+
+
+async def test_a_read_stops_past_the_cap_even_when_the_listing_said_less() -> None:
+    body = b"x" * 5000
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    sandbox = it.ContainerAppsInterpreter(
+        "https://italynorth.dynamicsessions.io/subscriptions/s/resourceGroups/r/sessionPools/p",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        token=_token,
+    )
+    assert await sandbox._read("evokai-x", "a.csv", 4999) is None
+    assert await sandbox._read("evokai-x", "a.csv", 5000) == body
+    with pytest.raises(ValueError, match="https"):
+        it.ContainerAppsInterpreter(
+            "http://italynorth.dynamicsessions.io/subscriptions/s/resourceGroups/r/sessionPools/p"
+        )
+
+
+def test_typed_figures_and_files_from_tools() -> None:
+    figures = {1234567.89, 24.0, 2026.0, 4521.0}
+    assert typed_figures("rows = [1234567.89, 24]", figures) == ["1234567.89"]
+    assert typed_figures("t = 'Totale 1.234.567,89 €'", figures) == ["1.234.567,89"]
+    assert typed_figures("year = 2026; w = 24; x = 4521.5", figures) == []
+    assert typed_figures("id = 'AG4521'", figures) == []
+    results = [("orders_month", "first"), ("stock_report", "s"), ("orders_month", "second")]
+    _, files = parse_args(
+        {
+            "code": "x",
+            "files": [
+                {"name": "a.json", "fromTool": "orders_month"},
+                {"name": "b.json", "fromTool": "orders_month", "call": 1},
+            ],
+        },
+        results,
+    )
+    assert files == [("a.json", "second"), ("b.json", "first")]
+    missing = parse_args({"code": "x", "files": [{"name": "a.json", "fromTool": "nope"}]}, results)
+    assert isinstance(missing, str) and "call the tool first" in missing
+    bad = parse_args(
+        {"code": "x", "files": [{"name": "a.json", "fromTool": "orders_month", "call": 9}]}, results
+    )
+    assert isinstance(bad, str)
+
+
+def test_a_conversation_has_its_own_session_nobody_can_name() -> None:
+    class Keys:
+        hash_key = "k1"
+
+    a = sandbox_session_id(Keys(), "app", "u1", "c1")
+    assert a == sandbox_session_id(Keys(), "app", "u1", "c1") and len(a) == 55
+    others = {
+        sandbox_session_id(Keys(), "app", "u2", "c1"),
+        sandbox_session_id(Keys(), "app2", "u1", "c1"),
+        sandbox_session_id(Keys(), "app", "u1", "c2"),
+    }
+    assert a not in others and len(others) == 3
+    Keys.hash_key = "k2"
+    assert sandbox_session_id(Keys(), "app", "u1", "c1") != a
+
+
+# The engine: a fake interpreter that keeps sessions and gives files.
+
+
+@dataclass
+class FakeKept:
+    kind: str = "azure-sessions"
+    region: str = "italynorth"
+    identifier: str = "p"
+    keeps_sessions: bool = True
+    delivers_files: bool = True
+    processor: str = "azure-container-apps-sessions"
+    usage_model: str = "azure:container-apps-sessions"
+    delivered: list[OutputFile] = field(
+        default_factory=lambda: [
+            OutputFile("Vendite.xlsx", "application/octet-stream", data=XLSX),
+            OutputFile("fake.pdf", "application/pdf", data=XLSX),
+        ]
+    )
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    ended: list[str] = field(default_factory=list)
+    started: set[str] = field(default_factory=set)
+
+    async def run(self, code: str, files: list[Any], *, timeout: float, **kw: Any) -> Execution:
+        assert timeout > 0
+        self.calls.append({"code": code, "files": files, **kw})
+        session = kw.get("session")
+        new = session is None or session not in self.started
+        if session:
+            self.started.add(session)
+        return Execution(
+            stdout="done\n",
+            exit_code=0,
+            session_ms=2_000,
+            session_id=session or "x",
+            delivered=list(self.delivered) if kw.get("deliver") else [],
+            new_session=new,
+        )
+
+    async def end(self, session: str) -> None:
+        self.ended.append(session)
+
+
+def _adm(env: Env) -> dict[str, str]:
+    return {"Authorization": f"Bearer {env.admin_key}"}
+
+
+async def _enable(env: Env, fake: Any, **code: Any) -> None:
+    env.svc.code = env.svc.engine.code = CodeService(env.svc.settings, fake)
+    r = await env.client.patch(
+        "/agent/v1/admin/grants",
+        json={"changes": [{"kind": "code", "name": "*", "value": True}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    cur = (await env.client.get("/agent/v1/admin/agents", headers=_adm(env))).json()["items"]
+    helper = next(a for a in cur if a["name"] == "helper")
+    helper.pop("version")
+    helper["code"] = {"enabled": True, **code}
+    r = await env.client.put("/agent/v1/admin/agents/helper", json=helper, headers=_adm(env))
+    assert r.status_code == 200, r.text
+
+
+FILES = {"files": {"enabled": True}}
+
+
+async def test_files_reach_the_person_with_a_link_only_they_get(env: Env) -> None:
+    fake = FakeKept()
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["Ecco il file."])
+    tok = await env.token()
+    events = await env.chat(tok["token"], text="fammi un excel")
+    conv = tok["conversationId"]
+    # The conversation's own session, kept; the policy given.
+    call = fake.calls[0]
+    assert call["session"] == sandbox_session_id(env.svc.keyring, env.app_id, "u1", conv)
+    assert call["deliver"].max_files == 5
+    shown = [e["file"] for e in events if e["type"] == "file"]
+    assert [f["name"] for f in shown] == ["Vendite.xlsx"]  # fake.pdf is a workbook: refused
+    f = shown[0]
+    assert f["mediaType"] == fl.MEDIA_TYPES["xlsx"] and f["size"] == len(XLSX)
+    assert f["path"].startswith(f"/v1/files/{f['id']}?e=") and f["expiresAt"] > time.time()
+    told = str(env.script.seen[-1][1][-1])
+    assert "Vendite.xlsx: given to the person" in told and "fake.pdf: not given" in told
+    assert "do not paste their content" in told
+    # The prompt explains files and figures from tools.
+    assert "fromTool" in str(env.script.seen[0][1][0])
+
+    r = await env.client.get("/agent" + f["path"])
+    assert r.status_code == 200 and r.content == XLSX
+    assert r.headers["content-disposition"].startswith('attachment; filename="Vendite.xlsx"')
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in r.headers["content-security-policy"]
+    assert "no-store" in r.headers["cache-control"]
+
+    # A changed signature, expiry or id does not open it.
+    q = parse_qs(urlsplit(f["path"]).query)
+    e, s = q["e"][0], q["s"][0]
+    for bad in (
+        f"/v1/files/{f['id']}?e={e}&s={'0' * len(s)}",
+        f"/v1/files/{f['id']}?e={int(e) + 1}&s={s}",
+        f"/v1/files/{f['id']}?e={int(time.time()) - 5}&s={s}",
+    ):
+        assert (await env.client.get("/agent" + bad)).status_code == 403
+    assert (await env.client.get(f"/agent/v1/files/nope?e={e}&s={s}")).status_code == 404
+
+    # A fresh link through the session; another person's or conversation's token gets nothing.
+    r = await env.client.post(
+        f"/agent/v1/session/files/{f['id']}/link",
+        headers={"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"},
+    )
+    assert r.status_code == 200 and r.json()["id"] == f["id"] and r.json()["path"] != ""
+    for other in (await env.token("u2"), await env.token()):
+        r = await env.client.post(
+            f"/agent/v1/session/files/{f['id']}/link",
+            headers={"Authorization": f"Bearer {other['token']}", "Origin": "http://app.test"},
+        )
+        assert r.status_code == 404
+    # A person's own attachment route never serves it.
+    r = await env.client.get(
+        f"/agent/v1/session/attachments/{f['id']}",
+        headers={"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"},
+    )
+    assert r.status_code == 404
+
+    async with env.svc.db.session() as s:
+        row = (await s.execute(sa.select(m.Attachment))).scalars().one()
+    assert row.origin == "agent" and row.session_id == conv and row.subject == "u1"
+
+    # Trace and usage like any sandbox call.
+    async with env.svc.db.session() as s:
+        usage = (
+            (await s.execute(sa.select(m.UsageRecord).where(m.UsageRecord.kind == "code")))
+            .scalars()
+            .all()
+        )
+    assert len(usage) == 1 and usage[0].model == "azure:container-apps-sessions"
+
+    # Deleting the conversation deletes the file and ends the sandbox session.
+    await env.settled(conv)
+    r = await env.client.delete(
+        f"/agent/v1/conversations/{conv}",
+        params={"subject": "u1"},
+        headers={"Authorization": f"Bearer {env.server_key}"},
+    )
+    assert r.status_code == 200, r.text
+    assert fake.ended[0] == call["session"] and len(fake.ended) == 2  # code_run's, skill_run's
+    r = await env.client.get("/agent" + f["path"])
+    assert r.status_code == 404
+
+
+async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> None:
+    fake = FakeKept()
+    await _enable(env, fake)  # code on, files off
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["ok"])
+    events = await env.chat((await env.token())["token"], text="go")
+    assert not [e for e in events if e["type"] == "file"]
+    assert "deliver" not in fake.calls[0] and "session" in fake.calls[0]
+
+    plain = FakeKept(keeps_sessions=False, delivers_files=False)
+    await _enable(env, plain, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["ok"])
+    events = await env.chat((await env.token())["token"], text="go")
+    assert not [e for e in events if e["type"] == "file"] and plain.calls[0].keys() == {
+        "code",
+        "files",
+    }
+
+
+async def test_figures_come_from_tools_never_typed(env: Env) -> None:
+    fake = FakeKept()
+    env.mcp.extra = {"revenue": 1234567.89}
+    await _enable(env, fake, **FILES)
+    env.script.add(
+        "function:primary",
+        [Tool("orders_month", {"period": "2026-11"}, "t1")],
+        [Tool("code_run", {"code": "rows = [1234567.89]"}, "c1")],
+        [
+            Tool(
+                "code_run",
+                {"code": "load()", "files": [{"name": "m.json", "fromTool": "orders_month"}]},
+                "c2",
+            )
+        ],
+        ["fatto"],
+    )
+    await env.chat((await env.token())["token"], text="excel")
+    assert len(fake.calls) == 1  # the typed figure never reached the sandbox
+    name, text = fake.calls[0]["files"][0]
+    assert name == "m.json" and json.loads(text)["revenue"] == pytest.approx(1234567.89)
+    refused = str(env.script.seen[2][1][-1])
+    assert "1234567.89" in refused and "fromTool" in refused
+
+
+async def test_sandbox_calls_are_limited_per_turn_and_per_day(env: Env) -> None:
+    fake = FakeKept()
+    await _enable(env, fake, max_calls_per_turn=1, max_calls_per_day=2)
+    env.script.add(
+        "function:primary",
+        [Tool("code_run", {"code": "a"}, "c1")],
+        [Tool("code_run", {"code": "b"}, "c2")],
+        ["ok"],
+    )
+    await env.chat((await env.token())["token"], text="go")
+    assert len(fake.calls) == 1 and "Limit reached" in str(env.script.seen[2][1][-1])
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "c"}, "c3")], ["ok"])
+        await env.chat((await env.token())["token"], text="go")
+    assert len(fake.calls) == 2  # the day's second call ran, the third was refused
+    assert "as much as allowed today" in str(env.script.seen[-1][1][-1])
+
+
+async def test_a_file_is_read_as_an_answer_would_be(env: Env) -> None:
+    leaky = "id,key\n1," + AWS_KEY + "\n"
+    fake = FakeKept(delivered=[OutputFile("keys.csv", "text/csv", data=leaky.encode())])
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "c"})], ["ok"])
+    events = await env.chat((await env.token())["token"], text="go")
+    assert not [e for e in events if e["type"] == "file"]
+    told = str(env.script.seen[-1][1][-1])
+    assert "keys.csv: not given (it holds a secret or credential)" in told
+    async with env.svc.db.session() as s:
+        ev = (await s.execute(sa.select(m.SecurityEvent))).scalars().all()
+        kept = (await s.execute(sa.select(m.Attachment))).scalars().all()
+    assert any(e.control == "output.secrets" and e.action == "blocked" for e in ev)
+    assert kept == []
+
+
+def test_code_run_and_skill_run_never_share_a_session() -> None:
+    keyring = SimpleNamespace(hash_key="k")
+    code = sandbox_session_id(keyring, "a", "u", "c")
+    skill = sandbox_session_id(keyring, "a", "u", "c", "skill")
+    assert code != skill and skill.startswith("evokai-") and len(skill) == len(code)
+
+
+async def test_a_server_run_counts_against_the_persons_day(env: Env) -> None:
+    fake = FakeKept()
+    await _enable(env, fake)
+    body = {
+        "name": "analyst",
+        "model": "function:primary",
+        "channels": ["server"],
+        "instructions": "Analyse.",
+        "code": {"enabled": True, "max_calls_per_day": 1},
+    }
+    r = await env.client.put("/agent/v1/admin/agents/analyst", json=body, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "c"})], ["ok"])
+        r = await env.client.post(
+            "/agent/v1/agents/analyst/run",
+            json={"input": "go"},
+            headers={"Authorization": f"Bearer {env.server_key}"},
+        )
+        assert r.status_code == 200, r.text
+    assert len(fake.calls) == 1
+    assert "as much as allowed today" in str(env.script.seen[-1][1][-1])
+
+
+async def test_a_session_hour_is_charged_once_per_session(env: Env) -> None:
+    fake = FakeKept()
+    env.svc.settings.code_usd_per_session_hour = 0.03
+    await _enable(env, fake)
+    tok = await env.token()
+    env.script.add(
+        "function:primary",
+        [Tool("code_run", {"code": "a"}, "c1")],
+        [Tool("code_run", {"code": "b"}, "c2")],
+        ["ok"],
+    )
+    await env.chat(tok["token"], text="go")
+    async with env.svc.db.session() as s:
+        costs = sorted(
+            (
+                await s.execute(
+                    sa.select(m.UsageRecord.cost_micro_usd).where(m.UsageRecord.kind == "code")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert costs == [0, 30_000]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("EVOKAI_LIVE_SESSIONS"), reason="EVOKAI_LIVE_SESSIONS=<pool endpoint>"
+)
+async def test_live_session_pool() -> None:  # pragma: no cover
+    sandbox = it.ContainerAppsInterpreter(os.environ["EVOKAI_LIVE_SESSIONS"])
+    ident = "evokai-live-" + os.urandom(8).hex()
+    code = (
+        "import openpyxl\nwb = openpyxl.Workbook()\n"
+        "wb.active['A1'] = float(open('input/n.txt').read())\n"
+        "wb.save('output/n.xlsx'); print('ok')"
+    )
+    try:
+        out = await sandbox.run(
+            code, [("n.txt", "1234.5")], timeout=120, session=ident, deliver=POLICY
+        )
+        assert not out.error, out.stderr
+        assert [f.name for f in out.delivered] == ["n.xlsx"]
+        assert fl.checked_kind("n.xlsx", out.delivered[0].data or b"", POLICY) == "xlsx"
+    finally:
+        await sandbox.end(ident)
+
+
+def test_an_application_enables_standard_skills_by_name(tmp_path: Path) -> None:
+    from evokai.agents.bootstrap import _skills
+    from evokai.core.errors import ConfigError
+
+    p = tmp_path / "app.yaml"
+    skills = {s.name: s for s in _skills(p, {"standard_skills": ["excel", "pdf"]})}
+    assert set(skills) == {"excel", "pdf"}
+    paths = {f.path for f in skills["excel"].files}
+    assert {"scripts/build.py", "scripts/evokai_docs.py", "scripts/inspect_input.py"} <= paths
+    with pytest.raises(ConfigError, match="no standard skill"):
+        _skills(p, {"standard_skills": ["nope"]})
