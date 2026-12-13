@@ -1449,8 +1449,9 @@ class MessageRepository(_Repo):
         turn_id: str | None = None,
         interrupted: bool = False,
         message_id: str | None = None,
+        created_at: datetime | None = None,
     ) -> str:
-        """Append a message (under ``message_id`` when given).
+        """Append a message (under ``message_id`` and at ``created_at`` when given).
 
         On Postgres one statement (one round trip): the insert takes the next position and the
         conversation's ``updated_at`` is touched in a ``WITH`` of the same statement. Elsewhere
@@ -1460,12 +1461,13 @@ class MessageRepository(_Repo):
             The message id.
         """
         msg_id = message_id or new_id()
+        at = created_at or utcnow()
         if self.db.engine.dialect.name == "postgresql":
             touched = (
                 sa
                 .update(m.Session)
                 .where(m.Session.id == session_id)
-                .values(updated_at=utcnow())
+                .values(updated_at=at)
                 .returning(m.Session.id)
                 .cte("touched")
             )
@@ -1488,7 +1490,7 @@ class MessageRepository(_Repo):
                 "text": text,
                 "events": events or None,
                 "interrupted": interrupted,
-                "created_at": utcnow(),
+                "created_at": at,
             }
             async with self.db.write() as s:
                 await s.execute(sa.insert(m.Message).values(row).add_cte(touched))
@@ -1511,9 +1513,10 @@ class MessageRepository(_Repo):
                 text=text,
                 events=events or None,
                 interrupted=interrupted,
+                created_at=at,
             )
             s.add(msg)
-            q2 = sa.update(m.Session).where(m.Session.id == session_id).values(updated_at=utcnow())
+            q2 = sa.update(m.Session).where(m.Session.id == session_id).values(updated_at=at)
             await s.execute(q2)
             return msg.id
 

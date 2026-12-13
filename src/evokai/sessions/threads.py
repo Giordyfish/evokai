@@ -12,6 +12,7 @@ The history format is a stable contract (the future TypeScript client is generat
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, model_validator
@@ -218,9 +219,14 @@ class EvokaiThreads:
         return [_message(r) for r in rows]
 
     async def add(
-        self, message: ThreadMessage, turn_id: str, *, message_id: str | None = None
+        self,
+        message: ThreadMessage,
+        turn_id: str,
+        *,
+        message_id: str | None = None,
+        created_at: datetime | None = None,
     ) -> str | None:
-        """Store a message (with ``message_id``, under that id).
+        """Store a message (with ``message_id``, under that id; with ``created_at``, at that time).
 
         Returns:
             Its id.
@@ -236,6 +242,7 @@ class EvokaiThreads:
             turn_id=turn_id,
             interrupted=message.interrupted,
             message_id=message_id,
+            created_at=created_at,
         )
 
 

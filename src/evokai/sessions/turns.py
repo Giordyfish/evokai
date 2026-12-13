@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from urllib.parse import unquote_plus
 
@@ -1961,6 +1961,7 @@ class TurnEngine:
             cost_micro_usd=cost,
             tool_calls=sum(1 for p in response.parts if isinstance(p, ToolCallPart)),
             latency_ms=latency_ms,
+            created_at=utcnow(),  # when the call answered, also for a record written later
         )
         if later is None:
             await write
@@ -3398,7 +3399,8 @@ class TurnEngine:
         before = run.stored
         if isinstance(run.threads, EvokaiThreads):
             msg_id: str | None = new_id()
-            run.stored = started(self._store_after(run, before, msg, msg_id))
+            # Its time is now, when the turn has it, not when its write runs.
+            run.stored = started(self._store_after(run, before, msg, msg_id, utcnow()))
             if not later:
                 await self._stored(run)
         else:
@@ -3410,13 +3412,17 @@ class TurnEngine:
 
     @staticmethod
     async def _store_after(
-        run: TurnRun, before: asyncio.Future[Any] | None, msg: ThreadMessage, msg_id: str | None
+        run: TurnRun,
+        before: asyncio.Future[Any] | None,
+        msg: ThreadMessage,
+        msg_id: str | None,
+        at: datetime,
     ) -> None:
         """Store a message once the one before it is stored (a failure stops the ones after)."""
         if before is not None:
             await asyncio.shield(before)
         assert isinstance(run.threads, EvokaiThreads)  # ruff: ignore[assert] (``_add`` checks)
-        await run.threads.add(msg, run.turn_id, message_id=msg_id)
+        await run.threads.add(msg, run.turn_id, message_id=msg_id, created_at=at)
 
     @staticmethod
     async def _stored(run: TurnRun) -> None:
