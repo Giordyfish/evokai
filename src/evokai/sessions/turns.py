@@ -3207,7 +3207,7 @@ class TurnEngine:
                 lines.append(f"{f.name}: not given ({checked.reason}).")
                 continue
             # The output checks read up to a few MB of text: off the event loop.
-            refused = await asyncio.to_thread(rs.guard.file_refusal, checked.text)
+            refused = await asyncio.to_thread(rs.guard.file_refusal, checked.text, checked.inert)
             if refused:
                 lines.append(f"{f.name}: not given (it holds {refused}).")
                 continue

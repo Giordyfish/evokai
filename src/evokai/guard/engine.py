@@ -981,7 +981,7 @@ class TurnGuard:
             return True
         return content.url_allowed(url, self._link_domains())
 
-    def file_refusal(self, text: str) -> str | None:
+    def file_refusal(self, text: str, inert: str = "") -> str | None:
         """Whether a file made for the person may reach them, read as an answer would be.
 
         An answer gets its secrets, personal data and links filtered on the way out; a file
@@ -990,10 +990,14 @@ class TurnGuard:
 
         Args:
             text: The file's text, link targets included (``evokai.sandbox.files.inspect``).
+            inert: Text in it nobody can follow as a link (properties, a picture's notes): read
+                for secrets and personal data only.
 
         Returns:
             What it holds that may not reach the person (for the model), or None.
         """
+        links_text = text
+        text = "\n".join(t for t in (text, inert) if t)
         if not text:
             return None
         p = self.policy
@@ -1025,7 +1029,7 @@ class TurnGuard:
                 )
                 if blocked:
                     return "personal data the application does not show"
-        if p.on("output.links") and (bad := content.bad_links(text, self._link_domains())):
+        if p.on("output.links") and (bad := content.bad_links(links_text, self._link_domains())):
             blocked = p.enforced("output.links")
             self.record(
                 "output.links",

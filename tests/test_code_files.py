@@ -360,7 +360,7 @@ def _link(writer: Any, action: dict[str, Any]) -> None:
 
 
 def test_nothing_in_a_file_acts_on_its_own() -> None:
-    from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
 
     def kind(name: str, data: bytes) -> str | None:
         return fl.inspect(name, data, POLICY).kind
@@ -442,7 +442,8 @@ def test_nothing_in_a_file_acts_on_its_own() -> None:
     assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": chart_book})) == "pptx"
     macro_book = _package("xlsx", {"xl/vbaProject.bin": b"\x00"})
     assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": macro_book})) is None
-    big = _package("xlsx", {sheet: "<c>" + "0" * (fl.MAX_UNPACKED // 2) + "</c>"})
+    filler = "<c>" + "0" * (fl.MAX_PART - 16) + "</c>"
+    big = _package("xlsx", {f"xl/worksheets/sheet{i}.xml": filler for i in range(1, 4)})
     books = {f"ppt/embeddings/Book{i}.xlsx": big for i in range(3)}
     assert fl.inspect("a.pptx", _package("pptx", books), POLICY).reason == "too large once unpacked"
 
@@ -503,11 +504,38 @@ def test_nothing_in_a_file_acts_on_its_own() -> None:
         assert (
             kind("a.csv", f"a\n{line}\n".encode() if line != "sep=;" else b"sep=;\na;b\n") is None
         ), line
+    # Round three: formulas anywhere a workbook keeps them, values a PDF names, every text read.
+    wb = "xl/workbook.xml"
+    named = '<workbook><definedNames><definedName name="x">WEBSERVICE("https://x")</definedName></definedNames></workbook>'
+    assert kind("a.xlsx", _package("xlsx", {wb: named})) is None
+    valid = '<worksheet><dataValidation><formula1>IMAGE("https://x")</formula1></dataValidation></worksheet>'
+    assert kind("a.xlsx", _package("xlsx", {sheet: valid})) is None
+    assert kind("a.xlsx", _package("xlsx", {sheet: "<x/>".encode("utf-16")})) is None
+    assert kind("a.xlsx", _package("xlsx", {sheet: "<x>" + "0" * fl.MAX_PART + "</x>"})) is None
+    assert kind("a.docx", _package("docx", {"word/media/image1.png": b"MZ not a picture"})) is None
+    core = (
+        f"<cp:coreProperties xmlns:cp='c'><dc:creator xmlns:dc='d'>{AWS_KEY}</dc:creator>"
+        "</cp:coreProperties>"
+    )
+    checked = fl.inspect("a.docx", _package("docx", {"docProps/core.xml": core}), POLICY)
+    assert checked.kind == "docx" and AWS_KEY in checked.inert and AWS_KEY not in checked.text
+    attach = _pdf_with(
+        lambda w: w.pages[0].update({
+            NameObject("/Annots"): ArrayObject([
+                w._add_object(
+                    DictionaryObject({NameObject("/Subtype"): NameObject("/FileAttachment")})
+                )
+            ])
+        })
+    )
+    assert kind("a.pdf", attach) is None
+
     # PNG: text chunks are taken out.
     png = _png_with_text()
     checked = fl.inspect("c.png", png, POLICY)
     assert checked.kind == "png" and checked.data is not None
-    assert b"tEXt" in png and b"tEXt" not in checked.data and checked.data.endswith(png[-12:])
+    assert b"tEXt" in png and b"tEXt" not in checked.data and b"prVt" not in checked.data
+    assert checked.data.endswith(png[-12:]) and b"IDAT" in checked.data
 
 
 def _png_with_text() -> bytes:
@@ -524,6 +552,7 @@ def _png_with_text() -> bytes:
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", head)
         + chunk(b"tEXt", b"Comment\x00AKIAIOSFODNN7EXAMPLE")
+        + chunk(b"prVt", b"private")
         + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
         + chunk(b"IEND", b"")
     )

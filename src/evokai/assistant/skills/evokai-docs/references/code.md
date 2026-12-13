@@ -147,22 +147,24 @@ code:
 | `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC) |
 
 - **Checked from the bytes.** The extension must be allowed and the bytes must be that kind, within the size (16 MB
-  unpacked at most, embedded workbooks included, and 4 million characters of text). Nothing in a file may act on its
+  unpacked at most, embedded workbooks included, 4 MB for one XML part, 300 pages for a PDF, and 4 million
+  characters of text). Nothing in a file may act on its
   own once opened, and the checks allow what a plain file has rather than look for what is known to be bad:
   - Office: only the parts a plain workbook, document or presentation has (no macros, embedded objects, ActiveX,
     external data, connections, web queries, add-ins or custom UI; a chart's own workbook is checked as a workbook),
     read with an XML parser (a DTD refuses the file); links only to `http`, `https` and `mailto`; Word fields for page
-    numbers only; formulas with ordinary functions only (no `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or
-    DDE); presentation actions only to jump between slides.
+    numbers only; formulas (in cells, names, validation and conditional formatting) with ordinary functions only (no
+    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures; presentation actions only to jump between slides.
   - PDF: walked from its trailer as a reader decodes it (escaped names, object streams): not encrypted, no
     JavaScript, launch, forms, embedded files, rich media or open actions; link actions only to `http`, `https` and
     `mailto`.
   - CSV: no `sep=` line and no cell a spreadsheet would run as a formula, whatever separator it splits on.
-  - PNG: its text chunks are taken out.
+  - PNG: only the chunks that draw the picture are kept.
 
   The read from the sandbox stops past the size cap even when the file grows after it was listed. Anything refused
   stays in the sandbox and the model is told which files were not given and why.
-- **Read as an answer would be.** The file's text (paragraphs joined across runs, alternative texts, link targets)
+- **Read as an answer would be.** The file's text (paragraphs joined across runs, alternative texts, names, link
+  targets, and for secrets and personal data also the document properties and any readable text in its pictures)
   goes through the output checks of an answer: `output.secrets`, and towards a browser `pii.browser` and
   `output.links`. An answer is filtered; a file cannot be, so when an enforced control finds something the file is not given and the control records it (`blocked`, with
   `in: file`); a control that only monitors records it and the file is given.
