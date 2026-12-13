@@ -1,8 +1,8 @@
 /**
- * The chat panel and its launcher: answers in Markdown, tool activity, charts and schemas, questions and
- * confirmations, the usage ring (shares only), the conversation list, starter questions, feedback, dictation and voice
- * mode (inside the panel, and minimized into the launcher orb with a speech bubble), the header menu with what the
- * agents remember, and the one-time question about memory. One orb travels between the launcher, the header and the
+ * The chat panel and its launcher: answers in Markdown, tool activity, charts and schemas, files to download,
+ * questions and confirmations, the usage ring (shares only), the conversation list, starter questions, feedback,
+ * dictation and voice mode (inside the panel, and minimized into the launcher orb with a speech bubble), the header
+ * menu with what the agents remember, and the one-time question about memory. One orb travels between the launcher, the header and the
  * middle of the voice layer (`flow.ts`, `travel.tsx`); an element of the page (`slot="orb"`) or images per state can
  * travel in its place.
  */
@@ -25,7 +25,7 @@ import { MemoryAsk, MemoryView } from './memory'
 import { fill, type Strings } from './strings'
 import type { OrbColors, OrbImages } from './theme'
 import { UsageRing } from './usage'
-import { AskCard, ChartView, ConfirmCard, DiagramView } from './visuals'
+import { AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
 
 export function useController(c: Controller): ControllerState {
   const [s, set] = useState(c.state)
@@ -231,6 +231,8 @@ function Parts({ m, p }: { m: ChatMessage; p: { busy: boolean; openAsk: string |
             return mine(i, { name: 'ui_chart', status: 'done', result: part.chart }, <ChartView key={i} chart={part.chart} />)
           case 'diagram':
             return mine(i, { name: 'ui_diagram', status: 'done', result: part.diagram }, <DiagramView key={i} diagram={part.diagram} />)
+          case 'file':
+            return <FileCard key={i} file={part.file} onDownload={() => p.c.session.downloadFile(part.file)} />
           case 'ask':
             return (
               <AskCard

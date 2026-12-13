@@ -543,6 +543,14 @@ class Settings(BaseSettings):
     """``EVOKAI_CODE_USD_PER_SECOND``: the estimated cost of one sandbox session second, recorded
     with each call so it counts against the caps (1 vCPU and 2 GB at the AgentCore list prices,
     read 16/11/2026). Never shown to people."""
+    code_usd_per_session_hour: float = Field(default=0, ge=0, le=10)
+    """``EVOKAI_CODE_USD_PER_SESSION_HOUR``: for a sandbox billed per session hour (Azure
+    dynamic sessions keep one session per conversation), the estimated cost of one: recorded with
+    the first call of a conversation in an hour instead of the per-second estimate. 0 (default):
+    per second. Never shown to people."""
+    file_link_ttl: int = Field(default=300, ge=30, le=3_600)
+    """``EVOKAI_FILE_LINK_TTL``: seconds a download link of a file the agent made works (the
+    person's client asks for a fresh one with its session token)."""
 
     # Capabilities (evokai.capabilities): what the deployment lets applications and agents turn on
     image_flavour: str | None = None

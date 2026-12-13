@@ -115,6 +115,8 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_CODE_INTERPRETER_ID` | `aws.codeinterpreter.v1` | The AWS-managed interpreter (no internet) or a custom one |
 | `EVOKAI_CODE_TIMEOUT_SECONDS` | `60` | What one `code_run` call may take; past it the sandbox session is stopped |
 | `EVOKAI_CODE_USD_PER_SECOND` | `0.00003` | Estimated cost of a sandbox second, recorded for the caps (never shown) |
+| `EVOKAI_CODE_USD_PER_SESSION_HOUR` | `0` | For a sandbox billed per session hour (Azure sessions): the cost of one, recorded when a session starts instead of the per-second estimate (never shown) |
+| `EVOKAI_FILE_LINK_TTL` | `300` | Seconds a download link of a file the agent made stays valid ([code](code.md#files-for-the-person)) |
 | `EVOKAI_SECURITY_EVENT_TTL_DAYS` | `180` | Security events are deleted after this many days unless the application sets `security_event_ttl_days` |
 | `EVOKAI_GATEWAY_ANTHROPIC_URL` | `https://api.anthropic.com` | Where a [gateway](gateway.md) forwards Anthropic Messages requests |
 | `EVOKAI_GATEWAY_CHATGPT_URL` | `https://chatgpt.com/backend-api/codex` | Where a gateway forwards Codex's requests made with a ChatGPT login |
@@ -763,6 +765,15 @@ skills:
       references/carriers.md: |
         # Carriers and their tracking pages
         ...
+```
+
+Evokai ships four standard skills an application enables by name: `excel`, `word`, `powerpoint` and `pdf` make a
+workbook, a document, a presentation or a PDF from tool results, with Italian number and date formats by default
+([code](code.md#standard-skills-for-documents)). They are written like any skill of the file, then an agent lists them
+in `skills`:
+
+```yaml
+standard_skills: [excel, word, powerpoint, pdf]
 ```
 
 A skill of the file (folder or inline) is the file's: at every start its text and its files are written again when

@@ -1,6 +1,6 @@
 [project]
 name = "evokai"
-version = "0.9.3"
+version = "0.10.0"
 description = "Agents runtime: any model provider, MCP tools, skills and voice sessions"
 authors = [
     { name = "Giordano Pescetelli", email = "giordano.pescetelli@gmail.com" }
@@ -112,6 +112,12 @@ dev = [
     "pytest-recording>=0.15",
     "vcrpy>=9.4",
     "pytest-xdist>=3.8",
+    # The standard skills' scripts (src/evokai/skills_library), tested here: the versions of the Azure
+    # Container Apps Python code interpreter they run on (read in a live session, 13/12/2026).
+    "openpyxl==3.1.5",
+    "python-docx==1.2.0",
+    "python-pptx==1.0.2",
+    "reportlab==4.4.6",
 ]
 # The documentation site (mkdocs.yml): never installed with the service.
 docs = [
@@ -204,6 +210,9 @@ python-version = "3.12"
 
 [tool.ty.src]
 include = ["src", "tests"]
+# The standard skills' scripts run in the code sandbox, beside their shared helpers (evokai_docs):
+# they are checked by running them (tests/test_standard_skills.py), not against the service.
+exclude = ["src/evokai/skills_library"]
 
 [tool.coverage.run]
 source = ["src"]

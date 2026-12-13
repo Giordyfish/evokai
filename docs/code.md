@@ -38,10 +38,19 @@ The task role needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCode
 ### Azure Container Apps sessions
 
 `EVOKAI_CODE_SANDBOX=azure` runs `code_run` and `skill_run` in a Python code interpreter **session pool** of Azure
-Container Apps instead of AgentCore. Each call takes a new session identifier (each session is isolated by a Hyper-V
-boundary), writes the input files under `/mnt/data/input/`, runs the code as it was sent, reads back `output/` within
-the same caps, and deletes the session. Evokai authenticates with a Microsoft Entra ID token of its managed identity
-(audience `https://dynamicsessions.io`), which needs the **Azure ContainerApps Session Executor** role on the pool.
+Container Apps instead of AgentCore. Each session is isolated by a Hyper-V boundary. In a conversation, every call of
+that conversation uses **the conversation's own session**, one for `code_run` and another for `skill_run`: each
+identifier is a keyed hash (`EVOKAI_HASH_KEY`) of the application, the person and the conversation, so it cannot be
+guessed or named for anybody else's conversation, and the files and the Python state of one call are there for the
+next while the conversation goes on. The two are kept apart because code the model writes keeps its Python state: in
+a shared session it could change what a skill's fixed script runs. The pool's
+cooldown ends a session left idle (keep it short: what a session holds lives that long after its last call);
+deleting or erasing the conversation ends it at once. A call without a
+conversation (a server run) takes a new session and deletes it. Each call uploads the input files under
+`/mnt/data/input/` (the files API), moves what `output/` held to `delivered/` so `output/` starts empty, runs the code
+as it was sent, and reads `output/` back through the files API within the caps. Evokai authenticates with a Microsoft
+Entra ID token of its managed identity (audience `https://dynamicsessions.io`), which needs the **Azure ContainerApps
+Session Executor** role on the pool.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -51,8 +60,13 @@ the same caps, and deletes the session. Evokai authenticates with a Microsoft En
 Create the pool with network egress disabled (`az containerapp sessionpool create --container-type PythonLTS
 --network-status EgressDisabled`): the pool, not Evokai, decides whether code reaches the internet. One execution runs
 at most 220 seconds; `EVOKAI_CODE_TIMEOUT_SECONDS` still bounds the whole call. Set `EVOKAI_CODE_USD_PER_SECOND` to the
-pool's own price. The data protection profile judges the processor `azure-container-apps-sessions` in the pool's
-region. Not verified against a live Azure account.
+pool's own price, or `EVOKAI_CODE_USD_PER_SESSION_HOUR` to its price per session hour (a pool bills a session by
+the hour: then a call that starts a session is recorded at that price, the later calls of a kept session at nothing;
+a kept session kept busy past an hour costs more than recorded, while the pool's cooldown ends an idle one). The data protection profile judges the processor `azure-container-apps-sessions` in the pool's region.
+
+Verified against a live pool in Italy North (13/12/2026): Python 3.12 with pandas, numpy, matplotlib, openpyxl
+3.1.5, python-docx 1.2.0, python-pptx 1.0.2 and reportlab 4.4.6 installed; with egress disabled a connection out times
+out and DNS fails; the files API refuses symlinks and `..`; the endpoint must be `https`; a call that writes a workbook took 0.65 s on a warm pool.
 Sources: [code interpreter sessions](https://learn.microsoft.com/en-us/azure/container-apps/sessions-code-interpreter),
 [the executions API](https://learn.microsoft.com/en-us/azure/container-apps/sessions-tutorial-nodejs).
 
@@ -95,11 +109,98 @@ saved under `output/` (images as charts in browser turns, text only in server ru
 on the way back (secrets removed, `untrusted.injection`, spotlighting). A session is recorded as usage of kind `code`
 and as a tool span with `skill` and `script`.
 
+## Data from tools: `fromTool`
+
+A file of `code_run` (and of `skill_run`) may come from a tool instead of the model:
+`{"name": "sales.json", "fromTool": "sales_month"}` writes under `input/` the result an application tool returned in
+this turn, exactly as it returned it (`call: 2` picks the second call of that tool, the last one by default). The
+figures reach the code without passing through the model's writing. Only the turn's own successful calls can be
+named, so the person's permissions on those tools are the only gate on what data exists. A tool that was not called
+in the turn is an error the model reads ("call the tool first").
+
+When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
+into the code or into a script's `args`: a number of four significant digits or more (a year aside), written as the
+tool wrote it or the Italian way (`1.234.567,89`), refuses the call, and the model is told to pass the tool's result
+with `fromTool` instead. This is the same principle as [charts from tools](client-tools.md): a document carries what
+the tools returned.
+
+## Files for the person
+
+An agent with `code.files` gives the person the documents the code saved under `output/`:
+
+```yaml
+code:
+  enabled: true
+  files: {enabled: true}          # types, max_file_mb, max_files, max_conversation_mb
+  max_calls_per_turn: 6
+  max_calls_per_day: 60
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `files.enabled` | `false` | Give the person the allowed files of `output/` (needs a sandbox that reads files back: Azure sessions; browser conversations stored by Evokai) |
+| `files.types` | `xlsx, docx, pptx, pdf, csv, png` | The kinds given |
+| `files.max_file_mb` | `10` | Largest file |
+| `files.max_files` | `5` | Files one call gives |
+| `files.max_conversation_mb` | `50` | What a conversation keeps, attachments and files together |
+| `max_calls_per_turn` | `6` | Sandbox calls (`code_run` and `skill_run`) in one turn (and one server run) |
+| `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC) |
+
+- **Checked from the bytes.** The extension must be allowed and the bytes must be that kind, within the size (16 MB
+  unpacked at most, embedded workbooks included, 4 MB for one XML part, 300 pages for a PDF, and 4 million
+  characters of text). Nothing in a file may act on its
+  own once opened, and the checks allow what a plain file has rather than look for what is known to be bad:
+  - Office: only the parts a plain workbook, document or presentation has (no macros, embedded objects, ActiveX,
+    external data, connections, web queries, add-ins or custom UI; a chart's own workbook is checked as a workbook),
+    read with an XML parser (a DTD refuses the file); links only to `http`, `https` and `mailto`; Word fields for page
+    numbers only; formulas (in cells, names, validation and conditional formatting) with ordinary functions only (no
+    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures; presentation actions only to jump between slides.
+  - PDF: walked from its trailer as a reader decodes it (escaped names, object streams): not encrypted, no
+    JavaScript, launch, forms, embedded files, rich media or open actions; link actions only to `http`, `https` and
+    `mailto`.
+  - CSV: no `sep=` line and no cell a spreadsheet would run as a formula, whatever separator it splits on.
+  - PNG: only the chunks that draw the picture are kept.
+
+  The read from the sandbox stops past the size cap even when the file grows after it was listed. Anything refused
+  stays in the sandbox and the model is told which files were not given and why.
+- **Read as an answer would be.** The file's text (paragraphs joined across runs, alternative texts, names, link
+  targets, and for secrets and personal data also the document properties and any readable text in its pictures)
+  goes through the output checks of an answer: `output.secrets`, and towards a browser `pii.browser` and
+  `output.links`. An answer is filtered; a file cannot be, so when an enforced control finds something the file is not given and the control records it (`blocked`, with
+  `in: file`); a control that only monitors records it and the file is given.
+- **Kept with the conversation.** A file is stored with the conversation (Evokai storage) and deleted with it: time
+  to live, the person's erasure, deletion. It counts towards the conversation's storage with the attachments.
+- **The event.** Each file reaches the person as a `file` event, `{file: {id, name, mediaType, size, path, url,
+  expiresAt}}`, kept with the message and replayed with the history. `<evokai-chat>` shows a download card.
+- **The link.** `path` (under the API's base; `url` is absolute when `EVOKAI_PUBLIC_URL` is set) is
+  `/v1/files/<id>?e=<expiry>&s=<signature>`: the signature covers the file, its application, its person, its
+  conversation and the expiry, and works for `EVOKAI_FILE_LINK_TTL` seconds (default 300). The file is served as a
+  download (`Content-Disposition: attachment`), with `nosniff`, a CSP that runs nothing, `no-store` and no referrer.
+  A client asks for a fresh link with its session token: `POST /v1/session/files/<id>/link` (404 for any file that is
+  not of that conversation). An expired conversation's files are not served.
+- **The model** is told which files were given, never their bytes, and not to paste their content or a link: the
+  person sees the card.
+- **Usage, traces, audit.** A call is a usage record of kind `code` like any sandbox call; its span carries
+  `filesGiven`, `filesFromTools`, `keptSession` and `typedFigures` besides the usual attributes.
+
+## Standard skills for documents
+
+Evokai ships four skills an application enables with `standard_skills` in its file
+([configuration](configuration.md#skills-files-scripts-and-limits)): `excel`, `word`, `powerpoint` and `pdf`. Each
+has a `scripts/build.py` that makes the document from a JSON spec in `args` and from tool results passed with
+`fromTool`; the spec only *references* figures (`sales.json:totals.revenue`, or `{{sales.json:totals.revenue|eur}}`
+in a text), and totals, shares and changes are computed by the script, so no figure is typed by the model. Defaults
+are Italian (`1.234,56 €`, `13/12/2026`, `novembre 2026`; `locale: en` for English), A4 and 16:9, a sober palette
+(`accent` to change it). `scripts/inspect_input.py` prints the structure of the input files and the paths to
+reference. They need `code` (deployment, grant and agent) like any skill script, and an agent with `code.files`
+for the person to get the file.
+
 ## Isolation and safety
 
-- **One session per call.** Each call starts a session, writes the files, runs the code, reads `output/` and stops the
-  session. Nothing survives a call, so one person's data never meets another's; the session's own timeout is the call
-  timeout plus 30 seconds, as a backstop if Evokai cannot stop it.
+- **One session per call, or per conversation.** On AgentCore each call starts a session, writes the files, runs the
+  code, reads `output/` and stops the session; the session's own timeout is the call timeout plus 30 seconds, as a
+  backstop if Evokai cannot stop it. On Azure a conversation keeps its own session (above): a conversation is one
+  person's, so one person's data never meets another's, and nothing is shared between applications.
 - **No network.** The AWS-managed interpreter runs in sandbox network mode: no internet (a DNS lookup fails), and with
   no execution role it reaches no AWS resource either. A custom interpreter in public network mode would change that:
   use one only on purpose.
@@ -136,6 +237,10 @@ not offered.
 
 ## Tests
 
-`tests/test_code_run.py` runs everything against a fake interpreter and a fake `bedrock-agentcore` client: the three
+`tests/test_code_files.py` runs the Azure session pool end to end against a pool that runs the code for real (kept
+and new sessions, the files API, delivery and its caps, timeouts), and the engine with a fake interpreter (the
+`file` event, links, limits, `fromTool`, typed figures, deletion); `EVOKAI_LIVE_SESSIONS=<pool endpoint>` runs one
+call against a real pool. `tests/test_standard_skills.py` runs the four standard skills' scripts and opens what they
+make. `tests/test_code_run.py` runs everything against a fake interpreter and a fake `bedrock-agentcore` client: the three
 switches, outputs and charts, usage and traces, secrets, errors and the timeout, server runs, the grant view. One live
 test calls AgentCore for real and is skipped unless `EVOKAI_LIVE_CODE=1` (with AWS credentials in the environment).

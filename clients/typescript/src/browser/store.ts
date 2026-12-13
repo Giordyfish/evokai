@@ -15,6 +15,7 @@ import type {
   DoneEvent,
   EvokaiEvent,
   HistoryMessage,
+  MadeFile,
   PendingConfirmation,
   RewrittenEvent,
   SessionConversation,
@@ -51,6 +52,8 @@ export type Part =
     }
   | { kind: 'chart'; chart: Chart }
   | { kind: 'diagram'; diagram: Diagram }
+  /** A file the agent made for the person (`file` event): its link is short-lived, `EvokaiSession.downloadFile` renews it. */
+  | { kind: 'file'; file: MadeFile }
   | {
       kind: 'ask'
       askId: string
@@ -278,6 +281,8 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       return addPart({ kind: 'chart', chart: e.chart })
     case 'diagram':
       return addPart({ kind: 'diagram', diagram: e.diagram })
+    case 'file':
+      return e.file && typeof e.file === 'object' ? addPart({ kind: 'file', file: e.file }) : null
     case 'navigate':
       return addPart({ kind: 'navigate', path: String(e.path) })
     case 'connect':

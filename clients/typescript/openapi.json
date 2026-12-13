@@ -2083,6 +2083,30 @@
             "default": false,
             "title": "Enabled",
             "type": "boolean"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FilesDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_calls_per_day": {
+            "default": 60,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Calls Per Day",
+            "type": "integer"
+          },
+          "max_calls_per_turn": {
+            "default": 6,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Calls Per Turn",
+            "type": "integer"
           }
         },
         "title": "CodeDef",
@@ -2836,6 +2860,54 @@
           "mediaType"
         ],
         "title": "FileRef",
+        "type": "object"
+      },
+      "FilesDef": {
+        "description": "Files the code sandbox saves under ``output/`` that the person downloads.\n\nSee ``evokai.sandbox.files``. Needs a sandbox that reads files back (Azure sessions).",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_conversation_mb": {
+            "default": 50,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Conversation Mb",
+            "type": "integer"
+          },
+          "max_file_mb": {
+            "default": 10,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max File Mb",
+            "type": "integer"
+          },
+          "max_files": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Files",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "enum": [
+                "xlsx",
+                "docx",
+                "pptx",
+                "pdf",
+                "csv",
+                "png"
+              ],
+              "type": "string"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "title": "FilesDef",
         "type": "object"
       },
       "GatewayChange": {
@@ -7589,7 +7661,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.9.3"
+    "version": "0.10.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -18438,6 +18510,51 @@
           }
         },
         "summary": "Exit Session",
+        "tags": [
+          "session"
+        ]
+      }
+    },
+    "/agent/v1/session/files/{file_id}/link": {
+      "post": {
+        "description": "A fresh download link for a file the agent made in this conversation.\n\nThe link in its ``file`` event lasts ``EVOKAI_FILE_LINK_TTL`` seconds.\n\nReturns:\n    id, name, mediaType, size, path (under the API's base), url (absolute when the service\n    knows its address), expiresAt (epoch seconds).\n\nRaises:\n    NotFound: Not a file of this conversation (another conversation's id included).",
+        "operationId": "file_link_agent_v1_session_files__file_id__link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response File Link Agent V1 Session Files  File Id  Link Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Link",
         "tags": [
           "session"
         ]

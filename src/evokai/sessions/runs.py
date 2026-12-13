@@ -55,7 +55,7 @@ from evokai.agents.modules import protected, resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
 from evokai.agents.skills import load as load_skill
 from evokai.core.errors import AppError, BadRequest, Forbidden
-from evokai.core.util import clip, new_id
+from evokai.core.util import clip, new_id, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.engine.agent import build_agent
@@ -82,6 +82,7 @@ from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
+from evokai.sandbox.tool import SandboxCall
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions.limits import cap_state, limit_message
 from evokai.sessions.live import LiveStep
@@ -787,10 +788,14 @@ class AgentRunner:
         """
         eng = self.engine
         chars = eng.settings.tool_result_chars
+        results: list[tuple[str, str]] = []
+        """(tool, result) of the run's calls, for ``fromTool`` files of the sandbox."""
 
         def app_tool(name: str) -> Any:
             async def handle(args: dict[str, Any], _cid: str, span: Any) -> ToolResult:
                 r = await toolbox.call(name, args)
+                if r.ok:
+                    results.append((name, r.text))
                 text_out = clip(await guard.tool_result(name, r.text), chars)
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", resultChars=len(text_out))
@@ -854,8 +859,27 @@ class AgentRunner:
                 )
             )
 
+        sandbox_calls = [0]
+        most = agent.code.max_calls_per_turn if agent.code is not None else 6
+        per_day = agent.code.max_calls_per_day if agent.code is not None else 60
+
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], _cid: str, span: Any) -> ToolResult:
+                if sandbox_calls[0] >= most:
+                    return ToolResult(
+                        False,
+                        f"Limit reached: {most} sandbox calls in one run. Answer with what you "
+                        "have.",
+                    )
+                # The person's day counts the calls of their turns and of the runs made for them.
+                day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+                if await eng.store.usage.code_calls(who, day) >= per_day:
+                    return ToolResult(
+                        False,
+                        "Limit reached: the sandbox was used as much as allowed today for this "
+                        "person. Answer without it.",
+                    )
+                sandbox_calls[0] += 1
                 out = await runner(args)
                 text = out.text
                 if out.charts:
@@ -884,6 +908,7 @@ class AgentRunner:
                             agent=agent.name,
                             session_id=None,
                             turn_id=result.run_id,
+                            call=SandboxCall(results=results),
                         ),
                     ),
                     kind="code",
@@ -908,6 +933,7 @@ class AgentRunner:
                             agent=agent.name,
                             session_id=None,
                             turn_id=result.run_id,
+                            call=SandboxCall(results=results),
                         ),
                     ),
                     kind="skill_run",

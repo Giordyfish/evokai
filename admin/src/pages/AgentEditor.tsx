@@ -986,7 +986,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           return row(
             t('ag.code'),
             ok ? t('ag.codeSub') : code.granted ? t('ag.codeNoSandbox') : t('ag.codeNotGranted'),
-            ok ? <Switch on={!!draft.code?.enabled} aria={t('ag.code')} onChange={(v) => set({ code: { enabled: v } })} /> : locked,
+            ok ? <Switch on={!!draft.code?.enabled} aria={t('ag.code')} onChange={(v) => set({ code: { ...draft.code, enabled: v } })} /> : locked,
             !ok,
           )
         })()}

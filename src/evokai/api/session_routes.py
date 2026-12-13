@@ -276,6 +276,29 @@ async def attachment(attachment_id: str, svc: Svc, s: Sess) -> Response:
     )
 
 
+@router.post("/files/{file_id}/link")
+async def file_link(file_id: str, svc: Svc, s: Sess) -> dict[str, Any]:
+    """A fresh download link for a file the agent made in this conversation.
+
+    The link in its ``file`` event lasts ``EVOKAI_FILE_LINK_TTL`` seconds.
+
+    Returns:
+        id, name, mediaType, size, path (under the API's base), url (absolute when the service
+        knows its address), expiresAt (epoch seconds).
+
+    Raises:
+        NotFound: Not a file of this conversation (another conversation's id included).
+    """
+    from evokai.sandbox import files as made
+
+    alive = await svc.store.sessions.get(s.who, s.claims.conversation_id)
+    row = await svc.store.attachments.made_in(s.who, s.claims.conversation_id, file_id[:64])
+    if alive is None or row is None:
+        raise NotFound("Unknown file.", code="unknown_file")
+    path, expires = made.sign(svc.keyring, row, svc.settings.file_link_ttl)
+    return made.view(row, path, expires, svc.settings.public_url)
+
+
 @router.get("/events")
 async def events(svc: Svc, s: Sess, after: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
     """Replay after a reconnect: every event with seq > after, in order.

@@ -521,6 +521,8 @@ async def delete_conversation(
         )
     if not await svc.store.sessions.delete(Who(app.application_id, subject), conversation_id):
         raise NotFound()
+    if svc.code is not None:
+        await svc.code.forget(svc.keyring, app.application_id, subject, [conversation_id])
     key = privacy.subject_key(svc.keyring.hash_key, app.application_id, subject)[:16]
     await audit.record(
         request, app, "conversation.delete", target=f"{conversation_id} subject:{key}"

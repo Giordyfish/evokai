@@ -287,7 +287,11 @@ class Message(Base):
 
 
 class Attachment(Base):
-    """A file a person attached to a chat message (``evokai.attachments``), Evokai storage only.
+    """A file of a conversation: attached by the person, or made by the agent for them.
+
+    A file a person attached to a chat message (``evokai.attachments``), or a file the agent made
+    for the person in the code sandbox (``origin = "agent"``, ``evokai.sandbox.files``); Evokai
+    storage only.
 
     Kept with its conversation: deleted with it (time to live, erase, deletion). A rewritten
     question keeps its attachments; they go when its rewrite never stores a new question. Images
@@ -305,6 +309,8 @@ class Attachment(Base):
     size: Mapped[int] = mapped_column(sa.Integer)
     sha256: Mapped[str] = mapped_column(sa.String(64))
     data: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    origin: Mapped[str] = mapped_column(sa.String(16), default="person", server_default="person")
+    """``person`` (attached to a message) or ``agent`` (a file made for the person)."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (sa.Index("ix_evokai_attachments_session", "session_id"),)
 

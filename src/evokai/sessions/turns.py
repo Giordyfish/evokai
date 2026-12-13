@@ -29,7 +29,7 @@ from typing import Any, Literal, cast
 from urllib.parse import unquote_plus
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import CallDeferred
+from pydantic_ai.exceptions import CallDeferred, UsageLimitExceeded
 from pydantic_ai.messages import (
     FunctionToolResultEvent,
     ModelRequest,
@@ -132,12 +132,13 @@ from evokai.protection import protection
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
+from evokai.sandbox.tool import FILES_NOTE as CODE_FILES_NOTE
 from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
+from evokai.sandbox.tool import SandboxCall, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
-from evokai.sandbox.tool import run_code
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
@@ -176,6 +177,12 @@ REJECTED_TEXT = (
     "without saying it was done."
 )
 SUPERSEDED_TEXT = "Not run: the user wrote a new message instead of confirming."
+FINAL_NOTE = (
+    "You have reached the limit of tool calls for this request: no more tools can be called. "
+    "Answer the user now, in their language, with what the tools already returned. If something "
+    "they asked for is missing, say briefly what is missing; do not promise to look it up."
+)
+"""The note of a turn's last model call once its tool-call cap is reached (sent, never stored)."""
 ANSWERED_WAIT = 10.0
 """Seconds a rewrite waits for a turn that already sent ``done`` to persist its last events."""
 
@@ -1377,7 +1384,8 @@ class TurnEngine:
         if kbs:
             notes = f"{notes}\n\n{CITE_NOTE}" if notes else CITE_NOTE
         if code_on:
-            notes = f"{notes}\n\n{CODE_NOTE}" if notes else CODE_NOTE
+            note = CODE_FILES_NOTE if self.files_policy(run) else CODE_NOTE
+            notes = f"{notes}\n\n{note}" if notes else note
 
         candidates = self._candidates(agent, run.app, claims.model, run.grants)
         if inp.evaluation and inp.model_override:
@@ -2107,7 +2115,8 @@ class TurnEngine:
                     deps=rs,
                     deferred_tool_results=results,
                     model_settings=cast(ModelSettings, model_settings),
-                    usage_limits=UsageLimits(request_limit=max_calls + 2),
+                    # One request more than before: the last call without tools at the cap.
+                    usage_limits=UsageLimits(request_limit=max_calls + 3),
                 ) as ar:
                     async for node in ar:
                         if Agent.is_model_request_node(node):
@@ -2172,6 +2181,9 @@ class TurnEngine:
                                 return
                             if not any(isinstance(p, ToolCallPart) for p in response.parts):
                                 blocks = response_blocks(response)
+                                if rs.final_note is not None and not rs.text.strip():
+                                    # The last call at the cap gave no answer: the usual sentence.
+                                    self._max_steps(run, emit, say)
                                 if blocks:
                                     await self._add(
                                         run,
@@ -2179,10 +2191,35 @@ class TurnEngine:
                                         content=blocks,
                                         text=rs.text,
                                     )
-                                run.reason = "end_turn"
+                                # At the cap the turn still ends as max_steps, answered or not.
+                                run.reason = (
+                                    "max_steps" if rs.final_note is not None else "end_turn"
+                                )
                                 return
                         elif Agent.is_call_tools_node(node):
                             response = node.model_response
+                            if rs.final_note is not None:
+                                # The last call at the cap asked for a tool anyway (a model that
+                                # ignores tool_choice): nothing runs, the cap is a hard bound.
+                                self._settle_args(run, rs, emit)
+                                rs.trace.root.set(
+                                    finalCallRefused=sum(
+                                        1 for p in response.parts if isinstance(p, ToolCallPart)
+                                    )
+                                )
+                                # The sentence first, so the stored message's events end with it
+                                # (a reload joins it to the text, as the live stream did).
+                                self._max_steps(run, emit, say)
+                                kept = [
+                                    *([{"text": rs.text}] if rs.text.strip() else []),
+                                    *_acted(rs),
+                                ]
+                                if kept:
+                                    await self._add(
+                                        run, role="assistant", content=kept, text=rs.text
+                                    )
+                                run.reason = "max_steps"
+                                return
                             done: list[Any] = []
                             if batches:
                                 rs.extra["batch"] = Batch(
@@ -2275,13 +2312,15 @@ class TurnEngine:
                                 run.reason = "end_turn"
                                 return
                             if rs.tool_calls >= max_calls:
-                                emit({
-                                    "type": "text",
-                                    "delta": "\n\n"
-                                    + message(run.app, "turn.maxSteps", session=run.session),
-                                })
-                                run.reason = "max_steps"
-                                return
+                                # No more tools: one last call without them, to answer with what
+                                # the tools returned (the canned sentence only if it fails).
+                                rs.final_note = FINAL_NOTE
+                                rs.trace.root.set(finalCall=True)
+                                log.debug(
+                                    "tool_call_cap",
+                                    extra={"turnId": run.turn_id, "toolCalls": rs.tool_calls},
+                                )
+                                continue
                             log.debug("step_done", extra={"turnId": run.turn_id, "step": rs.step})
             run.reason = "end_turn"
 
@@ -2301,6 +2340,23 @@ class TurnEngine:
                 await self._keep_partial(run, rs.text, splitter, _acted(rs))
             raise
         except Exception as e:
+            model_failed = rs.extra.get("model_error") is not None or isinstance(
+                e, UsageLimitExceeded
+            )
+            if rs.final_note is not None and (model_failed or rs.extra.get("streaming")):
+                # The last call at the cap failed: what it showed is kept, then the usual sentence.
+                if rs.attempt is not None and rs.attempt.span is not None:
+                    rs.trace.end(rs.attempt.span, status="error", errorType=error_class(e))
+                # A failure that is not the model's (a store write, say) stays visible in the logs.
+                (log.debug if model_failed else log.warning)(
+                    "final_call_failed", extra={"turnId": run.turn_id, "error": error_class(e)}
+                )
+                rs.trace.root.set(finalCallFailed=error_class(e))
+                self._max_steps(run, emit, say)
+                if rs.text or _acted(rs):
+                    await self._keep_partial(run, rs.text, splitter, _acted(rs))
+                run.reason = "max_steps"
+                return
             if rs.extra.get("model_error") is None and not rs.extra.get("streaming"):
                 raise
             if rs.attempt is not None and rs.attempt.span is not None:
@@ -2317,6 +2373,15 @@ class TurnEngine:
         finally:
             if rs.fallback:
                 run.timings["fallback"] = True
+
+    def _max_steps(self, run: TurnRun, emit: Any, say: Any) -> None:
+        """The tool-call cap's sentence, when the turn's last call gave no answer.
+
+        Said aloud too in a voice turn, which would otherwise end in silence.
+        """
+        sentence = message(run.app, "turn.maxSteps", session=run.session)
+        emit({"type": "text", "delta": "\n\n" + sentence})
+        say(speakable(sentence, run.rules))
 
     async def _confirm(
         self,
@@ -2381,6 +2446,7 @@ class TurnEngine:
         assert emit is not None  # ruff: ignore[assert] (a turn always emits)
         app_names = toolbox.names()
         figures: set[float] = rs.extra.setdefault("toolFigures", set())
+        results: list[tuple[str, str]] = rs.extra.setdefault("toolResults", [])
         mutating = toolbox.mutating() | {n for n in app_names if guard.forced_confirmation(n)}
 
         # ``reuse_read_only_answers``: a call the model repeats with the same arguments in the same
@@ -2447,6 +2513,8 @@ class TurnEngine:
                 if r.ok:
                     # What a chart may show (``client_tools.chart_from_tools``).
                     figures.update(visuals.numbers_in(r.text))
+                    # What a sandbox call may write as a file (``fromTool``).
+                    results.append((name, r.text))
                 return ToolResult(ok=r.ok, text=clip(text_out, settings.tool_result_chars))
 
             return handle
@@ -2577,27 +2645,51 @@ class TurnEngine:
                 )
             )
 
+        deliver = self.files_policy(run) if self.code is not None else None
+        kept_session = self.sandbox_session(run)
+
+        def sandbox_call(purpose: str = "code") -> SandboxCall:
+            return SandboxCall(
+                session=self.sandbox_session(run, purpose),
+                results=results,
+                # Figures typed into code are refused where the code makes documents.
+                figures=figures if deliver is not None else None,
+                deliver=deliver,
+            )
+
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
+                refused = await self.sandbox_refused(run, rs)
+                if refused:
+                    if span is not None:
+                        span.set(outcome="error", type="code", limited=True)
+                    return ToolResult(False, refused)
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
                 result = await runner(args)
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
+                given = await self.keep_files(run, rs, result)
                 emit({
                     "type": "tool",
                     "name": name,
                     "status": "done" if result.ok else "error",
                     **_call(cid),
                 })
-                text_out = await guard.tool_result(name, result.text)
+                text = result.text
+                if given:
+                    text += (
+                        "\n\nFiles:\n" + "\n".join(given) + "\nThe person sees a download card "
+                        "for each file given: do not paste their content or a link."
+                    )
+                text_out = await guard.tool_result(name, text)
                 if span is not None:
-                    span.set(**result.attrs)
+                    span.set(**result.attrs, filesGiven=sum(1 for g in given if "given to" in g))
                 return ToolResult(ok=result.ok, text=clip(text_out, settings.tool_result_chars))
 
             return handle
 
         if self.code_offered(agent, run.grants, guard) and CODE_TOOL not in app_names:
-            cd = code_tool()
+            cd = code_tool(kept=kept_session is not None, files=deliver is not None)
             out.append(
                 ToolSpec(
                     name=CODE_TOOL,
@@ -2614,6 +2706,7 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
+                            call=sandbox_call(),
                         ),
                     ),
                     kind="code",
@@ -2639,6 +2732,7 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
+                            call=sandbox_call("skill"),
                         ),
                     ),
                     kind="skill_run",
@@ -3021,6 +3115,121 @@ class TurnEngine:
             and guard.offered(CODE_TOOL)
         )
 
+    def files_policy(self, run: TurnRun) -> Any:
+        """What the person may get from the code sandbox in this turn (``code.files``).
+
+        The agent turns it on, the sandbox reads files back (Azure sessions) and the conversation
+        is stored by Evokai (the files are kept with it).
+
+        Returns:
+            The ``evokai.sandbox.files.FilePolicy``, or None.
+        """
+        code = run.agent.code
+        if (
+            code is None
+            or code.files is None
+            or not code.files.enabled
+            or run.storage != "evokai"
+            or self.code is None
+            or not getattr(self.code.interpreter, "delivers_files", False)
+        ):
+            return None
+        from evokai.sandbox.files import policy_of
+
+        return policy_of(code.files)
+
+    def sandbox_session(self, run: TurnRun, purpose: str = "code") -> str | None:
+        """The conversation's own sandbox session for ``code_run`` or ``skill_run``.
+
+        One of each per conversation, named by a keyed hash of the application, the person and
+        the conversation, so nobody can name another's (``sandbox_session_id``).
+
+        Returns:
+            The session identifier, or None when the sandbox does not keep sessions.
+        """
+        if self.code is None or not getattr(self.code.interpreter, "keeps_sessions", False):
+            return None
+        return sandbox_session_id(
+            self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
+        )
+
+    async def sandbox_refused(self, run: TurnRun, rs: RunState) -> str | None:
+        """Whether one more sandbox call goes over the turn's or the person's day's limit.
+
+        Counts the call when it may run.
+
+        Returns:
+            What to tell the model, or None.
+        """
+        code = run.agent.code
+        if code is None:
+            return None
+        made = int(rs.extra.get("sandboxCalls", 0))
+        if made >= code.max_calls_per_turn:
+            return (
+                f"Limit reached: {code.max_calls_per_turn} sandbox calls in one turn. Answer with "
+                "what you have."
+            )
+        day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        if await self.store.usage.code_calls(run.who, day) >= code.max_calls_per_day:
+            return (
+                "Limit reached: this person has used the sandbox as much as allowed today. Tell "
+                "them, and answer without it."
+            )
+        rs.extra["sandboxCalls"] = made + 1
+        return None
+
+    async def keep_files(self, run: TurnRun, rs: RunState, out: Any) -> list[str]:
+        """Keep the files a sandbox call made for the person and announce each with an event.
+
+        Each is checked again from its bytes (kind, size, nothing that acts on its own) and read
+        as an answer would be (``output.secrets``, ``pii.browser``, ``output.links``); the
+        conversation's total stays within ``max_conversation_mb``.
+
+        Returns:
+            What to tell the model about them (lines).
+        """
+        from evokai.sandbox import files as fl
+
+        policy = self.files_policy(run)
+        code = run.agent.code
+        if policy is None or not out.files or code is None or code.files is None:
+            return []
+        room = code.files.max_conversation_mb * 1024 * 1024 - await self.store.attachments.total(
+            run.who, run.session.id
+        )
+        kept: list[tuple[str, str, str, bytes]] = []
+        lines: list[str] = []
+        for f in out.files[: policy.max_files]:
+            checked = await asyncio.to_thread(fl.inspect, f.name, f.data or b"", policy)
+            kind = checked.kind
+            if kind is None:
+                lines.append(f"{f.name}: not given ({checked.reason}).")
+                continue
+            # The output checks read up to a few MB of text: off the event loop.
+            refused = await asyncio.to_thread(rs.guard.file_refusal, checked.text, checked.inert)
+            if refused:
+                lines.append(f"{f.name}: not given (it holds {refused}).")
+                continue
+            data = checked.data if checked.data is not None else (f.data or b"")
+            if len(data) > room:
+                lines.append(f"{f.name}: not given (the conversation keeps no more files).")
+                continue
+            room -= len(data)
+            kept.append((new_id(), fl.display_name(f.name), fl.MEDIA_TYPES[kind], data))
+        await self.store.attachments.add_made(run.who, run.session.id, kept)
+        for file_id, name, _media, data in kept:
+            row = await self.store.attachments.made_in(run.who, run.session.id, file_id)
+            if row is None:
+                continue
+            path, expires = fl.sign(self.keyring, row, self.settings.file_link_ttl)
+            rs.show({
+                "type": "file",
+                "file": fl.view(row, path, expires, self.settings.public_url),
+            })
+            lines.append(f"{name}: given to the person ({max(1, len(data) // 1024)} kB).")
+        return lines
+
     def code_protected(self, guard: TurnGuard) -> bool:
         """Whether the application's data protection profile lets data reach the code sandbox.
 
@@ -3064,13 +3273,16 @@ class TurnEngine:
         session_id: str | None,
         turn_id: str | None,
         evaluation: bool = False,
+        call: SandboxCall | None = None,
     ) -> Any:
         """Run ``code_run`` in the sandbox and record its session time as usage.
 
         Returns:
             The outcome (``evokai.sandbox.tool.CodeOutcome``).
         """
-        out = await run_code(self.code.interpreter, args, guard, timeout=self.code.timeout)
+        out = await run_code(
+            self.code.interpreter, args, guard, timeout=self.code.timeout, call=call
+        )
         await self._code_usage(
             out,
             who,
@@ -3095,6 +3307,7 @@ class TurnEngine:
         session_id: str | None,
         turn_id: str | None,
         evaluation: bool = False,
+        call: SandboxCall | None = None,
     ) -> Any:
         """Run ``skill_run`` (a skill's script) in the sandbox and record its usage like code.
 
@@ -3106,7 +3319,13 @@ class TurnEngine:
             return await self.store.skills.files(application_id, name)
 
         out = await sandbox_skill_script(
-            self.code.interpreter, args, skills, files_of, guard, timeout=self.code.timeout
+            self.code.interpreter,
+            args,
+            skills,
+            files_of,
+            guard,
+            timeout=self.code.timeout,
+            call=call,
         )
         await self._code_usage(
             out,
@@ -3130,9 +3349,19 @@ class TurnEngine:
         turn_id: str | None,
         evaluation: bool,
     ) -> None:
-        """Record a sandbox session as usage of kind ``code`` (its cost estimated, never shown)."""
+        """Record a sandbox session as usage of kind ``code`` (its cost estimated, never shown).
+
+        A sandbox billed per session hour (``EVOKAI_CODE_USD_PER_SESSION_HOUR``) costs an hour
+        when a call starts its session (every call of a throwaway session, the first of a kept
+        one); the other calls of a kept session cost nothing more. A kept session busy past an
+        hour is billed more than this estimate says (the pool's cooldown ends an idle one).
+        """
         if out.ran:
-            cost = code_cost(out.session_ms, self.code.usd_per_second)
+            hour = float(getattr(self.settings, "code_usd_per_session_hour", 0) or 0)
+            if not hour:
+                cost = code_cost(out.session_ms, self.code.usd_per_second)
+            else:
+                cost = round(hour * 1_000_000) if out.attrs.get("newSession", True) else 0
             await self.store.usage.record(
                 who,
                 tags,

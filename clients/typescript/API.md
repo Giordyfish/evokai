@@ -27,6 +27,7 @@ event reaches listeners exactly once: an event whose `seq` was already applied i
 | `tool` | `{ name, status: 'start' \| 'done' \| 'error' }` | Tool activity. |
 | `chart` | `{ chart: Chart }` | A chart to show. |
 | `diagram` | `{ diagram: Diagram }` | A schema to show. |
+| `file` | `{ file: MadeFile }` | A file the agent made for the person (Excel, Word, PowerPoint, PDF, CSV, PNG): show it with a download button that calls `session.downloadFile(file)`. Its link is short-lived. |
 | `ask` | `{ askId, question, options: string[], multiple, other }` | A question with options. The turn ends with `reason: 'ask'`; answer with `session.answer`. |
 | `navigate` | `{ path }` | The agent asks the application to open a page. |
 | `confirm` | `{ actionId, items: string[], why?: ConfirmReason[] }` | A call waiting for the user (a change, or a call an ask rule asks for). `why[i]` says why `items[i]` waits: `{ key: 'confirm.why.writes' \| 'confirm.why.rule' \| 'confirm.why.policy', rule?, level?, label? }`; `confirmReasonText(why, pack)` gives the rule's label or the pack's sentence. The turn ends with `reason: 'confirm'`; answer with `session.confirm`. |
@@ -51,6 +52,7 @@ session.on('ask', (e) => showOptions(e.askId, e.question, e.options, e.multiple,
 session.on('navigate', (e) => router.push(e.path))
 session.on('chart', (e) => drawChart(e.chart))
 session.on('diagram', (e) => drawDiagram(e.diagram))
+session.on('file', (e) => showDownload(e.file.name, () => session.downloadFile(e.file)))
 session.on('tool', (e) => showActivity(e.name, e.status))
 session.on('error', (e) => (isLimitError(e) ? showLimit(e.limit, e.message) : showError(e.message)))
 session.on('usage', (u) => showShare(u.dayPct, u.monthOut))
@@ -71,6 +73,15 @@ type Diagram =
   | { kind: 'steps'; title; steps: Array<{ label; note; state: 'done' | 'current' | 'todo' }> }
   | { kind: 'tree'; title; root: { label; note }; children: Array<{ label; note }> }
   | { kind: 'compare'; title; columns: [string, string]; rows: Array<{ label; left; right; differs: boolean }> }
+interface MadeFile {
+  id: string
+  name: string        // «Sales November 2026.xlsx»
+  mediaType: string   // e.g. application/pdf, text/csv, image/png, the Office Open XML types
+  size: number        // bytes
+  path: string        // the download link under baseUrl: /v1/files/{id}?e=...&s=... (a bearer link for this one file)
+  url: string | null  // the same link, absolute, when the service knows its own address
+  expiresAt: number   // epoch seconds (a few minutes after the event): renew with session.fileLink(id)
+}
 ```
 
 ### Usage
@@ -160,6 +171,9 @@ class EvokaiSession {
   cancel(turnId?: string | null): Promise<boolean>     // POST /v1/session/turns/{id}/cancel
   abort(): void                                        // close open streams
   resume(turnId?: string | null): Promise<DoneEvent | null>
+  fileLink(id: string): Promise<MadeFile>             // POST /v1/session/files/{id}/link: a fresh link; 404 unknown_file when gone
+  fileHref(file: MadeFile): Promise<string>           // the file's own link while it lasts > 15 s, else a fresh one, under baseUrl
+  downloadFile(file: MadeFile): Promise<void>         // fileHref, then an <a href download> click: the browser saves it
   feedback(messageId: string, value: 1 | -1 | null): Promise<void>
   memories(): Promise<MemoryList>                      // { memory: MemoryState, items: Memory[] }
   memoryConsent(granted: boolean): Promise<{ memory: MemoryState; deleted: number }>   // 409 memory_off
@@ -251,12 +265,14 @@ interface SessionState {
 }
 type Part =
   | { kind: 'text'; text } | { kind: 'tool'; name; status } | { kind: 'chart'; chart } | { kind: 'diagram'; diagram }
+  | { kind: 'file'; file: MadeFile }
   | { kind: 'ask'; askId; question; options; multiple; other; answered: string[] | null }
   | { kind: 'navigate'; path } | { kind: 'confirm'; actionId; items; why?; state: 'open' | 'approved' | 'rejected' | 'closed' }
   | { kind: 'error'; code; message }
 ```
 
-Also exported: `SessionStore`, `reduce`, `initialState`, `fromStored`, `fromHistory`, `phaseOf`, `usageOf`, `seen`,
+Also exported: `fileLinkFresh(file, now?, margin?)` (whether a made file's link lasts more than `FILE_LINK_MARGIN_S`,
+15 seconds), `SessionStore`, `reduce`, `initialState`, `fromStored`, `fromHistory`, `phaseOf`, `usageOf`, `seen`,
 `SseParser`, `readSse`, and the speech text rules shared with the server: `speakable`, `SentenceSplitter`,
 `spokenDecision`, `spokenOption`, `isEcho`, `norm`, `redact`; and the voice helpers `meaningfulWords(text, locale)`,
 `stripEcho(heard, spoken)`, `tailWords(text, n = 4)`, `FILLER_WORDS`.

@@ -84,6 +84,8 @@ class Script:
     tools_seen: list[str] = field(default_factory=list)
     tool_defs: dict[str, Any] = field(default_factory=dict)
     """The last definition the model received of each tool (name to ``ToolDefinition``)."""
+    settings_seen: list[dict[str, Any]] = field(default_factory=list)
+    """The model settings of every call, in order (``tool_choice``, for instance)."""
     gate: Any = None
     """An asyncio.Event a step can wait on (to test cancellation mid-stream)."""
     waiting: asyncio.Event = field(default_factory=asyncio.Event)
@@ -96,6 +98,7 @@ class Script:
     def model(self, name: str) -> FunctionModel:
         async def stream(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[Any]:
             self.seen.append((name, messages))
+            self.settings_seen.append(dict(_info.model_settings or {}))
             self.tools_seen.extend(t.name for t in _info.function_tools)
             self.tool_defs.update({t.name: t for t in _info.function_tools})
             queue = self.steps.get(name) or []
@@ -126,6 +129,7 @@ class Script:
 
         def call(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             self.seen.append((name, messages))
+            self.settings_seen.append(dict(info.model_settings or {}))
             self.tools_seen.extend(t.name for t in info.function_tools)
             self.tool_defs.update({t.name: t for t in info.function_tools})
             self.tools_seen.extend(t.name for t in info.output_tools)
@@ -174,6 +178,8 @@ class FakeMcp:
     (with a text block that is NOT its JSON copy, so a test sees which one Evokai used)."""
     bad_structured: bool = False
     """The structured content does not match the declared schema."""
+    extra: dict[str, Any] = field(default_factory=dict)
+    """More fields every read call returns (figures a test needs)."""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -221,7 +227,7 @@ class FakeMcp:
         if method == "tools/call":
             name, args = body["params"]["name"], body["params"].get("arguments", {})
             self.calls.append((name, args))
-            text = json.dumps({"tool": name, "args": args, "orders": 24})
+            text = json.dumps({"tool": name, "args": args, "orders": 24, **self.extra})
             result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
             if self.structured and name == "orders_month":
                 orders: Any = "many" if self.bad_structured else 31

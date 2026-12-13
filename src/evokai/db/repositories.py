@@ -5,11 +5,13 @@ Every query on conversation data is scoped by application and subject; ids alone
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
+import sqlalchemy.orm
 
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
@@ -1366,19 +1368,20 @@ class AttachmentRepository(_Repo):
                     )
                 )
 
-    def _owned(self, w: Who, session_id: str) -> list[Any]:
+    def _owned(self, w: Who, session_id: str, origin: str | None = "person") -> list[Any]:
         a = m.Attachment
-        return [
+        mine = [
             a.application_id == w.application_id,
             a.subject == w.subject,
             a.session_id == session_id,
         ]
+        return mine if origin is None else [*mine, a.origin == origin]
 
     async def get(self, w: Who, session_id: str, attachment_id: str) -> m.Attachment | None:
-        """One attachment of this owner's conversation.
+        """One attachment of this owner's conversation (a file the person attached).
 
         Returns:
-            The row, or None (another conversation's id included).
+            The row, or None (another conversation's id, or a file the agent made, included).
         """
         async with self.db.session() as s:
             q = sa.select(m.Attachment).where(
@@ -1400,6 +1403,82 @@ class AttachmentRepository(_Repo):
             )
             return {i: bytes(d) for i, d in (await s.execute(q)).all()}
 
+    async def add_made(
+        self, w: Who, session_id: str, items: list[tuple[str, str, str, bytes]]
+    ) -> None:
+        """Keep files the agent made for the person (``evokai.sandbox.files``).
+
+        Args:
+            w: The conversation's owner.
+            session_id: The conversation.
+            items: (id, name, media type, bytes) of each.
+        """
+        if not items:
+            return
+        async with self.db.session() as s:
+            for file_id, name, media, data in items:
+                s.add(
+                    m.Attachment(
+                        id=file_id,
+                        application_id=w.application_id,
+                        subject=w.subject,
+                        session_id=session_id,
+                        message_id=None,
+                        name=name,
+                        media_type=media,
+                        size=len(data),
+                        sha256=hashlib.sha256(data).hexdigest(),
+                        data=data,
+                        origin="agent",
+                    )
+                )
+
+    async def made(self, file_id: str) -> m.Attachment | None:
+        """A file the agent made, by its id alone, for its signed link (without its bytes).
+
+        The link's signature covers the owner: the caller checks it against the row's
+        application, subject and conversation before reading the bytes (``made_data``).
+
+        Returns:
+            The row, or None (a person's attachment included).
+        """
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(m.Attachment)
+                .options(sa.orm.defer(m.Attachment.data, raiseload=True))
+                .where(m.Attachment.id == file_id, m.Attachment.origin == "agent")
+            )
+            return (await s.execute(q)).scalar_one_or_none()
+
+    async def made_data(self, file_id: str) -> bytes | None:
+        """The bytes of a file the agent made, once its link was checked (``made``).
+
+        Returns:
+            The bytes, or None.
+        """
+        async with self.db.session() as s:
+            q = sa.select(m.Attachment.data).where(
+                m.Attachment.id == file_id, m.Attachment.origin == "agent"
+            )
+            data = (await s.execute(q)).scalar_one_or_none()
+            return None if data is None else bytes(data)
+
+    async def made_in(self, w: Who, session_id: str, file_id: str) -> m.Attachment | None:
+        """A file the agent made in this owner's conversation (without its bytes).
+
+        Returns:
+            The row, or None (another conversation's or person's id included).
+        """
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(m.Attachment)
+                .options(sa.orm.defer(m.Attachment.data, raiseload=True))
+                .where(m.Attachment.id == file_id, *self._owned(w, session_id, "agent"))
+            )
+            return (await s.execute(q)).scalar_one_or_none()
+
     async def total(self, w: Who, session_id: str) -> int:
         """Bytes kept for a conversation.
 
@@ -1408,7 +1487,7 @@ class AttachmentRepository(_Repo):
         """
         async with self.db.session() as s:
             q = sa.select(sa.func.coalesce(sa.func.sum(m.Attachment.size), 0)).where(
-                *self._owned(w, session_id)
+                *self._owned(w, session_id, None)
             )
             return int((await s.execute(q)).scalar_one())
 
@@ -1974,6 +2053,23 @@ class UsageRepository(_Repo):
                 )
             )
             return True
+
+    async def code_calls(self, w: Who, since: datetime) -> int:
+        """Sandbox calls (usage of kind ``code``) of a subject since a time.
+
+        Returns:
+            How many.
+        """
+        u = m.UsageRecord
+        where = [
+            u.application_id == w.application_id,
+            u.subject == w.subject,
+            u.kind == "code",
+            u.created_at >= since,
+        ]
+        async with self.db.session() as s:
+            q = sa.select(sa.func.count()).select_from(u).where(*where)
+            return int((await s.execute(q)).scalar_one())
 
     async def spend(self, w: Who, now: datetime) -> dict[str, float]:
         """Spend in USD this UTC month and today, for the application and for the subject.

@@ -72,8 +72,11 @@ async def test_a_reloaded_turn_holds_what_was_shown_in_the_same_order(env: Env) 
 
 
 async def test_what_comes_after_the_last_answer_joins_it(env: Env) -> None:
+    # Four steps reach the tool-call cap; the last call, without tools, answers nothing.
     env.script.add(
-        "function:primary", *[["Looking. ", Tool("orders_month", {}, f"t{i}")] for i in range(10)]
+        "function:primary",
+        *[["Looking. ", Tool("orders_month", {}, f"t{i}")] for i in range(4)],
+        [],
     )
     tok = await env.token()
     live = await env.chat(tok["token"], text="Loop")
@@ -85,6 +88,22 @@ async def test_what_comes_after_the_last_answer_joins_it(env: Env) -> None:
     last = [m for m in msgs if m["role"] == "assistant"][-1]["events"]
     assert [e["type"] for e in last[-2:]] == ["tool", "text"]
     assert "Looking" not in last[-1]["delta"]
+
+
+async def test_at_the_cap_text_before_a_refused_call_replays_with_the_sentence(env: Env) -> None:
+    env.script.add(
+        "function:primary", *[["Looking. ", Tool("orders_month", {}, f"t{i}")] for i in range(10)]
+    )
+    tok = await env.token()
+    live = await env.chat(tok["token"], text="Loop")
+    assert live[-1]["reason"] == "max_steps"
+    msgs = await _conversation(env, tok)
+    stored = [e for m in msgs if m["role"] == "assistant" for e in m["events"]]
+    assert stored == _parts(live)
+    # The last call asked for a tool anyway: not run, its text kept, the sentence after it.
+    last = [m for m in msgs if m["role"] == "assistant"][-1]
+    assert last["text"] == "Looking. "
+    assert last["events"][-1]["delta"].startswith("Looking. \n\n")
 
 
 async def test_a_confirmation_and_its_decision_replay_in_two_turns(env: Env) -> None:

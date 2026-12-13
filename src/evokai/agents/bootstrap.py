@@ -21,7 +21,7 @@ from evokai.agents.modules import (
     check_data,
     check_parameters_schema,
 )
-from evokai.agents.skills import Skill, SkillError, check_skill, make_file, skills_in
+from evokai.agents.skills import Skill, SkillError, check_skill, make_file, skills_in, standard
 from evokai.agents.templates import check_agent_templates, check_prompt
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.waiting import WaitPhrasesDef
@@ -767,7 +767,10 @@ async def bootstrap_apps(store: Store, apps: list[BootstrapApp]) -> list[str]:
 
 
 def _skills(p: Path, data: dict[str, Any]) -> list[Skill]:
-    """The skills of a config file: folders under ``skills_dir`` and inline ``skills`` entries.
+    """The skills of a config file: standard skills, folders and inline entries.
+
+    Evokai's standard skills it names (``standard_skills``), folders under ``skills_dir`` and
+    inline ``skills`` entries.
 
     An inline entry (what the console's export writes) has ``name``, ``description``, ``body`` and
     optionally ``files``, a map of path to text. Both are checked against the limits of
@@ -781,6 +784,12 @@ def _skills(p: Path, data: dict[str, Any]) -> list[Skill]:
     """
     out: dict[str, Skill] = {}
     try:
+        wanted = data.get("standard_skills") or []
+        if not isinstance(wanted, list):
+            raise ConfigError("bootstrap: standard_skills is a list of names")
+        for name in wanted:
+            skill = standard(str(name))
+            out[skill.name] = skill
         if data.get("skills_dir"):
             for skill in skills_in((p.parent / data["skills_dir"]).resolve()):
                 out[skill.name] = skill

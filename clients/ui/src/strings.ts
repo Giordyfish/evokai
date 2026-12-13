@@ -49,6 +49,19 @@ export interface Strings {
   fileUnreadable: string
   filesFull: string
   fileRefused: string
+  /** A file the agent made: its download button (`{name}` in the accessible name), and when it cannot be saved. */
+  download: string
+  downloadFile: string
+  fileGone: string
+  downloadFailed: string
+  /** The kind of a file the agent made, under its name. */
+  fileTypeSheet: string
+  fileTypeDoc: string
+  fileTypeSlides: string
+  fileTypePdf: string
+  fileTypeCsv: string
+  fileTypeImage: string
+  fileTypeOther: string
   helpful: string
   notHelpful: string
   toolFailed: string
@@ -246,6 +259,17 @@ export const en: Strings = {
   fileUnreadable: 'A file cannot be read: it has no text.',
   filesFull: 'This conversation cannot take more files.',
   fileRefused: 'A file was not accepted.',
+  download: 'Download',
+  downloadFile: 'Download {name}',
+  fileGone: 'File no longer available',
+  downloadFailed: 'The download did not start. Try again.',
+  fileTypeSheet: 'Excel spreadsheet',
+  fileTypeDoc: 'Word document',
+  fileTypeSlides: 'PowerPoint presentation',
+  fileTypePdf: 'PDF',
+  fileTypeCsv: 'CSV',
+  fileTypeImage: 'Image',
+  fileTypeOther: 'File',
   helpful: 'Helpful answer',
   notHelpful: 'Not helpful',
   toolFailed: 'failed',
@@ -412,6 +436,17 @@ export const it: Strings = {
   fileUnreadable: 'Un file non si può leggere: non contiene testo.',
   filesFull: 'Questa conversazione non accetta altri file.',
   fileRefused: 'Un file non è stato accettato.',
+  download: 'Scarica',
+  downloadFile: 'Scarica {name}',
+  fileGone: 'File non più disponibile',
+  downloadFailed: 'Il download non è partito. Riprova.',
+  fileTypeSheet: 'Foglio Excel',
+  fileTypeDoc: 'Documento Word',
+  fileTypeSlides: 'Presentazione PowerPoint',
+  fileTypePdf: 'PDF',
+  fileTypeCsv: 'CSV',
+  fileTypeImage: 'Immagine',
+  fileTypeOther: 'File',
   helpful: 'Risposta utile',
   notHelpful: 'Risposta non utile',
   toolFailed: 'non riuscito',
