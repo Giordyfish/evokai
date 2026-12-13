@@ -59,11 +59,20 @@ class SlowMcp:
         self.initialize = 0
         self.down: set[str] = set()
         """Tools whose calls the server answers with HTTP 503."""
+        self.unannotated: set[str] = set()
+        """Tools the server lists without annotations (they may write)."""
 
     async def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if body.get("method") == "initialize":
             self.initialize += 1
+        if body.get("method") == "tools/list" and self.unannotated:
+            res = self.mcp.handler(request)
+            payload = res.json()
+            for t in payload["result"]["tools"]:
+                if t["name"] in self.unannotated:
+                    t.pop("annotations", None)
+            return httpx.Response(200, json=payload)
         if body.get("method") != "tools/call":
             return self.mcp.handler(request)
         params = body["params"]
@@ -535,3 +544,63 @@ async def test_a_program_in_a_step_runs_alone_between_the_reads(tmp_path: Path) 
             "stock_report:{}",
         ]
         assert list(_returns(env.script.seen[-1][1])) == ["a", "b", "c"]
+
+
+async def test_a_tool_its_server_does_not_mark_read_only_runs_alone(tmp_path: Path) -> None:
+    async with _slow_env(tmp_path) as (env, slow):
+        slow.unannotated = {"stock_report"}
+        await _batches(env)
+        env.script.add(
+            "function:primary",
+            [*TWO_READS, Tool("stock_report", {"x": 1}, "c")],
+            ["Ok."],
+        )
+        tok = await env.token()
+        ev = await env.chat(tok["token"], text="Ordini e magazzino?")
+        assert types(ev)[-1] == "done"
+        assert slow.peak == 1
+        assert _tools(ev) == [
+            ("start", "a"),
+            ("done", "a"),
+            ("start", "b"),
+            ("done", "b"),
+            ("start", "c"),
+            ("done", "c"),
+        ]
+
+
+async def test_a_refused_first_call_does_not_hold_the_others(tmp_path: Path) -> None:
+    async with _slow_env(tmp_path) as (env, _slow):
+        await _batches(env)
+        r = await env.client.put(
+            "/agent/v1/admin/security",
+            json={"modes": {"tools.args": "enforce"}},
+            headers=_adm(env),
+        )
+        assert r.status_code == 200, r.text
+        env.script.add(
+            "function:primary",
+            [Tool("orders_month", {"period": 7}, "a"), Tool("stock_report", {}, "b")],
+            ["Ok."],
+        )
+        tok = await env.token()
+        ev = await env.chat(tok["token"], text="Ordini?")
+        assert types(ev)[-1] == "done"
+        assert env.mcp.calls == [("stock_report", {})]
+        assert _tools(ev) == [("start", "b"), ("done", "b")]
+        returns = _returns(env.script.seen[-1][1])
+        assert "Blocked by the security policy" in returns["a"]
+
+
+@pytest.mark.parametrize("on", [False, True])
+async def test_in_voice_the_reads_that_wait_together_get_one_filler(
+    tmp_path: Path, on: bool
+) -> None:
+    async with _slow_env(tmp_path, {"orders_month": 0.2, "stock_report": 0.2}) as (env, _slow):
+        if on:
+            await _batches(env)
+        env.script.add("function:primary", TWO_READS, ["Ventiquattro."])
+        tok = await env.token()
+        ev = await env.chat(tok["token"], text="Ordini e magazzino?", mode="voice")
+        fillers = [e for e in ev if e["type"] == "say" and e.get("filler")]
+        assert [f["text"] for f in fillers] == ["One moment."] * (1 if on else 2)

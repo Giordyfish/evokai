@@ -228,10 +228,9 @@ class GuardedToolset(WrapperToolset[RunState]):
         """
         st = ctx.deps
         guard, tr = st.guard, st.trace
+        # Running with other calls of the step (``batch_tool_calls``): this call's checks already
+        # waited for the earlier ones' (``BatchCapability``); its result waits below.
         slot = None if st.nested else current_slot()
-        if slot is not None:
-            # Running with other calls of the step (``batch_tool_calls``): checked after them.
-            await slot.checks()
         cid = ctx.tool_call_id or ""
         specs = getattr(self.wrapped, "specs", {})
         spec = None

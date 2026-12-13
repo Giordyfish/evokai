@@ -11,15 +11,18 @@ not started.
 Running at the same time changes only when a call waits for its server. The rest keeps the order
 the model wrote, whatever answers first:
 
-- **Checks, in order.** A call's checks (tool policy, arguments, egress, loop, rate), its count
-  against the turn's cap, its trace span and its ``start`` event happen after those of the calls
-  before it: the same checks as a call alone, decided in the same order (a rate limit refuses the
-  same call every time).
+- **Checks, in order.** A call's checks (other capabilities' hooks, then tool policy, arguments,
+  egress, loop, rate), its count against the turn's cap, its trace span and its ``start`` event
+  happen after those of the calls before it: the same checks as a call alone, decided in the
+  same order (a rate limit refuses the same call every time).
 - **Results, in order.** A call's ``done`` event, the guard's checks of its result (personal data,
   injection), what a chart may show and the end of its span wait for the calls before it, and for
   every call of the step to have started. The model and the stored conversation get the results
   in the model's order (pydantic-ai's ``parallel_ordered_events``).
 - **One person.** A step belongs to one turn: its calls all go out with the turn's credential.
+- **Answers reused.** With ``reuse_read_only_answers``, two identical reads in the same step both
+  go to the server (the second is checked before the first has answered); a later step reuses
+  as before.
 - **A server's share.** At most ``EVOKAI_MCP_CALLS_AT_ONCE`` calls of a step to the same server
   are in flight at once.
 
@@ -288,6 +291,8 @@ class BatchCapability(AbstractCapability[RunState]):
         if batch is None or tool_def.sequential:
             with ToolManager.parallel_execution_mode("sequential"):
                 return await handler(args)
-        # Before anything can wait: the calls of the step take their places in the model's order.
-        with batch.slot().taken(), ToolManager.parallel_execution_mode("sequential"):
+        # Before anything can wait: the calls of the step take their places in the model's order,
+        # then each waits for the earlier ones' checks before any hook of its own runs.
+        with batch.slot().taken() as slot, ToolManager.parallel_execution_mode("sequential"):
+            await slot.checks()
             return await handler(args)

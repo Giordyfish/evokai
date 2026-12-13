@@ -105,14 +105,20 @@ in the order the model wrote them. An agent with `batch_tool_calls: true` (`evok
   the stored conversation in the model's order. So a rate limit refuses the same call every time, the events are
   every `start` then every `done` in the model's order, and the trace has each call as a child of the turn. A call
   that ends early (refused, failed, cancelled) gives up its place, so nothing waits for it.
+- **Only what the server marks read-only.** A tool runs with others only when its server annotates it
+  `readOnlyHint: true` (a tool without annotations may write, as the MCP specification says) and no ask rule may stop
+  it. With `reuse_read_only_answers`, two identical reads in the same step both go to the server; a later step reuses
+  the answer as before.
 - **One person, a server's share.** The calls of a step all belong to one turn and go out with its credential. At most
   `EVOKAI_MCP_CALLS_AT_ONCE` (4) are in flight to the same server; a new client says hello once even when two calls
-  start on it together. In voice, the calls waiting together get one filler phrase.
+  start on it together. In voice, the calls waiting together get one filler phrase (the first
+  call's).
 - **Charts.** With `client_tools.chart_from_tools`, a chart shows only values the model had read before its step.
 - A confirmation, a question, the cap on calls and `end_turn_after_ui` work as without batches: a step that mixes a
   call that waits for the person with reads runs the reads around it as before, and the call waits.
 
-Server runs (`POST /v1/agents/{name}/run` and what uses them) keep running their calls one at a time.
+Server runs (`POST /v1/agents/{name}/run` and what uses them) and subagents keep running their calls one at a time,
+and their prompt does not get the line.
 
 ## Capabilities
 

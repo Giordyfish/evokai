@@ -111,6 +111,7 @@ def system_prompt(
     scripts_runnable: bool = False,
     modules: list[RenderedModule] | None = None,
     locale: str = "en",
+    batches: bool = False,
 ) -> SystemPrompt:
     """Build the system prompt.
 
@@ -135,6 +136,8 @@ def system_prompt(
             instructions.
         locale: The session's language tag, for ``{{session.locale}}`` and
             ``{{session.language}}`` (any language, with or without a pack).
+        batches: The turn runs the calls of a step together (the agent's ``batch_tool_calls``,
+            in a conversation): the model is told it may ask for them together.
 
     Returns:
         The prompt, in its stable and volatile parts.
@@ -167,7 +170,7 @@ def system_prompt(
             continue
         if text:
             lines += ["", text]
-    if agent.batch_tool_calls:
+    if batches:
         lines += ["", BATCH_RULE]
     for s in preloaded or []:
         lines += ["", f"Skill {s.name} (already loaded, do not load it again): {s.description}"]

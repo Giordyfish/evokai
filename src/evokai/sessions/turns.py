@@ -1420,6 +1420,7 @@ class TurnEngine:
             scripts_runnable=SKILL_RUN in names,
             modules=modules,
             locale=session_locale(run.app, run.session),
+            batches=agent.batch_tool_calls,
         )
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
@@ -2461,7 +2462,9 @@ class TurnEngine:
                 mutating=t.name in mutating,
                 read_only=t.name not in mutating,
                 return_schema=t.output_schema,
+                # Only a tool its server marks read-only: one without annotations may write.
                 parallel=agent.batch_tool_calls
+                and t.read_only is True
                 and t.name not in mutating
                 and toolbox.concurrent(t.name),
             )
