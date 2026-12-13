@@ -263,6 +263,29 @@ async def test_at_the_tool_call_cap_the_model_answers_without_tools(env: Env) ->
     assert len([e for e in ev if e["type"] == "usage"]) == 5
 
 
+async def test_loading_skills_does_not_spend_the_tool_call_cap(env: Env) -> None:
+    """A document turn reads its skills, then works with tools: it ends with end_turn."""
+    loads = [[Tool("skill_load", {"name": "procedura"}, f"s{i}")] for i in range(3)]
+    reads = [[Tool("orders_month", {"period": "2026-10"}, f"t{i}")] for i in range(3)]
+    env.script.add("function:primary", *loads, *reads, ["24 ordini a ottobre."])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Fammi il documento")
+    assert ev[-1]["reason"] == "end_turn"
+    assert len(env.mcp.calls) == 3
+    assert all(s.get("tool_choice") is None for s in env.script.settings_seen)
+
+
+async def test_past_the_free_loads_a_skill_load_counts(env: Env) -> None:
+    loads = [[Tool("skill_load", {"name": "procedura"}, f"s{i}")] for i in range(5)]
+    reads = [[Tool("orders_month", {"period": "2026-10"}, f"t{i}")] for i in range(2)]
+    env.script.add("function:primary", *loads, *reads, ["Fatto."])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Fammi il documento")
+    # 3 free loads, then 2 loads and 2 reads reach the cap of 4: one last call without tools.
+    assert ev[-1]["reason"] == "max_steps"
+    assert env.script.settings_seen[-1].get("tool_choice") == "none"
+
+
 async def test_at_the_cap_the_last_call_keeps_its_rules_on_the_fallback_model(env: Env) -> None:
     env.script.add(
         "function:primary",

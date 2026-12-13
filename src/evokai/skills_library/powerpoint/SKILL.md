@@ -13,7 +13,8 @@ pdf; for data to work on, excel.
 2. If you do not know the shape of a result, run `scripts/inspect_input.py` with the result as a
    file: it prints every path you can reference.
 3. Plan few slides with one message each. When the person asks for a number of slides, that is
-   the whole deck, the title slide included. Write the text yourself and put every figure in it as a
+   the whole deck, the title slide included: pass it as `slideCount` and the script refuses a deck
+   of another length. Write the text yourself and put every figure in it as a
    placeholder (`{{sales.json:totals.revenue|eur}}`). Run `scripts/build.py` once with
    `skill_run`, passing the tool results as files
    (`files: [{"name": "sales.json", "fromTool": "<tool>"}]`).
@@ -31,6 +32,7 @@ pdf; for data to work on, excel.
    "filename": "Vendite {{sales.json:period|month}}",
    "title": "Vendite di {{sales.json:period|month}}",
    "subtitle": "Dati al {{sales.json:generated|date}}",
+   "slideCount": 5,
    "slides": [
      {"type": "title"},
      {"type": "kpis", "title": "In sintesi", "items": [
@@ -67,7 +69,7 @@ pdf; for data to work on, excel.
 
 Every slide takes `notes` (speaker notes). A table over 12 rows continues on more slides, titled
 `(1/2)`, `(2/2)`; prefer `limit` with `others: true` for long lists. Top level: `filename`,
-`title`, `subtitle`, `locale` (`it` default, or `en`), `accent` (`"#RRGGBB"`). Tables and charts:
+`title`, `subtitle`, `slideCount` (the slides asked for, title slide included), `locale` (`it` default, or `en`), `accent` (`"#RRGGBB"`). Tables and charts:
 `references/data.md`. Full schema: `references/spec.md`.
 
 ## Formats

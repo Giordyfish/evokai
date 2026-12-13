@@ -94,7 +94,8 @@ direction before it: write «una variazione di {{x.json:changePoints|num1}} punt
 
 - `source`: a reference to a list of objects. A list of plain values gives rows `{"value": v}`; an
   object of objects gives one row per key, the key under `_key`; an object of plain values gives
-  rows `{"_key": k, "value": v}` (columns `_key` and `value`).
+  rows `{"_key": k, "value": v}` (columns `_key` and `value`; `key`, `name` or `category` also
+  read `_key`, and `count` or `total` read `value`).
 - `columns`: `key` (a key of the rows, or a dotted path inside a row like `customer.name`),
   `header` (placeholders allowed; default from the key), `format`, `width` (optional, in cm),
   `compute` (optional). Without `columns`, the first 8 keys are shown.

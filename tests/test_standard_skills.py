@@ -8,6 +8,7 @@ import json
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] (runs the skills' own scripts)
 import sys
+import zipfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -277,6 +278,75 @@ def test_an_object_of_values_is_a_table_of_key_and_value(tmp_path: Path) -> None
     assert body == [["Da correggere", "2"], ["Accettata", "0"]]
 
 
+def test_the_names_a_model_guesses_for_key_and_value_work_at_once(tmp_path: Path) -> None:
+    """A model that writes `key` (or `name`, `count`) for `_key` and `value` gets its table."""
+    d = _docs()
+    (tmp_path / "rcu.json").write_text(
+        json.dumps({
+            "classification": {"Da correggere": 2, "Accettata": 5},
+            "agencies": {"Nord": {"files": 3}, "Sud": {"files": 1}},
+            "listed": [{"name": "Est", "count": 4}],
+        }),
+        encoding="utf-8",
+    )
+    data = d.Data(str(tmp_path))
+    for key, value in (("key", "value"), ("name", "count"), ("Categoria", "totale")):
+        spec = {
+            "source": "rcu.json:classification",
+            "columns": [{"key": key}, {"key": value, "format": "int"}],
+            "sort": {"key": value, "desc": True},
+            "total": True,
+        }
+        table = d.build_table(data, spec, "it")
+        head, body, _ = table.texts("it")
+        assert body == [["Accettata", "5"], ["Da correggere", "2"]], key
+        assert head[0] == d.pretty(key)  # the header from the name the model gave
+        chart = d.chart_data(
+            data, {"source": spec["source"], "category": key, "values": [value]}, "it"
+        )
+        assert chart.categories == ["Da correggere", "Accettata"]
+        assert chart.series[0][1] == [2.0, 5.0]
+    # An object of objects: `name` reads the key, its own fields read as they are.
+    _, body, _ = d.build_table(
+        data, {"source": "rcu.json:agencies", "columns": ["name", "files"]}, "it"
+    ).texts("it")
+    assert body == [["Nord", "3"], ["Sud", "1"]]
+    # Rows of their own keep them: no alias, and a missing key still says which keys there are.
+    _, body, _ = d.build_table(
+        data, {"source": "rcu.json:listed", "columns": ["name", "count"]}, "it"
+    ).texts("it")
+    assert body == [["Est", "4"]]
+    with pytest.raises(d.DocError, match=r"have no key 'key'.*name, count"):
+        d.build_table(data, {"source": "rcu.json:listed", "columns": ["key"]}, "it")
+    # `count` is not `value` when the rows are objects with fields of their own.
+    with pytest.raises(d.DocError, match="have no key 'count'"):
+        d.build_table(data, {"source": "rcu.json:agencies", "columns": ["count"]}, "it")
+    # A computed column keeps its own name, even one that reads like `value`; sort and total
+    # take the names the columns were written with.
+    spec = {
+        "source": "rcu.json:classification",
+        "columns": [
+            "name",
+            {"key": "count", "format": "int"},
+            {"key": "total", "compute": "share_of:count"},
+        ],
+        "sort": {"key": "count", "desc": True},
+        "total": ["count"],
+    }
+    head, body, tot = d.build_table(data, spec, "it").texts("it")
+    assert body == [["Accettata", "5", "71,4%"], ["Da correggere", "2", "28,6%"]]
+    assert tot is not None and tot[1] == "7"
+    table = d.build_table(data, spec, "it")
+    assert [c.key for c in table.columns] == ["_key", "value", "total"]
+    assert d.column_key(table, "name") == "_key" and d.column_key(table, "total") == "total"
+    assert (
+        d.build_table(data, {**spec, "sort": {"key": "total"}, "total": True}, "it").texts("it")[1][
+            0
+        ][0]
+        == "Da correggere"
+    )
+
+
 # Each skill end to end, laid out as in the sandbox
 
 
@@ -438,6 +508,41 @@ def test_word_chart_needs_matplotlib(tmp_path: Path) -> None:
         assert _outputs(tmp_path) == []
 
 
+def test_excel_writes_amounts_as_they_are(tmp_path: Path) -> None:
+    """987654.32 is 987654.32 in the file, not openpyxl's 987654.3199999999."""
+    openpyxl = pytest.importorskip("openpyxl")
+    rows = [{"area": "Centro", "amount": 987654.32, "rate": 0.1, "units": 3}]
+    _lay_out(standard("excel"), tmp_path, {"rows.json": json.dumps(rows)})
+    args = {
+        "filename": "Importi",
+        "sheets": [{"name": "Importi", "source": "rows.json", "total": True}],
+    }
+    r = _run(tmp_path, args)
+    assert r.returncode == 0, r.stderr
+    out = next((tmp_path / "output").iterdir())
+    with zipfile.ZipFile(out) as z:
+        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+    assert "<v>987654.32</v>" in sheet and "99999" not in sheet
+    ws = openpyxl.load_workbook(out).active
+    assert [c.value for c in ws[ws.max_row - 1]][:4] == ["Centro", 987654.32, 0.1, 3]
+
+
+def test_an_excel_chart_takes_the_names_its_columns_were_written_with(tmp_path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    counts = {"classification": {"Da correggere": 2, "Accettata": 5}}
+    _lay_out(standard("excel"), tmp_path, {"rcu.json": json.dumps(counts)})
+    sheet = {
+        "name": "RCU",
+        "source": "rcu.json:classification",
+        "columns": ["name", {"key": "count", "format": "int"}],
+        "chart": {"type": "column", "category": "name", "values": ["count"]},
+    }
+    r = _run(tmp_path, {"filename": "RCU", "sheets": [sheet]})
+    assert r.returncode == 0, r.stderr
+    ws = openpyxl.load_workbook(next((tmp_path / "output").iterdir())).active
+    assert len(ws._charts) == 1
+
+
 def test_powerpoint_deck(tmp_path: Path) -> None:
     pptx = pytest.importorskip("pptx")
     args = {
@@ -538,6 +643,35 @@ def test_powerpoint_splits_long_tables(tmp_path: Path) -> None:
     prs = pptx.Presentation(str(next((tmp_path / "output").iterdir())))
     titles = [s.shapes[1].text_frame.text for s in prs.slides]
     assert titles == ["Voci (1/3)", "Voci (2/3)", "Voci (3/3)"]
+
+
+def test_powerpoint_keeps_to_the_slides_asked_for(tmp_path: Path) -> None:
+    """«Fammi 5 slide»: slideCount is the whole deck, the title slide included."""
+    pptx = pytest.importorskip("pptx")
+    rows = [{"name": f"Item {i}", "value": i} for i in range(20)]
+    _lay_out(standard("powerpoint"), tmp_path, {"rows.json": json.dumps(rows)})
+    point = {"type": "text", "title": "Punto", "text": "Testo"}
+    cover_and_five = [{"type": "title"}] + [point] * 5
+    r = _run(tmp_path, {"title": "Deck", "slideCount": 5, "slides": cover_and_five})
+    assert r.returncode != 0
+    assert "asked for 5 slides in all and the deck has 6" in r.stderr
+    assert "Remove or merge 1" in r.stderr and "title slide is one of them" in r.stderr
+    assert not (tmp_path / "output").exists() or not any((tmp_path / "output").iterdir())
+    # Too few, a table that splits, a count that is not a number: each said, nothing written.
+    r = _run(tmp_path, {"title": "Deck", "slideCount": 5, "slides": [{"type": "title"}, point]})
+    assert "has 2" in r.stderr and "Add 3" in r.stderr
+    split = [{"type": "title"}, {"type": "table", "title": "Voci", "source": "rows.json"}]
+    r = _run(tmp_path, {"title": "Deck", "slideCount": 2, "slides": split})
+    assert "has 3 (a table over 12 rows continued on more slides)" in r.stderr
+    for bad in ("5", 0, 81, True, 4.5):
+        r = _run(tmp_path, {"title": "Deck", "slideCount": bad, "slides": [point]})
+        assert r.returncode != 0 and "slideCount: the number of slides" in r.stderr, bad
+    assert not (tmp_path / "output").exists() or not any((tmp_path / "output").iterdir())
+    # The deck of the count asked for is written.
+    r = _run(tmp_path, {"title": "Deck", "slideCount": 5, "slides": cover_and_five[:5]})
+    assert r.returncode == 0, r.stderr
+    prs = pptx.Presentation(str(next((tmp_path / "output").iterdir())))
+    assert len(prs.slides) == 5
 
 
 def test_pdf_report(tmp_path: Path) -> None:

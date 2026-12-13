@@ -59,7 +59,7 @@ from evokai.core.util import clip, new_id, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.engine.agent import build_agent
-from evokai.engine.state import RunState, Scope
+from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.grants import NotGranted, grants_of
 from evokai.guard import TurnGuard
@@ -697,7 +697,10 @@ class AgentRunner:
                     deps=rs,
                     model_settings=cast(ModelSettings, settings),
                     usage_limits=UsageLimits(
-                        request_limit=agent.max_tool_calls_per_turn + MAX_SCHEMA_RETRIES + 1
+                        request_limit=agent.max_tool_calls_per_turn
+                        + MAX_SCHEMA_RETRIES
+                        + 1
+                        + FREE_SKILL_LOADS
                     ),
                     event_stream_handler=handler,
                     deferred_tool_results=deferred,

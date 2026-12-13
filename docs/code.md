@@ -109,6 +109,12 @@ saved under `output/` (images as charts in browser turns, text only in server ru
 on the way back (secrets removed, `untrusted.injection`, spotlighting). A session is recorded as usage of kind `code`
 and as a tool span with `skill` and `script`.
 
+The script's exit status decides whether the call failed. The runner never raises `SystemExit` (a notebook kernel
+answers it with its own traceback): it ends with its own line, `evokai-exit-<nonce>:<status>` with a nonce of the
+call, which Evokai reads and takes off stdout; without that line a call the sandbox did not already fail counts as
+failed. In `code_run`, the kernel's lines about the code's own `sys.exit` become one line, `Exited: <status or
+message>` (nothing for a clean exit).
+
 ## Data from tools: `fromTool`
 
 A file of `code_run` (and of `skill_run`) may come from a tool instead of the model:

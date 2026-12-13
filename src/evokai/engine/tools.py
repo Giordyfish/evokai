@@ -30,9 +30,10 @@ from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
 from evokai.engine import messages
 from evokai.engine.batches import PARALLEL, current_slot
-from evokai.engine.state import RunState
+from evokai.engine.state import FREE_SKILL_LOADS, RunState
 from evokai.guard.ask import REASON_POLICY, REASON_WRITES, AskMatch
 from evokai.mcp.client import ToolResult
+from evokai.tools.client_tools import SKILL_LOAD
 
 log = logging.getLogger("evokai.engine")
 
@@ -247,7 +248,10 @@ class GuardedToolset(WrapperToolset[RunState]):
             st.extra.get("answered", {}).clear()
         approved = ctx.tool_call_approved
         if not approved and not st.nested:
-            st.tool_calls += 1
+            if name == SKILL_LOAD["name"] and st.skill_loads < FREE_SKILL_LOADS:
+                st.skill_loads += 1
+            else:
+                st.tool_calls += 1
         attrs: dict[str, Any] = {"tool": name, "callId": cid}
         if spec is not None and spec.server:
             attrs["server"] = spec.server
