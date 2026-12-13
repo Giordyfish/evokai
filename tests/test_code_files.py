@@ -882,6 +882,8 @@ async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(
     r = await env.client.get("/agent/v1/session/events", params={"after": 0}, headers=auth)
     assert r.status_code == 200, r.text
     assert "file" in r.text and "/v1/files/" not in r.text and "expiresAt" not in r.text
+
+
 async def test_a_conversation_gone_by_its_time_to_live_ends_its_sandbox_sessions(env: Env) -> None:
     from tests.test_conversation_ttl import _age, _ttl
 
