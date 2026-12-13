@@ -3172,8 +3172,9 @@ class TurnEngine:
                 f"Limit reached: {code.max_calls_per_turn} sandbox calls in one turn. Answer with "
                 "what you have."
             )
-        day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-        if await self.store.usage.code_calls(run.who, day) >= code.max_calls_per_day:
+        from evokai.sandbox.tool import take_call_of_the_day
+
+        if not await take_call_of_the_day(self.store, run.who, code.max_calls_per_day):
             return (
                 "Limit reached: this person has used the sandbox as much as allowed today. Tell "
                 "them, and answer without it."

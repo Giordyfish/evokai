@@ -179,7 +179,9 @@ def _module(args: argparse.Namespace, settings: Settings) -> int:
                     out("Not confirmed: nothing deleted.\n")
                     return 1
             by = f"cli:{getpass.getuser()}"
-            deleted = await module_purge.purge(svc.store, plan, by)
+            deleted = await module_purge.purge(
+                svc.store, plan, by, end_sandboxes=svc.code.ender(svc.keyring)
+            )
             out(f"Purged module {plan.module}: {sum(deleted.values())} rows deleted, ")
             out(f"{plan.keys} keys revoked.\n")
             return 0
@@ -395,7 +397,9 @@ def main(argv: list[str] | None = None) -> int:
         async def purge() -> tuple[int, int, int, int, int, int]:
             svc = build_services(settings)
             try:
-                conversations = await svc.store.sessions.purge_expired()
+                conversations = await svc.store.sessions.purge_expired(
+                    end_sandboxes=svc.code.ender(svc.keyring)
+                )
                 traces = await svc.store.traces.purge()
                 events = await svc.store.security_events.purge(settings.security_event_ttl_days)
                 entries = await svc.store.audit.purge(settings.audit_ttl_days)

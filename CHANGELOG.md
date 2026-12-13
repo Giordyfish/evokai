@@ -53,6 +53,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   the summary; the turn now ends at once. A summary already paid for is still recorded and kept.
 - `EvokaiSession.stop()` (new) is the stop button's path: cancel, close the streams, end the turn on the page; a
   replay no longer polls for a `done` that already arrived another way.
+- A person's sandbox calls of the day are counted in one statement per call: turns and server runs running at once no longer pass `max_calls_per_day` together.
+- Conversations deleted by their time to live, or with their application (module purge), end their kept sandbox sessions, as a deletion or an erasure did.
+- A PNG inside a Word, Excel or PowerPoint file keeps only the chunks that draw it, as a PNG given on its own; the file is given repacked.
+- A PDF given to the person is checked with pypdf bounds of its own (16 MB unpacked per stream), set for that check only; a stream past pypdf's process-wide bound raised instead of refusing the file.
 
 ## [0.10.1] - 2026-12-13
 

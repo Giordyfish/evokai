@@ -106,7 +106,8 @@ async def _housekeeping(svc: Services) -> None:
             last_purge = time.monotonic()
             state: dict[str, object] = {"lastRunAt": time.time(), "deleted": 0, "error": None}
             try:
-                if n := await svc.store.sessions.purge_expired():
+                ender = svc.code.ender(svc.keyring)
+                if n := await svc.store.sessions.purge_expired(end_sandboxes=ender):
                     state["deleted"] = n
                     logger.info("conversations_purged", extra={"count": n})
                 if n := await svc.store.traces.purge():

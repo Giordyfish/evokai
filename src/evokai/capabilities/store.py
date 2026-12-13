@@ -144,6 +144,83 @@ class CapabilityRecordRepository:
                     row.session_id = session_id
             return version
 
+    async def take(
+        self,
+        app_id: str,
+        subject: str,
+        capability: str,
+        scope: str,
+        key: str,
+        limit: int,
+        *,
+        expires_at: datetime | None = None,
+    ) -> bool:
+        """Count one more against a limit, in one statement: two callers never both take the last.
+
+        The item's value is the count. ``INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit
+        RETURNING``: the database serialises the writes on the item's unique key, and a caller
+        whose update the ``WHERE`` refuses gets no row back.
+
+        Args:
+            app_id: The application.
+            subject: The person.
+            capability: The counter's owner.
+            scope: Inside it.
+            key: The counter (a day, say).
+            limit: The most it may reach.
+            expires_at: When it is purged.
+
+        Returns:
+            True when counted (under the limit), False when the limit was already reached.
+        """
+        if limit <= 0:
+            return False
+        r = m.CapabilityRecord
+        now = utcnow()
+        dialect = self.db.engine.dialect.name
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        elif dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+        else:  # pragma: no cover (Postgres and SQLite are the supported databases)
+            row = await self.get(app_id, subject, capability, scope, key)
+            count = int(row.value) if row is not None and row.value.isdigit() else 0
+            if count >= limit:
+                return False
+            await self.put(
+                app_id, subject, capability, scope, key, str(count + 1), expires_at=expires_at
+            )
+            return True
+        count = sa.cast(r.value, sa.Integer)
+        stmt = (
+            insert(r)
+            .values(
+                id=new_id(),
+                application_id=app_id,
+                subject=subject,
+                capability=capability,
+                scope=scope,
+                key=key,
+                value="1",
+                version=new_id(),
+                created_at=now,
+                updated_at=now,
+                expires_at=expires_at,
+            )
+            .on_conflict_do_update(
+                index_elements=[r.application_id, r.subject, r.capability, r.scope, r.key],
+                set_={
+                    "value": sa.cast(count + 1, sa.String),
+                    "version": new_id(),
+                    "updated_at": now,
+                },
+                where=count < limit,
+            )
+            .returning(r.value)
+        )
+        async with self.db.write() as s:
+            return (await s.execute(stmt)).first() is not None
+
     async def delete(
         self,
         app_id: str,

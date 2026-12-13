@@ -45,7 +45,8 @@ guessed or named for anybody else's conversation, and the files and the Python s
 next while the conversation goes on. The two are kept apart because code the model writes keeps its Python state: in
 a shared session it could change what a skill's fixed script runs. The pool's
 cooldown ends a session left idle (keep it short: what a session holds lives that long after its last call);
-deleting or erasing the conversation ends it at once. A call without a
+deleting or erasing the conversation ends it at once, and so does its deletion by the time to live or with its
+application (a module purge), for the conversations that used the sandbox. A call without a
 conversation (a server run) takes a new session and deletes it. Each call uploads the input files under
 `/mnt/data/input/` (the files API), moves what `output/` held to `delivered/` so `output/` starts empty, runs the code
 as it was sent, and reads `output/` back through the files API within the caps. Evokai authenticates with a Microsoft
@@ -150,7 +151,7 @@ code:
 | `files.max_files` | `5` | Files one call gives |
 | `files.max_conversation_mb` | `50` | What a conversation keeps, attachments and files together |
 | `max_calls_per_turn` | `6` | Sandbox calls (`code_run` and `skill_run`) in one turn (and one server run) |
-| `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC) |
+| `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC), counted in one statement per call: turns and server runs at once never pass it together |
 
 - **Checked from the bytes.** The extension must be allowed and the bytes must be that kind, within the size (16 MB
   unpacked at most, embedded workbooks included, 4 MB for one XML part, 300 pages for a PDF, and 4 million
@@ -160,10 +161,11 @@ code:
     external data, connections, web queries, add-ins or custom UI; a chart's own workbook is checked as a workbook),
     read with an XML parser (a DTD refuses the file); links only to `http`, `https` and `mailto`; Word fields for page
     numbers only; formulas (in cells, names, validation and conditional formatting) with ordinary functions only (no
-    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures; presentation actions only to jump between slides.
+    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures, and a PNG inside keeps
+    only the chunks that draw it (the file is given repacked); presentation actions only to jump between slides.
   - PDF: walked from its trailer as a reader decodes it (escaped names, object streams): not encrypted, no
     JavaScript, launch, forms, embedded files, rich media or open actions; link actions only to `http`, `https` and
-    `mailto`.
+    `mailto`. No stream unpacks past the 16 MB, a bound set for that check only.
   - CSV: no `sep=` line and no cell a spreadsheet would run as a formula, whatever separator it splits on.
   - PNG: only the chunks that draw the picture are kept.
 
