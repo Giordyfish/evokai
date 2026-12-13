@@ -35,6 +35,7 @@ from pydantic_ai.exceptions import RetryModelRequest
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
+    NativeToolCallPart,
     SystemPromptPart,
     TextPart,
     ToolCallPart,
@@ -121,9 +122,19 @@ class EvokaiCapability(AbstractCapability[RunState]):
             )
         else:
             request_context.messages = restore_names(list(request_context.messages), st.renamed)
+        params = request_context.model_request_parameters
         if st.final_note is not None:
             request_context.messages = with_final_note(request_context.messages, st.final_note)
-        params = request_context.model_request_parameters
+            if params.native_tools and not any(
+                isinstance(p, NativeToolCallPart)
+                for m in request_context.messages
+                if isinstance(m, ModelResponse)
+                for p in m.parts
+            ):
+                # Some providers keep their built-in tools under tool_choice none: the last call
+                # gets none (kept only when the history holds their calls, which needs them).
+                params = replace(params, native_tools=[])
+                request_context.model_request_parameters = params
         hidden = [t for t in params.function_tools if t.name == UNKNOWN_TOOL]
         if hidden:
             request_context.model_request_parameters = replace(

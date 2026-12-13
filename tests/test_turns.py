@@ -220,8 +220,10 @@ async def test_tool_loop_is_capped(env: Env) -> None:
 
 
 def _last_request_notes(messages: list[Any]) -> list[str]:
-    """The texts of the last request a model call sent (a later system part reaches the model as a
-    framed user part)."""
+    """The texts of the last request a model call sent.
+
+    A system part after the first reaches the model as a framed user part.
+    """
     last = messages[-1]
     assert isinstance(last, ModelRequest)
     return [str(p.content) for p in last.parts if isinstance(p, SystemPromptPart | UserPromptPart)]
@@ -257,8 +259,33 @@ async def test_at_the_tool_call_cap_the_model_answers_without_tools(env: Env) ->
     answers = [m for m in conv["messages"] if m["role"] == "assistant"]
     assert answers[-1]["text"] == "24 ordini a ottobre."
     assert "no more tools" not in str(conv)
-    # The usage of the last call is reported like any other.
-    assert any(e["type"] == "usage" for e in ev)
+    # The usage of the last call is reported like any other (one per model call).
+    assert len([e for e in ev if e["type"] == "usage"]) == 5
+
+
+async def test_at_the_cap_the_last_call_keeps_its_rules_on_the_fallback_model(env: Env) -> None:
+    env.script.add(
+        "function:primary",
+        *[[Tool("orders_month", {}, f"t{i}")] for i in range(4)],
+        ModelHTTPError(503, "primary", "unable to process"),
+    )
+    env.script.add("function:backup", ["Fatto."])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Quanti ordini?")
+    assert ev[-1]["reason"] == "max_steps"
+    assert "".join(e["delta"] for e in ev if e["type"] == "text") == "Fatto."
+    assert [name for name, _ in env.script.seen[-2:]] == ["function:primary", "function:backup"]
+    assert [s.get("tool_choice") for s in env.script.settings_seen[-2:]] == ["none", "none"]
+    assert any("no more tools" in n for n in _last_request_notes(env.script.seen[-1][1]))
+    assert len(env.mcp.calls) == 4
+
+
+async def test_in_voice_the_fallback_sentence_is_said(env: Env) -> None:
+    env.script.add("function:primary", *[[Tool("orders_month", {}, f"t{i}")] for i in range(4)], [])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Loop", mode="voice")
+    assert ev[-1]["reason"] == "max_steps"
+    assert [e["text"] for e in ev if e["type"] == "say"][-1] == MAX_STEPS_EN
 
 
 async def test_at_the_cap_a_tool_call_is_never_run_and_the_usual_sentence_follows(env: Env) -> None:

@@ -2181,7 +2181,7 @@ class TurnEngine:
                                 blocks = response_blocks(response)
                                 if rs.final_note is not None and not rs.text.strip():
                                     # The last call at the cap gave no answer: the usual sentence.
-                                    self._max_steps(run, emit)
+                                    self._max_steps(run, emit, say)
                                 if blocks:
                                     await self._add(
                                         run,
@@ -2200,15 +2200,21 @@ class TurnEngine:
                                 # The last call at the cap asked for a tool anyway (a model that
                                 # ignores tool_choice): nothing runs, the cap is a hard bound.
                                 self._settle_args(run, rs, emit)
+                                rs.trace.root.set(
+                                    finalCallRefused=sum(
+                                        1 for p in response.parts if isinstance(p, ToolCallPart)
+                                    )
+                                )
                                 # The sentence first, so the stored message's events end with it
                                 # (a reload joins it to the text, as the live stream did).
-                                self._max_steps(run, emit)
-                                if rs.text.strip():
+                                self._max_steps(run, emit, say)
+                                kept = [
+                                    *([{"text": rs.text}] if rs.text.strip() else []),
+                                    *_acted(rs),
+                                ]
+                                if kept:
                                     await self._add(
-                                        run,
-                                        role="assistant",
-                                        content=[{"text": rs.text}],
-                                        text=rs.text,
+                                        run, role="assistant", content=kept, text=rs.text
                                     )
                                 run.reason = "max_steps"
                                 return
@@ -2332,18 +2338,19 @@ class TurnEngine:
                 await self._keep_partial(run, rs.text, splitter, _acted(rs))
             raise
         except Exception as e:
-            if rs.final_note is not None and (
-                rs.extra.get("model_error") is not None
-                or rs.extra.get("streaming")
-                or isinstance(e, UsageLimitExceeded)
-            ):
+            model_failed = rs.extra.get("model_error") is not None or isinstance(
+                e, UsageLimitExceeded
+            )
+            if rs.final_note is not None and (model_failed or rs.extra.get("streaming")):
                 # The last call at the cap failed: what it showed is kept, then the usual sentence.
                 if rs.attempt is not None and rs.attempt.span is not None:
                     rs.trace.end(rs.attempt.span, status="error", errorType=error_class(e))
-                log.debug(
+                # A failure that is not the model's (a store write, say) stays visible in the logs.
+                (log.debug if model_failed else log.warning)(
                     "final_call_failed", extra={"turnId": run.turn_id, "error": error_class(e)}
                 )
-                self._max_steps(run, emit)
+                rs.trace.root.set(finalCallFailed=error_class(e))
+                self._max_steps(run, emit, say)
                 if rs.text or _acted(rs):
                     await self._keep_partial(run, rs.text, splitter, _acted(rs))
                 run.reason = "max_steps"
@@ -2365,12 +2372,14 @@ class TurnEngine:
             if rs.fallback:
                 run.timings["fallback"] = True
 
-    def _max_steps(self, run: TurnRun, emit: Any) -> None:
-        """The tool-call cap's sentence, when the turn's last call gave no answer."""
-        emit({
-            "type": "text",
-            "delta": "\n\n" + message(run.app, "turn.maxSteps", session=run.session),
-        })
+    def _max_steps(self, run: TurnRun, emit: Any, say: Any) -> None:
+        """The tool-call cap's sentence, when the turn's last call gave no answer.
+
+        Said aloud too in a voice turn, which would otherwise end in silence.
+        """
+        sentence = message(run.app, "turn.maxSteps", session=run.session)
+        emit({"type": "text", "delta": "\n\n" + sentence})
+        say(speakable(sentence, run.rules))
 
     async def _confirm(
         self,
