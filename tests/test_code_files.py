@@ -796,8 +796,13 @@ async def test_a_file_stays_in_the_conversation_and_gets_a_fresh_link(env: Env) 
     assert got.status_code == 200 and got.content == XLSX
 
 
-async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(env: Env) -> None:
+async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """pii.history masks the name like any text, never the id a fresh link is asked with."""
+    from evokai.guard import pii
+
+    monkeypatch.setattr(pii, "_DECLARED", {})  # the identifier below is this test's only
     app = await env.svc.store.applications.get(env.app_id)
     assert app is not None
     hexes = {"name": "ticket", "label": "TICKET", "match": [{"pattern": r"[0-9a-f]{8}"}]}
