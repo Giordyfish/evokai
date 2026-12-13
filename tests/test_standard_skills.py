@@ -255,6 +255,28 @@ def test_table_totals_others_and_computed_columns(tmp_path: Path) -> None:
     assert body[0][1] == "1.234.567,89 €" and tot[0] == "Totale"
 
 
+def test_an_object_of_values_is_a_table_of_key_and_value(tmp_path: Path) -> None:
+    """As references/data.md says: `_key` and `value` columns (a count by category, say)."""
+    d = _docs()
+    (tmp_path / "rcu.json").write_text(
+        json.dumps({"classification": {"Da correggere": 2, "Accettata": 0}}), encoding="utf-8"
+    )
+    data = d.Data(str(tmp_path))
+    assert data.rows("rcu.json:classification") == [
+        {"_key": "Da correggere", "value": 2},
+        {"_key": "Accettata", "value": 0},
+    ]
+    spec = {
+        "source": "rcu.json:classification",
+        "columns": [
+            {"key": "_key", "header": "Classificazione"},
+            {"key": "value", "header": "Numero", "format": "int"},
+        ],
+    }
+    _, body, _ = d.build_table(data, spec, "it").texts("it")
+    assert body == [["Da correggere", "2"], ["Accettata", "0"]]
+
+
 # Each skill end to end, laid out as in the sandbox
 
 
