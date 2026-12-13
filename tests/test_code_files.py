@@ -585,7 +585,18 @@ def test_a_pdf_stream_unpacks_to_the_checks_bound_for_that_call_only() -> None:
     checked = fl.inspect("a.pdf", buf.getvalue(), POLICY)
     assert checked.kind is None and checked.reason == "too large once unpacked"
     assert get_configuration().zlib_maximum_output_length == before  # not process-wide
-    assert fl.inspect("a.pdf", PDF, POLICY).kind == "pdf"
+    # Inside the check, every stream is bound by the check's own 16 MB.
+    seen: list[int] = []
+    checked_pdf = fl._pdf_checked
+
+    def spy(data: bytes) -> fl.Checked:
+        seen.append(get_configuration().zlib_maximum_output_length)
+        return checked_pdf(data)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(fl, "_pdf_checked", spy)
+        assert fl.inspect("a.pdf", PDF, POLICY).kind == "pdf"
+    assert seen == [fl.MAX_UNPACKED] and before > fl.MAX_UNPACKED
 
 
 def _png_with_text() -> bytes:
@@ -980,12 +991,53 @@ async def test_calls_of_the_day_at_once_never_pass_the_limit_together(env: Env) 
 
     who = Who(env.app_id, "u1")
     took = await asyncio.gather(*[take_call_of_the_day(env.svc.store, who, 4) for _ in range(10)])
-    assert sum(took) == 4
-    assert not await take_call_of_the_day(env.svc.store, who, 4)
+    assert sum(t is not None for t in took) == 4
+    assert await take_call_of_the_day(env.svc.store, who, 4) is None
     assert await take_call_of_the_day(env.svc.store, Who(env.app_id, "u2"), 4)  # per person
-    assert not await take_call_of_the_day(env.svc.store, who, 0)
+    assert await take_call_of_the_day(env.svc.store, who, 0) is None
     (row,) = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
     assert row.value == "4" and row.expires_at is not None
+
+
+async def test_a_call_that_never_ran_gives_its_count_back(env: Env) -> None:
+    """Only calls that ran use up the day: a sandbox down, or code refused, gives it back."""
+    from evokai.sandbox.tool import DAY_COUNTER
+
+    class Down(FakeKept):
+        async def run(self, *_: Any, **__: Any) -> Any:
+            raise RuntimeError("pool down")
+
+    await _enable(env, Down(), max_calls_per_day=1)
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+        await env.chat((await env.token())["token"], text="calcola")
+    told = str(env.script.seen[-1][1][-1])
+    assert "not available" in told and "as much as allowed today" not in told
+    (row,) = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
+    assert row.value == "0"
+
+
+async def test_evaluations_do_not_use_up_anybodys_day(env: Env) -> None:
+    from evokai.sandbox.tool import DAY_COUNTER
+    from tests.test_evals import put_case, wait_run
+
+    fake = FakeKept()
+    await _enable(env, fake, max_calls_per_day=1)
+    for i in range(2):
+        await put_case(
+            env, f"c{i}", input="Calcola", checks=[{"type": "tool_called", "tool": "code_run"}]
+        )
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=_adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    assert [c["results"][run["version"]]["passed"] for c in run["cases"]] == [True, True]
+    assert len(fake.calls) == 2  # past a day of 1: an evaluation counts against nobody's day
+    async with env.svc.db.session() as s:
+        q = sa.select(m.CapabilityRecord).where(m.CapabilityRecord.capability == DAY_COUNTER[0])
+        assert (await s.execute(q)).scalars().all() == []
 
 
 async def test_a_file_is_read_as_an_answer_would_be(env: Env) -> None:

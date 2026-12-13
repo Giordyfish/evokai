@@ -453,7 +453,7 @@ DAY_COUNTER = ("sandbox", "calls")
 """The capability record (capability, scope) that counts a person's sandbox calls of a day."""
 
 
-async def take_call_of_the_day(store: Any, who: Any, per_day: int) -> bool:
+async def take_call_of_the_day(store: Any, who: Any, per_day: int) -> str | None:
     """Count one sandbox call against the person's day (``max_calls_per_day``), atomically.
 
     Turns and server runs of the same person running at once never pass the limit together: the
@@ -465,26 +465,34 @@ async def take_call_of_the_day(store: Any, who: Any, per_day: int) -> bool:
         per_day: The limit.
 
     Returns:
-        True when the call may run.
+        The day counted (for ``give_back_call``) when the call may run, else None.
     """
     from datetime import timedelta
 
     from evokai.core.util import utcnow
 
-    now = utcnow()
-    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     capability, scope = DAY_COUNTER
-    return bool(
-        await store.capabilities.take(
-            who.application_id,
-            who.subject,
-            capability,
-            scope,
-            day.date().isoformat(),
-            per_day,
-            expires_at=day + timedelta(days=2),
-        )
+    key = day.date().isoformat()
+    took = await store.capabilities.take(
+        who.application_id,
+        who.subject,
+        capability,
+        scope,
+        key,
+        per_day,
+        expires_at=day + timedelta(days=2),
     )
+    return key if took else None
+
+
+async def give_back_call(store: Any, who: Any, day: str) -> None:
+    """Give back a call counted by ``take_call_of_the_day`` that never ran.
+
+    Refused before it ran, or the sandbox unavailable: only calls that ran use up the day.
+    """
+    capability, scope = DAY_COUNTER
+    await store.capabilities.give_back(who.application_id, who.subject, capability, scope, day)
 
 
 def run_options(interpreter: Interpreter, call: SandboxCall | None) -> dict[str, Any]:
@@ -670,12 +678,15 @@ class CodeService:
             return None
 
         async def end(rows: list[tuple[str, str, str]]) -> None:
-            by: dict[tuple[str, str], list[str]] = {}
-            for app, subject, conversation in rows:
-                by.setdefault((app, subject), []).append(conversation)
-            for (app, subject), conversations in by.items():
-                for i in range(0, len(conversations), 500):
-                    await self.forget(keyring, app, subject, conversations[i : i + 500])
+            import asyncio
+
+            gate = asyncio.Semaphore(8)
+
+            async def one(app: str, subject: str, conversation: str) -> None:
+                async with gate:
+                    await self.forget(keyring, app, subject, [conversation])
+
+            await asyncio.gather(*(one(*row) for row in dict.fromkeys(rows)))
 
         return end
 

@@ -13,7 +13,6 @@ its application rows of that kind and every row that carries one of their ids
 
 from __future__ import annotations
 
-import contextlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,7 +25,7 @@ from evokai.core import modules
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.kinds import applications_only, gateways_only
-from evokai.db.repositories import SandboxEnder, Store, sandboxed_conversations
+from evokai.db.repositories import SandboxEnder, Store, end_bounded, sandboxed_conversations
 
 KEEP = frozenset({"evokai_audit_log"})
 """Tables of the core that keep their rows (the audit log has its own retention)."""
@@ -217,8 +216,7 @@ async def purge(
         r = await s.execute(q)
         deleted[m.Application.__tablename__] = int(getattr(r, "rowcount", 0) or 0)
     if used and end_sandboxes is not None:
-        with contextlib.suppress(Exception):  # best effort: the pool's cooldown ends them anyway
-            await end_sandboxes(used)
+        await end_bounded(end_sandboxes, used)
     await store.audit.add(
         application_id=None,
         actor=by[:200],

@@ -964,6 +964,7 @@ class SessionRepository(_Repo):
                     ).where(m.Application.conversation_ttl_days.is_not(None))
                 )
             ).all()
+        used: list[tuple[str, str, str]] = []
         for app_id, ttl, app_mode, system in apps:
             cutoff = now - timedelta(days=int(ttl or 0))
             # A system application's conversations (the console assistant's) go that many days
@@ -989,14 +990,14 @@ class SessionRepository(_Repo):
                     )
                     if not ids:
                         break
-                    used = await sandboxed_conversations(s, sessions=ids) if end_sandboxes else []
+                    if end_sandboxes is not None:
+                        used += await sandboxed_conversations(
+                            s, sessions=ids, applications=[app_id], now=now
+                        )
                     await _forget_sessions(s, ids)
                     deleted += len(ids)
-                if used and end_sandboxes is not None:
-                    try:
-                        await end_sandboxes(used)
-                    except Exception:  # best effort: the pool's cooldown ends them anyway
-                        log.warning("sandbox_end_failed", exc_info=True)
+        if used and end_sandboxes is not None:
+            await end_bounded(end_sandboxes, used)
         return deleted
 
     async def create(
@@ -3635,17 +3636,45 @@ SandboxEnder = Callable[[list[tuple[str, str, str]]], Awaitable[None]]
 """Ends the kept sandbox sessions of deleted conversations: (application, subject, conversation)."""
 
 
+SANDBOX_END_SECONDS = 120.0
+"""The most a purge waits for the sandbox pool to end sessions: past it the cooldown ends them."""
+
+
+async def end_bounded(end: SandboxEnder, used: list[tuple[str, str, str]]) -> None:
+    """End sandbox sessions within ``SANDBOX_END_SECONDS``, best effort (logged, never raised)."""
+    import asyncio
+
+    try:
+        async with asyncio.timeout(SANDBOX_END_SECONDS):
+            await end(used)
+    except Exception:  # the pool's cooldown ends them anyway
+        log.warning("sandbox_end_failed", extra={"conversations": len(used)}, exc_info=True)
+
+
+SANDBOX_SESSION_WINDOW = timedelta(days=1)
+"""How far back a sandbox call may have left a session alive: a pool ends an idle session after
+its cooldown (minutes), so older calls have nothing left to end."""
+
+
 async def sandboxed_conversations(
-    s: Any, *, sessions: list[str] | None = None, applications: list[str] | None = None
+    s: Any,
+    *,
+    sessions: list[str] | None = None,
+    applications: list[str] | None = None,
+    now: datetime | None = None,
 ) -> list[tuple[str, str, str]]:
-    """The conversations that used the sandbox (usage of kind ``code``), before they are deleted.
+    """The conversations that used the sandbox recently, read before they are deleted.
+
+    Usage of kind ``code`` within ``SANDBOX_SESSION_WINDOW``, of the given applications (by their
+    time index) and conversations.
 
     Returns:
         (application, subject, conversation), without repeats.
     """
     u = m.UsageRecord
+    since = (now or utcnow()) - SANDBOX_SESSION_WINDOW
     q = sa.select(u.application_id, u.subject, u.session_id).where(
-        u.kind == "code", u.session_id.is_not(None)
+        u.kind == "code", u.session_id.is_not(None), u.created_at >= since
     )
     if sessions is not None:
         q = q.where(u.session_id.in_(sessions))

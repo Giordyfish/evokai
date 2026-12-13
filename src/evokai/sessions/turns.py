@@ -137,7 +137,7 @@ from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
-from evokai.sandbox.tool import SandboxCall, run_code, sandbox_session_id
+from evokai.sandbox.tool import SandboxCall, give_back_call, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
@@ -2661,13 +2661,16 @@ class TurnEngine:
 
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
-                refused = await self.sandbox_refused(run, rs)
+                refused = await self.sandbox_refused(run, rs, evaluation=inp.evaluation)
                 if refused:
                     if span is not None:
                         span.set(outcome="error", type="code", limited=True)
                     return ToolResult(False, refused)
+                day = rs.extra.pop("sandboxDay", None)
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
                 result = await runner(args)
+                if day is not None and not result.ran:
+                    await give_back_call(self.store, run.who, day)
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
                 given = await self.keep_files(run, rs, result)
@@ -3155,10 +3158,14 @@ class TurnEngine:
             self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
         )
 
-    async def sandbox_refused(self, run: TurnRun, rs: RunState) -> str | None:
+    async def sandbox_refused(
+        self, run: TurnRun, rs: RunState, *, evaluation: bool = False
+    ) -> str | None:
         """Whether one more sandbox call goes over the turn's or the person's day's limit.
 
-        Counts the call when it may run.
+        Counts the call when it may run (the day's count in ``rs.extra["sandboxDay"]``, given
+        back when it does not run). An evaluation's turns are not anybody's day: only the turn's
+        limit applies to them.
 
         Returns:
             What to tell the model, or None.
@@ -3174,11 +3181,15 @@ class TurnEngine:
             )
         from evokai.sandbox.tool import take_call_of_the_day
 
-        if not await take_call_of_the_day(self.store, run.who, code.max_calls_per_day):
-            return (
-                "Limit reached: this person has used the sandbox as much as allowed today. Tell "
-                "them, and answer without it."
-            )
+        rs.extra.pop("sandboxDay", None)
+        if not evaluation:
+            day = await take_call_of_the_day(self.store, run.who, code.max_calls_per_day)
+            if day is None:
+                return (
+                    "Limit reached: this person has used the sandbox as much as allowed today. "
+                    "Tell them, and answer without it."
+                )
+            rs.extra["sandboxDay"] = day
         rs.extra["sandboxCalls"] = made + 1
         return None
 

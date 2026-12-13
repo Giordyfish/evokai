@@ -246,6 +246,8 @@ def inspect(name: str, data: bytes, policy: FilePolicy) -> Checked:
             checked = _office(want, data, [MAX_UNPACKED])
         except _Refused as e:
             return Checked(None, str(e))
+        if checked.data is not None and len(checked.data) > policy.max_bytes:
+            return Checked(None, "too large")  # repacked without its pictures' text, it grew
     else:
         try:
             found = sniff(name, data)
@@ -356,10 +358,15 @@ def _repacked(z: zipfile.ZipFile, infos: list[zipfile.ZipInfo], changed: dict[st
         The bytes to give.
     """
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as new:
+    with zipfile.ZipFile(out, "w", compresslevel=9) as new:
         for info in infos:
             data = changed.get(info.filename)
-            new.writestr(info, data if data is not None else _read_part(z, info))
+            # A fresh entry: only the name, date, method and attributes of the old one (its extra
+            # fields, ZIP64 sizes among them, describe the old bytes).
+            fresh = zipfile.ZipInfo(info.filename, info.date_time)
+            fresh.compress_type = info.compress_type
+            fresh.external_attr = info.external_attr
+            new.writestr(fresh, data if data is not None else _read_part(z, info))
     return out.getvalue()
 
 
@@ -466,7 +473,6 @@ _PDF_LIMITS: dict[str, Any] = {
     "embedded_files_maximum_output_length": MAX_UNPACKED,
     "stream_decoding_work_maximum_length": 4 * MAX_UNPACKED,
     "xfa_decoding_work_maximum_length": 4 * MAX_UNPACKED,
-    "disable_legacy_handling": True,
 }
 """pypdf's bounds while one file is checked: what a stream may unpack to is the check's own
 ``MAX_UNPACKED``, not the library's process-wide 75 MB. Set for the call only (a context

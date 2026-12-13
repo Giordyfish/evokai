@@ -221,6 +221,21 @@ class CapabilityRecordRepository:
         async with self.db.write() as s:
             return (await s.execute(stmt)).first() is not None
 
+    async def give_back(
+        self, app_id: str, subject: str, capability: str, scope: str, key: str
+    ) -> None:
+        """Count one less on a counter of ``take`` (never below zero), in one statement."""
+        r = m.CapabilityRecord
+        count = sa.cast(r.value, sa.Integer)
+        q = (
+            sa
+            .update(r)
+            .where(self._where(app_id, subject, capability, scope), r.key == key, count > 0)
+            .values(value=sa.cast(count - 1, sa.String), version=new_id(), updated_at=utcnow())
+        )
+        async with self.db.write() as s:
+            await s.execute(q)
+
     async def delete(
         self,
         app_id: str,
