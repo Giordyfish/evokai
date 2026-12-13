@@ -360,7 +360,7 @@ inside its bubble), `user-attachment`; voice mode (the layer inside the panel, a
 `<evokai-voice>`): `stage`, `stage-orb`, `stage-status`, `stage-notice`, `subtitles`, `said`, `to-say`,
 `stage-controls`, `stage-button` (with `keyboard-button`, `mute-button`, `end-button`), `talk-over`, `stage-cards`,
 `stage-card`; minimized voice: `voice-bubble` (with `data-phase`), `voice-bubble-status`, `voice-bubble-text`,
-`voice-bubble-chart`, `voice-bubble-open`, `voice-actions`, `voice-action` (with `mute-action`, `restore-action`,
+`voice-bubble-chart`, `voice-bubble-open`, `voice-bubble-file` (the latest answer's file, a `file` card), `voice-actions`, `voice-action` (with `mute-action`, `restore-action`,
 `end-action`); memory: `memory-view`, `memory-back`, `memory-title`, `memory-group` (with `data-kind`),
 `memory-item` (with `data-kind` and `data-id`), `memory-text`, `memory-meta`, `memory-edit`, `memory-editor`,
 `memory-input`, `memory-save`, `memory-cancel`, `memory-delete`, `memory-error`, `memory-empty`, `memory-off`,

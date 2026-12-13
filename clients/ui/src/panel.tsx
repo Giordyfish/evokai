@@ -9,7 +9,7 @@
 import type { TargetedKeyboardEvent, TargetedMouseEvent, VNode } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import { stripMarkup, type ChatMessage, type Citation, type Part, type ToolPart } from '@evokai/evokai-client/browser'
+import { stripMarkup, type ChatMessage, type Citation, type MadeFile, type Part, type ToolPart } from '@evokai/evokai-client/browser'
 import { AttachButton, fileError, MessageFiles, Previews, useFiles } from './attach'
 import type { ChatState } from './chatstate'
 import type { Controller, ControllerState } from './controller'
@@ -389,18 +389,35 @@ export function lineWindow(text: string, cut: number, before = 46, after = 18): 
   return { said, tosay }
 }
 
-/** Beside the launcher while voice goes on with the panel minimized: the status, the line, the latest chart. */
-function VoiceBubble({ st, chart, onOpen }: { st: ControllerState; chart: string | null; onOpen: () => void }): VNode {
+/**
+ * Beside the launcher while voice goes on with the panel minimized: the status, the line, the latest chart, and the
+ * latest answer's file as a download card (it stays while the bubble does: the person may save it after the answer).
+ */
+function VoiceBubble({
+  st,
+  chart,
+  file,
+  onOpen,
+  onDownload,
+}: {
+  st: ControllerState
+  chart: string | null
+  file?: MadeFile | null
+  onOpen: () => void
+  onDownload?: (file: MadeFile) => Promise<void>
+}): VNode {
   const { s } = useUi()
   const phase = stagePhase(st)
-  const small = phase === 'listening' || phase === 'thinking'
+  const waiting = phase === 'listening' || phase === 'thinking'
+  // A file keeps the bubble wide enough for its card.
+  const small = waiting && !file
   const line = st.line
   const w = phase === 'speaking' && line.text ? lineWindow(line.text, lineCut(line)) : null
   return (
     <div class={`vbubble ${small ? 'small' : ''}`} part="voice-bubble" data-phase={phase}>
       <div class="vst" part="voice-bubble-status">
         <span aria-live="polite">{voiceStatus(s, st, true)}</span>
-        {small && !st.muted ? (
+        {waiting && !st.muted ? (
           <i class="hop" aria-hidden="true">
             <b />
             <b />
@@ -425,6 +442,11 @@ function VoiceBubble({ st, chart, onOpen }: { st: ControllerState; chart: string
           <button type="button" part="voice-bubble-open" onClick={onOpen}>
             {s.openChart}
           </button>
+        </div>
+      ) : null}
+      {file && onDownload ? (
+        <div class="vfile" part="voice-bubble-file">
+          <FileCard key={file.id} file={file} onDownload={() => onDownload(file)} />
         </div>
       ) : null}
     </div>
@@ -619,6 +641,18 @@ export function Panel(props: PanelProps): VNode {
         </div>
       ))
     : null
+  // The latest answer's files: a voice turn shows them as download cards too (stage and bubble).
+  const files = (() => {
+    const a = [...msgs].reverse().find((m) => m.role === 'assistant')
+    return (a?.parts ?? []).flatMap((p) => (p.kind === 'file' ? [p.file] : []))
+  })()
+  const fileCards = files.length
+    ? files.slice(-2).map((f) => (
+        <div key={f.id} class="vcard" part="stage-card">
+          <FileCard file={f} onDownload={() => c.session.downloadFile(f)} />
+        </div>
+      ))
+    : null
   const lastVisual = visuals.at(-1)
   const chartTitle = lastVisual ? (lastVisual.kind === 'chart' ? lastVisual.chart.title : lastVisual.kind === 'diagram' ? lastVisual.diagram.title : '') || s.details : null
 
@@ -648,7 +682,9 @@ export function Panel(props: PanelProps): VNode {
   return (
     <div ref={rootRef} class="root" data-view={target}>
       <div class="dock" part="dock" data-mini={look.bubble ? '' : undefined} data-idle={target === 'closed' && !noSpeech ? '' : undefined}>
-        {look.bubble ? <VoiceBubble st={st} chart={chartTitle} onOpen={() => onOpen(true)} /> : null}
+        {look.bubble ? (
+          <VoiceBubble st={st} chart={chartTitle} file={files.at(-1) ?? null} onOpen={() => onOpen(true)} onDownload={(f) => c.session.downloadFile(f)} />
+        ) : null}
         <button
           ref={launcher}
           type="button"
@@ -1019,9 +1055,10 @@ export function Panel(props: PanelProps): VNode {
                   </p>
                 ) : null}
                 {voiceLayer ? <Subtitles st={st} /> : <p class="subtitles" part="subtitles" />}
-                {voiceLayer && cards ? (
+                {voiceLayer && (cards || fileCards) ? (
                   <div class="vcards" part="stage-cards" role="group" aria-label={s.details}>
                     {cards}
+                    {fileCards}
                   </div>
                 ) : null}
               </div>

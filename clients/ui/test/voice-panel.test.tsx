@@ -218,6 +218,47 @@ describe('voice in the panel, minimized voice and the one orb', () => {
     await until(() => el.getAttribute('data-view') === 'voice' && $('[part~="stage-cards"] figure'))
   })
 
+  test('a file of a voice answer is a download card on the stage and in the minimized bubble, after the answer too', async () => {
+    const expiresAt = Math.floor(Date.now() / 1000) + 300
+    const file = { id: 'f_9', name: 'Agenzie novembre.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', size: 9000, path: `/v1/files/f_9?e=${expiresAt}&s=sig`, url: null, expiresAt }
+    const { el, $ } = await opened({}, [[{ type: 'text', delta: 'Here it is.' }, { type: 'file', file } as never]])
+    const clicked: string[] = []
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this.href)
+    })
+    try {
+      await el.send('the workbook please')
+      await until(() => $('[part~="file"]'))
+      voice(el, true, 'speaking', { line: { text: 'Here it is.', upto: 4 } })
+      await until(() => $('[part~="stage-cards"] [part~="file"]'))
+      el.close()
+      await until(() => $('[part~="voice-bubble-file"] [part~="file"]'))
+      expect($('[part~="voice-bubble-file"] [part~="file-name"]')!.textContent).toBe('Agenzie novembre.xlsx')
+      // Done speaking, listening again: the card stays, the bubble is not the small one.
+      voice(el, true, 'listening')
+      await until(() => $('[part~="voice-bubble"]')?.getAttribute('data-phase') === 'listening')
+      expect($('[part~="voice-bubble"]')!.classList.contains('small')).toBe(false)
+      expect($('[part~="voice-bubble"] .hop')).not.toBeNull() // still shows it listens
+      expect($('[part~="voice-bubble-file"] [part~="file"]')).not.toBeNull()
+      $('[part~="voice-bubble-file"] [part~="file-download"]')!.click()
+      await until(() => clicked.length === 1)
+      expect(clicked[0]).toBe(`https://agents.test/agent/v1/files/f_9?e=${expiresAt}&s=sig`)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('without a file the bubble shows no card', async () => {
+    const { el, $ } = await opened({}, [[{ type: 'text', delta: 'Hello.' }]])
+    await el.send('hi')
+    voice(el, true, 'listening')
+    await until(() => $('[part~="minimize-button"]'))
+    el.close()
+    await until(() => $('[part~="voice-bubble"]'))
+    expect($('[part~="voice-bubble-file"]')).toBeNull()
+    expect($('[part~="voice-bubble"]')!.classList.contains('small')).toBe(true)
+  })
+
   test('after the user talks over the agent the voice listens: only the text says it was interrupted', async () => {
     const { el, $ } = await opened({ locale: 'it' })
     voice(el, true, 'interrupted')

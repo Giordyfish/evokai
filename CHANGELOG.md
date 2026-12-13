@@ -16,6 +16,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Excel: amounts are written as Python reads them (`987654.32`, not `987654.3199999999`).
 - The first three `skill_load` calls of a turn no longer count towards the tool-call cap or `tool_budgets` (and the model requests of a turn or a server run grow by three): a document turn that loads two skills ended with `max_steps`.
 - A failing skill script no longer comes back with the notebook kernel's `SystemExit` traceback: the runner reports the exit status on its own line (a run without it counts as failed), and in `code_run` the kernel's lines about `sys.exit` become `Exited: <status or message>`.
+- `<evokai-chat>` in voice mode: a file of the latest answer is a download card under the subtitles and, with the panel minimized, in the bubble (`voice-bubble-file`), where it stays after the answer is spoken. It was reachable only in the chat.
+- `clients/typescript/src/generated/openapi.ts` regenerated from the current `openapi.json`: it lagged behind it.
 
 ## [0.10.1] - 2026-12-13
 

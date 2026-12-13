@@ -5082,6 +5082,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/session/files/{file_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File Link
+         * @description A fresh download link for a file the agent made in this conversation.
+         *
+         *     The link in its ``file`` event lasts ``EVOKAI_FILE_LINK_TTL`` seconds.
+         *
+         *     Returns:
+         *         id, name, mediaType, size, path (under the API's base), url (absolute when the service
+         *         knows its address), expiresAt (epoch seconds).
+         *
+         *     Raises:
+         *         NotFound: Not a file of this conversation (another conversation's id included).
+         */
+        post: operations["file_link_agent_v1_session_files__file_id__link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/session/memories": {
         parameters: {
             query?: never;
@@ -6410,6 +6439,17 @@ export interface components {
              * @default false
              */
             enabled?: boolean;
+            files?: components["schemas"]["FilesDef"] | null;
+            /**
+             * Max Calls Per Day
+             * @default 60
+             */
+            max_calls_per_day?: number;
+            /**
+             * Max Calls Per Turn
+             * @default 6
+             */
+            max_calls_per_turn?: number;
         };
         /**
          * CompareBody
@@ -6739,6 +6779,36 @@ export interface components {
              * @default 0
              */
             size?: number;
+        };
+        /**
+         * FilesDef
+         * @description Files the code sandbox saves under ``output/`` that the person downloads.
+         *
+         *     See ``evokai.sandbox.files``. Needs a sandbox that reads files back (Azure sessions).
+         */
+        FilesDef: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled?: boolean;
+            /**
+             * Max Conversation Mb
+             * @default 50
+             */
+            max_conversation_mb?: number;
+            /**
+             * Max File Mb
+             * @default 10
+             */
+            max_file_mb?: number;
+            /**
+             * Max Files
+             * @default 5
+             */
+            max_files?: number;
+            /** Types */
+            types?: ("xlsx" | "docx" | "pptx" | "pdf" | "csv" | "png")[];
         };
         /**
          * GatewayChange
@@ -15757,6 +15827,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    file_link_agent_v1_session_files__file_id__link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
