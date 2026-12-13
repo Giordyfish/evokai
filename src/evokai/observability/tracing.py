@@ -227,6 +227,14 @@ class Trace:
             span.status = "error"
         return span
 
+    def current(self) -> Span | None:
+        """The innermost open span: the parent of a span opened now.
+
+        Returns:
+            The span, or None.
+        """
+        return self._stack[-1] if self._stack else None
+
     def push(self, span: Span) -> None:
         """Make a span the parent of the spans opened next (until ``pop``)."""
         self._stack.append(span)

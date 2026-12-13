@@ -27,6 +27,7 @@ from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai_harness import CodeMode
 from pydantic_ai_harness.code_mode._parts import RUN_CODE_TOOL_NAME
 
+from evokai.engine.batches import AloneToolset
 from evokai.engine.state import RunState
 from evokai.engine.tools import READ_ONLY
 
@@ -98,7 +99,9 @@ class EvokaiCodeMode(CodeMode[RunState]):
         Returns:
             The wrapper.
         """
-        inner = super().get_wrapper_toolset(toolset)
+        # A program's functions stay plain ones called one after the other, with or without
+        # ``batch_tool_calls`` (the step's own calls are the ones that may run together).
+        inner = super().get_wrapper_toolset(AloneToolset(wrapped=toolset))
         if inner is None:
             return None
         return _AlsoNative(wrapped=inner, native=toolset)

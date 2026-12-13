@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +29,7 @@ from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
 from evokai.engine import messages
+from evokai.engine.batches import PARALLEL, current_slot
 from evokai.engine.state import RunState
 from evokai.guard.ask import REASON_POLICY, REASON_WRITES, AskMatch
 from evokai.mcp.client import ToolResult
@@ -42,6 +44,9 @@ UNKNOWN_TOOL = messages.UNKNOWN_TOOL
 renamed to it (``EvokaiCapability.after_model_request``), so the guard still checks it and the
 model reads «Blocked by the security policy» or «Unknown tool», as before the Agent; the history
 keeps the name the model wrote."""
+
+_SPAN: ContextVar[Any] = ContextVar("evokai_tool_span", default=None)
+"""The trace span of the call running in this task (its handler sets attributes on it)."""
 
 Handler = Callable[[dict[str, Any], str, Any], Awaitable[ToolResult]]
 """A tool's handler: ``(arguments, call id, trace span) -> ToolResult``."""
@@ -68,6 +73,9 @@ class ToolSpec:
     return_schema: dict[str, Any] | None = None
     """The JSON Schema of what the tool returns (an MCP tool's ``outputSchema``): Code Mode types
     the function's return with it. Not sent to the model with the tool's definition."""
+    parallel: bool = False
+    """A read-only call of an MCP server that may run with the calls next to it in the model's
+    step (``batch_tool_calls``, ``evokai.engine.batches``)."""
 
 
 NEEDS_CONFIRM_TEXT = (
@@ -158,6 +166,12 @@ class EvokaiToolset(AbstractToolset[RunState]):
                         **s.metadata,
                         READ_ONLY: s.read_only
                         and not (guard is not None and guard.askable(s.name)),
+                        # Only with ``batch_tool_calls``; never a call an ask rule may stop.
+                        **(
+                            {PARALLEL: True}
+                            if s.parallel and not (guard is not None and guard.askable(s.name))
+                            else {}
+                        ),
                     },
                 ),
                 max_retries=1,
@@ -179,7 +193,7 @@ class EvokaiToolset(AbstractToolset[RunState]):
             The handler's ``ToolResult``.
         """
         spec = self.specs[name]
-        return await spec.run(tool_args, ctx.tool_call_id or "", ctx.deps.extra.get("span"))
+        return await spec.run(tool_args, ctx.tool_call_id or "", _SPAN.get())
 
 
 @dataclass
@@ -214,6 +228,10 @@ class GuardedToolset(WrapperToolset[RunState]):
         """
         st = ctx.deps
         guard, tr = st.guard, st.trace
+        slot = None if st.nested else current_slot()
+        if slot is not None:
+            # Running with other calls of the step (``batch_tool_calls``): checked after them.
+            await slot.checks()
         cid = ctx.tool_call_id or ""
         specs = getattr(self.wrapped, "specs", {})
         spec = None
@@ -245,7 +263,15 @@ class GuardedToolset(WrapperToolset[RunState]):
             # Approved inside the run, not by the person: a capability the admin turned on for this
             # agent (approval_reviewer). The guard still checks the call below.
             attrs.update(confirmed=True, approvedBy="capability")
-        ts = tr.start("tool", f"execute_tool {name}", **attrs)
+        parent = None
+        if slot is not None:
+            # A child of what the calls of the step are children of, not of the call before it.
+            if slot.batch.parent is None:
+                slot.batch.parent = tr.current()
+            parent = slot.batch.parent
+        ts = tr.start("tool", f"execute_tool {name}", parent=parent, **attrs)
+        if slot is not None:
+            slot.span, slot.trace = ts, tr
         tr.put(ts, args=tool_args)
         tr.push(ts)
         if st.on_tool is not None:
@@ -273,14 +299,13 @@ class GuardedToolset(WrapperToolset[RunState]):
                     })
                     raise ApprovalRequired()
             else:
-                previous = st.extra.get("span")
-                st.extra["span"] = ts
+                token = _SPAN.set(ts)
                 try:
                     r = await self.wrapped.call_tool(
                         name if spec is not None else UNKNOWN_TOOL, args, ctx, tool
                     )
                 finally:
-                    st.extra["span"] = previous
+                    _SPAN.reset(token)
                     if spec is not None and spec.mutating:
                         # A tool that changes data ran: the turn can no longer be rewritten.
                         st.wrote.add(cid)
@@ -288,6 +313,10 @@ class GuardedToolset(WrapperToolset[RunState]):
                     r = ToolResult(ok=True, text=str(r))
                 if "outcome" not in ts.attrs:
                     ts.set(outcome="ok" if r.ok else "error")
+            if slot is not None:
+                # A result is handled after the earlier calls' results (a call refused by the
+                # checks has its result here, one that ran already waited in its handler).
+                await slot.results()
             tr.put(ts, result=r.text)
         except (ApprovalRequired, CallDeferred):
             # Waits for the person (a confirmation) or the client application (a client tool).

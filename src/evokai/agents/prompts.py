@@ -23,6 +23,7 @@ from evokai.agents.definitions import AgentDef
 from evokai.agents.modules import RenderedModule, render_template, render_text
 from evokai.agents.skills import Skill, files_listing
 from evokai.core.errors import BadRequest
+from evokai.engine.batches import BATCH_RULE
 from evokai.i18n import language_name
 
 log = logging.getLogger(__name__)
@@ -166,6 +167,8 @@ def system_prompt(
             continue
         if text:
             lines += ["", text]
+    if agent.batch_tool_calls:
+        lines += ["", BATCH_RULE]
     for s in preloaded or []:
         lines += ["", f"Skill {s.name} (already loaded, do not load it again): {s.description}"]
         lines += ["", s.body.strip()]

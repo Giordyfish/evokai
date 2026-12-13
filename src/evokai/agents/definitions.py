@@ -295,6 +295,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "show_tool_args": False,
     "max_output_tokens": None,
     "reuse_read_only_answers": False,
+    "batch_tool_calls": False,
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -345,6 +346,15 @@ class AgentDef(BaseModel):
     server, as long as no other kind of tool ran in between (a model that lists the same records
     twice saves a round trip). Off by default: a read-only tool may still answer differently the
     second time (a status that changes, a page still loading)."""
+    batch_tool_calls: bool = False
+    """The model may ask for several tools in one step (its prompt says so), and the read-only
+    calls of an MCP server that are next to each other in that step run at the same time
+    (``evokai.engine.batches``): a question that reads data and opens its page needs one model
+    call less, and two reads wait for the slower one instead of both. Every call passes the same
+    checks as alone, in the model's order; a call that changes data or waits for the person still
+    runs alone, as before; a chart (``chart_from_tools``) shows only values the model had read
+    before its step. Off by default: the model then writes some calls before reading the results
+    of others, which changes what it does."""
     max_output_tokens: int | None = Field(default=None, ge=64, le=128_000)
     """The longest answer of one model call, in tokens; None inherits the application's
     ``max_output_tokens``, then the deployment's ``EVOKAI_MAX_OUTPUT_TOKENS``. A ``max_tokens`` in
@@ -491,6 +501,11 @@ class AgentDef(BaseModel):
     def _instructions_or_prompt(self) -> AgentDef:
         if not self.instructions.strip() and not self.prompt:
             raise ValueError("an agent needs instructions or a prompt reference")
+        if self.batch_tool_calls and self.model_settings.get("parallel_tool_calls") is False:
+            raise ValueError(
+                "batch_tool_calls needs the model to call tools together: remove "
+                "model_settings.parallel_tool_calls: false"
+            )
         if self.skills is not None:
             missing = [s for s in self.preload_skills if s not in self.skills]
             if missing:

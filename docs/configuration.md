@@ -34,6 +34,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PRICE_EUR_USD` | `1.2` | Dollars per euro for the catalog's prices in euros, so every cost is recorded in USD; an assumption that errs high, set your own ([costs](costs.md#prices)) |
 | `EVOKAI_HISTORY_MESSAGES` / `_CHARS` | `30` / `60000` | History window sent to the model |
 | `EVOKAI_MAX_OUTPUT_TOKENS` | `1200` | Output cap per model call, inherited by applications and agents that do not set their own `max_output_tokens` ([answer length](#answer-length)) |
+| `EVOKAI_MCP_CALLS_AT_ONCE` | `4` | With an agent's `batch_tool_calls`: the calls of one model step in flight at once to the same MCP server ([tool batches](pydantic-ai-agent.md#tool-batches)) |
 | `EVOKAI_CLIENT_TOOL_TIMEOUT_SECONDS` | `120` | How long a turn waits for the result of a custom client tool that waits ([client tools](client-tools.md)) |
 | `EVOKAI_FILLER_AFTER_MS` | `700` | When an agent's older `voice.fillers` phrase is said for a slow tool ([wait phrases](#wait-phrases)) |
 | `EVOKAI_WAIT_PHRASES` | `true` | Wait phrases in voice mode, unless an application or an agent turns them off ([wait phrases](#wait-phrases)) |
