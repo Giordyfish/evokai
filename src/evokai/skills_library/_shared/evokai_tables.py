@@ -8,6 +8,7 @@ a row of key figures is read from the input files through references, and every 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +40,8 @@ class Column:
     format: str
     compute: tuple[str, ...] | None = None
     width: float | None = None
+    named: str = ""
+    """The key as the spec wrote it, when it reads another (``name`` for ``_key``)."""
 
     @property
     def numeric(self) -> bool:
@@ -173,24 +176,32 @@ VALUE_NAMES = frozenset({
 """What it calls ``value`` (the value of a row made from an object of plain values)."""
 
 
-def resolve_key(rows: list[dict[str, Any]], key: str) -> str:
-    """The key to read, with the plain names a model guesses for ``_key`` and ``value``.
+def key_aliases(rows: list[dict[str, Any]]) -> Callable[[str], str]:
+    """How to read the plain names a model guesses for ``_key`` and ``value``, for these rows.
 
     Rows made from an object carry its keys under ``_key`` (and plain values under ``value``):
     ``key``, ``name``, ``category`` and the like read ``_key``; ``count``, ``total`` and the
-    like read ``value``. Only when the rows have no such key of their own.
+    like read ``value``. Only when the rows have no such key of their own. Taken from the rows
+    as they were read, before any computed column is added to them.
 
     Returns:
-        The key itself, or the one it stands for.
+        ``(key) -> the key to read``: the key itself, or the one it stands for.
     """
-    if not rows or _has(rows, key) or not all("_key" in r for r in rows):
+    keyed = bool(rows) and all("_key" in r for r in rows)
+    plain = keyed and all(set(r) == {"_key", "value"} for r in rows)
+    own = {k for r in rows for k in r}
+
+    def resolve(key: str) -> str:
+        if not keyed or key in own or _has(rows, key):
+            return key
+        name = key.strip().lower()
+        if name in KEY_NAMES:
+            return "_key"
+        if plain and name in VALUE_NAMES:
+            return "value"
         return key
-    name = key.strip().lower()
-    if name in KEY_NAMES:
-        return "_key"
-    if name in VALUE_NAMES and all(set(r) == {"_key", "value"} for r in rows):
-        return "value"
-    return key
+
+    return resolve
 
 
 def _sum(values: list[Any], where: str) -> float | None:
@@ -207,6 +218,24 @@ def pretty(key: str) -> str:
     """
     text = key.rsplit(".", 1)[-1].replace("_", " ").strip()
     return text[:1].upper() + text[1:] if text else key
+
+
+def _column_key(cols: list[Column], key: str) -> str:
+    """A column's key from the name a spec gives it: its key, or the name it was written with.
+
+    Returns:
+        The column's key (the name itself when no column has it).
+    """
+    return next((c.key for c in cols if key in (c.key, c.named)), key)
+
+
+def column_key(table: Table, key: str) -> str:
+    """A table column's key from the name a spec gives it (``name`` for ``_key``).
+
+    Returns:
+        The column's key (the name itself when no column has it).
+    """
+    return _column_key(table.columns, key)
 
 
 def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
@@ -234,6 +263,7 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
     keys: list[str] = []
     for r in rows:
         keys += [k for k in r if k not in keys]
+    resolve = key_aliases(rows)
     raw_cols = spec.get("columns")
     if raw_cols is None:
         raw_cols = [{"key": k} for k in keys[:8]]
@@ -246,10 +276,14 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
         if not isinstance(c, dict) or not c.get("key"):
             raise DocError('each column needs a "key"')
         named = str(c["key"])
-        key = resolve_key(rows, named)
-        compute = _parse_compute(c.get("compute"), key)
+        compute = _parse_compute(c.get("compute"), named)
         if compute:
-            compute = (compute[0], *(resolve_key(rows, k) for k in compute[1:]))
+            # A computed column keeps its own name (it is written into the rows); its operands
+            # are read like any column.
+            key = named
+            compute = (compute[0], *(resolve(k) for k in compute[1:]))
+        else:
+            key = resolve(named)
         needed = list(compute[1:]) if compute else [key]
         for k in needed:
             if not _has(rows, k):
@@ -272,7 +306,16 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
             )
         width = c.get("width")
         header = data.text(c.get("header") or pretty(named), locale)
-        cols.append(Column(key, header, form, compute, float(width) if is_number(width) else None))
+        cols.append(
+            Column(
+                key,
+                header,
+                form,
+                compute,
+                float(width) if is_number(width) else None,
+                named if named != key else "",
+            )
+        )
 
     grand: dict[str, float | None] = {}
     for col in cols:
@@ -299,7 +342,9 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
     if sort:
         if isinstance(sort, str):
             sort = {"key": sort}
-        skey = resolve_key(rows, str(sort.get("key") or ""))
+        skey = str(sort.get("key") or "")
+        if not any(c.key == skey for c in cols):
+            skey = resolve(skey)
         if not skey or not (_has(rows, skey) or any(c.key == skey for c in cols)):
             raise DocError(f"sort: no key {skey!r} in the rows (keys: {listed(keys)})")
         desc = bool(sort.get("desc"))
@@ -358,7 +403,7 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
         wanted = (
             {c.key for c in summable}
             if total is True
-            else {str(k) for k in total}
+            else {_column_key(cols, str(k)) for k in total}
             if isinstance(total, list)
             else None
         )

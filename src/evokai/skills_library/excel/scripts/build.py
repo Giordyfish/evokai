@@ -34,6 +34,7 @@ from evokai_tables import (
     Column,
     Table,
     build_table,
+    column_key,
 )
 
 MAX_SHEETS = 20
@@ -107,7 +108,7 @@ def exact_numbers() -> None:
 
     def safe_string(value: object) -> str:
         if isinstance(value, float) and math.isfinite(value):
-            return repr(value)
+            return float.__repr__(value)  # a numpy float's own repr names its type
         return plain(value)
 
     _writer.safe_string = safe_string
@@ -375,6 +376,9 @@ def add_chart(
         values = [values]
     if not values:
         values = [c.key for c in table.columns if c.numeric][:1]
+    # The names the columns were written with (`name` for `_key`) name them here too.
+    cat = column_key(table, cat)
+    values = [column_key(table, str(v)) for v in values]
     missing = [k for k in [cat, *values] if k not in keys]
     if missing:
         raise DocError(

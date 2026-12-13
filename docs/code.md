@@ -105,11 +105,15 @@ script gets 80% of `EVOKAI_CODE_TIMEOUT_SECONDS`, the call as a whole the full t
 sandbox.
 
 What comes back is what `code_run` returns: stdout and stderr (6,000 characters each), the text files and images
-saved under `output/`. The script's exit status decides whether the call failed: the runner reads it and ends with
-its own line (`evokai-exit-<nonce>:<status>`, taken off stdout), never with `SystemExit`, so the model reads the
-script's own message and not a notebook kernel's traceback (those kernel lines are left out of `code_run` too) (images as charts in browser turns, text only in server runs), marked as untrusted tool output
+saved under `output/` (images as charts in browser turns, text only in server runs), marked as untrusted tool output
 on the way back (secrets removed, `untrusted.injection`, spotlighting). A session is recorded as usage of kind `code`
 and as a tool span with `skill` and `script`.
+
+The script's exit status decides whether the call failed. The runner never raises `SystemExit` (a notebook kernel
+answers it with its own traceback): it ends with its own line, `evokai-exit-<nonce>:<status>` with a nonce of the
+call, which Evokai reads and takes off stdout; without that line a call the sandbox did not already fail counts as
+failed. In `code_run`, the kernel's lines about the code's own `sys.exit` become one line, `Exited: <status or
+message>` (nothing for a clean exit).
 
 ## Data from tools: `fromTool`
 

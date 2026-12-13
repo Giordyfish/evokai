@@ -445,14 +445,22 @@ def test_a_script_past_its_time_says_so_with_status_124(tmp_path: Path) -> None:
     assert not out.ok and "did not finish in time" in out.text
 
 
-def test_without_the_runners_line_the_sandbox_status_stands() -> None:
+def test_without_the_runners_line_the_call_failed() -> None:
+    # The sandbox already failed or stopped it: its own status stands.
     ex = Execution(stdout="partial\n", exit_code=None, error=True)
     assert exit_status(ex, "abc123").exit_code is None and ex.stdout == "partial\n"
-    # Another nonce, or text after the line, is not the runner's.
-    ex = Execution(stdout="evokai-exit-other:0\n", exit_code=None)
+    ex = Execution(stdout="partial\n", exit_code=None, timed_out=True)
     assert exit_status(ex, "abc123").exit_code is None
-    ex = Execution(stdout="evokai-exit-abc123:0\nmore\n", exit_code=None)
-    assert exit_status(ex, "abc123").exit_code is None
+    # A status of the sandbox's own (an interpreter that reports one) stands too.
+    assert exit_status(Execution(stdout="6\n", exit_code=0), "abc123").exit_code == 0
+    # Otherwise no line (or another call's) is a failure, never a success.
+    for out in ("partial\n", "evokai-exit-other:0\n", "evokai-exit-abc123:x\n"):
+        ex = exit_status(Execution(stdout=out, exit_code=None), "abc123")
+        assert ex.exit_code == 1 and "did not finish properly" in ex.stderr, out
+        assert not compose(ex, None, "skill_run").ok
+    # The line is read where it is, with the sandbox's own text after it (a cell's value).
+    ex = exit_status(Execution(stdout="3\nevokai-exit-abc123:0\nNone\n"), "abc123")
+    assert ex.exit_code == 0 and ex.stdout == "3\nNone\n"
 
 
 def test_the_kernels_own_exit_lines_are_left_out() -> None:
@@ -467,9 +475,14 @@ def test_the_kernels_own_exit_lines_are_left_out() -> None:
     )
     assert quiet_exit(seen) == (
         "Error: 1 problem(s), nothing was written:\n- blocks[12]: no key\n"
-        "Fix the args and run again.\n\n"
+        "Fix the args and run again.\nExited: 1\n\n"
     )
     assert quiet_exit("a SystemExit in my own words\n") == "a SystemExit in my own words\n"
+    # code_run's own sys.exit: a status or a message stays, as one line.
+    boiler = "An exception has occurred, use %tb to see the full traceback.\n\nSystemExit: "
+    assert quiet_exit(boiler + "no data for 2026\n") == "Exited: no data for 2026\n"
+    assert quiet_exit(boiler + "2\n") == "Exited: 2\n"
+    assert quiet_exit(boiler + "None\n") == ""
     out = compose(
         Execution(
             stderr="An exception has occurred, use %tb to see the full "

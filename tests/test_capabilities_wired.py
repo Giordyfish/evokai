@@ -208,6 +208,22 @@ async def test_tool_budgets_refuse_over_budget_calls_as_a_guard_event(env: Env) 
     assert rows and rows[0].rule == "tool_budget_per_tool"
 
 
+
+async def test_tool_budgets_leave_the_first_skill_loads_out_like_the_cap(env: Env) -> None:
+    await _enable(env, "tool_budgets", {"total": 1})
+    env.script.add(
+        "function:primary",
+        *[[Tool("skill_load", {"name": "procedura"}, f"s{i}")] for i in range(3)],
+        [Tool("orders_month", {"period": "2026-10"}, "c1")],
+        [Tool("skill_load", {"name": "procedura"}, "s4")],
+        ["Done."],
+    )
+    ev = await env.chat((await env.token())["token"], text="Il documento")
+    assert ev[-1]["reason"] == "end_turn"
+    assert [c[0] for c in env.mcp.calls] == ["orders_month"]  # within the total of 1
+    # The fourth load counts: over the total, refused.
+    assert "no more are allowed" in _returns(env.script.seen[-1][1])[-1]
+
 def test_tool_budgets_never_exceed_the_turn_cap() -> None:
     ctx = harness.Context(
         engine=None,

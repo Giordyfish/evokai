@@ -263,7 +263,6 @@ async def test_at_the_tool_call_cap_the_model_answers_without_tools(env: Env) ->
     assert len([e for e in ev if e["type"] == "usage"]) == 5
 
 
-
 async def test_loading_skills_does_not_spend_the_tool_call_cap(env: Env) -> None:
     """A document turn reads its skills, then works with tools: it ends with end_turn."""
     loads = [[Tool("skill_load", {"name": "procedura"}, f"s{i}")] for i in range(3)]
@@ -285,6 +284,7 @@ async def test_past_the_free_loads_a_skill_load_counts(env: Env) -> None:
     # 3 free loads, then 2 loads and 2 reads reach the cap of 4: one last call without tools.
     assert ev[-1]["reason"] == "max_steps"
     assert env.script.settings_seen[-1].get("tool_choice") == "none"
+
 
 async def test_at_the_cap_the_last_call_keeps_its_rules_on_the_fallback_model(env: Env) -> None:
     env.script.add(

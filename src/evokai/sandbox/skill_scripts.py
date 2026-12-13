@@ -169,21 +169,29 @@ sys.stdout.flush()
 
 
 def exit_status(ex: Execution, nonce: str) -> Execution:
-    """Read the runner's last line: the script's exit status, taken off what the model reads.
+    """Read the runner's line: the script's exit status, taken off what the model reads.
 
-    Without it (the runner did not finish: a timeout of the whole call, a sandbox error) the
-    execution stays as the sandbox said.
+    The runner is Evokai's own and always ends with it: without it (the runner stopped, the
+    output was cut) a call the sandbox did not fail, stop or give a status of its own counts as
+    failed.
 
     Returns:
         The same execution, its ``stdout`` without the line and ``exit_code`` the script's.
     """
     mark = f"{EXIT_MARK}{nonce}:"
-    head, found, tail = ex.stdout.rpartition(mark)
-    status, _, rest = tail.partition("\n")
-    if not found or not status.strip().lstrip("-").isdigit() or rest.strip():
-        return ex
-    ex.stdout = head
-    ex.exit_code = int(status)
+    lines = ex.stdout.splitlines(keepends=True)
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i].strip()
+        status = line.removeprefix(mark)
+        if line.startswith(mark) and status.lstrip("-").isdigit():
+            ex.stdout = "".join(lines[:i] + lines[i + 1 :])
+            ex.exit_code = int(status)
+            return ex
+    if not ex.error and not ex.timed_out and ex.exit_code is None:
+        ex.exit_code = 1
+        ex.stderr += ("" if not ex.stderr or ex.stderr.endswith("\n") else "\n") + (
+            "The script's run did not finish properly.\n"
+        )
     return ex
 
 

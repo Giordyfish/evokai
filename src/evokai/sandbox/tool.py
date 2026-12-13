@@ -296,20 +296,30 @@ def _clip(text: str, limit: int) -> str:
 
 
 _KERNEL_EXIT = re.compile(
-    r"An exception has occurred, use %tb to see the full traceback\.\s*SystemExit: ?[^\n]*\n?"
-    r"|[^\n]*UserWarning: To exit: use 'exit', 'quit', or Ctrl-D\.\n?"
+    r"An exception has occurred, use %tb to see the full traceback\.\s*SystemExit: ?([^\n]*)\n?"
+)
+_KERNEL_WARNING = re.compile(
+    r"[^\n]*UserWarning: To exit: use 'exit', 'quit', or Ctrl-D\.\n?"
     r"|[ \t]*warn\(\"To exit: use 'exit', 'quit', or Ctrl-D\.\"[^\n]*\n?"
 )
-"""What a notebook kernel adds when code calls ``sys.exit``: noise, never the code's own words."""
+
+
+def _exited(m: re.Match[str]) -> str:
+    status = m.group(1).strip()
+    return "" if status in ("", "0", "None") else f"Exited: {status}\n"
 
 
 def quiet_exit(text: str) -> str:
-    """Leave out the kernel's own lines about ``sys.exit`` (the status is read on its own).
+    """The notebook kernel's own lines about ``sys.exit``, as one line: ``Exited: <status>``.
+
+    A clean exit (0, None) leaves nothing; a status or a message (``sys.exit("no data")``) stays.
 
     Returns:
-        The text without them.
+        The text.
     """
-    return _KERNEL_EXIT.sub("", text) if "SystemExit" in text or "To exit:" in text else text
+    if "SystemExit" not in text and "To exit:" not in text:
+        return text
+    return _KERNEL_WARNING.sub("", _KERNEL_EXIT.sub(_exited, text))
 
 
 def _scrub(text: str, guard: TurnGuard | None, hits: list[str]) -> str:

@@ -321,6 +321,30 @@ def test_the_names_a_model_guesses_for_key_and_value_work_at_once(tmp_path: Path
     # `count` is not `value` when the rows are objects with fields of their own.
     with pytest.raises(d.DocError, match="have no key 'count'"):
         d.build_table(data, {"source": "rcu.json:agencies", "columns": ["count"]}, "it")
+    # A computed column keeps its own name, even one that reads like `value`; sort and total
+    # take the names the columns were written with.
+    spec = {
+        "source": "rcu.json:classification",
+        "columns": [
+            "name",
+            {"key": "count", "format": "int"},
+            {"key": "total", "compute": "share_of:count"},
+        ],
+        "sort": {"key": "count", "desc": True},
+        "total": ["count"],
+    }
+    head, body, tot = d.build_table(data, spec, "it").texts("it")
+    assert body == [["Accettata", "5", "71,4%"], ["Da correggere", "2", "28,6%"]]
+    assert tot is not None and tot[1] == "7"
+    table = d.build_table(data, spec, "it")
+    assert [c.key for c in table.columns] == ["_key", "value", "total"]
+    assert d.column_key(table, "name") == "_key" and d.column_key(table, "total") == "total"
+    assert (
+        d.build_table(data, {**spec, "sort": {"key": "total"}, "total": True}, "it").texts("it")[1][
+            0
+        ][0]
+        == "Da correggere"
+    )
 
 
 # Each skill end to end, laid out as in the sandbox
@@ -501,6 +525,22 @@ def test_excel_writes_amounts_as_they_are(tmp_path: Path) -> None:
     assert "<v>987654.32</v>" in sheet and "99999" not in sheet
     ws = openpyxl.load_workbook(out).active
     assert [c.value for c in ws[ws.max_row - 1]][:4] == ["Centro", 987654.32, 0.1, 3]
+
+
+def test_an_excel_chart_takes_the_names_its_columns_were_written_with(tmp_path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    counts = {"classification": {"Da correggere": 2, "Accettata": 5}}
+    _lay_out(standard("excel"), tmp_path, {"rcu.json": json.dumps(counts)})
+    sheet = {
+        "name": "RCU",
+        "source": "rcu.json:classification",
+        "columns": ["name", {"key": "count", "format": "int"}],
+        "chart": {"type": "column", "category": "name", "values": ["count"]},
+    }
+    r = _run(tmp_path, {"filename": "RCU", "sheets": [sheet]})
+    assert r.returncode == 0, r.stderr
+    ws = openpyxl.load_workbook(next((tmp_path / "output").iterdir())).active
+    assert len(ws._charts) == 1
 
 
 def test_powerpoint_deck(tmp_path: Path) -> None:
