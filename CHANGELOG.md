@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-13
+
 ### Added
 
 - `client_tools.end_turn_after_ui` (agent, off by default): a model step that wrote its answer and called only
