@@ -22,7 +22,8 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_DATABASE_SCHEMA` | none | Schema of the tables (Postgres: also the `search_path`) |
 | `EVOKAI_DB_CA_FILE` | none | CA bundle for `?sslmode=verify-full` / `verify-ca` (e.g. the RDS bundle) |
 | `EVOKAI_DATABASE_SSL` | `false` | TLS (verify-full) when the URL has no `sslmode` |
-| `EVOKAI_DATABASE_PING_AFTER_IDLE_SECONDS` | `30` | A pooled connection idle longer than this is checked before use and replaced if the server closed it; one used more recently is not (each check is three round trips). `0` checks every connection at every use (the behaviour of 0.9 and earlier) |
+| `EVOKAI_DATABASE_PING_AFTER_IDLE_SECONDS` | `30` | A pooled connection idle longer than this is checked before use and replaced if the server closed it; one used more recently is not (on Postgres each check is one round trip). `0` checks every connection at every use (the behaviour of 0.9 and earlier) |
+| `EVOKAI_DATABASE_POOL_SIZE` / `EVOKAI_DATABASE_MAX_OVERFLOW` | `10` / `10` | Connections each instance keeps in its pool, and how many more it may open for a moment when they are all in use (those are closed when returned). A turn reads several things at once (up to four connections); connections are opened only when needed, the one used last is reused first |
 | `EVOKAI_APP_DB_ROLE` / `EVOKAI_APP_DB_PASSWORD` | `evokai_app` / none | Used by `db-setup` only |
 | `EVOKAI_CONFIG_FILE` | none | Application YAML applied at start (agents, MCP servers, skills) |
 | `EVOKAI_BOOTSTRAP_APPS` | `[]` | JSON: applications and keys provisioned by infrastructure (schema below) |

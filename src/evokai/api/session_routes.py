@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
@@ -484,6 +485,10 @@ async def chat(
     return await _run_turn(svc, inp, request)
 
 
+AFTER_DONE_SECONDS = 10.0
+"""How long a turn's stream stays open after ``done`` while the turn stores what is left."""
+
+
 async def _run_turn(
     svc: Services, inp: TurnInput, request: Request
 ) -> StreamingResponse | ChatResult:
@@ -538,6 +543,11 @@ async def _run_turn(
                     continue
                 yield sse(e)
                 if e["type"] == "done":
+                    # ``done`` is on its way: the turn stores what is left (its trace, security
+                    # events, usage, last events and row) and the response ends once it has, so
+                    # whoever reads them after the response finds them.
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(asyncio.shield(task), timeout=AFTER_DONE_SECONDS)
                     return
         finally:
             stop_listening()

@@ -5747,6 +5747,11 @@ export interface components {
              * @enum {string}
              */
             prompt_cache?: "off" | "5m" | "1h";
+            /**
+             * Reuse Read Only Answers
+             * @default false
+             */
+            reuse_read_only_answers?: boolean;
             /** Security */
             security?: {
                 [key: string]: unknown;
@@ -6378,6 +6383,11 @@ export interface components {
              * @default true
              */
             diagram?: boolean;
+            /**
+             * End Turn After Ui
+             * @default false
+             */
+            end_turn_after_ui?: boolean;
             /**
              * Memory
              * @default true

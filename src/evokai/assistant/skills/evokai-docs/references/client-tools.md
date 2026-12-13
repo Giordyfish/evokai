@@ -99,6 +99,14 @@ session.handleTool('open_cart', async () => {
 `<evokai-chat>` takes the same handlers as a property: `chat.tools = { open_cart: () => cart.open() }`. With the
 Python client: `session.on_tool("open_cart", fn)`, or `session.tool_result(call_id, result)` yourself.
 
+## Ending the turn on navigation and charts
+
+After the model calls `ui_navigate`, `ui_chart` or `ui_diagram`, the turn asks the model once more, so it can comment
+on what it showed: about a second more per answer. An agent with `client_tools.end_turn_after_ui: true` skips that
+call when the model's step already wrote its answer and called only those tools, all shown: the turn ends with
+`end_turn` once they are. A step with no text, or with any other tool call, goes on as before. It is off by default
+because a model that would have written a line after its chart does not.
+
 ## Drawing tools with your own UI
 
 A page can draw any tool's activity itself, not only its client tools: `session.renderTool(name, render)` in the

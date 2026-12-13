@@ -4,12 +4,16 @@ Short transactions per repository call; no global locks, no process-wide caches 
 
 The database may be tens of milliseconds away (another region): a request's time is then mostly
 its round trips. A pooled connection is checked only when it has been idle long enough to have
-been dropped (``ping_when_idle``), and a read that needs no transaction makes one round trip
-(``Database.read``) instead of three (``BEGIN``, the statement, ``COMMIT``).
+been dropped (``ping_when_idle``, one round trip), a read that needs no transaction makes one round
+trip (``Database.read``) instead of three (``BEGIN``, the statement, ``COMMIT``), and so does a
+write of one statement (``Database.write``). The pool hands out the connection used last
+(``pool_use_lifo``), whose prepared statements are already cached, instead of rotating through
+connections that each prepare every statement again.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ssl
 import time
 from collections.abc import AsyncGenerator
@@ -113,6 +117,31 @@ def _sqlite_pragmas(conn: Any, _record: Any) -> None:
 _IDLE_SINCE = "evokai_idle_since"
 
 
+PREPARED_STATEMENTS = 500
+"""Prepared statements each Postgres connection keeps (SQLAlchemy's default is 100): a turn and
+the requests around it use more distinct statements than that, and a statement evicted from the
+cache is prepared again, one more round trip."""
+
+
+def _ping(engine: AsyncEngine, dbapi: Any) -> Any:
+    """Check a connection: one round trip on asyncpg (``;``), the dialect's ping elsewhere.
+
+    SQLAlchemy's asyncpg ping wraps its statement in ``BEGIN`` and ``ROLLBACK`` (three round
+    trips) for PgBouncer's transaction mode, where a lone statement is a transaction of its own
+    anyway.
+
+    Returns:
+        What the ping returned (False when the connection is gone).
+    """
+    raw = getattr(dbapi, "_connection", None)
+    if engine.dialect.driver == "asyncpg" and raw is not None and hasattr(raw, "fetchrow"):
+        from sqlalchemy.util import await_
+
+        await_(raw.fetchrow(";"))
+        return True
+    return engine.dialect.do_ping(dbapi)
+
+
 def ping_when_idle(engine: AsyncEngine, seconds: float) -> None:
     """Check a pooled connection before use only when it has been idle for over ``seconds``.
 
@@ -136,7 +165,7 @@ def ping_when_idle(engine: AsyncEngine, seconds: float) -> None:
         if since is None or time.monotonic() - since <= seconds:
             return
         try:
-            alive = engine.dialect.do_ping(dbapi)
+            alive = _ping(engine, dbapi)
         except Exception as e:
             raise exc.DisconnectionError(f"stale pooled connection: {type(e).__name__}") from e
         if alive is False:
@@ -177,6 +206,13 @@ class Database:
             if settings.database_schema:
                 server_settings["search_path"] = settings.database_schema
             connect_args["server_settings"] = server_settings
+            connect_args["prepared_statement_cache_size"] = PREPARED_STATEMENTS
+            # The connection used last goes out first: its statements are prepared already, and
+            # the others can idle out of the pool instead of each being kept warm.
+            kwargs["pool_use_lifo"] = True
+        if not url.startswith("sqlite"):
+            kwargs["pool_size"] = settings.database_pool_size
+            kwargs["max_overflow"] = settings.database_max_overflow
         if url.startswith("sqlite"):
             kwargs = {}
             # How long a write waits for another one before "database is locked" (seconds).
@@ -219,6 +255,46 @@ class Database:
                 event.listen(s.sync_session, "before_flush", _refuse_flush)
                 event.listen(s.sync_session, "do_orm_execute", _refuse_writes)
                 yield s
+
+    @asynccontextmanager
+    async def write(self) -> AsyncGenerator[AsyncSession]:
+        """A session for a write of one statement: one round trip instead of three.
+
+        A single ``INSERT``, ``UPDATE`` or ``DELETE`` is atomic on its own: it needs no ``BEGIN``
+        and ``COMMIT`` around it (each statement commits as it runs). Only for a body that sends
+        one statement: two statements here would commit one by one.
+
+        Yields:
+            The session (flushed when the block ends).
+        """
+        if self.engine.dialect.name != "postgresql":
+            async with self.session() as s:
+                yield s
+            return
+        async with self.engine.connect() as conn:
+            auto = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            # The session's transaction is SQLAlchemy's own: on an autocommit connection its
+            # commit sends nothing, its flush sends the one statement.
+            async with AsyncSession(bind=auto, expire_on_commit=False) as s, s.begin():
+                yield s
+
+    async def warm(self, connections: int = 2) -> None:
+        """Open some pooled connections ahead of the first requests (never raises).
+
+        The first turn after a start would otherwise wait for each connection's TCP, TLS and
+        login, several round trips each when the database is in another region.
+        """
+        import asyncio
+
+        async def one() -> Any:
+            return await self.engine.connect().start()
+
+        # A start must not fail on this: the first request connects as before.
+        opened = await asyncio.gather(*(one() for _ in range(connections)), return_exceptions=True)
+        for c in opened:
+            if not isinstance(c, BaseException):
+                with contextlib.suppress(Exception):
+                    await c.close()
 
     async def create_all(self) -> None:
         """For tests and SQLite dev; production uses the Alembic migrations."""

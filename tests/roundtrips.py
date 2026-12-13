@@ -8,6 +8,7 @@ and wait for its answer, and remembers which Evokai code made each one.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import traceback
@@ -19,6 +20,8 @@ from typing import Any
 CONNECTION_METHODS = ("execute", "executemany", "fetch", "fetchrow", "fetchval", "_prepare")
 STATEMENT_METHODS = ("fetch", "fetchrow", "fetchval", "executemany")
 """asyncpg methods that are one round trip each (``_prepare`` is what ``prepare`` calls)."""
+PREPARE = "PREPARE "
+"""How a prepare's SQL starts in ``Trips.calls``."""
 
 
 @dataclass
@@ -27,10 +30,21 @@ class Trips:
 
     active: bool = False
     calls: list[tuple[str, str]] = field(default_factory=list)
+    latency: float = 0.0
+    """Seconds each counted round trip is delayed (a database in another region), so a test can
+    measure what a turn's time would be there, round trips made together counting once."""
 
     @property
     def count(self) -> int:
-        return len(self.calls)
+        """Round trips, prepares left out (``prepares``)."""
+        return len(self.calls) - self.prepares
+
+    @property
+    def prepares(self) -> int:
+        """Statements prepared: a pooled connection prepares each statement the first time it
+        runs it, then keeps it (``db.engine.PREPARED_STATEMENTS``). Counted apart: which of the
+        pool's connections a request gets decides them, not the request's code."""
+        return sum(1 for sql, _ in self.calls if sql.startswith(PREPARE))
 
     def reset(self) -> None:
         self.calls.clear()
@@ -76,7 +90,10 @@ def counting() -> Generator[Trips]:
         @functools.wraps(original)
         async def counted(self: Any, *args: Any, **kwargs: Any) -> Any:
             if trips.active:
-                trips.calls.append((_sql(name, args, self), _site()))
+                mark = PREPARE if name == "_prepare" else ""
+                trips.calls.append((mark + _sql(name, args, self), _site()))
+                if trips.latency:
+                    await asyncio.sleep(trips.latency)
             return await original(self, *args, **kwargs)
 
         saved.append((cls, name, original))
