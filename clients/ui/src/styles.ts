@@ -89,6 +89,8 @@ const LOOK = `
 .vchip button{font-weight:600;color:var(--ek-accent)}
 .vchip button:hover{text-decoration:underline}
 .vfile{margin-top:8px;white-space:normal}
+.vfile .fic,.vfile .fdl span{display:none}
+.vfile .fname{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .acts{position:absolute;left:50%;margin-left:-18px;bottom:100%;padding-bottom:12px;display:flex;flex-direction:column;gap:8px;opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .2s,transform .2s}
 .dock:is([data-mini],[data-idle]):is(:hover,:has(:focus-visible)) .acts{opacity:1;transform:none;pointer-events:auto}
 .ab{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--ek-surface);box-shadow:0 0 0 1px var(--ek-border),0 8px 18px -10px rgb(0 0 0/.5);color:var(--ek-subtle)}

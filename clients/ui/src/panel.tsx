@@ -408,14 +408,16 @@ function VoiceBubble({
 }): VNode {
   const { s } = useUi()
   const phase = stagePhase(st)
-  const small = (phase === 'listening' || phase === 'thinking') && !file
+  const waiting = phase === 'listening' || phase === 'thinking'
+  // A file keeps the bubble wide enough for its card.
+  const small = waiting && !file
   const line = st.line
   const w = phase === 'speaking' && line.text ? lineWindow(line.text, lineCut(line)) : null
   return (
     <div class={`vbubble ${small ? 'small' : ''}`} part="voice-bubble" data-phase={phase}>
       <div class="vst" part="voice-bubble-status">
         <span aria-live="polite">{voiceStatus(s, st, true)}</span>
-        {small && !st.muted ? (
+        {waiting && !st.muted ? (
           <i class="hop" aria-hidden="true">
             <b />
             <b />

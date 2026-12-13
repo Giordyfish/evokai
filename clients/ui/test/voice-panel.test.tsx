@@ -236,7 +236,10 @@ describe('voice in the panel, minimized voice and the one orb', () => {
       expect($('[part~="voice-bubble-file"] [part~="file-name"]')!.textContent).toBe('Agenzie novembre.xlsx')
       // Done speaking, listening again: the card stays, the bubble is not the small one.
       voice(el, true, 'listening')
-      await until(() => !$('[part~="voice-bubble"]')!.classList.contains('small'))
+      await until(() => $('[part~="voice-bubble"]')?.getAttribute('data-phase') === 'listening')
+      expect($('[part~="voice-bubble"]')!.classList.contains('small')).toBe(false)
+      expect($('[part~="voice-bubble"] .hop')).not.toBeNull() // still shows it listens
+      expect($('[part~="voice-bubble-file"] [part~="file"]')).not.toBeNull()
       $('[part~="voice-bubble-file"] [part~="file-download"]')!.click()
       await until(() => clicked.length === 1)
       expect(clicked[0]).toBe(`https://agents.test/agent/v1/files/f_9?e=${expiresAt}&s=sig`)
