@@ -223,7 +223,8 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
         }
         for x in summaries
     }
-    # The files the person attached, as they are kept (images without their metadata).
+    # The files the person attached, as they are kept (images without their metadata), and the
+    # files the agent made for them (``origin``: ``person`` or ``agent``).
     files_of: dict[str, list[dict[str, Any]]] = {}
     for f in files:
         files_of.setdefault(f.session_id, []).append({
@@ -233,6 +234,7 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             "mediaType": f.media_type,
             "size": f.size,
             "sha256": f.sha256,
+            "origin": f.origin,
             "dataBase64": base64.b64encode(f.data).decode(),
             "createdAt": _iso(f.created_at),
         })

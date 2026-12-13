@@ -1,15 +1,17 @@
 /**
- * Charts, schemas, questions and confirmations drawn by the agent (the `chart`, `diagram`, `ask` and `confirm` events),
- * sized for a ~25rem panel. Plain SVG and CSS: thin marks, direct labels instead of axes, one highlighted mark, no
- * gridlines. Colours come from the theme's series; text always wears text colours, never a series colour. The payloads
- * are the service's (`Chart`, `Diagram`).
+ * Charts, schemas, files, questions and confirmations drawn by the agent (the `chart`, `diagram`, `file`, `ask` and
+ * `confirm` events), sized for a ~25rem panel. Plain SVG and CSS: thin marks, direct labels instead of axes, one
+ * highlighted mark, no gridlines. Colours come from the theme's series; text always wears text colours, never a series
+ * colour. The payloads are the service's (`Chart`, `Diagram`, `MadeFile`).
  */
 import type { ComponentChildren, VNode } from 'preact'
 import { useCallback, useEffect, useState } from 'preact/hooks'
 
 import { confirmReasonText, localePack } from '@evokai/evokai-client/browser'
-import type { Chart, ConfirmReason, Diagram, KpiChart, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
+import type { Chart, ConfirmReason, Diagram, KpiChart, MadeFile, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
 import { useUi } from './context'
+import { Icon, type IconName } from './icons'
+import { fill, type Strings } from './strings'
 
 let uid = 0
 const SERIES = ['var(--ek-s1)', 'var(--ek-s2)', 'var(--ek-s3)', 'var(--ek-s4)', 'var(--ek-s5)']
@@ -415,6 +417,98 @@ export function DiagramView({ diagram }: { diagram: Diagram }): VNode {
   if (diagram.kind === 'steps') return <Steps d={diagram} />
   if (diagram.kind === 'tree') return <Tree d={diagram} />
   return <Compare d={diagram} />
+}
+
+type FileKind = 'sheet' | 'doc' | 'slides' | 'pdf' | 'csv' | 'image' | 'other'
+
+const OOXML = 'application/vnd.openxmlformats-officedocument.'
+/** The extension of each media type the agent's files come in, and the kind of each extension. */
+const EXT_OF: Record<string, string> = {
+  [`${OOXML}spreadsheetml.sheet`]: 'xlsx',
+  [`${OOXML}wordprocessingml.document`]: 'docx',
+  [`${OOXML}presentationml.presentation`]: 'pptx',
+  'application/pdf': 'pdf',
+  'text/csv': 'csv',
+}
+const KIND_OF: Record<string, FileKind> = { xlsx: 'sheet', docx: 'doc', pptx: 'slides', pdf: 'pdf', csv: 'csv' }
+
+/** What a made file is, by its media type, else by its extension. */
+export function fileKind(f: Pick<MadeFile, 'name' | 'mediaType'>): FileKind {
+  const t = (f.mediaType ?? '').toLowerCase()
+  const kind = KIND_OF[EXT_OF[t] ?? (f.name ?? '').split('.').pop()?.toLowerCase() ?? '']
+  return kind ?? (t.startsWith('image/') ? 'image' : 'other')
+}
+
+/** `sheet` as `Sheet`: the kind's icon is `fileSheet`, its label `fileTypeSheet`. */
+const cap = (k: FileKind) => k.charAt(0).toUpperCase() + k.slice(1)
+
+/** A size in bytes, in the page's language: «950 B», «18 kB», «2.4 MB». */
+export function fileSize(bytes: number, lang: string): string {
+  const n = Math.max(0, Number(bytes) || 0)
+  const fmt = (v: number, digits: number) => new Intl.NumberFormat(lang, { maximumFractionDigits: digits }).format(v)
+  if (n < 1000) return `${fmt(n, 0)} B`
+  if (n < 1e6) return `${fmt(n / 1e3, n < 1e4 ? 1 : 0)} kB`
+  return `${fmt(n / 1e6, 1)} MB`
+}
+
+/**
+ * A file the agent made, as a compact card: its kind, name (cut with an ellipsis, whole in the title), size and a
+ * download button. `onDownload` saves it (`EvokaiSession.downloadFile`); a 404 says the file is no longer available.
+ */
+export function FileCard({ file, onDownload }: { file: MadeFile; onDownload: () => Promise<void> }): VNode {
+  const { s, lang } = useUi()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<'gone' | 'failed' | null>(null)
+  const kind = fileKind(file)
+  const type = s[`fileType${cap(kind)}` as keyof Strings] as string
+  const download = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onDownload()
+    } catch (e) {
+      const err = e as { status?: number; code?: string } | null
+      setError(err?.status === 404 || err?.code === 'unknown_file' ? 'gone' : 'failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="filecard" part="file" data-kind={kind}>
+      <div class="fcrow">
+        <span class="fic" aria-hidden="true">
+          <Icon d={`file${cap(kind)}` as IconName} size={20} />
+        </span>
+        <span class="fmeta">
+          <span class="fname" part="file-name" title={file.name}>
+            {file.name}
+          </span>
+          <span class="finfo" part="file-info">
+            {type} · {fileSize(file.size, lang)}
+          </span>
+        </span>
+        <button
+          type="button"
+          class="fdl"
+          part="file-download"
+          aria-label={fill(s.downloadFile, { name: file.name })}
+          title={fill(s.downloadFile, { name: file.name })}
+          disabled={busy || error === 'gone'}
+          aria-busy={busy}
+          onClick={() => void download()}
+        >
+          <Icon d="download" />
+          <span>{s.download}</span>
+        </button>
+      </div>
+      {error ? (
+        <div class="err" part="file-error" role="alert">
+          {error === 'gone' ? s.fileGone : s.downloadFailed}
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 /**

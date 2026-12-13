@@ -34,7 +34,7 @@ export type KnownErrorCode =
   | 'limit' | 'channel' | 'invalid_output' | 'no_exit_code' | 'wrong_code' | 'no_admin_key'
   | 'console' | 'login_code' | 'storage_mode' | 'grant' | 'not_granted' | 'secret'
   | 'channel_not_granted' | 'model_not_granted' | 'voice_engine_not_granted' | 'voice_not_granted' | 'stt_not_granted'
-  | 'storage_mode_not_granted'
+  | 'storage_mode_not_granted' | 'unknown_file'
 
 /** The conversation passed its retention (`conversation_ttl_days`): start a new one. */
 export const isExpiredConversation = (e: unknown): boolean => e instanceof EvokaiError && e.code === 'expired_conversation'

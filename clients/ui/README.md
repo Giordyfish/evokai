@@ -6,7 +6,8 @@ own), as Web Components with **React wrappers**. Transport, events,
 voice and usage come from the headless client [`@evokai/evokai-client`](../typescript/README.md); this package draws.
 
 What the panel does: answers in Markdown (tables, code, links that stay in your app), tool activity with your labels,
-charts and schemas (the service's `chart` and `diagram` payloads), questions with options (keys 1 to 5), confirmations
+charts and schemas (the service's `chart` and `diagram` payloads), files the agent made (a card with a download button:
+Excel, Word, PowerPoint, PDF, CSV, PNG), questions with options (keys 1 to 5), confirmations
 before any change, starter questions, the conversation list, thumbs up and down, a usage ring that shows **shares of
 the caps only** (there is no amount anywhere), dictation into the message box and voice mode: on-device recognition,
 local speech, talking over the agent (it holds, resumes from the word it reached, or stops and listens), and strict
@@ -332,7 +333,8 @@ questions, confirmations, usage, history, dictation, voice) and redraw the compo
 - **Icons.** `chat.icons = { up: '<svg ...>...</svg>', mic: '<path d="..."/>' }`: a whole SVG, or its content drawn in
   a 24 by 24 box with `currentColor`. Names: `history`, `plus`, `x`, `mic`, `wave`, `up`, `stop`, `thumbUp`,
   `thumbDown`, `more`, `back`, `memory`, `edit`, `trash`, `keyboard`, `minimize` and `restore` (one family: an arrow
-  into the orb's corner and out of it), `chart` (the bubble's chart chip), `clip` (attach files).
+  into the orb's corner and out of it), `chart` (the bubble's chart chip), `clip` (attach files), `download` and the
+  kinds of a file the agent made: `fileSheet`, `fileDoc`, `fileSlides`, `filePdf`, `fileCsv`, `fileImage`, `fileOther`.
 
 Parts: `root`, `dock` (the launcher with the bubble and its buttons), `launcher`, `orb` (the travelling orb, with
 `data-kind` = `orb`, `element` or `images`), `orb-image` (the image of an orb made of images, with `data-state`),
@@ -345,7 +347,9 @@ and `data-layer`), `aurora`, `header`, `avatar` (a logo), `title`, `tagline`, `u
 `answer-chip`, `markdown`, `citation` (a `[n]` marker, in superscript), `sources` (the list under an answer) and
 `source` (one entry, with `data-index`), `tool` (with `data-status`) and `tool-args` (the arguments an agent with
 `show_tool_args` shows), `reasoning` (the collapsed reasoning of an agent with `show_reasoning`), `navigation`,
-`error`, `chart`, `card` (with `ask-card`,
+`error`, `chart`, `file` (a file the agent made, with `data-kind` = `sheet`, `doc`, `slides`, `pdf`, `csv`, `image`
+or `other`), `file-name`, `file-info`, `file-download` (its button), `file-error` (when it can no longer be saved),
+`card` (with `ask-card`,
 `confirm-card` or `connect-card`, whose button is `connect-button`), `confirm-reason` (why an item waits, when an
 ask rule asked), `edit-message` (the button that edits the last question while it can be rewritten), `editing` (the
 notice while it is being edited),

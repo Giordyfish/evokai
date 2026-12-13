@@ -412,6 +412,54 @@ def skills_in(folder: Path) -> list[Skill]:
     return out
 
 
+STANDARD_DIR = Path(__file__).resolve().parent.parent / "skills_library"
+"""Evokai's own skills (``excel``, ``word``, ``powerpoint``, ``pdf``): an application enables one
+with ``standard_skills`` in its file, then an agent lists it in ``skills``."""
+STANDARD_SHARED = "_shared"
+"""Scripts every standard skill gets under ``scripts/`` (one source, one copy per skill)."""
+
+
+def standard_names() -> list[str]:
+    """The standard skills Evokai ships.
+
+    Returns:
+        Their names.
+    """
+    return sorted(
+        p.parent.name
+        for p in STANDARD_DIR.glob(f"*/{SKILL_FILE}")
+        if not p.parent.name.startswith("_")
+    )
+
+
+def standard(name: str) -> Skill:
+    """A standard skill, with the shared scripts beside its own.
+
+    Returns:
+        The skill.
+
+    Raises:
+        SkillError: No standard skill has that name.
+    """
+    if name not in standard_names():
+        raise SkillError(f"{name}: no standard skill has this name ({', '.join(standard_names())})")
+    read = read_folder(STANDARD_DIR / name)
+    if read is None:
+        raise SkillError(f"{name}: unreadable")
+    skill = read.skill
+    own = {f.path for f in skill.files}
+    shared = [
+        make_file(f"{SCRIPT_DIR}/{p.name}", p.read_text(encoding="utf-8"))
+        for p in sorted((STANDARD_DIR / STANDARD_SHARED).glob(f"*{SCRIPT_SUFFIX}"))
+        if f"{SCRIPT_DIR}/{p.name}" not in own
+    ]
+    files = (*skill.files, *shared)
+    check_skill(
+        skill.name, skill.description, skill.body, [(f.path, f.content or "") for f in files]
+    )
+    return Skill(skill.name, skill.description, skill.body, files)
+
+
 def read_page(content: str, offset: int = 0) -> str:
     """A page of a file for the model, saying where it is and how to go on.
 

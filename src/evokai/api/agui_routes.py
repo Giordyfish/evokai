@@ -60,7 +60,7 @@ CONFIRM_SCHEMA = {
 UNRUN = frozenset({"args", "waiting", "skipped"})
 """Statuses of a ``tool`` event about a call that has not run (``show_tool_args``)."""
 
-CUSTOM_EVENTS = ("chart", "diagram", "navigate", "say", "speech", "citation", "reasoning")
+CUSTOM_EVENTS = ("chart", "diagram", "file", "navigate", "say", "speech", "citation", "reasoning")
 
 
 class AguiMessage(BaseModel):

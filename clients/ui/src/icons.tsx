@@ -40,6 +40,26 @@ const I = {
   ),
   chart: <path d="M3 3v18h18M7 16v-3M12 16V8M17 16v-6" />,
   clip: <path d="M20 11l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17a2 2 0 0 1-3-3l7.5-7.5" />,
+  // Files the agent made: a page with a folded corner and what is on it, slides on a stand, a picture.
+  fileSheet: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M8 11h8v7H8zM8 14.5h8M11.5 11v7" />,
+  fileDoc: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M8 13h8M8 17h5" />,
+  fileSlides: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M12 16v4M8 20h8M7 12l3-3 2 2 4-4" />
+    </>
+  ),
+  filePdf: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 18v-6h2.5a1.8 1.8 0 0 1 0 3.6H9" />,
+  fileCsv: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M8 12h8M8 15h8M8 18h8" />,
+  fileImage: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="M21 16l-5-5-9 9" />
+    </>
+  ),
+  fileOther: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5" />,
+  download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
 }
 
 /** The names of the replaceable icons. */

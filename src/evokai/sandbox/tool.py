@@ -5,6 +5,16 @@ from tools); they appear under ``input/``. What the code prints comes back as th
 with the text files it saved under ``output/``; the PNG and JPEG images it saved there reach the
 person as ``chart`` events of type ``image`` (browser turns). Every call is a fresh sandbox.
 
+A file may also come from a tool: ``{"name": "agencies.json", "fromTool": "<tool>"}`` writes the
+result an application tool returned in this turn (the last one, or the ``call``-th), as it
+returned it, so figures reach the code without the model retyping them. In a conversation the
+sandbox session is kept for the conversation (Azure sessions): later calls find the earlier
+calls' files. With ``code.files`` on, the documents the code saved under ``output/`` (Excel, Word,
+PowerPoint, PDF, CSV, PNG) become files of the conversation the person downloads
+(``evokai.sandbox.files``). Then a figure an application tool returned in this turn may not be
+typed into the code (four significant digits or more): it is refused and the model is told to
+pass the tool's result with ``fromTool``.
+
 On the way back, the output passes the guard like any tool output: secrets are removed (as
 ``output.secrets`` says), instruction-like text is handled by ``untrusted.injection``, and personal
 data is tokenised or masked for the model by ``pii.model`` like every tool result. Images cannot be
@@ -14,12 +24,14 @@ scanned; they are shown as the code drew them.
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from evokai.guard import pii, secrets
-from evokai.sandbox.interpreter import IMAGE_TYPES, Execution, Interpreter, eu_region
+from evokai.sandbox.interpreter import IMAGE_TYPES, Execution, Interpreter, OutputFile, eu_region
 
 if TYPE_CHECKING:
     from evokai.guard.engine import TurnGuard
@@ -36,6 +48,13 @@ MAX_STREAM_CHARS = 6_000
 MAX_FILE_RESULT_CHARS = 4_000
 """Characters of each text file of ``output/`` the model gets back."""
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+_LITERAL = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+_ITALIAN = re.compile(
+    r"(?<![\w.,])-?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d,])|(?<![\w.,])-?\d+,\d+(?![\d,])"
+)
+MIN_SIGNIFICANT = 4
+"""Digits a typed number needs before it is checked against the tools' figures (a 12 or a
+0.25 in code is layout, a 1234.56 is data)."""
 
 NOTE = (
     "Code: code_run runs Python 3 in an isolated sandbox with no internet access, for analysis "
@@ -44,43 +63,90 @@ NOTE = (
     "output/. Each call starts from an empty sandbox."
 )
 """Added to the stable part of the system prompt when the agent has the tool."""
+FILES_NOTE = (
+    "Code: code_run runs Python 3 in an isolated sandbox with no internet access, kept for this "
+    "conversation. Pass data from a tool with files: [{name, fromTool}] (the tool's result as it "
+    "returned it, written under input/): never type figures a tool returned into code or "
+    "arguments. Files you save under output/ (xlsx, docx, pptx, pdf, csv, png) are given to the "
+    "person to download; output/ starts empty at every call (earlier outputs are in "
+    "delivered/). Keep working files elsewhere. For documents, load the skill of the format first."
+)
+"""The note instead of ``NOTE`` when the agent gives files to the person."""
 
 
-def tool_def() -> dict[str, Any]:
+FILES_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "maxItems": MAX_FILES,
+    "description": (
+        "Files to put under input/ first: a text you have (content), or the result an "
+        "application tool returned in this turn (fromTool, its name; call, which of its calls, "
+        "1 for the first, the last by default)"
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "File name, like data.csv or agencies.json"},
+            "content": {"type": "string", "description": "The file's text"},
+            "fromTool": {"type": "string", "description": "A tool whose result to write"},
+            "call": {"type": "integer", "minimum": 1, "description": "Which call of that tool"},
+        },
+        "required": ["name"],
+    },
+}
+"""The ``files`` argument of ``code_run`` and ``skill_run``."""
+
+
+def tool_def(*, kept: bool = False, files: bool = False) -> dict[str, Any]:
     """The tool's definition.
+
+    Args:
+        kept: The sandbox session is kept for the conversation.
+        files: What the code saves under ``output/`` is given to the person.
 
     Returns:
         name, description, schema.
     """
+    life = "kept for this conversation" if kept else "nothing kept between calls"
+    out = (
+        "Save the files for the person under output/ (xlsx, docx, pptx, pdf, csv, png): they "
+        "get them to download."
+        if files
+        else "Print results; save charts as PNG and tables as CSV under output/."
+    )
     return {
         "name": TOOL_NAME,
         "description": (  # model-facing, English like every tool description
-            "Run Python 3 in an isolated sandbox (no internet, nothing kept between calls) to "
-            "analyse data from the conversation or from other tools: statistics, tables, charts. "
-            "Files you pass are under input/ (input/<name>). pandas, numpy and matplotlib are "
-            "installed. Print results; save charts as PNG and tables as CSV under output/."
+            f"Run Python 3 in an isolated sandbox (no internet, {life}) to analyse data from "
+            "the conversation or from other tools: statistics, tables, charts, documents. Files "
+            "you pass are under input/ (input/<name>); pass a tool's result with fromTool "
+            "instead of copying its figures. pandas, numpy, matplotlib, openpyxl, python-docx, "
+            f"python-pptx and reportlab are installed. {out}"
         ),
         "schema": {
             "type": "object",
             "properties": {
                 "code": {"type": "string", "description": "The Python source to run"},
-                "files": {
-                    "type": "array",
-                    "maxItems": MAX_FILES,
-                    "description": "Text files to put under input/ first (CSV, JSON, text)",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "description": "File name, like data.csv"},
-                            "content": {"type": "string", "description": "The file's text"},
-                        },
-                        "required": ["name", "content"],
-                    },
-                },
+                "files": FILES_SCHEMA,
             },
             "required": ["code"],
         },
     }
+
+
+@dataclass
+class SandboxCall:
+    """What a turn gives one sandbox call besides its arguments."""
+
+    session: str | None = None
+    """The conversation's kept session (None: a new session, deleted after the call)."""
+    results: list[tuple[str, str]] = field(default_factory=list)
+    """(tool, result text) of the application tools this turn called, in order, for
+    ``fromTool``."""
+    figures: set[float] | None = None
+    """The numbers those tools returned: a figure typed into code or arguments is refused (None:
+    no check)."""
+    deliver: Any = None
+    """What the person may get from ``output/`` (``evokai.sandbox.files.FilePolicy``)."""
 
 
 @dataclass
@@ -95,9 +161,69 @@ class CodeOutcome:
     code_chars: int = 0
     ran: bool = False
     """Whether a sandbox session was used (and is billed)."""
+    files: list[OutputFile] = field(default_factory=list)
+    """Files for the person (bytes checked by the caller against the policy before keeping)."""
+    undelivered: list[str] = field(default_factory=list)
+    """Files the person would get that were over the size or count."""
 
 
-def parse_args(args: dict[str, Any]) -> tuple[str, list[tuple[str, str]]] | str:
+def parse_files(
+    raw: Any, results: list[tuple[str, str]] | None = None
+) -> list[tuple[str, str]] | str:
+    """Check the ``files`` argument and fill the ones that come from a tool.
+
+    Args:
+        raw: The argument.
+        results: (tool, result text) of this turn's application tool calls.
+
+    Returns:
+        (name, text) of each, or the problem to tell the model.
+    """
+    raw = raw or []
+    if not isinstance(raw, list) or len(raw) > MAX_FILES:
+        return f"files must be a list of at most {MAX_FILES} files."
+    files: list[tuple[str, str]] = []
+    total = 0
+    for f in raw:
+        if not isinstance(f, dict):
+            return "Each file needs a name and a content or a fromTool."
+        name, content, tool = f.get("name"), f.get("content"), f.get("fromTool")
+        if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
+            return "A file name has letters, digits, dots, - and _ only (like data.csv)."
+        if tool is not None:
+            content = _from_tool(tool, f.get("call"), results or [])
+            if content is None:
+                return (
+                    f"No result of the tool {tool} in this turn (call {f.get('call') or 'last'}): "
+                    "call the tool first, then pass its result with fromTool in your next step."
+                )
+        if not isinstance(content, str) or len(content) > MAX_FILE_CHARS:
+            return f"A file's content is text of at most {MAX_FILE_CHARS} characters."
+        if name in {n for n, _ in files}:
+            return f"Two files are named {name}."
+        total += len(content)
+        files.append((name, content))
+    if total > MAX_INPUT_CHARS:
+        return f"The files are too large together (at most {MAX_INPUT_CHARS} characters)."
+    return files
+
+
+def _from_tool(tool: Any, call: Any, results: list[tuple[str, str]]) -> str | None:
+    if not isinstance(tool, str):
+        return None
+    mine = [text for name, text in results if name == tool]
+    if not mine:
+        return None
+    if call is None:
+        return mine[-1]
+    if isinstance(call, bool) or not isinstance(call, int) or not 1 <= call <= len(mine):
+        return None
+    return mine[call - 1]
+
+
+def parse_args(
+    args: dict[str, Any], results: list[tuple[str, str]] | None = None
+) -> tuple[str, list[tuple[str, str]]] | str:
     """Check a call's arguments.
 
     Returns:
@@ -108,26 +234,61 @@ def parse_args(args: dict[str, Any]) -> tuple[str, list[tuple[str, str]]] | str:
         return "Give the Python code to run."
     if len(code) > MAX_CODE_CHARS:
         return f"The code is too long (at most {MAX_CODE_CHARS} characters)."
-    raw = args.get("files") or []
-    if not isinstance(raw, list) or len(raw) > MAX_FILES:
-        return f"files must be a list of at most {MAX_FILES} files."
-    files: list[tuple[str, str]] = []
-    total = 0
-    for f in raw:
-        if not isinstance(f, dict):
-            return "Each file needs a name and a content."
-        name, content = f.get("name"), f.get("content")
-        if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
-            return "A file name has letters, digits, dots, - and _ only (like data.csv)."
-        if not isinstance(content, str) or len(content) > MAX_FILE_CHARS:
-            return f"A file's content is text of at most {MAX_FILE_CHARS} characters."
-        if name in {n for n, _ in files}:
-            return f"Two files are named {name}."
-        total += len(content)
-        files.append((name, content))
-    if total > MAX_INPUT_CHARS:
-        return f"The files are too large together (at most {MAX_INPUT_CHARS} characters)."
+    files = parse_files(args.get("files"), results)
+    if isinstance(files, str):
+        return files
     return code, files
+
+
+def _significant(token: str) -> bool:
+    digits = re.sub(r"\D", "", token.split("e")[0].split("E")[0]).lstrip("0")
+    if "." in token or "," in token:
+        digits = digits.rstrip("0") or digits
+    return len(digits) >= MIN_SIGNIFICANT
+
+
+def typed_figures(text: str, figures: set[float]) -> list[str]:
+    """Figures the tools returned that are typed into code or arguments.
+
+    Written as the tools write them, or the Italian way (1.234,5).
+
+    Args:
+        text: The code, or the arguments as JSON.
+        figures: The numbers this turn's application tools returned.
+
+    Returns:
+        The typed figures, as written (at most ten).
+    """
+    if not figures or not text:
+        return []
+    found: list[str] = []
+    for m in _LITERAL.finditer(text):
+        tok = m.group()
+        try:
+            v = float(tok)
+        except ValueError:
+            continue
+        if v.is_integer() and 1900 <= v <= 2100:
+            continue  # a year
+        if _significant(tok) and v in figures:
+            found.append(tok)
+    for m in _ITALIAN.finditer(text):
+        tok = m.group()
+        try:
+            v = float(tok.replace(".", "").replace(",", "."))
+        except ValueError:
+            continue
+        if _significant(tok) and v in figures:
+            found.append(tok)
+    return list(dict.fromkeys(found))[:10]
+
+
+TYPED = (
+    "Refused: {shown} came from a tool in this turn and is typed into the {what}. Pass the "
+    "tool's result as a file (files: [{{name, fromTool}}]) and read the figures from it in the "
+    "code, or use the skill's placeholders, so the document carries exactly what the tool "
+    "returned."
+)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -193,6 +354,11 @@ def compose(ex: Execution, guard: TurnGuard | None, tool: str = TOOL_NAME) -> Co
         parts.append(f"Charts shown to the person: {names}. Do not describe them as missing.")
     if ex.skipped:
         parts.append(f"Not returned (type or size): {', '.join(ex.skipped[:10])}.")
+    if ex.undelivered:
+        parts.append(
+            "Too large or too many to give the person: "
+            f"{', '.join(ex.undelivered[:10])}. Make them smaller or fewer."
+        )
     if not parts:
         parts.append("The code ran and printed nothing.")
     if hits and guard is not None:
@@ -222,7 +388,54 @@ def compose(ex: Execution, guard: TurnGuard | None, tool: str = TOOL_NAME) -> Co
         "secretsFound": len(hits),
         "personalDataFound": sum(personal.values()),
     }
-    return CodeOutcome(ok=ok, text=text, charts=charts, attrs=attrs, session_ms=ex.session_ms)
+    return CodeOutcome(
+        ok=ok,
+        text=text,
+        charts=charts,
+        attrs=attrs,
+        session_ms=ex.session_ms,
+        files=list(ex.delivered),
+        undelivered=list(ex.undelivered),
+    )
+
+
+SESSION_PURPOSES = ("code", "skill")
+"""A conversation keeps one sandbox session for ``code_run`` and another for ``skill_run``: code
+the model writes keeps its Python state in its session, so it never shares one with the skills'
+fixed scripts (it could change what they run)."""
+
+
+def sandbox_session_id(
+    keyring: Any, application_id: str, subject: str, conversation: str, purpose: str = "code"
+) -> str:
+    """A sandbox session of a conversation, that nobody can name for another's.
+
+    A keyed hash of its application, person and conversation (``EVOKAI_HASH_KEY``, stable across
+    signing key rotations), so it cannot be guessed or named for another person's conversation;
+    ``purpose`` (``SESSION_PURPOSES``) keeps ``code_run`` and ``skill_run`` apart.
+
+    Returns:
+        ``evokai-`` and 48 hex characters.
+    """
+    msg = f"{application_id}\x00{subject}\x00{conversation}".encode()
+    key = f"evokai-{purpose}-session:{keyring.hash_key}".encode()
+    return "evokai-" + hmac.new(key, msg, hashlib.sha256).hexdigest()[:48]
+
+
+def run_options(interpreter: Interpreter, call: SandboxCall | None) -> dict[str, Any]:
+    """The keyword arguments of ``Interpreter.run`` an interpreter takes for this call.
+
+    Returns:
+        ``session`` and ``deliver`` when the interpreter keeps sessions or delivers files.
+    """
+    if call is None:
+        return {}
+    out: dict[str, Any] = {}
+    if call.session and getattr(interpreter, "keeps_sessions", False):
+        out["session"] = call.session
+    if call.deliver is not None and getattr(interpreter, "delivers_files", False):
+        out["deliver"] = call.deliver
+    return out
 
 
 async def run_code(
@@ -231,13 +444,15 @@ async def run_code(
     guard: TurnGuard | None,
     *,
     timeout: float,
+    call: SandboxCall | None = None,
 ) -> CodeOutcome:
     """Run one ``code_run`` call.
 
     Returns:
         The outcome (a failure is an outcome, never raised).
     """
-    parsed = parse_args(args)
+    call = call or SandboxCall()
+    parsed = parse_args(args, call.results)
     base = {
         "sandbox": interpreter.kind,
         "region": interpreter.region,
@@ -249,8 +464,16 @@ async def run_code(
             ok=False, text=parsed, attrs={**base, "type": "code", "outcome": "error"}
         )
     code, files = parsed
+    typed = typed_figures(code, call.figures or set())
+    if typed:
+        return CodeOutcome(
+            ok=False,
+            text=TYPED.format(shown=", ".join(typed), what="code"),
+            attrs={**base, "type": "code", "outcome": "error", "typedFigures": len(typed)},
+        )
+    opts = run_options(interpreter, call)
     try:
-        ex = await interpreter.run(code, files, timeout=timeout)
+        ex = await interpreter.run(code, files, timeout=timeout, **opts)
     except Exception as e:
         return CodeOutcome(
             ok=False,
@@ -259,7 +482,17 @@ async def run_code(
             code_chars=len(code),
         )
     out = compose(ex, guard)
-    out.attrs = {**base, **out.attrs, "filesIn": len(files), "codeChars": len(code)}
+    out.attrs = {
+        **base,
+        **out.attrs,
+        "filesIn": len(files),
+        "filesFromTools": sum(
+            1 for f in args.get("files") or [] if isinstance(f, dict) and f.get("fromTool")
+        ),
+        "codeChars": len(code),
+        "keptSession": "session" in opts,
+        "newSession": ex.new_session,
+    }
     out.code_chars = len(code)
     out.ran = True
     return out
@@ -346,6 +579,20 @@ class CodeService:
             True with an interpreter.
         """
         return self.interpreter is not None
+
+    async def forget(
+        self, keyring: Any, application_id: str, subject: str, conversations: list[str]
+    ) -> None:
+        """End the kept sandbox sessions of deleted conversations.
+
+        Best effort: the pool's cooldown ends them anyway.
+        """
+        end = getattr(self.interpreter, "end", None)
+        if end is None or not getattr(self.interpreter, "keeps_sessions", False):
+            return
+        for c in conversations[:500]:
+            for purpose in SESSION_PURPOSES:
+                await end(sandbox_session_id(keyring, application_id, subject, c, purpose))
 
     def status(self) -> dict[str, Any]:
         """What the console and the compliance pack say about it.

@@ -253,7 +253,7 @@ function Assistant() {
   const phase = usePhase() // idle | listening | thinking | speaking | interrupted
   const usage = useUsage() // { dayPct, weekPct, monthPct, companyPct, monthOut, out, binding, resetsAt }
   const voice = useVoice() // start, stop, interrupt, setMuted, interim…
-  // Draw messages (state.messages: parts of text, tools, charts, diagrams, questions, confirmations) your way.
+  // Draw messages (state.messages: parts of text, tools, charts, diagrams, files, questions, confirmations) your way.
   return <MyPanel messages={state.messages} phase={phase} usage={usage} onSend={(text) => session.chat({ text })} onVoice={voice.start} />
 }
 ```
@@ -280,6 +280,7 @@ await session.loadConversation() // the same parts, in the same order, as live (
 const done = await session.chat({ text: 'How many orders shipped this week?' }) // streams; resolves with the `done` event
 await session.chat({ text: 'Is this invoice right?', files: [file] }) // File or Blob, when info().attachments allows
 const image = await session.attachment(id) // a question's image (ChatMessage.attachments), as a Blob
+await session.downloadFile(part.file) // a file the agent made (a `file` part): renews its short-lived link if needed, the browser saves it
 await session.confirm(actionId, true) // an open confirmation
 await session.rewrite('Show last week instead') // replace the last question while `ChatMessage.rewritable`
 await session.answer(askId, ['By agent']) // an open question
