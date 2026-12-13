@@ -83,6 +83,7 @@ from evokai.db import models as m
 from evokai.db.repositories import DEFAULT_TITLE, Store, Who
 from evokai.engine import builtin_tools
 from evokai.engine.agent import build_agent
+from evokai.engine.batches import Batch, current_slot
 from evokai.engine.capability import finish_attempt
 from evokai.engine.client_calls import ClientCalls, ClientToolWait
 from evokai.engine.code_mode import EvokaiCodeMode
@@ -1419,6 +1420,7 @@ class TurnEngine:
             scripts_runnable=SKILL_RUN in names,
             modules=modules,
             locale=session_locale(run.app, run.session),
+            batches=agent.batch_tool_calls,
         )
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
@@ -1506,6 +1508,7 @@ class TurnEngine:
             toolset=GuardedToolset(EvokaiToolset(tools)),
             instructions=volatile[0].content if volatile else None,
             capabilities=capabilities,
+            batches=agent.batch_tool_calls,
         )
         await self._drive(
             run,
@@ -2089,9 +2092,15 @@ class TurnEngine:
             rs.text += text
             self._show(text, emit, say, splitter, run, t0)
 
+        batches = run.agent.batch_tool_calls
+
         async def go() -> None:
             first_tools = resume is not None
-            with ToolManager.parallel_execution_mode("sequential"):
+            # Without ``batch_tool_calls`` every call runs alone, in the model's order. With it,
+            # calls marked to run together do (``evokai.engine.batches``), the results still
+            # settled in the model's order; every other call is still alone.
+            mode = "parallel_ordered_events" if batches else "sequential"
+            with ToolManager.parallel_execution_mode(mode):
                 async with model.iter(
                     None,
                     message_history=history,
@@ -2175,12 +2184,22 @@ class TurnEngine:
                         elif Agent.is_call_tools_node(node):
                             response = node.model_response
                             done: list[Any] = []
-                            async with node.stream(ar.ctx) as stream:
-                                done += [
-                                    ev.part
-                                    async for ev in stream
-                                    if isinstance(ev, FunctionToolResultEvent)
-                                ]
+                            if batches:
+                                rs.extra["batch"] = Batch(
+                                    per_server=self.settings.mcp_calls_at_once
+                                )
+                                # What a chart of this step may show: what the model has read.
+                                rs.extra["figuresRead"] = frozenset(rs.extra.get("toolFigures", ()))
+                            try:
+                                async with node.stream(ar.ctx) as stream:
+                                    done += [
+                                        ev.part
+                                        async for ev in stream
+                                        if isinstance(ev, FunctionToolResultEvent)
+                                    ]
+                            finally:
+                                rs.extra.pop("batch", None)
+                                rs.extra.pop("figuresRead", None)
                             self._settle_args(run, rs, emit)
                             got = result_blocks(
                                 ModelRequest(parts=done), rs.ok, rs.renamed, rs.wrote
@@ -2384,18 +2403,32 @@ class TurnEngine:
                     if span is not None:
                         span.set(reused=True)
                 else:
-                    filler = (
-                        self._filler(agent, name, say)
-                        if inp.mode == "voice" and rs.confirm is None
-                        else None
-                    )
-                    try:
-                        r = await toolbox.call(name, args)
-                    finally:
-                        if filler:
-                            filler.cancel()
+                    slot = current_slot()
+                    voiced = inp.mode == "voice" and rs.confirm is None
+                    if slot is None:
+                        filler = self._filler(agent, name, say) if voiced else None
+                        try:
+                            r = await toolbox.call(name, args)
+                        finally:
+                            if filler:
+                                filler.cancel()
+                    else:
+                        # With other calls of the step (``batch_tool_calls``): the next call's
+                        # checks start now; one filler for the calls that wait together.
+                        slot.started()
+                        release = slot.batch.filler(
+                            lambda: self._filler(agent, name, say) if voiced else None
+                        )
+                        try:
+                            async with slot.batch.server(toolbox.server_of(name)):
+                                r = await toolbox.call(name, args)
+                        finally:
+                            release()
                     if name in readable and r.ok and not r.connect:
                         answered[same] = r
+                if (slot := current_slot()) is not None:
+                    # Its result after the earlier calls' results, whatever answered first.
+                    await slot.results()
                 emit({
                     "type": "tool",
                     "name": name,
@@ -2429,6 +2462,11 @@ class TurnEngine:
                 mutating=t.name in mutating,
                 read_only=t.name not in mutating,
                 return_schema=t.output_schema,
+                # Only a tool its server marks read-only: one without annotations may write.
+                parallel=agent.batch_tool_calls
+                and t.read_only is True
+                and t.name not in mutating
+                and toolbox.concurrent(t.name),
             )
             for t in toolbox.tools
         ]
@@ -2443,11 +2481,21 @@ class TurnEngine:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
                 if name == "ui_chart" and agent.client_tools.chart_from_tools:
                     chart = visuals.to_chart(args)
-                    loose = visuals.ungrounded(chart, figures) if chart else []
+                    # With ``batch_tool_calls`` only what the model had read before this step:
+                    # a value a call of the same step returned was not read when it was charted.
+                    read = rs.extra.get("figuresRead", figures)
+                    loose = visuals.ungrounded(chart, read) if chart else []
                     if loose:
                         if span is not None:
                             span.set(outcome="error", type="client", ungrounded=len(loose))
                         shown = ", ".join(str(v) for v in loose[:6])
+                        if chart and not visuals.ungrounded(chart, figures):
+                            return ToolResult(
+                                False,
+                                f"Not shown: {shown} came from a tool in this same step, before "
+                                "you read it. Chart the values in your next step, as the tool "
+                                "returned them.",
+                            )
                         return ToolResult(
                             False,
                             f"Not shown: no tool returned {shown} in this turn. Read the data "

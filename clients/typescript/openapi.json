@@ -105,6 +105,11 @@
               }
             ]
           },
+          "batch_tool_calls": {
+            "default": false,
+            "title": "Batch Tool Calls",
+            "type": "boolean"
+          },
           "builtin_tools": {
             "items": {
               "$ref": "#/components/schemas/BuiltinToolDef"

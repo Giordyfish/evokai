@@ -7,6 +7,7 @@ acts with the caller's token.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import logging
@@ -118,6 +119,8 @@ class McpClient:
     _ids: Any = field(default_factory=lambda: itertools.count(1))
     _session: str | None = None
     _initialized: bool = False
+    _hello: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Calls that start together on a new client say hello once (one session)."""
     _schemas: dict[str, dict[str, Any] | None] = field(default_factory=dict)
 
     async def _rpc(
@@ -162,16 +165,19 @@ class McpClient:
         """Handshake once per client."""
         if self._initialized:
             return
-        await self._rpc(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "evokai", "version": __version__},
-            },
-        )
-        await self._rpc("notifications/initialized", notify=True)
-        self._initialized = True
+        async with self._hello:
+            if self._initialized:
+                return
+            await self._rpc(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "evokai", "version": __version__},
+                },
+            )
+            await self._rpc("notifications/initialized", notify=True)
+            self._initialized = True
 
     async def list_tools(self) -> list[McpTool]:
         """The tools this credential may use.

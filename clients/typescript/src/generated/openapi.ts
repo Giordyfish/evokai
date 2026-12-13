@@ -5676,6 +5676,11 @@ export interface components {
             /** Ask Rules */
             ask_rules?: components["schemas"]["AskRule"][];
             attachments?: components["schemas"]["AttachmentsDef"] | null;
+            /**
+             * Batch Tool Calls
+             * @default false
+             */
+            batch_tool_calls?: boolean;
             /** Builtin Tools */
             builtin_tools?: components["schemas"]["BuiltinToolDef"][];
             /** Capabilities */
