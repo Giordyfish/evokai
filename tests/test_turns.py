@@ -7,9 +7,11 @@ from typing import Any
 
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelRequest, SystemPromptPart, ToolReturnPart, UserPromptPart
 
 from tests.conftest import Env, Tool, parse_sse, system_text, types
+
+MAX_STEPS_EN = "I've reached the maximum number of steps for this request. Tell me how to go on."
 
 
 async def test_plain_answer_streams_text_and_records_usage(env: Env) -> None:
@@ -215,6 +217,77 @@ async def test_tool_loop_is_capped(env: Env) -> None:
     ev = await env.chat(tok["token"], text="Loop")
     assert ev[-1]["reason"] == "max_steps"
     assert len(env.mcp.calls) == 4
+
+
+def _last_request_notes(messages: list[Any]) -> list[str]:
+    """The texts of the last request a model call sent (a later system part reaches the model as a
+    framed user part)."""
+    last = messages[-1]
+    assert isinstance(last, ModelRequest)
+    return [str(p.content) for p in last.parts if isinstance(p, SystemPromptPart | UserPromptPart)]
+
+
+async def test_at_the_tool_call_cap_the_model_answers_without_tools(env: Env) -> None:
+    env.script.add(
+        "function:primary",
+        *[[Tool("orders_month", {"period": "2026-10"}, f"t{i}")] for i in range(4)],
+        ["24 ordini a ottobre."],
+    )
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Quanti ordini?")
+    assert ev[-1]["reason"] == "max_steps"
+    text = "".join(e["delta"] for e in ev if e["type"] == "text")
+    assert text == "24 ordini a ottobre."
+    assert len(env.mcp.calls) == 4
+    # The last call: tools disabled, the model told why, and the results it read are all there.
+    assert len(env.script.seen) == 5
+    assert [s.get("tool_choice") for s in env.script.settings_seen] == [None] * 4 + ["none"]
+    notes = _last_request_notes(env.script.seen[-1][1])
+    assert any("no more tools" in n for n in notes)
+    returns = [
+        p
+        for m in env.script.seen[-1][1]
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, ToolReturnPart)
+    ]
+    assert len(returns) == 4
+    # The answer is stored as the turn's last message; the note is not.
+    conv = (await env.client.get("/agent/v1/session/conversation", headers=_h(tok))).json()
+    answers = [m for m in conv["messages"] if m["role"] == "assistant"]
+    assert answers[-1]["text"] == "24 ordini a ottobre."
+    assert "no more tools" not in str(conv)
+    # The usage of the last call is reported like any other.
+    assert any(e["type"] == "usage" for e in ev)
+
+
+async def test_at_the_cap_a_tool_call_is_never_run_and_the_usual_sentence_follows(env: Env) -> None:
+    env.script.add(
+        "function:primary",
+        *[[Tool("orders_month", {}, f"t{i}")] for i in range(4)],
+        ["Controllo ancora. ", Tool("orders_month", {}, "t9")],
+    )
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Loop")
+    assert ev[-1]["reason"] == "max_steps"
+    assert len(env.mcp.calls) == 4
+    text = "".join(e["delta"] for e in ev if e["type"] == "text")
+    assert text.endswith(MAX_STEPS_EN) and "Controllo ancora." in text
+
+
+@pytest.mark.parametrize("last", [[], ModelHTTPError(400, "primary", "bad")])
+async def test_at_the_cap_an_empty_or_failed_last_call_falls_back_to_the_usual_sentence(
+    env: Env, last: Any
+) -> None:
+    env.script.add(
+        "function:primary", *[[Tool("orders_month", {}, f"t{i}")] for i in range(4)], last
+    )
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Loop")
+    assert ev[-1]["reason"] == "max_steps"
+    assert len(env.mcp.calls) == 4
+    assert "".join(e["delta"] for e in ev if e["type"] == "text").strip() == MAX_STEPS_EN
+    assert not [e for e in ev if e["type"] == "error"]
 
 
 async def test_mcp_down_is_not_fatal(env: Env) -> None:

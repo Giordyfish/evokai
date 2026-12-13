@@ -145,6 +145,10 @@ class RunState:
     """The user's decision being carried out: ``{approve, waitedMs}``."""
     nested: int = 0
     """Depth of calls made from inside a program (``run_code``)."""
+    final_note: str | None = None
+    """Set when a turn reached its tool-call cap: the next model call is its last one, sent with
+    tools disabled (``tool_choice: none``) and this note at the end of the request, so the model
+    answers with what it already read instead of the turn ending on a canned sentence."""
     locale: str = "en"
     """The application's language (the label of an ask rule on a confirmation)."""
     wrote: set[str] = field(default_factory=set)

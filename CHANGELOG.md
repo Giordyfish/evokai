@@ -8,6 +8,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- A turn that reaches its tool-call cap (`max_tool_calls_per_turn`) no longer ends on the canned «maximum number of
+  steps» sentence when the model already has what it needs: Evokai makes one last model call with tools disabled
+  (`tool_choice: none`, the tools still declared so the history stays valid) and a note that no more tools can be
+  called, so the model answers with what the tools returned and says what is missing. The cap stays a hard bound:
+  if that call asks for a tool anyway, nothing runs. The canned sentence is now the fallback when the last call
+  fails or answers nothing. The turn still ends with reason `max_steps`; its trace carries `finalCall`. `detect_loops`
+  with `action: stop`, server runs and subagents are unchanged.
+
 ## [0.9.3] - 2026-12-13
 
 ### Added

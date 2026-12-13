@@ -5,7 +5,9 @@ Once per request step (``before_model_request``):
 - the caps and the token budget are checked (``RunState.before_call`` raises ``StopRun``);
 - the model sees the history from Evokai's provider-neutral blocks, windowed, with tool output
   marked and identifiers protected by the guard, and the system prompt first (``RunState.view``);
-  the run's own history is not changed, so what is stored stays what happened.
+  the run's own history is not changed, so what is stored stays what happened;
+- the last call of a turn that reached its tool-call cap (``RunState.final_note``) carries the note
+  at the end of its request and ``tool_choice: none`` on every attempt.
 
 For every attempt (``prepare_model_request``, ``after_model_request``, ``on_model_request_error``):
 
@@ -84,6 +86,19 @@ def with_added_parts(view: list[Any], messages: list[Any]) -> list[Any]:
     return [*view[:-1], replace(last, parts=[*last.parts, *added])]
 
 
+def with_final_note(messages: list[Any], note: str) -> list[Any]:
+    """The request with the last-call note at the end of its last message (never stored).
+
+    Returns:
+        The messages.
+    """
+    part = SystemPromptPart(note)
+    if messages and isinstance(messages[-1], ModelRequest):
+        last = messages[-1]
+        return [*messages[:-1], replace(last, parts=[*last.parts, part])]
+    return [*messages, ModelRequest(parts=[part])]
+
+
 @dataclass
 class EvokaiCapability(AbstractCapability[RunState]):
     """Caps, history view, prompt caching, fallback, traces and usage of every model call."""
@@ -106,6 +121,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
             )
         else:
             request_context.messages = restore_names(list(request_context.messages), st.renamed)
+        if st.final_note is not None:
+            request_context.messages = with_final_note(request_context.messages, st.final_note)
         params = request_context.model_request_parameters
         hidden = [t for t in params.function_tools if t.name == UNKNOWN_TOOL]
         if hidden:
@@ -128,6 +145,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
             request_context.messages = with_added_parts(
                 st.view(list(ctx.messages)), list(ctx.messages)
             )
+            if st.final_note is not None:
+                request_context.messages = with_final_note(request_context.messages, st.final_note)
         name = _name_of(st, request_context.model)
         index = st.attempts
         st.attempts += 1
@@ -138,6 +157,10 @@ class EvokaiCapability(AbstractCapability[RunState]):
             conversation=bool(request_context.model_request_parameters.function_tools),
         )
         settings = {**(request_context.model_settings or {}), **cached}
+        if st.final_note is not None:
+            # The last call of a turn at its tool-call cap: no function tool may be called. The
+            # tools stay declared, so a history with tool calls is valid for every provider.
+            settings["tool_choice"] = "none"
         request_context.model_settings = cast(ModelSettings, enforce_settings(settings))
         span = st.trace.start(
             "model",
