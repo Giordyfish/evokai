@@ -18,6 +18,7 @@ from pydantic_ai.output import OutputSpec
 from pydantic_ai.tools import DeferredToolRequests
 from pydantic_ai.toolsets import AbstractToolset
 
+from evokai.engine.batches import BatchCapability
 from evokai.engine.capability import EvokaiCapability
 from evokai.engine.state import RunState
 
@@ -35,6 +36,7 @@ def build_agent(
     capabilities: Sequence[Any] = (),
     output_type: OutputSpec[Any] | None = None,
     output_retries: int = 1,
+    batches: bool = False,
 ) -> Agent[RunState, Any]:
     """An Agent for one turn or run.
 
@@ -46,6 +48,7 @@ def build_agent(
         capabilities: Capabilities to add after Evokai's own.
         output_type: The output (text, or text or deferred approvals by default).
         output_retries: Retries of an output that does not validate.
+        batches: The agent's ``batch_tool_calls`` (``evokai.engine.batches``).
 
     Returns:
         The agent.
@@ -62,7 +65,7 @@ def build_agent(
         system_prompt=system_prompt or (),
         deps_type=RunState,
         toolsets=[toolset] if toolset is not None else None,
-        capabilities=[EvokaiCapability(), *capabilities],
+        capabilities=[*([BatchCapability()] if batches else []), EvokaiCapability(), *capabilities],
         retries={"output": output_retries, "tools": 1},
         name="evokai",
     )

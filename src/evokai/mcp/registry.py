@@ -136,6 +136,21 @@ class Toolbox:
         route = self.routes.get(name)
         return getattr(route[0], "name", None) if route else None
 
+    def concurrent(self, name: str) -> bool:
+        """Whether calls of a tool may be in flight together (``batch_tool_calls``).
+
+        Only a tool of an MCP server reached over HTTP with the turn's credential, and not one
+        whose calls carry the conversation (a server that keeps state per conversation): a
+        connector served in process or a capability worker takes one call at a time.
+
+        Returns:
+            True when it may.
+        """
+        route = self.routes.get(name)
+        if route is None or not isinstance(route[0], McpClient):
+            return False
+        return getattr(route[0], "name", "") not in self.meta
+
     async def call(self, name: str, arguments: dict) -> ToolResult:
         """Call a tool. Failures become a result the model can read, never an exception.
 

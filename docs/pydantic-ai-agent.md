@@ -35,7 +35,7 @@ text goes through the output filter to `text` and `say` events; a tool call node
 stored; between nodes the driver decides where Evokai ends a turn (an answer, a confirmation, a question, the
 tool-call cap, the output filter). Tools run one at a time
 (`ToolManager.parallel_execution_mode("sequential")`, every tool `sequential=True`) so events keep the order
-they had.
+they had, except the calls an agent with `batch_tool_calls` lets run together ([tool batches](#tool-batches)).
 
 ## Feature by feature
 
@@ -80,6 +80,45 @@ they had.
 - **Skill loading in a server run** now passes the guard's call checks like every other tool.
 - **Tool start/done events in server runs** (A2A, OpenAI-compatible streaming) come from the guarded toolset,
   so a call the guard blocks is reported as an error, as before.
+
+## Tool batches
+
+A model may ask for several tools in one step. Without `batch_tool_calls` (the default) they run one after the other,
+in the order the model wrote them. An agent with `batch_tool_calls: true` (`evokai.engine.batches`):
+
+- **Is told it may.** One line of its system prompt (the stable part, before the skills) says that calls that do not
+  need each other's results can go in one step, for example the data and a page whose path the model knows, and that
+  a call using a result (a chart of its values, a page from its link) goes in a later step. A data question that
+  reads and navigates then needs one model call less (about a second).
+- **Runs reads together.** The read-only calls of an MCP server reached over HTTP that sit next to each other in the
+  step run at the same time: the step waits for the slowest instead of their sum. pydantic-ai runs the step in
+  `parallel_ordered_events` mode and only those tools are not `sequential` (`BatchToolset`, the outermost toolset,
+  from `BatchCapability`, the outermost capability, added only when the setting is on); every other call (a tool that changes data or that an ask rule may stop, a client tool, a connector or
+  a capability worker, code, knowledge, a handoff, `run_code`, a subagent) is a barrier and runs alone, as before:
+  what comes before it has ended, what comes after it has not started. The toolsets inside are unchanged, so a
+  Code Mode program's functions are typed and called as before, one after the other.
+- **Keeps the order whatever answers first.** Each call takes its place in the step when its task starts
+  (`BatchCapability.wrap_tool_execute`, before anything in it can wait). Its checks (tool policy, arguments,
+  egress, loop, rate), its count against the cap, its trace span and its `start` event come after those of the calls
+  before it; its `done` or `error` event, the guard's checks of its result, what a chart may show and the end of its
+  span come after every call of the step started and the calls before it finished. The results reach the model and
+  the stored conversation in the model's order. So a rate limit refuses the same call every time, the events are
+  every `start` then every `done` in the model's order, and the trace has each call as a child of the turn. A call
+  that ends early (refused, failed, cancelled) gives up its place, so nothing waits for it.
+- **Only what the server marks read-only.** A tool runs with others only when its server annotates it
+  `readOnlyHint: true` (a tool without annotations may write, as the MCP specification says) and no ask rule may stop
+  it. With `reuse_read_only_answers`, two identical reads in the same step both go to the server; a later step reuses
+  the answer as before.
+- **One person, a server's share.** The calls of a step all belong to one turn and go out with its credential. At most
+  `EVOKAI_MCP_CALLS_AT_ONCE` (4) are in flight to the same server; a new client says hello once even when two calls
+  start on it together. In voice, the calls waiting together get one filler phrase (the first
+  call's).
+- **Charts.** With `client_tools.chart_from_tools`, a chart shows only values the model had read before its step.
+- A confirmation, a question, the cap on calls and `end_turn_after_ui` work as without batches: a step that mixes a
+  call that waits for the person with reads runs the reads around it as before, and the call waits.
+
+Server runs (`POST /v1/agents/{name}/run` and what uses them) and subagents keep running their calls one at a time,
+and their prompt does not get the line.
 
 ## Capabilities
 

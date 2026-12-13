@@ -10,7 +10,9 @@ this page is about the tools you declare.
 A chart's values are numbers the model writes. An agent whose figures must be exactly the data's sets
 `client_tools.chart_from_tools: true`: every value of a chart (a KPI's delta aside) must be a number one of the
 application's tools returned in the same turn, rounded at most as the chart writes it. Otherwise the chart is not shown
-and the model is told to read the data again. Chart units are `eur`, `pct`, `count` (the default) and `ms`, a duration
+and the model is told to read the data again. With `batch_tool_calls` (calls of one step together) a chart shows only
+values the model had read before its step: a chart written in the same step as the call that reads its data is not
+shown, and the model is told to chart them in its next step. Chart units are `eur`, `pct`, `count` (the default) and `ms`, a duration
 the UI writes in milliseconds below a second and in seconds above (850 ms, 4.3 s).
 
 ## Declaring a tool
