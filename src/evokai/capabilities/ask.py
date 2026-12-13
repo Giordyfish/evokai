@@ -49,13 +49,16 @@ ANSWER_PREFIX = 'Answer to your question "'
 def event_of(q: Any, call_id: str, index: int) -> dict[str, Any]:
     """An Evokai ``ask`` event from a harness question.
 
+    The question and its options are shown in full, never cut: keeping them short is the model's
+    part (the tool's description asks for it), and the panel wraps what is long.
+
     Returns:
         The event.
     """
     labels: list[str] = []
     for o in q["options"] if isinstance(q, dict) else q.options:
         text = o["label"] if isinstance(o, dict) else o.label
-        label = " ".join(str(text).split())[:40]
+        label = " ".join(str(text).split())
         if label and label.lower() not in {x.lower() for x in labels}:
             labels.append(label)
     question = q["question"] if isinstance(q, dict) else q.question
@@ -63,7 +66,7 @@ def event_of(q: Any, call_id: str, index: int) -> dict[str, Any]:
     return {
         "type": "ask",
         "askId": f"ask_{call_id}" if index == 0 else f"ask_{call_id}_{index}",
-        "question": " ".join(str(question).split())[:140],
+        "question": " ".join(str(question).split()),
         "options": labels[:5],
         "multiple": bool(multi),
         "other": True,
@@ -132,11 +135,13 @@ class EvokaiAskToolset(AskUserToolset[RunState]):
 
         Use it only when the request is ambiguous and the answer is nowhere else; never to confirm
         a change to data (the application asks for that). The questions are shown one at a time;
-        you get every answer together once the last one is answered.
+        you get every answer together once the last one is answered. Keep each question to one
+        short sentence and each option to a few words: they are shown in full, never cut.
 
         Args:
             ctx: The run.
-            questions: One or more questions, two to five short options each.
+            questions: One or more questions, each one short sentence with two to five options
+                of a few words.
 
         Returns:
             What the model reads.

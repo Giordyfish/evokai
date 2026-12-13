@@ -1614,12 +1614,13 @@ class TurnEngine:
                 trace=rs.trace,
                 evaluation=inp.evaluation,
             )
-            if out is not None:
-                run.cost_micro_usd += out.cost_micro_usd
+            # Its cost is on the turn already (``compact`` adds it once the call is paid for).
             return out
 
         if over(plan, state):
-            out = await fold("threshold")
+            # The summary is a model call of its own, before the turn's first one: a stop while it
+            # runs ends the turn at once (nothing folded is kept), not when the summary is written.
+            out = await self._race(run, fold("threshold"))
             if out is not None:
                 state = out.state
 

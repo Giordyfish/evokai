@@ -161,6 +161,8 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `position` | `bottom-right` | `bottom-left` moves the launcher and the panel, and mirrors the bubble |
 | `orb-images` | | Images per chat state in place of the orb (JSON, see [Your own orb](#your-own-orb)) |
 | `voice` | on | `off` hides voice mode |
+| `regenerate` | on | `off` hides the regenerate button under the last answer |
+| `free-answer` | `agent` | `always`: every question card has a field for an answer of the person's own (`agent`: only when the agent asks for one) |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
 | `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice) in this browser; empty: nothing |
 | `page-context` | on | `off`: no page text is sent with messages |
@@ -181,7 +183,10 @@ draws a tool's activity with your own element instead of the default line (serve
 `ui_chart` and `ui_diagram` replace the built-in visuals). A card gets only what the events carry: a client tool's
 arguments and the result your handler returned, a server tool's name and status (and its arguments as the model
 writes them, for an agent with `show_tool_args`: `status` is then `args`, `waiting` or `skipped` until it runs).
-Return `null` to keep the default. `evokai types --agent <name>` writes the arguments' and results' TypeScript
+Return `null` to keep the default. A tool step never shows a raw name: Evokai's own tools (`run_code`, `code_run`, `skill_run`, `skill_load`,
+`knowledge_search`) have labels in the texts when `toolLabels` gives none, any other tool shows `toolGeneric`, and
+the name stays in `data-tool`; the same step repeated one after another is one line with a count
+(`toolRepeated`, `data-count`). `evokai types --agent <name>` writes the arguments' and results' TypeScript
 types of an agent's tools ([streaming](https://giordyfish.github.io/evokai/streaming/)).
 
 ```js
@@ -196,7 +201,12 @@ chat.toolRenderers = {
 ```
 
 The regenerate button under the last answer appears while the service says it can be regenerated
-(`ChatMessage.regenerable`).
+(`ChatMessage.regenerable`); `regenerate="off"` (React: `regenerate={false}`) hides it.
+
+A question card shows the whole question and one option per row (long ones wrap). When the agent offers a free
+answer, or always with `free-answer="always"` (React: `freeAnswer="always"`), its last row is a field for an answer
+of the person's own. The option the person picks shows in the conversation as their message, like a typed one (the
+`user-bubble` part, with `data-answer`).
 
 Events (bubbling, composed): `evokai-open`, `evokai-close` (also when voice is minimized), `evokai-event` (every session event, `detail` is the
 event), `evokai-navigate` (`detail.path`, cancelable: by default a relative path is opened with `location.assign`;
@@ -343,13 +353,13 @@ and `data-layer`), `aurora`, `header`, `avatar` (a logo), `title`, `tagline`, `u
 `header-buttons`, `header-button` (with `menu-button`, `history-button`, `new-button`, `minimize-button`,
 `close-button`), `menu`,
 `menu-item` (with `memory-menu-item` or `connections-menu-item`), `history`, `history-item`,
-`messages`, `starters`, `starter`, `message` (with `user-message` or `assistant-message`), `user-bubble`, `answers`,
-`answer-chip`, `markdown`, `citation` (a `[n]` marker, in superscript), `sources` (the list under an answer) and
+`messages`, `starters`, `starter`, `message` (with `user-message` or `assistant-message`), `user-bubble` (with
+`data-answer` when it is a chosen option), `markdown`, `citation` (a `[n]` marker, in superscript), `sources` (the list under an answer) and
 `source` (one entry, with `data-index`), `tool` (with `data-status`) and `tool-args` (the arguments an agent with
 `show_tool_args` shows), `reasoning` (the collapsed reasoning of an agent with `show_reasoning`), `navigation`,
 `error`, `chart`, `file` (a file the agent made, with `data-kind` = `sheet`, `doc`, `slides`, `pdf`, `csv`, `image`
 or `other`), `file-name`, `file-info`, `file-download` (its button), `file-error` (when it can no longer be saved),
-`card` (with `ask-card`,
+`card` (with `ask-card`, whose options are `ask-option` and whose free answer is `ask-free`;
 `confirm-card` or `connect-card`, whose button is `connect-button`), `confirm-reason` (why an item waits, when an
 ask rule asked), `edit-message` (the button that edits the last question while it can be rewritten), `editing` (the
 notice while it is being edited),
