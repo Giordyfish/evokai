@@ -769,6 +769,71 @@ async def test_files_reach_the_person_with_a_link_only_they_get(env: Env) -> Non
     assert r.status_code == 404
 
 
+async def test_a_file_stays_in_the_conversation_and_gets_a_fresh_link(env: Env) -> None:
+    """A reloaded conversation shows the file where it was, without the link that has expired."""
+    fake = FakeKept()
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["Ecco il file."])
+    tok = await env.token()
+    await env.chat(tok["token"], text="fammi un excel")
+    await env.settled(tok["conversationId"])
+    auth = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+    r = await env.client.get("/agent/v1/session/conversation", headers=auth)
+    assert r.status_code == 200, r.text
+    # The parts in the order they were shown: the call, its file, then the answer's text.
+    shown = [e for x in r.json()["messages"] if x["role"] == "assistant" for e in x["events"]]
+    kinds = [e["type"] for e in shown]
+    assert "file" in kinds and kinds.index("file") < kinds.index("text"), kinds
+    stored = next(e["file"] for e in shown if e["type"] == "file")
+    # What the card needs, never the signed link (a credential that expires).
+    assert set(stored) == {"id", "name", "mediaType", "size"}
+    assert stored["name"] == "Vendite.xlsx" and stored["size"] == len(XLSX)
+    assert "/v1/files/" not in r.text
+    # Clicking it asks for a fresh link: the file downloads.
+    r = await env.client.post(f"/agent/v1/session/files/{stored['id']}/link", headers=auth)
+    assert r.status_code == 200, r.text
+    got = await env.client.get("/agent" + r.json()["path"])
+    assert got.status_code == 200 and got.content == XLSX
+
+
+async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pii.history masks the name like any text, never the id a fresh link is asked with."""
+    from evokai.guard import pii
+
+    monkeypatch.setattr(pii, "_DECLARED", {})  # the identifier below is this test's only
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    hexes = {"name": "ticket", "label": "TICKET", "match": [{"pattern": r"[0-9a-f]{8}"}]}
+    await env.svc.store.applications.update(
+        env.app_id, defaults={**(app.defaults or {}), "identifiers": [hexes]}
+    )
+    r = await env.client.put(
+        "/agent/v1/admin/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    fake = FakeKept(delivered=[OutputFile("Report 1a2b3c4d.xlsx", "application/x", data=XLSX)])
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["Ecco il file."])
+    tok = await env.token()
+    live = await env.chat(tok["token"], text="fammi un excel")
+    (made,) = [e["file"] for e in live if e["type"] == "file"]
+    await env.settled(tok["conversationId"])
+    auth = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+    r = await env.client.get("/agent/v1/session/conversation", headers=auth)
+    stored = next(
+        e["file"] for x in r.json()["messages"] for e in x["events"] if e["type"] == "file"
+    )
+    assert stored["id"] == made["id"] and stored["name"] == "Report [TICKET].xlsx"
+    r = await env.client.post(f"/agent/v1/session/files/{stored['id']}/link", headers=auth)
+    assert r.status_code == 200, r.text
+    # The events kept for a reconnecting client carry no link either: it asks for one.
+    r = await env.client.get("/agent/v1/session/events", params={"after": 0}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert "file" in r.text and "/v1/files/" not in r.text and "expiresAt" not in r.text
+
+
 async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> None:
     fake = FakeKept()
     await _enable(env, fake)  # code on, files off

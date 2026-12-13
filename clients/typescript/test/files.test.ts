@@ -124,6 +124,25 @@ describe('made files', () => {
     }
   })
 
+  test('a file from the history has no link: one is asked for, then reused', async () => {
+    vi.useFakeTimers({ now: NOW_S * 1000, toFake: ['Date'] })
+    const c = clicks()
+    try {
+      const fresh = made({ path: `/v1/files/f_123?e=${NOW_S + 300}&s=new`, expiresAt: NOW_S + 300 })
+      const m = mockFetch({ 'POST /agent/v1/session/files/f_123/link': () => json(fresh) })
+      const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+      const stored = { id: 'f_123', name: 'Vendite.xlsx', mediaType: made().mediaType, size: 10 }
+      expect(fileLinkFresh(stored)).toBe(false)
+      await s.downloadFile(stored)
+      await s.downloadFile(stored)
+      expect(m.calls).toHaveLength(1)
+      expect(c.hrefs.map((h) => h.href)).toEqual([`${BASE}/v1/files/f_123?e=${NOW_S + 300}&s=new`, `${BASE}/v1/files/f_123?e=${NOW_S + 300}&s=new`])
+    } finally {
+      c.restore()
+      vi.useRealTimers()
+    }
+  })
+
   test('a file that is gone rejects with unknown_file and clicks nothing', async () => {
     vi.useFakeTimers({ now: NOW_S * 1000, toFake: ['Date'] })
     const c = clicks()

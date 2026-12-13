@@ -171,7 +171,9 @@ code:
 - **Kept with the conversation.** A file is stored with the conversation (Evokai storage) and deleted with it: time
   to live, the person's erasure, deletion. It counts towards the conversation's storage with the attachments.
 - **The event.** Each file reaches the person as a `file` event, `{file: {id, name, mediaType, size, path, url,
-  expiresAt}}`, kept with the message and replayed with the history. `<evokai-chat>` shows a download card.
+  expiresAt}}`. The history keeps it with the message as `{file: {id, name, mediaType, size}}`, without the link
+  (a credential that expires): a reloaded conversation, or a panel opened again, shows the same card, and a click asks
+  for a fresh link. `<evokai-chat>` shows a download card.
 - **The link.** `path` (under the API's base; `url` is absolute when `EVOKAI_PUBLIC_URL` is set) is
   `/v1/files/<id>?e=<expiry>&s=<signature>`: the signature covers the file, its application, its person, its
   conversation and the expiry, and works for `EVOKAI_FILE_LINK_TTL` seconds (default 300). The file is served as a

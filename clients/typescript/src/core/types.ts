@@ -136,16 +136,20 @@ export type Diagram = StepsDiagram | TreeDiagram | CompareDiagram
  * short-lived bearer link for this one file, relative to the API base (the session's `baseUrl`); `url` is the same link
  * absolute when the service knows its own address (else null); `expiresAt` is when the link stops working (epoch
  * seconds). A GET of the link answers the bytes as a download. Ask for a fresh link with `EvokaiSession.fileLink`, or
- * let `EvokaiSession.downloadFile` decide.
+ * let `EvokaiSession.downloadFile` decide. A file from the history (a reloaded conversation) has no link at all: only
+ * `id`, `name`, `mediaType` and `size`; `downloadFile` and `fileHref` ask for one.
  */
 export interface MadeFile {
   id: string
   name: string
   mediaType: string
   size: number
-  path: string
-  url: string | null
-  expiresAt: number
+  /** Absent in history. */
+  path?: string
+  /** Absent in history. */
+  url?: string | null
+  /** Absent in history. */
+  expiresAt?: number
 }
 
 // ── events ──────────────────────────────────────────────────────────────────────────────────────────────────────
