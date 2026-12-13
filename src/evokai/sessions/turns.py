@@ -3206,15 +3206,17 @@ class TurnEngine:
             if kind is None:
                 lines.append(f"{f.name}: not given ({checked.reason}).")
                 continue
-            refused = rs.guard.file_refusal(checked.text)
+            # The output checks read up to a few MB of text: off the event loop.
+            refused = await asyncio.to_thread(rs.guard.file_refusal, checked.text)
             if refused:
                 lines.append(f"{f.name}: not given (it holds {refused}).")
                 continue
-            if len(f.data) > room:
+            data = checked.data if checked.data is not None else (f.data or b"")
+            if len(data) > room:
                 lines.append(f"{f.name}: not given (the conversation keeps no more files).")
                 continue
-            room -= len(f.data)
-            kept.append((new_id(), fl.display_name(f.name), fl.MEDIA_TYPES[kind], f.data))
+            room -= len(data)
+            kept.append((new_id(), fl.display_name(f.name), fl.MEDIA_TYPES[kind], data))
         await self.store.attachments.add_made(run.who, run.session.id, kept)
         for file_id, name, _media, data in kept:
             row = await self.store.attachments.made_in(run.who, run.session.id, file_id)

@@ -686,10 +686,10 @@ class ContainerAppsInterpreter:
             if for_person:
                 delivered += 1
                 out.delivered.append(OutputFile(name, media, data=data))
-            if as_image:
+            if as_image and len(data) <= MAX_IMAGE_BYTES:
                 images += 1
                 out.files.append(OutputFile(name, media, data=data))
-            elif as_text:
+            elif as_text and len(data) <= MAX_TEXT_BYTES:
                 texts += 1
                 out.files.append(OutputFile(name, media, text=data.decode("utf-8", "replace")))
 

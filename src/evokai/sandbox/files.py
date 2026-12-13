@@ -20,16 +20,14 @@ by a ``file`` event, and downloaded through a short-lived signed link minted for
 
 from __future__ import annotations
 
-import csv
-import html
 import io
 import re
 import time
 import zipfile
-import zlib
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
+from xml.etree import ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] (a DTD refuses the file first)
 
 from evokai.attachments import AttachmentError, clean_name, sniff
 
@@ -105,31 +103,81 @@ class Checked:
     """Why not, for the model (when ``kind`` is None)."""
     text: str = ""
     """The text the file shows, links included: what the output checks read before it is given."""
+    data: bytes | None = None
+    """The bytes to give when they differ from the file's (a PNG without its text chunks)."""
 
 
+MAX_UNPACKED = 16 * 1024 * 1024
+"""Bytes a file may take once unpacked (an Office package's parts, embedded workbooks included)."""
 MAX_PARTS = 2000
 """Parts an Office package may have."""
-MAX_UNPACKED = 64 * 1024 * 1024
-"""Bytes an Office package's parts may take once unpacked (all together)."""
-_HYPERLINK = "/relationships/hyperlink"
-_RELATIONSHIP = re.compile(r"<(?:\w+:)?Relationship\b([^>]*)>", re.I)
-_ATTR = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
-_EMBEDDED_BOOK = ("ppt/embeddings/", "word/embeddings/")
-_ACTIVE_PARTS = ("embeddings/", "activex/", "externallinks/", "vbaproject", "vbadata", "oleobject")
-_ACTIVE_TYPES = ("macroenabled", "vbaproject", "oleobject", "activex", "externallink")
-_FIELD = re.compile(r"<w:instrText[^>]*>([^<]*)<|\binstr=\"([^\"]*)\"", re.I)
-_REMOTE_FIELD = re.compile(r"\b(INCLUDETEXT|INCLUDEPICTURE|DDE|DDEAUTO|LINK|IMPORT)\b", re.I)
-_FORMULA = re.compile(r"<(?:\w+:)?f\b[^>]*>([^<]*)<", re.I)
-_REMOTE_FORMULA = re.compile(r"\b(WEBSERVICE|RTD|CALL|REGISTER(?:\.ID)?|EXEC)\s*\(|\|", re.I)
-_TAG = re.compile(r"<[^>]*>")
-_PDF_ACTIVE = re.compile(
-    rb"/(JS|JavaScript|Launch|EmbeddedFiles?|OpenAction|AA|RichMedia|XFA|SubmitForm|ImportData"
-    rb"|GoToR|GoToE)(?![A-Za-z0-9])"
+MAX_TEXT_CHARS = 4_000_000
+"""Text a file may hold for the output checks to read; a file with more is not given."""
+MAX_PDF_OBJECTS = 200_000
+"""Objects of a PDF the active content check walks."""
+
+_ACTIVE = "it holds content that acts on its own (macros, objects, external links or actions)"
+_LINK_SCHEMES = ("http://", "https://", "mailto:")
+_ROOT = {"xlsx": "xl", "docx": "word", "pptx": "ppt"}
+# What a package may hold, by kind: every other part (macros, ActiveX, OLE objects, external
+# links, data connections and web queries, add-ins, custom UI) refuses the file.
+_PART_FILES = {
+    "xl": r"workbook|styles|sharedstrings|calcchain",
+    "word": r"document|styles|styleswitheffects|settings|websettings|fonttable|numbering"
+    r"|footnotes|endnotes|comments|people|header\d+|footer\d+",
+    "ppt": r"presentation|presprops|viewprops|tablestyles|commentauthors",
+}
+_PART_DIRS = {
+    "xl": r"theme|worksheets|charts|drawings|tables|media|printersettings|embeddings",
+    "word": r"theme|media|charts|embeddings",
+    "ppt": r"slides|slidelayouts|slidemasters|notesslides|notesmasters|handoutmasters|theme"
+    r"|media|charts|embeddings|printersettings",
+}
+_COMMON_PARTS = re.compile(
+    r"^(\[content_types\]\.xml|_rels/\.rels|docprops/(app|core|custom)\.xml"
+    r"|docprops/thumbnail\.(jpe?g|png)|customxml/(item|itemprops)\d+\.xml"
+    r"|customxml/_rels/item\d+\.xml\.rels)$"
 )
-_PDF_URI = re.compile(rb"/URI\s*\(((?:\\.|[^\\)])*)\)")
-_PDF_NAME_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
-_PDF_STREAM = re.compile(rb"stream\r?\n(.*?)endstream", re.S)
+_MEDIA = (".png", ".jpg", ".jpeg", ".gif")
+_FIELD_WORDS = {"PAGE", "NUMPAGES", "SECTIONPAGES", "\\*", "MERGEFORMAT", "ARABIC", "ROMAN"}
+"""Words a Word field may hold: page numbers only (a split field is checked piece by piece)."""
+_FUNCTIONS = set(
+    "SUM SUMIF SUMIFS SUBTOTAL AVERAGE AVERAGEIF AVERAGEIFS MIN MAX MINIFS MAXIFS COUNT COUNTA "
+    "COUNTBLANK COUNTIF COUNTIFS MEDIAN PRODUCT ROUND ROUNDUP ROUNDDOWN INT MOD ABS SIGN IF IFS "
+    "IFERROR IFNA AND OR NOT ISBLANK ISNUMBER ISERROR TEXT CONCAT CONCATENATE LEFT RIGHT MID LEN "
+    "UPPER LOWER TRIM DATE YEAR MONTH DAY EDATE EOMONTH TODAY INDEX MATCH VLOOKUP HLOOKUP XLOOKUP "
+    "RANK PERCENTILE QUARTILE STDEV VAR LARGE SMALL".split()
+)
+"""Spreadsheet functions a formula may call: none fetches, links or runs anything."""
+_FUNCTION = re.compile(r"([A-Z][A-Z0-9._]*)\s*\(")
+_TEXT_TAGS = {"t", "v", "delText"}
+_BREAK_TAGS = {"p", "si", "row", "c", "tr", "tc", "br", "tab"}
+_TEXT_ATTRS = {"descr", "title", "tooltip"}
+_PPT_ACTIONS = ("ppaction://hlinksldjump", "ppaction://hlinkshowjump")
+_PDF_ACTIVE = {
+    "/JS",
+    "/JavaScript",
+    "/Launch",
+    "/EmbeddedFile",
+    "/EmbeddedFiles",
+    "/OpenAction",
+    "/AA",
+    "/RichMedia",
+    "/XFA",
+    "/AcroForm",
+    "/SubmitForm",
+    "/ImportData",
+    "/GoToR",
+    "/GoToE",
+    "/Rendition",
+    "/Movie",
+    "/Sound",
+}
+"""PDF names that make a document act on its own (keys, or an action's ``/S``)."""
+_CSV_SPLIT = re.compile(r"[,;\t|]")
 _CSV_FORMULA = re.compile(r"^[=+@\t\r]|^-(?!\s*[\d.,]+\s*%?$|$)")
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_TEXT = {b"tEXt", b"iTXt", b"zTXt", b"eXIf"}
 
 
 def checked_kind(name: str, data: bytes, policy: FilePolicy) -> str | None:
@@ -144,14 +192,18 @@ def checked_kind(name: str, data: bytes, policy: FilePolicy) -> str | None:
 def inspect(name: str, data: bytes, policy: FilePolicy) -> Checked:
     """Check a file for the person from its bytes, and read its text for the output checks.
 
-    - Its bytes must be the kind its name says, within the size.
-    - Nothing in it may act on its own once opened: no macros, embedded objects, ActiveX,
-      external links or templates, or fields and formulas that fetch something (Office); no
-      scripts, launch or open actions, embedded files or forms (PDF); no cell a spreadsheet would
-      run as a formula (CSV). Links to web pages are kept: they are text, checked as links.
+    - Its bytes must be the kind its name says, within the size (unpacked too).
+    - Nothing in it may act on its own once opened. Office: only the parts a plain workbook,
+      document or presentation has (no macros, objects, ActiveX, external data, connections or
+      add-ins), links only to web pages and e-mail, Word fields for page numbers only, formulas
+      with ordinary functions only (nothing that fetches, links or runs), no DTD. PDF: not
+      encrypted, no scripts, actions other than links and jumps, forms or embedded files. CSV: no
+      cell a spreadsheet would run as a formula, with any separator. PNG: its text chunks are
+      taken out.
 
     Returns:
-        The kind (None when refused, with the reason) and the file's text.
+        The kind (None when refused, with the reason), the file's text and, for a PNG, the bytes
+        to give.
     """
     want = policy.kind(name)
     if want is None:
@@ -161,125 +213,279 @@ def inspect(name: str, data: bytes, policy: FilePolicy) -> Checked:
     if len(data) > policy.max_bytes:
         return Checked(None, "too large")
     if want in _PACKAGE_PART:
-        return _office(want, data)
-    try:
-        found = sniff(name, data)
-    except AttachmentError:
-        found = None
-    if found != want:
-        return Checked(None, f"its content is not a valid {want}")
-    if want == "pdf":
-        return _pdf(data)
-    if want == "csv":
-        return _csv(data)
-    return Checked(want)
+        try:
+            checked = _office(want, data, [MAX_UNPACKED])
+        except _Refused as e:
+            return Checked(None, str(e))
+    else:
+        try:
+            found = sniff(name, data)
+        except AttachmentError:
+            found = None
+        if found != want:
+            return Checked(None, f"its content is not a valid {want}")
+        if want == "pdf":
+            checked = _pdf(data)
+        elif want == "csv":
+            checked = _csv(data)
+        else:
+            checked = _png(data)
+    if checked.kind is not None and len(checked.text) > MAX_TEXT_CHARS:
+        return Checked(None, "too much text to check")
+    return checked
 
 
-def _office(want: str, data: bytes, *, nested: bool = True) -> Checked:
-    bad = Checked(None, f"its content is not a valid {want}")
+class _Refused(ValueError):
+    """A file that may not be given (the message says why, for the model)."""
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _allowed_part(root: str, low: str, want: str) -> bool:
+    if _COMMON_PARTS.match(low):
+        return True
+    m = re.match(rf"^{root}/(?:({_PART_DIRS[root]})/)?(?:_rels/)?([^/]+)$", low)
+    if m is None:
+        return False
+    folder, base = m.group(1), m.group(2)
+    if base.endswith(".rels"):
+        return True
+    if folder is None:
+        return re.fullmatch(rf"({_PART_FILES[root]})\.xml", base) is not None
+    if folder == "media":
+        return base.endswith(_MEDIA)
+    if folder == "printersettings":
+        return re.fullmatch(r"printersettings\d+\.bin", base) is not None
+    if folder == "embeddings":
+        return want != "xlsx" and base.endswith(".xlsx")  # a chart's own data
+    return base.endswith(".xml")
+
+
+def _office(want: str, data: bytes, budget: list[int]) -> Checked:
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         infos = z.infolist()
-    except (zipfile.BadZipFile, OSError, ValueError):
-        return bad
+    except (zipfile.BadZipFile, OSError, ValueError) as e:
+        raise _Refused(f"its content is not a valid {want}") from e
     names = {i.filename for i in infos}
     if _PACKAGE_PART[want] not in names or "[Content_Types].xml" not in names:
-        return bad
-    if len(infos) > MAX_PARTS or sum(i.file_size for i in infos) > MAX_UNPACKED:
-        return Checked(None, "too large once unpacked")
-    active = Checked(
-        None, "it holds content that acts on its own (macros, objects or external links)"
-    )
+        raise _Refused(f"its content is not a valid {want}")
+    if len(infos) > MAX_PARTS:
+        raise _Refused("too many parts")
+    root = _ROOT[want]
     texts: list[str] = []
-    try:
-        for info in infos:
-            low = info.filename.lower()
-            if nested and low.startswith(_EMBEDDED_BOOK) and low.endswith(".xlsx"):
-                # A chart's data (PowerPoint, Word): a workbook, checked as one.
-                inner = _office("xlsx", z.read(info), nested=False)
-                if inner.kind is None:
-                    return active
-                texts.append(inner.text)
-                continue
-            if any(p in low for p in _ACTIVE_PARTS):
-                return active
-            if not low.endswith((".xml", ".rels")):
-                continue
-            xml = z.read(info).decode("utf-8", "replace")
-            if low == "[content_types].xml":
-                if any(t in xml.lower() for t in _ACTIVE_TYPES):
-                    return active
-                continue
-            if low.endswith(".rels"):
-                for m in _RELATIONSHIP.finditer(xml):
-                    attrs = {k.lower(): v for k, v in _ATTR.findall(m.group(1))}
-                    rel = attrs.get("type", "")
-                    if rel.lower().endswith("/attachedtemplate"):
-                        return active
-                    if attrs.get("targetmode", "").lower() == "external":
-                        if not rel.endswith(_HYPERLINK):
-                            return active
-                        texts.append(html.unescape(attrs.get("target", "")))
-                continue
-            for m in _FIELD.finditer(xml):
-                if _REMOTE_FIELD.search(html.unescape(m.group(1) or m.group(2) or "")):
-                    return active
-            for m in _FORMULA.finditer(xml):
-                if _REMOTE_FORMULA.search(html.unescape(m.group(1))):
-                    return active
-            texts.append(html.unescape(_TAG.sub(" ", xml)))
-    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, EOFError):
-        return bad
+    for info in infos:
+        low = info.filename.lower()
+        if info.is_dir():
+            continue
+        if not _allowed_part(root, low, want):
+            raise _Refused(_ACTIVE)
+        budget[0] -= info.file_size
+        if budget[0] < 0:
+            raise _Refused("too large once unpacked")
+        if low.endswith(".xlsx"):
+            texts.append(_office("xlsx", _read_part(z, info), budget).text)
+        elif low.endswith((".xml", ".rels")):
+            texts.append(_xml_part(low, _read_part(z, info)))
     return Checked(want, text="\n".join(t for t in texts if t.strip()))
 
 
-def _pdf(data: bytes) -> Checked:
-    # Names may be written with #xx escapes, and objects may sit in compressed streams: read both.
-    seen = [data]
-    for m in _PDF_STREAM.finditer(data):
-        d = zlib.decompressobj()
-        try:
-            seen.append(d.decompress(m.group(1), MAX_UNPACKED))
-        except zlib.error:
+def _read_part(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    try:
+        return z.read(info)  # never more than the size it declares
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, EOFError) as e:
+        raise _Refused("its content is damaged") from e
+
+
+def _xml_part(low: str, raw: bytes) -> str:
+    """Check one XML part and return its text (paragraphs joined, link targets on their own).
+
+    Returns:
+        The text.
+
+    Raises:
+        _Refused: Something in it acts on its own, or it is damaged.
+    """
+    head = raw[:4096].lower()
+    if b"<!doctype" in head or b"<!entity" in raw.lower():
+        raise _Refused(_ACTIVE)  # Office never declares a DTD
+    try:
+        root = ET.fromstring(raw)  # ruff: ignore[suspicious-xml-element-tree-usage] (no DTD: refused above)
+    except ET.ParseError as e:
+        raise _Refused("its content is damaged") from e
+    if low == "[content_types].xml":
+        for el in root.iter():
+            ct = (el.get("ContentType") or "").lower()
+            if any(t in ct for t in ("macroenabled", "vbaproject", "oleobject", "activex")):
+                raise _Refused(_ACTIVE)
+        return ""
+    if low.endswith(".rels"):
+        return _relationships(root)
+    out: list[str] = []
+    for el in root.iter():
+        tag = _local(el.tag) if isinstance(el.tag, str) else ""
+        action = el.get("action")
+        if action and not action.startswith(_PPT_ACTIONS):
+            raise _Refused(_ACTIVE)
+        instr = el.text if tag == "instrText" else el.get(f"{{{_W}}}instr")
+        if instr is not None and not set(instr.upper().split()) <= _FIELD_WORDS:
+            raise _Refused(_ACTIVE)
+        if tag == "f" and el.text:
+            _formula(el.text)
+        if tag in _BREAK_TAGS:
+            out.append("\n")
+        if tag in _TEXT_TAGS and el.text:
+            out.append(el.text)
+        out.extend(f"\n{v}\n" for k, v in el.attrib.items() if _local(k) in _TEXT_ATTRS and v)
+    return "".join(out)
+
+
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def _formula(text: str) -> None:
+    f = text.upper()
+    if "[" in f or "|" in f:
+        raise _Refused(_ACTIVE)  # another workbook, or a DDE call
+    for name in _FUNCTION.findall(f):
+        if name.removeprefix("_XLFN.").removeprefix("_XLWS.") not in _FUNCTIONS:
+            raise _Refused(f"{_ACTIVE}: the formula function {name} is not allowed")
+
+
+def _relationships(root: ET.Element) -> str:
+    links: list[str] = []
+    for el in root.iter():
+        if _local(el.tag) != "Relationship":
             continue
-    if any(_PDF_ACTIVE.search(_PDF_NAME_ESCAPE.sub(_unhex, b)) for b in seen):
-        return Checked(None, "it holds scripts, actions, forms or embedded files")
+        kind = (el.get("Type") or "").lower()
+        if kind.endswith(("/attachedtemplate", "/oleobject", "/externallinkpath", "/frame")):
+            raise _Refused(_ACTIVE)
+        if (el.get("TargetMode") or "").strip().lower() == "external":
+            target = (el.get("Target") or "").strip()
+            if not kind.endswith("/hyperlink") or not target.lower().startswith(_LINK_SCHEMES):
+                raise _Refused(_ACTIVE)
+            links.append(target)
+    return "".join(f"\n{u}\n" for u in links)
+
+
+def _pdf(data: bytes) -> Checked:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+    from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+
     from evokai.knowledge.extract import NoTextLayer, Unreadable
     from evokai.knowledge.extract import _pdf as read_pdf
 
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            return Checked(None, "it is encrypted")
+        # Every object a viewer can reach from the trailer, decoded by the PDF reader (names
+        # written with #xx, object streams of any filter): no active key, actions only links.
+        links: list[str] = []
+        seen: set[tuple[int, int]] = set()
+        todo: list[Any] = [reader.trailer]
+        walked = 0
+        while todo:
+            obj = todo.pop()
+            if isinstance(obj, IndirectObject):
+                ref = (obj.idnum, obj.generation)
+                if ref in seen:
+                    continue
+                seen.add(ref)
+                obj = obj.get_object()
+            walked += 1
+            if walked > MAX_PDF_OBJECTS:
+                return Checked(None, "too many objects to check")
+            if isinstance(obj, DictionaryObject):
+                for k, v in obj.items():
+                    if str(k) not in _PDF_ACTIVE:
+                        continue
+                    target = v.get_object() if isinstance(v, IndirectObject) else v
+                    if str(k) == "/OpenAction" and isinstance(target, ArrayObject):
+                        continue  # a page to open at, not an action
+                    return Checked(None, _ACTIVE)
+                # Actions: what a link annotation or an outline item does (/A, /Next), or a
+                # dictionary that says it is one. Only links to web pages and e-mail, and jumps.
+                acts = [obj] if str(obj.get("/Type", "")) == "/Action" else []
+                if str(obj.get("/Type", "")) != "/StructElem":  # its /A: layout attributes
+                    acts += [obj[k] for k in ("/A", "/Next") if k in obj]
+                while acts:
+                    act = acts.pop()
+                    act = act.get_object() if isinstance(act, IndirectObject) else act
+                    if isinstance(act, ArrayObject):
+                        acts.extend(act)  # /Next may be a list of actions
+                        continue
+                    if not isinstance(act, DictionaryObject):
+                        continue
+                    kind = str(act.get("/S", ""))
+                    if kind and kind not in ("/URI", "/GoTo", "/Named"):
+                        return Checked(None, _ACTIVE)
+                    if kind == "/URI":
+                        uri = act.get("/URI")
+                        uri = uri.get_object() if isinstance(uri, IndirectObject) else uri
+                        target = (
+                            uri.decode("latin-1") if isinstance(uri, bytes) else str(uri or "")
+                        ).strip()
+                        if not target.lower().startswith(_LINK_SCHEMES):
+                            return Checked(None, _ACTIVE)
+                        links.append(target)
+                if str(obj.get("/Type", "")) == "/Filespec":
+                    return Checked(None, _ACTIVE)
+                todo.extend(v for k, v in obj.items() if k != "/Parent")
+            elif isinstance(obj, ArrayObject):
+                todo.extend(obj)
+    except (PdfReadError, ValueError, KeyError, TypeError, RecursionError) as e:
+        return Checked(None, f"its content is not a valid pdf ({type(e).__name__})")
     try:
         text = read_pdf(data).text()
     except NoTextLayer:
         text = ""  # only pictures: nothing to read
     except Unreadable as e:
         return Checked(None, str(e))
-    # Link targets are not in the text layer: add every URI the file holds.
-    uris = [u for b in seen for u in _PDF_URI.findall(b)]
-    text = "\n".join([text, *(u.decode("latin-1") for u in uris)])
-    return Checked("pdf", text=text)
-
-
-def _unhex(m: re.Match[bytes]) -> bytes:
-    return bytes([int(m.group(1), 16)])
+    return Checked("pdf", text="\n".join([text, *links]))
 
 
 def _csv(data: bytes) -> Checked:
     from evokai.knowledge.extract import decode
 
     text = decode(data)
-    try:
-        rows = list(csv.reader(io.StringIO(text)))
-    except csv.Error:
-        return Checked(None, "its content is not a valid csv")
-    for row in rows:
-        for cell in row:
-            if _CSV_FORMULA.search(cell):
+    if text.lstrip().lower().startswith("sep="):
+        return Checked(None, "a sep= line: write the CSV without it")
+    # A spreadsheet may split on any of these (its own list separator): check every piece.
+    for line in text.splitlines():
+        for piece in _CSV_SPLIT.split(line):
+            if _CSV_FORMULA.search(piece.strip().lstrip("\"'")):
                 return Checked(
                     None,
                     "a cell starts with =, +, - or @ and a spreadsheet would run it as a formula: "
                     "write it as text (a negative number is fine)",
                 )
     return Checked("csv", text=text)
+
+
+def _png(data: bytes) -> Checked:
+    """A PNG without its text chunks (a tool's or a library's notes: nothing the person needs).
+
+    Returns:
+        The check, with the bytes to give.
+    """
+    out = bytearray(_PNG_SIGNATURE)
+    i = len(_PNG_SIGNATURE)
+    while i + 8 <= len(data):
+        size = int.from_bytes(data[i : i + 4], "big")
+        kind = data[i + 4 : i + 8]
+        end = i + 12 + size
+        if end > len(data):
+            return Checked(None, "its content is not a valid png")
+        if kind not in _PNG_TEXT:
+            out += data[i:end]
+        i = end
+        if kind == b"IEND":
+            break
+    return Checked("png", data=bytes(out))
 
 
 def display_name(name: str) -> str:

@@ -15,6 +15,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] (the fake pool r
 import sys
 import time
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,7 +47,7 @@ POOL = "https://italynorth.dynamicsessions.io/subscriptions/0000/resourceGroups/
 def _office(kind: str, *, macro: bool = False) -> bytes:
     part = {"xlsx": "xl/workbook.xml", "docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", "<Types/>")
         z.writestr(part[kind], "<x/>")
         if macro:
@@ -309,10 +310,11 @@ def test_the_bytes_must_be_what_the_name_says() -> None:
     assert "filename*=UTF-8''Vendite%20%C2%ABnovembre%C2%BB.xlsx" in d
 
 
-def _package(kind: str, parts: dict[str, str | bytes]) -> bytes:
+def _package(kind: str, parts: Mapping[str, str | bytes]) -> bytes:
     base = {"xlsx": "xl/workbook.xml", "docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        parts = dict(parts)
         z.writestr("[Content_Types].xml", parts.pop("[Content_Types].xml", "<Types/>"))
         z.writestr(base[kind], parts.pop(base[kind], "<x/>"))
         for name, data in parts.items():
@@ -328,55 +330,203 @@ def _rel(type_: str, target: str, external: bool = True) -> str:
     )
 
 
+W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def _doc(body: str) -> str:
+    return f"<w:document {W_NS}><w:body>{body}</w:body></w:document>"
+
+
+def _pdf_with(change: Any) -> bytes:
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(PDF)))
+    change(writer)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _link(writer: Any, action: dict[str, Any]) -> None:
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject
+
+    annot = DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/Link"),
+        NameObject("/Rect"): ArrayObject([NumberObject(0)] * 4),
+        NameObject("/A"): DictionaryObject(action),
+    })
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(annot)])
+
+
 def test_nothing_in_a_file_acts_on_its_own() -> None:
+    from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+
     def kind(name: str, data: bytes) -> str | None:
         return fl.inspect(name, data, POLICY).kind
 
-    # Office: external templates, images and objects, embedded binaries, macro content types,
-    # remote fields and formulas are refused; web links and ordinary formulas stay.
+    # Office: only the parts a plain document has; links only to web pages and e-mail; fields for
+    # page numbers only; no DTD. However attributes are quoted or escaped, the XML reader sees them.
+    rels = "word/_rels/document.xml.rels"
     for bad in (
         {"word/_rels/settings.xml.rels": _rel("attachedTemplate", "evil.dotm", external=False)},
-        {"word/_rels/document.xml.rels": _rel("image", "https://x.example/p.png")},
+        {rels: _rel("image", "https://x.example/p.png")},
+        {rels: _rel("image", "https://x.example/p.png").replace('"External"', "'External'")},
+        {rels: _rel("image", "https://x.example/p.png").replace('"External"', '"&#69;xternal"')},
+        {rels: _rel("hyperlink", "file:///etc/passwd")},
+        {rels: _rel("hyperlink", "\\\\host\\share")},
+        {rels: _rel("hyperlink", "ms-msdt:/id x")},
         {"word/embeddings/oleObject1.bin": b"\x00"},
+        {"word/embeddings/Doc1.docx": b"PK"},
         {"word/activeX/activeX1.xml": "<x/>"},
+        {"word/vbaData.xml": "<x/>"},
+        {"word/notes.txt": "anything"},
         {
             "[Content_Types].xml": '<Types><Override ContentType="application/'
             'vnd.ms-word.document.macroEnabled.main+xml"/></Types>'
         },
         {
-            "word/document.xml": '<w:document><w:instrText xml:space="preserve"> '
-            'INCLUDEPICTURE "https://x.example/a" </w:instrText></w:document>'
+            "word/document.xml": _doc(
+                '<w:r><w:instrText> INCLUDEPICTURE "https://x" </w:instrText></w:r>'
+            )
         },
+        {
+            "word/document.xml": _doc(
+                "<w:r><w:instrText>INCLUDE</w:instrText></w:r>"
+                '<w:r><w:instrText>PICTURE "https://x"</w:instrText></w:r>'
+            )
+        },
+        {"word/document.xml": _doc("<w:fldSimple w:instr='HYPERLINK \"https://x\"'/>")},
+        {"word/document.xml": '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'},
     ):
         assert kind("a.docx", _package("docx", dict(bad))) is None, bad
-    hyperlink = _package(
-        "docx", {"word/_rels/document.xml.rels": _rel("hyperlink", "https://ok.example/")}
+    page = _doc(
+        "<w:p><w:r><w:instrText> PAGE \\* MERGEFORMAT </w:instrText></w:r>"
+        "<w:r><w:t>Ricavi IT60X05428</w:t></w:r><w:r><w:t>11101000000123456</w:t></w:r></w:p>"
     )
-    checked = fl.inspect("a.docx", hyperlink, POLICY)
+    checked = fl.inspect(
+        "a.docx",
+        _package(
+            "docx", {"word/document.xml": page, rels: _rel("hyperlink", "https://ok.example/")}
+        ),
+        POLICY,
+    )
     assert checked.kind == "docx" and "https://ok.example/" in checked.text
+    assert "IT60X0542811101000000123456" in checked.text  # runs joined: the checks see it whole
     sheet = "xl/worksheets/sheet1.xml"
-    assert kind("a.xlsx", _package("xlsx", {sheet: "<c><f>SUM(B2:B9)</f></c>"})) == "xlsx"
     assert (
-        kind("a.xlsx", _package("xlsx", {sheet: '<c><f>WEBSERVICE("https://x.example")</f></c>'}))
-        is None
+        kind("a.xlsx", _package("xlsx", {sheet: "<c><f>IFERROR(SUM(B2:B9)/C2,0)</f></c>"}))
+        == "xlsx"
     )
-    assert kind("a.xlsx", _package("xlsx", {sheet: "<c><f>cmd|' /c calc'!A0</f></c>"})) is None
-    assert kind("a.xlsx", _package("xlsx", {"xl/externalLinks/externalLink1.xml": "<x/>"})) is None
-    # A chart's own workbook inside a presentation is checked as a workbook.
+    for formula in (
+        'WEBSERVICE("https://x")',
+        'HYPERLINK("https://x/?"&A1)',
+        'IMAGE("https://x")',
+        "cmd|' /c calc'!A0",
+        "[1]Sheet1!A1",
+    ):
+        assert kind("a.xlsx", _package("xlsx", {sheet: f"<c><f>{formula}</f></c>"})) is None, (
+            formula
+        )
+    for part in (
+        "xl/externalLinks/externalLink1.xml",
+        "xl/connections.xml",
+        "xl/queryTables/q1.xml",
+        "customXml/item1.bin",
+    ):
+        assert kind("a.xlsx", _package("xlsx", {part: "<x/>"})) is None, part
+    pres = '<p:sld xmlns:p="p" xmlns:a="a"><a:hlinkClick action="ppaction://program"/></p:sld>'
+    assert kind("a.pptx", _package("pptx", {"ppt/slides/slide1.xml": pres})) is None
+    # A chart's own workbook inside a presentation is checked as a workbook, within one budget.
     chart_book = _package("xlsx", {sheet: "<c><v>42</v></c>"})
     assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": chart_book})) == "pptx"
     macro_book = _package("xlsx", {"xl/vbaProject.bin": b"\x00"})
     assert kind("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": macro_book})) is None
-    # PDF: scripts and actions, even written with #xx escapes; the text is read for the checks.
-    assert "1.234,50" in fl.inspect("a.pdf", PDF, POLICY).text
-    end = PDF.rindex(b"%%EOF")
-    for action in (b"/JavaScript", b"/J#61vaScript", b"/Launch", b"/OpenAction", b"/EmbeddedFile"):
-        bad_pdf = PDF[:end] + b"9 0 obj << /S " + action + b" >> endobj\n" + PDF[end:]
-        assert kind("a.pdf", bad_pdf) is None, action
-    # CSV: no cell a spreadsheet would run.
+    big = _package("xlsx", {sheet: "<c>" + "0" * (fl.MAX_UNPACKED // 2) + "</c>"})
+    books = {f"ppt/embeddings/Book{i}.xlsx": big for i in range(3)}
+    assert fl.inspect("a.pptx", _package("pptx", books), POLICY).reason == "too large once unpacked"
+
+    # PDF: what the reader decodes (escaped names, object streams) is walked from the trailer.
+    checked = fl.inspect("a.pdf", PDF, POLICY)
+    assert checked.kind == "pdf" and "1.234,50" in checked.text
+    ok = _pdf_with(
+        lambda w: _link(
+            w,
+            {
+                NameObject("/S"): NameObject("/URI"),
+                NameObject("/URI"): TextStringObject("https://ok.example/"),
+            },
+        )
+    )
+    checked = fl.inspect("a.pdf", ok, POLICY)
+    assert checked.kind == "pdf" and "https://ok.example/" in checked.text
+    for change in (
+        lambda w: _link(
+            w,
+            {
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("app.alert(1)"),
+            },
+        ),
+        lambda w: w._root_object.update({
+            NameObject("/Names"): DictionaryObject({NameObject("/JavaScript"): DictionaryObject()})
+        }),
+        lambda w: w.add_attachment("a.txt", b"x"),
+        lambda w: w.encrypt(""),
+        lambda w: _link(w, {NameObject("/S"): NameObject("/Launch")}),
+        lambda w: _link(
+            w,
+            {
+                NameObject("/S"): NameObject("/URI"),
+                NameObject("/URI"): TextStringObject("file:///etc/passwd"),
+            },
+        ),
+        lambda w: w._root_object.update({
+            NameObject("/OpenAction"): w._add_object(
+                DictionaryObject({NameObject("/S"): NameObject("/JavaScript")})
+            )
+        }),
+    ):
+        assert kind("a.pdf", _pdf_with(change)) is None
+
+    # CSV: no cell a spreadsheet would run, whatever the separator.
     assert kind("a.csv", b"a;b\n-12,5;-3%\nx;-\n") == "csv"
-    for cell in ("=1+1", "+39 06 1234", "@SUM(A1)", "-2+3+cmd|' /c calc'!A0"):
-        assert kind("a.csv", f'a\n"{cell}"\n'.encode()) is None, cell
+    for line in (
+        "=1+1",
+        "+39 06 1234",
+        "@SUM(A1)",
+        "-2+3+cmd|' /c calc'!A0",
+        'a;=HYPERLINK("https://x")',
+        "a\t=1",
+        "sep=;",
+    ):
+        assert (
+            kind("a.csv", f"a\n{line}\n".encode() if line != "sep=;" else b"sep=;\na;b\n") is None
+        ), line
+    # PNG: text chunks are taken out.
+    png = _png_with_text()
+    checked = fl.inspect("c.png", png, POLICY)
+    assert checked.kind == "png" and checked.data is not None
+    assert b"tEXt" in png and b"tEXt" not in checked.data and checked.data.endswith(png[-12:])
+
+
+def _png_with_text() -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        )
+
+    head = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", head)
+        + chunk(b"tEXt", b"Comment\x00AKIAIOSFODNN7EXAMPLE")
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
 
 
 async def test_a_read_stops_past_the_cap_even_when_the_listing_said_less() -> None:
