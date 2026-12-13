@@ -1,13 +1,17 @@
 """The MCP servers of an agent, as seen in one session.
 
 - Clients are reused per (server, credential) for a few minutes, so a conversation does not
-  re-handshake on every step; tool lists are cached for a minute.
+  re-handshake on every step; so are tool lists (``TOOLS_TTL``), each kept for one server, as it
+  is configured, and one credential (and, for a delegated connector, one person): a list is never
+  reused for another caller, and the grants filter it at every turn. A failed call forgets the
+  list it came from, and so does a change to the application's servers.
 - A server that does not answer drops its tools for this turn; the agent goes on without them.
 - Two servers exposing the same tool name is a configuration error (calls would be ambiguous).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -33,6 +37,10 @@ log = logging.getLogger("evokai.mcp")
 
 SLOW_MS = 2_000
 """A server that takes longer than this to list its tools is reported as slow."""
+TOOLS_TTL = 300
+"""Seconds a server's tool list is reused for the same credential. A list could take seconds to
+fetch (a server that checks the person's token): it was fetched again every minute, so on the first
+turn of most conversations."""
 RECHECK = timedelta(minutes=10)
 """How often a server's unchanged listing is written down (status and latency)."""
 
@@ -99,6 +107,9 @@ class Toolbox:
     meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     """The ``_meta`` of each server's calls, by server (servers with ``auth: secret``: the
     conversation, so a capability worker keeps its browser or pod per conversation)."""
+    stale: dict[str, Any] = field(default_factory=dict)
+    """By tool name, what forgets the cached list the tool came from (a failed call: the server
+    may have changed its tools)."""
 
     def names(self) -> set[str]:
         """Tool names.
@@ -149,6 +160,9 @@ class Toolbox:
                 "mcp_call_failed",
                 extra={"server": client.name, "tool": name, "error": type(e).__name__},
             )
+            forget = self.stale.get(name)
+            if forget is not None:
+                forget()
             return ToolResult(ok=False, text="Error: the tool did not answer.")
 
 
@@ -177,7 +191,12 @@ class McpRegistry:
         self.shared = shared
         self._servers: TtlCache[str, list[m.McpServerRecord]] = TtlCache(200, 30)
         self._clients: TtlCache[tuple[str, str], McpClient] = TtlCache(1_000, 300)
-        self._tools: TtlCache[tuple[str, str], list[McpTool]] = TtlCache(1_000, 60)
+        self._tools: TtlCache[tuple[str, ...], list[McpTool]] = TtlCache(1_000, TOOLS_TTL)
+        self._generation: dict[str, int] = {}
+        """By application: bumped when its servers change (``forget``), so no list read before
+        the change is used after it."""
+        self._notes: set[asyncio.Task[None]] = set()
+        """Listings being written down for the console (``_seen``), not awaited by the turn."""
         self._connectors: dict[str, tuple[str, Any]] = {}
         """Connector servers by id: (configuration hash, connector). Built once, kept while the
         configuration is the same."""
@@ -320,12 +339,13 @@ class McpRegistry:
                         "evokai/conversation": conversation,
                         "evokai/token": token,
                     }
-                tools = self._tools.get((server.id, cred_key))
+                key = self._tools_key(server, cred_key, subject)
+                tools = self._tools.get(key)
                 if tools is None:
                     started = time.perf_counter()
                     tools = await client.list_tools()
-                    self._tools.set((server.id, cred_key), tools)
-                    await self._seen(server, tools, round((time.perf_counter() - started) * 1000))
+                    self._tools.set(key, tools)
+                    self._note(server, tools, round((time.perf_counter() - started) * 1000))
             except Exception as e:
                 log.warning("mcp_unavailable", extra={"server": name, "error": type(e).__name__})
                 box.unavailable.append(name)
@@ -350,7 +370,36 @@ class McpRegistry:
                 owner[tool_name] = name
                 box.tools.append(replace(t, name=tool_name, server=name))
                 box.routes[tool_name] = (client, t.name)
+                box.stale[tool_name] = lambda k=key: self._tools.pop(k)
         return box
+
+    def _tools_key(
+        self, server: m.McpServerRecord, cred_key: str, subject: str | None
+    ) -> tuple[str, ...]:
+        """Whose tool list a cached one is.
+
+        This server as configured now, this credential (for a delegated connector, this person
+        too), since the application's last server change.
+
+        Returns:
+            The cache key.
+        """
+        config = _h(
+            json.dumps(
+                [server.url, server.auth, server.connector, server.config, server.worker],
+                sort_keys=True,
+                default=str,
+            )
+        )
+        person = (subject or "") if server.connector else ""
+        gen = str(self._generation.get(server.application_id, 0))
+        return (server.id, config, cred_key, _h(person), gen)
+
+    def _note(self, server: m.McpServerRecord, tools: list[McpTool], latency_ms: int) -> None:
+        """Write a listing down for the console while the turn goes on (``_seen``)."""
+        task = asyncio.ensure_future(self._seen(server, tools, latency_ms))
+        self._notes.add(task)
+        task.add_done_callback(self._notes.discard)
 
     async def _worker_token(
         self,
@@ -421,8 +470,9 @@ class McpRegistry:
             log.warning("mcp_seen_failed", extra={"server": server.name, "error": type(e).__name__})
 
     def forget(self, application_id: str) -> None:
-        """Re-read an application's servers on next use (after an admin change)."""
+        """Re-read an application's servers, and their tool lists, on next use (after a change)."""
         self._servers.pop(application_id)
+        self._generation[application_id] = self._generation.get(application_id, 0) + 1
 
 
 def _aware(value: datetime) -> datetime:

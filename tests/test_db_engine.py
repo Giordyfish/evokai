@@ -1,4 +1,5 @@
-"""The engine's round trips: reads without a transaction, a ping only for an idle connection."""
+"""The engine's round trips: reads without a transaction, one-statement writes without one, a
+ping (one round trip) only for an idle connection, the pool's last used connection first."""
 
 from __future__ import annotations
 
@@ -97,7 +98,7 @@ async def test_a_connection_used_recently_is_not_pinged_an_idle_one_is(tmp_path:
                 await s.execute(sa.text("SELECT 1"))
             idle = [sql for sql, _ in trips.calls]
         assert recent == ["SELECT 1"]
-        assert ";" in idle and idle[-1] == "SELECT 1"
+        assert idle == [";", "SELECT 1"]  # the ping is one round trip, no BEGIN and ROLLBACK
     finally:
         await db.close()
 
@@ -131,4 +132,47 @@ async def test_zero_checks_every_connection_as_before() -> None:
     await db.close()
     db = Database(Settings(database_url=url))
     assert db.engine.pool._pre_ping is False
+    await db.close()
+
+
+@postgres_only
+async def test_a_write_of_one_statement_is_one_round_trip_and_commits(tmp_path: Path) -> None:
+    db = _db(tmp_path)
+    t = await _table(db)
+    try:
+        with counting() as trips:
+            for _ in range(2):  # the second time, the statement is prepared
+                trips.reset()
+                trips.active = True
+                async with db.write() as s:
+                    await s.execute(t.insert().values(x=2))
+                trips.active = False
+            assert trips.count == 1
+        async with db.read() as s:
+            assert sorted((await s.execute(sa.select(t.c.x))).scalars()) == [1, 2, 2]
+        with pytest.raises(RuntimeError):
+            async with db.write() as s:
+                await s.execute(t.insert().values(x=3))
+                raise RuntimeError("after the statement")
+        async with db.read() as s:
+            # One statement commits as it runs (what ``write`` is for: a single statement).
+            assert 3 in set((await s.execute(sa.select(t.c.x))).scalars())
+    finally:
+        await _drop(db, t)
+
+
+async def test_the_pool_hands_out_its_last_used_connection_and_keeps_statements() -> None:
+    db = Database(Settings(database_url="postgresql://u:p@db/x"))
+    pool = db.engine.pool
+    assert pool._pool.use_lifo is True  # type: ignore[attr-defined]
+    assert (pool.size(), pool._max_overflow) == (10, 10)  # type: ignore[attr-defined]
+    await db.close()
+    db = Database(
+        Settings(
+            database_url="postgresql://u:p@db/x",
+            database_pool_size=3,
+            database_max_overflow=1,
+        )
+    )
+    assert (db.engine.pool.size(), db.engine.pool._max_overflow) == (3, 1)  # type: ignore[attr-defined]
     await db.close()
