@@ -940,6 +940,14 @@ class TurnGuard:
                 {**event, "chart": {**chart, "data": ""}}, lambda t: pii.mask(t, types, declared)
             )
             return {**masked, "chart": {**masked["chart"], "data": data}}
+        made = event.get("file")
+        if event.get("type") == "file" and isinstance(made, dict):
+            # The id is the key a fresh link is asked with: masking would lose the file. The name
+            # is the person's to read, masked like any text.
+            return {
+                **event,
+                "file": {**made, "name": pii.mask(str(made.get("name") or ""), types, declared)},
+            }
         return pii.transform_any(event, lambda t: pii.mask(t, types, declared))
 
     # output

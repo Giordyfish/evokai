@@ -133,7 +133,7 @@ export const FILE_LINK_MARGIN_S = 15
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
  * seconds). Past it, ask for a fresh link (`EvokaiSession.fileLink`).
  */
-export function fileLinkFresh(file: Pick<MadeFile, 'expiresAt'>, now = Date.now(), margin = FILE_LINK_MARGIN_S): boolean {
+export function fileLinkFresh(file: MadeFile | Pick<MadeFile, 'expiresAt'>, now = Date.now(), margin = FILE_LINK_MARGIN_S): boolean {
   return typeof file.expiresAt === 'number' && file.expiresAt - now / 1000 > margin
 }
 
@@ -474,7 +474,7 @@ export class EvokaiSession {
    */
   async fileHref(file: MadeFile): Promise<string> {
     const known = this.links.get(file.id)
-    const best = known && known.expiresAt > file.expiresAt ? known : file
+    const best = known && (known.expiresAt ?? 0) > (file.expiresAt ?? 0) ? known : file
     const link = fileLinkFresh(best) ? best : await this.fileLink(file.id)
     return link.path ? joinUrl(this.baseUrl, link.path) : (link.url ?? joinUrl(this.baseUrl, `/v1/files/${encodeURIComponent(file.id)}`))
   }

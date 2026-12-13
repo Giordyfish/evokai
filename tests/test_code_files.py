@@ -796,6 +796,39 @@ async def test_a_file_stays_in_the_conversation_and_gets_a_fresh_link(env: Env) 
     assert got.status_code == 200 and got.content == XLSX
 
 
+async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(env: Env) -> None:
+    """pii.history masks the name like any text, never the id a fresh link is asked with."""
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    hexes = {"name": "ticket", "label": "TICKET", "match": [{"pattern": r"[0-9a-f]{8}"}]}
+    await env.svc.store.applications.update(
+        env.app_id, defaults={**(app.defaults or {}), "identifiers": [hexes]}
+    )
+    r = await env.client.put(
+        "/agent/v1/admin/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    fake = FakeKept(delivered=[OutputFile("Report 1a2b3c4d.xlsx", "application/x", data=XLSX)])
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["Ecco il file."])
+    tok = await env.token()
+    live = await env.chat(tok["token"], text="fammi un excel")
+    (made,) = [e["file"] for e in live if e["type"] == "file"]
+    await env.settled(tok["conversationId"])
+    auth = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+    r = await env.client.get("/agent/v1/session/conversation", headers=auth)
+    stored = next(
+        e["file"] for x in r.json()["messages"] for e in x["events"] if e["type"] == "file"
+    )
+    assert stored["id"] == made["id"] and stored["name"] == "Report [TICKET].xlsx"
+    r = await env.client.post(f"/agent/v1/session/files/{stored['id']}/link", headers=auth)
+    assert r.status_code == 200, r.text
+    # The events kept for a reconnecting client carry no link either: it asks for one.
+    r = await env.client.get("/agent/v1/session/events", params={"after": 0}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert "file" in r.text and "/v1/files/" not in r.text and "expiresAt" not in r.text
+
+
 async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> None:
     fake = FakeKept()
     await _enable(env, fake)  # code on, files off

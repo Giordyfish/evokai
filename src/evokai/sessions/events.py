@@ -21,6 +21,24 @@ log = logging.getLogger("evokai.events")
 Listener = Callable[[dict[str, Any]], None]
 
 
+def without_link(event: dict[str, Any]) -> dict[str, Any]:
+    """A ``file`` event as it is stored: without its signed link, a credential that expires.
+
+    A client replaying it asks for a fresh link (``POST /v1/session/files/{id}/link``).
+
+    Returns:
+        The event to store.
+    """
+    made = event.get("file")
+    if event.get("type") != "file" or not isinstance(made, dict):
+        return event
+    return {**event, "file": {k: v for k, v in made.items() if k not in LINK_KEYS}}
+
+
+LINK_KEYS = frozenset({"path", "url", "expiresAt"})
+"""What a stored ``file`` event leaves out."""
+
+
 class SessionChannel:
     """One per active session in this process.
 
@@ -76,7 +94,8 @@ class SessionChannel:
         e = {**event, "turnId": turn_id, "seq": self.seq}
         self._recent.append(e)
         if self.persist:
-            self._pending.append(self.persist_filter(e) if self.persist_filter else e)
+            kept = without_link(e)
+            self._pending.append(self.persist_filter(kept) if self.persist_filter else kept)
         for fn in list(self._listeners):
             try:
                 fn(e)
