@@ -8,6 +8,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- A turn that reaches its tool-call cap (`max_tool_calls_per_turn`) no longer ends on the canned «maximum number of
+  steps» sentence when the model already has what it needs: Evokai makes one last model call with function tools
+  disabled (`tool_choice: none`; pydantic-ai keeps or drops the declarations as each provider needs) and without
+  the provider's built-in tools, plus a note that no more tools can be called, so the model answers with what the
+  tools returned and says what is missing. The cap stays a hard bound: if that call asks for a tool anyway, nothing
+  runs (`finalCallRefused` in the trace). The canned sentence is now the fallback when the last call fails
+  (`finalCallFailed`) or answers nothing, and a voice turn says it aloud. An answered or fallen-back last call ends the
+  turn with reason `max_steps` as before (a cap, the guard or a cancellation during it end the turn as they always
+  do); the trace carries `finalCall`. On Anthropic a changed `tool_choice` re-writes the prompt cache of that one call.
+  `detect_loops` with `action: stop`, server runs and subagents are unchanged.
+
 ## [0.9.3] - 2026-12-13
 
 ### Added
