@@ -38,16 +38,21 @@ async def together(*aws: Awaitable[Any]) -> tuple[Any, ...]:
     return tuple(t.result() for t in tasks)
 
 
-async def all_of(*aws: Awaitable[Any]) -> None:
+async def all_of(*aws: Awaitable[Any]) -> tuple[Any, ...]:
     """Await all of ``aws`` at once, each to its end whatever the others do.
 
-    For writes that must all happen: one failing does not stop the others, and the first
-    failure in the order given is raised once all have ended.
+    For writes that must all happen: one failing does not stop the others, a cancelled caller
+    does not stop them either (they finish on their own), and the first failure in the order
+    given is raised once all have ended.
+
+    Returns:
+        Their results, in the order given.
     """
-    results = await asyncio.gather(*aws, return_exceptions=True)
+    results = await asyncio.shield(asyncio.gather(*aws, return_exceptions=True))
     for r in results:
         if isinstance(r, BaseException):
             raise r
+    return tuple(results)
 
 
 async def cancel(*tasks: asyncio.Future[Any] | None) -> None:

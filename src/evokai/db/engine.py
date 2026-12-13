@@ -13,6 +13,7 @@ connections that each prepare every statement again.
 
 from __future__ import annotations
 
+import contextlib
 import ssl
 import time
 from collections.abc import AsyncGenerator
@@ -288,12 +289,12 @@ class Database:
         async def one() -> Any:
             return await self.engine.connect().start()
 
-        try:
-            opened = await asyncio.gather(*(one() for _ in range(connections)))
-            for c in opened:
-                await c.close()
-        except Exception:  # a start must not fail on this: the first request connects as before
-            return
+        # A start must not fail on this: the first request connects as before.
+        opened = await asyncio.gather(*(one() for _ in range(connections)), return_exceptions=True)
+        for c in opened:
+            if not isinstance(c, BaseException):
+                with contextlib.suppress(Exception):
+                    await c.close()
 
     async def create_all(self) -> None:
         """For tests and SQLite dev; production uses the Alembic migrations."""

@@ -270,11 +270,8 @@ class TurnRun:
     """The last of the messages being stored while the turn goes on (``TurnEngine._add`` with
     ``later``), each after the one before: awaited before the turn reads its messages again."""
     writes: list[asyncio.Future[Any]] = field(default_factory=list)
-    """The turn's row and its usage records, written while the turn goes on: awaited before the
-    caps are read again and before the turn's row is updated at its end."""
-    caps_ahead: tuple[asyncio.Future[Any], int] | None = None
-    """The caps read as the turn started, and what the turn had cost then: the first model call
-    uses them when nothing has cost since (``TurnEngine._before_call``)."""
+    """The usage records of the turn's model calls, written while the turn goes on: awaited
+    before the caps are read again and before ``done``."""
 
 
 class _Cancelled(Exception):
@@ -403,7 +400,6 @@ class TurnEngine:
         if session is None and await self.store.sessions.exists(c.conversation_id):
             raise NotFound("This conversation has expired.", code="expired_conversation")
         created = session is None
-        writes: list[asyncio.Future[Any]] = []
         storage = (
             (session.storage_mode if session else c.storage_mode) or app.storage_mode or "evokai"
         )
@@ -478,12 +474,12 @@ class TurnEngine:
                 thread_id = (await self.store.sessions.thread(session.id)).id
             sid = session.id
             retitle = keeps_content and session.title == DEFAULT_TITLE and bool(first_text)
-            # The turn's row is written while the turn goes on (its end waits for it); the title
-            # and the channel's last event number (first use in this process) together.
-            writes.append(started(self.store.turns.start(who, sid, inp.mode, turn_id)))
+            # The turn's row, the title and the channel's last event number (first use in this
+            # process) together.
             channel, handle, *_ = await together(
                 self.hub.get(sid, persist=keeps_content),
                 self.turns.begin(turn_id, sid, c.subject),
+                self.store.turns.start(who, sid, inp.mode, turn_id),
                 *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
             )
         threads = self._threads(storage, who, session.id, thread_id, inp)
@@ -512,7 +508,6 @@ class TurnEngine:
             who=who,
             app=app,
             created=created,
-            writes=writes,
         )
 
     async def _rewrite_check(
@@ -994,8 +989,8 @@ class TurnEngine:
                 w.stop()
             if said_waiting := sum(w.said for w in waits):
                 run.timings["waitPhrases"] = said_waiting  # how many, for the turn's record
-            # Its last messages (a turn that stopped early), its row and the usage of its calls are
-            # stored before ``done``: the next turn's caps count this one's spend, as before.
+            # Its last messages (a turn that stopped early) and the usage of its calls are stored
+            # before ``done``: the next turn's caps count this one's spend, as before.
             writes, run.writes = run.writes, []
             try:
                 await all_of(self._stored(run), *writes)
@@ -1031,6 +1026,7 @@ class TurnEngine:
                 voice_span["span"].set(segments=said["n"])
                 if said["dropped"]:
                     voice_span["span"].set(markupDropped=said["dropped"])
+            guard.settle()  # its personal data events belong in the trace
             trace_row = self._finish_trace(run, inp)
             # From here the turn has answered: its messages are stored, what is left is persisting
             # its security events, its usage, its trace, its last events and its row, all
@@ -1107,13 +1103,49 @@ class TurnEngine:
             await cancel(*prep.values())
 
     def _prepare(self, run: TurnRun, inp: TurnInput, prep: dict[str, Any]) -> None:
-        """Start what the turn reads besides the conversation: tools, skills, prompt, memory.
+        """Start the reads a turn makes whatever the person wrote: credential, skills, prompt.
 
-        None of it depends on the person's message or on what the turn writes before using it,
-        so it is read while the input is checked and the message stored (each was awaited after
-        the other before). Each is awaited where it was, so a failure surfaces at the same point;
-        a turn that ends before (a refusal, an expired confirmation) cancels them.
+        None of it depends on the message or writes anything, so it is read while the input is
+        checked and the message stored (each was awaited after the other before). Each is awaited
+        where it was, so a failure surfaces at the same point; a turn that ends before (a refusal,
+        an expired confirmation) cancels them. What calls out or may write (the MCP servers, the
+        prompt modules' pins, recall) starts only once the input is accepted (``_accepted``).
         """
+        agent, claims = run.agent, inp.principal.claims
+        after = self._after(prep)
+        prep["credential"] = after(None, lambda: self._credential(claims))
+        prep["skills"] = after("credential", lambda: self._skills(run.app.id, agent, run.grants))
+        prep["instructions"] = after("skills", lambda: self._instructions(run.app.id, agent))
+        if run.storage == "evokai" and self.memory is not None:
+            prep["memory"] = after(None, lambda: self.memory.state(run.app, run.who))
+
+    @staticmethod
+    def _after(
+        prep: dict[str, Any],
+    ) -> Callable[[str | None, Callable[[], Awaitable[Any]]], asyncio.Future[Any]]:
+        """A starter of reads that run after another one of ``prep``.
+
+        Returns:
+            ``after(key, read)``: ``read`` started once ``prep[key]`` has ended (its own reader
+            raises its failure). The reads go in short lines, each on one pooled connection at a
+            time, so a turn holds few connections however many it reads.
+        """
+
+        def after(key: str | None, read: Callable[[], Awaitable[Any]]) -> asyncio.Future[Any]:
+            async def then() -> Any:
+                if key is not None:
+                    with contextlib.suppress(Exception):
+                        await prep[key]
+                return await read()
+
+            return started(then())
+
+        return after
+
+    def _accepted(self, run: TurnRun, inp: TurnInput, prep: dict[str, Any]) -> None:
+        """Start, once the turn's input is accepted, the tools and the prompt modules."""
+        if "toolbox" in prep:
+            return
         agent, claims = run.agent, inp.principal.claims
 
         async def toolbox() -> Toolbox:
@@ -1130,22 +1162,8 @@ class TurnEngine:
                 worker_calls=self.settings.worker_model_calls,
             )
 
-        def after(key: str | None, read: Callable[[], Awaitable[Any]]) -> asyncio.Future[Any]:
-            # Read after ``key``: the reads ahead go in two lines, each on one pooled connection
-            # at a time, so a turn holds few connections however many it reads.
-            async def then() -> Any:
-                if key is not None:
-                    with contextlib.suppress(Exception):  # its own reader raises it
-                        await prep[key]
-                return await read()
-
-            return started(then())
-
-        now = self.now()
-        prep["credential"] = after(None, lambda: self._credential(claims))
+        after = self._after(prep)
         prep["toolbox"] = started(toolbox())
-        prep["skills"] = after("credential", lambda: self._skills(run.app.id, agent, run.grants))
-        prep["instructions"] = after("skills", lambda: self._instructions(run.app.id, agent))
         prep["modules"] = after(
             "instructions",
             lambda: resolve_modules(
@@ -1155,14 +1173,6 @@ class TurnEngine:
         prep["kbs"] = after("modules", lambda: self._knowledge_bases(run))
         if agent.handoff_to:
             prep["targets"] = after("kbs", lambda: self._handoff_targets(run))
-        # The caps before the first model call: used by it unless something this turn did before
-        # (compaction, an embedding) has cost since (``_before_call``).
-        prep["caps"] = after(
-            None, lambda: cap_state(self.store, run.app, run.who, now, claims.limits)
-        )
-        if run.storage == "evokai" and self.memory is not None:
-            prep["memory"] = after("caps", lambda: self.memory.state(run.app, run.who))
-        run.caps_ahead = (prep["caps"], run.cost_micro_usd)
 
     async def _turn(
         self,
@@ -1285,8 +1295,8 @@ class TurnEngine:
             if run.markup is not None:
                 # A person cannot write cues for the agent: their markup reaches it inert.
                 text = user_text = run.markup.neutralise(text)
-            # Recall reads with the checked message: while the message is stored.
-            prep["recall"] = started(self._recall_if_on(run, guard, prep, user_text, shown))
+            # Accepted: the tools and the prompt modules are read while the message is stored.
+            self._accepted(run, inp, prep)
             if pending:
                 content += [
                     _result(
@@ -1311,8 +1321,8 @@ class TurnEngine:
             message_id = await self._add(run, role="user", content=content, text=text)
             await self._keep_files(run, inp, message_id)
 
-        if "recall" not in prep:
-            prep["recall"] = started(self._recall_if_on(run, guard, prep, user_text, shown))
+        self._accepted(run, inp, prep)
+        prep["recall"] = started(self._recall_if_on(run, guard, prep, user_text, shown))
 
         # 2. Tools: the app's (as the user) and our own. If an app server does not answer, the agent
         # goes on without it.
@@ -1984,16 +1994,12 @@ class TurnEngine:
             })
             raise StopRun("guard")
         claims = inp.principal.claims
-        if run.writes:
-            # The usage of the previous calls is stored before the caps are read again.
-            writes, run.writes = run.writes, []
-            await all_of(*writes)
-        caps = None
-        ahead, run.caps_ahead = run.caps_ahead, None
-        if ahead is not None and run.cost_micro_usd == ahead[1]:
-            caps = await ahead[0]  # read while the turn started: nothing spent since
-        if caps is None:
-            caps = await cap_state(self.store, run.app, run.who, self.now(), claims.limits)
+        # The usage of the previous calls is stored before the caps are read again, and the
+        # messages before this call (a failed write stops the turn here, as it did when written).
+        writes = list(run.writes)
+        await all_of(self._stored(run), *writes)
+        run.writes = [w for w in run.writes if w not in writes]
+        caps = await cap_state(self.store, run.app, run.who, self.now(), claims.limits)
         rs.extra["caps"] = caps
         if inp.evaluation:
             used = await self.store.usage.eval_spend(run.app.id, self.now())
@@ -3408,7 +3414,7 @@ class TurnEngine:
     ) -> None:
         """Store a message once the one before it is stored (a failure stops the ones after)."""
         if before is not None:
-            await before
+            await asyncio.shield(before)
         assert isinstance(run.threads, EvokaiThreads)  # ruff: ignore[assert] (``_add`` checks)
         await run.threads.add(msg, run.turn_id, message_id=msg_id)
 
@@ -3416,7 +3422,8 @@ class TurnEngine:
     async def _stored(run: TurnRun) -> None:
         """Wait for the messages being stored (``_add`` with ``later``); raises a failed write."""
         if run.stored is not None:
-            await run.stored
+            # Shielded: a turn stopped while it waits does not stop the writes.
+            await asyncio.shield(run.stored)
 
     def _stored_parts(self, run: TurnRun, events: list[Any] | None) -> list[Any] | None:
         """What is stored of a message's parts.

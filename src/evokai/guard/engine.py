@@ -240,6 +240,13 @@ class TurnGuard:
             },
         )
 
+    def settle(self) -> None:
+        """Record the personal data the turn met as events and trace spans.
+
+        Called before the turn's trace is closed; ``flush`` then stores the events.
+        """
+        self._pii_events()
+
     async def flush(self) -> None:
         """Store the turn's events (failures are logged, never raised)."""
         self._pii_events()

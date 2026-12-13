@@ -20,7 +20,7 @@ from evokai.agents.modules import (
 from evokai.api.deps import server_app, services
 from evokai.assistant.privacy import own_subject
 from evokai.audio.choice import SpeechChoice, check_speech, speech_view
-from evokai.core.aio import together
+from evokai.core.aio import all_of
 from evokai.core.caps import CapSpec, caps_of, currency_of, rate_of, zone_of
 from evokai.core.caps import window as cap_window
 from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound
@@ -294,7 +294,8 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
             await svc.memory.set_consent(application, who, body.memoryConsent, "token")
         return await svc.memory.state(application, who)
 
-    caps, state, *_ = await together(
+    # Each runs to its end whatever the others do (a failure is raised once all have ended).
+    caps, state, *_ = await all_of(
         cap_state(
             svc.store,
             application,

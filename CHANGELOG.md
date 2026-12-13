@@ -22,18 +22,20 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - A turn answers sooner: fewer database waits before the first text and before `done`, and none of the writes the
   person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between Vita's app and its
-  database), a warm second message, 0.9.1 then now: started 194 to 76 ms, first text 562 to 183 ms, `done` 875 to
-  235 ms (round trips 8, 23, 36 to 5, 16, 19); a message with a tool call: started 337 to 76 ms, first text 1047 to
-  232 ms, `done` 1360 to 283 ms. One chat message 47 to 29 round trips, `POST /v1/session-tokens` 11 to 6. Nothing
+  database), a warm second message, 0.9.1 then now: started 194 to 76 ms, first text 562 to 208 ms, `done` 875 to
+  260 ms (round trips 8, 23, 36 to 5, 16, 19); a message with a tool call: started 337 to 76 ms, first text 1047 to
+  287 ms, `done` 1360 to 339 ms. One chat message 47 to 29 round trips, `POST /v1/session-tokens` 11 to 6. Nothing
   else changes: the same checks of keys, revocations and grants on every request, the same rows, in the same order.
-  - The reads a turn needs (grants and conversation, credential, skills, modules, caps, memory, history) are made
+  - The reads a turn needs (grants and conversation, credential, skills, instructions, memory, history) are made
     together on at most a few connections instead of one after another; a conversation, its turn count and its
-    thread come in one read.
+    thread come in one read. What calls out or may write (the MCP servers, the prompt modules, recall) still starts
+    only once the person's message is accepted, and the caps are read right before each model call as before.
   - One-statement writes run without a transaction (one round trip instead of three); a message and its
     conversation's `updated_at` are one statement, and so are a new conversation and its thread.
   - The messages between model steps and the usage of each call are stored in order in the background; the turn
-    waits for them before the caps are read again and before `done`. The trace, the security events and the turn's
-    events are written right after `done`; the response ends once they are stored.
+    waits for them before the caps are read again and before `done`, and a stopped turn no longer cancels them. The
+    trace, the security events and the turn's events are written right after `done`; the response ends once they
+    are stored.
   - The pool hands out its most recently used connection (prepared statements are kept: 500 per connection) and
     checks an idle one with one round trip instead of three.
 - An MCP server's tool list is reused for five minutes (was one) for the same server, as configured, and the same

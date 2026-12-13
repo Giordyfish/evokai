@@ -292,3 +292,34 @@ async def test_a_new_conversation_is_stored_as_the_orm_stored_it(env: Env) -> No
     }
     assert threads == [(sess.id,)]
     assert sess.created_at is not None and sess.status == "active" and sess.last_seq == 0
+
+
+async def test_the_trace_holds_the_personal_data_events_stored_after_done(env: Env) -> None:
+    head = {"Authorization": f"Bearer {env.admin_key}"}
+    r = await env.client.put(
+        "/agent/v1/admin/security", json={"modes": {"pii.model": "enforce"}}, headers=head
+    )
+    assert r.status_code == 200, r.text
+    env.script.add("function:primary", ["Fatto."])
+    tok = await env.token()
+    events = await env.chat(tok["token"], text="Cerca il cliente RSSMRA85T10A562S")
+    async with env.svc.db.session() as s:
+        trace = await s.get(m.Trace, events[-1]["turnId"])
+    assert trace is not None and trace.guard_events >= 1
+    assert any(x.get("name") == "guard pii.model" for x in trace.spans)
+
+
+async def test_writes_go_on_when_whoever_waits_for_them_is_cancelled() -> None:
+    done: list[str] = []
+
+    async def write(name: str) -> None:
+        await asyncio.sleep(0.02)
+        done.append(name)
+
+    waiter = asyncio.ensure_future(all_of(write("usage"), write("message")))
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    await asyncio.sleep(0.05)
+    assert sorted(done) == ["message", "usage"]
