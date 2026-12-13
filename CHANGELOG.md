@@ -8,12 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-13
+
 ### Added
 
 - `batch_tool_calls` (agent, off by default): the model may ask for several tools in one step. Its prompt says that
   calls that do not need each other's results can go together (the data and a page whose path it knows), so a data
-  question that reads and navigates needs one model call less (about a second); the read-only calls of an MCP server
-  next to each other in a step run at the same time. Every call passes the same checks as alone, in the model's order;
+  question that reads and navigates needs one model call less (about a second); the calls an MCP server marks
+  read-only (`readOnlyHint`), next to each other in a step, run at the same time. Server runs and subagents are
+  unchanged. Every call passes the same checks as alone, in the model's order;
   events, trace spans and results keep that order whatever answers first; a call that changes data or may wait for
   the person, a client tool, a connector, code and `run_code` still run alone; a Code Mode program is unchanged; a
   chart (`chart_from_tools`) shows only values read before its step. Off by default because the model then writes
