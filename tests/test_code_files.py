@@ -769,6 +769,33 @@ async def test_files_reach_the_person_with_a_link_only_they_get(env: Env) -> Non
     assert r.status_code == 404
 
 
+async def test_a_file_stays_in_the_conversation_and_gets_a_fresh_link(env: Env) -> None:
+    """A reloaded conversation shows the file where it was, without the link that has expired."""
+    fake = FakeKept()
+    await _enable(env, fake, **FILES)
+    env.script.add("function:primary", [Tool("code_run", {"code": "make()"})], ["Ecco il file."])
+    tok = await env.token()
+    await env.chat(tok["token"], text="fammi un excel")
+    await env.settled(tok["conversationId"])
+    auth = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+    r = await env.client.get("/agent/v1/session/conversation", headers=auth)
+    assert r.status_code == 200, r.text
+    # The parts in the order they were shown: the call, its file, then the answer's text.
+    shown = [e for x in r.json()["messages"] if x["role"] == "assistant" for e in x["events"]]
+    kinds = [e["type"] for e in shown]
+    assert "file" in kinds and kinds.index("file") < kinds.index("text"), kinds
+    stored = next(e["file"] for e in shown if e["type"] == "file")
+    # What the card needs, never the signed link (a credential that expires).
+    assert set(stored) == {"id", "name", "mediaType", "size"}
+    assert stored["name"] == "Vendite.xlsx" and stored["size"] == len(XLSX)
+    assert "/v1/files/" not in r.text
+    # Clicking it asks for a fresh link: the file downloads.
+    r = await env.client.post(f"/agent/v1/session/files/{stored['id']}/link", headers=auth)
+    assert r.status_code == 200, r.text
+    got = await env.client.get("/agent" + r.json()["path"])
+    assert got.status_code == 200 and got.content == XLSX
+
+
 async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> None:
     fake = FakeKept()
     await _enable(env, fake)  # code on, files off

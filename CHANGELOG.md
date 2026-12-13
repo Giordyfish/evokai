@@ -8,6 +8,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- A file the agent made stays in the conversation: the history keeps its card (`id`, `name`, `mediaType`, `size`, never the signed link), so a reloaded conversation or a panel opened again shows it, and a click asks for a fresh link. It was shown only live.
+
 ## [0.10.1] - 2026-12-13
 
 ### Fixed
