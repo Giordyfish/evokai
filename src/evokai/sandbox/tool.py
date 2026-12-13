@@ -295,6 +295,23 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[:limit]}\n[... {len(text) - limit} more]"
 
 
+_KERNEL_EXIT = re.compile(
+    r"An exception has occurred, use %tb to see the full traceback\.\s*SystemExit: ?[^\n]*\n?"
+    r"|[^\n]*UserWarning: To exit: use 'exit', 'quit', or Ctrl-D\.\n?"
+    r"|[ \t]*warn\(\"To exit: use 'exit', 'quit', or Ctrl-D\.\"[^\n]*\n?"
+)
+"""What a notebook kernel adds when code calls ``sys.exit``: noise, never the code's own words."""
+
+
+def quiet_exit(text: str) -> str:
+    """Leave out the kernel's own lines about ``sys.exit`` (the status is read on its own).
+
+    Returns:
+        The text without them.
+    """
+    return _KERNEL_EXIT.sub("", text) if "SystemExit" in text or "To exit:" in text else text
+
+
 def _scrub(text: str, guard: TurnGuard | None, hits: list[str]) -> str:
     """Remove secrets from an output, as ``output.secrets`` says.
 
@@ -328,11 +345,11 @@ def compose(ex: Execution, guard: TurnGuard | None, tool: str = TOOL_NAME) -> Co
     parts: list[str] = []
     if ex.timed_out:
         parts.append("The code did not finish in time and was stopped. Make it faster or smaller.")
-    stdout = _scrub(ex.stdout, guard, hits)
-    stderr = _scrub(ex.stderr, guard, hits)
-    if stdout:
+    stdout = _scrub(quiet_exit(ex.stdout), guard, hits)
+    stderr = _scrub(quiet_exit(ex.stderr), guard, hits)
+    if stdout.strip():
         parts.append(f"stdout:\n{_clip(stdout, MAX_STREAM_CHARS)}")
-    if stderr:
+    if stderr.strip():
         parts.append(f"stderr:\n{_clip(stderr, MAX_STREAM_CHARS)}")
     charts: list[dict[str, Any]] = []
     texts = 0

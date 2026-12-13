@@ -1,8 +1,9 @@
 """Build a PowerPoint deck (.pptx) from input files: bullets, key figures, tables, native charts.
 
-Args on stdin (JSON): {filename, title, subtitle?, locale?, accent?, slides: [title | section |
-bullets | kpis | table | chart | text]}. Figures come from references to the input files, never
-from the args. See references/spec.md.
+Args on stdin (JSON): {filename, title, subtitle?, locale?, accent?, slideCount?, slides: [title |
+section | bullets | kpis | table | chart | text]}. With slideCount the deck must have exactly that
+many slides, the title slide included, or nothing is written. Figures come from references to
+the input files, never from the args. See references/spec.md.
 """
 
 from __future__ import annotations
@@ -698,6 +699,27 @@ def build(args: dict[str, Any]) -> None:
             if notes:
                 for s in made or [deck.prs.slides[len(deck.prs.slides) - 1]]:
                     s.notes_slide.notes_text_frame.text = notes
+    count = len(deck.prs.slides)
+    want = args.get("slideCount")
+    if want is not None:
+        if isinstance(want, bool) or not isinstance(want, int) or not 1 <= want <= MAX_SLIDES:
+            data.problems.append(
+                f"slideCount: the number of slides the person asked for, 1 to {MAX_SLIDES}"
+            )
+        elif count != want:
+            split = (
+                " (a table over 12 rows continued on more slides)" if count > len(slides) else ""
+            )
+            data.problems.append(
+                f"slideCount: the person asked for {want} slides in all and the deck has {count}"
+                f"{split}, the title slide included. "
+                + (
+                    f"Remove or merge {count - want} so it has exactly {want}: the title slide is "
+                    "one of them."
+                    if count > want
+                    else f"Add {want - count} so it has exactly {want}."
+                )
+            )
     data.check()
     deck.finish()
 
@@ -709,7 +731,6 @@ def build(args: dict[str, Any]) -> None:
     buf = io.BytesIO()
     deck.prs.save(buf)
     path = write_output(filename, buf.getvalue())
-    count = len(deck.prs.slides)
     print(
         f"Wrote {path} ({len(buf.getvalue()) // 1024 + 1} KB): {count} slide(s) from "
         f"{len(slides)} slide specs. {data.placeholders} placeholder(s) resolved."

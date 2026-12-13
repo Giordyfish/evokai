@@ -93,6 +93,26 @@ def cell_value(value: object, col: Column, locale: str) -> object:
     return value
 
 
+def exact_numbers() -> None:
+    """Write numbers as Python reads them: ``987654.32``, not openpyxl's ``987654.3199999999``.
+
+    openpyxl writes a float with 16 significant digits, which shows the binary rounding of many
+    amounts in the file; ``repr`` is the shortest text that reads back to the same float.
+    """
+    import math
+
+    from openpyxl.cell import _writer
+
+    plain = _writer.safe_string
+
+    def safe_string(value: object) -> str:
+        if isinstance(value, float) and math.isfinite(value):
+            return repr(value)
+        return plain(value)
+
+    _writer.safe_string = safe_string
+
+
 def build(args: dict[str, object]) -> None:
     """Build the workbook and save it under output/.
 
@@ -104,6 +124,7 @@ def build(args: dict[str, object]) -> None:
     """
     from openpyxl import Workbook
 
+    exact_numbers()
     locale = check_locale(args.get("locale"))
     pal = palette(args.get("accent"))
     data = Data()

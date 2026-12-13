@@ -98,7 +98,7 @@ from evokai.engine.messages import (
 )
 from evokai.engine.models import USAGE_KIND as CAP_KIND
 from evokai.engine.models import RecordedModel
-from evokai.engine.state import RunState, Scope, StopRun
+from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope, StopRun
 from evokai.engine.subagents import EvokaiSubAgents
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.engine.workspace import NoLocalWorkspace
@@ -2115,8 +2115,9 @@ class TurnEngine:
                     deps=rs,
                     deferred_tool_results=results,
                     model_settings=cast(ModelSettings, model_settings),
-                    # One request more than before: the last call without tools at the cap.
-                    usage_limits=UsageLimits(request_limit=max_calls + 3),
+                    # One request more than before: the last call without tools at the cap; and
+                    # one for each skill_load the cap does not count.
+                    usage_limits=UsageLimits(request_limit=max_calls + 3 + FREE_SKILL_LOADS),
                 ) as ar:
                     async for node in ar:
                         if Agent.is_model_request_node(node):

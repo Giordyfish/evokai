@@ -7,6 +7,8 @@
   "subtitle": text?,             title slide
   "locale": "it" | "en"?,        default "it"
   "accent": "#RRGGBB"?,          bars, table headers, key figures, first chart series
+  "slideCount": number?,         the slides the person asked for, title slide included: the
+                                 script refuses a deck of another length (nothing written)
   "slides": [ slide ]            1 to 80
 }
 

@@ -33,7 +33,9 @@ one turn or run).
 The driver iterates the agent's graph node by node (`Agent.iter`): a model request node is streamed and its
 text goes through the output filter to `text` and `say` events; a tool call node is run and its results are
 stored; between nodes the driver decides where Evokai ends a turn (an answer, a confirmation, a question, the
-tool-call cap, the output filter). At the tool-call cap the turn makes one last model call with
+tool-call cap, the output filter). The first three `skill_load` calls of a turn are outside the cap (reading the
+application's own skills is not work done with tools; the turn's model requests grow by three). At the tool-call
+cap the turn makes one last model call with
 `tool_choice: none`, no built-in tools and a note that no more tools can be called (`RunState.final_note`), so the model answers
 with what it read; a tool it asks for anyway never runs, and the canned sentence is left for a last call that
 fails or says nothing. Tools run one at a time

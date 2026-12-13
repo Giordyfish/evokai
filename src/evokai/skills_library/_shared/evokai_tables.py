@@ -146,6 +146,53 @@ def _has(rows: list[dict[str, Any]], key: str) -> bool:
     return any(key in r for r in rows) or any(_get(r, key) is not None for r in rows)
 
 
+KEY_NAMES = frozenset({
+    "key",
+    "name",
+    "label",
+    "category",
+    "nome",
+    "chiave",
+    "voce",
+    "etichetta",
+    "categoria",
+})
+"""What a model calls ``_key`` (the key of a row made from an object) when it guesses."""
+
+VALUE_NAMES = frozenset({
+    "count",
+    "amount",
+    "total",
+    "number",
+    "valore",
+    "numero",
+    "conteggio",
+    "totale",
+    "quantita",
+})
+"""What it calls ``value`` (the value of a row made from an object of plain values)."""
+
+
+def resolve_key(rows: list[dict[str, Any]], key: str) -> str:
+    """The key to read, with the plain names a model guesses for ``_key`` and ``value``.
+
+    Rows made from an object carry its keys under ``_key`` (and plain values under ``value``):
+    ``key``, ``name``, ``category`` and the like read ``_key``; ``count``, ``total`` and the
+    like read ``value``. Only when the rows have no such key of their own.
+
+    Returns:
+        The key itself, or the one it stands for.
+    """
+    if not rows or _has(rows, key) or not all("_key" in r for r in rows):
+        return key
+    name = key.strip().lower()
+    if name in KEY_NAMES:
+        return "_key"
+    if name in VALUE_NAMES and all(set(r) == {"_key", "value"} for r in rows):
+        return "value"
+    return key
+
+
 def _sum(values: list[Any], where: str) -> float | None:
     nums = [to_number(v, where) for v in values]
     nums = [float(n) for n in nums if n is not None]
@@ -198,8 +245,11 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
             c = {"key": c}
         if not isinstance(c, dict) or not c.get("key"):
             raise DocError('each column needs a "key"')
-        key = str(c["key"])
+        named = str(c["key"])
+        key = resolve_key(rows, named)
         compute = _parse_compute(c.get("compute"), key)
+        if compute:
+            compute = (compute[0], *(resolve_key(rows, k) for k in compute[1:]))
         needed = list(compute[1:]) if compute else [key]
         for k in needed:
             if not _has(rows, k):
@@ -221,7 +271,7 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
                 f"column {key!r}: unknown format {form!r}; formats: {', '.join(FORMATS)}"
             )
         width = c.get("width")
-        header = data.text(c.get("header") or pretty(key), locale)
+        header = data.text(c.get("header") or pretty(named), locale)
         cols.append(Column(key, header, form, compute, float(width) if is_number(width) else None))
 
     grand: dict[str, float | None] = {}
@@ -249,7 +299,7 @@ def build_table(data: Data, spec: dict[str, Any], locale: str) -> Table:
     if sort:
         if isinstance(sort, str):
             sort = {"key": sort}
-        skey = str(sort.get("key") or "")
+        skey = resolve_key(rows, str(sort.get("key") or ""))
         if not skey or not (_has(rows, skey) or any(c.key == skey for c in cols)):
             raise DocError(f"sort: no key {skey!r} in the rows (keys: {listed(keys)})")
         desc = bool(sort.get("desc"))

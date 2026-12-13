@@ -19,10 +19,11 @@ handled by ``untrusted.injection``, spotlighted as data).
 from __future__ import annotations
 
 import json
+import secrets
 from typing import TYPE_CHECKING, Any
 
 from evokai.agents.skills import Skill
-from evokai.sandbox.interpreter import Interpreter
+from evokai.sandbox.interpreter import Execution, Interpreter
 from evokai.sandbox.tool import (
     FILES_SCHEMA,
     TYPED,
@@ -107,18 +108,28 @@ RESERVED = frozenset({ARGS_FILE})
 """Input names a call's own files may not take."""
 
 
-def runner(script: str, names: dict[str, str], timeout: float) -> str:
+EXIT_MARK = "evokai-exit-"
+"""Starts the line the runner ends with: the mark, the call's nonce, ``:`` and the exit status."""
+
+
+def runner(script: str, names: dict[str, str], timeout: float, nonce: str = "") -> str:
     """The code that lays out the skill in the sandbox and runs one script (written by Evokai).
+
+    It never raises ``SystemExit`` (a notebook kernel answers that with its own traceback): the
+    last line it prints is ``evokai-exit-<nonce>:<status>``, which ``exit_status`` reads.
 
     Args:
         script: The script's path in the skill.
         names: Input file name to its path in the skill.
         timeout: Seconds the script may take.
+        nonce: The call's own, so a script cannot print the line for it.
 
     Returns:
         Python source.
     """
+    mark = f"{EXIT_MARK}{nonce}:"
     return f"""import json, os, shutil, subprocess, sys
+MARK = {json.dumps(mark)}
 NAMES = json.loads({json.dumps(json.dumps(names))})
 SCRIPT = {json.dumps(script)}
 root = os.path.abspath({json.dumps(SKILL_DIR)})
@@ -146,14 +157,34 @@ try:
         [sys.executable, os.path.join(root, *SCRIPT.split("/"))],
         input=args, text=True, capture_output=True, timeout={timeout!r}, env=env,
     )
+    out, err, status = r.stdout, r.stderr, r.returncode
 except subprocess.TimeoutExpired:
-    print("The script did not finish in time and was stopped.", file=sys.stderr)
-    raise SystemExit(124)
-sys.stdout.write(r.stdout)
-sys.stderr.write(r.stderr)
-if r.returncode:
-    raise SystemExit(r.returncode)
+    out, err, status = "", "The script did not finish in time and was stopped.\\n", 124
+sys.stderr.write(err)
+sys.stderr.flush()
+end = "" if not out or out.endswith("\\n") else "\\n"
+sys.stdout.write(out + end + MARK + str(status) + "\\n")
+sys.stdout.flush()
 """
+
+
+def exit_status(ex: Execution, nonce: str) -> Execution:
+    """Read the runner's last line: the script's exit status, taken off what the model reads.
+
+    Without it (the runner did not finish: a timeout of the whole call, a sandbox error) the
+    execution stays as the sandbox said.
+
+    Returns:
+        The same execution, its ``stdout`` without the line and ``exit_code`` the script's.
+    """
+    mark = f"{EXIT_MARK}{nonce}:"
+    head, found, tail = ex.stdout.rpartition(mark)
+    status, _, rest = tail.partition("\n")
+    if not found or not status.strip().lstrip("-").isdigit() or rest.strip():
+        return ex
+    ex.stdout = head
+    ex.exit_code = int(status)
+    return ex
 
 
 async def run_script(
@@ -217,7 +248,8 @@ async def run_script(
     wanted = [p for p, _ in sorted(stored.items()) if _copied(skill, p)]
     names = {f"skill-{i}.txt": p for i, p in enumerate(wanted)}
     files = [(n, stored[p]) for n, p in names.items()] + [(ARGS_FILE, args_json), *own]
-    code = runner(script, names, max(5.0, timeout * 0.8))
+    nonce = secrets.token_hex(8)
+    code = runner(script, names, max(5.0, timeout * 0.8), nonce)
     opts = run_options(interpreter, call)
     try:
         ex = await interpreter.run(code, files, timeout=timeout, **opts)
@@ -227,7 +259,7 @@ async def run_script(
             text="The sandbox is not available right now. Answer without the script.",
             attrs={**base, "outcome": "error", "errorType": type(e).__name__},
         )
-    out = compose(ex, guard, TOOL_NAME)
+    out = compose(exit_status(ex, nonce), guard, TOOL_NAME)
     out.attrs = {
         **base,
         **out.attrs,

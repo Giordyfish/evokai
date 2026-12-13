@@ -11,6 +11,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 ### Fixed
 
 - A file the agent made stays in the conversation: the history keeps its card (`id`, `name`, `mediaType`, `size`, never the signed link), so a reloaded conversation or a panel opened again shows it, and a click asks for a fresh link. It was shown only live. The events kept for replay leave the link out too, and `pii.history` masks a file's name but never its id. `MadeFile.path`, `url` and `expiresAt` are optional in the TypeScript client: a file from the history has none, and `downloadFile` / `fileHref` ask for one.
+- PowerPoint: `slideCount`, the number of slides the person asked for, title slide included. The script refuses a deck of another length and says how many to remove or add (nothing written). «Fammi 5 slide» gave a cover plus 5.
+- Tables and charts of the document skills: on rows made from an object, the names a model guesses for `_key` (`key`, `name`, `label`, `category` and Italian ones) and for `value` (`count`, `total` and Italian ones) read them, so the first call works. Rows with keys of their own are unchanged.
+- Excel: amounts are written as Python reads them (`987654.32`, not `987654.3199999999`).
+- The first three `skill_load` calls of a turn no longer count towards the tool-call cap (and the turn's model requests grow by three): a document turn that loads two skills ended with `max_steps`.
+- A failing skill script no longer comes back with the notebook kernel's `SystemExit` traceback: the runner reports the exit status on its own line, and `code_run` leaves out the kernel's lines about `sys.exit`.
 
 ## [0.10.1] - 2026-12-13
 

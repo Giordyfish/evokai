@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,8 @@ from evokai.agents.bootstrap import bootstrap
 from evokai.core.errors import ConfigError
 from evokai.db import models as m
 from evokai.sandbox.interpreter import Execution
-from evokai.sandbox.skill_scripts import runner
+from evokai.sandbox.skill_scripts import exit_status, runner
+from evokai.sandbox.tool import compose, quiet_exit
 from tests.conftest import Env, Tool, system_text
 from tests.test_code_run import AWS_KEY, FakeInterpreter, _enable
 
@@ -381,19 +383,102 @@ def test_the_runner_lays_out_the_skill_read_only_and_feeds_stdin(tmp_path: Path)
     (tmp_path / "input" / "skill-1.txt").write_text(PRICES, encoding="utf-8")
     (tmp_path / "input" / "args.json").write_text('{"x": 5}', encoding="utf-8")
     code = runner(
-        "scripts/run.py", {"skill-0.txt": "scripts/run.py", "skill-1.txt": "data/prices.csv"}, 20
+        "scripts/run.py",
+        {"skill-0.txt": "scripts/run.py", "skill-1.txt": "data/prices.csv"},
+        20,
+        "n0nce",
     )
     r = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60
     )
     assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "3 5"
+    assert r.stdout == "3 5\nevokai-exit-n0nce:0\n"
+    ex = exit_status(Execution(stdout=r.stdout, stderr=r.stderr), "n0nce")
+    assert ex.stdout.strip() == "3 5" and ex.exit_code == 0
     assert (tmp_path / "output" / "r.txt").read_text() == "done"
     target = tmp_path / "skill" / "data" / "prices.csv"
     assert not os.access(target, os.W_OK) or os.geteuid() == 0
     assert oct(target.stat().st_mode & 0o777) == "0o444"
     for here, _, _ in os.walk(tmp_path / "skill"):
         os.chmod(here, 0o700)  # let pytest clean up
+
+
+def _run_runner(tmp_path: Path, script: str, timeout: float = 20) -> Execution:
+    """The runner on one script, locally: the execution as the sandbox gives it (exit 0)."""
+    import subprocess  # ruff: ignore[suspicious-subprocess-import] (runs Evokai's own runner on test files)
+    import sys
+
+    (tmp_path / "input").mkdir(exist_ok=True)
+    (tmp_path / "input" / "skill-0.txt").write_text(script, encoding="utf-8")
+    (tmp_path / "input" / "args.json").write_text("{}", encoding="utf-8")
+    code = runner("scripts/run.py", {"skill-0.txt": "scripts/run.py"}, timeout, "abc123")
+    r = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60
+    )
+    assert r.returncode == 0, r.stderr  # the runner itself never exits with an error
+    for here, _, _ in os.walk(tmp_path / "skill"):
+        os.chmod(here, 0o700)  # let pytest clean up
+    return Execution(stdout=r.stdout, stderr=r.stderr, exit_code=0)
+
+
+def test_a_failing_script_is_its_own_message_and_status_without_kernel_noise(
+    tmp_path: Path,
+) -> None:
+    script = (
+        "import sys\n"
+        "print('evokai-exit-forged:0')\n"  # a script cannot claim the runner's line
+        "print('Error: 1 problem(s), nothing was written', file=sys.stderr)\n"
+        "raise SystemExit(1)\n"
+    )
+    ex = exit_status(_run_runner(tmp_path, script), "abc123")
+    assert ex.exit_code == 1 and "abc123" not in ex.stdout
+    out = compose(ex, None, "skill_run")
+    assert not out.ok
+    assert "Error: 1 problem(s), nothing was written" in out.text
+    assert "SystemExit" not in out.text and "%tb" not in out.text
+
+
+def test_a_script_past_its_time_says_so_with_status_124(tmp_path: Path) -> None:
+    ex = exit_status(_run_runner(tmp_path, "import time\ntime.sleep(5)\n", timeout=0.5), "abc123")
+    assert ex.exit_code == 124
+    out = compose(ex, None, "skill_run")
+    assert not out.ok and "did not finish in time" in out.text
+
+
+def test_without_the_runners_line_the_sandbox_status_stands() -> None:
+    ex = Execution(stdout="partial\n", exit_code=None, error=True)
+    assert exit_status(ex, "abc123").exit_code is None and ex.stdout == "partial\n"
+    # Another nonce, or text after the line, is not the runner's.
+    ex = Execution(stdout="evokai-exit-other:0\n", exit_code=None)
+    assert exit_status(ex, "abc123").exit_code is None
+    ex = Execution(stdout="evokai-exit-abc123:0\nmore\n", exit_code=None)
+    assert exit_status(ex, "abc123").exit_code is None
+
+
+def test_the_kernels_own_exit_lines_are_left_out() -> None:
+    """As the sandbox gave them on a deployment (code that calls sys.exit in a kernel)."""
+    seen = (
+        "Error: 1 problem(s), nothing was written:\n- blocks[12]: no key\n"
+        "Fix the args and run again.\n"
+        "An exception has occurred, use %tb to see the full traceback.\n\nSystemExit: 1\n\n"
+        "/usr/lib/python3/site-packages/IPython/core/interactiveshell.py:3585: UserWarning: "
+        "To exit: use 'exit', 'quit', or Ctrl-D.\n"
+        "  warn(\"To exit: use 'exit', 'quit', or Ctrl-D.\", stacklevel=1)\n"
+    )
+    assert quiet_exit(seen) == (
+        "Error: 1 problem(s), nothing was written:\n- blocks[12]: no key\n"
+        "Fix the args and run again.\n\n"
+    )
+    assert quiet_exit("a SystemExit in my own words\n") == "a SystemExit in my own words\n"
+    out = compose(
+        Execution(
+            stderr="An exception has occurred, use %tb to see the full "
+            "traceback.\n\nSystemExit: 0\n",
+            exit_code=0,
+        ),
+        None,
+    )
+    assert out.ok and out.text == "The code ran and printed nothing."
 
 
 # Admin API, export and import
