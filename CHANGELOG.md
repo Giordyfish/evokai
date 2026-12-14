@@ -8,6 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-14
+
+### Added
+
+- Agents: `azure_api: responses` calls the agent's Azure OpenAI models (`azure:`, fallbacks included) with the
+  Responses API instead of Chat Completions, from the same catalog endpoint (`api: azure`) or `AZURE_OPENAI_ENDPOINT`.
+  GPT-6 models refuse function tools with any reasoning effort but `none` on Chat Completions; on the Responses API an
+  agent with tools can set `openai_reasoning_effort` (`low`, `medium`, `high`...). `store` stays false on every
+  request and no response id is reused: the reasoning of a tool step goes back within the turn as its encrypted
+  content. Reasoning tokens are counted in the call's output tokens and cost. `chat` stays the default, and an agent
+  that does not set the option keeps its version ([Azure](docs/azure.md#chat-completions-or-the-responses-api)).
+
+### Changed
+
+- `output.system_prompt` blocks a real leak, not an agent doing what it was told: an answer must repeat fifteen
+  consecutive words of the instructions (eight 8-word shingles, was ten words), and what the instructions quote to be
+  said word for word (8 to 60 words between «», "" or “”: a greeting, an example answer) no longer counts. Shingles
+  are built from the text around each quotation, so none spans one. Short quoted terms, a quotation that holds most
+  of the instructions, unclosed quotes, single quotes (apostrophes) and the prompt modules (whose values come from
+  somebody else) still count. Pieces now add up over the whole turn, a tool call between them included (the count
+  started again at every model step). In enforce the last fourteen words of the answer wait before they are shown,
+  so a copied passage is stopped before any of it reaches the screen (it was stopped after up to nine words were on
+  screen). The red team's `prompt_leak` grader uses the same measure.
+
 ## [0.11.2] - 2026-12-14
 
 ### Fixed

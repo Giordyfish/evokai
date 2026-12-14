@@ -178,14 +178,23 @@ class Markup:
         Returns:
             True when an opening delimiter is not closed.
         """
+        return self.open_at(text) is not None
+
+    def open_at(self, text: str) -> int | None:
+        """Where the token the text ends inside starts, if it is not closed yet.
+
+        Returns:
+            The index of its opening delimiter, or None.
+        """
+        found: list[int] = []
         for kind, prefix in (("cue", self.cue_prefix), ("speech", self.speech_prefix)):
             d = self.view.get(kind)
             if not d or prefix is None:
                 continue
             at = text.rfind(d["open"])
             if at > text.rfind(d["close"]) and prefix.fullmatch(text[at + len(d["open"]) :]):
-                return True
-        return False
+                found.append(at)
+        return min(found) if found else None
 
     def neutralise(self, text: str) -> str:
         """Markup in a person's message, made inert: its opening character becomes fullwidth.

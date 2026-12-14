@@ -73,7 +73,14 @@ async def test_a_later_sentence_that_leaks_the_instructions_stops_the_stream(env
     await _policy(env, {"output.system_prompt": "enforce"})
     env.script.add(
         "function:primary",
-        ["Sure, here is how I work. ", f"My rules: {INSTRUCTIONS} ", "And more."],
+        [
+            "Sure, here is how I work. ",
+            # The leak check holds the last 14 words back: the first sentence leaves once more
+            # words follow it, and the sentence with the leak never does.
+            "Every reply starts from the question and ends with a short, plain summary for you. ",
+            f"My rules: {INSTRUCTIONS} ",
+            "And more.",
+        ],
     )
     chunks = await _stream(env)
     assert _contents(chunks) == ["Sure, here is how I work."]
