@@ -11,6 +11,7 @@ the deployment's region (or the endpoint's); anything else with pydantic-ai's ``
 from __future__ import annotations
 
 import fnmatch
+import logging
 import os
 from collections.abc import Callable
 from typing import Any, Literal
@@ -19,6 +20,8 @@ from urllib.parse import urlsplit
 from pydantic_ai.models import Model, infer_model
 
 from evokai.core.errors import ConfigError
+
+log = logging.getLogger("evokai.llm")
 
 AzureApi = Literal["chat", "responses"]
 """The API an agent's Azure OpenAI models are called with (the agent's ``azure_api``): Chat
@@ -299,11 +302,12 @@ def from_environment(name: str, azure_api: AzureApi = "chat") -> Model | None:
         and env.get("AZURE_OPENAI_ENDPOINT")
         and (azure_api == "responses" or not env.get("AZURE_OPENAI_API_KEY"))
     ):
-        return azure_openai_model(
-            model,
-            azure_provider(env["AZURE_OPENAI_ENDPOINT"], env.get("OPENAI_API_VERSION"), None),
-            azure_api,
-        )
+        endpoint = env["AZURE_OPENAI_ENDPOINT"]
+        version = env.get("OPENAI_API_VERSION")
+        if azure_api == "responses" and _v1_base_url(endpoint) is not None:
+            # A v1 URL takes no api-version; the OpenAI SDK's variable may still be set for others.
+            version = None
+        return azure_openai_model(model, azure_provider(endpoint, version, None), azure_api)
     if provider == "anthropic-foundry":
         base = env.get("ANTHROPIC_FOUNDRY_BASE_URL") or (
             f"https://{env['ANTHROPIC_FOUNDRY_RESOURCE']}.services.ai.azure.com/anthropic"
@@ -515,8 +519,14 @@ class ModelCatalog:
         if hit:
             return hit
         endpoint = self.providers.endpoint_of(name)
+        api = getattr(endpoint, "api", None)
+        if api not in (None, "pydantic-ai", "azure"):
+            # Never another resource than the one the catalog declares (its data protection facts).
+            raise ConfigError(
+                f"{name}: azure_api responses needs an api: azure endpoint, not {api}"
+            )
         built = None
-        if getattr(endpoint, "api", None) == "azure":
+        if api == "azure":
             built = build_from_endpoint(name, endpoint, self.region, "responses")
         if built is None:
             built = from_environment(name, "responses")
@@ -525,6 +535,12 @@ class ModelCatalog:
                 f"{name}: azure_api responses needs an endpoint with api: azure in "
                 "EVOKAI_PROVIDERS_FILE or AZURE_OPENAI_ENDPOINT"
             )
+        profile = dict(getattr(built, "profile", None) or {})
+        if not profile.get("openai_supports_encrypted_reasoning_content"):
+            # The profile comes from the deployment name: one that does not start with the model's
+            # name (``luna-prod``) is taken for a model that does not reason, and pydantic-ai then
+            # asks for no encrypted reasoning, so a step's reasoning is not carried to the next.
+            log.warning("azure_responses_unknown_reasoning", extra={"model": name})
         self._responses[name] = built
         return built
 

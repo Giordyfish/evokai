@@ -89,11 +89,15 @@ agents:
 
 Nothing is stored at the provider on either API: `store` is false on every request, no response id is reused, and
 the reasoning of a step that called tools goes back to the model in the next request of the same turn as its
-encrypted content (`include: ["reasoning.encrypted_content"]`, sent by pydantic-ai for the models that reason), never
-as a reference to a stored response. Reasoning tokens are output tokens: the usage and the cost of the call count
-them. Prompt caching, the fallback chain, streaming, tool batches and code mode work the same. The agent's models of
-other providers ignore the option. Which efforts a model accepts is its own: measured on `gpt-6-luna` (2026-09-22),
-`none`, `low`, `medium`, `high`, `xhigh` and `max` with function tools; `minimal` is refused.
+encrypted content (`include: ["reasoning.encrypted_content"]`), never as a reference to a stored response. pydantic-ai
+asks for it when it knows the model reasons, which it reads from the deployment name: name the deployment after its
+model (`gpt-6-luna`, not `luna-prod`), or a step's reasoning is not carried to the next one (Evokai logs
+`azure_responses_unknown_reasoning`). Reasoning tokens are output tokens: the usage and the cost of the call count
+them. Streaming, the fallback chain (the next model gets the same history, reasoning included) and the tool-call cap
+work as on Chat Completions; prompt caching stays automatic (cached tokens read from the usage). The agent's models of
+other providers ignore the option. Which efforts a model accepts is its own: measured on an Azure `gpt-6-luna`
+deployment (model version 2026-09-22, December 2026), `none`, `low`, `medium`, `high`, `xhigh` and `max` with function
+tools; `minimal` is refused. On a v1 `AZURE_OPENAI_ENDPOINT` the Responses API ignores `OPENAI_API_VERSION`.
 
 Source: [Azure OpenAI Responses API](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses).
 

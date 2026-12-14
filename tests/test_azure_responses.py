@@ -162,6 +162,8 @@ class FakeAzure:
                 json={"error": {"code": "429", "message": "Rate limit is exceeded."}},
                 headers={"retry-after-ms": "1"},
             )
+        if not body.get("stream"):
+            return httpx2.Response(200, json=answer[-1]["response"])
         return httpx2.Response(
             200, content=_sse(answer), headers={"content-type": "text/event-stream"}
         )
@@ -237,6 +239,46 @@ def test_without_an_endpoint_the_error_says_what_to_set(
         _cat(tmp_path).get("azure:gpt-6-luna", "responses")
 
 
+def test_an_endpoint_of_another_api_is_never_bypassed(tmp_path: Path, azure_env: FakeAzure) -> None:
+    del azure_env
+    cat = _cat(
+        tmp_path,
+        """
+providers:
+  - id: azure
+    title: Azure OpenAI
+    endpoints:
+      - id: elsewhere
+        models: ["azure:*"]
+        api: openai-compatible
+        base_url: https://elsewhere.example/v1
+        declared_by: operator
+""",
+    )
+    with pytest.raises(ConfigError, match="openai-compatible"):
+        cat.get("azure:gpt-6-luna", "responses")
+
+
+def test_a_v1_endpoint_ignores_the_api_version_variable(
+    tmp_path: Path, azure_env: FakeAzure, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del azure_env
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", f"{ENDPOINT}/openai/v1")
+    model = _cat(tmp_path).get("azure:gpt-6-luna", "responses")
+    assert model.base_url == f"{ENDPOINT}/openai/v1/"
+
+
+def test_a_deployment_named_apart_from_its_model_is_logged(
+    tmp_path: Path, azure_env: FakeAzure, caplog: pytest.LogCaptureFixture
+) -> None:
+    del azure_env
+    cat = _cat(tmp_path)
+    cat.get("azure:gpt-6-luna", "responses")
+    assert "azure_responses_unknown_reasoning" not in caplog.text
+    cat.get("azure:luna-prod", "responses")
+    assert "azure_responses_unknown_reasoning" in caplog.text
+
+
 def test_the_option_keeps_older_agents_on_their_version() -> None:
     base = {"name": "a", "instructions": "x", "model": "azure:gpt-6-luna"}
     plain = AgentDef.model_validate(base)
@@ -307,6 +349,13 @@ async def test_a_tool_turn_with_reasoning_over_several_steps(
         "call_one",
         "call_two",
     ]
+    # Each reasoning item is followed by the call it led to (Azure accepts the call without its
+    # fc_ id when nothing is stored: measured live on a GPT-6 deployment).
+    items = [i for i in third["input"] if isinstance(i, dict)]
+    for at, item in enumerate(items):
+        if item.get("type") == "reasoning":
+            assert items[at + 1]["type"] == "function_call"
+            assert items[at + 1]["call_id"] == f"call_{item['id'].removeprefix('rs_')}"
     assert any(m.get("role") == "user" for m in third["input"] if isinstance(m, dict))
 
     # Usage and cost: reasoning tokens are output tokens, cached tokens are read from the usage.
@@ -442,3 +491,37 @@ async def test_the_last_call_at_the_tool_cap_calls_no_tool(
     last = fake.bodies[-1]
     assert last["tool_choice"] == "none" and last["tools"]
     assert len(_items(last, "reasoning")) == 4
+
+
+async def test_a_server_run_uses_the_agents_api(tmp_path: Path, azure_env: FakeAzure) -> None:
+    fake = azure_env
+    fake.answers["gpt-6-luna"] = [
+        _tool_step("one", "gpt-6-luna", "enc-one", '{"period": "2026-11"}'),
+        _text_step("two", "gpt-6-luna", ["Ventiquattro."]),
+    ]
+    async with make_env(tmp_path, models=None) as env:
+        env.svc.catalog.allow.append("azure:*")
+        r = await env.client.put(
+            "/agent/v1/admin/agents/runner",
+            json={
+                "name": "runner",
+                "model": "azure:gpt-6-luna",
+                "mcp_servers": ["app"],
+                "channels": ["server"],
+                "azure_api": "responses",
+                "model_settings": {"openai_reasoning_effort": "medium"},
+                "instructions": "Answer.",
+            },
+            headers={"Authorization": f"Bearer {env.admin_key}"},
+        )
+        assert r.status_code == 200, r.text
+        r = await env.client.post(
+            "/agent/v1/agents/runner/run",
+            json={"input": "Ordini di novembre?"},
+            headers={"Authorization": f"Bearer {env.server_key}"},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["output"] == "Ventiquattro."
+    assert [q.url.path for q in fake.requests] == ["/openai/responses"] * 2
+    assert all(b["store"] is False and b["reasoning"]["effort"] == "medium" for b in fake.bodies)
+    assert [i["encrypted_content"] for i in _items(fake.bodies[1], "reasoning")] == ["enc-one"]
