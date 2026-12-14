@@ -586,19 +586,26 @@ def _short(v: Any) -> str:
     return text if len(text) <= 40 else text[:37] + "..."
 
 
-def _pages_follow(obj: dict[str, Any], shown: int) -> str | None:
+def _pages_follow(
+    obj: dict[str, Any], shown: int, *, paging: bool = False
+) -> tuple[str, float | None] | None:
     """What in a result says that more pages follow.
 
     Args:
         obj: The result, or an object of it.
         shown: The rows of the list read from it.
+        paging: ``obj`` is the result's ``paging`` or ``pagination``: a ``next`` link there is
+            a page link.
 
     Returns:
-        Like ``nextOffset: 50``, or None (no paging, or the last page).
+        (like ``nextOffset: 50``, the list's total if the result gives it), or None (no paging,
+        or every row is here).
     """
     total, offset = _number(obj.get("total")), _number(obj.get("offset"))
-    if total is not None and (offset or 0) + shown >= total:
+    if total is not None and shown >= total:
         return None  # every row is here, whatever the next offset says
+    if total is not None and offset:
+        return f"offset: {_short(obj.get('offset'))}", total  # a later page, alone
     for k in _NEXT_PAGE:
         v = obj.get(k)
         if v is None or v is False or v == "":
@@ -609,53 +616,88 @@ def _pages_follow(obj: dict[str, Any], shown: int) -> str | None:
         if k in ("nextOffset", "next_offset") and total is not None and at is not None:
             if at >= total:
                 continue
-        return f"{k}: {_short(v)}"
+        return f"{k}: {_short(v)}", total
     for k in _MORE:
         if obj.get(k) is True:
-            return f"{k}: true"
+            return f"{k}: true", total
     nxt = obj.get("next")
     link = isinstance(nxt, str) and bool(_LINK.search(nxt))
     numbered = _number(nxt) is not None and _number(obj.get("page")) is not None
-    if (link or numbered) and any(_number(obj.get(k)) is not None for k in _PAGED):
-        return f"next: {_short(nxt)}"
-    if link and any(k in obj for k in _PAGED):
-        return f"next: {_short(nxt)}"
+    if (link and paging) or (
+        (link or numbered) and any(_number(obj.get(k)) is not None for k in _PAGED)
+    ):
+        return f"next: {_short(nxt)}", total
     for k in _NESTED:
         inner = obj.get(k)
         if isinstance(inner, dict):
-            found = _pages_follow({"total": obj.get("total"), **inner}, shown)
+            found = _pages_follow(
+                {"total": total, **inner} if total is not None else inner,
+                shown,
+                paging=k in ("paging", "pagination"),
+            )
             if found:
-                return f"{k}.{found}"
+                return f"{k}.{found[0]}", found[1]
     return None
 
 
-def _more_pages(root: Any, steps: list[Step]) -> tuple[str, int] | None:
+def _rows_like(v: Any) -> bool:
+    return isinstance(v, list) or (
+        isinstance(v, dict) and bool(v) and all(isinstance(x, dict) for x in v.values())
+    )
+
+
+def _page_key(obj: dict[str, Any]) -> str | None:
+    """Which list of a paged result is the page (the others are its own figures).
+
+    The only list; else the one as long as the page (``limit``, or ``nextOffset - offset``);
+    else the longest.
+
+    Returns:
+        Its key, or None when the result holds no list (the page is wrapped deeper).
+    """
+    lists = {k: v for k, v in obj.items() if _rows_like(v)}
+    if len(lists) <= 1:
+        return next(iter(lists), None)
+    size = _number(obj.get("limit"))
+    after, offset = _number(obj.get("nextOffset")), _number(obj.get("offset"))
+    if size is None and after is not None:
+        size = after - (offset or 0)
+    same = [k for k, v in lists.items() if size is not None and len(v) == size]
+    if len(same) == 1:
+        return same[0]
+    return max(lists, key=lambda k: len(lists[k]))
+
+
+def _more_pages(root: Any, steps: list[Step]) -> tuple[str, int, float | None] | None:
     """Whether a path takes rows out of one page of a longer list (and not one item of them).
 
     Every object along the path is looked at, so a result that wraps its list
-    (``{"nextCursor", "result": {"items"}}``) counts too.
+    (``{"nextCursor", "result": {"items"}}``) counts too; in a result with several lists, only
+    the page's own list counts (``_page_key``).
 
     Returns:
-        (what says more pages follow, the rows of the page), or None.
+        (what says more pages follow, the rows of the page, the list's total or None), or None.
     """
     cur = root
-    holders: list[dict[str, Any]] = []
+    holders: list[tuple[dict[str, Any], str]] = []
     for i, step in enumerate(steps):
         if not isinstance(cur, dict) or step.kind != "key":
             return None
-        holders.append(cur)
+        holders.append((cur, step.key))
         nxt = cur.get(step.key)
-        rows = nxt if isinstance(nxt, list) else None
-        if rows is None and isinstance(nxt, dict) and i == len(steps) - 1 and nxt:
-            if all(isinstance(v, dict) for v in nxt.values()):
-                rows = list(nxt.values())  # an object of objects: rows by key
+        rows: list[Any] | None = nxt if isinstance(nxt, list) else None
+        if rows is None and i == len(steps) - 1 and _rows_like(nxt):
+            rows = list(nxt.values())  # an object of objects: rows by key
         if rows is not None:
             if any(s.kind in ("index", "filter") for s in steps[i + 1 :]):
                 return None  # one item of the page
-            for holder in reversed(holders):
+            for holder, key in reversed(holders):
+                page = _page_key(holder)
+                if page is not None and page != key:
+                    continue  # the result's own figures beside its page
                 found = _pages_follow(holder, len(rows))
                 if found:
-                    return found, len(rows)
+                    return found[0], len(rows), found[1]
             return None
         cur = nxt
     return None
@@ -951,8 +993,7 @@ class Data:
         value = walk(root, steps, f"{name}:")
         more = _more_pages(root, steps)
         if more:
-            what, rows = more
-            total = _number(root.get("total")) if isinstance(root, dict) else None
+            what, rows, total = more
             of = f"{rows} of {int(total)} rows" if total is not None else f"{rows} rows"
             raise DocError(
                 f"{ref} is one page of a list that goes on ({of}; {what}): call the tool for every "

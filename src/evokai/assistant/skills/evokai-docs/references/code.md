@@ -137,9 +137,11 @@ workflow, and their scripts refuse a list read from one page of a longer one: a 
 result that still has a next page stops the script with an error that points to `calls` (and, for a list too long for
 that, to the tool's filters), so no document is written from part of a list. A next page is `nextOffset`, `nextCursor`,
 `nextPage`, `nextPageToken`, `NextToken`, `continuationToken`, `nextLink` or `@odata.nextLink`; `hasMore` or
-`IsTruncated` true; or a `next` link beside a page number or count; on the list's object, on one that wraps it, or in
-its `paging`, `pagination`, `links` or `meta`. A page that holds every row (`offset` plus its rows reach `total`) and a
-cursor of 0 are the end. One item of a page (`rows[0]`) and the page's own figures (`total`) can still be read.
+`IsTruncated` true; a later page alone (`offset` past 0, fewer rows than `total`); a `next` link in `paging` or
+`pagination`, or beside a page number or count; on the list's object, on one that wraps it, or in its `paging`,
+`pagination`, `links` or `meta`. A list that holds as many rows as `total`, and a cursor of 0, are the end. In a result
+with several lists only the page's own list counts (the one as long as `limit`, else the longest): the result's other
+figures (a list of months beside the page) can be read, and so can one item of a page (`rows[0]`) and its `total`.
 
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
 into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),

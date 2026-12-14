@@ -583,7 +583,21 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         "keyed.json": {"nextCursor": "x", "items": {"a": {"n": 1}, "b": {"n": 2}}},
         # Whole lists whatever the next offset says, the end of a cursor, and next that is no link.
         "filled.json": {"total": 3, "offset": 0, "limit": 50, "nextOffset": 50, "rows": rows},
+        # The last page alone is a page too.
         "past.json": {"total": 80, "offset": 50, "nextOffset": 80, "rows": rows},
+        "metatotal.json": {"rows": rows, "meta": {"total": 78, "nextCursor": "c"}},
+        # A result's own figures beside its page, and links that are no page links.
+        "beside.json": {
+            "total": 78,
+            "offset": 0,
+            "limit": 3,
+            "nextOffset": 3,
+            "rows": rows,
+            "months": rows[:2],
+            "byCommodity": {"luce": {"n": 1}, "gas": {"n": 2}},
+        },
+        "cycle.json": {"items": rows, "links": {"next": "/backend/vita_cycle/2026-11"}},
+        "steps.json": {"page": "/backend/vita_cycle/2026-10", "next": "/backend/x", "steps": rows},
         "zero.json": {"next_cursor": 0, "rows": rows},
         "invoice.json": {"total": 1250.5, "next": "2027-01-15", "items": rows},
         "linked.json": {"page": "/backend/x", "next": "Tocca a te", "items": rows},
@@ -602,14 +616,28 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         "aws.json:Items",
         "paging.json:data",
         "keyed.json:items",
+        "past.json:rows",
+        "beside.json:rows",
     ):
         with pytest.raises(d.DocError, match=r"one page of a list that goes on .*\"calls\""):
             data.ref(ref)
-    with pytest.raises(d.DocError, match=r"\(3 rows of 78; nextOffset: 3\).*tool's filters"):
+    with pytest.raises(d.DocError, match=r"\(3 of 78 rows; nextOffset: 3\).*tool's filters"):
         data.rows("page.json:rows")
-    for whole in ("filled", "past", "zero", "invoice", "linked"):
-        ref = f"{whole}.json:" + ("items" if whole in ("invoice", "linked") else "rows")
-        assert len(data.rows(ref)) == 3, whole
+    with pytest.raises(d.DocError, match=r"\(3 of 80 rows; offset: 50\)"):
+        data.rows("past.json:rows")
+    with pytest.raises(d.DocError, match=r"\(3 of 78 rows; meta.nextCursor: c\)"):
+        data.rows("metatotal.json:rows")
+    for ref in (
+        "filled.json:rows",
+        "zero.json:rows",
+        "invoice.json:items",
+        "linked.json:items",
+        "beside.json:months",
+        "beside.json:byCommodity",
+        "cycle.json:items",
+        "steps.json:steps",
+    ):
+        assert len(data.rows(ref)) in (2, 3), ref
     with pytest.raises(d.DocError, match=r"one page"):
         data.value("sum(page.json:rows.amount)")
     # The joined pages, the last page, a list with no paging and one item of a page are fine.
