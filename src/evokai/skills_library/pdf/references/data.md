@@ -50,6 +50,7 @@ An expression may compute from references (in placeholders, key figures and delt
 | Function | Result |
 |---|---|
 | `sum(f:list.key)`, `avg(...)`, `min(...)`, `max(...)` | of the numbers of a list (nulls skipped) |
+| `sum(f:a, f:b, f:c)` and the others | of several values or lists, in one call |
 | `count(f:list)` | items of a list |
 | `change_pct(f:a, f:b)` | `(a - b) / abs(b) * 100`, null when b is 0 or null |
 | `diff(f:a, f:b)` | `a - b` |
