@@ -90,14 +90,55 @@ export class SseParser {
   }
 }
 
+/** A stream that sent nothing at all, not even a ping, for longer than its `idleMs`. */
+export class SseStalledError extends Error {
+  constructor(readonly idleMs: number) {
+    super(`the event stream sent nothing for ${idleMs} ms`)
+    this.name = 'SseStalledError'
+  }
+}
+
+export interface ReadSseOptions {
+  /**
+   * Give up when no byte at all arrives for this long (ms): the read is cancelled and `SseStalledError` thrown. The
+   * service sends a `: ping` every 10 seconds while a turn works, so silence means the path to it is stuck (a proxy
+   * holding the end of the response). 0 or absent: wait forever.
+   */
+  idleMs?: number
+}
+
+/** One read, or `SseStalledError` (the reader cancelled) when nothing comes within `idleMs`. */
+async function readWithin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleMs: number | undefined,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (!idleMs || idleMs <= 0) return reader.read()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const silent = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SseStalledError(idleMs)), idleMs)
+  })
+  try {
+    return await Promise.race([reader.read(), silent])
+  } catch (e) {
+    if (e instanceof SseStalledError) void reader.cancel(e).catch(() => undefined)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Read a fetch body as SSE messages. */
-export async function* readSse(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<SseMessage> {
+export async function* readSse(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+  opts: ReadSseOptions = {},
+): AsyncGenerator<SseMessage> {
   const parser = new SseParser()
   const reader = body.getReader()
   try {
     for (;;) {
       if (signal?.aborted) return
-      const { value, done } = await reader.read()
+      const { value, done } = await readWithin(reader, opts.idleMs)
       if (done) break
       for (const m of parser.push(value)) yield m
     }

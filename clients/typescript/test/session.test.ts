@@ -65,6 +65,38 @@ describe('EvokaiSession', () => {
     expect(s.state.lastSeq).toBe(15)
   })
 
+  test('a stream held open without a byte is given up and the turn completed by replay', async () => {
+    const events = turn('t1', 21)
+    const enc = new TextEncoder()
+    let sent = 0
+    const m = mockFetch({
+      // Two events, then nothing: no ping, no end (a proxy that never forwards the end of the response).
+      'POST /agent/v1/session/chat': () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(ctrl) {
+              if (sent < 2) ctrl.enqueue(enc.encode(frame(events[sent++]!)))
+              else await new Promise(() => undefined)
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 't1' } },
+        ),
+      'GET /agent/v1/session/events': () => json({ events: events.slice(2) }),
+    })
+    const s = new EvokaiSession({
+      baseUrl: BASE,
+      token: 'tok',
+      fetch: m.fetch,
+      replay: { attempts: 2, delayMs: 1 },
+      streamIdleMs: 40,
+    })
+    const done = await s.chat({ text: 'hello' })
+    expect(done?.turnId).toBe('t1')
+    expect(m.calls.filter((c) => c.url.includes('/events'))).toHaveLength(1)
+    expect(s.state.messages[1]!.parts).toEqual([{ kind: 'text', text: 'Order 1042 is shipped.' }])
+    expect(s.state.busy).toBe(false)
+  })
+
   test('cancel posts to the running turn only', async () => {
     let release: () => void = () => undefined
     const gate = new Promise<void>((r) => (release = r))

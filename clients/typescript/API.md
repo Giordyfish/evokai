@@ -203,6 +203,7 @@ interface EvokaiSessionOptions {
   getHistory?: () => HistoryMessage[] | null | undefined | Promise<…>   // external storage
   onMessages?: (messages: HistoryMessage[], done: DoneEvent) => void    // external storage
   replay?: { attempts?: number; delayMs?: number }  // default 8 polls, 500 ms growing
+  streamIdleMs?: number                             // default 45000: a turn's stream silent this long (no event, no ping) is given up and replayed; 0: never
   voiceEngine?: 'browser' | 'server'                // when the token is a bare string
 }
 type TokenInfo = string | { token; conversationId?; voiceEngine?; expiresAt?; usage? }   // the mint response fits

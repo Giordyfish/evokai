@@ -91,6 +91,12 @@ export interface EvokaiSessionOptions {
   onMessages?: (messages: HistoryMessage[], done: DoneEvent) => void
   /** Replay after a dropped stream: how many polls and how far apart (ms, grows linearly). */
   replay?: { attempts?: number; delayMs?: number }
+  /**
+   * A turn's stream that sends nothing at all for this long (ms; default 45000, 0: never) is given up and the turn
+   * completed by replay, as after a dropped stream. The service pings every 10 seconds while a turn works, so only a
+   * stuck path (a proxy holding the end of the response) stays silent this long.
+   */
+  streamIdleMs?: number
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
   voiceEngine?: VoiceEngineKind
   /** Language of the client's own rules and texts (speech rules, voice, syllables); default `en`. */
@@ -128,6 +134,8 @@ const REFRESH_MARGIN_S = 30
 
 /** Seconds a made file's link must still last for `EvokaiSession.downloadFile` to use it as is. */
 export const FILE_LINK_MARGIN_S = 15
+/** A turn's stream silent this long (no event, no ping) is given up for the replay (`streamIdleMs`). */
+export const STREAM_IDLE_MS = 45_000
 
 /**
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
@@ -410,7 +418,7 @@ export class EvokaiSession {
         this.store.dispatch({ type: 'bind', local, turnId })
       }
       try {
-        for await (const msg of readSse(res.body, ctrl.signal)) {
+        for await (const msg of readSse(res.body, ctrl.signal, { idleMs: this.opts.streamIdleMs ?? STREAM_IDLE_MS })) {
           if (!msg.data) continue
           let event: EvokaiEvent
           try {

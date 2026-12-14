@@ -1,4 +1,4 @@
-import { SseParser } from '../src/browser/sse'
+import { readSse, SseParser, SseStalledError } from '../src/browser/sse'
 
 const STREAM =
   ': ping\n\n' +
@@ -48,5 +48,46 @@ describe('SseParser', () => {
 
   test('a message without event is "message"', () => {
     expect(parseAll(['data: a\n\n'])).toEqual([{ event: 'message', data: 'a' }])
+  })
+})
+
+describe('readSse', () => {
+  const enc = new TextEncoder()
+  /** A body that sends its chunks, then nothing more and never ends (a connection held open by a proxy). */
+  function held(chunks: string[], everyMs = 0): ReadableStream<Uint8Array> {
+    let i = 0
+    return new ReadableStream<Uint8Array>({
+      async pull(ctrl) {
+        if (i < chunks.length) {
+          if (everyMs && i > 0) await new Promise((r) => setTimeout(r, everyMs))
+          ctrl.enqueue(enc.encode(chunks[i++] as string))
+          return
+        }
+        await new Promise(() => undefined)
+      },
+    })
+  }
+
+  test('a stream that goes silent past idleMs ends with SseStalledError, after what it delivered', async () => {
+    const got: string[] = []
+    const read = async () => {
+      for await (const m of readSse(held(['event: text\ndata: 1\n\n']), undefined, { idleMs: 30 })) got.push(m.data)
+    }
+    await expect(read()).rejects.toBeInstanceOf(SseStalledError)
+    expect(got).toEqual(['1'])
+  })
+
+  test('pings keep a slow stream alive: only silence counts', async () => {
+    const chunks = [': ping\n\n', ': ping\n\n', ': ping\n\n', 'event: done\ndata: 2\n\n']
+    const got: string[] = []
+    const body = held(chunks, 15)
+    const read = async () => {
+      for await (const m of readSse(body, undefined, { idleMs: 40 })) {
+        got.push(m.data)
+        if (m.event === 'done') return
+      }
+    }
+    await read()
+    expect(got).toEqual(['2'])
   })
 })
