@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-14
+
 ### Added
 
 - Guard: `security.pii.allow` (application or agent) names personal data types that are recognised but left as written
