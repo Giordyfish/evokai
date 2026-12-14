@@ -35,6 +35,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evals: a run's `latencyMs` is the median latency of a turn (the same as before for cases of one input), with
   `latencyP90Ms` next to it.
 
+### Fixed
+
+- Code sandbox on Azure sessions, a full pool (429 when a session is allocated): Evokai ends the same person's least
+  recently used kept session (their other conversation that used the sandbox within the pool's cooldown, never
+  another person's, never the conversation asking) and tries once more. When there is still no room the model gets a
+  clear tool error (the service is busy, try again in a few minutes) and neither `code_run` nor `skill_run` is tried
+  again in that turn; before, it read as a failed run, the model tried the other tool, which was refused too, and
+  some turns ended at `max_steps`. A refused call no longer records a session hour of usage and gives its call back
+  to the person's day. New `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS` (default 600): the pool's cooldown.
+
 ## [0.12.1] - 2026-12-14
 
 ### Changed

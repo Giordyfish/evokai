@@ -58,6 +58,20 @@ Session Executor** role on the pool.
 |---|---|---|
 | `EVOKAI_CODE_SANDBOX` | `agentcore` | `azure` for a session pool |
 | `EVOKAI_CODE_SESSION_POOL_ENDPOINT` | none | The pool's `poolManagementEndpoint` (`https://<region>.dynamicsessions.io/subscriptions/.../sessionPools/<name>`); European regions only |
+| `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS` | `600` | The pool's `cooldownPeriodInSeconds`: how long a kept session may still be alive after its last call (used when the pool is full, below) |
+
+**A full pool.** A pool allocates at most `maxConcurrentSessions` sessions at once (up to 600 for a code interpreter
+pool; the cap costs nothing, only allocated sessions are billed) and answers 429 to the request that would allocate
+one more. Kept sessions hold their place until their cooldown ends, so many new conversations with a sandbox within
+one cooldown fill the pool. Then Evokai frees room among **the same person's own** sessions only: it ends both
+sessions of their conversation that used the sandbox least recently within `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS`
+(never the conversation asking, never a session a call is running in), and tries the call once more. That
+conversation loses only what its cooldown would have taken anyway: its next call starts in a new, empty session, and
+the files given to the person stay with it. No session of another person is ever ended, and isolation between
+conversations is unchanged. When there is still no room, the model gets a tool error saying the service is busy and
+to tell the person to try again in a few minutes; the other sandbox tool is not tried in the same turn (it would need
+a new session too), the call is given back to the person's day (`max_calls_per_day`) and no usage is recorded (no
+session was allocated). Size the pool for the conversations with a sandbox you expect within one cooldown.
 
 Create the pool with network egress disabled (`az containerapp sessionpool create --container-type PythonLTS
 --network-status EgressDisabled`): the pool, not Evokai, decides whether code reaches the internet. One execution runs

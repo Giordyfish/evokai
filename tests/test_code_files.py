@@ -1322,3 +1322,124 @@ def test_an_application_enables_standard_skills_by_name(tmp_path: Path) -> None:
     assert {"scripts/build.py", "scripts/evokai_docs.py", "scripts/inspect_input.py"} <= paths
     with pytest.raises(ConfigError, match="no standard skill"):
         _skills(p, {"standard_skills": ["nope"]})
+
+
+# A full pool: the pool's own answer, then what the engine does with it.
+
+
+class FullPool(RunningPool):
+    """A pool with room for ``room`` sessions: a request that would allocate one more answers 429,
+    as the live pool does at its ``maxConcurrentSessions``."""
+
+    def __init__(self, root: Path, room: int) -> None:
+        super().__init__(root)
+        self.room = room
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        ident = request.url.params.get("identifier", "")
+        alive = [d.name for d in self.root.iterdir() if d.is_dir()]
+        if request.method != "DELETE" and ident not in alive and len(alive) >= self.room:
+            self.requests.append(request)
+            return httpx.Response(429, text="session pool is full")
+        return await super().__call__(request)
+
+
+async def test_a_full_pool_is_said_as_such_and_never_as_a_failed_run(tmp_path: Path) -> None:
+    pool = FullPool(tmp_path, room=1)
+    sandbox = it.ContainerAppsInterpreter(POOL, http=pool.client(), token=_token)
+    kept = "evokai-" + "a" * 48
+    out = await sandbox.run("print(1)", [], timeout=60, session=kept)
+    assert not out.error and out.new_session
+    with pytest.raises(it.PoolFull):
+        await sandbox.run("print(2)", [], timeout=60, session="evokai-" + "b" * 48)
+    with pytest.raises(it.PoolFull):
+        await sandbox.run("print(3)", [], timeout=60)  # a throwaway session, the same
+    # Nothing was allocated, so nothing is deleted; the kept session still works.
+    assert not any(r.method == "DELETE" for r in pool.requests)
+    again = await sandbox.run("print(4)", [], timeout=60, session=kept)
+    assert not again.error and not again.new_session
+
+
+@dataclass
+class FakeFull(FakeKept):
+    """A kept-session pool with room for ``room`` sessions (the pool answers 429 past it)."""
+
+    room: int = 1
+    refused: int = 0
+
+    async def run(self, code: str, files: list[Any], *, timeout: float, **kw: Any) -> Execution:
+        session = kw.get("session")
+        if session not in self.started and len(self.started) >= self.room:
+            self.refused += 1
+            raise it.PoolFull("session pool: HTTP 429")
+        return await super().run(code, files, timeout=timeout, **kw)
+
+    async def end(self, session: str) -> None:
+        await super().end(session)
+        self.started.discard(session)
+
+
+async def _code_rows(env: Env) -> list[tuple[str, str | None, int]]:
+    async with env.svc.db.session() as s:
+        q = sa.select(m.UsageRecord.subject, m.UsageRecord.session_id, m.UsageRecord.cost_micro_usd)
+        rows = (await s.execute(q.where(m.UsageRecord.kind == "code"))).all()
+    return [tuple(r) for r in rows]  # type: ignore[misc]
+
+
+async def test_a_full_pool_frees_the_persons_oldest_session_and_tries_once_more(
+    env: Env,
+) -> None:
+    from evokai.sandbox.tool import POOL_FULL
+
+    fake = FakeFull(room=2)
+    env.svc.settings.code_usd_per_session_hour = 0.03
+    await _enable(env, fake)
+    keyring = env.svc.engine.keyring
+    convs = []
+    # Another person's conversation, then two of u1's: the pool is full.
+    for subject in ("u2", "u1"):
+        tok = await env.token(subject)
+        env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+        await env.chat(tok["token"], text="go")
+        convs.append((subject, tok["conversationId"]))
+    tok = await env.token("u1")
+    env.script.add("function:primary", [Tool("code_run", {"code": "b"})], ["ok"])
+    await env.chat(tok["token"], text="go")
+    told = str(env.script.seen[-1][1][-1])
+    assert POOL_FULL not in told and "done" in told  # it ran, after one refusal
+    assert fake.refused == 1
+    # Only u1's own older conversation lost its sessions (both purposes): never u2's.
+    older = convs[1][1]
+    assert sorted(fake.ended) == sorted(
+        sandbox_session_id(keyring, env.app_id, "u1", older, p) for p in SESSION_PURPOSES
+    )
+    # One hour for each session that started, none for the refusal.
+    rows = await _code_rows(env)
+    assert sorted(c for _, _, c in rows) == [30_000, 30_000, 30_000]
+
+
+async def test_a_full_pool_tells_the_model_once_and_gives_the_call_back(env: Env) -> None:
+    from evokai.sandbox.tool import DAY_COUNTER, POOL_FULL
+
+    fake = FakeFull(room=1)
+    await _enable(env, fake, max_calls_per_day=5)
+    other = await env.token("u2")
+    env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+    await env.chat(other["token"], text="go")  # u2 holds the only session
+    tok = await env.token("u1")
+    env.script.add(
+        "function:primary",
+        [Tool("code_run", {"code": "b"}, "c1")],
+        [Tool("code_run", {"code": "c"}, "c2")],
+        ["ok"],
+    )
+    events = await env.chat(tok["token"], text="go")
+    assert fake.refused == 1 and fake.ended == []  # u1 had nothing of their own to free
+    first, second = (str(env.script.seen[i][1][-1]) for i in (-2, -1))
+    assert POOL_FULL in first and "try again in a few minutes" in first
+    assert "still busy" in second and "skill_run" in second  # not tried again in this turn
+    assert [e["status"] for e in events if e["type"] == "tool"] == ["start", "error"]
+    # Nothing ran for u1: no usage, and the day's count is given back.
+    assert [r[0] for r in await _code_rows(env)] == ["u2"]
+    rows = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
+    assert [r.value for r in rows] == ["0"]

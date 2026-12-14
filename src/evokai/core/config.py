@@ -550,6 +550,10 @@ class Settings(BaseSettings):
     dynamic sessions keep one session per conversation), the estimated cost of one: recorded with
     the first call of a conversation in an hour instead of the per-second estimate. 0 (default):
     per second. Never shown to people."""
+    code_session_cooldown_seconds: int = Field(default=600, ge=60, le=3600)
+    """``EVOKAI_CODE_SESSION_COOLDOWN_SECONDS``: the session pool's cooldown (Azure sessions,
+    ``cooldownPeriodInSeconds``). When the pool is full, a person's own kept session used within
+    it, the least recently used, is ended to make room for their new one."""
     file_link_ttl: int = Field(default=300, ge=30, le=3_600)
     """``EVOKAI_FILE_LINK_TTL``: seconds a download link of a file the agent made works (the
     person's client asks for a fresh one with its session token)."""

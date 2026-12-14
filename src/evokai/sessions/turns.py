@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, unquote_plus, urlencode
 
@@ -134,10 +134,16 @@ from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import FILES_NOTE as CODE_FILES_NOTE
 from evokai.sandbox.tool import NOTE as CODE_NOTE
+from evokai.sandbox.tool import (
+    POOL_STILL_FULL,
+    SandboxCall,
+    give_back_call,
+    run_code,
+    sandbox_session_id,
+)
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
-from evokai.sandbox.tool import SandboxCall, give_back_call, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
@@ -2682,16 +2688,24 @@ class TurnEngine:
         kept_session = self.sandbox_session(run)
 
         def sandbox_call(purpose: str = "code") -> SandboxCall:
+            session = self.sandbox_session(run, purpose)
             return SandboxCall(
-                session=self.sandbox_session(run, purpose),
+                session=session,
                 results=results,
                 # Figures typed into code are refused where the code makes documents.
                 figures=figures if deliver is not None else None,
                 deliver=deliver,
+                release=(lambda: self.release_sandbox(run)) if session else None,
             )
 
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
+                if rs.extra.get("sandboxFull"):
+                    # The pool had no room earlier in this turn: the same work through the other
+                    # tool would need a new session too. Not tried, not counted.
+                    if span is not None:
+                        span.set(outcome="error", type="code", poolFull=True, tried=False)
+                    return ToolResult(False, POOL_STILL_FULL)
                 refused = await self.sandbox_refused(run, rs, evaluation=inp.evaluation)
                 if refused:
                     if span is not None:
@@ -2702,6 +2716,9 @@ class TurnEngine:
                 result = await runner(args)
                 if day is not None and not result.ran:
                     await give_back_call(self.store, run.who, day)
+                if result.pool_full:
+                    rs.extra["sandboxFull"] = True
+                    log.info("sandbox_pool_full", extra={"turnId": run.turn_id, "tool": name})
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
                 given = await self.keep_files(run, rs, result)
@@ -3188,6 +3205,43 @@ class TurnEngine:
         return sandbox_session_id(
             self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
         )
+
+    async def release_sandbox(self, run: TurnRun) -> bool:
+        """Make room in a full pool: end this person's least recently used kept session.
+
+        Only the person's own sessions are candidates, never the conversation asking: those of
+        their other conversations of this application that used the sandbox within the pool's
+        cooldown (``EVOKAI_CODE_SESSION_COOLDOWN_SECONDS``), the one used longest ago first, and
+        never one a call of this process is running in. Both its sessions end (``code_run`` and
+        ``skill_run``): that conversation finds a new, empty session at its next call, as after
+        the pool's own cooldown; its files given to the person stay with it.
+
+        Returns:
+            Whether a session was ended (the caller then tries once more).
+        """
+        code = self.code
+        if code is None or not getattr(code.interpreter, "keeps_sessions", False):
+            return False
+        from evokai.core.util import utcnow
+        from evokai.sandbox.tool import SESSION_PURPOSES
+
+        since = utcnow() - timedelta(seconds=self.settings.code_session_cooldown_seconds)
+        older = await self.store.usage.code_conversations(
+            run.who, since, model=code.usage_model, besides=run.session.id
+        )
+        busy = getattr(code.interpreter, "in_use", lambda _s: False)
+        who = run.who
+        for conversation in older:
+            ids = [
+                sandbox_session_id(self.keyring, who.application_id, who.subject, conversation, p)
+                for p in SESSION_PURPOSES
+            ]
+            if any(busy(i) for i in ids):
+                continue
+            await code.forget(self.keyring, who.application_id, who.subject, [conversation])
+            log.info("sandbox_session_released", extra={"turnId": run.turn_id})
+            return True
+        return False
 
     async def sandbox_refused(
         self, run: TurnRun, rs: RunState, *, evaluation: bool = False
