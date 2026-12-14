@@ -12,7 +12,9 @@ into the document whole: call the tool for every page first, then pass all the p
 with `"calls"`: `{"name": "contracts.json", "fromTool": "<tool>", "calls": [1, 2, 3, 4]}`. Their
 lists are joined in order under the same key (rows a page repeats from the one before kept once), so
 `contracts.json:rows` holds every row. Only an application tool's own results can be passed this
-way; the output of code you ran is never a source.
+way; the output of code you ran is never a source. A list read from one page of a longer one
+(its result still has a next offset, a cursor or a next page) stops the script with an error that
+says so: nothing is written from part of a list.
 
 - `.json` (or no extension) is parsed as JSON; a text that is not JSON is kept as text.
 - `.csv` / `.tsv` becomes a list of rows (one object per line, keys from the header). The delimiter

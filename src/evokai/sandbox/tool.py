@@ -318,7 +318,8 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
     ):
         return None, (
             f"calls lists up to {MAX_JOINED_CALLS} different calls of the tool, by number "
-            "(1 for the first), like [1, 2]."
+            "(1 for the first), like [1, 2]. A list of more pages than that is too long for one "
+            "document: narrow it with the tool's filters."
         )
     mine = [text for name, text in results if name == tool]
     missing = [c for c in calls if not 1 <= c <= len(mine)]
@@ -332,7 +333,8 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
     if sum(len(mine[c - 1]) for c in calls) > MAX_FILE_CHARS:
         return None, (
             f"Those calls of {tool} are too large for one file (at most {MAX_FILE_CHARS} "
-            "characters): pass them in two or more files, each with some of the calls."
+            "characters): ask the tool for less (its filters), or tell the person the list is too "
+            "long for one document."
         )
     try:
         pages = [json.loads(mine[c - 1]) for c in calls]
