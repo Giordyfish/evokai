@@ -23,13 +23,15 @@ import secrets
 from typing import TYPE_CHECKING, Any
 
 from evokai.agents.skills import Skill
-from evokai.sandbox.interpreter import Execution, Interpreter
+from evokai.sandbox.interpreter import Execution, Interpreter, PoolFull
 from evokai.sandbox.tool import (
     FILES_SCHEMA,
+    POOL_FULL,
     TYPED,
     CodeOutcome,
     SandboxCall,
     compose,
+    execute,
     parse_files,
     run_options,
     shown_by_tools,
@@ -261,7 +263,14 @@ async def run_script(
     code = runner(script, names, max(5.0, timeout * 0.8), nonce)
     opts = run_options(interpreter, call)
     try:
-        ex = await interpreter.run(code, files, timeout=timeout, **opts)
+        ex = await execute(interpreter, code, files, timeout=timeout, call=call)
+    except PoolFull:
+        return CodeOutcome(
+            ok=False,
+            text=POOL_FULL,
+            attrs={**base, "outcome": "error", "poolFull": True},
+            pool_full=True,
+        )
     except Exception as e:
         return CodeOutcome(
             ok=False,

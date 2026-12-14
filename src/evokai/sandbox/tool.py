@@ -28,11 +28,19 @@ import hashlib
 import hmac
 import json
 import re
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from evokai.guard import pii, secrets
-from evokai.sandbox.interpreter import IMAGE_TYPES, Execution, Interpreter, OutputFile, eu_region
+from evokai.sandbox.interpreter import (
+    IMAGE_TYPES,
+    Execution,
+    Interpreter,
+    OutputFile,
+    PoolFull,
+    eu_region,
+)
 
 if TYPE_CHECKING:
     from evokai.guard.engine import TurnGuard
@@ -172,6 +180,9 @@ class SandboxCall:
     no check)."""
     deliver: Any = None
     """What the person may get from ``output/`` (``evokai.sandbox.files.FilePolicy``)."""
+    release: Callable[[], Awaitable[bool]] | None = None
+    """When the pool is full: end one of this person's own kept sessions to make room (True when
+    one was ended), then the call is tried once more. None: not tried again."""
 
 
 @dataclass
@@ -190,6 +201,47 @@ class CodeOutcome:
     """Files for the person (bytes checked by the caller against the policy before keeping)."""
     undelivered: list[str] = field(default_factory=list)
     """Files the person would get that were over the size or count."""
+    pool_full: bool = False
+    """The pool had no room for the session: nothing ran (``POOL_FULL``)."""
+
+
+POOL_FULL = (
+    "The service that creates files and runs code is busy at the moment (all its sessions are in "
+    "use). Tell the person it is temporarily busy and to try again in a few minutes. Do not try "
+    "again with code_run or skill_run in this turn."
+)
+"""The tool result when the pool has no room for a new session, even after freeing one."""
+
+POOL_STILL_FULL = (
+    "Not run: the sandbox is still busy in this turn (code_run and skill_run alike). Tell the "
+    "person to try again in a few minutes."
+)
+"""The result of a later sandbox call in a turn that already found the pool full: not tried."""
+
+
+async def execute(
+    interpreter: Interpreter,
+    code: str,
+    files: Sequence[tuple[str, str | bytes]],
+    *,
+    timeout: float,
+    call: SandboxCall,
+) -> Execution:
+    """Run a call; on a full pool, free one of the person's own sessions and try once more.
+
+    Returns:
+        The execution.
+
+    Raises:
+        PoolFull: Still no room (or nothing of the person's to free).
+    """
+    opts = run_options(interpreter, call)
+    try:
+        return await interpreter.run(code, files, timeout=timeout, **opts)
+    except PoolFull:
+        if call.release is None or not await call.release():
+            raise
+    return await interpreter.run(code, files, timeout=timeout, **opts)
 
 
 def parse_files(
@@ -746,7 +798,15 @@ async def run_code(
         )
     opts = run_options(interpreter, call)
     try:
-        ex = await interpreter.run(code, files, timeout=timeout, **opts)
+        ex = await execute(interpreter, code, files, timeout=timeout, call=call)
+    except PoolFull:
+        return CodeOutcome(
+            ok=False,
+            text=POOL_FULL,
+            attrs={**base, "type": "code", "outcome": "error", "poolFull": True},
+            code_chars=len(code),
+            pool_full=True,
+        )
     except Exception as e:
         return CodeOutcome(
             ok=False,

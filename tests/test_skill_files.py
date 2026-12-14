@@ -620,3 +620,30 @@ async def test_compliance_describes_skill_scripts_only_with_code_on(env: Env) ->
     pack = str(await _pack(env, "ai-act"))
     assert "skill_run" in pack and "Python scripts that come with a skill" in pack
     assert "Scripts that come with skills run there too" in pack
+
+
+async def test_after_a_full_pool_the_same_work_is_not_tried_with_skill_run(env: Env) -> None:
+    """A full pool refuses code_run: skill_run would need another new session, so the turn does
+    not try it; the model is told the service is busy."""
+    from evokai.sandbox.interpreter import PoolFull
+    from evokai.sandbox.tool import POOL_FULL
+
+    await _put(env, files=FILES)
+
+    class Full(FakeInterpreter):
+        async def run(self, code: str, files: Any, **_: Any) -> Execution:
+            self.calls.append((code, list(files)))
+            raise PoolFull("session pool: HTTP 429")
+
+    fake = Full()
+    await _enable(env, fake)
+    env.script.add(
+        "function:primary",
+        [Tool("code_run", {"code": "print(1)"}, "c1")],
+        [Tool("skill_run", {"name": "monthly", "script": "scripts/total.py", "args": {}}, "c2")],
+        ["Il servizio è occupato."],
+    )
+    await env.chat((await env.token())["token"], text="go")
+    assert len(fake.calls) == 1  # skill_run never reached the pool
+    assert POOL_FULL in _returns(env, -2)
+    assert "still busy" in _returns(env)
