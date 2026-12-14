@@ -1745,6 +1745,7 @@ export const it: Messages = {
   'cv.tool.args': 'Strumento {name}, argomenti in scrittura',
   'cv.tool.waiting': 'Strumento {name}, in attesa di conferma',
   'cv.tool.skipped': 'Strumento {name}, non eseguito',
+  'cv.tool.stopped': 'Strumento {name}, interrotto',
   'cv.reasoning': 'Ragionamento mostrato',
   'cv.clientTool.done': 'Strumento della pagina {name}',
   'cv.clientTool.error': 'Strumento della pagina {name}, non riuscito',
