@@ -33,7 +33,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PROVIDERS_FILE` | unset | A YAML file merged over the built-in provider catalog: the deployment's own endpoints (an Azure resource, a Vertex location, a self-hosted server with its declared residency and jurisdiction), facts its contracts change, its own prices ([data protection](data-protection.md#the-provider-catalog)) |
 | `EVOKAI_PRICE_EUR_USD` | `1.2` | Dollars per euro for the catalog's prices in euros, so every cost is recorded in USD; an assumption that errs high, set your own ([costs](costs.md#prices)) |
 | `EVOKAI_HISTORY_MESSAGES` / `_CHARS` | `30` / `60000` | History window sent to the model |
-| `EVOKAI_MAX_OUTPUT_TOKENS` | `1200` | Output cap per model call, inherited by applications and agents that do not set their own `max_output_tokens` ([answer length](#answer-length)) |
+| `EVOKAI_MAX_OUTPUT_TOKENS` | `4000` | Output cap per model call, reasoning tokens included, inherited by applications and agents that do not set their own `max_output_tokens` ([answer length](#answer-length)) |
 | `EVOKAI_MCP_CALLS_AT_ONCE` | `4` | With an agent's `batch_tool_calls`: the calls of one model step in flight at once to the same MCP server (tool batches) |
 | `EVOKAI_CLIENT_TOOL_TIMEOUT_SECONDS` | `120` | How long a turn waits for the result of a custom client tool that waits ([client tools](client-tools.md)) |
 | `EVOKAI_FILLER_AFTER_MS` | `700` | When an agent's older `voice.fillers` phrase is said for a slow tool ([wait phrases](#wait-phrases)) |
@@ -171,6 +171,10 @@ The longest answer of one model call is inherited, from the most specific level 
 4. the deployment's `EVOKAI_MAX_OUTPUT_TOKENS`.
 
 Both `max_output_tokens` take 64 to 128000 tokens; leaving one out inherits the next level.
+
+The cap counts every token the model writes in the call, its reasoning included: a reasoning model (an
+`openai_reasoning_effort` other than `none`, a thinking budget) spends part of it before the first word of the answer,
+so the visible answer can be much shorter than the cap. The budget checks before a model step do not depend on the cap.
 
 ## Wait phrases
 
@@ -636,7 +640,7 @@ application:
   voice_engine: browser
   stt_filter: true              # drop the phrases recognisers make up from silence (docs/voice.md)
   speech_redaction: true        # speak e-mails, phones, IBANs, tax codes as neutral words; false: as written
-  max_output_tokens: 4000       # the longest answer of one model call (64-128000); default EVOKAI_MAX_OUTPUT_TOKENS
+  max_output_tokens: 8000       # the longest answer of one model call (64-128000); default EVOKAI_MAX_OUTPUT_TOKENS
   wait_phrases: {repeat_ms: 8000}  # what agents say while the person waits (voice); see Wait phrases
   locale: en
   timezone: Europe/Dublin

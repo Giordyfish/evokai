@@ -8,6 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- `EVOKAI_MAX_OUTPUT_TOKENS` defaults to 4000 (was 1200): the longest output of one model call for applications and
+  agents that set no cap of their own. The cap counts a reasoning model's reasoning tokens, which at 1200 could leave
+  little room for the answer. Pre-step budget checks are unchanged (they assume a fixed call size). A provider that
+  reserves rate-limit quota by the requested maximum (Azure OpenAI's tokens per minute) counts up to 2800 more
+  tokens per call. To keep the old cap, set `EVOKAI_MAX_OUTPUT_TOKENS=1200` or `max_output_tokens` on the
+  application.
+
 ## [0.12.0] - 2026-12-14
 
 ### Added
