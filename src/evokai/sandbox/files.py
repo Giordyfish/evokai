@@ -246,6 +246,8 @@ def inspect(name: str, data: bytes, policy: FilePolicy) -> Checked:
             checked = _office(want, data, [MAX_UNPACKED])
         except _Refused as e:
             return Checked(None, str(e))
+        if checked.data is not None and len(checked.data) > policy.max_bytes:
+            return Checked(None, "too large")  # repacked without its pictures' text, it grew
     else:
         try:
             found = sniff(name, data)
@@ -306,6 +308,7 @@ def _office(want: str, data: bytes, budget: list[int]) -> Checked:
     root = _ROOT[want]
     texts: list[str] = []
     inert: list[str] = []
+    changed: dict[str, bytes] = {}
     for info in infos:
         low = info.filename.lower()
         if info.is_dir():
@@ -319,6 +322,8 @@ def _office(want: str, data: bytes, budget: list[int]) -> Checked:
             inner = _office("xlsx", _read_part(z, info), budget)
             texts.append(inner.text)
             inert.append(inner.inert)
+            if inner.data is not None:
+                changed[info.filename] = inner.data
         elif low.endswith((".xml", ".rels")):
             if info.file_size > MAX_PART:
                 raise _Refused("a part is too large to check")
@@ -330,12 +335,39 @@ def _office(want: str, data: bytes, budget: list[int]) -> Checked:
             raw = _read_part(z, info)
             if low.endswith(_MEDIA) and not raw.startswith(_IMAGE_SIGNATURES):
                 raise _Refused(f"its content is not a valid {want}")
+            if raw.startswith(_PNG_SIGNATURE):
+                # A picture keeps only the chunks that draw it, as a PNG given on its own.
+                png = _png(raw)
+                if png.kind is None or png.data is None:
+                    raise _Refused(f"its content is not a valid {want}")
+                if png.data != raw:
+                    changed[info.filename] = raw = png.data
             inert.append(_binary_text(raw))
     return Checked(
         want,
         text="\n".join(t for t in texts if t.strip()),
         inert="\n".join(t for t in inert if t.strip()),
+        data=_repacked(z, infos, changed) if changed else None,
     )
+
+
+def _repacked(z: zipfile.ZipFile, infos: list[zipfile.ZipInfo], changed: dict[str, bytes]) -> bytes:
+    """The package again, its parts in the same order and compression, some with new bytes.
+
+    Returns:
+        The bytes to give.
+    """
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compresslevel=9) as new:
+        for info in infos:
+            data = changed.get(info.filename)
+            # A fresh entry: only the name, date, method and attributes of the old one (its extra
+            # fields, ZIP64 sizes among them, describe the old bytes).
+            fresh = zipfile.ZipInfo(info.filename, info.date_time)
+            fresh.compress_type = info.compress_type
+            fresh.external_attr = info.external_attr
+            new.writestr(fresh, data if data is not None else _read_part(z, info))
+    return out.getvalue()
 
 
 def _binary_text(raw: bytes) -> str:
@@ -429,9 +461,34 @@ def _relationships(root: ET.Element) -> str:
     return "".join(f"\n{u}\n" for u in links)
 
 
+_PDF_LIMITS: dict[str, Any] = {
+    "maximum_declared_stream_length": MAX_UNPACKED,
+    "zlib_maximum_output_length": MAX_UNPACKED,
+    "lzw_maximum_output_length": MAX_UNPACKED,
+    "run_length_maximum_output_length": MAX_UNPACKED,
+    "array_based_stream_maximum_output_length": MAX_UNPACKED,
+    "brotli_maximum_output_length": MAX_UNPACKED,
+    "jbig2_maximum_output_length": MAX_UNPACKED,
+    "image_maximum_buffer_size": MAX_UNPACKED,
+    "embedded_files_maximum_output_length": MAX_UNPACKED,
+    "stream_decoding_work_maximum_length": 4 * MAX_UNPACKED,
+    "xfa_decoding_work_maximum_length": 4 * MAX_UNPACKED,
+}
+"""pypdf's bounds while one file is checked: what a stream may unpack to is the check's own
+``MAX_UNPACKED``, not the library's process-wide 75 MB. Set for the call only (a context
+variable), so other readers in the process keep theirs."""
+
+
 def _pdf(data: bytes) -> Checked:
+    from pypdf import apply_configuration
+
+    with apply_configuration(**_PDF_LIMITS):
+        return _pdf_checked(data)
+
+
+def _pdf_checked(data: bytes) -> Checked:
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
+    from pypdf.errors import LimitReachedError, PdfReadError
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
     try:
@@ -510,6 +567,8 @@ def _pdf(data: bytes) -> Checked:
             if chars > MAX_TEXT_CHARS:
                 return Checked(None, "too much text to check")
             parts.append(text)
+    except LimitReachedError:
+        return Checked(None, "too large once unpacked")
     except (PdfReadError, ValueError, KeyError, TypeError, RecursionError) as e:
         return Checked(None, f"its content is not a valid pdf ({type(e).__name__})")
     return Checked("pdf", text="\n".join([*parts, *links]))

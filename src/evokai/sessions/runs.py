@@ -55,7 +55,7 @@ from evokai.agents.modules import protected, resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
 from evokai.agents.skills import load as load_skill
 from evokai.core.errors import AppError, BadRequest, Forbidden
-from evokai.core.util import clip, new_id, utcnow
+from evokai.core.util import clip, new_id
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.engine.agent import build_agent
@@ -82,7 +82,7 @@ from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
-from evokai.sandbox.tool import SandboxCall
+from evokai.sandbox.tool import SandboxCall, give_back_call, take_call_of_the_day
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions.limits import cap_state, limit_message
 from evokai.sessions.live import LiveStep
@@ -875,8 +875,8 @@ class AgentRunner:
                         "have.",
                     )
                 # The person's day counts the calls of their turns and of the runs made for them.
-                day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-                if await eng.store.usage.code_calls(who, day) >= per_day:
+                day = await take_call_of_the_day(eng.store, who, per_day)
+                if day is None:
                     return ToolResult(
                         False,
                         "Limit reached: the sandbox was used as much as allowed today for this "
@@ -884,6 +884,8 @@ class AgentRunner:
                     )
                 sandbox_calls[0] += 1
                 out = await runner(args)
+                if not out.ran:  # refused before it ran, or no sandbox: given back
+                    await give_back_call(eng.store, who, day)
                 text = out.text
                 if out.charts:
                     text += "\n\nCharts are not delivered in server runs: " + NO_CHARTS

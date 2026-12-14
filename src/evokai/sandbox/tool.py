@@ -449,6 +449,52 @@ def sandbox_session_id(
     return "evokai-" + hmac.new(key, msg, hashlib.sha256).hexdigest()[:48]
 
 
+DAY_COUNTER = ("sandbox", "calls")
+"""The capability record (capability, scope) that counts a person's sandbox calls of a day."""
+
+
+async def take_call_of_the_day(store: Any, who: Any, per_day: int) -> str | None:
+    """Count one sandbox call against the person's day (``max_calls_per_day``), atomically.
+
+    Turns and server runs of the same person running at once never pass the limit together: the
+    count is one statement on one row per person and UTC day.
+
+    Args:
+        store: The repositories.
+        who: The person (``application_id``, ``subject``).
+        per_day: The limit.
+
+    Returns:
+        The day counted (for ``give_back_call``) when the call may run, else None.
+    """
+    from datetime import timedelta
+
+    from evokai.core.util import utcnow
+
+    day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    capability, scope = DAY_COUNTER
+    key = day.date().isoformat()
+    took = await store.capabilities.take(
+        who.application_id,
+        who.subject,
+        capability,
+        scope,
+        key,
+        per_day,
+        expires_at=day + timedelta(days=2),
+    )
+    return key if took else None
+
+
+async def give_back_call(store: Any, who: Any, day: str) -> None:
+    """Give back a call counted by ``take_call_of_the_day`` that never ran.
+
+    Refused before it ran, or the sandbox unavailable: only calls that ran use up the day.
+    """
+    capability, scope = DAY_COUNTER
+    await store.capabilities.give_back(who.application_id, who.subject, capability, scope, day)
+
+
 def run_options(interpreter: Interpreter, call: SandboxCall | None) -> dict[str, Any]:
     """The keyword arguments of ``Interpreter.run`` an interpreter takes for this call.
 
@@ -620,6 +666,29 @@ class CodeService:
         for c in conversations[:500]:
             for purpose in SESSION_PURPOSES:
                 await end(sandbox_session_id(keyring, application_id, subject, c, purpose))
+
+    def ender(self, keyring: Any) -> Any:
+        """``end_sandboxes`` for the purges: ends the kept sessions of deleted conversations.
+
+        Returns:
+            ``async (rows of (application, subject, conversation)) -> None``, or None when the
+            sandbox keeps no sessions.
+        """
+        if not getattr(self.interpreter, "keeps_sessions", False):
+            return None
+
+        async def end(rows: list[tuple[str, str, str]]) -> None:
+            import asyncio
+
+            gate = asyncio.Semaphore(8)
+
+            async def one(app: str, subject: str, conversation: str) -> None:
+                async with gate:
+                    await self.forget(keyring, app, subject, [conversation])
+
+            await asyncio.gather(*(one(*row) for row in dict.fromkeys(rows)))
+
+        return end
 
     def status(self) -> dict[str, Any]:
         """What the console and the compliance pack say about it.

@@ -32,6 +32,7 @@ from evokai.sandbox import files as fl
 from evokai.sandbox import interpreter as it
 from evokai.sandbox.interpreter import Execution, OutputFile
 from evokai.sandbox.tool import (
+    SESSION_PURPOSES,
     CodeService,
     SandboxCall,
     parse_args,
@@ -538,6 +539,66 @@ def test_nothing_in_a_file_acts_on_its_own() -> None:
     assert checked.data.endswith(png[-12:]) and b"IDAT" in checked.data
 
 
+def test_pictures_inside_office_files_lose_their_text_chunks() -> None:
+    """As a PNG given on its own: only the chunks that draw it, the rest of the package as is."""
+    png = _png_with_text()
+    deck = _package("pptx", {"ppt/media/image1.png": png, "ppt/slides/slide1.xml": "<p>Ciao</p>"})
+    checked = fl.inspect("a.pptx", deck, POLICY)
+    assert checked.kind == "pptx" and checked.data is not None
+    assert "AKIAIOSFODNN7EXAMPLE" not in checked.inert
+    with zipfile.ZipFile(io.BytesIO(deck)) as a, zipfile.ZipFile(io.BytesIO(checked.data)) as b:
+        assert a.namelist() == b.namelist()
+        image = b.read("ppt/media/image1.png")
+        assert b"tEXt" not in image and b"prVt" not in image and b"IDAT" in image
+        assert image == fl.inspect("c.png", png, POLICY).data
+        for name in a.namelist():
+            if name != "ppt/media/image1.png":
+                assert a.read(name) == b.read(name)
+                assert a.getinfo(name).compress_type == b.getinfo(name).compress_type
+    # Given again, it is already clean: the same bytes.
+    assert fl.inspect("a.pptx", checked.data, POLICY).data is None
+    # Inside a chart's own workbook too.
+    book = _package("xlsx", {"xl/media/image1.png": png})
+    checked = fl.inspect("a.pptx", _package("pptx", {"ppt/embeddings/Book1.xlsx": book}), POLICY)
+    assert checked.kind == "pptx" and checked.data is not None
+    with zipfile.ZipFile(io.BytesIO(checked.data)) as b:
+        inner = zipfile.ZipFile(io.BytesIO(b.read("ppt/embeddings/Book1.xlsx")))
+        assert b"tEXt" not in inner.read("xl/media/image1.png")
+    # Without pictures, nothing is repacked.
+    assert fl.inspect("a.xlsx", XLSX, POLICY).data is None
+
+
+def test_a_pdf_stream_unpacks_to_the_checks_bound_for_that_call_only() -> None:
+    """A stream past any bound is refused as too large (past pypdf's own, it raised before)."""
+    from pypdf import PdfWriter
+    from pypdf._configuration import get_configuration
+    from pypdf.generic import DecodedStreamObject, NameObject
+
+    w = PdfWriter()
+    page = w.add_blank_page(100, 100)
+    contents = DecodedStreamObject()
+    contents.set_data(b" " * (80 * 1024 * 1024))  # beyond pypdf's 75 MB, packed to ~80 KB
+    page[NameObject("/Contents")] = w._add_object(contents.flate_encode())
+    buf = io.BytesIO()
+    w.write(buf)
+    before = get_configuration().zlib_maximum_output_length
+    checked = fl.inspect("a.pdf", buf.getvalue(), POLICY)
+    assert checked.kind is None and checked.reason == "too large once unpacked"
+    assert get_configuration().zlib_maximum_output_length == before  # not process-wide
+    # Inside the check, every stream is bound by the check's own 16 MB.
+    seen: list[int] = []
+    checked_pdf = fl._pdf_checked
+
+    def spy(data: bytes) -> fl.Checked:
+        seen.append(get_configuration().zlib_maximum_output_length)
+        return checked_pdf(data)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(fl, "_pdf_checked", spy)
+        assert fl.inspect("a.pdf", PDF, POLICY).kind == "pdf"
+    assert seen == [fl.MAX_UNPACKED] and before > fl.MAX_UNPACKED
+
+
 def _png_with_text() -> bytes:
     import struct
     import zlib
@@ -834,6 +895,32 @@ async def test_a_kept_file_keeps_its_id_under_masking_and_no_link_is_stored(
     assert "file" in r.text and "/v1/files/" not in r.text and "expiresAt" not in r.text
 
 
+async def test_a_conversation_gone_by_its_time_to_live_ends_its_sandbox_sessions(env: Env) -> None:
+    from tests.test_conversation_ttl import _age, _ttl
+
+    fake = FakeKept()
+    await _enable(env, fake)
+    env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+    used = await env.token()
+    await env.chat(used["token"], text="calcola")
+    env.script.add("function:primary", ["ciao"])
+    plain = await env.token("u2")
+    await env.chat(plain["token"], text="ciao")
+    for conv in (used["conversationId"], plain["conversationId"]):
+        await env.settled(conv)
+    await _ttl(env, 7)
+    for conv in (used["conversationId"], plain["conversationId"]):
+        await _age(env, conv, 8)
+    ender = env.svc.code.ender(env.svc.keyring)
+    assert await env.svc.store.sessions.purge_expired(end_sandboxes=ender) == 2
+    # Only the conversation that used the sandbox: both its sessions (code_run's, skill_run's).
+    expected = {
+        sandbox_session_id(env.svc.keyring, env.app_id, "u1", used["conversationId"], purpose)
+        for purpose in SESSION_PURPOSES
+    }
+    assert set(fake.ended) == expected and len(fake.ended) == 2
+
+
 async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> None:
     fake = FakeKept()
     await _enable(env, fake)  # code on, files off
@@ -893,6 +980,64 @@ async def test_sandbox_calls_are_limited_per_turn_and_per_day(env: Env) -> None:
         await env.chat((await env.token())["token"], text="go")
     assert len(fake.calls) == 2  # the day's second call ran, the third was refused
     assert "as much as allowed today" in str(env.script.seen[-1][1][-1])
+
+
+async def test_calls_of_the_day_at_once_never_pass_the_limit_together(env: Env) -> None:
+    """The day's count is one statement per call: ten callers at once, a limit of four."""
+    import asyncio
+
+    from evokai.db.repositories import Who
+    from evokai.sandbox.tool import DAY_COUNTER, take_call_of_the_day
+
+    who = Who(env.app_id, "u1")
+    took = await asyncio.gather(*[take_call_of_the_day(env.svc.store, who, 4) for _ in range(10)])
+    assert sum(t is not None for t in took) == 4
+    assert await take_call_of_the_day(env.svc.store, who, 4) is None
+    assert await take_call_of_the_day(env.svc.store, Who(env.app_id, "u2"), 4)  # per person
+    assert await take_call_of_the_day(env.svc.store, who, 0) is None
+    (row,) = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
+    assert row.value == "4" and row.expires_at is not None
+
+
+async def test_a_call_that_never_ran_gives_its_count_back(env: Env) -> None:
+    """Only calls that ran use up the day: a sandbox down, or code refused, gives it back."""
+    from evokai.sandbox.tool import DAY_COUNTER
+
+    class Down(FakeKept):
+        async def run(self, *_: Any, **__: Any) -> Any:
+            raise RuntimeError("pool down")
+
+    await _enable(env, Down(), max_calls_per_day=1)
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+        await env.chat((await env.token())["token"], text="calcola")
+    told = str(env.script.seen[-1][1][-1])
+    assert "not available" in told and "as much as allowed today" not in told
+    (row,) = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
+    assert row.value == "0"
+
+
+async def test_evaluations_do_not_use_up_anybodys_day(env: Env) -> None:
+    from evokai.sandbox.tool import DAY_COUNTER
+    from tests.test_evals import put_case, wait_run
+
+    fake = FakeKept()
+    await _enable(env, fake, max_calls_per_day=1)
+    for i in range(2):
+        await put_case(
+            env, f"c{i}", input="Calcola", checks=[{"type": "tool_called", "tool": "code_run"}]
+        )
+    for _ in range(2):
+        env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=_adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    assert [c["results"][run["version"]]["passed"] for c in run["cases"]] == [True, True]
+    assert len(fake.calls) == 2  # past a day of 1: an evaluation counts against nobody's day
+    async with env.svc.db.session() as s:
+        q = sa.select(m.CapabilityRecord).where(m.CapabilityRecord.capability == DAY_COUNTER[0])
+        assert (await s.execute(q)).scalars().all() == []
 
 
 async def test_a_file_is_read_as_an_answer_would_be(env: Env) -> None:
