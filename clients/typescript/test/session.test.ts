@@ -97,6 +97,171 @@ describe('EvokaiSession', () => {
     expect(done?.reason).toBe('cancelled')
   })
 
+  test('a stop (cancel, then the stream closed before its done) leaves the session idle', async () => {
+    // The stop button: the cancel answers at once, the stream is closed right after, and the turn's `done` (sent by the
+    // service once the turn has unwound) never reaches this stream.
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': (call) => {
+        const enc = new TextEncoder()
+        let step = 0
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(ctrl) {
+            if (step++ === 0) ctrl.enqueue(enc.encode(frame({ type: 'conversation', id: 'c', turnStarted: true, turnId: 'tS', seq: 1 })))
+            // Like a real fetch: closing the request errors its body.
+            else await new Promise<void>((r) => call.signal?.addEventListener('abort', () => (ctrl.error(new DOMException('aborted', 'AbortError')), r())))
+          },
+        })
+        return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 'tS' } })
+      },
+      'POST /agent/v1/session/turns/tS/cancel': () => json({ ok: true, cancelled: true }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    const pending = s.chat({ text: 'stop me' })
+    await vi.waitFor(() => expect(s.state.currentTurn?.turnId).toBe('tS'))
+    expect(await s.cancel()).toBe(true)
+    s.abort()
+    expect(await pending).toBeNull()
+    expect(s.state.busy).toBe(false)
+    expect(s.state.currentTurn).toBeNull()
+    // Nothing was said: only the question stays, like after the turn's own `done`.
+    expect(s.state.messages.map((x) => x.role)).toEqual(['user'])
+  })
+
+  test('a stop keeps what was said, marks the answer interrupted and ends the running tool', async () => {
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': (call) => {
+        const enc = new TextEncoder()
+        const first = [
+          { type: 'conversation', id: 'c', turnStarted: true, turnId: 'tT', seq: 1 },
+          { type: 'text', delta: 'Preparo il file. ', turnId: 'tT', seq: 2 },
+          { type: 'tool', name: 'skill_run', status: 'start', turnId: 'tT', seq: 3 },
+        ]
+        let step = 0
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(ctrl) {
+            if (step++ === 0) ctrl.enqueue(enc.encode(first.map((e) => frame(e)).join('')))
+            else await new Promise<void>((r) => call.signal?.addEventListener('abort', () => (ctrl.error(new DOMException('aborted', 'AbortError')), r())))
+          },
+        })
+        return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 'tT' } })
+      },
+      'POST /agent/v1/session/turns/tT/cancel': () => json({ ok: true, cancelled: true }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    const pending = s.chat({ text: 'Fammi un Excel' })
+    await vi.waitFor(() => expect(s.state.messages.at(-1)?.parts.length).toBe(2))
+    await s.cancel()
+    s.abort()
+    await pending
+    const answer = s.state.messages.at(-1)!
+    expect(s.state.busy).toBe(false)
+    expect(answer.interrupted).toBe(true)
+    expect(answer.parts).toEqual([
+      { kind: 'text', text: 'Preparo il file. ' },
+      { kind: 'tool', name: 'skill_run', status: 'error' },
+    ])
+  })
+
+  test('a stop while following a turn started elsewhere (no stream of this page) leaves the session idle', async () => {
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () =>
+        json({ conversationId: 'c', messages: [{ role: 'user', text: 'hi', messageId: 'm1' }], lastSeq: 3, runningTurnId: 'tR' }),
+      'GET /agent/v1/session/events': () => json({ events: [] }),
+      'POST /agent/v1/session/turns/tR/cancel': () => json({ ok: true, cancelled: true }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 2, delayMs: 1 } })
+    await s.loadConversation()
+    expect(s.state.busy).toBe(true)
+    expect(await s.stop()).toBe(true)
+    expect(s.state.busy).toBe(false)
+    expect(s.state.currentTurn).toBeNull()
+  })
+
+  test('a stop of a turn followed by replay takes its done from the replay', async () => {
+    let cancelled = false
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () =>
+        json({ conversationId: 'c', messages: [{ role: 'user', text: 'hi', messageId: 'm1' }], lastSeq: 3, runningTurnId: 'tR' }),
+      'GET /agent/v1/session/events': () =>
+        json({
+          events: cancelled
+            ? [
+                { type: 'text', delta: 'Ecco ', turnId: 'tR', seq: 4 },
+                { type: 'done', conversationId: 'c', reason: 'cancelled', turnId: 'tR', seq: 5 },
+              ]
+            : [],
+        }),
+      'POST /agent/v1/session/turns/tR/cancel': () => {
+        cancelled = true
+        return json({ ok: true, cancelled: true })
+      },
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 3, delayMs: 1 } })
+    await s.loadConversation()
+    await s.stop()
+    expect(s.state.busy).toBe(false)
+    expect(s.state.lastDone?.reason).toBe('cancelled')
+    expect(s.state.messages.at(-1)).toMatchObject({ role: 'assistant', interrupted: true, parts: [{ kind: 'text', text: 'Ecco ' }] })
+  })
+
+  test('a stop of a turn that already ended elsewhere takes its real ending from the replay', async () => {
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ conversationId: 'c', messages: [], lastSeq: 3, runningTurnId: 'tR' }),
+      'GET /agent/v1/session/events': [
+        () => json({ events: [] }),
+        () => json({ events: [{ type: 'text', delta: 'Fatto.', turnId: 'tR', seq: 4 }, { type: 'done', conversationId: 'c', reason: 'end_turn', turnId: 'tR', seq: 5, regenerable: true }] }),
+      ],
+      'POST /agent/v1/session/turns/tR/cancel': () => json({ ok: true, cancelled: false }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 1, delayMs: 1 } })
+    await s.loadConversation()
+    expect(await s.stop()).toBe(false)
+    expect(s.state.busy).toBe(false)
+    expect(s.state.lastDone?.reason).toBe('end_turn')
+    expect(s.state.messages.at(-1)).toMatchObject({ role: 'assistant', regenerable: true })
+    expect(s.state.messages.at(-1)?.interrupted).toBeUndefined()
+  })
+
+  test('a stop whose cancel fails still ends the turn on the page', async () => {
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ conversationId: 'c', messages: [], lastSeq: 3, runningTurnId: 'tR' }),
+      'GET /agent/v1/session/events': () => json({ events: [] }),
+      'POST /agent/v1/session/turns/tR/cancel': () => json({ error: 'unavailable', message: 'down' }, 503),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 1, delayMs: 1 } })
+    await s.loadConversation()
+    expect(await s.stop()).toBe(false)
+    expect(s.state.busy).toBe(false)
+  })
+
+  test('after a stop nothing earlier can be edited or regenerated until the service says so again', async () => {
+    let n = 0
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': (call) => {
+        if (n++ === 0) return sse([frame({ type: 'text', delta: 'Uno.', turnId: 't1', seq: 1 }), frame({ type: 'done', conversationId: 'c', reason: 'end_turn', turnId: 't1', seq: 2, rewritable: true, regenerable: true } as never)], { turnId: 't1' })
+        const enc = new TextEncoder()
+        let step = 0
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(ctrl) {
+            if (step++ === 0) ctrl.enqueue(enc.encode(frame({ type: 'conversation', id: 'c', turnStarted: true, turnId: 't2', seq: 3 })))
+            else await new Promise<void>((r) => call.signal?.addEventListener('abort', () => (ctrl.error(new DOMException('aborted', 'AbortError')), r())))
+          },
+        })
+        return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 't2' } })
+      },
+      'POST /agent/v1/session/turns/t2/cancel': () => json({ ok: true, cancelled: true }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    await s.chat({ text: 'uno' })
+    expect(s.state.messages.some((x) => x.rewritable || x.regenerable)).toBe(true)
+    const pending = s.chat({ text: 'due' })
+    await vi.waitFor(() => expect(s.state.currentTurn?.turnId).toBe('t2'))
+    await s.stop()
+    await pending
+    expect(s.state.busy).toBe(false)
+    expect(s.state.messages.some((x) => x.rewritable || x.regenerable)).toBe(false)
+  })
+
   test('a refused token is replaced via getToken and the request retried', async () => {
     const m = mockFetch({
       'GET /agent/v1/session': [

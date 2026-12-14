@@ -254,18 +254,27 @@ def chart_summary(chart: dict[str, Any]) -> str:
     return f"Grafico {chart['type']} con {len(chart['points'])} voci mostrato."
 
 
+ASK_QUESTION_MAX = 2000
+"""A guard against a runaway ``ui_ask``, not a length for questions (those are one sentence)."""
+ASK_OPTION_MAX = 200
+"""The same guard for an answer (those are a few words)."""
+
+
 def to_ask(data: dict[str, Any]) -> dict[str, Any] | None:
     """Sanitise a question with options.
 
     Returns:
         The question for the client, or None if unusable.
     """
-    question = _text(data.get("question"), 140)
+    # Shown in full: keeping the question and its answers short is the model's part (the tool's
+    # description asks for it), and the panel wraps what is long. The bounds are only a guard
+    # against a runaway call, far above any real question (a Slack section takes 3000 characters).
+    question = _text(data.get("question"), ASK_QUESTION_MAX)
     seen: set[str] = set()
     options: list[str] = []
     raw_options = data.get("options")
     for o in raw_options if isinstance(raw_options, list) else []:
-        label = _text(o.get("label") if isinstance(o, dict) else o, 40)
+        label = _text(o.get("label") if isinstance(o, dict) else o, ASK_OPTION_MAX)
         if not label or label.lower() in seen:
             continue
         seen.add(label.lower())

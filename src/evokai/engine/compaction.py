@@ -32,6 +32,7 @@ windowed as before.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -487,7 +488,8 @@ class Compactor:
             model failed or wrote nothing).
 
         Raises:
-            CancelledError: The turn was cancelled during the summary call.
+            CancelledError: The turn was cancelled (during the summary call, or after it once
+                its record and its row are written).
         """
         e = self.engine
         at = cut(state.messages, plan.keep_chars(), plan.keep_messages())
@@ -555,79 +557,96 @@ class Compactor:
                 extra={"turnId": run.turn_id, "model": bare(model), "error": error_class(exc)},
             )
             return None
-        latency = round((time.perf_counter() - started) * 1000)
-        cost = call_cost_micro_usd(model, u)
-        await e.store.usage.record(
-            run.who,
-            tags,
-            agent_name=run.agent.name,
-            session_id=run.session.id,
-            turn_id=run.turn_id,
-            kind="eval" if evaluation else USAGE_KIND,
-            model=bare(model),
-            input_tokens=u.input_tokens or 0,
-            output_tokens=u.output_tokens or 0,
-            cache_read_tokens=u.cache_read_tokens or 0,
-            cache_write_tokens=u.cache_write_tokens or 0,
-            cost_micro_usd=cost,
-            latency_ms=latency,
-        )
-        telemetry.record("model_cost", cost, model=bare(model))
-        summary = "".join(p.content for p in response.parts if isinstance(p, TextPart)).strip()
-        if span is not None and trace is not None:
-            trace.end(
-                span,
-                inputTokens=u.input_tokens or 0,
-                outputTokens=u.output_tokens or 0,
-                cacheReadTokens=u.cache_read_tokens or 0,
-                cacheWriteTokens=u.cache_write_tokens or 0,
-                summaryChars=len(summary),
+        # From here the summary is paid for: its usage record, its trace and its row are written
+        # even when the turn is stopped meanwhile (a stop waits for these writes, not for a model).
+
+        up_to: int = last.position  # checked above (a closure does not keep the narrowing)
+
+        async def finish() -> Outcome | None:
+            latency = round((time.perf_counter() - started) * 1000)
+            cost = call_cost_micro_usd(model, u)
+            await e.store.usage.record(
+                run.who,
+                tags,
+                agent_name=run.agent.name,
+                session_id=run.session.id,
+                turn_id=run.turn_id,
+                kind="eval" if evaluation else USAGE_KIND,
+                model=bare(model),
+                input_tokens=u.input_tokens or 0,
+                output_tokens=u.output_tokens or 0,
+                cache_read_tokens=u.cache_read_tokens or 0,
+                cache_write_tokens=u.cache_write_tokens or 0,
+                cost_micro_usd=cost,
+                latency_ms=latency,
             )
-            trace.cost_micro_usd += cost
-        if not summary:
-            log.warning("compaction_empty", extra={"turnId": run.turn_id, "model": bare(model)})
-            return None
-        # Stored like a message: the real values back in place of the tokens the model saw, then
-        # the history rules of the policy (``pii.history``), secrets never.
-        if guard.vault is not None:
-            summary = guard.vault.restore(summary)
-        summary = secrets.redact(summary, known=e.guard.known_secrets)
-        summary = guard.for_storage([], summary)[1]
-        if span is not None and trace is not None:
-            trace.put(span, output={"text": summary})
-        saved = await e.store.summaries.save(
-            run.who,
-            run.session.id,
-            run.thread_id,
-            up_to_position=last.position,
-            up_to_message_id=last.id,
-            summary=summary,
-            messages=len(folded),
-            model=bare(model),
-        )
-        log.info(
-            "compaction",
-            extra={
-                "turnId": run.turn_id,
-                "conversationId": run.session.id,
-                "trigger": trigger,
-                "folded": len(folded),
-                "kept": len(kept),
-                "saved": saved,
-                "model": bare(model),
-                "latencyMs": latency,
-            },
-        )
-        if not saved:
-            # Another compaction got further meanwhile: use what is stored now.
-            return Outcome(await self.load(run), len(folded), len(kept), model, latency_ms=latency)
-        return Outcome(
-            State(summary=summary, up_to=last.position, messages=kept),
-            folded=len(folded),
-            kept=len(kept),
-            model=model,
-            input_tokens=u.input_tokens or 0,
-            output_tokens=u.output_tokens or 0,
-            cost_micro_usd=cost,
-            latency_ms=latency,
-        )
+            telemetry.record("model_cost", cost, model=bare(model))
+            # On the turn's total too, also when the turn is stopped now or the summary is empty.
+            run.cost_micro_usd += cost
+            summary = "".join(p.content for p in response.parts if isinstance(p, TextPart)).strip()
+            if span is not None and trace is not None:
+                trace.end(
+                    span,
+                    inputTokens=u.input_tokens or 0,
+                    outputTokens=u.output_tokens or 0,
+                    cacheReadTokens=u.cache_read_tokens or 0,
+                    cacheWriteTokens=u.cache_write_tokens or 0,
+                    summaryChars=len(summary),
+                )
+                trace.cost_micro_usd += cost
+            if not summary:
+                log.warning("compaction_empty", extra={"turnId": run.turn_id, "model": bare(model)})
+                return None
+            # Stored like a message: the real values back in place of the tokens the model saw, then
+            # the history rules of the policy (``pii.history``), secrets never.
+            if guard.vault is not None:
+                summary = guard.vault.restore(summary)
+            summary = secrets.redact(summary, known=e.guard.known_secrets)
+            summary = guard.for_storage([], summary)[1]
+            if span is not None and trace is not None:
+                trace.put(span, output={"text": summary})
+            saved = await e.store.summaries.save(
+                run.who,
+                run.session.id,
+                run.thread_id,
+                up_to_position=last.position,
+                up_to_message_id=last.id,
+                summary=summary,
+                messages=len(folded),
+                model=bare(model),
+            )
+            log.info(
+                "compaction",
+                extra={
+                    "turnId": run.turn_id,
+                    "conversationId": run.session.id,
+                    "trigger": trigger,
+                    "folded": len(folded),
+                    "kept": len(kept),
+                    "saved": saved,
+                    "model": bare(model),
+                    "latencyMs": latency,
+                },
+            )
+            if not saved:
+                # Another compaction got further meanwhile: use what is stored now.
+                now = await self.load(run)
+                return Outcome(now, len(folded), len(kept), model, latency_ms=latency)
+            return Outcome(
+                State(summary=summary, up_to=up_to, messages=kept),
+                folded=len(folded),
+                kept=len(kept),
+                model=model,
+                input_tokens=u.input_tokens or 0,
+                output_tokens=u.output_tokens or 0,
+                cost_micro_usd=cost,
+                latency_ms=latency,
+            )
+
+        done = asyncio.ensure_future(finish())
+        try:
+            return await asyncio.shield(done)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await done
+            raise

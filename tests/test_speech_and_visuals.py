@@ -212,6 +212,41 @@ def test_diagrams_and_questions_are_sanitised() -> None:
     assert to_ask({"question": "Quale?", "options": ["Una"]}) is None
 
 
+def test_a_question_and_its_answers_are_shown_in_full() -> None:
+    # A real question once cut at 140 characters, and answers longer than 40.
+    question = (
+        "Vuoi l'elenco dei contratti con attivazione prevista a novembre 2026, quelli attivati "
+        "negli ultimi 12 mesi, oppure dei contratti con attivazione prevista nei prossimi tre mesi?"
+    )
+    long_answer = "Contratti con attivazione prevista nei prossimi tre mesi"
+    ask = to_ask({"question": question, "options": ["Novembre 2026", long_answer]})
+    assert ask is not None
+    assert ask["question"] == question and len(question) > 140
+    assert ask["options"] == ["Novembre 2026", long_answer] and len(long_answer) > 40
+    # Spaces are still tidied, nothing else.
+    tidy = to_ask({"question": "  Quale\n mese? ", "options": ["A", "B"]})
+    assert tidy is not None and tidy["question"] == "Quale mese?"
+
+
+def test_ask_user_question_events_carry_the_whole_question_and_labels() -> None:
+    from evokai.capabilities.ask import event_of
+
+    question = "Q " + "parola " * 60
+    label = "un'opzione di quarantotto caratteri o giu di li"
+    ev = event_of(
+        {
+            "question": question,
+            "options": [{"label": label}, {"label": "Altra"}],
+            "multi_select": False,
+        },
+        "c1",
+        0,
+    )
+    assert ev["question"] == " ".join(question.split()) and len(ev["question"]) > 140
+    assert ev["options"] == [label, "Altra"] and len(label) > 40
+    assert ev["other"] is True
+
+
 def test_history_repair_and_window() -> None:
     msgs = [
         Stored("user", [{"text": "a"}]),

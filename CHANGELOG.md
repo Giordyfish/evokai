@@ -8,6 +8,32 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- `<evokai-chat>`: `regenerate="off"` (React `regenerate={false}`) hides the regenerate button under the last answer;
+  it stays on by default. `free-answer="always"` (React `freeAnswer="always"`) gives every question card a field for an
+  answer of the person's own, also when the agent did not ask for one; by default the agent decides, as before.
+- `<evokai-chat>` never shows a raw tool name: Evokai's own tools have labels when the application gives them none
+  (`run_code` «Working through the data», «Elaboro i dati»; `skill_run` «Preparing the file», «Preparo il file»;
+  `code_run`, `skill_load`; texts `toolRunCode`, `toolSkillRun`, `toolCodeRun`, `toolSkillLoad`), and any other tool
+  without a label shows `toolGeneric` («Using a tool», «Uso uno strumento»). The name stays in `data-tool` on the
+  `tool` part.
+
+### Changed
+
+- `<evokai-chat>`: the same step repeated one after another (a program calling a tool in a loop) is one line with a
+  count («Reading the list · 37 times», text `toolRepeated`, `data-count` on the `tool` part) instead of a line per
+  call. Client tools, calls that show their arguments and tools drawn by `toolRenderers` keep a line each.
+- `<evokai-chat>` question cards: the whole question and one option per row, long text wrapping; a free answer is a
+  field shown at once as the last row (no «Other» button to open it first). The option the person picks shows as
+  their message, the same bubble as a typed one (`user-bubble` with `data-answer`): the `answers` and `answer-chip`
+  parts are gone, style `user-bubble` instead. The default placeholder of the free answer is «Or write your own
+  answer» («Oppure scrivi la tua risposta»); the `other` text is no longer shown.
+- `ui_ask` and `ask_user_question` no longer cut the question (140 characters) or the options (40): they are shown in
+  full, and the tools' descriptions ask the model for one short sentence and options of a few words.
+  `ask_user_question` keeps the harness's own bounds (500 and 50 characters, refused rather than cut); `ui_ask` keeps
+  only a guard against a runaway call far above any real question (2000 and 200 characters).
+
 ### Fixed
 
 - A file the agent made stays in the conversation: the history keeps its card (`id`, `name`, `mediaType`, `size`, never the signed link), so a reloaded conversation or a panel opened again shows it, and a click asks for a fresh link. It was shown only live. The events kept for replay leave the link out too, and `pii.history` masks a file's name but never its id. `MadeFile.path`, `url` and `expiresAt` are optional in the TypeScript client: a file from the history has none, and `downloadFile` / `fileHref` ask for one.
@@ -18,6 +44,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - A failing skill script no longer comes back with the notebook kernel's `SystemExit` traceback: the runner reports the exit status on its own line (a run without it counts as failed), and in `code_run` the kernel's lines about `sys.exit` become `Exited: <status or message>`.
 - `<evokai-chat>` in voice mode: a file of the latest answer is a download card under the subtitles and, with the panel minimized, in the bubble (`voice-bubble-file`), where it stays after the answer is spoken. It was reachable only in the chat.
 - `clients/typescript/src/generated/openapi.ts` regenerated from the current `openapi.json`: it lagged behind it.
+- The stop button left the panel working forever: closing the stream right after the cancel lost the turn's `done`,
+  so the session stayed busy (the stop button stayed, and a message typed meanwhile could not be sent). The TypeScript
+  client now ends a turn it stopped following before its `done` as interrupted (what was said is kept, a running tool
+  shows as cut), and a stopped turn it follows by replay gets its `done` by replay. `<evokai-chat>` closes the stream
+  even when the cancel request fails.
+- A stop while the conversation was being compacted (the summary call before the turn's first model call) waited for
+  the summary; the turn now ends at once. A summary already paid for is still recorded and kept.
+- `EvokaiSession.stop()` (new) is the stop button's path: cancel, close the streams, end the turn on the page; a
+  replay no longer polls for a `done` that already arrived another way.
 
 ## [0.10.1] - 2026-12-13
 

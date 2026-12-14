@@ -76,8 +76,18 @@ export interface Strings {
   sources: string
   sourcePage: string
   searching: string
+  /** Evokai's own tools, when the application gives them no label of its own (`toolLabels`). */
+  toolRunCode: string
+  toolCodeRun: string
+  toolSkillRun: string
+  toolSkillLoad: string
+  /** Any other tool the application gives no label to: never its raw name. */
+  toolGeneric: string
+  /** The same step repeated one after another, shown once: `{n}` is how many times. */
+  toolRepeated: string
   openSource: string
   /** Ask cards. */
+  /** No longer shown: the free answer is a field of its own, labelled by `writeAnswer`. */
   other: string
   yourAnswer: string
   writeAnswer: string
@@ -281,10 +291,16 @@ export const en: Strings = {
   sources: 'Sources',
   sourcePage: 'p. {page}',
   searching: 'Searching the documents',
+  toolRunCode: 'Working through the data',
+  toolCodeRun: 'Running code',
+  toolSkillRun: 'Preparing the file',
+  toolSkillLoad: 'Reading the instructions',
+  toolGeneric: 'Using a tool',
+  toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
   other: 'Other…',
   yourAnswer: 'Your answer',
-  writeAnswer: 'Write the answer',
+  writeAnswer: 'Or write your own answer',
   submit: 'Send',
   confirmChoice: 'Confirm',
   confirmTitle: 'Confirm this change?',
@@ -458,10 +474,16 @@ export const it: Strings = {
   sources: 'Fonti',
   sourcePage: 'p. {page}',
   searching: 'Ricerca nei documenti',
+  toolRunCode: 'Elaboro i dati',
+  toolCodeRun: 'Eseguo il codice',
+  toolSkillRun: 'Preparo il file',
+  toolSkillLoad: 'Leggo le istruzioni',
+  toolGeneric: 'Uso uno strumento',
+  toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',
   other: 'Altro…',
   yourAnswer: 'La tua risposta',
-  writeAnswer: 'Scrivi la risposta',
+  writeAnswer: 'Oppure scrivi la tua risposta',
   submit: 'Invia',
   confirmChoice: 'Conferma',
   confirmTitle: 'Confermi questa modifica?',

@@ -17,7 +17,7 @@ import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './the
 import { ChartView, DiagramView } from './visuals'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
-const LOOK = ['theme', 'title', 'app-name', 'voice', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images'] as const
+const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images'] as const
 
 // Outside a browser (server rendering) the module still loads; the elements are only defined in a browser.
 const HTMLBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? (Object as unknown as typeof HTMLElement) : HTMLElement
@@ -362,6 +362,8 @@ export class EvokaiChatElement extends EvokaiBase {
         open={this.isOpen}
         onOpen={(o) => (o ? this.open() : this.close())}
         voice={this.getAttribute('voice') !== 'off'}
+        regenerate={this.getAttribute('regenerate') !== 'off'}
+        freeAnswer={this.getAttribute('free-answer') === 'always' ? 'always' : 'agent'}
         logo={theme.logo}
         orb={orbColors(theme.orb)}
         images={orbImages(this.getAttribute('orb-images'), theme.orb)}
