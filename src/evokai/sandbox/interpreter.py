@@ -739,13 +739,19 @@ class ContainerAppsInterpreter:
                 texts += 1
                 out.files.append(OutputFile(name, media, text=data.decode("utf-8", "replace")))
 
-    async def end(self, session: str) -> None:
-        """Delete a session (best effort: the pool's cooldown ends it anyway)."""
+    async def end(self, session: str) -> bool:
+        """Delete a session (best effort: the pool's cooldown ends it anyway).
+
+        Returns:
+            Whether the pool deleted it (False: not there any more, or not reached).
+        """
         try:
-            await self.http.delete(
+            r = await self.http.delete(
                 f"{self.endpoint}/session",
                 params={"api-version": SESSION_API, "identifier": session},
                 headers=await self._headers(),
             )
         except Exception as e:
             log.warning("code_session_not_stopped", extra={"error": type(e).__name__})
+            return False
+        return r.is_success

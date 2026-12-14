@@ -64,10 +64,12 @@ Session Executor** role on the pool.
 pool; the cap costs nothing, only allocated sessions are billed) and answers 429 to the request that would allocate
 one more. Kept sessions hold their place until their cooldown ends, so many new conversations with a sandbox within
 one cooldown fill the pool. Then Evokai frees room among **the same person's own** sessions only: it ends both
-sessions of their conversation that used the sandbox least recently within `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS`
-(never the conversation asking, never a session a call is running in), and tries the call once more. That
-conversation loses only what its cooldown would have taken anyway: its next call starts in a new, empty session, and
-the files given to the person stay with it. No session of another person is ever ended, and isolation between
+sessions of their conversation that used the sandbox least recently within `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS`,
+and tries the call once more. Never ended: the conversation asking, one with a turn running on this replica, one that
+used the sandbox in the last two minutes (or twice `EVOKAI_CODE_TIMEOUT_SECONDS`, if longer: it may be between two
+calls of a turn on another replica), and a session a call of this replica is running in. A conversation whose sessions
+were already gone frees nothing, and the next one is tried (at most five). The conversation freed loses its Python
+state early: its next call starts in a new, empty session, and the files given to the person stay with it. No session of another person is ever ended, and isolation between
 conversations is unchanged. When there is still no room, the model gets a tool error saying the service is busy and
 to tell the person to try again in a few minutes; the other sandbox tool is not tried in the same turn (it would need
 a new session too), the call is given back to the person's day (`max_calls_per_day`) and no usage is recorded (no

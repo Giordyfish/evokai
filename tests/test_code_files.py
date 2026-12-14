@@ -17,6 +17,7 @@ import time
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -771,8 +772,9 @@ class FakeKept:
             new_session=new,
         )
 
-    async def end(self, session: str) -> None:
+    async def end(self, session: str) -> bool:
         self.ended.append(session)
+        return True
 
 
 def _adm(env: Env) -> dict[str, str]:
@@ -1374,9 +1376,21 @@ class FakeFull(FakeKept):
             raise it.PoolFull("session pool: HTTP 429")
         return await super().run(code, files, timeout=timeout, **kw)
 
-    async def end(self, session: str) -> None:
+    async def end(self, session: str) -> bool:
         await super().end(session)
+        live = session in self.started
         self.started.discard(session)
+        return live
+
+
+async def _age_code_use(env: Env, minutes: int = 5) -> None:
+    """Move every sandbox use so far a few minutes back (past the floor for recent use)."""
+    async with env.svc.db.session() as s:
+        u = m.UsageRecord
+        rows = (await s.execute(sa.select(u).where(u.kind == "code"))).scalars().all()
+        for r in rows:
+            r.created_at = r.created_at - timedelta(minutes=minutes)
+        await s.commit()
 
 
 async def _code_rows(env: Env) -> list[tuple[str, str | None, int]]:
@@ -1402,6 +1416,7 @@ async def test_a_full_pool_frees_the_persons_oldest_session_and_tries_once_more(
         env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
         await env.chat(tok["token"], text="go")
         convs.append((subject, tok["conversationId"]))
+    await _age_code_use(env)
     tok = await env.token("u1")
     env.script.add("function:primary", [Tool("code_run", {"code": "b"})], ["ok"])
     await env.chat(tok["token"], text="go")
@@ -1443,3 +1458,37 @@ async def test_a_full_pool_tells_the_model_once_and_gives_the_call_back(env: Env
     assert [r[0] for r in await _code_rows(env)] == ["u2"]
     rows = await env.svc.store.capabilities.items(env.app_id, "u1", *DAY_COUNTER)
     assert [r.value for r in rows] == ["0"]
+
+
+async def test_a_second_full_pool_frees_the_next_live_session(env: Env) -> None:
+    from evokai.sandbox.tool import POOL_FULL
+
+    fake = FakeFull(room=2)
+    await _enable(env, fake)
+    ran = []
+    # u1 fills the pool with conversations A and B; C frees A; D must free B, not A again.
+    for code in ("a", "b", "c", "d"):
+        await _age_code_use(env, minutes=1)
+        tok = await env.token("u1")
+        env.script.add("function:primary", [Tool("code_run", {"code": code})], ["ok"])
+        await env.chat(tok["token"], text="go")
+        ran.append(POOL_FULL not in str(env.script.seen[-1][1][-1]))
+    assert ran == [True, True, True, True]
+    assert fake.refused == 2 and len(fake.started) == 2
+
+
+async def test_a_conversation_used_moments_ago_keeps_its_session(env: Env) -> None:
+    from evokai.sandbox.tool import POOL_FULL
+
+    fake = FakeFull(room=1)
+    await _enable(env, fake)
+    tok = await env.token("u1")
+    env.script.add("function:primary", [Tool("code_run", {"code": "a"})], ["ok"])
+    await env.chat(tok["token"], text="go")
+    # The same person's other conversation, a moment later (the first may be mid-turn on
+    # another replica, between two calls): its session is not taken.
+    tok = await env.token("u1")
+    env.script.add("function:primary", [Tool("code_run", {"code": "b"})], ["ok"])
+    await env.chat(tok["token"], text="go")
+    assert POOL_FULL in str(env.script.seen[-1][1][-1])
+    assert fake.ended == [] and fake.refused == 1

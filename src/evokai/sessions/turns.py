@@ -190,6 +190,10 @@ FINAL_NOTE = (
 )
 """The note of a turn's last model call once its tool-call cap is reached (sent, never stored)."""
 ANSWERED_WAIT = 10.0
+# A full sandbox pool: a conversation that used the sandbox this recently keeps its sessions
+# (at least; twice the call timeout when longer), and at most this many are tried to free one.
+RECENT_SANDBOX_SECONDS = 120
+RELEASE_TRIES = 5
 """Seconds a rewrite waits for a turn that already sent ``done`` to persist its last events."""
 
 
@@ -3211,36 +3215,56 @@ class TurnEngine:
 
         Only the person's own sessions are candidates, never the conversation asking: those of
         their other conversations of this application that used the sandbox within the pool's
-        cooldown (``EVOKAI_CODE_SESSION_COOLDOWN_SECONDS``), the one used longest ago first, and
-        never one a call of this process is running in. Both its sessions end (``code_run`` and
-        ``skill_run``): that conversation finds a new, empty session at its next call, as after
-        the pool's own cooldown; its files given to the person stay with it.
+        cooldown (``EVOKAI_CODE_SESSION_COOLDOWN_SECONDS``), the one used longest ago first.
+        Left alone: a conversation with a turn running in this process, one that used the
+        sandbox in the last ``2 x EVOKAI_CODE_TIMEOUT_SECONDS`` (at least two minutes: it may be
+        between two calls of a turn on another replica), and a session a call of this process
+        is running in. Both its sessions end (``code_run`` and ``skill_run``): that conversation
+        finds a new, empty session at its next call, as after the pool's own cooldown; its
+        files given to the person stay with it. A candidate whose sessions were already gone
+        (ended earlier, or by the pool) frees nothing, and the next one is tried, up to
+        ``RELEASE_TRIES``.
 
         Returns:
-            Whether a session was ended (the caller then tries once more).
+            Whether a live session was ended (the caller then tries once more).
         """
         code = self.code
         if code is None or not getattr(code.interpreter, "keeps_sessions", False):
             return False
+        end = getattr(code.interpreter, "end", None)
+        if end is None:
+            return False
         from evokai.core.util import utcnow
         from evokai.sandbox.tool import SESSION_PURPOSES
 
-        since = utcnow() - timedelta(seconds=self.settings.code_session_cooldown_seconds)
+        now = utcnow()
+        quiet = max(RECENT_SANDBOX_SECONDS, 2 * self.settings.code_timeout_seconds)
         older = await self.store.usage.code_conversations(
-            run.who, since, model=code.usage_model, besides=run.session.id
+            run.who,
+            now - timedelta(seconds=self.settings.code_session_cooldown_seconds),
+            model=code.usage_model,
+            before=now - timedelta(seconds=quiet),
+            besides=run.session.id,
         )
         busy = getattr(code.interpreter, "in_use", lambda _s: False)
         who = run.who
+        tries = 0
         for conversation in older:
+            if self.turns.running(conversation):
+                continue
             ids = [
                 sandbox_session_id(self.keyring, who.application_id, who.subject, conversation, p)
                 for p in SESSION_PURPOSES
             ]
             if any(busy(i) for i in ids):
                 continue
-            await code.forget(self.keyring, who.application_id, who.subject, [conversation])
-            log.info("sandbox_session_released", extra={"turnId": run.turn_id})
-            return True
+            if tries >= RELEASE_TRIES:
+                break
+            tries += 1
+            ended = [await end(i) for i in ids]
+            if any(e is True for e in ended):
+                log.info("sandbox_session_released", extra={"turnId": run.turn_id})
+                return True
         return False
 
     async def sandbox_refused(
