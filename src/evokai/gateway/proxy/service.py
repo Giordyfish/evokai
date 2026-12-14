@@ -864,7 +864,12 @@ class ProxyService:
         if policy.on("pii.model"):
             from evokai.guard.pii import PII_TYPES
 
-            types = {t for t in ((s.pii.types if s.pii else None) or PII_TYPES) if t in PII_TYPES}
+            allowed = set((s.pii.allow if s.pii else None) or ())
+            types = {
+                t
+                for t in ((s.pii.types if s.pii else None) or PII_TYPES)
+                if t in PII_TYPES and t not in allowed
+            }
         secrets_on = policy.on("input.secrets")
         if not secrets_on and not types:
             return None

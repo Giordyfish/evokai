@@ -442,15 +442,16 @@ async def gate(svc: Any, owner_id: str, security: Any, *, force: bool) -> list[d
 
 
 def check_pii_types(security: SecurityPolicy | None, declared: set[str]) -> None:
-    """``pii.types`` names only built-in identifiers or the application's declared ones.
+    """``pii.types`` and ``pii.allow`` name only built-in identifiers or the application's own.
 
     Raises:
         BadRequest: An unknown type (400 ``unknown_pii_types``).
     """
     from evokai.guard.pii import PII_TYPES
 
-    types = security.pii.types if security and security.pii else None
-    if bad := [t for t in types or [] if t not in PII_TYPES and t not in declared]:
+    pii = security.pii if security else None
+    names = [*((pii.types or []) if pii else []), *((pii.allow or []) if pii else [])]
+    if bad := list(dict.fromkeys(t for t in names if t not in PII_TYPES and t not in declared)):
         raise BadRequest(
             f"Unknown personal data types: {', '.join(bad)}. An application's own identifiers "
             "are declared in its config file (application.identifiers).",

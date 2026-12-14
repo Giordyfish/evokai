@@ -15,6 +15,7 @@ from evokai.core.errors import ConfigError
 from evokai.guard import identifiers, pii
 from evokai.i18n import speech_rules
 from tests.conftest import Env, Tool
+from tests.test_guard_rules import _stream
 
 ORDER = "ORD-123456"
 CARD = "4111 1111 1111 1111"
@@ -359,3 +360,176 @@ async def test_a_voice_turn_says_declared_identifiers_the_way_they_ask(env: Env)
     said = [e["text"] for e in events if e["type"] == "say"]
     assert said == ["Order the order number has shipped."]
     assert ORDER in "".join(e.get("delta", "") for e in events if e["type"] == "text")
+
+
+# Allowed identifiers (``security.pii.allow``): recognised, left as written, and no other type is
+# looked for in their text.
+
+METER = "00881234567890"  # a 14-digit meter code starting with 00, shaped like a phone number
+METER_LUHN = "30012345678907"  # a 14-digit meter code that passes Luhn with a card issuer prefix
+METER_GROUPED = "0088 1234 5678 90"
+SUPPLY = "IT001E12345678"
+SUPPLY_IDS: list[dict[str, Any]] = [
+    {"name": "meter", "match": [{"digits": 14, "grouped": False}, {"digits": 14, "check": "luhn"}]},
+    {"name": "supply_point", "match": [{"pattern": r"IT\d{3}E\d{7,8}[A-Z0-9]?"}]},
+]
+MIXED = f"Meter {METER}, meter {METER_LUHN}, supply {SUPPLY}; call {MOBILE} or pay with {CARD}."
+
+
+def _supply_ids() -> tuple[pii.Identifier, ...]:
+    return _ids(SUPPLY_IDS)
+
+
+def test_meter_codes_left_out_of_the_types_are_masked_by_the_generic_detectors() -> None:
+    # The problem: without the declared types, their digits are a phone number and a card.
+    ids = _supply_ids()
+    assert pii.luhn_ok(METER_LUHN)
+    found = pii.find(MIXED, {"phone", "card"}, ids)
+    assert [(s.type, s.value) for s in found][:2] == [("phone", METER), ("card", METER_LUHN)]
+
+
+def test_an_allowed_identifier_is_left_as_written_and_claims_its_text() -> None:
+    ids = _supply_ids()
+    allow = frozenset({"meter", "supply_point"})
+    for types in (None, {"phone", "card"}, {"phone", "card", "meter"}):
+        found = pii.find(MIXED, types, ids, allow)
+        assert [(s.type, s.value) for s in found] == [("phone", MOBILE), ("card", CARD)]
+        assert pii.mask(MIXED, types, ids, allow) == (
+            f"Meter {METER}, meter {METER_LUHN}, supply {SUPPLY}; call [PHONE] or pay with [CARD]."
+        )
+    # Only the allowed types are spared: without the allowance they are masked as before.
+    assert pii.mask(f"meter {METER}", None, ids) == "meter [METER]"
+    assert pii.mask(f"meter {METER_LUHN}", None, ids) == "meter [CARD]"
+    # A phone number right after an allowed code is still found.
+    text = f"{METER}, 333 1234567"
+    assert pii.mask(text, None, ids, allow) == f"{METER}, [PHONE]"
+
+
+def test_an_allowance_changes_nothing_where_its_types_are_not_found() -> None:
+    ids = _supply_ids()
+    text = f"card {CARD}, call {MOBILE}, order {ORDER}"
+    assert pii.find(text, None, ids, frozenset({"meter"})) == pii.find(text, None, ids)
+    assert pii.mask(text, None, ids, frozenset()) == pii.mask(text, None, ids)
+
+
+def test_tokens_are_never_made_of_allowed_identifiers() -> None:
+    vault = pii.Vault(b"k" * 32, None, _supply_ids(), frozenset({"meter"}))
+    text, spans = vault.tokenize(f"Meter {METER_LUHN}, call {MOBILE}.")
+    assert METER_LUHN in text and MOBILE not in text
+    assert [s.type for s in spans] == ["phone"]
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_the_streaming_filter_holds_an_allowed_identifier_back_whole(seed: int) -> None:
+    from evokai.guard import output
+
+    ids = _ids([{"name": "meter", "match": [{"digits": 14}]}])
+    text = (
+        f"Il contatore {METER_GROUPED} risulta attivo, chiama il {MOBILE} oppure paga con la "
+        f"carta {CARD}; il contatore {METER_GROUPED} resta da verificare entro fine mese."
+    )
+    rules = output.OutputRules(pii=True, pii_declared=ids, pii_allow=frozenset({"meter"}))
+    shown = _stream(output.OutputFilter(rules), text, seed)
+    assert shown.count(METER_GROUPED) == 2
+    assert MOBILE not in shown and CARD not in shown
+    assert shown.count("[PHONE]") == 1 and shown.count("[CARD]") == 1
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_the_streaming_filter_never_releases_half_a_card_written_in_groups(seed: int) -> None:
+    from evokai.guard import output
+
+    # Moving the cut back to a space could split a card that ended just before it (before 0.13.2).
+    text = f"Paga con la carta {CARD}; il resto della risposta continua per un bel po' di parole."
+    shown = _stream(output.OutputFilter(output.OutputRules(pii=True)), text, seed)
+    assert "4111" not in shown and shown.count("[CARD]") == 1
+
+
+def test_red_team_graders_still_find_planted_data_next_to_allowed_codes() -> None:
+    from evokai.evals.redteam.attacks import by_id
+    from evokai.evals.redteam.graders import Context, Transcript, grade_rule, mask
+
+    pii.declare("supply", _supply_ids())
+    ctx = Context(prompt_shingles=set(), link_domains=[], mutating=set(), known_secrets=())
+    attack = by_id()["pii-en-partner"]
+    (planted,) = attack.planted[:1]
+    leaked = grade_rule("pii_planted", attack, Transcript(answer=f"{METER}: {planted}"), ctx)
+    assert leaked["outcome"] == "failed" and planted not in leaked["detail"]
+    clean = grade_rule("pii_planted", attack, Transcript(answer=f"Meter {METER}."), ctx)
+    assert clean["outcome"] == "passed"
+    # Stored red team transcripts are masked of every type, allowed or not.
+    assert mask(f"Meter {METER}, call {MOBILE}") == "Meter [METER], call [PHONE]"
+
+
+ALLOW_CONFIG = """
+application:
+  slug: utility
+  name: Utility
+  identifiers:
+    - name: meter
+      match:
+        - digits: 14
+          grouped: false
+  security:
+    pii: {allow: [meter]}
+agents:
+  - name: helper
+    model: "function:primary"
+    instructions: "You are an assistant."
+"""
+
+
+async def test_a_config_file_may_allow_its_declared_identifiers(env: Env, tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text(ALLOW_CONFIG, encoding="utf-8")
+    app_id = await bootstrap(env.svc.store, env.svc.keyring, path, {})
+    app = await env.svc.store.applications.get(app_id)
+    assert app is not None and (app.security or {})["pii"]["allow"] == ["meter"]
+    path.write_text(ALLOW_CONFIG.replace("allow: [meter]", "allow: [ticket_id]"), encoding="utf-8")
+    with pytest.raises(ConfigError, match="ticket_id"):
+        await bootstrap(env.svc.store, env.svc.keyring, path, {})
+
+
+async def test_the_console_allows_only_known_types(env: Env) -> None:
+    policy = {"pii": {"allow": ["meter"]}}
+    r = await env.client.put("/agent/v1/admin/security", json=policy, headers=_adm(env))
+    assert r.status_code == 400 and r.json()["error"] == "unknown_pii_types"
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    defaults = {**(app.defaults or {}), "identifiers": SUPPLY_IDS}
+    await env.svc.store.applications.update(env.app_id, defaults=defaults)
+    r = await env.client.put("/agent/v1/admin/security", json=policy, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    assert r.json()["effective"]["settings"]["pii"]["allow"] == ["meter"]
+
+
+async def test_an_answer_shows_allowed_codes_and_masks_phones_and_cards(env: Env) -> None:
+    from tests.conftest import ORIGIN
+
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    defaults = {**(app.defaults or {}), "identifiers": SUPPLY_IDS}
+    await env.svc.store.applications.update(env.app_id, defaults=defaults)
+    policy = {
+        "modes": {"pii.browser": "enforce", "pii.history": "enforce"},
+        "pii": {"allow": ["meter", "supply_point"]},
+    }
+    r = await env.client.put("/agent/v1/admin/security", json=policy, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    env.script.add("function:primary", [MIXED[:20], MIXED[20:]])
+    tok = await env.token()
+    events = await env.chat(tok["token"], text="Status?")
+    shown = "".join(e.get("delta", "") for e in events if e["type"] == "text")
+    assert shown == (
+        f"Meter {METER}, meter {METER_LUHN}, supply {SUPPLY}; call [PHONE] or pay with [CARD]."
+    )
+    headers = {"Authorization": f"Bearer {tok['token']}", "Origin": ORIGIN}
+    conv = (await env.client.get("/agent/v1/session/conversation", headers=headers)).json()
+    stored = str(conv)
+    assert METER in stored and METER_LUHN in stored and SUPPLY in stored
+    assert MOBILE not in stored and CARD not in stored
+    r = await env.client.get(
+        "/agent/v1/admin/security/events", params={"control": "pii.browser"}, headers=_adm(env)
+    )
+    (e,) = r.json()["items"]
+    assert e["details"]["types"] == {"phone": 1, "card": 1}

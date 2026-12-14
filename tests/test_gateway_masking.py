@@ -374,6 +374,14 @@ def test_masking_is_off_by_default_and_needs_enforce() -> None:
     assert p is not None and not p.secrets and p.pii_types == frozenset({"iban"})
 
 
+def test_a_gateway_leaves_allowed_types_alone() -> None:
+    allowed = resolve({**MASK, "pii": {"allow": ["email"]}})
+    p = checks.mask_plan(allowed, key=b"k")
+    assert p is not None and "email" not in p.pii_types and "iban" in p.pii_types
+    refusing = resolve({"modes": {"pii.model": "enforce"}, "pii": {"allow": ["email"]}})
+    assert checks.evaluate(refusing, f"mail {EMAIL}")["outcome"] == "allowed"
+
+
 def test_policy_tests_see_masking_as_flagged() -> None:
     result = checks.evaluate(resolve(MASK), f"mail {EMAIL}")
     assert result == {"outcome": "flagged", "controls": {"pii.model": "flagged"}}

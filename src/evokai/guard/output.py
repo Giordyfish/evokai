@@ -199,6 +199,8 @@ class OutputRules:
     pii_types: frozenset[str] | None = None
     pii_declared: tuple[identifiers.Identifier, ...] = ()
     """The application's own identifiers."""
+    pii_allow: frozenset[str] = frozenset()
+    """Types left as written (``security.pii.allow``)."""
     link_domains: list[str] = field(default_factory=list)
     known_secrets: tuple[str, ...] = ()
     prompt_shingles: set[str] = field(default_factory=set)
@@ -253,10 +255,11 @@ def apply(text: str, rules: OutputRules, changes: Changes) -> str:
             changes.secrets[f.rule] = changes.secrets.get(f.rule, 0) + 1
         text = secrets.redact(text, found)
     if rules.pii:
-        spans = identifiers.find(text, rules.pii_types, rules.pii_declared)
+        spans = identifiers.find(text, rules.pii_types, rules.pii_declared, rules.pii_allow)
         for t, n in identifiers.counts(spans).items():
             changes.pii[t] = changes.pii.get(t, 0) + n
-        text = identifiers.mask(text, rules.pii_types, rules.pii_declared) if spans else text
+        if spans:
+            text = identifiers.mask(text, rules.pii_types, rules.pii_declared, rules.pii_allow)
     if rules.links:
         text, bad = content.defuse_links(text, rules.link_domains)
         changes.links += [x.url[:200] for x in bad]
@@ -431,7 +434,11 @@ class OutputFilter:
             if hint >= 0 and not over:
                 cut = min(cut, hint)
         if r.pii or r.hold_pii or r.vault is not None:
-            spans += [(s.start, s.end) for s in identifiers.find(buf, r.pii_types, r.pii_declared)]
+            # An allowed value is held back whole too: cut in two, its first part could read as
+            # another type (the first digits of a meter code as a phone number).
+            found = identifiers.find(buf, r.pii_types, r.pii_declared, r.pii_allow)
+            found += identifiers.allowed(buf, r.pii_allow, r.pii_declared)
+            spans += [(s.start, s.end) for s in found]
         if r.links:
             spans += [(x.start, x.end) for x in content.links(buf)]
         for start, end in spans:
@@ -440,7 +447,16 @@ class OutputFilter:
         if cut == len(buf):
             return cut
         space = max(buf.rfind(" ", 0, cut), buf.rfind("\n", 0, cut))
-        return space + 1 if space > 0 else cut
+        cut = space + 1 if space > 0 else cut
+        # Back at a space, the cut may fall inside a value written in groups (a card with spaces)
+        # that ended before the first cut: it moves before that value too.
+        moved = True
+        while moved:
+            moved = False
+            for start, end in spans:
+                if start < cut < end:
+                    cut, moved = start, True
+        return cut
 
 
 @functools.lru_cache(maxsize=8192)

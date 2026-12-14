@@ -1342,6 +1342,7 @@ class PiiSettings(SnakeModel):
     """Personal data detection."""
 
     types: list[str] | None = None
+    allow: list[str] | None = None
     model_action: str | None = None
 
 

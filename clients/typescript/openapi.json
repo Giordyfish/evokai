@@ -4496,6 +4496,20 @@
         "additionalProperties": false,
         "description": "Personal data.",
         "properties": {
+          "allow": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow"
+          },
           "model_action": {
             "anyOf": [
               {

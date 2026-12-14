@@ -8,9 +8,9 @@ only**: the newest user turn's text and the tool results since the previous assi
 system prompt is not the person's.
 
 The input checks are ``input.size`` (``input.max_chars``), ``input.secrets``, ``pii.model`` (the
-guard's personal data types, ``pii.types``) and ``scope`` (``scope.deny``), each run with a
-linear-time matcher (``evokai.gateway.scan``). In ``monitor`` a check records a security event; in
-``enforce`` it refuses the request, unless the policy says ``gateway.action: mask``: then
+guard's personal data types, ``pii.types`` less ``pii.allow``) and ``scope`` (``scope.deny``), each
+run with a linear-time matcher (``evokai.gateway.scan``). In ``monitor`` a check records a security
+event; in ``enforce`` it refuses the request, unless the policy says ``gateway.action: mask``: then
 ``input.secrets`` and ``pii.model`` record a ``tokenized`` event and the whole request goes on with
 its values replaced by stable placeholders that the answer gets back (``evokai.gateway.masking``,
 ``mask_plan``). The injection and moderation classifiers, hidden-text cleaning, tool controls and
@@ -318,7 +318,8 @@ def mask_plan(
     if policy.enforced("pii.model"):
         s = policy.settings
         chosen = (s.pii.types if s.pii else None) or PII_TYPES
-        types = frozenset(t for t in chosen if t in PII_TYPES)
+        allowed = set((s.pii.allow if s.pii else None) or ())
+        types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
     if not secrets_on and not types:
         return None
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
@@ -386,7 +387,8 @@ def text_checks(
             )
     if policy.on("pii.model"):
         types = (s.pii.types if s.pii else None) or None
-        builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES}
+        allowed = set((s.pii.allow if s.pii else None) or ())
+        builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES and t not in allowed}
         if builtin and (counts := scan.find_pii(text, builtin, limit=PII_LIMIT, allow=own)):
             kinds = sorted(counts)
             if act("pii.model", kinds[0], {"types": counts}):

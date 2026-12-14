@@ -7486,6 +7486,8 @@ export interface components {
          * @description Personal data.
          */
         PiiSettings: {
+            /** Allow */
+            allow?: string[] | null;
             /** Model Action */
             model_action?: ("tokenize" | "mask") | null;
             /** Types */

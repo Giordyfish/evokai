@@ -8,6 +8,24 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Guard: `security.pii.allow` (application or agent) names personal data types that are recognised but left as
+  written by `pii.model`, `pii.history` and `pii.browser`: codes an application's people work with. An allowed type
+  still claims its text, so no other type is looked for in it: a declared 14-digit meter code starting with `00` is
+  no longer masked as a phone number, nor one that passes Luhn as a card, while phone numbers and cards elsewhere
+  are still masked. Until now the only way to show such a code was to leave it out of `pii.types`, and then the
+  phone and card detectors masked it, so an application had to turn them off. `allow` wins over `types`; an unknown
+  name is refused like one in `pii.types` (`400 unknown_pii_types`, a `ConfigError` for the config file). Logs,
+  traces, memories and red team transcripts are still masked of every type; gateways leave alone the built-in types
+  in `allow`. Without `allow` nothing changes ([Security](docs/security.md#application-identifiers)).
+
+### Fixed
+
+- Guard: the streaming filter could release the first groups of a card number written with spaces (`4111 1111 1111`)
+  unmasked and the last group in the next chunk, when the value ended just before the held-back tail: the cut moved
+  back to a space inside it. The cut now moves before such a value too.
+
 ## [0.13.1] - 2026-12-14
 
 ### Fixed
