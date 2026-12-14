@@ -8,7 +8,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-14
+
+### Fixed
+
+- Release: the npm publish skips a package whose exact version is already on npm, so re-running the failed job
+  finishes a release that stopped half way. 0.13.0 stopped after `@evokai/evokai-client`: a transient error of the
+  provenance transparency log refused `@evokai/evokai-ui`. No change to the service or the clients since 0.13.0.
+
 ## [0.13.0] - 2026-12-14
+
+Not on npm: `@evokai/evokai-ui` and the `evokai` alias (the publish stopped after `@evokai/evokai-client`). Use 0.13.1.
 
 ### Added
 

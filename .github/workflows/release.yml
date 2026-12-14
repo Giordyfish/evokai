@@ -365,9 +365,16 @@ jobs:
       - name: Publish
         env:
           VERSION: ${{ needs.versions.outputs.version }}
+        # A package whose exact version is already on npm is skipped, so "Re-run failed jobs" finishes a release whose
+        # publish stopped half way (npm never takes the same version twice). Any other failure fails the job.
         run: |
           tag=latest
           case "$VERSION" in *-*) tag=next ;; esac
-          (cd clients/typescript && npm publish --provenance --access public --tag "$tag")
-          (cd clients/ui && npm publish --provenance --access public --tag "$tag")
-          (cd clients/aliases/npm && npm publish --provenance --access public --tag "$tag")
+          for dir in clients/typescript clients/ui clients/aliases/npm; do
+            name=$(node -p "require('./$dir/package.json').name")
+            if [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+              echo "$name@$VERSION is already on npm: skipped"
+              continue
+            fi
+            (cd "$dir" && npm publish --provenance --access public --tag "$tag")
+          done
