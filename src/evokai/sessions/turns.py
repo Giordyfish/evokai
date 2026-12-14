@@ -2572,13 +2572,23 @@ class TurnEngine:
                             "again with the tools now, then chart their values as they are "
                             "(a duration in ms with unit ms).",
                         )
-                if name == "ui_navigate":
+                asked = args.get("path")
+                if name == "ui_navigate" and isinstance(asked, str):
                     # The page the person is on: the one the message came from, then the last one
                     # this turn opened. Opening it again changes nothing on screen, and its line in
-                    # the conversation would look like a move that never happened.
-                    here = rs.extra.get("pageShown", inp.page.path if inp.page else None)
-                    there = page_key(args.get("path"))
-                    if there is not None and there == page_key(here):
+                    # the conversation would look like a move that never happened. The page
+                    # context's path has no hash: a hash route is compared only with a page this
+                    # turn opened. A path the agent may not open is refused as before (``_local``).
+                    hashed = asked.strip().startswith("#")
+                    here = rs.extra.get("pageShown")
+                    if here is None and not hashed and inp.page:
+                        here = inp.page.path
+                    there = page_key(asked)
+                    if (
+                        there is not None
+                        and there == page_key(here)
+                        and re.match(agent.client_tools.navigate.path_pattern, there)
+                    ):
                         if span is not None:
                             span.set(outcome="ok", type="client", samePage=True)
                         return ToolResult(
@@ -3951,10 +3961,11 @@ def page_key(path: Any) -> str | None:
     """
     if not isinstance(path, str):
         return None
-    p = unquote_plus(path.strip().removeprefix("#"))
+    p = path.strip().removeprefix("#")
+    if not p:
+        return None
     base, mark, query = p.partition("?")
-    base = base.rstrip("/") or "/"
-    return base + mark + query if p else None
+    return (unquote_plus(base).rstrip("/") or "/") + mark + unquote_plus(query)
 
 
 def _call(call_id: str | None) -> dict[str, Any]:

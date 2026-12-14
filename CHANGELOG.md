@@ -23,6 +23,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - `ui_navigate` to the page the person is already on (the page context's path, or the page this turn last opened)
   draws no navigation line and tells the model the person is there. A new conversation started on a page an earlier
   one had opened showed a move to it that never happened: the model read the path in the page context and opened it.
+  The application's `onNavigate` is not called for it either (an agent can no longer "reopen" the page to refresh it).
+  A hash route is compared only with a page the turn opened (the page context has no hash).
+
+### Changed
+
+- TypeScript: `ToolStatus` gains `stopped`, and `Strings` gains `toolStopped`, `stepOne` and `stepsCount`. A switch
+  over every status, or a complete `Strings` written by hand, needs the new entries (`Partial<Strings>` overrides are
+  unaffected).
 
 ## [0.11.0] - 2026-12-14
 

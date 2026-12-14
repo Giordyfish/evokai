@@ -178,6 +178,31 @@ async def test_opening_the_page_the_person_is_on_draws_no_navigation(env: Env) -
     assert [e["path"] for e in stored if e["type"] == "navigate"] == ["/backend/agencies"]
 
 
+async def test_a_hash_route_is_not_taken_for_the_page_context_path(env: Env) -> None:
+    # A hash-routed app served at /: its page context is always "/" (no hash), wherever the person
+    # is, so "#/" (its home) still opens; a path the agent may not open is refused as before.
+    env.script.add(
+        "function:primary",
+        [
+            Tool("ui_navigate", {"path": "#/"}, "a"),
+            Tool("ui_navigate", {"path": "https://example.com/"}, "b"),
+        ],
+        ["Ecco."],
+    )
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Torna all'inizio", page={"path": "/"})
+    assert [e["path"] for e in ev if e["type"] == "navigate"] == ["/"]
+    _, messages = env.script.seen[-1]
+    said = {
+        p.tool_call_id: str(p.content)
+        for m in messages
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, ToolReturnPart)
+    }
+    assert "starts with /" in said["b"], said
+
+
 async def test_ask_ends_the_turn_and_the_answer_is_labelled(env: Env) -> None:
     env.script.add(
         "function:primary",
