@@ -2572,6 +2572,18 @@ class TurnEngine:
                             "again with the tools now, then chart their values as they are "
                             "(a duration in ms with unit ms).",
                         )
+                if name == "ui_navigate":
+                    # The page the person is on: the one the message came from, then the last one
+                    # this turn opened. Opening it again changes nothing on screen, and its line in
+                    # the conversation would look like a move that never happened.
+                    here = rs.extra.get("pageShown", inp.page.path if inp.page else None)
+                    there = page_key(args.get("path"))
+                    if there is not None and there == page_key(here):
+                        if span is not None:
+                            span.set(outcome="ok", type="client", samePage=True)
+                        return ToolResult(
+                            True, f"The person is already on {there}: nothing to open."
+                        )
                 r = await self._local(
                     name,
                     args,
@@ -2588,6 +2600,8 @@ class TurnEngine:
                     session_id=run.session.id,
                     scripts_runnable=bool(scripts),
                 )
+                if name == "ui_navigate" and r.ok:
+                    rs.extra["pageShown"] = args.get("path")
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", type="client")
                 return r
@@ -3924,6 +3938,23 @@ class TurnEngine:
             ok, text = await load_skill(skills, args, read, runnable=scripts_runnable)
             return ToolResult(ok, text)
         return ToolResult(False, f"Unknown tool: {name}")
+
+
+def page_key(path: Any) -> str | None:
+    """A page's path as ``ui_navigate`` compares it: decoded, no hash, no trailing slash.
+
+    ``/a/b/?x=1``, ``#/a/b?x=1`` and ``/a/b?x%3D1`` name the same page; the query stays (it is part
+    of what the page shows).
+
+    Returns:
+        The key, or None for no path.
+    """
+    if not isinstance(path, str):
+        return None
+    p = unquote_plus(path.strip().removeprefix("#"))
+    base, mark, query = p.partition("?")
+    base = base.rstrip("/") or "/"
+    return base + mark + query if p else None
 
 
 def _call(call_id: str | None) -> dict[str, Any]:

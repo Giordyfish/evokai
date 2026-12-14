@@ -163,6 +163,7 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `voice` | on | `off` hides voice mode |
 | `regenerate` | on | `off` hides the regenerate button under the last answer |
 | `free-answer` | `agent` | `always`: every question card has a field for an answer of the person's own (`agent`: only when the agent asks for one) |
+| `steps` | `all` | `compact`: while a turn runs only the step in progress shows, the earlier ones behind a closed button («3 steps»); once it ends, all of them, above the answer |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
 | `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice) in this browser; empty: nothing |
 | `page-context` | on | `off`: no page text is sent with messages |
@@ -186,7 +187,10 @@ writes them, for an agent with `show_tool_args`: `status` is then `args`, `waiti
 Return `null` to keep the default. A tool step never shows a raw name: Evokai's own tools (`run_code`, `code_run`, `skill_run`, `skill_load`,
 `knowledge_search`) have labels in the texts when `toolLabels` gives none, any other tool shows `toolGeneric`, and
 the name stays in `data-tool`; the same step repeated one after another is one line with a count
-(`toolRepeated`, `data-count`). `evokai types --agent <name>` writes the arguments' and results' TypeScript
+(`toolRepeated`, `data-count`). A step that was running when the person stopped the turn says so (`toolStopped`,
+`data-status="stopped"`). With `steps="compact"` (React: `steps="compact"`) the steps (plain tool lines and page
+moves, not client tools or tools drawn by `toolRenderers`) make one block: the step in progress, and the earlier ones
+in a list behind a button with `aria-expanded` (`stepOne`, `stepsCount`). `evokai types --agent <name>` writes the arguments' and results' TypeScript
 types of an agent's tools ([streaming](https://giordyfish.github.io/evokai/streaming/)).
 
 ```js
@@ -355,7 +359,8 @@ and `data-layer`), `aurora`, `header`, `avatar` (a logo), `title`, `tagline`, `u
 `menu-item` (with `memory-menu-item` or `connections-menu-item`), `history`, `history-item`,
 `messages`, `starters`, `starter`, `message` (with `user-message` or `assistant-message`), `user-bubble` (with
 `data-answer` when it is a chosen option), `markdown`, `citation` (a `[n]` marker, in superscript), `sources` (the list under an answer) and
-`source` (one entry, with `data-index`), `tool` (with `data-status`) and `tool-args` (the arguments an agent with
+`source` (one entry, with `data-index`), `steps` (the block of `steps="compact"`, with `steps-toggle` and
+`steps-list`), `tool` (with `data-status`) and `tool-args` (the arguments an agent with
 `show_tool_args` shows), `reasoning` (the collapsed reasoning of an agent with `show_reasoning`), `navigation`,
 `error`, `chart`, `file` (a file the agent made, with `data-kind` = `sheet`, `doc`, `slides`, `pdf`, `csv`, `image`
 or `other`), `file-name`, `file-info`, `file-download` (its button), `file-error` (when it can no longer be saved),

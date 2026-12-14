@@ -142,6 +142,42 @@ async def test_navigation_takes_a_hash_route_and_explains_a_refused_path(env: En
     assert refused and "starts with /" in refused[0], refused
 
 
+async def test_opening_the_page_the_person_is_on_draws_no_navigation(env: Env) -> None:
+    # A new conversation started on a page an earlier one opened: the model reads the path in the
+    # page context and "opens" it again. Nothing moves on screen, so no line says it did.
+    env.script.add(
+        "function:primary",
+        [
+            Tool("ui_navigate", {"path": "/backend/registry/?tab=contracts&from=2026%2D11"}, "a"),
+            Tool("ui_navigate", {"path": "/backend/agencies"}, "b"),
+        ],
+        [Tool("ui_navigate", {"path": "#/backend/agencies/"}, "c")],
+        ["Ecco."],
+    )
+    tok = await env.token()
+    ev = await env.chat(
+        tok["token"],
+        text="Fammi l'Excel delle agenzie",
+        page={"path": "/backend/registry?tab=contracts&from=2026-11", "title": "Registry"},
+    )
+    assert [e["path"] for e in ev if e["type"] == "navigate"] == ["/backend/agencies"]
+    _, messages = env.script.seen[-1]
+    said = {
+        p.tool_call_id: str(p.content)
+        for m in messages
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, ToolReturnPart)
+    }
+    assert "already on /backend/registry?tab=contracts&from=2026-11" in said["a"], said
+    assert "Opened /backend/agencies" in said["b"], said
+    assert "already on /backend/agencies" in said["c"], said
+    await env.settled(tok["conversationId"])
+    conv = (await env.client.get("/agent/v1/session/conversation", headers=_h(tok))).json()
+    stored = [e for m in conv["messages"] for e in m.get("events") or []]
+    assert [e["path"] for e in stored if e["type"] == "navigate"] == ["/backend/agencies"]
+
+
 async def test_ask_ends_the_turn_and_the_answer_is_labelled(env: Env) -> None:
     env.script.add(
         "function:primary",
