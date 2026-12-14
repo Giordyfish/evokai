@@ -97,6 +97,42 @@ describe('EvokaiSession', () => {
     expect(s.state.busy).toBe(false)
   })
 
+  test('a silent stream of a turn still running is kept open, never closed (closing would cancel the turn)', async () => {
+    const events = turn('t1', 31)
+    const enc = new TextEncoder()
+    let sent = 0
+    let release: () => void = () => undefined
+    const later = new Promise<void>((r) => (release = r))
+    let closed = false
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(ctrl) {
+              if (sent === 2) await later // silent until the replay has looked once
+              if (sent < events.length) ctrl.enqueue(enc.encode(frame(events[sent++]!)))
+              else ctrl.close()
+            },
+            cancel() {
+              closed = true
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 't1' } },
+        ),
+      // The turn is still at work: the replay has nothing after what the stream gave.
+      'GET /agent/v1/session/events': () => {
+        release()
+        return json({ events: [] })
+      },
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 8, delayMs: 1 }, streamIdleMs: 30 })
+    const done = await s.chat({ text: 'hello' })
+    expect(done?.turnId).toBe('t1')
+    expect(closed).toBe(false)
+    expect(m.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+    expect(s.state.messages[1]!.parts).toEqual([{ kind: 'text', text: 'Order 1042 is shipped.' }])
+  })
+
   test('cancel posts to the running turn only', async () => {
     let release: () => void = () => undefined
     const gate = new Promise<void>((r) => (release = r))

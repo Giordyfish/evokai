@@ -92,9 +92,10 @@ export interface EvokaiSessionOptions {
   /** Replay after a dropped stream: how many polls and how far apart (ms, grows linearly). */
   replay?: { attempts?: number; delayMs?: number }
   /**
-   * A turn's stream that sends nothing at all for this long (ms; default 45000, 0: never) is given up and the turn
-   * completed by replay, as after a dropped stream. The service pings every 10 seconds while a turn works, so only a
-   * stuck path (a proxy holding the end of the response) stays silent this long.
+   * A turn's stream that sends nothing at all for this long (ms; default 45000, 0: never) is checked by one replay
+   * poll: when the turn is over its `done` comes from the replay and the stream is closed; while it runs the stream
+   * stays open (closing it would cancel the turn) and is checked again after the same silence. The service pings every
+   * 10 seconds while a turn works, so only a stuck path (a proxy holding the end of the response) stays silent so long.
    */
   streamIdleMs?: number
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
@@ -134,7 +135,7 @@ const REFRESH_MARGIN_S = 30
 
 /** Seconds a made file's link must still last for `EvokaiSession.downloadFile` to use it as is. */
 export const FILE_LINK_MARGIN_S = 15
-/** A turn's stream silent this long (no event, no ping) is given up for the replay (`streamIdleMs`). */
+/** A turn's stream silent this long (no event, no ping) is checked by replay (`streamIdleMs`). */
 export const STREAM_IDLE_MS = 45_000
 
 /**
@@ -418,7 +419,13 @@ export class EvokaiSession {
         this.store.dispatch({ type: 'bind', local, turnId })
       }
       try {
-        for await (const msg of readSse(res.body, ctrl.signal, { idleMs: this.opts.streamIdleMs ?? STREAM_IDLE_MS })) {
+        // A silent stream is checked by replay, never closed while its turn runs: closing it would cancel the turn.
+        const onIdle = async () => {
+          if (!turnId) return false
+          done = await this.resume(turnId, { attempts: 1 })
+          return done !== null
+        }
+        for await (const msg of readSse(res.body, ctrl.signal, { idleMs: this.opts.streamIdleMs ?? STREAM_IDLE_MS, onIdle })) {
           if (!msg.data) continue
           let event: EvokaiEvent
           try {
@@ -534,11 +541,11 @@ export class EvokaiSession {
 
   /**
    * Complete a turn from the replay endpoint: polls `events?after=lastSeq` until the turn's `done` arrives (or the
-   * attempts run out). Resolves with that `done`, or null.
+   * attempts run out: `opts.attempts`, else the `replay` option's). Resolves with that `done`, or null.
    */
-  async resume(turnId?: string | null): Promise<DoneEvent | null> {
+  async resume(turnId?: string | null, opts: { attempts?: number } = {}): Promise<DoneEvent | null> {
     const target = turnId ?? this.state.currentTurn?.turnId ?? null
-    const attempts = this.opts.replay?.attempts ?? 8
+    const attempts = opts.attempts ?? this.opts.replay?.attempts ?? 8
     const delay = this.opts.replay?.delayMs ?? 500
     let found: DoneEvent | null = null
     const run = async () => {

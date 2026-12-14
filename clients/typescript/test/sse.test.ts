@@ -77,6 +77,50 @@ describe('readSse', () => {
     expect(got).toEqual(['1'])
   })
 
+  test('with onIdle, silence asks it: false keeps the same stream open, true ends it quietly', async () => {
+    const answers = [false, true]
+    let asked = 0
+    let cancelled = false
+    let i = 0
+    const body = new ReadableStream<Uint8Array>({
+      async pull(ctrl) {
+        if (i++ === 0) ctrl.enqueue(enc.encode('event: text\ndata: 1\n\n'))
+        else await new Promise(() => undefined)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const got: string[] = []
+    for await (const m of readSse(body, undefined, { idleMs: 20, onIdle: async () => answers[asked++] ?? true })) got.push(m.data)
+    expect(got).toEqual(['1'])
+    expect(asked).toBe(2)
+    expect(cancelled).toBe(true)
+  })
+
+  test('with onIdle, data that comes after a false answer is still read', async () => {
+    let release: () => void = () => undefined
+    const later = new Promise<void>((r) => (release = r))
+    let i = 0
+    const body = new ReadableStream<Uint8Array>({
+      async pull(ctrl) {
+        if (i === 0) ctrl.enqueue(enc.encode('event: text\ndata: 1\n\n'))
+        else if (i === 1) {
+          await later
+          ctrl.enqueue(enc.encode('event: done\ndata: 2\n\n'))
+        } else ctrl.close()
+        i++
+      },
+    })
+    const got: string[] = []
+    const onIdle = async () => {
+      release()
+      return false
+    }
+    for await (const m of readSse(body, undefined, { idleMs: 20, onIdle })) got.push(m.data)
+    expect(got).toEqual(['1', '2'])
+  })
+
   test('pings keep a slow stream alive: only silence counts', async () => {
     const chunks = [': ping\n\n', ': ping\n\n', ': ping\n\n', 'event: done\ndata: 2\n\n']
     const got: string[] = []

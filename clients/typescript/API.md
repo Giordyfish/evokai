@@ -170,7 +170,7 @@ class EvokaiSession {
   renderTool(name: string, render: (part: ToolPart) => void): () => void  // draw a tool's activity: {name, status, callId?, args?, result?, error?}
   cancel(turnId?: string | null): Promise<boolean>     // POST /v1/session/turns/{id}/cancel
   abort(): void                                        // close open streams
-  resume(turnId?: string | null): Promise<DoneEvent | null>
+  resume(turnId?: string | null, opts?: { attempts?: number }): Promise<DoneEvent | null>
   fileLink(id: string): Promise<MadeFile>             // POST /v1/session/files/{id}/link: a fresh link; 404 unknown_file when gone
   fileHref(file: MadeFile): Promise<string>           // the file's own link while it lasts > 15 s, else a fresh one, under baseUrl
   downloadFile(file: MadeFile): Promise<void>         // fileHref, then an <a href download> click: the browser saves it
@@ -203,7 +203,7 @@ interface EvokaiSessionOptions {
   getHistory?: () => HistoryMessage[] | null | undefined | Promise<…>   // external storage
   onMessages?: (messages: HistoryMessage[], done: DoneEvent) => void    // external storage
   replay?: { attempts?: number; delayMs?: number }  // default 8 polls, 500 ms growing
-  streamIdleMs?: number                             // default 45000: a turn's stream silent this long (no event, no ping) is given up and replayed; 0: never
+  streamIdleMs?: number                             // default 45000: a turn's stream silent this long (no event, no ping) is checked by one replay poll, closed only once the turn is over; 0: never
   voiceEngine?: 'browser' | 'server'                // when the token is a bare string
 }
 type TokenInfo = string | { token; conversationId?; voiceEngine?; expiresAt?; usage? }   // the mint response fits
