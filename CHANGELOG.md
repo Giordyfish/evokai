@@ -12,6 +12,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - `ui_navigate`: the page the person is on is recognised with its query parameters in any order
   (`?month=11&view=network` and `?view=network&month=11` are one page), so no navigation line is drawn for it.
+- Document skills: a list read from one page of a longer one (its result still has `nextOffset`, `nextCursor`,
+  `nextPage`, `hasMore: true`, or `next` beside `count`, `total`, `offset` or `limit`) stops the script with an error
+  that points to `fromTool` with `calls`, so no file is written from part of a list. Every document skill's workflow
+  says to pass all the pages in one file. A contracts Excel was first given with the first 50 of 78 rows, then again
+  whole.
 
 ## [0.11.1] - 2026-12-14
 

@@ -129,10 +129,15 @@ in the turn is an error the model reads ("call the tool first").
 A list that comes in pages is one file: `"calls": [1, 2, 3]` joins those calls of the tool, in that order. Each result
 is a JSON list, or a JSON object whose lists are joined key by key (`rows` of every page in one `rows`, the other keys
 as the last call returned them, so a next-page marker says there is none). The rows a page repeats from the end of the
-page before (pages that overlap, or one read twice) are kept once; rows that repeat anywhere else are the data's own
-and stay. At most 20 calls, all of the same application tool in the same turn: the provenance is the one of a single
-call, and the output of `code_run` is never a source. `call` and `calls` together, results that are not JSON, have no
-list in common or are too large for one file together are an error the model reads.
+page before (pages that overlap, or one read twice) are kept once; rows that repeat anywhere else are the data's own and
+stay. At most 20 calls, all of the same application tool in the same turn: the provenance is the one of a single call,
+and the output of `code_run` is never a source. `call` and `calls` together, results that are not JSON, have no list in
+common or are too large for one file together are an error the model reads. The document skills say so in their
+workflow, and their scripts refuse a list read from one page of a longer one: a reference that takes a list out of a
+result that still has a next offset, a cursor or a next page (`nextOffset`, `nextCursor`, `nextPage`, `hasMore: true`,
+or `next` beside `count`, `total`, `offset` or `limit`) stops the script with an error that points to `calls`, so no
+document is written from part of a list. One item of a page (`rows[0]`) and the page's own figures (`total`) can still
+be read.
 
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
 into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),

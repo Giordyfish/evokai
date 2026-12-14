@@ -551,6 +551,66 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
     ]
 
 
+_NEXT_PAGE = (
+    "nextOffset",
+    "next_offset",
+    "nextCursor",
+    "next_cursor",
+    "nextPage",
+    "next_page",
+    "nextPageToken",
+    "next_page_token",
+)
+"""Keys of a result that point to the page after it."""
+_MORE = ("hasMore", "has_more")
+"""Keys of a result that say whether pages follow."""
+_PAGED = ("count", "total", "offset", "limit", "page", "pageSize", "page_size", "cursor")
+"""Keys beside which a bare ``next`` is a page link (``{"count", "next", "results"}``)."""
+
+
+def _pages_follow(obj: dict[str, Any]) -> str | None:
+    """What in a result says that more pages follow.
+
+    Returns:
+        Like ``nextOffset: 50``, or None.
+    """
+    for k in _NEXT_PAGE:
+        v = obj.get(k)
+        if v is not None and v is not False and v != "":
+            return f"{k}: {v}"
+    for k in _MORE:
+        if obj.get(k) is True:
+            return f"{k}: true"
+    nxt = obj.get("next")
+    if (
+        nxt is not None
+        and not isinstance(nxt, (bool, dict, list))
+        and nxt != ""
+        and any(k in obj for k in _PAGED)
+    ):
+        return f"next: {nxt}"
+    return None
+
+
+def _more_pages(root: Any, steps: list[Step]) -> str | None:
+    """Whether a path takes a list out of one page of a longer one (and not one item of it).
+
+    Returns:
+        What says more pages follow, or None.
+    """
+    cur = root
+    for i, step in enumerate(steps):
+        if not isinstance(cur, dict) or step.kind != "key":
+            return None
+        nxt = cur.get(step.key)
+        if isinstance(nxt, list):
+            if any(s.kind in ("index", "filter") for s in steps[i + 1 :]):
+                return None  # one item of the page
+            return _pages_follow(cur)
+        cur = nxt
+    return None
+
+
 @dataclass
 class Step:
     """One step of a reference path: a key, an index or a filter."""
@@ -835,7 +895,18 @@ class Data:
             )
         name, path = m.group(1), (m.group(2) or "").strip()
         root = self.load(name)
-        return walk(root, parse_path(path), f"{name}:") if path else root
+        if not path:
+            return root
+        steps = parse_path(path)
+        value = walk(root, steps, f"{name}:")
+        more = _more_pages(root, steps)
+        if more:
+            raise DocError(
+                f"{ref} is one page of a list that goes on ({more}): call the tool for every page, "
+                'then pass them all in one file with fromTool and "calls": [1, 2, ...], and read '
+                "the joined list"
+            )
+        return value
 
     def value(self, expr: Any) -> Any:
         """A reference or a function of references (``sum(...)``, ``change_pct(a, b)``...).
