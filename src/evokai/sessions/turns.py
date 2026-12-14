@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, unquote_plus, urlencode
 
@@ -134,10 +134,16 @@ from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import FILES_NOTE as CODE_FILES_NOTE
 from evokai.sandbox.tool import NOTE as CODE_NOTE
+from evokai.sandbox.tool import (
+    POOL_STILL_FULL,
+    SandboxCall,
+    give_back_call,
+    run_code,
+    sandbox_session_id,
+)
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
-from evokai.sandbox.tool import SandboxCall, give_back_call, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
@@ -184,6 +190,10 @@ FINAL_NOTE = (
 )
 """The note of a turn's last model call once its tool-call cap is reached (sent, never stored)."""
 ANSWERED_WAIT = 10.0
+# A full sandbox pool: a conversation that used the sandbox this recently keeps its sessions
+# (at least; twice the call timeout when longer), and at most this many are tried to free one.
+RECENT_SANDBOX_SECONDS = 120
+RELEASE_TRIES = 5
 """Seconds a rewrite waits for a turn that already sent ``done`` to persist its last events."""
 
 
@@ -206,6 +216,9 @@ class TurnInput:
     model_override: str | None = None
     """Evaluation only: the model that answers instead of the agent's chain (a ``models`` run that
     tries each allowed model). Still within the allow-lists, the residency and the grants."""
+    settings_override: dict[str, Any] | None = None
+    """Evaluation only: the model settings in place of the agent's own (an ``efforts`` run that
+    tries each reasoning effort). Storage stays off and the output cap applies, as always."""
     channel: str = "browser"
     """How the person wrote: ``browser`` (a session token), or ``teams`` and ``slack``
     (``evokai.channels``), whose principal the channel builds for the mapped subject."""
@@ -1531,7 +1544,10 @@ class TurnEngine:
             t0,
             max_calls=guard.max_calls(agent.max_tool_calls_per_turn),
             model_settings=request_settings(
-                agent_settings(agent), output_cap(run.app, settings.max_output_tokens, agent)
+                inp.settings_override
+                if inp.evaluation and inp.settings_override is not None
+                else agent_settings(agent),
+                output_cap(run.app, settings.max_output_tokens, agent),
             ),
         )
 
@@ -2184,19 +2200,33 @@ class TurnEngine:
                                 return
                             if not any(isinstance(p, ToolCallPart) for p in response.parts):
                                 blocks = response_blocks(response)
+                                # The output cap (reasoning included) reached before any text: an
+                                # empty answer is never a success.
+                                cut = (
+                                    rs.final_note is None
+                                    and not rs.text.strip()
+                                    and response.finish_reason == "length"
+                                )
                                 if rs.final_note is not None and not rs.text.strip():
                                     # The last call at the cap gave no answer: the usual sentence.
                                     self._max_steps(run, emit, say)
+                                elif cut:
+                                    # Kept as the turn's answer, so a reload shows it too.
+                                    blocks = [{"text": self._cut_short(run, emit, say)}]
                                 if blocks:
                                     await self._add(
                                         run,
                                         role="assistant",
                                         content=blocks,
-                                        text=rs.text,
+                                        text=blocks[0]["text"] if cut else rs.text,
                                     )
                                 # At the cap the turn still ends as max_steps, answered or not.
                                 run.reason = (
-                                    "max_steps" if rs.final_note is not None else "end_turn"
+                                    "max_steps"
+                                    if rs.final_note is not None
+                                    else "max_tokens"
+                                    if cut
+                                    else "end_turn"
                                 )
                                 return
                         elif Agent.is_call_tools_node(node):
@@ -2306,7 +2336,9 @@ class TurnEngine:
                             await self._add(run, role="user", content=got, later=True)
                             # A question shown to the user ends the turn, like a confirmation: the
                             # next model call waits for the answer.
-                            if any(e["type"] == "ask" for e in rs.events):
+                            # A card without a question would end the turn on nothing: the
+                            # model goes on instead.
+                            if any(e["type"] == "ask" and e.get("question") for e in rs.events):
                                 run.reason = "ask"
                                 return
                             if run.agent.client_tools.end_turn_after_ui and _answered_with_ui(
@@ -2376,6 +2408,21 @@ class TurnEngine:
         finally:
             if rs.fallback:
                 run.timings["fallback"] = True
+
+    def _cut_short(self, run: TurnRun, emit: Any, say: Any) -> str:
+        """The output cap's sentence, when the turn's last call reached it before any text.
+
+        A reasoning model counts its reasoning against ``max_output_tokens``: it can spend the
+        whole cap and write nothing. The turn ends as ``max_tokens`` with this sentence instead
+        of an empty answer. Said aloud too in a voice turn.
+
+        Returns:
+            The sentence.
+        """
+        sentence = message(run.app, "turn.maxTokens", session=run.session)
+        emit({"type": "text", "delta": sentence})
+        say(speakable(sentence, run.rules))
+        return sentence
 
     def _max_steps(self, run: TurnRun, emit: Any, say: Any) -> None:
         """The tool-call cap's sentence, when the turn's last call gave no answer.
@@ -2676,16 +2723,24 @@ class TurnEngine:
         kept_session = self.sandbox_session(run)
 
         def sandbox_call(purpose: str = "code") -> SandboxCall:
+            session = self.sandbox_session(run, purpose)
             return SandboxCall(
-                session=self.sandbox_session(run, purpose),
+                session=session,
                 results=results,
                 # Figures typed into code are refused where the code makes documents.
                 figures=figures if deliver is not None else None,
                 deliver=deliver,
+                release=(lambda: self.release_sandbox(run)) if session else None,
             )
 
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
+                if rs.extra.get("sandboxFull"):
+                    # The pool had no room earlier in this turn: the same work through the other
+                    # tool would need a new session too. Not tried, not counted.
+                    if span is not None:
+                        span.set(outcome="error", type="code", poolFull=True, tried=False)
+                    return ToolResult(False, POOL_STILL_FULL)
                 refused = await self.sandbox_refused(run, rs, evaluation=inp.evaluation)
                 if refused:
                     if span is not None:
@@ -2696,6 +2751,9 @@ class TurnEngine:
                 result = await runner(args)
                 if day is not None and not result.ran:
                     await give_back_call(self.store, run.who, day)
+                if result.pool_full:
+                    rs.extra["sandboxFull"] = True
+                    log.info("sandbox_pool_full", extra={"turnId": run.turn_id, "tool": name})
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
                 given = await self.keep_files(run, rs, result)
@@ -3182,6 +3240,63 @@ class TurnEngine:
         return sandbox_session_id(
             self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
         )
+
+    async def release_sandbox(self, run: TurnRun) -> bool:
+        """Make room in a full pool: end this person's least recently used kept session.
+
+        Only the person's own sessions are candidates, never the conversation asking: those of
+        their other conversations of this application that used the sandbox within the pool's
+        cooldown (``EVOKAI_CODE_SESSION_COOLDOWN_SECONDS``), the one used longest ago first.
+        Left alone: a conversation with a turn running in this process, one that used the
+        sandbox in the last ``2 x EVOKAI_CODE_TIMEOUT_SECONDS`` (at least two minutes: it may be
+        between two calls of a turn on another replica), and a session a call of this process
+        is running in. Both its sessions end (``code_run`` and ``skill_run``): that conversation
+        finds a new, empty session at its next call, as after the pool's own cooldown; its
+        files given to the person stay with it. A candidate whose sessions were already gone
+        (ended earlier, or by the pool) frees nothing, and the next one is tried, up to
+        ``RELEASE_TRIES``.
+
+        Returns:
+            Whether a live session was ended (the caller then tries once more).
+        """
+        code = self.code
+        if code is None or not getattr(code.interpreter, "keeps_sessions", False):
+            return False
+        end = getattr(code.interpreter, "end", None)
+        if end is None:
+            return False
+        from evokai.core.util import utcnow
+        from evokai.sandbox.tool import SESSION_PURPOSES
+
+        now = utcnow()
+        quiet = max(RECENT_SANDBOX_SECONDS, 2 * self.settings.code_timeout_seconds)
+        older = await self.store.usage.code_conversations(
+            run.who,
+            now - timedelta(seconds=self.settings.code_session_cooldown_seconds),
+            model=code.usage_model,
+            before=now - timedelta(seconds=quiet),
+            besides=run.session.id,
+        )
+        busy = getattr(code.interpreter, "in_use", lambda _s: False)
+        who = run.who
+        tries = 0
+        for conversation in older:
+            if self.turns.running(conversation):
+                continue
+            ids = [
+                sandbox_session_id(self.keyring, who.application_id, who.subject, conversation, p)
+                for p in SESSION_PURPOSES
+            ]
+            if any(busy(i) for i in ids):
+                continue
+            if tries >= RELEASE_TRIES:
+                break
+            tries += 1
+            ended = [await end(i) for i in ids]
+            if any(e is True for e in ended):
+                log.info("sandbox_session_released", extra={"turnId": run.turn_id})
+                return True
+        return False
 
     async def sandbox_refused(
         self, run: TurnRun, rs: RunState, *, evaluation: bool = False
@@ -3893,7 +4008,7 @@ class TurnEngine:
             return ToolResult(True, "Diagram shown.")
         if name == "ui_ask":
             ask = visuals.to_ask(args)
-            if not ask:
+            if not ask or not ask.get("question"):
                 return ToolResult(
                     False, "Invalid question: it needs a question and 2-5 short, different answers."
                 )

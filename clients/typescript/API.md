@@ -35,7 +35,7 @@ event reaches listeners exactly once: an event whose `seq` was already applied i
 | `connect` | `{ provider: 'microsoft365' \| 'google', title, server }` | A tool needs the person to connect a provider: show a card whose button calls `session.startConnection(provider)` and opens `authorizeUrl`. |
 | `usage` | `UsageShares` (`{ dayPct, weekPct, monthPct, companyPct, monthOut, out, binding, resetsAt, caps }`) | Shares of the caps after a model call. Never amounts. |
 | `error` | `LimitErrorEvent \| OtherErrorEvent` | `{ code: 'limit', limit: LimitKind, message, resetsAt }` when a cap blocked the turn (the message says when it resets); otherwise `{ code, message }` (`internal`, `model`, `empty`, `expired`, …). `message` is safe to show. |
-| `done` | `{ conversationId, reason, rewritable?, messages?, replacedFrom? }` | Always the last event of a turn. `rewritable`: whether the last question can still be rewritten. `replacedFrom`: external storage, a rewrite, drop your history from that index before appending `messages`. `reason`: `end_turn`, `confirm`, `ask`, `limit`, `max_steps`, `cancelled`, `empty`, `expired`, `model`, `internal`, `disconnected`, `barge_in`, `superseded`, `closed`. `messages`: with external storage, the new `HistoryMessage[]` to append. |
+| `done` | `{ conversationId, reason, rewritable?, messages?, replacedFrom? }` | Always the last event of a turn. `rewritable`: whether the last question can still be rewritten. `replacedFrom`: external storage, a rewrite, drop your history from that index before appending `messages`. `reason`: `end_turn`, `confirm`, `ask`, `limit`, `max_steps`, `max_tokens`, `cancelled`, `empty`, `expired`, `model`, `internal`, `disconnected`, `barge_in`, `superseded`, `closed`. `messages`: with external storage, the new `HistoryMessage[]` to append. |
 | `speech` | `{ enabled, reason?, message? }` | Server voice: speech went off (provider failure); answers continue in text. |
 | `confirmed` | `{ approve, writes? }` | Only in stored history, on the user message that answered a confirmation (`writes`: a tool that changes data ran). |
 | `phase` *(client)* | `{ phase: TurnPhase, previous: TurnPhase, turnId }` | The turn phase changed. |
@@ -170,7 +170,7 @@ class EvokaiSession {
   renderTool(name: string, render: (part: ToolPart) => void): () => void  // draw a tool's activity: {name, status, callId?, args?, result?, error?}
   cancel(turnId?: string | null): Promise<boolean>     // POST /v1/session/turns/{id}/cancel
   abort(): void                                        // close open streams
-  resume(turnId?: string | null): Promise<DoneEvent | null>
+  resume(turnId?: string | null, opts?: { attempts?: number }): Promise<DoneEvent | null>
   fileLink(id: string): Promise<MadeFile>             // POST /v1/session/files/{id}/link: a fresh link; 404 unknown_file when gone
   fileHref(file: MadeFile): Promise<string>           // the file's own link while it lasts > 15 s, else a fresh one, under baseUrl
   downloadFile(file: MadeFile): Promise<void>         // fileHref, then an <a href download> click: the browser saves it
@@ -203,6 +203,7 @@ interface EvokaiSessionOptions {
   getHistory?: () => HistoryMessage[] | null | undefined | Promise<…>   // external storage
   onMessages?: (messages: HistoryMessage[], done: DoneEvent) => void    // external storage
   replay?: { attempts?: number; delayMs?: number }  // default 8 polls, 500 ms growing
+  streamIdleMs?: number                             // default 45000: a turn's stream silent this long (no event, no ping) is checked by one replay poll, closed only once the turn is over; 0: never
   voiceEngine?: 'browser' | 'server'                // when the token is a bare string
 }
 type TokenInfo = string | { token; conversationId?; voiceEngine?; expiresAt?; usage? }   // the mint response fits

@@ -813,6 +813,10 @@ class EvalCase(Base):
     page: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """The page context sent with the input (path, title, text), as a browser would."""
     checks: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    turns: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """A conversation of several turns (``{input, page?, checks}`` each), run in order in one
+    conversation; None for a case of one input (``input``, ``page`` and ``checks``). With turns,
+    ``input`` holds the first turn's input."""
     enabled: Mapped[bool] = mapped_column(sa.Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
@@ -833,8 +837,9 @@ class EvalRun(Base):
     trigger: Mapped[str] = mapped_column(sa.String(16), default="manual")
     """``manual`` (on demand) or ``save`` (a new version was saved)."""
     suite: Mapped[str] = mapped_column(sa.String(16), default="cases", server_default="cases")
-    """``cases`` (the agent's eval cases), ``redteam`` (the built-in attack suite) or ``models``
-    (the cases on each allowed model, for the cheapest model that passes)."""
+    """``cases`` (the agent's eval cases), ``redteam`` (the built-in attack suite), ``models``
+    (the cases on each allowed model, for the cheapest model that passes) or ``efforts`` (the
+    cases at each reasoning effort of the agent's model)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="running")
     """``running``, ``done``, ``limit`` (the eval cap stopped it), ``failed`` or ``interrupted``."""
     summary: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
@@ -869,7 +874,13 @@ class EvalResult(Base):
     error: Mapped[str | None] = mapped_column(sa.String(300))
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     variant: Mapped[str | None] = mapped_column(sa.String(120))
-    """The model a ``models`` run tried (None: the version's own model)."""
+    """The model a ``models`` run tried, or the reasoning effort of an ``efforts`` run (None: the
+    version's own model and settings)."""
+    turns: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """A case of several turns: each turn's input, answer, checks, tools, reason, latency, error,
+    passed and score (None for a case of one input)."""
+    score: Mapped[float | None] = mapped_column(sa.Float)
+    """The mean score of the case's graded rubrics (None without one)."""
 
 
 class Trace(Base):

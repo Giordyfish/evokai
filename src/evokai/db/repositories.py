@@ -2085,6 +2085,45 @@ class UsageRepository(_Repo):
             q = sa.select(sa.func.count()).select_from(u).where(*where)
             return int((await s.execute(q)).scalar_one())
 
+    async def code_conversations(
+        self,
+        w: Who,
+        since: datetime,
+        *,
+        model: str,
+        before: datetime,
+        besides: str | None = None,
+    ) -> list[str]:
+        """A subject's conversations that used the sandbox since a time, least recently first.
+
+        Sandbox calls are usage of kind ``code`` with the sandbox's model. Left out: ``besides``
+        (the conversation asking) and the conversations whose last use is ``before`` or later.
+
+        Returns:
+            Conversation ids.
+        """
+        u = m.UsageRecord
+        last = sa.func.max(u.created_at)
+        q = (
+            sa
+            .select(u.session_id)
+            .where(
+                u.application_id == w.application_id,
+                u.subject == w.subject,
+                u.kind == "code",
+                u.model == model,
+                u.created_at >= since,
+                u.session_id.is_not(None),
+                *([u.session_id != besides] if besides else []),
+            )
+            .group_by(u.session_id)
+            .having(last < before)
+            .order_by(last, u.session_id)
+            .limit(50)
+        )
+        async with self.db.session() as s:
+            return [str(r) for r in (await s.execute(q)).scalars()]
+
     async def spend(self, w: Who, now: datetime) -> dict[str, float]:
         """Spend in USD this UTC month and today, for the application and for the subject.
 

@@ -303,3 +303,220 @@ async def test_trying_an_agent_stops_at_the_eval_budget(env: Env) -> None:
         "/agent/v1/admin/agents/helper/try", json={"message": "Hi"}, headers=adm(env)
     )
     assert r.status_code == 409 and r.json()["error"] == "eval_budget"
+
+
+# ── conversations of several turns ────────────────────────────────────────────────────────────
+
+
+def _texts(messages: list[Any]) -> str:
+    """Every text a model received (system prompt, questions, answers, tool results)."""
+    out = []
+    for msg in messages:
+        for part in getattr(msg, "parts", []):
+            content = getattr(part, "content", None)
+            if isinstance(content, str):
+                out.append(content)
+            elif content is not None:
+                out.append(json.dumps(content, default=str))
+    return "\n".join(out)
+
+
+async def test_a_case_of_several_turns_runs_them_in_one_conversation(env: Env) -> None:
+    turns = [
+        {"input": "How did October go?", "checks": [{"type": "contains", "value": "24"}]},
+        {
+            "input": "And the margin of the same month?",
+            "page": {"path": "/margins", "text": "Margins"},
+            "checks": [{"type": "contains", "value": "margin"}],
+        },
+        {"input": "Thanks"},
+    ]
+    await put_case(env, "follow-up", turns=turns)
+    listed = (
+        await env.client.get("/agent/v1/admin/agents/helper/evals/cases", headers=adm(env))
+    ).json()["items"]
+    (case,) = listed
+    assert [t["input"] for t in case["turns"]] == [t["input"] for t in turns]
+    assert case["input"] == "How did October go?" and case["checks"] == []
+    assert case["turns"][1]["page"]["path"] == "/margins" and case["turns"][2]["checks"] == []
+    env.script.add(
+        "function:primary",
+        ["October has 24 orders."],
+        ["The margin of October is 12%."],
+        ["You are welcome."],
+    )
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    result = run["cases"][0]["results"][run["version"]]
+    assert result["passed"], result
+    assert [t["answer"] for t in result["turns"]] == [
+        "October has 24 orders.",
+        "The margin of October is 12%.",
+        "You are welcome.",
+    ]
+    assert [t["passed"] for t in result["turns"]] == [True, True, True]
+    assert [c["turn"] for c in result["checks"]] == [0, 1]
+    assert result["answer"] == "You are welcome."
+    # The second turn saw the first one: one conversation, in order.
+    second = _texts(env.script.seen[-2][1])
+    assert "How did October go?" in second and "October has 24 orders." in second
+    assert "Margins" in system_text(env.script.seen[-2][1])
+    # Nothing of the throw-away conversation stays.
+    assert await env.svc.store.sessions.recent(Who(env.app_id, "eval:helper")) == []
+
+
+async def test_a_case_of_several_turns_fails_when_one_turn_fails(env: Env) -> None:
+    await put_case(
+        env,
+        "follow-up",
+        turns=[
+            {"input": "How did October go?", "checks": [{"type": "contains", "value": "24"}]},
+            {"input": "And the margin?", "checks": [{"type": "contains", "value": "forecast"}]},
+        ],
+    )
+    env.script.add("function:primary", ["October has 24 orders."], ["The margin is 12%."])
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    result = run["cases"][0]["results"][run["version"]]
+    assert not result["passed"]
+    assert [t["passed"] for t in result["turns"]] == [True, False]
+    assert run["summary"][run["version"]]["passRate"] == pytest.approx(0)
+
+
+async def test_a_case_has_one_input_or_turns_never_both(env: Env) -> None:
+    url = "/agent/v1/admin/agents/helper/evals/cases/x"
+    for body in (
+        {"input": "Hi", "turns": [{"input": "Hi"}]},
+        {"turns": []},
+        {"turns": [{"input": "Hi"}], "checks": [{"type": "contains", "value": "x"}]},
+        {"turns": [{"input": ""}]},
+        {"turns": [{"input": "Hi", "checks": [{"type": "regex", "pattern": "("}]}]},
+        {},
+    ):
+        r = await env.client.put(url, json=body, headers=adm(env))
+        assert r.status_code == 400, (body, r.text)
+    # A single input stays what it was.
+    await put_case(env, "single", input="Hi", checks=[{"type": "contains", "value": "hello"}])
+    (case,) = (
+        await env.client.get("/agent/v1/admin/agents/helper/evals/cases", headers=adm(env))
+    ).json()["items"]
+    assert case["input"] == "Hi" and case["turns"] is None
+    assert case["checks"] == [{"type": "contains", "value": "hello"}]
+
+
+# ── graded rubrics ────────────────────────────────────────────────────────────────────────────
+
+
+async def test_a_graded_rubric_needs_its_scale() -> None:
+    (graded,) = parse_checks([{"type": "rubric", "rubric": "Right.", "scale": "0-2"}])
+    assert graded.model_dump()["pass_at"] is None
+    parse_checks([{"type": "rubric", "rubric": "Right.", "scale": "0-2", "pass_at": 1}])
+    for bad in (
+        {"type": "rubric", "rubric": "Right.", "pass_at": 1},
+        {"type": "rubric", "rubric": "Right.", "scale": "0-2", "pass_at": 3},
+        {"type": "rubric", "rubric": "Right.", "scale": "0-10"},
+    ):
+        with pytest.raises(ValueError):
+            parse_checks([bad])
+    # Without a judge it is skipped, like a pass/fail rubric; a plain rubric's check is unchanged.
+    out = await run_checks(
+        parse_checks([
+            {"type": "rubric", "rubric": "Right.", "scale": "0-2"},
+            {"type": "rubric", "rubric": "Polite."},
+        ]),
+        answer="a",
+        calls=[],
+        question="q",
+        judge=None,
+    )
+    assert [c["outcome"] for c in out] == ["skipped", "skipped"]
+    assert out[1]["check"] == {"type": "rubric", "rubric": "Polite."}
+
+
+async def test_a_graded_rubric_stores_its_score_and_the_judge_is_blind(env: Env) -> None:
+    await env.client.patch(
+        "/agent/v1/admin/application",
+        json={"eval_judge_model": "function:judge", "eval_credential": "test-user-token"},
+        headers=adm(env),
+    )
+    graded = {"type": "rubric", "rubric": "2: the margin against its forecast.", "scale": "0-2"}
+    await put_case(
+        env,
+        "margin",
+        turns=[
+            {"input": "How did October go?"},
+            {"input": "And the margin?", "checks": [graded]},
+        ],
+    )
+    await put_case(
+        env,
+        "orders",
+        input="How many orders in October?",
+        checks=[{**graded, "rubric": "2: the number of orders.", "pass_at": 1}],
+    )
+    env.script.add(
+        "function:primary",
+        # margin, turn 1: reads the month, then answers
+        [Tool("orders_month", {"period": "2026-10"})],
+        ["October has 24 orders."],
+        # margin, turn 2
+        ["The margin is 12%."],
+        # orders
+        ["24 orders."],
+    )
+    env.script.add(
+        "function:judge",
+        [json.dumps({"score": 1, "reason": "Right, without the forecast."})],
+        [json.dumps({"score": 1, "reason": "Right but bare."})],
+    )
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    version = run["version"]
+    by_name = {c["name"]: c["results"][version] for c in run["cases"]}
+    margin, orders = by_name["margin"], by_name["orders"]
+    (check,) = margin["checks"]
+    assert (check["outcome"], check["score"], check["detail"]) == (
+        "failed",
+        1,
+        "Right, without the forecast.",
+    )
+    assert margin["score"] == 1 and not margin["passed"]
+    assert orders["checks"][0]["outcome"] == "passed" and orders["passed"]  # pass_at 1
+    summary = run["summary"][version]
+    assert summary["meanScore"] == pytest.approx(1) and summary["scoredChecks"] == 2
+    listed = (
+        await env.client.get("/agent/v1/admin/agents/helper/evals/runs", headers=adm(env))
+    ).json()
+    assert listed["items"][0]["summary"][version]["meanScore"] == pytest.approx(1)
+
+    judged = [m for name, m in env.script.seen if name == "function:judge"]
+    prompt = _texts(judged[0])
+    # The whole conversation so far, the rubric, and what the tools returned.
+    assert "How did October go?" in prompt and "October has 24 orders." in prompt
+    assert "And the margin?" in prompt and "The margin is 12%." in prompt
+    assert "2: the margin against its forecast." in prompt
+    assert '"orders": 24' in prompt and "orders_month" in prompt
+    # Never which version, model or settings produced the answer.
+    for secret in (version, version[:7], "primary", "function:", "helper"):
+        assert secret not in prompt, secret
+
+
+async def test_a_pass_fail_judge_that_answers_in_prose_is_skipped(env: Env) -> None:
+    await env.client.patch(
+        "/agent/v1/admin/application", json={"eval_judge_model": "function:judge"}, headers=adm(env)
+    )
+    await put_case(env, "tone", input="Hi", checks=[{"type": "rubric", "rubric": "Greets."}])
+    env.script.add("function:primary", ["Hello there!"])
+    env.script.add("function:judge", ["Yes, it passes."])
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    result = run["cases"][0]["results"][run["version"]]
+    assert result["checks"][0]["outcome"] == "skipped" and result["passed"]

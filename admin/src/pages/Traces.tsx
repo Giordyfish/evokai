@@ -16,7 +16,7 @@ import { Btn, Field, Hero, KV, Panel, Seg, Tag } from '../ui'
 import { Loads } from './common'
 import { num, t, tn, type TextKey } from '../i18n'
 
-const OUTCOMES = ['end_turn', 'confirm', 'ask', 'limit', 'guard', 'max_steps', 'cancelled', 'model', 'internal', 'failed'] as const
+const OUTCOMES = ['end_turn', 'confirm', 'ask', 'limit', 'guard', 'max_steps', 'max_tokens', 'cancelled', 'model', 'internal', 'failed'] as const
 
 export function OutcomeTag({ x }: { x: Pick<TraceSummary, 'status' | 'reason' | 'error'> }) {
   return (

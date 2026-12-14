@@ -2,6 +2,11 @@
 
 A check passes, fails, or is skipped (a rubric when the application has no judge model). A case
 passes when no check failed and the turn did not end in an error.
+
+A rubric is pass/fail, or graded on a scale (``scale: "0-2"``: 0 wrong or misleading, 1 right but
+missing what was asked, 2 right and complete), passing at ``pass_at`` (2 by default). The judge
+reads the conversation so far, the rubric and the text the tools returned; never which version,
+model or setting produced the answer.
 """
 
 from __future__ import annotations
@@ -9,10 +14,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator, SchemaError
-from pydantic import BaseModel, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 
 class Contains(BaseModel):
@@ -74,11 +80,34 @@ class ToolNotCalled(BaseModel):
     tool: str = Field(min_length=1, max_length=120)
 
 
+SCALES = {"0-2": 2}
+"""Graded rubric scales and their top score."""
+
+
 class Rubric(BaseModel):
     """A model judges the answer against a rubric (only when the application has a judge model)."""
 
     type: Literal["rubric"]
     rubric: str = Field(min_length=1, max_length=4_000)
+    scale: Literal["0-2"] | None = None
+    """Graded: the judge gives a score (0 wrong or misleading, 1 right but missing what was asked,
+    2 right and complete) instead of pass or fail."""
+    pass_at: int | None = Field(default=None, ge=0, le=2)
+    """The lowest score that passes (the top of the scale by default)."""
+
+    @model_validator(mode="after")
+    def _graded(self) -> Rubric:
+        if self.pass_at is not None and self.scale is None:
+            raise ValueError("pass_at needs a scale")
+        return self
+
+    def threshold(self) -> int:
+        """The lowest passing score of a graded rubric.
+
+        Returns:
+            ``pass_at``, else the top of the scale.
+        """
+        return self.pass_at if self.pass_at is not None else SCALES[self.scale or "0-2"]
 
 
 Check = Annotated[
@@ -124,8 +153,45 @@ def json_in(text: str) -> Any:
     raise ValueError("the answer holds no JSON")
 
 
-Judge = Callable[[str, str, str], Awaitable[tuple[bool, str]]]
-"""(rubric, input, answer) → (passed, reason)."""
+@dataclass
+class Grading:
+    """What a rubric's judge reads: never which version, model or setting answered."""
+
+    rubric: str
+    question: str
+    answer: str
+    earlier: list[dict[str, str]] = field(default_factory=list)
+    """The conversation before this turn: ``{"question", "answer"}`` per turn."""
+    results: list[dict[str, str]] = field(default_factory=list)
+    """What the tools returned so far in the conversation: ``{"name", "text"}``."""
+    scale: str | None = None
+    """``0-2`` for a graded rubric, None for pass or fail."""
+
+
+@dataclass
+class Verdict:
+    """A judge's verdict: passed (pass/fail), or a score (graded), and why."""
+
+    passed: bool
+    reason: str
+    score: int | None = None
+
+
+Judge = Callable[[Grading], Awaitable[Verdict]]
+"""Judges a rubric (``Grading``) → ``Verdict``."""
+
+
+def check_spec(check: Check) -> dict[str, Any]:
+    """A check as stored with its outcome: a rubric without a scale keeps its old form.
+
+    Returns:
+        The check's fields.
+    """
+    spec = check.model_dump(by_alias=True)
+    if isinstance(check, Rubric) and check.scale is None:
+        spec.pop("scale", None)
+        spec.pop("pass_at", None)
+    return spec
 
 
 async def run_checks(
@@ -135,6 +201,8 @@ async def run_checks(
     calls: list[dict[str, Any]],
     question: str,
     judge: Judge | None,
+    earlier: list[dict[str, str]] | None = None,
+    results: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every check's outcome.
 
@@ -144,14 +212,18 @@ async def run_checks(
         calls: The tool calls it made: ``{"name", "args"}``.
         question: The case's input (for the judge).
         judge: The judge of rubrics, None when the application has none.
+        earlier: The turns before this one (for the judge): ``{"question", "answer"}``.
+        results: What the tools returned so far (for a graded rubric's judge).
 
     Returns:
-        One dict per check: the check, ``outcome`` (passed, failed, skipped) and ``detail``.
+        One dict per check: the check, ``outcome`` (passed, failed, skipped) and ``detail``; a
+        graded rubric also has its ``score``.
     """
     out: list[dict[str, Any]] = []
     names = [c["name"] for c in calls]
     for check in checks:
-        spec = check.model_dump(by_alias=True)
+        spec = check_spec(check)
+        score: int | None = None
         outcome, detail = "failed", ""
         match check:
             case Contains() | NotContains():
@@ -198,13 +270,47 @@ async def run_checks(
                 if judge is None:
                     outcome, detail = "skipped", "no judge model set for this application"
                 else:
+                    grading = Grading(
+                        rubric=check.rubric,
+                        question=question,
+                        answer=answer,
+                        earlier=earlier or [],
+                        results=(results or []) if check.scale else [],
+                        scale=check.scale,
+                    )
                     try:
-                        ok, why = await judge(check.rubric, question, answer)
-                        outcome, detail = ("passed" if ok else "failed"), why[:500]
+                        verdict = await judge(grading)
                     except Exception as e:
-                        outcome, detail = (
-                            "skipped",
-                            f"the judge did not answer ({type(e).__name__})",
-                        )
-        out.append({"check": spec, "outcome": outcome, "detail": detail})
+                        verdict = None
+                        outcome = "skipped"
+                        detail = f"the judge did not answer ({type(e).__name__})"
+                    if verdict is not None and check.scale is None:
+                        outcome = "passed" if verdict.passed else "failed"
+                        detail = verdict.reason[:500]
+                    elif verdict is not None and verdict.score is None:
+                        outcome, detail = "skipped", "the judge gave no score"
+                    elif verdict is not None and verdict.score is not None:
+                        score = verdict.score
+                        outcome = "passed" if score >= check.threshold() else "failed"
+                        detail = verdict.reason[:500]
+        item: dict[str, Any] = {"check": spec, "outcome": outcome, "detail": detail}
+        if score is not None:
+            item["score"] = score
+        out.append(item)
     return out
+
+
+def score_of(text: str, scale: str) -> int | None:
+    """A graded judge's score out of its reply, within the scale.
+
+    Returns:
+        The score, or None when the reply has none (or one outside the scale).
+    """
+    try:
+        verdict = json_in(text)
+    except ValueError:
+        return None
+    raw = verdict.get("score") if isinstance(verdict, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or raw != int(raw):
+        return None
+    return int(raw) if 0 <= raw <= SCALES[scale] else None

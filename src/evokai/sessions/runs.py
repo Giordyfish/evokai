@@ -81,8 +81,13 @@ from evokai.mcp.client import ToolResult
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import NOTE as CODE_NOTE
+from evokai.sandbox.tool import (
+    POOL_STILL_FULL,
+    SandboxCall,
+    give_back_call,
+    take_call_of_the_day,
+)
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
-from evokai.sandbox.tool import SandboxCall, give_back_call, take_call_of_the_day
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions.limits import cap_state, limit_message
 from evokai.sessions.live import LiveStep
@@ -866,8 +871,13 @@ class AgentRunner:
         most = agent.code.max_calls_per_turn if agent.code is not None else 6
         per_day = agent.code.max_calls_per_day if agent.code is not None else 60
 
+        full = [False]
+
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], _cid: str, span: Any) -> ToolResult:
+                if full[0]:
+                    # The pool had no room earlier in this run: not tried again.
+                    return ToolResult(False, POOL_STILL_FULL)
                 if sandbox_calls[0] >= most:
                     return ToolResult(
                         False,
@@ -886,6 +896,7 @@ class AgentRunner:
                 out = await runner(args)
                 if not out.ran:  # refused before it ran, or no sandbox: given back
                     await give_back_call(eng.store, who, day)
+                full[0] = full[0] or out.pool_full
                 text = out.text
                 if out.charts:
                     text += "\n\nCharts are not delivered in server runs: " + NO_CHARTS

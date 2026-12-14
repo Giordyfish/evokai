@@ -33,6 +33,8 @@ test('outcomes have a tone and read in both languages', () => {
   expect(outcomeTone({ status: 'blocked', reason: 'guard', error: false })).toBe('warn')
   expect(outcomeTone({ status: 'done', reason: 'confirm', error: false })).toBe('vi')
   expect(outcomeTone({ status: 'done', reason: 'end_turn', error: false })).toBe('ok')
+  expect(outcomeTone({ status: 'done', reason: 'max_tokens', error: false })).toBe('warn')
+  expect(outcomeLabel({ status: 'done', reason: 'max_tokens' })).toBe('Answer cut off')
   expect(outcomeLabel({ status: 'done', reason: 'end_turn' })).toBe('Answered')
   expect(outcomeLabel({ status: 'done', reason: 'something_new' })).toBe('something_new')
   setLocale('it')

@@ -33,14 +33,16 @@ from evokai.costs.recommend import (
     recommend,
 )
 from evokai.db import models as m
+from evokai.evals import efforts as ef
 from evokai.evals.runner import EvalLimit, summarize
 from evokai.grants import grants_of
 from evokai.llm.catalog import bare, normalize
+from evokai.llm.policy import agent_settings
 from evokai.llm.prices import known_models
 from evokai.llm.suggestions import CURATED
 from evokai.privacy import residency_allows
 from evokai.protection import protection
-from evokai.sessions.limits import windows_of
+from evokai.sessions.limits import eval_cap_usd, windows_of
 
 if TYPE_CHECKING:
     from evokai.services import Services
@@ -48,6 +50,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("evokai.costs")
 
 TAGS = ["evokai:eval", "evokai:models"]
+EFFORT_TAGS = ["evokai:eval", "evokai:efforts"]
 SYSTEM_SUBJECTS = ("system:", "eval:", "redteam:", "erased:")
 """Subjects that are not people: no per-person forecast."""
 TOP_SUBJECTS = 10
@@ -666,3 +669,162 @@ class CostService:
         for x in out["models"]:
             x["label"] = bare(x["model"])
         return out
+
+    # ── the lightest reasoning effort that passes ───────────────────────────────────────────────
+
+    def efforts_of(self, agent: AgentDef) -> tuple[str, ef.Facts | None, list[str], dict[str, str]]:
+        """The reasoning efforts the agent's own model takes, and why the others are left out.
+
+        Returns:
+            (model, its facts or None when it cannot be built, efforts, {effort: reason}).
+        """
+        model = normalize(agent.model)
+        try:
+            built = self.svc.catalog.get(model, agent.azure_api)
+        except Exception as e:  # not allowed, or a provider without its settings
+            log.info("efforts_unavailable", extra={"model": model, "error_type": type(e).__name__})
+            return model, None, [], dict.fromkeys(ef.EFFORTS, "unavailable")
+        facts = ef.facts_of(model, built, agent.azure_api)
+        efforts, skipped = ef.accepted(facts)
+        return model, facts, efforts, skipped
+
+    async def start_effort_comparison(
+        self,
+        app: m.Application,
+        agent: AgentDef,
+        efforts: list[str],
+        skipped: dict[str, str],
+        facts: ef.Facts,
+        *,
+        created_by: str | None,
+        tolerance: float = DEFAULT_TOLERANCE,
+    ) -> m.EvalRun:
+        """Run the agent's cases on its own model at each effort, in the background.
+
+        Returns:
+            The run (suite ``efforts``, status ``running``).
+        """
+        cases = [c for c in await self.svc.store.evals.cases(app.id, agent.name) if c.enabled][
+            :MAX_CASES
+        ]
+        base = agent_settings(agent)
+        run = await self.svc.store.evals.start_run(
+            app.id,
+            agent.name,
+            version=agent.version,
+            baseline=None,
+            trigger="manual",
+            created_by=created_by,
+            summary={
+                "model": facts.model,
+                "current": ef.current_effort(base),
+                "efforts": efforts,
+                "skipped": [{"effort": k, "reason": v} for k, v in skipped.items()],
+                "tolerance": tolerance,
+                "cases": len(cases),
+            },
+            suite="efforts",
+        )
+        task = asyncio.create_task(self._compare_efforts(app, run, facts, base, efforts, cases))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return run
+
+    async def _compare_efforts(
+        self,
+        app: m.Application,
+        run: m.EvalRun,
+        facts: ef.Facts,
+        base: dict[str, Any],
+        efforts: list[str],
+        cases: list[m.EvalCase],
+    ) -> None:
+        store = self.svc.store
+        rows: dict[str, list[dict[str, Any]]] = {x: [] for x in efforts}
+        status = "done"
+        try:
+            for case in cases:
+                for effort in efforts:
+                    row = await self.svc.evals.run_case(
+                        app,
+                        run.agent_name,
+                        run.version,
+                        case,
+                        model=facts.model,
+                        tags=EFFORT_TAGS,
+                        settings=ef.settings_for(base, effort, facts),
+                        judge_cost=True,
+                    )
+                    rows[effort].append(row)
+                    await store.evals.add_result(run.id, variant=effort, **row)
+        except EvalLimit:
+            status = "limit"
+        except asyncio.CancelledError:
+            status = "interrupted"
+            raise
+        except Exception as e:
+            log.exception("effort_comparison_failed", extra={"error_type": type(e).__name__})
+            status = "failed"
+        finally:
+            summary = {**(run.summary or {}), "runs": {x: summarize(r) for x, r in rows.items()}}
+            with contextlib.suppress(Exception):
+                await asyncio.shield(store.evals.finish_run(run.id, status, summary))
+
+    @staticmethod
+    def effort_view(run: m.EvalRun, app: m.Application) -> dict[str, Any]:
+        """An effort comparison for people, shares only.
+
+        Per effort its figures, its spend as a share of the eval budget (never an amount), and
+        the lightest effort that passes.
+
+        An effort passes when its pass rate is within ``tolerance`` points of the best one.
+
+        Returns:
+            id, status, version, model, current, tolerance, cases, startedAt, endedAt, skipped,
+            efforts (effort, passRate, meanScore, latencyMs, latencyP90Ms, outputTokens,
+            budgetPct, cases, errors, passes, recommended, current) and recommended.
+        """
+        s = run.summary or {}
+        per = s.get("runs") or {}
+        tolerance = float(s.get("tolerance", DEFAULT_TOLERANCE))
+        cap = eval_cap_usd(app)
+        rates = [x["passRate"] for x in per.values() if x.get("passRate") is not None]
+        best = max(rates) if rates else None
+        rows = []
+        for effort in s.get("efforts") or []:
+            x = per.get(effort)
+            if x is None:
+                continue
+            spent = (x.get("costMicroUsd") or 0) / 1e6
+            rate = x.get("passRate")
+            rows.append({
+                "effort": effort,
+                "passRate": rate,
+                "meanScore": x.get("meanScore"),
+                "latencyMs": x.get("latencyMs"),
+                "latencyP90Ms": x.get("latencyP90Ms"),
+                "outputTokens": x.get("outputTokens", 0),
+                "budgetPct": 100.0 if cap <= 0 else round(spent / cap * 100, 3),
+                "cases": x.get("total", 0),
+                "errors": x.get("errors", 0),
+                "passes": rate is not None and best is not None and rate >= best - tolerance,
+                "recommended": False,
+                "current": effort == s.get("current"),
+            })
+        pick = next((r for r in rows if r["passes"]), None) if run.status == "done" else None
+        if pick is not None:
+            pick["recommended"] = True
+        return {
+            "id": run.id,
+            "status": run.status,
+            "version": run.version,
+            "model": s.get("model"),
+            "current": s.get("current"),
+            "tolerance": tolerance,
+            "cases": s.get("cases"),
+            "startedAt": run.started_at.isoformat(),
+            "endedAt": run.ended_at.isoformat() if run.ended_at else None,
+            "skipped": s.get("skipped") or [],
+            "efforts": rows,
+            "recommended": pick["effort"] if pick else None,
+        }

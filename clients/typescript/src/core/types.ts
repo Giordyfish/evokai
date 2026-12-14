@@ -317,7 +317,8 @@ export interface LimitErrorEvent extends EventMeta { type: 'error'; code: 'limit
 export interface OtherErrorEvent extends EventMeta { type: 'error'; code: Exclude<string, 'limit'>; message: string; limit?: undefined }
 export type ErrorEvent = LimitErrorEvent | OtherErrorEvent
 export type DoneReason =
-  | 'end_turn' | 'confirm' | 'ask' | 'limit' | 'max_steps' | 'cancelled' | 'empty' | 'expired' | 'model' | 'internal'
+  | 'end_turn' | 'confirm' | 'ask' | 'limit' | 'max_steps' | 'max_tokens' | 'cancelled' | 'empty' | 'expired' | 'model'
+  | 'internal'
   | 'disconnected' | 'barge_in' | 'superseded' | 'closed'
 export interface DoneEvent extends EventMeta {
   type: 'done'
@@ -1843,14 +1844,25 @@ export interface AuditQuery {
 
 // ── evals ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What a case's answer must satisfy. A rubric is judged by the application's judge model (skipped without one). */
+/**
+ * What a case's answer must satisfy. A rubric is judged by the application's judge model (skipped without one): pass or
+ * fail, or graded with `scale: '0-2'` (0 wrong or misleading, 1 right but missing what was asked, 2 right and complete),
+ * passing at `pass_at` (default 2).
+ */
 export type EvalCheck =
   | { type: 'contains' | 'not_contains'; value: string; case_sensitive?: boolean }
   | { type: 'regex'; pattern: string; ignore_case?: boolean }
   | { type: 'json_schema'; schema: Record<string, unknown> }
   | { type: 'tool_called'; tool: string; args?: Record<string, unknown> | null }
   | { type: 'tool_not_called'; tool: string }
-  | { type: 'rubric'; rubric: string }
+  | { type: 'rubric'; rubric: string; scale?: '0-2' | null; pass_at?: number | null }
+
+/** One turn of a case of several turns: the message, the page the user would be looking at, its checks. */
+export interface EvalTurn {
+  input: string
+  page?: PageContext | null
+  checks?: EvalCheck[]
+}
 
 export interface EvalCase {
   /** Its stable id: it never changes, a rename included (routes take it in place of the name). */
@@ -1858,18 +1870,23 @@ export interface EvalCase {
   name: string
   /** What it is for, plain text (`''` when none). */
   description?: string
+  /** The input (with turns: the first turn's). */
   input: string
   page: PageContext | null
   checks: EvalCheck[]
+  /** A conversation of several turns run in order in one conversation; null for a case of one input. */
+  turns?: EvalTurn[] | null
   enabled: boolean
   updatedAt: string
 }
+/** One input (with its page and checks), or `turns` in their place. */
 export interface EvalCaseBody {
   /** Left out, the stored one stays. */
   description?: string
-  input: string
+  input?: string
   page?: PageContext | null
   checks?: EvalCheck[]
+  turns?: EvalTurn[]
   enabled?: boolean
 }
 /** A version's figures in a run: counts, the median latency, tokens, and its spend as a share of the eval budget. */
@@ -1880,7 +1897,12 @@ export interface EvalSummary {
   errors: number
   skippedChecks: number
   passRate: number | null
+  /** The median latency of a turn, and its 90th percentile. */
   latencyMs: number | null
+  latencyP90Ms?: number | null
+  /** The mean score of the graded rubrics (null without one), and how many were scored. */
+  meanScore?: number | null
+  scoredChecks?: number
   inputTokens: number
   outputTokens: number
   capPct: number
@@ -1899,10 +1921,32 @@ export interface EvalRun {
   summary: Record<string, EvalSummary>
   comparison?: { passRateDelta: number | null; latencyDeltaMs: number | null; tokensVsBaselinePct: number | null }
 }
-export interface EvalCheckResult { check: EvalCheck; outcome: 'passed' | 'failed' | 'skipped'; detail: string }
+/** A check's outcome; a graded rubric has its `score`, a check of a case of several turns its `turn` (from 0). */
+export interface EvalCheckResult {
+  check: EvalCheck
+  outcome: 'passed' | 'failed' | 'skipped'
+  detail: string
+  score?: number
+  turn?: number
+}
+/** One turn of a case of several turns in a run. */
+export interface EvalTurnResult {
+  input: string
+  answer: string
+  checks: EvalCheckResult[]
+  tools: Array<{ name: string; args: Record<string, unknown> }>
+  reason: string
+  latencyMs: number
+  error: string | null
+  passed: boolean
+  score: number | null
+  inputTokens: number
+  outputTokens: number
+}
 export interface EvalCaseResult {
   passed: boolean
   checks: EvalCheckResult[]
+  /** The last turn's answer. */
   answer: string
   tools: Array<{ name: string; args: Record<string, unknown> }>
   reason: string
@@ -1910,6 +1954,10 @@ export interface EvalCaseResult {
   inputTokens: number
   outputTokens: number
   error: string | null
+  /** Each turn of a case of several turns (null for one input). */
+  turns?: EvalTurnResult[] | null
+  /** The mean score of the case's graded rubrics (null without one). */
+  score?: number | null
 }
 /** A run with every case and its result per version; `changed` when it passes on one version and fails on the other. */
 export interface EvalRunDetail extends Omit<EvalRun, 'cases'> {
@@ -2094,6 +2142,58 @@ export interface ModelComparison {
   endedAt: string | null
   models: ModelComparisonRow[]
   recommended: string | null
+}
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/**
+ * Why an effort is left out: the model does not reason, does not take it, is on Chat Completions with tools, or cannot be
+ * used here (not allowed or not configured).
+ */
+export interface SkippedEffort {
+  effort: ReasoningEffort
+  reason: 'no_reasoning' | 'not_accepted' | 'chat_tools' | 'unavailable'
+}
+export interface EffortComparisonRow {
+  effort: ReasoningEffort
+  passRate: number | null
+  meanScore: number | null
+  /** The median latency of a turn, and its 90th percentile. */
+  latencyMs: number | null
+  latencyP90Ms: number | null
+  outputTokens: number
+  /** The share of the eval budget this effort used (never an amount). */
+  budgetPct: number
+  cases: number
+  errors: number
+  /** Its pass rate is within the tolerance of the best effort's. */
+  passes: boolean
+  recommended: boolean
+  /** The effort the agent asks for now. */
+  current: boolean
+}
+export interface EffortComparison {
+  id: string
+  status: 'running' | 'done' | 'limit' | 'failed' | 'interrupted'
+  version: string
+  model: string | null
+  current: ReasoningEffort | null
+  tolerance: number
+  cases: number | null
+  startedAt: string
+  endedAt: string | null
+  skipped: SkippedEffort[]
+  efforts: EffortComparisonRow[]
+  /** The lightest effort that passes. */
+  recommended: ReasoningEffort | null
+}
+export interface EffortRecommendations {
+  latest: EffortComparison | null
+  model: string
+  /** The effort the agent asks for (null: the model's default). */
+  current: ReasoningEffort | null
+  /** The efforts the agent's model takes now, and the others with the reason. */
+  efforts: ReasoningEffort[]
+  skipped: SkippedEffort[]
+  history: Array<{ id: string; status: string; startedAt: string }>
 }
 export interface ModelRecommendations {
   latest: ModelComparison | null

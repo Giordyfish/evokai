@@ -448,6 +448,24 @@ def azure_region_of(endpoint: str) -> str:
 class SessionPoolError(RuntimeError):
     """The session pool answered with an error (its HTTP status, never its body)."""
 
+    def __init__(self, message: str, status: int = 0) -> None:
+        """Keep the status.
+
+        Args:
+            message: What failed (the status, never the pool's body).
+            status: The HTTP status.
+        """
+        super().__init__(message)
+        self.status = status
+
+
+class PoolFull(SessionPoolError):
+    """The pool has no room for another session.
+
+    It answered 429 when the session was allocated (its ``maxConcurrentSessions`` are all in
+    use). Nothing ran and nothing was allocated.
+    """
+
 
 class ContainerAppsInterpreter:
     """Azure Container Apps dynamic sessions (Python code interpreter).
@@ -466,7 +484,9 @@ class ContainerAppsInterpreter:
       ``/mnt/data/input``; ``GET {pool}/files?...&path=output`` lists a folder
       (``{"value": [{"name", "type", "sizeInBytes"}]}``); ``GET {pool}/files/<name>/content?...
       &path=output`` reads one (the pool refuses symlinks and ``..``);
-    - ``DELETE {pool}/session?api-version=2025-02-02-preview&identifier=<id>`` ends a session.
+    - ``DELETE {pool}/session?api-version=2025-02-02-preview&identifier=<id>`` ends a session;
+    - the first request naming a new session answers 429 when the pool's ``maxConcurrentSessions``
+      are all allocated (``PoolFull``).
 
     Bearer token for ``https://dynamicsessions.io/.default``. Output goes through the files API, not
     printed: an execution's output is rate limited (about 1 MB a second). An execution runs at
@@ -509,6 +529,7 @@ class ContainerAppsInterpreter:
         self.workdir = workdir
         self._http = http
         self._token = token
+        self._busy: dict[str, int] = {}
 
     @property
     def http(self) -> Any:
@@ -533,7 +554,15 @@ class ContainerAppsInterpreter:
     @staticmethod
     def _check(r: Any) -> None:
         if r.status_code >= 400:
-            raise SessionPoolError(f"session pool: HTTP {r.status_code}")
+            raise SessionPoolError(f"session pool: HTTP {r.status_code}", r.status_code)
+
+    def in_use(self, session: str) -> bool:
+        """Whether a call of this process is running in a session now (never ended for room).
+
+        Returns:
+            True while a call runs in it.
+        """
+        return self._busy.get(session, 0) > 0
 
     async def _execute(self, session: str, code: str) -> dict[str, Any]:
         r = await self.http.post(
@@ -614,11 +643,19 @@ class ContainerAppsInterpreter:
 
         Returns:
             The execution (``timed_out`` when the timeout stopped it).
+
+        Raises:
+            PoolFull: The pool had no room for the session (nothing ran, nothing to delete).
         """
         out = Execution(session_id=session or f"evokai-{uuid.uuid4().hex}")
         t0 = time.perf_counter()
+        full = False
+        self._busy[out.session_id] = self._busy.get(out.session_id, 0) + 1
         try:
             await asyncio.wait_for(self._run(out, code, files, deliver), timeout)
+        except PoolFull:
+            full = True
+            raise
         except TimeoutError:
             out.timed_out = True
             out.error = True
@@ -626,7 +663,10 @@ class ContainerAppsInterpreter:
             out.error = True
             out.stderr += f"\n[sandbox error: {str(e)[:200]}]"
         finally:
-            if session is None:
+            left = self._busy.pop(out.session_id, 1) - 1
+            if left:
+                self._busy[out.session_id] = left
+            if session is None and not full:
                 await self.end(out.session_id)
         out.session_ms = round((time.perf_counter() - t0) * 1000)
         return out
@@ -639,9 +679,15 @@ class ContainerAppsInterpreter:
         deliver: Any,
     ) -> None:
         ident = out.session_id
-        prepared = await self._execute(
-            ident, _PREPARE.format(work=self.workdir, delivered=DELIVERED_DIR)
-        )
+        try:
+            # The first request names the session: a new one is allocated here, or refused.
+            prepared = await self._execute(
+                ident, _PREPARE.format(work=self.workdir, delivered=DELIVERED_DIR)
+            )
+        except SessionPoolError as e:
+            if e.status == 429:
+                raise PoolFull(str(e), e.status) from None
+            raise
         if prepared["status"].lower() not in _OK:
             raise RuntimeError("the session could not be prepared")
         out.new_session = str(prepared.get("stdout") or "").strip() != "kept"
@@ -693,13 +739,19 @@ class ContainerAppsInterpreter:
                 texts += 1
                 out.files.append(OutputFile(name, media, text=data.decode("utf-8", "replace")))
 
-    async def end(self, session: str) -> None:
-        """Delete a session (best effort: the pool's cooldown ends it anyway)."""
+    async def end(self, session: str) -> bool:
+        """Delete a session (best effort: the pool's cooldown ends it anyway).
+
+        Returns:
+            Whether the pool deleted it (False: not there any more, or not reached).
+        """
         try:
-            await self.http.delete(
+            r = await self.http.delete(
                 f"{self.endpoint}/session",
                 params={"api-version": SESSION_API, "identifier": session},
                 headers=await self._headers(),
             )
         except Exception as e:
             log.warning("code_session_not_stopped", extra={"error": type(e).__name__})
+            return False
+        return r.is_success

@@ -127,6 +127,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/agents/{agent}/effort-recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Effort Comparisons
+         * @description The agent's latest effort comparison and the efforts its model takes now.
+         *
+         *     Returns:
+         *         latest (the comparison: efforts with passRate, meanScore, latencyMs, latencyP90Ms,
+         *         outputTokens, budgetPct, passes, recommended; or None), model, current (the effort the
+         *         agent asks for, None for the model's default), efforts, skipped (effort, reason), history
+         *         (404 for an unknown agent).
+         */
+        get: operations["effort_comparisons_agent_v1_admin_agents__agent__effort_recommendations_get"];
+        put?: never;
+        /**
+         * Start Effort Comparison
+         * @description Run the agent's eval cases on its own model at each reasoning effort.
+         *
+         *     Only the efforts the model takes run; the others are listed in ``skipped`` with the reason.
+         *
+         *     Returns:
+         *         runId, model, efforts (the ones that run), skipped (effort, reason).
+         *
+         *     Raises:
+         *         BadRequest: No enabled case, or no chosen effort the model takes.
+         *         Conflict: An effort comparison of this agent is going.
+         */
+        post: operations["start_effort_comparison_agent_v1_admin_agents__agent__effort_recommendations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/agents/{agent}/evals/cases": {
         parameters: {
             query?: never;
@@ -6214,7 +6253,7 @@ export interface components {
         };
         /**
          * CaseBody
-         * @description A test case.
+         * @description A test case: one input (with its page and checks), or a conversation of several turns.
          */
         CaseBody: {
             /** Checks */
@@ -6229,8 +6268,10 @@ export interface components {
              */
             enabled?: boolean;
             /** Input */
-            input: string;
+            input?: string | null;
             page?: components["schemas"]["PageContext"] | null;
+            /** Turns */
+            turns?: components["schemas"]["TurnBody"][] | null;
         };
         /**
          * ChannelBody
@@ -6724,6 +6765,19 @@ export interface components {
             } | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * EffortBody
+         * @description The efforts to compare (default: every one the model takes) and the tolerance.
+         */
+        EffortBody: {
+            /** Efforts */
+            efforts?: ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /**
+             * Tolerance
+             * @default 5
+             */
+            tolerance?: number;
         };
         /**
          * EvokaiOptions
@@ -8476,6 +8530,19 @@ export interface components {
             page?: components["schemas"]["PageContext"] | null;
         };
         /**
+         * TurnBody
+         * @description One turn of a case: the message, the page the user would be looking at, its checks.
+         */
+        TurnBody: {
+            /** Checks */
+            checks?: {
+                [key: string]: unknown;
+            }[];
+            /** Input */
+            input: string;
+            page?: components["schemas"]["PageContext"] | null;
+        };
+        /**
          * Unlock
          * @description The application's slug, typed by the person who unlocks or resets it.
          */
@@ -8782,6 +8849,76 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    effort_comparisons_agent_v1_admin_agents__agent__effort_recommendations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_effort_comparison_agent_v1_admin_agents__agent__effort_recommendations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EffortBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

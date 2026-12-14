@@ -17,6 +17,7 @@
     "turn.refusal": "Bine, nu am modificat nimic.",
     "turn.confirmPrompt": "Înainte să continui, vă rog să confirmați: {items}.",
     "turn.maxSteps": "Am ajuns la numărul maxim de pași pentru această cerere. Spuneți-mi cum să continui.",
+    "turn.maxTokens": "Răspunsul meu a epuizat spațiul disponibil înainte să-l pot scrie. Întrebați din nou, de preferință pe părți.",
     "turn.guard": "Nu vă pot ajuta cu această cerere.",
     "turn.guardStopped": "Am oprit acest răspuns: ar fi arătat ceva ce nu trebuie.",
     "turn.rewriteNothing": "Încă nu există niciun mesaj de editat.",

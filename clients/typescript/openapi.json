@@ -1537,7 +1537,7 @@
         "type": "object"
       },
       "CaseBody": {
-        "description": "A test case.",
+        "description": "A test case: one input (with its page and checks), or a conversation of several turns.",
         "properties": {
           "checks": {
             "items": {
@@ -1566,10 +1566,17 @@
             "type": "boolean"
           },
           "input": {
-            "maxLength": 8000,
-            "minLength": 1,
-            "title": "Input",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "page": {
             "anyOf": [
@@ -1580,11 +1587,24 @@
                 "type": "null"
               }
             ]
+          },
+          "turns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TurnBody"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turns"
           }
         },
-        "required": [
-          "input"
-        ],
         "title": "CaseBody",
         "type": "object"
       },
@@ -2738,6 +2758,45 @@
           }
         },
         "title": "DocumentPatch",
+        "type": "object"
+      },
+      "EffortBody": {
+        "description": "The efforts to compare (default: every one the model takes) and the tolerance.",
+        "properties": {
+          "efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Efforts"
+          },
+          "tolerance": {
+            "default": 5.0,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Tolerance",
+            "type": "number"
+          }
+        },
+        "title": "EffortBody",
         "type": "object"
       },
       "EvokaiOptions": {
@@ -7253,6 +7312,41 @@
         "title": "TryBody",
         "type": "object"
       },
+      "TurnBody": {
+        "description": "One turn of a case: the message, the page the user would be looking at, its checks.",
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 20,
+            "title": "Checks",
+            "type": "array"
+          },
+          "input": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Input",
+            "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "title": "TurnBody",
+        "type": "object"
+      },
       "Unlock": {
         "description": "The application's slug, typed by the person who unlocks or resets it.",
         "properties": {
@@ -7670,7 +7764,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.12.1"
+    "version": "0.13.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7884,6 +7978,104 @@
         "summary": "List Agents",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/agents/{agent}/effort-recommendations": {
+      "get": {
+        "description": "The agent's latest effort comparison and the efforts its model takes now.\n\nReturns:\n    latest (the comparison: efforts with passRate, meanScore, latencyMs, latencyP90Ms,\n    outputTokens, budgetPct, passes, recommended; or None), model, current (the effort the\n    agent asks for, None for the model's default), efforts, skipped (effort, reason), history\n    (404 for an unknown agent).",
+        "operationId": "effort_comparisons_agent_v1_admin_agents__agent__effort_recommendations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Effort Comparisons Agent V1 Admin Agents  Agent  Effort Recommendations Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Effort Comparisons",
+        "tags": [
+          "costs"
+        ]
+      },
+      "post": {
+        "description": "Run the agent's eval cases on its own model at each reasoning effort.\n\nOnly the efforts the model takes run; the others are listed in ``skipped`` with the reason.\n\nReturns:\n    runId, model, efforts (the ones that run), skipped (effort, reason).\n\nRaises:\n    BadRequest: No enabled case, or no chosen effort the model takes.\n    Conflict: An effort comparison of this agent is going.",
+        "operationId": "start_effort_comparison_agent_v1_admin_agents__agent__effort_recommendations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EffortBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Effort Comparison Agent V1 Admin Agents  Agent  Effort Recommendations Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Effort Comparison",
+        "tags": [
+          "costs"
         ]
       }
     },
