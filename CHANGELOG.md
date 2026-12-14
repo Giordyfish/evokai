@@ -8,6 +8,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Agents: `azure_api: responses` calls the agent's Azure OpenAI models (`azure:`, fallbacks included) with the
+  Responses API instead of Chat Completions, from the same catalog endpoint (`api: azure`) or `AZURE_OPENAI_ENDPOINT`.
+  GPT-6 models refuse function tools with any reasoning effort but `none` on Chat Completions; on the Responses API an
+  agent with tools can set `openai_reasoning_effort` (`low`, `medium`, `high`...). `store` stays false on every
+  request and no response id is reused: the reasoning of a tool step goes back within the turn as its encrypted
+  content. Reasoning tokens are counted in the call's output tokens and cost. `chat` stays the default, and an agent
+  that does not set the option keeps its version ([Azure](docs/azure.md#chat-completions-or-the-responses-api)).
+
 ## [0.11.2] - 2026-12-14
 
 ### Fixed

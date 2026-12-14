@@ -607,7 +607,7 @@ class TurnEngine:
             inp.files,
             granted=grants.attachments(),
             config=restricted.attachments,
-            models=[self.catalog.get(n) for n in chain],
+            models=[self.catalog.get(n, agent.azure_api) for n in chain],
             carried=len(inp.kept_files),
             used_bytes=used,
         )
@@ -621,7 +621,7 @@ class TurnEngine:
             pydantic-ai models, in order.
         """
         chain = self._candidates(grants.restrict(agent), app, requested, grants)
-        return [self.catalog.get(n) for n in chain]
+        return [self.catalog.get(n, agent.azure_api) for n in chain]
 
     async def _file_blocks(
         self, run: TurnRun, inp: TurnInput, guard: TurnGuard
@@ -1401,7 +1401,7 @@ class TurnEngine:
             })
             run.status, run.reason = "failed", "model"
             return
-        rs.models = [(n, self.catalog.get(n)) for n in candidates]
+        rs.models = [(n, self.catalog.get(n, agent.azure_api)) for n in candidates]
 
         # Automatic retrieval: the knowledge bases are searched with the message before the model
         # answers, as if the agent had called knowledge_search itself.
@@ -1701,7 +1701,7 @@ class TurnEngine:
                 name = rs.models[0][0]
             elif not (self._allowed(scope.app, name) and scope.grants.chain([name])):
                 raise caps.CapabilityError(f"model {name} is not allowed to this application")
-            return RecordedModel(self.catalog.get(name), name, record)
+            return RecordedModel(self.catalog.get(name, agent.azure_api), name, record)
 
         factories: dict[str, Any] = {
             "code_mode": lambda c: EvokaiCodeMode(
@@ -1796,7 +1796,7 @@ class TurnEngine:
                     trace=rs.trace,
                     settings=self.settings,
                     run_id=rs.run_id,
-                    models=[(candidates[0], self.catalog.get(candidates[0]))],
+                    models=[(candidates[0], self.catalog.get(candidates[0], target.azure_api))],
                 ),
                 toolset=None,
             )
@@ -1862,7 +1862,7 @@ class TurnEngine:
                 trace=parent.trace,
                 settings=self.settings,
                 run_id=parent.run_id,
-                models=[(n, self.catalog.get(n)) for n in candidates],
+                models=[(n, self.catalog.get(n, target.azure_api)) for n in candidates],
                 prompt_cache=target.prompt_cache,
                 before_call=parent.before_call,
                 health=self.model_health,

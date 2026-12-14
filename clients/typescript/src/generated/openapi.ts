@@ -5706,6 +5706,12 @@ export interface components {
             ask_rules?: components["schemas"]["AskRule"][];
             attachments?: components["schemas"]["AttachmentsDef"] | null;
             /**
+             * Azure Api
+             * @default chat
+             * @enum {string}
+             */
+            azure_api?: "chat" | "responses";
+            /**
              * Batch Tool Calls
              * @default false
              */

@@ -18,6 +18,7 @@ from evokai.audio.speech.waiting import WaitPhrasesDef
 from evokai.guard.ask import AskRule
 from evokai.guard.ask import stored as ask_stored
 from evokai.llm.caching import PromptCache
+from evokai.llm.catalog import AzureApi
 from evokai.llm.policy import check_agent_settings
 
 
@@ -332,6 +333,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "max_output_tokens": None,
     "reuse_read_only_answers": False,
     "batch_tool_calls": False,
+    "azure_api": "chat",
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -397,6 +399,11 @@ class AgentDef(BaseModel):
     ``model_settings`` is the most specific and wins over all three."""
     model_settings: dict[str, Any] = Field(default_factory=dict)
     """Sampling, reasoning effort, priority processing (evokai.llm.policy.ALLOWED_SETTINGS)."""
+    azure_api: AzureApi = "chat"
+    """The API the agent's Azure OpenAI models (``azure:``) are called with: ``chat`` (Chat
+    Completions, the default) or ``responses`` (the Responses API, which takes function tools
+    together with ``openai_reasoning_effort``: GPT-6 models refuse that pair on Chat Completions).
+    Storage stays off either way; the agent's other models ignore it (``evokai.llm.catalog``)."""
     voice: VoiceDef = Field(default_factory=VoiceDef)
     markup: MarkupDef | None = None
     """Inline markup (cues, speech tags) over the application's, kind by kind (docs/markup.md)."""

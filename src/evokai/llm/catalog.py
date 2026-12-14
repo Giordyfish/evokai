@@ -13,12 +13,19 @@ from __future__ import annotations
 import fnmatch
 import os
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic_ai.models import Model, infer_model
 
 from evokai.core.errors import ConfigError
+
+AzureApi = Literal["chat", "responses"]
+"""The API an agent's Azure OpenAI models are called with (the agent's ``azure_api``): Chat
+Completions (the default) or the Responses API, which also takes function tools together with a
+reasoning effort (GPT-6 refuses that pair on Chat Completions). Either way every request carries
+the whole history and ``openai_store`` is off (``evokai.llm.policy``): with the Responses API the
+reasoning of a step goes back to the model as its encrypted content, never by a stored id."""
 
 KNOWN_PROVIDERS = {
     "bedrock",
@@ -205,6 +212,26 @@ def azure_provider(
     return AzureProvider(openai_client=client)
 
 
+def azure_openai_model(model: str, provider: Any, api: AzureApi = "chat") -> Model:
+    """An Azure OpenAI deployment on Chat Completions or on the Responses API.
+
+    Args:
+        model: The deployment name.
+        provider: Its ``AzureProvider`` (``azure_provider``).
+        api: ``chat`` or ``responses`` (``AzureApi``).
+
+    Returns:
+        ``OpenAIChatModel`` or ``OpenAIResponsesModel``.
+    """
+    if api == "responses":
+        from pydantic_ai.models.openai import OpenAIResponsesModel
+
+        return OpenAIResponsesModel(model, provider=provider)
+    from pydantic_ai.models.openai import OpenAIChatModel
+
+    return OpenAIChatModel(model, provider=provider)
+
+
 def anthropic_foundry_model(
     model: str, base_url: str, key: str | None, *, http_client: Any = None
 ) -> Model:
@@ -246,13 +273,18 @@ def anthropic_foundry_model(
     return AnthropicModel(model, provider=AnthropicProvider(anthropic_client=client))
 
 
-def from_environment(name: str) -> Model | None:
+def from_environment(name: str, azure_api: AzureApi = "chat") -> Model | None:
     """An Azure model from the standard variables, when no catalog endpoint connects it.
 
     ``azure:<deployment>`` with ``AZURE_OPENAI_ENDPOINT`` and no ``AZURE_OPENAI_API_KEY`` (Entra ID;
-    with a key pydantic-ai's own construction applies), ``anthropic-foundry:<deployment>`` with
+    with a key pydantic-ai's own construction applies, except on the Responses API, which Evokai
+    builds with the key the same way), ``anthropic-foundry:<deployment>`` with
     ``ANTHROPIC_FOUNDRY_BASE_URL`` or ``ANTHROPIC_FOUNDRY_RESOURCE`` (and
     ``ANTHROPIC_FOUNDRY_API_KEY``, or Entra ID without it).
+
+    Args:
+        name: ``provider:model``.
+        azure_api: The API of an ``azure:`` model (``AzureApi``).
 
     Returns:
         The model, or None for the default construction.
@@ -265,15 +297,12 @@ def from_environment(name: str) -> Model | None:
     if (
         provider == "azure"
         and env.get("AZURE_OPENAI_ENDPOINT")
-        and not env.get("AZURE_OPENAI_API_KEY")
+        and (azure_api == "responses" or not env.get("AZURE_OPENAI_API_KEY"))
     ):
-        from pydantic_ai.models.openai import OpenAIChatModel
-
-        return OpenAIChatModel(
+        return azure_openai_model(
             model,
-            provider=azure_provider(
-                env["AZURE_OPENAI_ENDPOINT"], env.get("OPENAI_API_VERSION"), None
-            ),
+            azure_provider(env["AZURE_OPENAI_ENDPOINT"], env.get("OPENAI_API_VERSION"), None),
+            azure_api,
         )
     if provider == "anthropic-foundry":
         base = env.get("ANTHROPIC_FOUNDRY_BASE_URL") or (
@@ -290,13 +319,16 @@ def from_environment(name: str) -> Model | None:
     return None
 
 
-def build_from_endpoint(name: str, endpoint: Any, aws_region: str) -> Model | None:
+def build_from_endpoint(
+    name: str, endpoint: Any, aws_region: str, azure_api: AzureApi = "chat"
+) -> Model | None:
     """A model built from its catalog endpoint's connection, when the endpoint has one.
 
     Args:
         name: ``provider:model``.
         endpoint: The endpoint (``evokai.llm.providers.Endpoint``) or None.
         aws_region: The deployment's region (Bedrock without a region of its own).
+        azure_api: The API of a model on an ``api: azure`` endpoint (``AzureApi``).
 
     Returns:
         The model, or None to use the default construction.
@@ -328,15 +360,14 @@ def build_from_endpoint(name: str, endpoint: Any, aws_region: str) -> Model | No
             provider=OpenAICompatibleProvider(provider, base_url=endpoint.base_url, api_key=key),
         )
     if api == "azure":
-        from pydantic_ai.models.openai import OpenAIChatModel
-
         if not endpoint.base_url:
             raise ConfigError(f"azure: endpoint {endpoint.id} needs a base_url")
-        return OpenAIChatModel(
+        return azure_openai_model(
             model,
-            provider=azure_provider(
+            azure_provider(
                 endpoint.base_url, endpoint.api_version, _key(endpoint.api_key_env, provider)
             ),
+            azure_api,
         )
     if api == "anthropic-foundry":
         if not endpoint.base_url:
@@ -404,6 +435,7 @@ class ModelCatalog:
         self._factory = factory
         self._providers = providers
         self._models: dict[str, Model] = {}
+        self._responses: dict[str, Model] = {}
 
     @property
     def providers(self) -> Any:
@@ -427,8 +459,13 @@ class ModelCatalog:
         name = normalize(model)
         return any(fnmatch.fnmatchcase(name, pat) for pat in self.allow)
 
-    def get(self, model: str) -> Model:
+    def get(self, model: str, azure_api: AzureApi = "chat") -> Model:
         """The model object for a name.
+
+        Args:
+            model: ``provider:model``.
+            azure_api: The API of an Azure OpenAI model (the agent's ``azure_api``); other
+                providers, and a catalog with a ``factory`` (tests), ignore it.
 
         Returns:
             A pydantic-ai model.
@@ -439,6 +476,8 @@ class ModelCatalog:
         name = normalize(model)
         if not self.allowed(name):
             raise ConfigError(f"model not allowed: {name}")
+        if azure_api == "responses" and name.startswith("azure:") and not self._factory:
+            return self._azure_responses(name)
         hit = self._models.get(name)
         if hit:
             return hit
@@ -460,6 +499,33 @@ class ModelCatalog:
             elif built is None:
                 built = infer_model(name)
         self._models[name] = built
+        return built
+
+    def _azure_responses(self, name: str) -> Model:
+        """An ``azure:`` model on the Responses API: its catalog endpoint, else the environment.
+
+        Returns:
+            An ``OpenAIResponsesModel``.
+
+        Raises:
+            ConfigError: Neither an ``api: azure`` endpoint nor ``AZURE_OPENAI_ENDPOINT`` connects
+            it (pydantic-ai's own construction is Chat Completions only).
+        """
+        hit = self._responses.get(name)
+        if hit:
+            return hit
+        endpoint = self.providers.endpoint_of(name)
+        built = None
+        if getattr(endpoint, "api", None) == "azure":
+            built = build_from_endpoint(name, endpoint, self.region, "responses")
+        if built is None:
+            built = from_environment(name, "responses")
+        if built is None:
+            raise ConfigError(
+                f"{name}: azure_api responses needs an endpoint with api: azure in "
+                "EVOKAI_PROVIDERS_FILE or AZURE_OPENAI_ENDPOINT"
+            )
+        self._responses[name] = built
         return built
 
 
