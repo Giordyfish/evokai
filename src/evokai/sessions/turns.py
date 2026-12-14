@@ -2586,7 +2586,7 @@ class TurnEngine:
                     there = page_key(asked)
                     if (
                         there is not None
-                        and there == page_key(here)
+                        and page_key(asked, any_order=True) == page_key(here, any_order=True)
                         and re.match(agent.client_tools.navigate.path_pattern, there)
                     ):
                         if span is not None:
@@ -3950,11 +3950,16 @@ class TurnEngine:
         return ToolResult(False, f"Unknown tool: {name}")
 
 
-def page_key(path: Any) -> str | None:
+def page_key(path: Any, *, any_order: bool = False) -> str | None:
     """A page's path as ``ui_navigate`` compares it: decoded, no hash, no trailing slash.
 
     ``/a/b/?x=1``, ``#/a/b?x=1`` and ``/a/b?x%3D1`` name the same page; the query stays (it is part
     of what the page shows).
+
+    Args:
+        path: The path, as the agent or the page context wrote it.
+        any_order: Sort the query's parameters, so ``?x=1&y=2`` and ``?y=2&x=1`` give one key (the
+            form to compare two paths with; without it the key keeps the order, to show).
 
     Returns:
         The key, or None for no path.
@@ -3965,7 +3970,12 @@ def page_key(path: Any) -> str | None:
     if not p:
         return None
     base, mark, query = p.partition("?")
-    return (unquote_plus(base).rstrip("/") or "/") + mark + unquote_plus(query)
+    if any_order:
+        query = "&".join(sorted(unquote_plus(q) for q in query.split("&") if q))
+        mark = "?" if query else ""
+    else:
+        query = unquote_plus(query)
+    return (unquote_plus(base).rstrip("/") or "/") + mark + query
 
 
 def _call(call_id: str | None) -> dict[str, Any]:
