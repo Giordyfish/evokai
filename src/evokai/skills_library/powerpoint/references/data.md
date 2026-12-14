@@ -7,6 +7,13 @@ This file is the same in the excel, word, powerpoint and pdf skills.
 Pass every tool result the document needs with `files: [{"name": "sales.json", "fromTool": "<tool>"}]`
 (add `"call": 2` for the second call of the same tool). The script finds it under `input/sales.json`.
 
+A list that comes in pages (the result has a total, a next offset, a cursor or a next page) goes
+into the document whole: call the tool for every page first, then pass all the pages as one file
+with `"calls"`: `{"name": "contracts.json", "fromTool": "<tool>", "calls": [1, 2, 3, 4]}`. Their
+lists are joined in order under the same key (rows a page repeats from the one before kept once), so
+`contracts.json:rows` holds every row. Only an application tool's own results can be passed this
+way; the output of code you ran is never a source.
+
 - `.json` (or no extension) is parsed as JSON; a text that is not JSON is kept as text.
 - `.csv` / `.tsv` becomes a list of rows (one object per line, keys from the header). The delimiter
   (`,` `;` or tab) is detected; plain numbers (`1234.5`, `-12`) become numbers, and so do decimal
@@ -50,6 +57,7 @@ An expression may compute from references (in placeholders, key figures and delt
 | Function | Result |
 |---|---|
 | `sum(f:list.key)`, `avg(...)`, `min(...)`, `max(...)` | of the numbers of a list (nulls skipped) |
+| `sum(f:a, f:b, f:c)` and the others | of several values or lists, in one call |
 | `count(f:list)` | items of a list |
 | `change_pct(f:a, f:b)` | `(a - b) / abs(b) * 100`, null when b is 0 or null |
 | `diff(f:a, f:b)` | `a - b` |

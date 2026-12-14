@@ -25,6 +25,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   one had opened showed a move to it that never happened: the model read the path in the page context and opened it.
   The application's `onNavigate` is not called for it either (an agent can no longer "reopen" the page to refresh it).
   A hash route is compared only with a page the turn opened (the page context has no hash).
+- Document skills: `sum`, `avg`, `min`, `max` and `count` take several values as well as one list
+  (`sum(f:a, f:b, f:c)`). A total of separate counts in a PDF failed its first run.
+- A figure a tool returned, written for a reader in a script's `args` or in code (`28.299,65`, `28,299.65`), is accepted
+  as that figure: a deck whose slide notes quoted the month's margin was refused once. A bare literal (`28299.65`) is
+  still refused, and a number the tools did not return is never taken for theirs. A number the tools wrote for a reader
+  in their own text, quoted as they wrote it, is accepted too. A figure after an escape (`\n28299.65` in JSON) or
+  written with underscores (`28_299.65`) is now caught.
+- Document skills: `count` of several values counts no nulls.
+- `fromTool` files take `calls: [1, 2, ...]`: several calls of one application tool in the turn, joined in one file
+  (their lists key by key, in order, the rows a page repeats from the page before kept once). A list that comes in pages now goes
+  into a document whole; an Excel of 78 contracts from a tool that returns pages ended with `max_steps` and no file.
+  The skills' data reference tells the model to call every page and pass them all. The output of `code_run` is still
+  never a source.
 
 ### Changed
 
