@@ -254,6 +254,27 @@ def _from_tool(tool: Any, call: Any, results: list[tuple[str, str]]) -> str | No
     return mine[call - 1]
 
 
+def _overlap(before: list[str], page: list[str]) -> int:
+    """The longest start of ``page`` that ends ``before`` (a prefix function, linear).
+
+    Returns:
+        Its length.
+    """
+    n = min(len(before), len(page))
+    if not n:
+        return 0
+    seq: list[str | None] = [*page[:n], None, *before[-n:]]
+    pi = [0] * len(seq)
+    for i in range(1, len(seq)):
+        k = pi[i - 1]
+        while k and seq[i] != seq[k]:
+            k = pi[k - 1]
+        if seq[i] == seq[k]:
+            k += 1
+        pi[i] = k
+    return pi[-1]
+
+
 def _join_lists(pages: list[list[Any]]) -> list[Any]:
     """Lists one after the other, without the rows a page repeats from the end of the one before.
 
@@ -266,13 +287,13 @@ def _join_lists(pages: list[list[Any]]) -> list[Any]:
     """
     out: list[Any] = []
     keys: list[str] = []
+    before: list[str] = []
     for page in pages:
         mine = [json.dumps(x, sort_keys=True, ensure_ascii=False) for x in page]
-        overlap = next(
-            (k for k in range(min(len(keys), len(mine)), 0, -1) if keys[-k:] == mine[:k]), 0
-        )
+        overlap = _overlap(before, mine)
         out += page[overlap:]
         keys += mine[overlap:]
+        before = mine
     return out
 
 
@@ -358,9 +379,11 @@ def _significant(token: str) -> bool:
     return len(digits) >= MIN_SIGNIFICANT
 
 
-_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)")
+_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[nrtbfav\"'\\/])")
 """An escape in JSON or in a Python string (``\\n``, ``\\u20ac``): blanked before a scan, so the
 letter it ends with does not hide the figure after it."""
+_FOR_A_READER = re.compile(r"[ \u00a0]?[€$£%]|[ \u00a0][^\W\d_]|[.;:!?)](?:\s|\Z)|\Z")
+"""What follows a number in a sentence (a unit, a word, the end of a clause), never a delimiter."""
 _UNDERSCORED = re.compile(r"(?<![\w.])-?\d{1,3}(?:_\d{3})+(?:\.\d+)?(?![\w.])")
 """A Python literal with underscores (``28_299.65``)."""
 
@@ -379,7 +402,8 @@ def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
     """The numbers the tools wrote for a reader in their own text (``"172.928 €"``).
 
     Only in the strings of a JSON result (a number of the JSON itself is data, not text), or in a
-    result that is not JSON.
+    result that is not JSON; and only a number a sentence goes on after (a unit, a word, the end
+    of a clause), so the cells of a CSV are not text for a reader.
 
     Returns:
         The numbers, as written.
@@ -391,7 +415,7 @@ def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
         except (json.JSONDecodeError, RecursionError):
             texts = [text]
         for t in texts:
-            out.update(m.group() for m in _SHOWN.finditer(t))
+            out.update(m.group() for m in _SHOWN.finditer(t) if _FOR_A_READER.match(t, m.end()))
     return out
 
 

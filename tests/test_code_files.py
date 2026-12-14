@@ -35,6 +35,7 @@ from evokai.sandbox.tool import (
     SESSION_PURPOSES,
     CodeService,
     SandboxCall,
+    _join_lists,
     parse_args,
     parse_files,
     sandbox_session_id,
@@ -672,6 +673,17 @@ def test_typed_figures_and_files_from_tools() -> None:
     assert typed_figures("n = 'previsto a 172.928 €'", pieces) == ["172.928"]
     # A number of the JSON itself is data: never quoted text.
     assert typed_figures("x = 98.765", pieces, shown_by_tools(said)) == ["98.765"]
+    # Nor are the cells of a CSV: they are not text for a reader.
+    csv = [("export", "id,amount\n7,1234\n1234,5678\n1.234\n")]
+    assert shown_by_tools(csv) == set()
+    cells = figures | {1234.0, 5678.0, 1.234}
+    assert typed_figures("rows = [[7,1234], [1234,5678], 1.234]", cells, shown_by_tools(csv)) == [
+        "1234",
+        "5678",
+        "1.234",
+    ]
+    # Only real escapes are blanked: a backslash before a figure does not hide it.
+    assert typed_figures("p = r'\\1234567.89'", figures) == ["1234567.89"]
     assert typed_figures("year = 2026; w = 24; x = 4521.5", figures) == []
     assert typed_figures("id = 'AG4521'", figures) == []
     results = [("orders_month", "first"), ("stock_report", "s"), ("orders_month", "second")]
@@ -1010,6 +1022,12 @@ def test_the_pages_of_a_list_are_one_file() -> None:
     ]
     out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], rows)
     assert not isinstance(out, str) and len(json.loads(out[0][1])["rows"]) == 3
+    # A page read again after another one is not at a boundary: it stays.
+    assert _join_lists([[1, 2], [3, 4], [1, 2]]) == [1, 2, 3, 4, 1, 2]
+    # The overlap is found in linear time, whatever the rows.
+    started = time.perf_counter()
+    assert len(_join_lists([[1] * 100_000, [*([1] * 99_999), 2]])) == 100_001
+    assert time.perf_counter() - started < 5
     # The same page read twice is one page.
     same = parse_files([{"name": "t.json", "fromTool": "t", "calls": [2, 2]}], rows)
     assert isinstance(same, str)  # a call listed twice is a mistake
