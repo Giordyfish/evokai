@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
-from urllib.parse import unquote_plus
+from urllib.parse import parse_qsl, unquote_plus, urlencode
 
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import CallDeferred, UsageLimitExceeded
@@ -3958,8 +3958,10 @@ def page_key(path: Any, *, any_order: bool = False) -> str | None:
 
     Args:
         path: The path, as the agent or the page context wrote it.
-        any_order: Sort the query's parameters, so ``?x=1&y=2`` and ``?y=2&x=1`` give one key (the
-            form to compare two paths with; without it the key keeps the order, to show).
+        any_order: Compare the query as its parsed parameters sorted by name, so ``?x=1&y=2`` and
+            ``?y=2&x=1`` give one key; a repeated name keeps the order of its values, and an encoded
+            ``&`` or ``=`` stays inside its value. The form to compare two paths with; without it
+            the key keeps the query as written, to show.
 
     Returns:
         The key, or None for no path.
@@ -3971,7 +3973,7 @@ def page_key(path: Any, *, any_order: bool = False) -> str | None:
         return None
     base, mark, query = p.partition("?")
     if any_order:
-        query = "&".join(sorted(unquote_plus(q) for q in query.split("&") if q))
+        query = urlencode(sorted(parse_qsl(query, keep_blank_values=True), key=lambda kv: kv[0]))
         mark = "?" if query else ""
     else:
         query = unquote_plus(query)
