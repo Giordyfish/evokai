@@ -31,6 +31,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - TypeScript: `ToolStatus` gains `stopped`, and `Strings` gains `toolStopped`, `stepOne` and `stepsCount`. A switch
   over every status, or a complete `Strings` written by hand, needs the new entries (`Partial<Strings>` overrides are
   unaffected).
+### Fixed
+
+- Document skills: `sum`, `avg`, `min`, `max` and `count` take several values as well as one list
+  (`sum(f:a, f:b, f:c)`). A total of separate counts in a PDF failed its first run.
+- A figure a tool returned, written for a reader in a script's `args` or in code (`28.299,65`, `28,299.65`), is accepted
+  as that figure: a deck whose slide notes quoted the month's margin was refused once. A bare literal (`28299.65`) is
+  still refused, and a number the tools did not return is never taken for theirs.
 
 ## [0.11.0] - 2026-12-14
 

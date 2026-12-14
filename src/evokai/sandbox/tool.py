@@ -49,9 +49,18 @@ MAX_FILE_RESULT_CHARS = 4_000
 """Characters of each text file of ``output/`` the model gets back."""
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _LITERAL = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
-_ITALIAN = re.compile(
-    r"(?<![\w.,])-?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d,])|(?<![\w.,])-?\d+,\d+(?![\d,])"
+_END = r"(?!\d|[.,]\d)"
+_SHOWN = re.compile(
+    r"(?<![\w.,])-?(?:"
+    rf"\d{{1,3}}(?:\.\d{{3}})+,\d+{_END}"  # 28.299,65
+    rf"|\d{{1,3}}(?:,\d{{3}})+\.\d+{_END}"  # 28,299.65
+    rf"|\d{{1,3}}(?:\.\d{{3}}){{2,}}{_END}"  # 1.234.567
+    rf"|\d{{1,3}}(?:,\d{{3}}){{2,}}{_END}"  # 1,234,567
+    rf"|\d{{1,3}}\.\d{{3}}{_END}"  # 1.234 (or the literal 1.234)
+    rf"|\d+,\d+{_END}"  # 1234,5 or 28,299
+    ")"
 )
+"""A number written for a reader: grouped thousands or a decimal comma, Italian or English."""
 MIN_SIGNIFICANT = 4
 """Digits a typed number needs before it is checked against the tools' figures (a 12 or a
 0.25 in code is layout, a 1234.56 is data)."""
@@ -247,10 +256,44 @@ def _significant(token: str) -> bool:
     return len(digits) >= MIN_SIGNIFICANT
 
 
-def typed_figures(text: str, figures: set[float]) -> list[str]:
-    """Figures the tools returned that are typed into code or arguments.
+def _shown_values(token: str) -> list[float]:
+    """The values a number written for a reader can mean (``28,299`` is 28.299 or 28299).
 
-    Written as the tools write them, or the Italian way (1.234,5).
+    Returns:
+        The values.
+    """
+    plain = token.lstrip("-")
+    sign = -1.0 if token.startswith("-") else 1.0
+    readings: list[str] = []
+    if "," in plain and "." in plain:
+        italian = plain.rfind(",") > plain.rfind(".")
+        readings.append(
+            plain.replace(".", "").replace(",", ".") if italian else plain.replace(",", "")
+        )
+    elif "," in plain:
+        if plain.count(",") == 1:
+            readings.append(plain.replace(",", "."))
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", plain):
+            readings.append(plain.replace(",", ""))
+    else:
+        readings.append(plain.replace(".", ""))
+    out: list[float] = []
+    for r in readings:
+        try:
+            out.append(sign * float(r))
+        except ValueError:
+            continue
+    return out
+
+
+def typed_figures(text: str, figures: set[float]) -> list[str]:
+    """Figures the tools returned that are typed into code or arguments as bare literals.
+
+    A bare literal (``28299.65``) is data typed again: it is refused, and the figure is read from
+    the tool's result (``fromTool``) or a placeholder. A figure written for a reader, with grouped
+    thousands or a decimal comma (``28.299,65``, ``28,299.65``), whose value is one the tools
+    returned, is that figure shown as the person reads it: it is accepted, and so are the digits
+    inside it. A number the tools did not return is never a match.
 
     Args:
         text: The code, or the arguments as JSON.
@@ -261,8 +304,18 @@ def typed_figures(text: str, figures: set[float]) -> list[str]:
     """
     if not figures or not text:
         return []
+    shown = [
+        m.span()
+        for m in _SHOWN.finditer(text)
+        # 1.234 is also the literal 1.234, which stays checked as one.
+        if not re.fullmatch(r"-?\d+\.\d+", m.group())
+        and any(v in figures for v in _shown_values(m.group()))
+    ]
     found: list[str] = []
     for m in _LITERAL.finditer(text):
+        start, end = m.span()
+        if any(a <= start and end <= b for a, b in shown):
+            continue
         tok = m.group()
         try:
             v = float(tok)
@@ -270,14 +323,6 @@ def typed_figures(text: str, figures: set[float]) -> list[str]:
             continue
         if v.is_integer() and 1900 <= v <= 2100:
             continue  # a year
-        if _significant(tok) and v in figures:
-            found.append(tok)
-    for m in _ITALIAN.finditer(text):
-        tok = m.group()
-        try:
-            v = float(tok.replace(".", "").replace(",", "."))
-        except ValueError:
-            continue
         if _significant(tok) and v in figures:
             found.append(tok)
     return list(dict.fromkeys(found))[:10]

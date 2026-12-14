@@ -641,7 +641,20 @@ async def test_a_read_stops_past_the_cap_even_when_the_listing_said_less() -> No
 def test_typed_figures_and_files_from_tools() -> None:
     figures = {1234567.89, 24.0, 2026.0, 4521.0}
     assert typed_figures("rows = [1234567.89, 24]", figures) == ["1234567.89"]
-    assert typed_figures("t = 'Totale 1.234.567,89 €'", figures) == ["1.234.567,89"]
+    # A figure written for a reader, Italian or English, is the figure the tool returned.
+    assert typed_figures("t = 'Totale 1.234.567,89 €'", figures) == []
+    assert typed_figures('{"notes": "Il margine è 1.234.567,89 €."}', figures) == []
+    assert typed_figures('{"notes": "Margin: 1,234,567.89."}', figures) == []
+    assert typed_figures("t = 'Punti 4.521'", figures) == []
+    # ...but the bare literal is data typed again, next to it or alone.
+    assert typed_figures("x = 1234567.89; t = '1.234.567,89 €'", figures) == ["1234567.89"]
+    assert typed_figures('{"value": 1234567.89}', figures) == ["1234567.89"]
+    # A figure written for a reader that the tools did not return is never a match, and a
+    # rounded one is not the tool's figure.
+    assert typed_figures("t = 'Totale 7.654.321,00 € o 1.234.568 €'", figures) == []
+    # 1.234 is also the literal 1.234, checked as one.
+    assert typed_figures("x = 1.234", figures | {1.234}) == ["1.234"]
+    assert typed_figures("v = [1,1234.56]", figures | {1234.56}) == ["1234.56"]
     assert typed_figures("year = 2026; w = 24; x = 4521.5", figures) == []
     assert typed_figures("id = 'AG4521'", figures) == []
     results = [("orders_month", "first"), ("stock_report", "s"), ("orders_month", "second")]
@@ -962,6 +975,27 @@ async def test_figures_come_from_tools_never_typed(env: Env) -> None:
     assert name == "m.json" and json.loads(text)["revenue"] == pytest.approx(1234567.89)
     refused = str(env.script.seen[2][1][-1])
     assert "1234567.89" in refused and "fromTool" in refused
+
+
+async def test_a_figure_written_for_the_reader_is_not_typed_data(env: Env) -> None:
+    fake = FakeKept()
+    env.mcp.extra = {"margin": 28299.65}
+    await _enable(env, fake, **FILES)
+    env.script.add(
+        "function:primary",
+        [Tool("orders_month", {"period": "2026-11"}, "t1")],
+        [Tool("code_run", {"code": "notes = 'Il margine di novembre è 28.299,65 €.'"}, "c1")],
+        [Tool("code_run", {"code": "notes = 'The margin is 28,299.65 EUR.'"}, "c2")],
+        [Tool("code_run", {"code": "margin = 28299.65"}, "c3")],
+        ["fatto"],
+    )
+    await env.chat((await env.token())["token"], text="excel")
+    assert [c["code"] for c in fake.calls] == [
+        "notes = 'Il margine di novembre è 28.299,65 €.'",
+        "notes = 'The margin is 28,299.65 EUR.'",
+    ]
+    refused = str(env.script.seen[4][1][-1])
+    assert "28299.65" in refused and "fromTool" in refused
 
 
 async def test_sandbox_calls_are_limited_per_turn_and_per_day(env: Env) -> None:

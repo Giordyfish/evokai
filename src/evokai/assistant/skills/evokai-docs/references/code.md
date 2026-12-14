@@ -127,10 +127,13 @@ named, so the person's permissions on those tools are the only gate on what data
 in the turn is an error the model reads ("call the tool first").
 
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
-into the code or into a script's `args`: a number of four significant digits or more (a year aside), written as the
-tool wrote it or the Italian way (`1.234.567,89`), refuses the call, and the model is told to pass the tool's result
-with `fromTool` instead. This is the same principle as [charts from tools](client-tools.md): a document carries what
-the tools returned.
+into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),
+written as the tool wrote it (`1234567.89`), refuses the call, and the model is told to pass the tool's result with
+`fromTool` instead. This is the same principle as [charts from tools](client-tools.md): a document carries what the
+tools returned. A figure written for a reader, with grouped thousands or a decimal comma (`1.234.567,89`,
+`1,234,567.89`), whose value is exactly one the tools returned, is that figure shown as the person reads it (in a
+slide's notes, say), and is accepted; a bare literal next to it is still refused. A number with a single dot
+(`1.234`) is also checked as the literal it is.
 
 ## Files for the person
 
