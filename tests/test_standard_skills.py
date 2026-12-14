@@ -562,6 +562,120 @@ def test_an_excel_chart_takes_the_names_its_columns_were_written_with(tmp_path: 
     assert len(ws._charts) == 1
 
 
+def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Path) -> None:
+    d = _docs()
+    rows = [{"contract": f"C{n}", "amount": 10.0 * n} for n in range(1, 4)]
+    files = {
+        "page.json": {"total": 78, "offset": 0, "limit": 3, "nextOffset": 3, "rows": rows},
+        "joined.json": {"total": 3, "offset": 0, "nextOffset": None, "rows": rows},
+        "more.json": {"hasMore": True, "items": rows},
+        "done.json": {"hasMore": False, "items": rows},
+        "drf.json": {"count": 9, "next": "https://x/api?page=2", "results": rows},
+        "last.json": {"count": 3, "next": None, "results": rows},
+        "forecast.json": {"next": 172928, "months": rows},  # a next that is no page link
+        "cursor.json": {"data": {"nextCursor": "abc", "rows": rows}},
+        # A list wrapped below the paging, Microsoft Graph, AWS, a paging object, and an object
+        # of objects.
+        "wrapped.json": {"nextCursor": "x", "result": {"items": rows}},
+        "graph.json": {"value": rows, "@odata.nextLink": "https://graph/x?$skiptoken=1"},
+        "aws.json": {"Items": rows, "NextToken": "t"},
+        "paging.json": {"data": rows, "paging": {"next": "https://x/api?after=abc"}},
+        "keyed.json": {"nextCursor": "x", "items": {"a": {"n": 1}, "b": {"n": 2}}},
+        # Whole lists whatever the next offset says, the end of a cursor, and next that is no link.
+        "filled.json": {"total": 3, "offset": 0, "limit": 50, "nextOffset": 50, "rows": rows},
+        # The last page alone is a page too.
+        "past.json": {"total": 80, "offset": 50, "limit": 50, "nextOffset": 80, "rows": rows},
+        "clock.json": {"total": 1250.5, "offset": 3600, "items": rows},  # an amount, a time zone
+        "metatotal.json": {"rows": rows, "meta": {"total": 78, "nextCursor": "c"}},
+        # A result's own figures beside its page, and links that are no page links.
+        "beside.json": {
+            "total": 78,
+            "offset": 0,
+            "limit": 3,
+            "nextOffset": 3,
+            "rows": rows,
+            "months": rows[:2],
+            "byCommodity": {"luce": {"n": 1}, "gas": {"n": 2}},
+        },
+        "cycle.json": {"items": rows, "links": {"next": "/backend/cycle/2026-11"}},
+        "steps.json": {"page": "/backend/cycle/2026-10", "next": "/backend/x", "steps": rows},
+        "zero.json": {"next_cursor": 0, "rows": rows},
+        "invoice.json": {"total": 1250.5, "next": "2027-01-15", "items": rows},
+        "linked.json": {"page": "/backend/x", "next": "Tocca a te", "items": rows},
+    }
+    for name, value in files.items():
+        (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
+    data = d.Data(str(tmp_path))
+    for ref in (
+        "page.json:rows",
+        "page.json:rows.amount",
+        "more.json:items",
+        "drf.json:results",
+        "cursor.json:data.rows",
+        "wrapped.json:result.items",
+        "graph.json:value",
+        "aws.json:Items",
+        "paging.json:data",
+        "keyed.json:items",
+        "past.json:rows",
+        "beside.json:rows",
+    ):
+        with pytest.raises(d.DocError, match=r"one page of a list that goes on .*\"calls\""):
+            data.ref(ref)
+    with pytest.raises(d.DocError, match=r"\(3 of 78 rows; nextOffset: 3\).*tool's filters"):
+        data.rows("page.json:rows")
+    with pytest.raises(d.DocError, match=r"\(3 of 80 rows; offset: 50\)"):
+        data.rows("past.json:rows")
+    with pytest.raises(d.DocError, match=r"\(3 of 78 rows; meta.nextCursor: c\)"):
+        data.rows("metatotal.json:rows")
+    for ref in (
+        "filled.json:rows",
+        "zero.json:rows",
+        "invoice.json:items",
+        "linked.json:items",
+        "beside.json:months",
+        "beside.json:byCommodity",
+        "cycle.json:items",
+        "steps.json:steps",
+        "clock.json:items",
+    ):
+        assert len(data.rows(ref)) in (2, 3), ref
+    with pytest.raises(d.DocError, match=r"one page"):
+        data.value("sum(page.json:rows.amount)")
+    # The joined pages, the last page, a list with no paging and one item of a page are fine.
+    assert len(data.rows("joined.json:rows")) == 3
+    assert len(data.rows("done.json:items")) == 3
+    assert len(data.rows("last.json:results")) == 3
+    assert len(data.rows("forecast.json:months")) == 3
+    assert data.ref("page.json:rows[0].contract") == "C1"
+    assert data.ref("page.json:rows[contract=C2].amount") == pytest.approx(20.0)
+    assert data.ref("page.json:total") == 78
+    assert data.text("{{page.json:total|int}} contratti", "it") == "78 contratti"
+
+
+def test_an_excel_from_one_page_is_not_written(tmp_path: Path) -> None:
+    pytest.importorskip("openpyxl")
+    page = {"total": 78, "nextOffset": 50, "rows": [{"contract": "C1", "point": "P1"}]}
+    _lay_out(standard("excel"), tmp_path, {"page1.json": json.dumps(page)})
+    r = _run(tmp_path, {"filename": "Contratti", "sheets": [{"source": "page1.json:rows"}]})
+    assert r.returncode != 0
+    assert "page1.json:rows is one page of a list that goes on (1 of 78 rows; nextOffset: 50)" in (
+        r.stderr
+    )
+    assert '"calls": [1, 2, ...]' in r.stderr
+    assert not list((tmp_path / "output").glob("*"))
+    joined = {**page, "nextOffset": None}
+    (tmp_path / "input" / "page1.json").write_text(json.dumps(joined), encoding="utf-8")
+    r = _run(tmp_path, {"filename": "Contratti", "sheets": [{"source": "page1.json:rows"}]})
+    assert r.returncode == 0, r.stderr
+
+
+def test_every_document_skill_says_how_to_pass_pages() -> None:
+    for name in ("excel", "word", "powerpoint", "pdf"):
+        text = standard(name).body
+        assert '"calls": [1, 2, 3]' in text and "never one file per page" in text, name
+
+
 def test_powerpoint_deck(tmp_path: Path) -> None:
     pptx = pytest.importorskip("pptx")
     args = {

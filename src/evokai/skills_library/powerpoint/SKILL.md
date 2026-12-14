@@ -9,7 +9,10 @@ pdf; for data to work on, excel.
 
 ## Workflow
 
-1. Get the data with the application's tools in this turn. Never invent data.
+1. Get the data with the application's tools in this turn. Never invent data. A list that comes
+   in pages (the result has a total, a next offset, a cursor or a next page) goes in whole: call
+   the tool for every page, then pass all the pages as ONE file,
+   `{"name": "rows.json", "fromTool": "<tool>", "calls": [1, 2, 3]}`, never one file per page.
 2. If you do not know the shape of a result, run `scripts/inspect_input.py` with the result as a
    file: it prints every path you can reference.
 3. Plan few slides with one message each. When the person asks for a number of slides, that is
