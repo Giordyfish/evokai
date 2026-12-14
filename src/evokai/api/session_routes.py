@@ -453,7 +453,8 @@ class ChatResult(BaseModel):
     conversationId: str
     turnId: str
     reason: str
-    """end_turn, confirm, ask, limit, max_steps, cancelled, empty, expired, model, internal."""
+    """end_turn, confirm, ask, limit, max_steps, max_tokens, cancelled, empty, expired, model,
+    internal."""
     text: str
     """The assistant's text of this turn."""
     events: list[dict[str, Any]]

@@ -1714,6 +1714,7 @@ export const en = {
   'tr.out.limit': 'Cap reached',
   'tr.out.guard': 'Stopped by the guard',
   'tr.out.max_steps': 'Too many steps',
+  'tr.out.max_tokens': 'Answer cut off',
   'tr.out.cancelled': 'Cancelled',
   'tr.out.barge_in': 'Interrupted by voice',
   'tr.out.superseded': 'Superseded',

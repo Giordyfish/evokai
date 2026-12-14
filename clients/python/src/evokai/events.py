@@ -241,9 +241,9 @@ class ErrorEvent(BaseEvent):
 class DoneEvent(BaseEvent):
     """The end of a turn, with its reason.
 
-    Reasons: ``end_turn``, ``confirm``, ``ask``, ``limit``, ``max_steps``, ``cancelled``, ``empty``,
-    ``expired``, ``model``, ``internal``, ``disconnected``, ``barge_in``, ``superseded``,
-    ``closed``.
+    Reasons: ``end_turn``, ``confirm``, ``ask``, ``limit``, ``max_steps``, ``max_tokens``,
+    ``cancelled``, ``empty``, ``expired``, ``model``, ``internal``, ``disconnected``, ``barge_in``,
+    ``superseded``, ``closed``.
     """
 
     type: Literal["done"] = "done"

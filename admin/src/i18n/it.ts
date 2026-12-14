@@ -1712,6 +1712,7 @@ export const it: Messages = {
   'tr.out.limit': 'Tetto raggiunto',
   'tr.out.guard': 'Fermato dal guard',
   'tr.out.max_steps': 'Troppi passi',
+  'tr.out.max_tokens': 'Risposta troncata',
   'tr.out.cancelled': 'Annullato',
   'tr.out.barge_in': 'Interrotto a voce',
   'tr.out.superseded': 'Sostituito',

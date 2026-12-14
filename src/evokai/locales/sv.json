@@ -17,6 +17,7 @@
     "turn.refusal": "Okej, jag har inte ändrat något.",
     "turn.confirmPrompt": "Innan jag fortsätter, bekräfta: {items}.",
     "turn.maxSteps": "Jag har nått det högsta antalet steg för den här begäran. Säg hur jag ska fortsätta.",
+    "turn.maxTokens": "Mitt svar fick slut på utrymme innan jag hann skriva det. Fråga igen, gärna en del i taget.",
     "turn.guard": "Jag kan inte hjälpa till med den här begäran.",
     "turn.guardStopped": "Jag har stoppat det här svaret: det skulle ha visat något det inte får visa.",
     "turn.rewriteNothing": "Det finns inget meddelande att redigera än.",

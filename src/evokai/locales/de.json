@@ -17,6 +17,7 @@
     "turn.refusal": "In Ordnung, ich habe nichts geändert.",
     "turn.confirmPrompt": "Bevor ich fortfahre, bestätigen Sie bitte: {items}.",
     "turn.maxSteps": "Ich habe die maximale Anzahl an Schritten für diese Anfrage erreicht. Sagen Sie mir, wie es weitergehen soll.",
+    "turn.maxTokens": "Meine Antwort hat den verfügbaren Platz aufgebraucht, bevor ich sie schreiben konnte. Fragen Sie bitte noch einmal, am besten in kleineren Teilen.",
     "turn.guard": "Bei dieser Anfrage kann ich nicht helfen.",
     "turn.guardStopped": "Ich habe diese Antwort angehalten: Sie hätte etwas gezeigt, das sie nicht zeigen darf.",
     "turn.rewriteNothing": "Es gibt noch keine Nachricht zum Bearbeiten.",
