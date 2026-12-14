@@ -58,7 +58,7 @@ export const spanColor = (s: TraceSpan): string => (s.status === 'error' ? 'var(
 /** The tone of a trace's outcome tag. */
 export function outcomeTone(t: Pick<TraceSummary, 'status' | 'reason' | 'error'>): Tone {
   if (t.status === 'failed') return 'bad'
-  if (t.status === 'blocked' || t.reason === 'guard' || t.reason === 'limit') return 'warn'
+  if (t.status === 'blocked' || t.reason === 'guard' || t.reason === 'limit' || t.reason === 'max_tokens') return 'warn'
   if (t.status === 'interrupted') return ''
   if (t.reason === 'confirm' || t.reason === 'ask') return 'vi'
   return t.error ? 'warn' : 'ok'
