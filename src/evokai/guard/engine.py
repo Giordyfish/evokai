@@ -1413,7 +1413,8 @@ class TurnGuard:
             problems.append("instructions")
         if secrets.find(fact, self.guard.known_secrets):
             problems.append("secret")
-        if self._find(fact):
+        # Memories keep no allowance: a fact is checked for every type the policy looks for.
+        if pii.find(fact, self._types(), self.declared):
             problems.append("personal_data")
         if not problems:
             return True

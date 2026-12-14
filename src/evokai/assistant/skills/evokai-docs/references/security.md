@@ -413,12 +413,15 @@ application:
       pii: {allow: [meter_code]}    # phone, card and the others are still masked elsewhere
   ```
 
+  An allowed value wins only on its own text: on the very same characters it beats every other type, but a longer
+  or earlier value of another type (an IBAN around it, a phone number starting with `+`) still wins and is masked.
   `allow` wins over `types` (a type in both is left as written), takes built-in and declared types alike, and an
   unknown name is refused like one in `pii.types`. The streaming filter holds an allowed value back whole, so a
-  value split between two chunks is never read as another type. Anything the allowed `match` accepts is left as
-  written, so keep it as narrow as the code allows: a `context` or a `pattern` with a literal part protects a
-  phone number written as 14 digits together. Log lines, traces, memories and red team transcripts are masked of
-  every type regardless, and a [gateway](gateway.md) only leaves alone the built-in types named in `allow`.
+  value split between two chunks is never read as another type. Anything the allowed `match` accepts on its own is
+  left as written, so keep it as narrow as the code allows: a `context` or a `pattern` with a literal part protects
+  a phone number written as 14 digits together. `memory.write`, log lines, traces, memories and red team
+  transcripts look for every type regardless, and a [gateway](gateway.md) only leaves alone the built-in types named
+  in `allow`.
 - **Where it applies**: in the application's turns and server runs, the application's identifiers. Text masked
   outside a turn (log lines, traces, memories, workflow records) is masked with the identifiers of every application
   the service has loaded.

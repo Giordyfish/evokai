@@ -405,6 +405,21 @@ def test_an_allowed_identifier_is_left_as_written_and_claims_its_text() -> None:
     assert pii.mask(text, None, ids, allow) == f"{METER}, [PHONE]"
 
 
+def test_an_allowed_value_wins_only_on_its_own_text() -> None:
+    # Resolved with every other type: a longer or earlier value of another type still wins, so
+    # an allowed type never uncovers a real card, IBAN or phone number around it.
+    phone = frozenset({"phone"})
+    iban = "IT60 X054 2811 1010 0000 0123 456"
+    assert pii.mask(f"IBAN {iban} grazie", None, (), phone) == "IBAN [IBAN] grazie"
+    for card in ("4556 1234 0567 8905", "4111 1111 0111 1113"):
+        assert pii.mask(f"carta {card} ok", None, (), phone) == "carta [CARD] ok"
+    meter = frozenset({"meter"})
+    ids = _supply_ids()
+    assert pii.mask("chiama +39061234567890", None, ids, meter) == "chiama [PHONE]"
+    assert pii.allowed("chiama +39061234567890", meter, ids) == []
+    assert [s.value for s in pii.allowed(MIXED, meter, ids)] == [METER, METER_LUHN]
+
+
 def test_an_allowance_changes_nothing_where_its_types_are_not_found() -> None:
     ids = _supply_ids()
     text = f"card {CARD}, call {MOBILE}, order {ORDER}"
@@ -533,3 +548,27 @@ async def test_an_answer_shows_allowed_codes_and_masks_phones_and_cards(env: Env
     )
     (e,) = r.json()["items"]
     assert e["details"]["types"] == {"phone": 1, "card": 1}
+
+
+async def test_memories_keep_no_allowance(env: Env) -> None:
+    from tests.conftest import Tool as Call
+
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    defaults = {**(app.defaults or {}), "identifiers": SUPPLY_IDS}
+    await env.svc.store.applications.update(env.app_id, defaults=defaults)
+    policy = {"modes": {"memory.write": "enforce"}, "pii": {"allow": ["meter"]}}
+    r = await env.client.put("/agent/v1/admin/security", json=policy, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    env.script.add(
+        "function:primary",
+        [Call("memory_remember", {"fact": f"Its meter is {METER}"}, "m1")],
+        [Call("memory_remember", {"fact": "Prefers rounded amounts"}, "m2")],
+        ["Done."],
+    )
+    tok = await env.token()
+    await env.chat(tok["token"], text="Remember")
+    from evokai.db.repositories import Who
+
+    facts = await env.svc.store.memories.facts(Who(env.app_id, "u1"))
+    assert [f["fact"] for f in facts] == ["Prefers rounded amounts"]

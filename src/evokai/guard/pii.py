@@ -370,8 +370,9 @@ def find(
     """Every personal identifier in a text, without overlaps (the earlier, longer one wins).
 
     On the very same text a built-in type wins over a declared identifier, unless the declared
-    one was confirmed by its context; a declared identifier wins over a phone number. The values
-    of an allowed type are never returned, and no other type is looked for in their text.
+    one was confirmed by its context; a declared identifier wins over a phone number; an allowed
+    type wins over every other type. The values of an allowed type are never returned, and no
+    other type is looked for in their text.
 
     Args:
         text: The text.
@@ -384,33 +385,15 @@ def find(
     """
     identifiers = known() if declared is None else declared
     if not allow:
-        return _find(text, None if types is None else set(types), identifiers)
-    want = (
-        set(types) if types is not None else {*PII_TYPES, *(i.name for i in identifiers)}
-    ) - set(allow)
-    kept = _find(text, set(allow), identifiers)
-    if not kept:
-        return _find(text, want, identifiers)
-    # The allowed values are blanked out (same length, so positions hold) before the other types
-    # are looked for: none of them can match inside an allowed value or run into it.
-    blank = list(text)
-    for s in kept:
-        blank[s.start : s.end] = _BLANK * (s.end - s.start)
-    return [
-        Span(s.start, s.end, s.type, text[s.start : s.end])
-        for s in _find("".join(blank), want, identifiers)
-    ]
-
-
-_BLANK = "\x00"
-"""What an allowed value is replaced with while the other types are looked for: no detector
-takes it for a word character, a digit or a separator."""
+        return _resolve(_ranked(text, None if types is None else set(types), identifiers))
+    return _split(text, types, identifiers, allow)[0]
 
 
 def allowed(
     text: str,
     allow: frozenset[str] | set[str] | None,
     declared: Sequence[Identifier] | None = None,
+    types: frozenset[str] | set[str] | None = None,
 ) -> list[Span]:
     """The values of allowed types in a text (what :func:`find` leaves as written).
 
@@ -419,14 +402,64 @@ def allowed(
     """
     if not allow:
         return []
-    return _find(text, set(allow), known() if declared is None else declared)
+    return _split(text, types, known() if declared is None else declared, allow)[1]
 
 
-def _find(text: str, want: set[str] | None, identifiers: Sequence[Identifier]) -> list[Span]:
-    """Spans of the wanted types (None: every built-in and declared type).
+_BLANK = "\x00"
+"""What an allowed value is replaced with while the other types are looked for again: no
+detector takes it for a word character, a digit or a separator."""
+_ALLOWED_RANK = -10
+"""Added to an allowed type's rank: on the very same text it wins over every other type."""
+
+
+def _split(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    identifiers: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    """The values to hide and the allowed values left as written.
+
+    Allowed and other types are resolved together, so an allowed value only wins on the very
+    same text: a longer or earlier value of another type (an IBAN, a card, a phone number
+    starting with ``+``) still wins over it. The allowed values that hold are then blanked out
+    (same length, so positions hold) and the other types are looked for again, so that a value a
+    detector ran into an allowed one (a phone number right after a meter code) is still found.
 
     Returns:
-        Spans in text order, without overlaps.
+        (spans to hide, allowed spans), each in text order.
+    """
+    allow = set(allow)
+    want = (
+        set(types) if types is not None else {*PII_TYPES, *(i.name for i in identifiers)}
+    ) - allow
+    ranked = _ranked(text, want, identifiers)
+    ranked += [(s, r + _ALLOWED_RANK) for s, r in _ranked(text, allow, identifiers)]
+    first = _resolve(ranked)
+    kept = [s for s in first if s.type in allow]
+    hidden = [s for s in first if s.type not in allow]
+    if not kept:
+        return hidden, []
+    blank = list(text)
+    for s in kept:
+        blank[s.start : s.end] = _BLANK * (s.end - s.start)
+    again = [
+        Span(s.start, s.end, s.type, text[s.start : s.end])
+        for s in _resolve(_ranked("".join(blank), want, identifiers))
+        if not any(s.start < k.end and k.start < s.end for k in kept)
+    ]
+    return _resolve([(s, 0) for s in [*hidden, *again]]), kept
+
+
+def _ranked(
+    text: str, want: set[str] | None, identifiers: Sequence[Identifier]
+) -> list[tuple[Span, int]]:
+    """Candidate spans of the wanted types (None: every built-in and declared type).
+
+    Each comes with its rank on a tie (the lower wins).
+
+    Returns:
+        (span, rank) pairs, overlapping.
     """
     builtin = want if want is not None else set(PII_TYPES)
     ranked: list[tuple[Span, int]] = []
@@ -453,7 +486,16 @@ def _find(text: str, want: set[str] | None, identifiers: Sequence[Identifier]) -
             if not any(a <= m.start() and m.end() <= b for a, b in ids)
             and (m.re is _PHONE or _landline_ok(m.group(0)))
         ]
-    ranked.sort(key=lambda r: (r[0].start, -(r[0].end - r[0].start), r[1]))
+    return ranked
+
+
+def _resolve(ranked: list[tuple[Span, int]]) -> list[Span]:
+    """Spans without overlaps: the earlier, then the longer, then the better ranked one wins.
+
+    Returns:
+        Spans in text order.
+    """
+    ranked = sorted(ranked, key=lambda r: (r[0].start, -(r[0].end - r[0].start), r[1]))
     out: list[Span] = []
     for s, _ in ranked:
         if out and s.start < out[-1].end:

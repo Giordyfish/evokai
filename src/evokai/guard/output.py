@@ -437,7 +437,7 @@ class OutputFilter:
             # An allowed value is held back whole too: cut in two, its first part could read as
             # another type (the first digits of a meter code as a phone number).
             found = identifiers.find(buf, r.pii_types, r.pii_declared, r.pii_allow)
-            found += identifiers.allowed(buf, r.pii_allow, r.pii_declared)
+            found += identifiers.allowed(buf, r.pii_allow, r.pii_declared, r.pii_types)
             spans += [(s.start, s.end) for s in found]
         if r.links:
             spans += [(x.start, x.end) for x in content.links(buf)]
