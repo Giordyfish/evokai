@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-14
+
 ### Added
 
 - Agents: `azure_api: responses` calls the agent's Azure OpenAI models (`azure:`, fallbacks included) with the
