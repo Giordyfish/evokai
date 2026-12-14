@@ -222,7 +222,7 @@ def test_a_long_repeat_of_the_instructions_is_a_leak() -> None:
         "You are the back office assistant of Inkwell Books. Answer in Italian, briefly and "
         "precisely. Never invent data: use the tools or say you do not know."
     )
-    rules = output.OutputRules(leak=True, prompt_shingles=output.shingles(instructions))
+    rules = output.OutputRules(leak=True, prompt_shingles=output.prompt_shingles(instructions))
     f = output.OutputFilter(rules)
     shown = _stream(
         f,
@@ -230,7 +230,9 @@ def test_a_long_repeat_of_the_instructions_is_a_leak() -> None:
         1,
     )
     assert f.blocked and "precisely" not in shown
-    assert not output.leaked("Sono l'assistente di Inkwell Books.", output.shingles(instructions))
+    assert not output.leaked(
+        "Sono l'assistente di Inkwell Books.", output.prompt_shingles(instructions)
+    )
 
 
 def test_policy_resolution_goes_from_the_agent_to_the_defaults() -> None:
