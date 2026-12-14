@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-14
+
 ### Changed
 
 - `EVOKAI_MAX_OUTPUT_TOKENS` defaults to 4000 (was 1200): the longest output of one model call for applications and
