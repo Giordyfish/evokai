@@ -127,7 +127,8 @@ async def test_a_comparison_runs_the_cases_at_each_effort_on_the_agents_model(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def facts(name: str, _model: object, _api: str) -> Facts:
-        return Facts(name, "openai", "responses", LUNA)
+        profile = {**LUNA, "openai_responses_supports_max_reasoning_effort": True}
+        return Facts(name, "openai", "responses", profile)
 
     monkeypatch.setattr(ef, "facts_of", facts)
     r = await env.client.post(
@@ -246,3 +247,33 @@ async def test_a_model_on_chat_completions_with_tools_says_why_it_cannot_compare
     )
     assert r.status_code == 400 and r.json()["error"] == "no_efforts"
     assert "azure_api: responses" in r.json()["message"]
+
+
+def test_openai_rules_the_azure_profile_does_not_carry() -> None:
+    older = {**LUNA, "openai_supports_minimal_reasoning_effort": True}
+    # GPT-5.1 to 5.5 refuse minimal everywhere, and take no max on the Responses API.
+    efforts, skipped = accepted(Facts("azure:gpt-5.4", "openai", "responses", older))
+    assert "minimal" not in efforts and "max" not in efforts
+    assert skipped["max"] == skipped["minimal"] == "not_accepted"
+    flagged = {**older, "openai_responses_supports_max_reasoning_effort": True}
+    assert "max" in accepted(Facts("openai-responses:gpt-5.9", "openai", "responses", flagged))[0]
+    assert "max" in accepted(Facts("azure:gpt-6-luna", "openai", "responses", LUNA))[0]
+    assert "max" not in accepted(Facts("openai-responses:gpt-5.1", "openai", "responses", older))[0]
+    assert "Responses API" in ef.SKIP_NOTES["chat_tools"]
+
+
+async def test_a_model_that_cannot_be_used_says_so(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic_ai.exceptions import UserError
+
+    def unconfigured(*_args: object, **_kw: object) -> object:
+        raise UserError("no API key")
+
+    monkeypatch.setattr(env.svc.catalog, "get", unconfigured)
+    r = await env.client.get(
+        "/agent/v1/admin/agents/helper/effort-recommendations", headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert view["efforts"] == [] and {x["reason"] for x in view["skipped"]} == {"unavailable"}

@@ -275,6 +275,7 @@ class EvalService:
         model: str | None = None,
         tags: list[str] | None = None,
         settings: dict[str, Any] | None = None,
+        judge_cost: bool = False,
     ) -> dict[str, Any]:
         """One case on one version, as real turns of the test subject in one conversation.
 
@@ -289,13 +290,16 @@ class EvalService:
             model: Run the case on this model instead of the version's (a ``models`` run).
             tags: Usage tags (default ``evokai:eval``).
             settings: Model settings instead of the agent's own (an ``efforts`` run).
+            judge_cost: Count the rubric judge's spend in the result's (an ``efforts`` run, whose
+                budget share is per effort).
 
         Returns:
             The result's fields (``EvalLimit`` from the turn when the eval budget is used up).
         """
         steps = turns_of(case)
         several = bool(case.turns)
-        judge = self.judge(app, agent)
+        judged: dict[str, int] = {}
+        judge = self.judge(app, agent, tags=tags, judged=judged if judge_cost else None)
         done: list[dict[str, Any]] = []
         earlier: list[dict[str, str]] = []
         returned: list[dict[str, str]] = []
@@ -332,6 +336,7 @@ class EvalService:
                 if t.error is not None:
                     break
             usage = dict(talk.usage)
+        usage["cost_micro_usd"] = usage.get("cost_micro_usd", 0) + judged.get("cost_micro_usd", 0)
         last = done[-1]
         all_checks = [
             {**c, "turn": i} if several else c for i, d in enumerate(done) for c in d["checks"]
@@ -575,11 +580,19 @@ class EvalService:
             "cost_micro_usd": int(row[2]),
         }
 
-    def judge(self, app: m.Application, agent: str) -> Judge | None:
+    def judge(
+        self,
+        app: m.Application,
+        agent: str,
+        *,
+        tags: list[str] | None = None,
+        judged: dict[str, int] | None = None,
+    ) -> Judge | None:
         """The rubric judge: the application's ``eval_judge_model``, off when it has none.
 
         It reads the rubric, the conversation so far and (graded) what the tools returned, never
-        which version, model or setting produced the answer.
+        which version, model or setting produced the answer. Its usage carries ``tags`` (default
+        ``evokai:eval``); with ``judged``, its spend is added there as well (``cost_micro_usd``).
 
         Returns:
             The judge, or None.
@@ -605,7 +618,7 @@ class EvalService:
             )
             await svc.store.usage.record(
                 Who(app.id, subject_of(agent)),
-                TAGS,
+                tags or TAGS,
                 agent_name=agent,
                 kind="eval",
                 model=bare(str(name)),
@@ -614,16 +627,24 @@ class EvalService:
                 cost_micro_usd=call_cost_micro_usd(str(name), response.usage),
             )
             text = "".join(p.content for p in response.parts if isinstance(p, TextPart))
-            try:
-                verdict = json_in(text)
-            except ValueError:
-                verdict = {}
-            verdict = verdict if isinstance(verdict, dict) else {}
-            reason = str(verdict.get("reason") or "")
+            if judged is not None:
+                judged["cost_micro_usd"] = judged.get("cost_micro_usd", 0) + call_cost_micro_usd(
+                    str(name), response.usage
+                )
             if grading.scale:
-                score = score_of(text, grading.scale)
-                return Verdict(passed=False, reason=reason, score=score)
-            return Verdict(passed=bool(verdict.get("pass")), reason=reason)
+                # No score within the scale: the check is skipped (``run_checks``).
+                try:
+                    found = json_in(text)
+                except ValueError:
+                    found = {}
+                reason = str(found.get("reason") or "") if isinstance(found, dict) else ""
+                return Verdict(passed=False, reason=reason, score=score_of(text, grading.scale))
+            verdict = json_in(text)  # no JSON: the check is skipped, as it always was
+            if not isinstance(verdict, dict):
+                raise ValueError("the judge's verdict is not an object")
+            return Verdict(
+                passed=bool(verdict.get("pass")), reason=str(verdict.get("reason") or "")
+            )
 
         return judge
 

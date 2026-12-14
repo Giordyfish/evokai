@@ -7,6 +7,7 @@ the reason:
 
 - ``no_reasoning``: the model does not reason, or takes no effort setting;
 - ``not_accepted``: the model does not take this effort;
+- ``unavailable``: the model cannot be built here (not allowed, or not configured);
 - ``chat_tools``: the model is called over Chat Completions, which refuses reasoning together with
   function tools on GPT-5.4, GPT-5.6 and GPT-6 (on Azure OpenAI, the agent's
   ``azure_api: responses`` calls it over the Responses API, which takes both).
@@ -40,6 +41,12 @@ CHAT_TOOLS_PREFIXES = ("gpt-5.4", "gpt-5.6", "gpt-6")
 """Models whose Chat Completions refuse function tools while they reason (``gpt-5.4-pro`` is not
 served there): pydantic-ai's ``openai_chat_function_tools_require_reasoning_off``, which its Azure
 profile does not set."""
+
+
+NO_MINIMAL_PREFIXES = ("gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5")
+"""Models that refuse ``minimal`` on every OpenAI API (pydantic-ai's ``OpenAIProvider`` rule)."""
+MAX_ON_RESPONSES_PREFIXES = ("gpt-5.6", "gpt-6")
+"""Models whose Responses API takes ``max`` (``openai_responses_supports_max_reasoning_effort``)."""
 
 
 @dataclass(frozen=True)
@@ -87,7 +94,7 @@ def accepted(facts: Facts) -> tuple[list[str], dict[str, str]]:
 
     Returns:
         (efforts in order, {effort: reason}) with reasons ``no_reasoning``, ``not_accepted`` and
-        ``chat_tools``.
+        ``chat_tools`` (``unavailable`` comes from ``CostService.efforts_of``).
     """
     p = facts.profile
     if not p.get("supports_thinking") and not p.get("openai_supports_reasoning"):
@@ -101,9 +108,19 @@ def accepted(facts: Facts) -> tuple[list[str], dict[str, str]]:
             takes = {"low", "medium", "high", "xhigh"}
             if p.get("openai_supports_reasoning_effort_none"):
                 takes.add("none")
-            if p.get("openai_supports_minimal_reasoning_effort", True):
+            name = bare(facts.model)
+            # OpenAI's own rules, which pydantic-ai's provider sets and its Azure profile does not.
+            if p.get("openai_supports_minimal_reasoning_effort", True) and not name.startswith(
+                NO_MINIMAL_PREFIXES
+            ):
                 takes.add("minimal")
-            if facts.api == "responses" or p.get("openai_chat_supports_max_reasoning_effort"):
+            if p.get("openai_chat_supports_max_reasoning_effort") or (
+                facts.api == "responses"
+                and (
+                    p.get("openai_responses_supports_max_reasoning_effort")
+                    or name.startswith(MAX_ON_RESPONSES_PREFIXES)
+                )
+            ):
                 takes.add("max")
         if not takes:
             return [], dict.fromkeys(EFFORTS, "no_reasoning")
@@ -165,7 +182,9 @@ SKIP_NOTES = {
     "not_accepted": "the model does not take this effort",
     "chat_tools": (
         "the model is called over Chat Completions, which refuses reasoning together with tools: "
-        "set the agent's azure_api: responses to compare its efforts"
+        "call it over the Responses API to compare its efforts (azure_api: responses on the agent "
+        "for an azure: model, the openai-responses: provider for an OpenAI one)"
     ),
+    "unavailable": "the model cannot be used here (not allowed, or not configured)",
 }
 """Why an effort is left out, for API messages (the console has its own texts)."""

@@ -505,3 +505,18 @@ async def test_a_graded_rubric_stores_its_score_and_the_judge_is_blind(env: Env)
     # Never which version, model or settings produced the answer.
     for secret in (version, version[:7], "primary", "function:", "helper"):
         assert secret not in prompt, secret
+
+
+async def test_a_pass_fail_judge_that_answers_in_prose_is_skipped(env: Env) -> None:
+    await env.client.patch(
+        "/agent/v1/admin/application", json={"eval_judge_model": "function:judge"}, headers=adm(env)
+    )
+    await put_case(env, "tone", input="Hi", checks=[{"type": "rubric", "rubric": "Greets."}])
+    env.script.add("function:primary", ["Hello there!"])
+    env.script.add("function:judge", ["Yes, it passes."])
+    start = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs", json={}, headers=adm(env)
+    )
+    run = await wait_run(env, start.json()["runId"])
+    result = run["cases"][0]["results"][run["version"]]
+    assert result["checks"][0]["outcome"] == "skipped" and result["passed"]

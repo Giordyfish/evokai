@@ -45,6 +45,17 @@ export function caseBody(turns: TurnDraft[], enabled: boolean, description: stri
   return { input: d?.input ?? '', page: d ? pageOf(d) : null, checks: d?.checks ?? [], enabled, description }
 }
 
+/** Schema texts being typed (keyed `turn:check`) once a turn is removed: its own go, the later ones move up. */
+export function dropTurn(texts: Record<string, string>, removed: number): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, text] of Object.entries(texts)) {
+    const [turn, check] = key.split(':').map(Number) as [number, number]
+    if (turn === removed) continue
+    out[`${turn > removed ? turn - 1 : turn}:${check}`] = text
+  }
+  return out
+}
+
 /** Whether every turn has its message. */
 export const turnsReady = (turns: TurnDraft[]): boolean => turns.length > 0 && turns.every((d) => d.input.trim() !== '')
 

@@ -1191,7 +1191,8 @@ export const en = {
   'evals.scored': 'score {score}',
   'evals.eff.skip.no_reasoning': 'the model does not reason, or takes no effort setting',
   'evals.eff.skip.not_accepted': 'the model does not take this effort',
-  'evals.eff.skip.chat_tools': 'the agent calls this model over Chat Completions, which refuses reasoning together with tools: set azure_api: responses on the agent to compare them',
+  'evals.eff.skip.chat_tools': 'the agent calls this model over Chat Completions, which refuses reasoning together with tools: call it over the Responses API to compare them (azure_api: responses on the agent for an azure: model, the openai-responses: provider for an OpenAI one)',
+  'evals.eff.skip.unavailable': 'the model cannot be used here (not allowed, or not configured)',
 
   // Playground
   'pg.ev.filler': 'filler ',

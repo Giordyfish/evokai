@@ -21,7 +21,6 @@ from evokai import privacy
 from evokai.agents.definitions import AgentDef
 from evokai.agents.prompts import split_skills
 from evokai.core.caps import Cap, caps_of, key_period, window_key, zone_of
-from evokai.core.errors import ConfigError
 from evokai.core.util import new_id, utcnow
 from evokai.costs import alerts as al
 from evokai.costs.forecast import HISTORY_DAYS, Forecast, forecast
@@ -682,8 +681,9 @@ class CostService:
         model = normalize(agent.model)
         try:
             built = self.svc.catalog.get(model, agent.azure_api)
-        except ConfigError:
-            return model, None, [], dict.fromkeys(ef.EFFORTS, "no_reasoning")
+        except Exception as e:  # not allowed, or a provider without its settings
+            log.info("efforts_unavailable", extra={"model": model, "error_type": type(e).__name__})
+            return model, None, [], dict.fromkeys(ef.EFFORTS, "unavailable")
         facts = ef.facts_of(model, built, agent.azure_api)
         efforts, skipped = ef.accepted(facts)
         return model, facts, efforts, skipped
@@ -753,6 +753,7 @@ class CostService:
                         model=facts.model,
                         tags=EFFORT_TAGS,
                         settings=ef.settings_for(base, effort, facts),
+                        judge_cost=True,
                     )
                     rows[effort].append(row)
                     await store.evals.add_result(run.id, variant=effort, **row)

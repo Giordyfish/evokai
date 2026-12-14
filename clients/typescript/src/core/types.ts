@@ -2143,10 +2143,13 @@ export interface ModelComparison {
   recommended: string | null
 }
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-/** Why an effort is left out: the model does not reason, does not take it, or is on Chat Completions with tools. */
+/**
+ * Why an effort is left out: the model does not reason, does not take it, is on Chat Completions with tools, or cannot be
+ * used here (not allowed or not configured).
+ */
 export interface SkippedEffort {
   effort: ReasoningEffort
-  reason: 'no_reasoning' | 'not_accepted' | 'chat_tools'
+  reason: 'no_reasoning' | 'not_accepted' | 'chat_tools' | 'unavailable'
 }
 export interface EffortComparisonRow {
   effort: ReasoningEffort

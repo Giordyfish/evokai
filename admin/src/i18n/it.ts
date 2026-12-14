@@ -1189,7 +1189,8 @@ export const it: Messages = {
   'evals.scored': 'punteggio {score}',
   'evals.eff.skip.no_reasoning': 'il modello non ragiona, o non accetta un livello di ragionamento',
   'evals.eff.skip.not_accepted': 'il modello non accetta questo livello',
-  'evals.eff.skip.chat_tools': "l'agente chiama questo modello con Chat Completions, che rifiuta il ragionamento insieme agli strumenti: imposta azure_api: responses sull'agente per confrontarli",
+  'evals.eff.skip.chat_tools': "l'agente chiama questo modello con Chat Completions, che rifiuta il ragionamento insieme agli strumenti: chiamalo con la Responses API per confrontarli (azure_api: responses sull'agente per un modello azure:, il provider openai-responses: per uno OpenAI)",
+  'evals.eff.skip.unavailable': 'il modello non si può usare qui (non consentito o non configurato)',
 
   // Playground
   'pg.ev.filler': 'riempitivo ',

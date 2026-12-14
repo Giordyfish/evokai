@@ -8,7 +8,7 @@ import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalCheckResult, EvalRunDetail } from '@client/core/types'
 import { describe, forApp } from '../api'
-import { caseBody, draftTurns, MAX_TURNS, meanScoreText, newTurn, scoreText, turnsLabel, turnsReady, withScale, type TurnDraft } from '../evals'
+import { caseBody, draftTurns, dropTurn, MAX_TURNS, meanScoreText, newTurn, scoreText, turnsLabel, turnsReady, withScale, type TurnDraft } from '../evals'
 import { wordDiff } from '../diff'
 import { ago, ms, pl } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
@@ -456,7 +456,10 @@ function CaseEditor({
           schemaText={schemaText}
           onSchema={(key, text) => setSchemaText({ ...schemaText, [key]: text })}
           onChange={(change) => setTurn(ti, change)}
-          onRemove={() => setTurns(turns.filter((_, k) => k !== ti))}
+          onRemove={() => {
+            setTurns(turns.filter((_, k) => k !== ti))
+            setSchemaText(dropTurn(schemaText, ti))
+          }}
         />
       ))}
       <div style="display:flex;gap:8px;flex-wrap:wrap">

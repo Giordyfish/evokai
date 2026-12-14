@@ -97,17 +97,19 @@ Only the efforts the model takes run; the others come back in `skipped` with the
 profile:
 
 - `no_reasoning`: the model does not reason, or takes no effort setting;
-- `not_accepted`: the model does not take this effort (OpenAI's Chat Completions takes no `max`; a model that always
-  reasons takes no `none`);
+- `not_accepted`: the model does not take this effort (OpenAI's Chat Completions takes no `max`, and its Responses API
+  only on GPT-5.6 and GPT-6; GPT-5.1 to 5.5 take no `minimal`; a model that always reasons takes no `none`);
 - `chat_tools`: the model is called over Chat Completions, which refuses reasoning together with function tools on
-  GPT-5.4, GPT-5.6 and GPT-6. On Azure OpenAI, set the agent's `azure_api: responses` to compare its efforts
-  ([Azure](azure.md#chat-completions-or-the-responses-api)).
+  GPT-5.4, GPT-5.6 and GPT-6. Call it over the Responses API to compare its efforts: the agent's
+  `azure_api: responses` for an `azure:` model ([Azure](azure.md#chat-completions-or-the-responses-api)), the
+  `openai-responses:` provider for an OpenAI one;
+- `unavailable`: the model cannot be used here (not allowed, or its provider is not configured).
 
 OpenAI and Azure OpenAI models get the effort as `openai_reasoning_effort`; the others as the unified `thinking`
 setting (`false` for `none`). With no effort the model takes among those chosen, the answer is 400 `no_efforts` with
 the reason. `GET` answers the efforts the model takes now and the latest comparison: per effort the pass rate, the
 mean score of the graded rubrics, the latency of a turn (median and 90th percentile), the output tokens, **the share of
-the eval budget it used** (`budgetPct`, never an amount), whether it passes (pass rate within `tolerance` points of
+the eval budget it used** (`budgetPct`, the rubric judge's included, never an amount), whether it passes (pass rate within `tolerance` points of
 the best effort's, 5 by default) and the recommendation: the lightest effort that passes. Set it in the agent's
 `model_settings`.
 

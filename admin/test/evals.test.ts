@@ -4,6 +4,7 @@ import { setLocale } from '../src/i18n'
 import {
   caseBody,
   draftTurns,
+  dropTurn,
   effortRows,
   meanScoreText,
   newTurn,
@@ -105,4 +106,8 @@ test('efforts come in order, and the left-out ones are grouped by reason', () =>
       { effort: 'high', reason: 'chat_tools' },
     ]),
   ).toEqual(['minimal: the model does not take this effort', expect.stringMatching(/^low, high: .*azure_api: responses/)])
+})
+
+test('removing a turn keeps each typed schema with its own turn', () => {
+  expect(dropTurn({ '0:0': 'a', '1:0': 'b', '2:0': 'c', '2:1': 'd' }, 1)).toEqual({ '0:0': 'a', '1:0': 'c', '1:1': 'd' })
 })
