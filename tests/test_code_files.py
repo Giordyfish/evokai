@@ -676,6 +676,17 @@ def test_typed_figures_and_files_from_tools() -> None:
     # Nor are the cells of a CSV: they are not text for a reader.
     csv = [("export", "id,amount\n7,1234\n1234,5678\n1.234\n")]
     assert shown_by_tools(csv) == set()
+    # Not at the end of the text, as cells of JSON, or before a semicolon either; a number grouped
+    # beyond doubt may end a sentence or a cell.
+    assert shown_by_tools([("export", "id,amount\n7,1234\n1234,5678")]) == set()
+    assert shown_by_tools([("t", json.dumps({"rows": [["7,1234"], ["1.234.567,89"]]}))]) == {
+        "1.234.567,89"
+    }
+    assert shown_by_tools([("t", "7,1234; 8,5678")]) == set()
+    assert shown_by_tools([("t", "Margine 28.299,65.\nPunti 1.234 attivi")]) == {
+        "28.299,65",
+        "1.234",
+    }
     cells = figures | {1234.0, 5678.0, 1.234}
     assert typed_figures("rows = [[7,1234], [1234,5678], 1.234]", cells, shown_by_tools(csv)) == [
         "1234",

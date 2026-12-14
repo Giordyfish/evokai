@@ -142,8 +142,9 @@ tools returned. A figure written for a reader, with grouped thousands or a decim
 `1,234,567.89`), is not a literal: it is that figure shown as the person reads it (in a slide's notes, say), and is
 accepted, while the pieces inside it are still checked as literals and a bare literal next to it is still refused. A
 number the tools themselves wrote for a reader in their text (`"Dicembre previsto a 172.928 €"`) is accepted when it is
-quoted as they wrote it (a number a sentence goes on after; the cells of a CSV are not text for a reader). Escapes (`\n`
-before a figure in JSON) do not hide a figure, and neither do underscores (`1_234_567.89`).
+quoted as they wrote it (followed by a unit or a word, or ending a clause when its grouping cannot be read another way;
+the cells of a CSV are not text for a reader). Escapes (`\n` before a figure in JSON) do not hide a figure, and neither
+do underscores (`1_234_567.89`).
 
 ## Files for the person
 

@@ -382,8 +382,15 @@ def _significant(token: str) -> bool:
 _ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[nrtbfav\"'\\/])")
 """An escape in JSON or in a Python string (``\\n``, ``\\u20ac``): blanked before a scan, so the
 letter it ends with does not hide the figure after it."""
-_FOR_A_READER = re.compile(r"[ \u00a0]?[€$£%]|[ \u00a0][^\W\d_]|[.;:!?)](?:\s|\Z)|\Z")
-"""What follows a number in a sentence (a unit, a word, the end of a clause), never a delimiter."""
+_FOR_A_READER = re.compile(r"[ \u00a0]?[€$£%]|[ \u00a0][^\W\d_]")
+"""What follows a number in a sentence: a unit or a word, never a delimiter."""
+_CLAUSE_END = re.compile(r"[.:!?)](?:\s|\Z)|\Z")
+"""The end of a clause or of the text, after a number grouped beyond doubt."""
+_GROUPED = re.compile(
+    r"-?\d{1,3}(?:(?:\.\d{3})+,\d+|(?:,\d{3})+\.\d+|(?:\.\d{3}){2,}|(?:,\d{3}){2,})"
+)
+"""A number whose grouping cannot be read another way (``1.234.567,89``; ``7,1234`` and
+``1.234`` can)."""
 _UNDERSCORED = re.compile(r"(?<![\w.])-?\d{1,3}(?:_\d{3})+(?:\.\d+)?(?![\w.])")
 """A Python literal with underscores (``28_299.65``)."""
 
@@ -402,8 +409,9 @@ def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
     """The numbers the tools wrote for a reader in their own text (``"172.928 €"``).
 
     Only in the strings of a JSON result (a number of the JSON itself is data, not text), or in a
-    result that is not JSON; and only a number a sentence goes on after (a unit, a word, the end
-    of a clause), so the cells of a CSV are not text for a reader.
+    result that is not JSON; and only a number a sentence goes on after (a unit or a word, or the
+    end of a clause for a number grouped beyond doubt), so the cells of a CSV are not text for a
+    reader.
 
     Returns:
         The numbers, as written.
@@ -415,7 +423,12 @@ def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
         except (json.JSONDecodeError, RecursionError):
             texts = [text]
         for t in texts:
-            out.update(m.group() for m in _SHOWN.finditer(t) if _FOR_A_READER.match(t, m.end()))
+            out.update(
+                m.group()
+                for m in _SHOWN.finditer(t)
+                if _FOR_A_READER.match(t, m.end())
+                or (_GROUPED.fullmatch(m.group()) and _CLAUSE_END.match(t, m.end()))
+            )
     return out
 
 
