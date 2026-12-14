@@ -864,7 +864,10 @@ class Data:
                 )
             raws = [(self.value(a), a) for a in args]
             if fn == "count":
-                return sum(len(r) if isinstance(r, (list, dict)) else 1 for r, _ in raws)
+                return sum(
+                    len(r) if isinstance(r, (list, dict)) else 0 if r is None else 1
+                    for r, _ in raws
+                )
             nums = [n for r, a in raws for n in _numbers(r, a)]
             if not nums:
                 return None

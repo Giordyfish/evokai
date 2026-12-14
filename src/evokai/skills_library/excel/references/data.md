@@ -10,7 +10,7 @@ Pass every tool result the document needs with `files: [{"name": "sales.json", "
 A list that comes in pages (the result has a total, a next offset, a cursor or a next page) goes
 into the document whole: call the tool for every page first, then pass all the pages as one file
 with `"calls"`: `{"name": "contracts.json", "fromTool": "<tool>", "calls": [1, 2, 3, 4]}`. Their
-lists are joined in order under the same key (a row repeated on the next page is kept once), so
+lists are joined in order under the same key (rows a page repeats from the one before kept once), so
 `contracts.json:rows` holds every row. Only an application tool's own results can be passed this
 way; the output of code you ran is never a source.
 

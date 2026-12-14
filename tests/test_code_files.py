@@ -38,6 +38,7 @@ from evokai.sandbox.tool import (
     parse_args,
     parse_files,
     sandbox_session_id,
+    shown_by_tools,
     typed_figures,
 )
 from tests.conftest import Env, Tool
@@ -656,6 +657,21 @@ def test_typed_figures_and_files_from_tools() -> None:
     # 1.234 is also the literal 1.234, checked as one.
     assert typed_figures("x = 1.234", figures | {1.234}) == ["1.234"]
     assert typed_figures("v = [1,1234.56]", figures | {1234.56}) == ["1234.56"]
+    # The pieces inside a figure written for a reader are still literals of their own.
+    assert typed_figures("f(1,234.56)", figures | {234.56}) == ["234.56"]
+    assert typed_figures("v = [28299,65]", figures | {28299.65, 28299.0}) == ["28299"]
+    # An escape before a figure, or underscores in it, do not hide it.
+    assert typed_figures(json.dumps({"notes": "Margine:\n1234567.89"}), figures) == ["1234567.89"]
+    assert typed_figures("t = 'Totale:\\n1234567.89'", figures) == ["1234567.89"]
+    assert typed_figures("x = 1_234_567.89", figures) == ["1_234_567.89"]
+    # A number the tools wrote for a reader in their own text, quoted as they wrote it.
+    said = [("forecast", json.dumps({"text": "Dicembre previsto a 172.928 €", "v": 98.765}))]
+    pieces = figures | {172.928, 98.765}
+    assert shown_by_tools(said) == {"172.928"}
+    assert typed_figures("n = 'Dicembre previsto a 172.928 €'", pieces, shown_by_tools(said)) == []
+    assert typed_figures("n = 'previsto a 172.928 €'", pieces) == ["172.928"]
+    # A number of the JSON itself is data: never quoted text.
+    assert typed_figures("x = 98.765", pieces, shown_by_tools(said)) == ["98.765"]
     assert typed_figures("year = 2026; w = 24; x = 4521.5", figures) == []
     assert typed_figures("id = 'AG4521'", figures) == []
     results = [("orders_month", "first"), ("stock_report", "s"), ("orders_month", "second")]
@@ -978,8 +994,8 @@ def test_the_pages_of_a_list_are_one_file() -> None:
     joined = one(calls=[1, 2, 3])
     assert [r["contract"] for r in joined["rows"]] == ["C1", "C2", "C3", "C4", "C5"]
     assert joined["rows"][4]["amount"] == pytest.approx(52.5)
-    # The other keys as the first call returned them.
-    assert joined["total"] == 5 and joined["offset"] == 0 and joined["page"] == "/list?offset=0"
+    # The other keys as the last call returned them: no next page.
+    assert joined["total"] == 5 and joined["nextOffset"] is None and joined["offset"] == 3
     # In the order asked, and one call alone is that call's result as it was.
     assert [r["contract"] for r in one(calls=[3, 1])["rows"]] == ["C4", "C5", "C1", "C2"]
     assert one(calls=[2]) == json.loads(results[2][1])
@@ -987,6 +1003,27 @@ def test_the_pages_of_a_list_are_one_file() -> None:
     twice = [("t", json.dumps([{"a": 1}, {"a": 1}])), ("t", json.dumps([{"a": 1}, {"a": 2}]))]
     out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], twice)
     assert not isinstance(out, str) and json.loads(out[0][1]) == [{"a": 1}, {"a": 1}, {"a": 2}]
+    # A row that repeats away from the boundary between two pages is the data's own.
+    rows = [
+        ("t", json.dumps({"rows": [{"p": "A", "amt": 10}]})),
+        ("t", json.dumps({"rows": [{"p": "B", "amt": 5}, {"p": "A", "amt": 10}]})),
+    ]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], rows)
+    assert not isinstance(out, str) and len(json.loads(out[0][1])["rows"]) == 3
+    # The same page read twice is one page.
+    same = parse_files([{"name": "t.json", "fromTool": "t", "calls": [2, 2]}], rows)
+    assert isinstance(same, str)  # a call listed twice is a mistake
+    again = [*rows, rows[1]]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [2, 3]}], again)
+    assert not isinstance(out, str) and len(json.loads(out[0][1])["rows"]) == 2
+    both = one(call=1, calls=[1, 2])
+    assert isinstance(both, str) and "not both" in both
+    big = [
+        ("t", json.dumps({"rows": ["x" * 600_000]})),
+        ("t", json.dumps({"rows": ["y" * 600_000]})),
+    ]
+    large = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], big)
+    assert isinstance(large, str) and "two or more files" in large
     # Only this turn's calls of that tool: never another tool's, never a call that was not made.
     missing = one(calls=[1, 4])
     assert isinstance(missing, str) and "called 3 time(s)" in missing and "every page" in missing

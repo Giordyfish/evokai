@@ -111,7 +111,7 @@ FILES_SCHEMA: dict[str, Any] = {
                 "maxItems": MAX_JOINED_CALLS,
                 "description": (
                     "Several calls of that tool, like [1, 2, 3] for the pages of a list: their "
-                    "lists joined in order, a row repeated on the next page kept once"
+                    "lists joined in order, the rows a page repeats from the one before kept once"
                 ),
             },
         },
@@ -216,6 +216,8 @@ def parse_files(
         if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
             return "A file name has letters, digits, dots, - and _ only (like data.csv)."
         if tool is not None:
+            if f.get("calls") is not None and f.get("call") is not None:
+                return "Give call (one call of the tool) or calls (several), not both."
             if f.get("calls") is not None:
                 joined = _joined(tool, f.get("calls"), results or [])
                 if joined[1] is not None:
@@ -253,17 +255,24 @@ def _from_tool(tool: Any, call: Any, results: list[tuple[str, str]]) -> str | No
 
 
 def _join_lists(pages: list[list[Any]]) -> list[Any]:
-    """Lists one after the other; an item an earlier page already had is not repeated.
+    """Lists one after the other, without the rows a page repeats from the end of the one before.
+
+    Pages that overlap (a list that moved while it was read, or a page read twice) start with
+    the last rows of the page before: those are kept once. Rows that repeat anywhere else are the
+    data's own and stay.
 
     Returns:
         The list.
     """
     out: list[Any] = []
-    seen: set[str] = set()
+    keys: list[str] = []
     for page in pages:
         mine = [json.dumps(x, sort_keys=True, ensure_ascii=False) for x in page]
-        out += [x for x, key in zip(page, mine, strict=True) if key not in seen]
-        seen.update(mine)
+        overlap = next(
+            (k for k in range(min(len(keys), len(mine)), 0, -1) if keys[-k:] == mine[:k]), 0
+        )
+        out += page[overlap:]
+        keys += mine[overlap:]
     return out
 
 
@@ -271,9 +280,9 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
     """Several calls of one application tool as one result: the pages of a list, joined.
 
     Each result is a JSON list, or a JSON object whose lists are joined key by key (the other
-    keys as the first call returned them). An item a later page repeats is kept once, where it
-    came first. Only the turn's own results of that tool are read, so the provenance is the same
-    as for one call.
+    keys as the last call returned them). The rows a page repeats from the end of the page before
+    are kept once (``_join_lists``). Only the turn's own results of that tool are read, so the
+    provenance is the same as for one call.
 
     Returns:
         (the joined result as JSON text, None), or (None, the problem to tell the model).
@@ -299,6 +308,11 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
         )
     if len(calls) == 1:
         return mine[calls[0] - 1], None
+    if sum(len(mine[c - 1]) for c in calls) > MAX_FILE_CHARS:
+        return None, (
+            f"Those calls of {tool} are too large for one file (at most {MAX_FILE_CHARS} "
+            "characters): pass them in two or more files, each with some of the calls."
+        )
     try:
         pages = [json.loads(mine[c - 1]) for c in calls]
     except json.JSONDecodeError:
@@ -307,12 +321,12 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
         return json.dumps(_join_lists(pages), ensure_ascii=False), None
     if not all(isinstance(p, dict) for p in pages):
         return None, f"The results of {tool} are not all lists or all objects: pass them apart."
-    first = pages[0]
-    keys = [k for k, v in first.items() if isinstance(v, list)]
+    keys = [k for k, v in pages[0].items() if isinstance(v, list)]
     keys = [k for k in keys if all(isinstance(p.get(k), list) for p in pages)]
     if not keys:
         return None, f"The results of {tool} have no list in common to join: pass them apart."
-    out = dict(first)
+    # The other keys as the last call returned them: a next-page marker says there is none.
+    out = dict(pages[-1])
     for k in keys:
         out[k] = _join_lists([p[k] for p in pages])
     return json.dumps(out, ensure_ascii=False), None
@@ -344,65 +358,79 @@ def _significant(token: str) -> bool:
     return len(digits) >= MIN_SIGNIFICANT
 
 
-def _shown_values(token: str) -> list[float]:
-    """The values a number written for a reader can mean (``28,299`` is 28.299 or 28299).
+_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)")
+"""An escape in JSON or in a Python string (``\\n``, ``\\u20ac``): blanked before a scan, so the
+letter it ends with does not hide the figure after it."""
+_UNDERSCORED = re.compile(r"(?<![\w.])-?\d{1,3}(?:_\d{3})+(?:\.\d+)?(?![\w.])")
+"""A Python literal with underscores (``28_299.65``)."""
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _strings(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _strings(v)]
+    return []
+
+
+def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
+    """The numbers the tools wrote for a reader in their own text (``"172.928 €"``).
+
+    Only in the strings of a JSON result (a number of the JSON itself is data, not text), or in a
+    result that is not JSON.
 
     Returns:
-        The values.
+        The numbers, as written.
     """
-    plain = token.lstrip("-")
-    sign = -1.0 if token.startswith("-") else 1.0
-    readings: list[str] = []
-    if "," in plain and "." in plain:
-        italian = plain.rfind(",") > plain.rfind(".")
-        readings.append(
-            plain.replace(".", "").replace(",", ".") if italian else plain.replace(",", "")
-        )
-    elif "," in plain:
-        if plain.count(",") == 1:
-            readings.append(plain.replace(",", "."))
-        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", plain):
-            readings.append(plain.replace(",", ""))
-    else:
-        readings.append(plain.replace(".", ""))
-    out: list[float] = []
-    for r in readings:
+    out: set[str] = set()
+    for _, text in results:
         try:
-            out.append(sign * float(r))
-        except ValueError:
-            continue
+            texts = _strings(json.loads(text))
+        except (json.JSONDecodeError, RecursionError):
+            texts = [text]
+        for t in texts:
+            out.update(m.group() for m in _SHOWN.finditer(t))
     return out
 
 
-def typed_figures(text: str, figures: set[float]) -> list[str]:
+def typed_figures(
+    text: str, figures: set[float], shown: set[str] | frozenset[str] = frozenset()
+) -> list[str]:
     """Figures the tools returned that are typed into code or arguments as bare literals.
 
-    A bare literal (``28299.65``) is data typed again: it is refused, and the figure is read from
-    the tool's result (``fromTool``) or a placeholder. A figure written for a reader, with grouped
-    thousands or a decimal comma (``28.299,65``, ``28,299.65``), whose value is one the tools
-    returned, is that figure shown as the person reads it: it is accepted, and so are the digits
-    inside it. A number the tools did not return is never a match.
+    A bare literal (``28299.65``, ``28_299.65``) is data typed again: it is refused, and the
+    figure is read from the tool's result (``fromTool``) or a placeholder. A figure written for a
+    reader, with grouped thousands or a decimal comma (``28.299,65``, ``28,299.65``), is not a
+    literal: it is accepted, though the pieces inside it (``28.299``) are still checked on their
+    own, as literals. A number the tools wrote that way in their own text (``shown``) is accepted
+    whole when it is quoted as they wrote it. A number the tools did not return is never a match.
 
     Args:
         text: The code, or the arguments as JSON.
         figures: The numbers this turn's application tools returned.
+        shown: The numbers the tools wrote for a reader (``shown_by_tools``).
 
     Returns:
         The typed figures, as written (at most ten).
     """
     if not figures or not text:
         return []
-    shown = [
-        m.span()
-        for m in _SHOWN.finditer(text)
-        # 1.234 is also the literal 1.234, which stays checked as one.
-        if not re.fullmatch(r"-?\d+\.\d+", m.group())
-        and any(v in figures for v in _shown_values(m.group()))
-    ]
+    text = _ESCAPE.sub(lambda m: " " * len(m.group()), text)
+    quoted: list[tuple[int, int]] = []
+    for m in _SHOWN.finditer(text):
+        tok = m.group()
+        if tok in shown:
+            quoted.append(m.span())
     found: list[str] = []
+    for m in _UNDERSCORED.finditer(text):
+        tok = m.group()
+        if _significant(tok.replace("_", "")) and float(tok.replace("_", "")) in figures:
+            found.append(tok)
     for m in _LITERAL.finditer(text):
         start, end = m.span()
-        if any(a <= start and end <= b for a, b in shown):
+        if any(a <= start and end <= b for a, b in quoted):
             continue
         tok = m.group()
         try:
@@ -670,7 +698,7 @@ async def run_code(
             ok=False, text=parsed, attrs={**base, "type": "code", "outcome": "error"}
         )
     code, files = parsed
-    typed = typed_figures(code, call.figures or set())
+    typed = typed_figures(code, call.figures or set(), shown_by_tools(call.results))
     if typed:
         return CodeOutcome(
             ok=False,

@@ -235,6 +235,8 @@ def test_references_placeholders_and_functions(tmp_path: Path) -> None:
     assert data.value("max(sales.json:regions.units, sales.json:totals.orders)") == 5120
     assert data.value("avg(sales.json:totals.units, sales.json:totals.orders)") == 11731
     assert data.value("count(sales.json:regions, sales.json:months)") == 17
+    (tmp_path / "n.json").write_text(json.dumps({"a": [1, 2], "b": 3, "n": None}), encoding="utf-8")
+    assert data.value("count(n.json:a, n.json:b, n.json:n)") == 3
     assert data.value(
         "sum(diff(sales.json:totals.revenue, sales.json:totals.previous), sales.json:totals.units)"
     ) == pytest.approx(4567890.12 - 4102345.67 + 18342)

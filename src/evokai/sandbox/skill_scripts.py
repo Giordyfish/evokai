@@ -32,6 +32,7 @@ from evokai.sandbox.tool import (
     compose,
     parse_files,
     run_options,
+    shown_by_tools,
     typed_figures,
 )
 
@@ -241,7 +242,7 @@ async def run_script(
             text=f"A file may not be named {ARGS_FILE} or skill-*.",
             attrs={**base, "outcome": "error"},
         )
-    typed = typed_figures(args_json, call.figures or set())
+    typed = typed_figures(args_json, call.figures or set(), shown_by_tools(call.results))
     if typed:
         return CodeOutcome(
             ok=False,
