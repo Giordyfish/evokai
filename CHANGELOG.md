@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
 ### Added
 
 - `<evokai-chat>`: `regenerate="off"` (React `regenerate={false}`) hides the regenerate button under the last answer;
