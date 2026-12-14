@@ -8,6 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- `<evokai-chat>`: `steps="compact"` (React `steps="compact"`) shows a turn's steps as one line: while it runs, the
+  step in progress under a closed button over the earlier ones («3 steps», «3 passaggi»; texts `stepOne`,
+  `stepsCount`); once it ends, only the button, above the answer. The button opens the whole list (folded counts,
+  states and page moves), with `aria-expanded`. Parts `steps`, `steps-toggle`, `steps-list`. Off by default: every
+  step keeps its line.
+
+### Fixed
+
+- `<evokai-chat>`: a step that was running when the person stopped the turn says «stopped» («interrotto», text
+  `toolStopped`, `data-status="stopped"`, new `ToolStatus` value set by the client) instead of «failed».
+- `ui_navigate` to the page the person is already on (the page context's path, or the page this turn last opened)
+  draws no navigation line and tells the model the person is there. A new conversation started on a page an earlier
+  one had opened showed a move to it that never happened: the model read the path in the page context and opened it.
+  The application's `onNavigate` is not called for it either (an agent can no longer "reopen" the page to refresh it).
+  A hash route is compared only with a page the turn opened (the page context has no hash).
+
+### Changed
+
+- TypeScript: `ToolStatus` gains `stopped`, and `Strings` gains `toolStopped`, `stepOne` and `stepsCount`. A switch
+  over every status, or a complete `Strings` written by hand, needs the new entries (`Partial<Strings>` overrides are
+  unaffected).
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

@@ -85,3 +85,83 @@ describe('<evokai-chat>: steps', () => {
     expect(lines[1]!.dataset.status).toBe('done')
   })
 })
+
+describe('<evokai-chat>: steps="compact"', () => {
+  async function mounted(turn: unknown[], attrs: Record<string, string>) {
+    const evokai = fakeEvokai([turn as never])
+    const el = document.createElement('evokai-chat') as EvokaiChatElement
+    el.fetcher = evokai.fetch
+    el.setAttribute('base-url', 'https://agents.test/agent')
+    el.setAttribute('token-url', '/api/agent/token')
+    el.setAttribute('locale', 'it')
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+    // The page handles the move (no real navigation in the test).
+    el.addEventListener('navigate', (e) => e.preventDefault())
+    el.toolLabels = { registry_list: 'Scorro l’anagrafica', agencies: 'Leggo il cruscotto' }
+    document.body.append(el)
+    await tick()
+    const $ = (sel: string) => el.shadowRoot!.querySelector<HTMLElement>(sel)
+    const $$ = (sel: string) => [...el.shadowRoot!.querySelectorAll<HTMLElement>(sel)]
+    $('.launcher')!.click()
+    await until(() => $('textarea'))
+    const box = $('textarea') as HTMLTextAreaElement
+    box.value = 'Contratti di novembre'
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    return { $, $$ }
+  }
+  const steps = [
+    { type: 'tool', name: 'agencies', status: 'start' },
+    { type: 'tool', name: 'agencies', status: 'done' },
+    { type: 'navigate', path: '/backend/registry' },
+    { type: 'tool', name: 'registry_list', status: 'start' },
+    { type: 'tool', name: 'registry_list', status: 'done' },
+    { type: 'tool', name: 'registry_list', status: 'start' },
+    { type: 'tool', name: 'registry_list', status: 'done' },
+    { type: 'tool', name: 'skill_run', status: 'start' },
+  ]
+  const shown = (el: HTMLElement) => !el.closest('[hidden]')
+
+  test('while the turn runs: the step in progress, the earlier ones behind a closed button that opens them', async () => {
+    const { $, $$ } = await mounted([...steps, { type: 'hang' }], { steps: 'compact' })
+    await until(() => $$('[part~="tool"]').some((l) => l.dataset.tool === 'skill_run'))
+    const toggle = $('[part~="steps-toggle"]') as HTMLButtonElement
+    expect(toggle.tagName).toBe('BUTTON')
+    expect(toggle.textContent).toBe('3 passaggi')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect($(`#${toggle.getAttribute('aria-controls')}`)!.hidden).toBe(true)
+    const visible = $$('[part~="tool"], [part~="navigation"]').filter(shown)
+    expect(visible.map((l) => l.textContent)).toEqual(['Preparo il file…'])
+    expect(visible[0]!.dataset.status).toBe('start')
+    toggle.click()
+    await tick()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const listed = [...$(`#${toggle.getAttribute('aria-controls')}`)!.children].map((l) => l.textContent)
+    expect(listed).toEqual(['Leggo il cruscotto', '→ /backend/registry', 'Scorro l’anagrafica · 2 volte'])
+  })
+
+  test('once the turn ends, every step is in the closed list above the answer', async () => {
+    const { $, $$ } = await mounted([...steps, { type: 'tool', name: 'skill_run', status: 'done' }, { type: 'text', delta: 'Ecco il file.' }], { steps: 'compact' })
+    await until(() => $('.panel')!.textContent!.includes('Ecco il file.'))
+    await until(() => !$('[part~="stop-button"]'))
+    const toggle = $('[part~="steps-toggle"]') as HTMLButtonElement
+    expect(toggle.textContent).toBe('4 passaggi')
+    expect($$('[part~="tool"], [part~="navigation"]').filter(shown)).toEqual([])
+    const block = $('[part~="steps"]')!
+    const answer = [...$$('p')].find((x) => x.textContent === 'Ecco il file.')!
+    expect(block.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('without it, every step keeps its own line', async () => {
+    const { $, $$ } = await mounted([...steps, { type: 'tool', name: 'skill_run', status: 'done' }, { type: 'text', delta: 'Ecco il file.' }], {})
+    await until(() => $('.panel')!.textContent!.includes('Ecco il file.'))
+    expect($('[part~="steps-toggle"]')).toBeNull()
+    expect($$('[part~="tool"], [part~="navigation"]').map((l) => l.textContent)).toEqual([
+      'Leggo il cruscotto',
+      '→ /backend/registry',
+      'Scorro l’anagrafica · 2 volte',
+      'Preparo il file',
+    ])
+  })
+})

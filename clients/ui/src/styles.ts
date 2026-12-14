@@ -168,6 +168,14 @@ a.src-title:hover{text-decoration:underline;color:var(--ek-brand)}
 .tool.error i{background:var(--ek-danger)}
 .tool.args i{background:var(--ek-accent);animation:ekblink 1s ease-in-out infinite}
 .tool.skipped{opacity:.7}
+.tool.stopped i{background:none;box-shadow:inset 0 0 0 1.5px var(--ek-s1)}
+.tsteps{display:flex;flex-direction:column;gap:6px}
+.tsteps-toggle{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:2px 0;border:0;background:none;color:var(--ek-s1);font:inherit;font-size:12.5px;cursor:pointer}
+.tsteps-toggle::before{content:'';width:0;height:0;border-left:4px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.tsteps-toggle[aria-expanded=true]::before{transform:rotate(90deg)}
+.tsteps-toggle:focus-visible{outline:2px solid var(--ek-accent);outline-offset:2px;border-radius:4px}
+.tsteps-list{display:flex;flex-direction:column;gap:6px;padding-left:10px;border-left:1px solid var(--ek-border)}
+.tsteps-list[hidden]{display:none}
 .tool{flex-wrap:wrap}
 .tool-args{flex-basis:100%;margin-left:14px;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ek-subtle);overflow-wrap:anywhere;white-space:pre-wrap}
 .reasoning{font-size:12px;color:var(--ek-subtle)}

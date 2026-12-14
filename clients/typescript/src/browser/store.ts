@@ -725,10 +725,10 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
       if (state.currentTurn?.turnId !== action.turnId) return state
       const messages = mapMessages(state.messages, (m) => {
         if (m.turnId !== action.turnId || m.role !== 'assistant') return m
-        // What was still being written never ran; what was running was cut (the service answers it as interrupted).
+        // What was still being written never ran; what was running was cut: `stopped` (the service answers it as interrupted).
         const parts = m.parts
           .filter((p) => !unfinished(p))
-          .map((p) => (p.kind === 'tool' && !p.client && p.status === 'start' ? { ...p, status: 'error' as const } : p))
+          .map((p) => (p.kind === 'tool' && !p.client && p.status === 'start' ? { ...p, status: 'stopped' as const } : p))
         return { ...m, parts, interrupted: true }
       }).filter((m) => m.role === 'user' || m.parts.length > 0 || m.local !== undefined)
       // The service decides again with the stopped turn's `done`: until then nothing can be edited or regenerated.

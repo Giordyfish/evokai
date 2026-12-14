@@ -56,6 +56,8 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   regenerate?: boolean
   /** `always`: every question card has a field for an answer of the person's own (`free-answer`). */
   freeAnswer?: 'agent' | 'always'
+  /** `compact`: only the step in progress shows, the earlier ones in a collapsed list (`steps`). */
+  steps?: 'all' | 'compact'
   position?: 'bottom-right' | 'bottom-left'
   /** The key that with Ctrl/⌘ toggles the panel (default `j`; `none`). */
   shortcut?: string
@@ -88,6 +90,7 @@ function attrs(p: Props): Record<string, string | undefined> {
     voice: p.voice === false ? 'off' : undefined,
     regenerate: p.regenerate === false ? 'off' : undefined,
     'free-answer': str(p.freeAnswer),
+    steps: str(p.steps),
     unstyled: p.unstyled ? '' : undefined,
     for: str(p.for),
     theme: typeof p.theme === 'string' ? p.theme : undefined,
