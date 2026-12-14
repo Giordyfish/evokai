@@ -574,6 +574,19 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         "last.json": {"count": 3, "next": None, "results": rows},
         "forecast.json": {"next": 172928, "months": rows},  # a next that is no page link
         "cursor.json": {"data": {"nextCursor": "abc", "rows": rows}},
+        # A list wrapped below the paging, Microsoft Graph, AWS, a paging object, and an object
+        # of objects.
+        "wrapped.json": {"nextCursor": "x", "result": {"items": rows}},
+        "graph.json": {"value": rows, "@odata.nextLink": "https://graph/x?$skiptoken=1"},
+        "aws.json": {"Items": rows, "NextToken": "t"},
+        "paging.json": {"data": rows, "paging": {"next": "https://x/api?after=abc"}},
+        "keyed.json": {"nextCursor": "x", "items": {"a": {"n": 1}, "b": {"n": 2}}},
+        # Whole lists whatever the next offset says, the end of a cursor, and next that is no link.
+        "filled.json": {"total": 3, "offset": 0, "limit": 50, "nextOffset": 50, "rows": rows},
+        "past.json": {"total": 80, "offset": 50, "nextOffset": 80, "rows": rows},
+        "zero.json": {"next_cursor": 0, "rows": rows},
+        "invoice.json": {"total": 1250.5, "next": "2027-01-15", "items": rows},
+        "linked.json": {"page": "/backend/x", "next": "Tocca a te", "items": rows},
     }
     for name, value in files.items():
         (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
@@ -584,11 +597,19 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         "more.json:items",
         "drf.json:results",
         "cursor.json:data.rows",
+        "wrapped.json:result.items",
+        "graph.json:value",
+        "aws.json:Items",
+        "paging.json:data",
+        "keyed.json:items",
     ):
         with pytest.raises(d.DocError, match=r"one page of a list that goes on .*\"calls\""):
             data.ref(ref)
-    with pytest.raises(d.DocError, match=r"nextOffset: 3"):
+    with pytest.raises(d.DocError, match=r"\(3 rows of 78; nextOffset: 3\).*tool's filters"):
         data.rows("page.json:rows")
+    for whole in ("filled", "past", "zero", "invoice", "linked"):
+        ref = f"{whole}.json:" + ("items" if whole in ("invoice", "linked") else "rows")
+        assert len(data.rows(ref)) == 3, whole
     with pytest.raises(d.DocError, match=r"one page"):
         data.value("sum(page.json:rows.amount)")
     # The joined pages, the last page, a list with no paging and one item of a page are fine.
@@ -608,7 +629,9 @@ def test_an_excel_from_one_page_is_not_written(tmp_path: Path) -> None:
     _lay_out(standard("excel"), tmp_path, {"page1.json": json.dumps(page)})
     r = _run(tmp_path, {"filename": "Contratti", "sheets": [{"source": "page1.json:rows"}]})
     assert r.returncode != 0
-    assert "page1.json:rows is one page of a list that goes on (nextOffset: 50)" in r.stderr
+    assert "page1.json:rows is one page of a list that goes on (1 of 78 rows; nextOffset: 50)" in (
+        r.stderr
+    )
     assert '"calls": [1, 2, ...]' in r.stderr
     assert not list((tmp_path / "output").glob("*"))
     joined = {**page, "nextOffset": None}

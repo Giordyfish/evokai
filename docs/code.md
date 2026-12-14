@@ -133,11 +133,13 @@ page before (pages that overlap, or one read twice) are kept once; rows that rep
 stay. At most 20 calls, all of the same application tool in the same turn: the provenance is the one of a single call,
 and the output of `code_run` is never a source. `call` and `calls` together, results that are not JSON, have no list in
 common or are too large for one file together are an error the model reads. The document skills say so in their
-workflow, and their scripts refuse a list read from one page of a longer one: a reference that takes a list out of a
-result that still has a next offset, a cursor or a next page (`nextOffset`, `nextCursor`, `nextPage`, `hasMore: true`,
-or `next` beside `count`, `total`, `offset` or `limit`) stops the script with an error that points to `calls`, so no
-document is written from part of a list. One item of a page (`rows[0]`) and the page's own figures (`total`) can still
-be read.
+workflow, and their scripts refuse a list read from one page of a longer one: a reference that takes rows out of a
+result that still has a next page stops the script with an error that points to `calls` (and, for a list too long for
+that, to the tool's filters), so no document is written from part of a list. A next page is `nextOffset`, `nextCursor`,
+`nextPage`, `nextPageToken`, `NextToken`, `continuationToken`, `nextLink` or `@odata.nextLink`; `hasMore` or
+`IsTruncated` true; or a `next` link beside a page number or count; on the list's object, on one that wraps it, or in
+its `paging`, `pagination`, `links` or `meta`. A page that holds every row (`offset` plus its rows reach `total`) and a
+cursor of 0 are the end. One item of a page (`rows[0]`) and the page's own figures (`total`) can still be read.
 
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
 into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),

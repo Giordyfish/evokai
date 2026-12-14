@@ -1052,7 +1052,7 @@ def test_the_pages_of_a_list_are_one_file() -> None:
         ("t", json.dumps({"rows": ["y" * 600_000]})),
     ]
     large = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], big)
-    assert isinstance(large, str) and "two or more files" in large
+    assert isinstance(large, str) and "too long for one document" in large
     # Only this turn's calls of that tool: never another tool's, never a call that was not made.
     missing = one(calls=[1, 4])
     assert isinstance(missing, str) and "called 3 time(s)" in missing and "every page" in missing
