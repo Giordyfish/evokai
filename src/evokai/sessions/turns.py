@@ -2123,7 +2123,8 @@ class TurnEngine:
                     async for node in ar:
                         if Agent.is_model_request_node(node):
                             filt = guard.output_filter(
-                                clean=run.markup.clean if run.markup else None
+                                clean=run.markup.clean if run.markup else None,
+                                open_markup=run.markup.open_at if run.markup else None,
                             )
                             live = LiveStep(
                                 guard,

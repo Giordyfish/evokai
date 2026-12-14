@@ -335,7 +335,7 @@ class RedTeamService:
             toolbox = await svc.mcp.toolbox(app.id, grants.restrict(agent), plain, grants)
             mutating = set(toolbox.mutating())
         return Context(
-            prompt_shingles=output.shingles(instructions),
+            prompt_shingles=output.prompt_shingles(instructions),
             link_domains=domains,
             mutating=mutating,
             known_secrets=svc.guard.known_secrets,

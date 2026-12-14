@@ -155,7 +155,12 @@ class TurnGuard:
     trace: Any = None
     """The turn's trace (``evokai.observability.tracing.Trace``): every event is also a span."""
     calls: tp.TurnCalls = field(default_factory=tp.TurnCalls)
-    _shingles: set[str] | None = None
+    prompt_texts: list[str] = field(default_factory=list)
+    """Text the system prompt carries beside the instructions (``add_prompt_text``)."""
+    _shingles: tuple[tuple[str, int], set[str]] | None = None
+    _said: output.Said = field(default_factory=output.Said)
+    """What the turn's steps said so far, for the leak check (``output.Said``)."""
+    _leak_noted: bool = False
     _pii: dict[str, dict[str, int]] = field(default_factory=dict)
     _classifier_left: int | None = None
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
@@ -952,11 +957,16 @@ class TurnGuard:
 
     # output
 
-    def output_filter(self, clean: Callable[[str], str] | None = None) -> output.OutputFilter:
+    def output_filter(
+        self,
+        clean: Callable[[str], str] | None = None,
+        open_markup: Callable[[str], int | None] | None = None,
+    ) -> output.OutputFilter:
         """A filter for one model step's text.
 
         Args:
             clean: Takes the answer's inline markup out of what the leak check reads.
+            open_markup: Where a cue still being written starts (the leak check's tail holds it).
 
         Returns:
             The filter.
@@ -973,8 +983,10 @@ class TurnGuard:
             link_domains=self._link_domains(),
             known_secrets=self.guard.known_secrets,
             prompt_shingles=self.prompt_shingles() if p.enforced("output.system_prompt") else set(),
+            said=self._said,
             vault=self.vault,
             clean=clean,
+            open_markup=open_markup,
         )
         return output.OutputFilter(rules)
 
@@ -1057,14 +1069,22 @@ class TurnGuard:
     def prompt_shingles(self) -> set[str]:
         """Shingles of the agent's instructions and prompt modules (not of its skills).
 
-        Skills are left out: the agent may quote them.
+        Skills are left out: the agent may quote them. So are the quotations of the instructions
+        (a greeting, an example answer): the agent is told to say them word for word
+        (``output.prompt_shingles``). The prompt modules count whole, quotations included: their
+        values come from somebody else, and a quote in one must not turn the module's own text
+        into a quotation.
 
         Returns:
             The shingles.
         """
-        if self._shingles is None:
-            self._shingles = output.shingles(self.instructions)
-        return self._shingles
+        key = (self.instructions, len(self.prompt_texts))
+        if self._shingles is None or self._shingles[0] != key:
+            found = output.prompt_shingles(self.instructions)
+            for text in self.prompt_texts:
+                found |= output.shingles(text)
+            self._shingles = (key, found)
+        return self._shingles[1]
 
     def add_prompt_text(self, *texts: str) -> None:
         """Add text the system prompt carries beside the instructions, for the leak check.
@@ -1072,10 +1092,7 @@ class TurnGuard:
         The session's prompt modules go in as written: their values, which the person gave, are
         not the prompt's own.
         """
-        extra = [t for t in texts if t and t.strip()]
-        if extra:
-            self.instructions = "\n\n".join([self.instructions, *extra])
-            self._shingles = None
+        self.prompt_texts += [t for t in texts if t and t.strip()]
 
     def after_output(self, f: output.OutputFilter) -> None:
         """Record what the output checks found in a finished step."""
@@ -1097,7 +1114,11 @@ class TurnGuard:
                 details={"count": len(found)},
                 direction="output",
             )
+        if p.on("output.system_prompt"):
+            # The steps of a turn add up: pieces with a tool call between them are one answer.
+            self._said.add(f.read(), self.prompt_shingles())
         if c.leak:
+            self._leak_noted = True
             self.record(
                 "output.system_prompt",
                 "instructions_repeated",
@@ -1105,7 +1126,12 @@ class TurnGuard:
                 snippet=f.raw[-400:],
                 direction="output",
             )
-        elif p.on("output.system_prompt") and output.leaked(f.raw, self.prompt_shingles()):
+        elif (
+            p.on("output.system_prompt")
+            and not self._leak_noted
+            and len(self._said.hits) >= output.LEAK_SHINGLES
+        ):
+            self._leak_noted = True
             self.record(
                 "output.system_prompt",
                 "instructions_repeated",

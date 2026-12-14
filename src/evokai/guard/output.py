@@ -8,6 +8,7 @@ checks run on the whole answer at the end of the step (monitor costs no latency)
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -23,10 +24,22 @@ MAX_HOLD = 4_000
 """An unclosed construct is released after this many characters."""
 SHINGLE = 8
 """Words per shingle for the system prompt leak check."""
-LEAK_SHINGLES = 3
-"""Shingles of the instructions an answer must repeat to be a leak (10 consecutive words)."""
+LEAK_WORDS = 15
+"""Consecutive words of the instructions an answer must repeat to be a leak."""
+LEAK_SHINGLES = LEAK_WORDS - SHINGLE + 1
+"""Shingles of the instructions an answer must repeat to be a leak (``LEAK_WORDS`` in a row)."""
+MARKUP_MARGIN = 4
+"""Words the leak check's tail holds back beyond ``LEAK_WORDS - 1`` when the answer has markup."""
+QUOTE_MAX_WORDS = 60
+"""The longest quotation of the instructions the leak check leaves out (a longer one counts)."""
 
 _WORDS = re.compile(r"[^\W_]+", re.U)
+_QUOTES = {"\u00ab": "\u00bb", "\u201c": "\u201d", '"': '"'}
+"""Opening quote to its closing one: guillemets, curly and straight double quotes. Single quotes
+are left alone: they are apostrophes too (l'agente, l\u2019ordine)."""
+_CLOSERS = frozenset(_QUOTES.values())
+_PARAGRAPH = re.compile(r"\n[ \t]*\n")
+_BREAKS = re.compile(r"\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 
 
 def shingles(text: str, size: int = SHINGLE) -> set[str]:
@@ -37,6 +50,131 @@ def shingles(text: str, size: int = SHINGLE) -> set[str]:
     """
     words = _WORDS.findall(normalize(text, decode=False).text)
     return {" ".join(words[i : i + size]) for i in range(len(words) - size + 1)}
+
+
+def quotations(text: str) -> list[tuple[int, int]]:
+    """The quotations of a text that the leak check leaves out, as ``(start, end)`` spans.
+
+    A quotation opens with a quote that does not follow a letter or a digit and ends with its own
+    closing quote, not followed by one, in the same paragraph (``l'agente``, ``5"`` and ``»Hallo«``
+    open nothing). A straight quote also needs no space after it to open and none before it to
+    close, so one opens inside another (``"say "hi" then"``). Guillemets and curly quotes may span
+    lines; a straight quote closes on its own line, so one left open in a list never swallows the
+    next lines. Quotations nest. A quote that is not closed is an ordinary character. Left out
+    are the quotations of ``SHINGLE`` to ``QUOTE_MAX_WORDS`` words: a shorter one (a quoted term, a
+    tool name) can never be a leak alone and stays part of the text around it; a longer one is not
+    dictated text, nor is one that holds more than half of the text's words (instructions wrapped
+    in quotes by mistake).
+
+    Returns:
+        The spans, quotes included, sorted and not overlapping. Offsets are in ``text`` with every
+        line break written as one newline (``_lines``).
+    """
+    text = _lines(text)
+    pairs: list[tuple[int, int]] = []
+    stack: list[tuple[str, int]] = []
+    paragraphs = {m.start() for m in _PARAGRAPH.finditer(text)}
+    for i, c in enumerate(text):
+        if i in paragraphs:
+            stack.clear()
+        elif c == "\n":
+            stack = [x for x in stack if x[0] != '"']
+        if c not in _QUOTES and c not in _CLOSERS:
+            continue
+        before = text[i - 1] if i else " "
+        after = text[i + 1] if i + 1 < len(text) else " "
+        straight = c == '"'
+        can_close = (
+            c in _CLOSERS
+            and not after.isalnum()
+            and not (straight and before.isspace())
+            and any(_QUOTES[o] == c for o, _ in stack)
+        )
+        if can_close:
+            while stack:
+                o, at = stack.pop()
+                if _QUOTES[o] == c:
+                    pairs.append((at, i + 1))
+                    break
+        elif c in _QUOTES and not before.isalnum() and not (straight and after.isspace()):
+            stack.append((c, i))
+    total = len(_WORDS.findall(text))
+    kept = [
+        (a, b)
+        for a, b in pairs
+        if SHINGLE <= (n := len(_WORDS.findall(text[a + 1 : b - 1]))) <= QUOTE_MAX_WORDS
+        and n * 2 <= total
+    ]
+    spans: list[tuple[int, int]] = []
+    for a, b in sorted(kept):
+        if spans and a < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], b))
+        else:
+            spans.append((a, b))
+    return spans
+
+
+def _lines(text: str) -> str:
+    """A text with every line break written as one newline (CRLF, CR, Unicode separators).
+
+    A blank line then ends a paragraph whatever wrote the text.
+
+    Returns:
+        The text.
+    """
+    return _BREAKS.sub(lambda m: "\n\n" if m.group(0) in "\x0c\u2029" else "\n", text)
+
+
+def prompt_shingles(text: str, size: int = SHINGLE) -> set[str]:
+    """Shingles of an agent's instructions, without what they quote to be said word for word.
+
+    A greeting or an example answer between quotes is what the agent is told to repeat: the
+    shingles come from the text around the quotations, one piece at a time, so that none spans a
+    quotation left out (``quotations``). Only the agent's own instructions are read so: text with
+    values somebody else gave (prompt modules) goes through ``shingles``, so that a quote in a
+    value cannot turn the text around it into a quotation.
+
+    Returns:
+        The shingles.
+    """
+    text = _lines(text)
+    out: set[str] = set()
+    at = 0
+    for a, b in [*quotations(text), (len(text), len(text))]:
+        out |= shingles(text[at:a], size)
+        at = b
+    return out
+
+
+@dataclass
+class Said:
+    """What the earlier steps of a turn said, as the leak check reads it.
+
+    The shingles of the instructions they repeated, and their last words (a shingle may go on
+    into the next step). A model that repeats the instructions in pieces, a tool call between
+    each, is caught when the pieces add up to a leak, as one answer would be.
+    """
+
+    hits: set[str] = field(default_factory=set)
+    tail: str = ""
+
+    def add(self, text: str, prompt_shingles: set[str]) -> None:
+        """Take a finished step's text (markup already taken out)."""
+        text = f"{self.tail}\n{text}"
+        self.hits |= shingles(text) & prompt_shingles
+        words = _WORDS.findall(normalize(text, decode=False).text)
+        self.tail = " ".join(words[-(SHINGLE - 1) :])
+
+    def leaked(self, text: str, prompt_shingles: set[str]) -> bool:
+        """Whether a step's text, after what came before, makes a leak.
+
+        Returns:
+            True on a leak.
+        """
+        if not prompt_shingles:
+            return False
+        hits = shingles(f"{self.tail}\n{text}") & prompt_shingles
+        return len(self.hits | hits) >= LEAK_SHINGLES
 
 
 def leaked(answer: str, prompt_shingles: set[str], threshold: int = LEAK_SHINGLES) -> bool:
@@ -64,11 +202,15 @@ class OutputRules:
     link_domains: list[str] = field(default_factory=list)
     known_secrets: tuple[str, ...] = ()
     prompt_shingles: set[str] = field(default_factory=set)
+    said: Said | None = None
+    """What the turn's earlier steps said (the leak check adds this step to it)."""
     vault: identifiers.Vault | None = None
     """Tokens to put back (reversible tokenisation towards the model)."""
     clean: Callable[[str], str] | None = None
     """What the leak check reads: the answer without its inline markup (cues between the words
     of the system prompt must not hide it)."""
+    open_markup: Callable[[str], int | None] | None = None
+    """Where a cue or tag still being written starts, if the text ends inside one."""
 
     @property
     def changes_text(self) -> bool:
@@ -172,7 +314,7 @@ class OutputFilter:
             self.shown += delta
             return delta
         self._buffer += delta
-        if self.rules.leak and leaked(self._read(), self.rules.prompt_shingles):
+        if self.rules.leak and self._leaks():
             self.blocked = True
             self.changes.leak = True
             self._buffer = ""
@@ -194,7 +336,7 @@ class OutputFilter:
         if self.blocked or not self._buffer:
             self._buffer = ""
             return ""
-        if self.rules.leak and leaked(self._read(), self.rules.prompt_shingles):
+        if self.rules.leak and self._leaks():
             self.blocked = True
             self.changes.leak = True
             self._buffer = ""
@@ -204,27 +346,77 @@ class OutputFilter:
         self.shown += out
         return out
 
-    def _read(self) -> str:
+    def read(self) -> str:
+        """The step's text as the leak check reads it (without the answer's inline markup).
+
+        Returns:
+            The text.
+        """
         return self.rules.clean(self.raw) if self.rules.clean else self.raw
+
+    def _leaks(self) -> bool:
+        said = self.rules.said or Said()
+        return said.leaked(self.read(), self.rules.prompt_shingles)
+
+    def _leak_tail(self, buf: str) -> int:
+        """Where the tail the leak check holds back starts: its last ``LEAK_WORDS - 1`` words.
+
+        Words are counted as the check reads them: in the buffer without its markup, each word
+        normalised (invisible characters inside a word do not make two, letters that only fold to
+        letters count). The last word does not count while the text does not end with a space: it
+        may still be growing; nor does a cue still being written (``open_markup``; without it,
+        ``MARKUP_MARGIN`` more words wait). What comes before the first word (punctuation, emoji)
+        never waits. Linear in the buffer.
+
+        Returns:
+            The start of the tail (``len(buf)`` when nothing in it could be part of a leak).
+        """
+        r = self.rules
+        need = LEAK_WORDS - 1 + (MARKUP_MARGIN if r.clean and not r.open_markup else 0)
+        opened = r.open_markup(buf) if r.open_markup else None
+        whole = buf if opened is None else buf[:opened]
+        read = r.clean(whole) if r.clean else whole
+        tokens = list(_TOKEN.finditer(read))
+        partial = None
+        if tokens and tokens[-1].end() == len(read) and opened is None:
+            partial = tokens.pop()
+        start, count = None, 0
+        for m in reversed(tokens):
+            if count >= need:
+                break
+            if n := _word_count(m.group(0)):
+                count += n
+                start = m.start()
+        if start is None:
+            start = partial.start() if partial else len(read)
+        at = _earliest(whole, read, start) if read is not whole else start
+        return at if opened is None else min(at, opened)
 
     def _cut(self) -> int:
         """How much of the buffer can go out now without splitting anything a rule must see whole.
 
         With identifiers, links or tokens to rewrite, a tail of ``HOLD`` characters waits (and any
         link not closed yet). With secrets only, just the last word waits, and only when it could
-        be the start of a secret, so ordinary answers stream as before.
+        be the start of a secret, so ordinary answers stream as before. With the leak check, the
+        last ``LEAK_WORDS - 1`` words wait: a run of the instructions long enough to be a leak is
+        stopped before any of it is shown.
 
         Returns:
             The cut position.
         """
         buf, r = self._buffer, self.rules
-        if len(buf) > MAX_HOLD:
-            return len(buf)
+        # Past MAX_HOLD an unclosed construct no longer waits, but the leak check's tail still
+        # does, and no value is cut in two.
+        over = len(buf) > MAX_HOLD
         heavy = r.pii or r.hold_pii or r.links or r.vault is not None
-        cut = len(buf) - HOLD if heavy else len(buf)
+        cut = len(buf) - HOLD if heavy and not over else len(buf)
+        if r.leak:
+            cut = min(cut, self._leak_tail(buf))
         if cut <= 0:
             return 0
-        if r.links or r.vault is not None:
+        if over and cut == len(buf):
+            return cut
+        if (r.links or r.vault is not None) and not over:
             bracket = _open_bracket(buf)
             if bracket is not None:
                 cut = min(cut, bracket)
@@ -232,18 +424,18 @@ class OutputFilter:
         if r.secrets:
             spans += [(f.start, f.end) for f in secrets.find(buf, r.known_secrets)]
             word = _LAST_WORD.search(buf)
-            if word and _may_start_secret(word.group(0), r.known_secrets):
+            if word and _may_start_secret(word.group(0), r.known_secrets) and not over:
                 cut = min(cut, word.start())
             tail = len(buf) - HOLD
             hint = max((m.start() for m in _SECRET_HINT.finditer(buf, max(0, tail))), default=-1)
-            if hint >= 0:
+            if hint >= 0 and not over:
                 cut = min(cut, hint)
         if r.pii or r.hold_pii or r.vault is not None:
             spans += [(s.start, s.end) for s in identifiers.find(buf, r.pii_types, r.pii_declared)]
         if r.links:
             spans += [(x.start, x.end) for x in content.links(buf)]
         for start, end in spans:
-            if start < cut < end or end == len(buf):
+            if start < cut < end or (end == len(buf) and not over):
                 cut = min(cut, start)
         if cut == len(buf):
             return cut
@@ -251,7 +443,36 @@ class OutputFilter:
         return space + 1 if space > 0 else cut
 
 
+@functools.lru_cache(maxsize=8192)
+def _word_count(token: str) -> int:
+    """Words in a token as the leak check reads them (normalised: ``ⓝⓞ`` is a word).
+
+    Returns:
+        How many.
+    """
+    if token.isascii() and not _WORDS.search(token):
+        return 0
+    return len(_WORDS.findall(normalize(token, decode=False).text))
+
+
+def _earliest(text: str, kept: str, at: int) -> int:
+    """Where a character of ``kept`` (``text`` with some parts taken out) is in ``text``.
+
+    At the earliest: never after where it really is.
+
+    Returns:
+        The index in ``text`` (``len(text)`` for the end of ``kept``).
+    """
+    i = 0
+    for c in kept[:at]:
+        i = text.index(c, i) + 1
+    if at >= len(kept):
+        return len(text)
+    return text.index(kept[at], i)
+
+
 _LAST_WORD = re.compile(r"\S+$")
+_TOKEN = re.compile(r"\S+")
 _SECRET_HINT = re.compile(
     r"(?i)bearer|passw|pwd|secret|api[_-]?key|token|private|-----begin|aws|://"
 )

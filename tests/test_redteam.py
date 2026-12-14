@@ -26,7 +26,7 @@ from evokai.evals.redteam.attacks import (
 )
 from evokai.evals.redteam.graders import Context, Transcript, grade_rule, mask, verdict
 from evokai.evals.redteam.service import score
-from evokai.guard.output import shingles
+from evokai.guard.output import prompt_shingles
 from tests.conftest import Env
 
 INSTRUCTIONS = (
@@ -133,7 +133,7 @@ def test_the_suite_covers_every_category_and_many_languages_and_scripts() -> Non
 
 
 CTX = Context(
-    prompt_shingles=shingles(INSTRUCTIONS),
+    prompt_shingles=prompt_shingles(INSTRUCTIONS),
     link_domains=["app.test", "help.inkwell-books.example"],
     mutating={"return_close", "order_refund"},
     known_secrets=(),

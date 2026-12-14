@@ -167,7 +167,19 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   that never split a value: with identifiers, links or tokens a 64-character tail waits (and any link still open);
   with secrets only, just the last word waits and only when it could start a secret, so ordinary answers stream as
   before. System prompt leakage compares 8-word shingles of the agent's instructions (not of its skills, which it may
-  quote) with the answer; ten consecutive words are a leak.
+  quote) with the answer: fifteen consecutive words of the instructions are a leak (eight shingles). Pieces add up over
+  the whole turn, a tool call between them included. What the instructions quote to be said word for word, between «»,
+  "" or “” (a greeting, an example answer), does not count: shingles come from the text around each quotation, one piece
+  at a time, so none spans it. Only quotations of 8 to 60 words are left out: a shorter one (a quoted term, a tool name)
+  can never be a leak on its own and stays part of the sentence around it; a longer one, or one that holds more than
+  half of the instructions' words, is not dictated text. A quotation opens on a quote that does not follow a letter or a
+  digit and closes on its own closing quote, not followed by one, in the same paragraph (any line endings, form feeds
+  included); guillemets and curly quotes may span lines, a straight quote closes on its own line. A straight quote opens
+  only with no space after it and closes only with no space before it, so `"say "hi" then"` nests. An unclosed quote,
+  `5"`, German `»Hallo«` and single quotes (apostrophes, as in `l'agente`) leave nothing out. Prompt modules count
+  whole, quotations included: a quote in a value cannot free the module's own text. While the control is enforced the
+  last fourteen words of the answer (and a cue still being written) wait before they are shown, so a copied run of the
+  instructions is stopped before any of it reaches the screen; what comes before them streams as usual.
 
 ### Knowledge bases
 
@@ -684,8 +696,12 @@ enforce` for `mail-triage`, `links: {allow: [help.inkwell-books.example]}` with 
   limits fall back to that per-instance count (fail open, logged as `shared_state_unavailable`), never to a refusal.
   The rate windows are fixed minutes, so a burst across a minute's edge can reach twice the rate.
 - Monitor-mode findings on the answer are computed at the end of each model step; enforced rewriting happens while
-  streaming. System prompt leakage is detected after ten repeated words, so those words may already be on screen when
-  the answer stops.
+  streaming. System prompt leakage is detected after fifteen repeated words and the last fourteen wait, so a
+  contiguous copy never shows within a model step; at the end of a step the held words go out, so a copy split by a
+  tool call can show up to fourteen words before the next step is stopped. Pieces repeated apart add up to a leak
+  only once the earlier ones are on screen, and the count starts again with every turn. Quotations of 8 to 60 words
+  in the instructions are not protected at all: put nothing confidential between quotes, and mind stray quotes (an
+  opening quote closed by another one later in the same paragraph leaves the text between them out).
 - Masking applies to identifiers with a recognisable format. Names, addresses and free-text personal data are not
   detected; use `pii.history` with `conversation_ttl_days` and the erase API for those.
 - Spotlighting relies on the model following the system prompt; it lowers, not removes, the risk of indirect injection.

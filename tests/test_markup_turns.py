@@ -154,16 +154,16 @@ def test_the_leak_check_reads_the_answer_without_markup() -> None:
     assert m is not None
     leaked = (
         "You {a}are {b}the {c}back {d}office {e}assistant {f}of {g}Inkwell {h}Books. "
-        "{i}Answer {j}in Italian."
+        "{i}Answer {j}in Italian, {k}briefly {l}and {m}precisely."
     )
     plain = output.OutputFilter(
-        output.OutputRules(leak=True, prompt_shingles=output.shingles(instructions))
+        output.OutputRules(leak=True, prompt_shingles=output.prompt_shingles(instructions))
     )
     plain.push(leaked)
     plain.flush()
     assert not plain.blocked  # cues between the words hide it from a check that reads them
     rules = output.OutputRules(
-        leak=True, prompt_shingles=output.shingles(instructions), clean=m.clean
+        leak=True, prompt_shingles=output.prompt_shingles(instructions), clean=m.clean
     )
     f = output.OutputFilter(rules)
     f.push(leaked)
