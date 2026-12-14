@@ -69,6 +69,38 @@ providers:
 Without a declared endpoint, `azure:<deployment>` uses `AZURE_OPENAI_ENDPOINT` (and `OPENAI_API_VERSION` for a dated
 one), with the key or Entra ID the same way.
 
+#### Chat Completions or the Responses API
+
+An agent calls its `azure:` models with Chat Completions unless it says `azure_api: responses`: then the same
+deployments, from the same endpoint or variables, are called with the Responses API (`/openai/v1/responses`, or
+`/openai/responses?api-version=...` on a dated URL; `2025-04-01-preview` or later). GPT-6 models take function tools
+together with a reasoning effort only there: on Chat Completions they refuse every effort but `none` when the request
+has tools (400 «Function tools with reasoning_effort are not supported ... in /v1/chat/completions»), and an agent
+with MCP tools always sends them.
+
+```yaml
+agents:
+  - name: helper
+    model: azure:gpt-6-luna
+    fallbacks: [azure:gpt-5.4-mini]
+    azure_api: responses                       # every azure: model of the agent, fallbacks too
+    model_settings: {openai_reasoning_effort: low}
+```
+
+Nothing is stored at the provider on either API: `store` is false on every request, no response id is reused, and
+the reasoning of a step that called tools goes back to the model in the next request of the same turn as its
+encrypted content (`include: ["reasoning.encrypted_content"]`), never as a reference to a stored response. pydantic-ai
+asks for it when it knows the model reasons, which it reads from the deployment name: name the deployment after its
+model (`gpt-6-luna`, not `luna-prod`), or a step's reasoning is not carried to the next one (Evokai logs
+`azure_responses_unknown_reasoning`). Reasoning tokens are output tokens: the usage and the cost of the call count
+them. Streaming, the fallback chain (the next model gets the same history, reasoning included) and the tool-call cap
+work as on Chat Completions; prompt caching stays automatic (cached tokens read from the usage). The agent's models of
+other providers ignore the option. Which efforts a model accepts is its own: measured on an Azure `gpt-6-luna`
+deployment (model version 2026-09-22, December 2026), `none`, `low`, `medium`, `high`, `xhigh` and `max` with function
+tools; `minimal` is refused. On a v1 `AZURE_OPENAI_ENDPOINT` the Responses API ignores `OPENAI_API_VERSION`.
+
+Source: [Azure OpenAI Responses API](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses).
+
 Sources: [Azure OpenAI API versions](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle),
 [managed identity for Azure OpenAI](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/managed-identity).
 

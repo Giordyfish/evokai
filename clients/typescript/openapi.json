@@ -105,6 +105,15 @@
               }
             ]
           },
+          "azure_api": {
+            "default": "chat",
+            "enum": [
+              "chat",
+              "responses"
+            ],
+            "title": "Azure Api",
+            "type": "string"
+          },
           "batch_tool_calls": {
             "default": false,
             "title": "Batch Tool Calls",

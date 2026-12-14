@@ -124,7 +124,7 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
     messages = ModelMessagesTypeAdapter.validate_python(body.messages)
     params = TypeAdapter(ModelRequestParameters).validate_python(body.parameters)
     settings = enforce_settings(dict(body.settings))
-    model = eng.catalog.get(name)
+    model = eng.catalog.get(name, agent.azure_api)
     response = await model.request(messages, settings, params)  # ty: ignore[invalid-argument-type]
     u = response.usage
     await svc.store.usage.record(

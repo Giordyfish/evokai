@@ -718,6 +718,13 @@ agents:
 - Both are in the admin API and in the console's agent editor (Model: Prompt cache; Skills:
   Preloaded skills). An agent that uses neither keeps the version it had before they existed.
 
+### Azure OpenAI: Chat Completions or the Responses API
+
+`azure_api: responses` calls the agent's `azure:` models (fallbacks included) with the Responses API instead of Chat
+Completions (`chat`, the default), so that a GPT-6 model can use function tools with an `openai_reasoning_effort`
+other than `none`. Storage stays off and every request carries the whole history; see
+[Azure](azure.md#chat-completions-or-the-responses-api). An agent without it keeps its version.
+
 ### Skills: files, scripts and limits
 
 A skill works like an Anthropic Agent Skill (progressive disclosure): only its name and description are in every
