@@ -46,6 +46,11 @@ export interface PanelProps {
    * question.
    */
   freeAnswer?: 'agent' | 'always' | undefined
+  /**
+   * How a turn's steps show: `all` (default) one line each; `compact` only the step in progress, the others in a
+   * collapsed list («3 passaggi») that stays above the answer.
+   */
+  steps?: 'all' | 'compact' | undefined
   logo?: string | undefined
   orb?: Partial<OrbColors> | undefined
   /** The agent asked to open a page (or a link in an answer was clicked). */
@@ -195,7 +200,7 @@ export function toolRepeats(parts: Part[], ownCard: (name: string) => boolean): 
   return out
 }
 
-/** What a tool card says after its name: running, failed, or (shown arguments) not run yet. */
+/** What a tool card says after its name: running, failed, stopped, or (shown arguments) not run yet. */
 function toolStatus(s: Strings, status: ToolPart['status']): string {
   switch (status) {
     case 'start':
@@ -208,6 +213,8 @@ function toolStatus(s: Strings, status: ToolPart['status']): string {
       return `, ${s.toolWaiting}`
     case 'skipped':
       return `, ${s.toolSkipped}`
+    case 'stopped':
+      return `, ${s.toolStopped}`
     default:
       return ''
   }
@@ -226,7 +233,15 @@ function Parts({
   p,
 }: {
   m: ChatMessage
-  p: { busy: boolean; openAsk: string | null; c: Controller; st: ControllerState; keyTarget: EventTarget | null; freeAnswer?: 'agent' | 'always' | undefined }
+  p: {
+    busy: boolean
+    openAsk: string | null
+    c: Controller
+    st: ControllerState
+    keyTarget: EventTarget | null
+    freeAnswer?: 'agent' | 'always' | undefined
+    steps?: 'all' | 'compact' | undefined
+  }
 }) {
   const { s, toolLabel, toolRenderer } = useUi()
   // A page's own card for this tool (`toolRenderers`), else the default view.
@@ -248,86 +263,134 @@ function Parts({
   }
   // The same step repeated one after another (a program calling a tool in a loop) is one line with a count.
   const repeats = toolRepeats(m.parts, (name) => !!toolRenderer?.(name))
+  const view = (part: Part, i: number): VNode | null => {
+    switch (part.kind) {
+      case 'text':
+        return <Markdown key={i} text={stripMarkup(part.text, p.st.markup)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} />
+      case 'reasoning':
+        // The model's reasoning (show_reasoning): collapsed, the answer stays in front.
+        return (
+          <details key={i} class="reasoning" part="reasoning">
+            <summary>{s.reasoning}</summary>
+            <div class="reasoning-text">{part.text}</div>
+          </details>
+        )
+      case 'tool': {
+        const { kind: _k, client: _c, ...shown } = part
+        const args = !part.client && part.args ? argsText(part.args) : ''
+        const times = repeats[i] ?? 1
+        // A repeated step: how many times it ran; running while any call runs, else stopped or failed if any was.
+        const run = m.parts.slice(i, i + times) as ToolLine[]
+        const status = run.some((x) => x.status === 'start')
+          ? 'start'
+          : run.some((x) => x.status === 'stopped')
+            ? 'stopped'
+            : run.some((x) => x.status === 'error')
+              ? 'error'
+              : part.status
+        return mine(
+          i,
+          shown,
+          <div key={i} class={`tool ${status}`} part="tool" data-tool={part.name} data-status={status} data-count={times > 1 ? times : undefined}>
+            <i aria-hidden="true" />
+            <span>
+              {label(part.name)}
+              {times > 1 ? ` · ${fill(s.toolRepeated, { n: String(times) })}` : ''}
+              {toolStatus(s, status)}
+            </span>
+            {args ? (
+              <code class="tool-args" part="tool-args">
+                {args}
+              </code>
+            ) : null}
+          </div>,
+        )
+      }
+      case 'chart':
+        return mine(i, { name: 'ui_chart', status: 'done', result: part.chart }, <ChartView key={i} chart={part.chart} />)
+      case 'diagram':
+        return mine(i, { name: 'ui_diagram', status: 'done', result: part.diagram }, <DiagramView key={i} diagram={part.diagram} />)
+      case 'file':
+        return <FileCard key={i} file={part.file} onDownload={() => p.c.session.downloadFile(part.file)} />
+      case 'ask':
+        return (
+          <AskCard
+            key={i}
+            question={part.question}
+            options={part.options}
+            multiple={part.multiple}
+            other={part.other || p.freeAnswer === 'always'}
+            answered={part.answered}
+            active={part.askId === p.openAsk}
+            disabled={p.busy}
+            keyTarget={p.keyTarget}
+            onAnswer={(labels) => void p.c.session.answer(part.askId, labels)}
+          />
+        )
+      case 'navigate':
+        return (
+          <div key={i} class="nav" part="navigation">
+            → {part.path}
+          </div>
+        )
+      case 'connect':
+        return <ConnectCard key={i} provider={part.provider} title={part.title} c={p.c} state={p.st} />
+      case 'confirm':
+        return <ConfirmCard key={i} items={part.items} why={part.why} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
+      case 'error':
+        return (
+          <div key={i} class="err" part="error" role="alert">
+            {fileError(s, part.code) ?? part.message}
+          </div>
+        )
+    }
+    return null
+  }
+  // `steps="compact"`: the steps (plain tool lines, page moves) make one block where the first one was. While the turn
+  // runs it shows the step in progress under a collapsed list of the earlier ones; once it ends, only the list.
+  const heads = m.parts.flatMap((part, i) => (repeats[i] !== 0 && p.steps === 'compact' && isStep(part, toolRenderer) ? [i] : []))
+  const turn = p.st.session.currentTurn
+  const live = !!turn && (turn.turnId ? turn.turnId === m.turnId : p.st.session.messages.at(-1)?.id === m.id)
+  const now = live ? heads.at(-1) : undefined
+  const earlier = heads.filter((i) => i !== now)
   return (
     <>
       {m.parts.map((part: Part, i) => {
         if (repeats[i] === 0) return null
-        switch (part.kind) {
-          case 'text':
-            return <Markdown key={i} text={stripMarkup(part.text, p.st.markup)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} />
-          case 'reasoning':
-            // The model's reasoning (show_reasoning): collapsed, the answer stays in front.
-            return (
-              <details key={i} class="reasoning" part="reasoning">
-                <summary>{s.reasoning}</summary>
-                <div class="reasoning-text">{part.text}</div>
-              </details>
-            )
-          case 'tool': {
-            const { kind: _k, client: _c, ...shown } = part
-            const args = !part.client && part.args ? argsText(part.args) : ''
-            const times = repeats[i] ?? 1
-            // A repeated step: how many times it ran; running while any call runs, else failed if any failed.
-            const run = m.parts.slice(i, i + times) as ToolLine[]
-            const status = run.some((x) => x.status === 'start') ? 'start' : run.some((x) => x.status === 'error') ? 'error' : part.status
-            return mine(
-              i,
-              shown,
-              <div key={i} class={`tool ${status}`} part="tool" data-tool={part.name} data-status={status} data-count={times > 1 ? times : undefined}>
-                <i aria-hidden="true" />
-                <span>
-                  {label(part.name)}
-                  {times > 1 ? ` · ${fill(s.toolRepeated, { n: String(times) })}` : ''}
-                  {toolStatus(s, status)}
-                </span>
-                {args ? (
-                  <code class="tool-args" part="tool-args">
-                    {args}
-                  </code>
-                ) : null}
-              </div>,
-            )
-          }
-          case 'chart':
-            return mine(i, { name: 'ui_chart', status: 'done', result: part.chart }, <ChartView key={i} chart={part.chart} />)
-          case 'diagram':
-            return mine(i, { name: 'ui_diagram', status: 'done', result: part.diagram }, <DiagramView key={i} diagram={part.diagram} />)
-          case 'file':
-            return <FileCard key={i} file={part.file} onDownload={() => p.c.session.downloadFile(part.file)} />
-          case 'ask':
-            return (
-              <AskCard
-                key={i}
-                question={part.question}
-                options={part.options}
-                multiple={part.multiple}
-                other={part.other || p.freeAnswer === 'always'}
-                answered={part.answered}
-                active={part.askId === p.openAsk}
-                disabled={p.busy}
-                keyTarget={p.keyTarget}
-                onAnswer={(labels) => void p.c.session.answer(part.askId, labels)}
-              />
-            )
-          case 'navigate':
-            return (
-              <div key={i} class="nav" part="navigation">
-                → {part.path}
-              </div>
-            )
-          case 'connect':
-            return <ConnectCard key={i} provider={part.provider} title={part.title} c={p.c} state={p.st} />
-          case 'confirm':
-            return <ConfirmCard key={i} items={part.items} why={part.why} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
-          case 'error':
-            return (
-              <div key={i} class="err" part="error" role="alert">
-                {fileError(s, part.code) ?? part.message}
-              </div>
-            )
-        }
+        if (!heads.includes(i)) return view(part, i)
+        if (i !== heads[0]) return null
+        return (
+          <div key={i} class="tsteps" part="steps">
+            {earlier.length ? <Steps n={earlier.length}>{earlier.map((j) => view(m.parts[j] as Part, j))}</Steps> : null}
+            {now !== undefined ? view(m.parts[now] as Part, now) : null}
+          </div>
+        )
       })}
       <Sources cites={usedCitations(m)} />
+    </>
+  )
+}
+
+/** A step of `steps="compact"`: a plain tool line (not a client tool, not drawn by the page) or a page move. */
+function isStep(part: Part, ownCard: ((name: string) => unknown) | undefined): boolean {
+  return part.kind === 'navigate' || (part.kind === 'tool' && !part.client && !ownCard?.(part.name))
+}
+
+let stepLists = 0
+
+/** The earlier steps of a turn, behind one button («3 passaggi») that opens and closes the list. */
+function Steps({ n, children }: { n: number; children: (VNode | null)[] }) {
+  const { s } = useUi()
+  const [open, setOpen] = useState(false)
+  const [id] = useState(() => `ek-steps-${++stepLists}`)
+  return (
+    <>
+      <button type="button" class="tsteps-toggle" part="steps-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        {n === 1 ? s.stepOne : fill(s.stepsCount, { n: String(n) })}
+      </button>
+      <div id={id} class="tsteps-list" part="steps-list" hidden={!open}>
+        {children}
+      </div>
     </>
   )
 }
@@ -941,7 +1004,7 @@ export function Panel(props: PanelProps): VNode {
                             </>
                           ) : (
                             <>
-                              <Parts m={m} p={{ busy, openAsk, c, st, keyTarget: props.keyTarget, freeAnswer: props.freeAnswer }} />
+                              <Parts m={m} p={{ busy, openAsk, c, st, keyTarget: props.keyTarget, freeAnswer: props.freeAnswer, steps: props.steps }} />
                               {m.regenerable && !busy && props.regenerate !== false ? (
                                 <div class="fb" part="regenerate">
                                   <button type="button" aria-label={s.regenerate} onClick={() => void c.session.regenerate()}>

@@ -8,6 +8,45 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-14
+
+### Added
+
+- `<evokai-chat>`: `steps="compact"` (React `steps="compact"`) shows a turn's steps as one line: while it runs, the
+  step in progress under a closed button over the earlier ones («3 steps», «3 passaggi»; texts `stepOne`,
+  `stepsCount`); once it ends, only the button, above the answer. The button opens the whole list (folded counts,
+  states and page moves), with `aria-expanded`. Parts `steps`, `steps-toggle`, `steps-list`. Off by default: every
+  step keeps its line.
+
+### Fixed
+
+- `<evokai-chat>`: a step that was running when the person stopped the turn says «stopped» («interrotto», text
+  `toolStopped`, `data-status="stopped"`, new `ToolStatus` value set by the client) instead of «failed».
+- `ui_navigate` to the page the person is already on (the page context's path, or the page this turn last opened)
+  draws no navigation line and tells the model the person is there. A new conversation started on a page an earlier
+  one had opened showed a move to it that never happened: the model read the path in the page context and opened it.
+  The application's `onNavigate` is not called for it either (an agent can no longer "reopen" the page to refresh it).
+  A hash route is compared only with a page the turn opened (the page context has no hash).
+- Document skills: `sum`, `avg`, `min`, `max` and `count` take several values as well as one list
+  (`sum(f:a, f:b, f:c)`). A total of separate counts in a PDF failed its first run.
+- A figure a tool returned, written for a reader in a script's `args` or in code (`28.299,65`, `28,299.65`), is accepted
+  as that figure: a deck whose slide notes quoted the month's margin was refused once. A bare literal (`28299.65`) is
+  still refused, and a number the tools did not return is never taken for theirs. A number the tools wrote for a reader
+  in their own text, quoted as they wrote it, is accepted too. A figure after an escape (`\n28299.65` in JSON) or
+  written with underscores (`28_299.65`) is now caught.
+- Document skills: `count` of several values counts no nulls.
+- `fromTool` files take `calls: [1, 2, ...]`: several calls of one application tool in the turn, joined in one file
+  (their lists key by key, in order, the rows a page repeats from the page before kept once). A list that comes in pages now goes
+  into a document whole; an Excel of 78 contracts from a tool that returns pages ended with `max_steps` and no file.
+  The skills' data reference tells the model to call every page and pass them all. The output of `code_run` is still
+  never a source.
+
+### Changed
+
+- TypeScript: `ToolStatus` gains `stopped`, and `Strings` gains `toolStopped`, `stepOne` and `stepsCount`. A switch
+  over every status, or a complete `Strings` written by hand, needs the new entries (`Partial<Strings>` overrides are
+  unaffected).
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

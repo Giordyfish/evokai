@@ -13,7 +13,9 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 // +1 KB in December 2026: files the agent made (a download card with an icon per kind, its errors, EN+IT).
 // +0.5 KB in December 2026: stop that ends the turn, question cards in rows with a free answer, steps folded with a
 // count and labels for Evokai's own tools (EN+IT).
-const BUDGET_KB = { 'index.js': 51.5, 'react.js': 52 }
+// +0.5 KB in December 2026: steps="compact" (the step in progress, the earlier ones behind a button) and stopped steps
+// (EN+IT).
+const BUDGET_KB = { 'index.js': 52, 'react.js': 52.5 }
 const CLIENT_BUDGET_KB = 60
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024

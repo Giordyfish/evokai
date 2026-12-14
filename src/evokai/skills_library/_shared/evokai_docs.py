@@ -857,14 +857,18 @@ class Data:
         if fn not in FUNCTIONS:
             raise DocError(f"unknown function {fn}(); functions: {', '.join(FUNCTIONS)}")
         if fn in ("sum", "avg", "min", "max", "count"):
-            if len(args) != 1:
+            if not args or not all(args):
                 raise DocError(
-                    f"{fn}() takes one reference to a list, like {fn}(sales.json:regions.revenue)"
+                    f"{fn}() takes a reference to a list, like {fn}(sales.json:regions.revenue), "
+                    f"or several values, like {fn}(sales.json:a, sales.json:b)"
                 )
-            raw = self.ref(args[0])
+            raws = [(self.value(a), a) for a in args]
             if fn == "count":
-                return len(raw) if isinstance(raw, (list, dict)) else 1
-            nums = _numbers(raw, args[0])
+                return sum(
+                    len(r) if isinstance(r, (list, dict)) else 0 if r is None else 1
+                    for r, _ in raws
+                )
+            nums = [n for r, a in raws for n in _numbers(r, a)]
             if not nums:
                 return None
             if fn == "sum":

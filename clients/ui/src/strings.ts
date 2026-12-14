@@ -70,6 +70,11 @@ export interface Strings {
   toolPreparing: string
   toolWaiting: string
   toolSkipped: string
+  /** After a step that was running when the person stopped the turn. */
+  toolStopped: string
+  /** The button over a turn's earlier steps (`steps="compact"`), one step and `{n}` steps. */
+  stepOne: string
+  stepsCount: string
   /** The model's reasoning, shown collapsed (`show_reasoning`). */
   reasoning: string
   /** Knowledge: the sources under an answer, a passage's page, the search tool's label. */
@@ -287,6 +292,9 @@ export const en: Strings = {
   toolPreparing: 'being prepared',
   toolWaiting: 'waiting for your confirmation',
   toolSkipped: 'not run',
+  toolStopped: 'stopped',
+  stepOne: '1 step',
+  stepsCount: '{n} steps',
   reasoning: 'Reasoning',
   sources: 'Sources',
   sourcePage: 'p. {page}',
@@ -470,6 +478,9 @@ export const it: Strings = {
   toolPreparing: 'in preparazione',
   toolWaiting: 'in attesa della tua conferma',
   toolSkipped: 'non eseguito',
+  toolStopped: 'interrotto',
+  stepOne: '1 passaggio',
+  stepsCount: '{n} passaggi',
   reasoning: 'Ragionamento',
   sources: 'Fonti',
   sourcePage: 'p. {page}',

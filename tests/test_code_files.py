@@ -35,8 +35,11 @@ from evokai.sandbox.tool import (
     SESSION_PURPOSES,
     CodeService,
     SandboxCall,
+    _join_lists,
     parse_args,
+    parse_files,
     sandbox_session_id,
+    shown_by_tools,
     typed_figures,
 )
 from tests.conftest import Env, Tool
@@ -641,7 +644,57 @@ async def test_a_read_stops_past_the_cap_even_when_the_listing_said_less() -> No
 def test_typed_figures_and_files_from_tools() -> None:
     figures = {1234567.89, 24.0, 2026.0, 4521.0}
     assert typed_figures("rows = [1234567.89, 24]", figures) == ["1234567.89"]
-    assert typed_figures("t = 'Totale 1.234.567,89 €'", figures) == ["1.234.567,89"]
+    # A figure written for a reader, Italian or English, is the figure the tool returned.
+    assert typed_figures("t = 'Totale 1.234.567,89 €'", figures) == []
+    assert typed_figures('{"notes": "Il margine è 1.234.567,89 €."}', figures) == []
+    assert typed_figures('{"notes": "Margin: 1,234,567.89."}', figures) == []
+    assert typed_figures("t = 'Punti 4.521'", figures) == []
+    # ...but the bare literal is data typed again, next to it or alone.
+    assert typed_figures("x = 1234567.89; t = '1.234.567,89 €'", figures) == ["1234567.89"]
+    assert typed_figures('{"value": 1234567.89}', figures) == ["1234567.89"]
+    # A figure written for a reader that the tools did not return is never a match, and a
+    # rounded one is not the tool's figure.
+    assert typed_figures("t = 'Totale 7.654.321,00 € o 1.234.568 €'", figures) == []
+    # 1.234 is also the literal 1.234, checked as one.
+    assert typed_figures("x = 1.234", figures | {1.234}) == ["1.234"]
+    assert typed_figures("v = [1,1234.56]", figures | {1234.56}) == ["1234.56"]
+    # The pieces inside a figure written for a reader are still literals of their own.
+    assert typed_figures("f(1,234.56)", figures | {234.56}) == ["234.56"]
+    assert typed_figures("v = [28299,65]", figures | {28299.65, 28299.0}) == ["28299"]
+    # An escape before a figure, or underscores in it, do not hide it.
+    assert typed_figures(json.dumps({"notes": "Margine:\n1234567.89"}), figures) == ["1234567.89"]
+    assert typed_figures("t = 'Totale:\\n1234567.89'", figures) == ["1234567.89"]
+    assert typed_figures("x = 1_234_567.89", figures) == ["1_234_567.89"]
+    # A number the tools wrote for a reader in their own text, quoted as they wrote it.
+    said = [("forecast", json.dumps({"text": "Dicembre previsto a 172.928 €", "v": 98.765}))]
+    pieces = figures | {172.928, 98.765}
+    assert shown_by_tools(said) == {"172.928"}
+    assert typed_figures("n = 'Dicembre previsto a 172.928 €'", pieces, shown_by_tools(said)) == []
+    assert typed_figures("n = 'previsto a 172.928 €'", pieces) == ["172.928"]
+    # A number of the JSON itself is data: never quoted text.
+    assert typed_figures("x = 98.765", pieces, shown_by_tools(said)) == ["98.765"]
+    # Nor are the cells of a CSV: they are not text for a reader.
+    csv = [("export", "id,amount\n7,1234\n1234,5678\n1.234\n")]
+    assert shown_by_tools(csv) == set()
+    # Not at the end of the text, as cells of JSON, or before a semicolon either; a number grouped
+    # beyond doubt may end a sentence or a cell.
+    assert shown_by_tools([("export", "id,amount\n7,1234\n1234,5678")]) == set()
+    assert shown_by_tools([("t", json.dumps({"rows": [["7,1234"], ["1.234.567,89"]]}))]) == {
+        "1.234.567,89"
+    }
+    assert shown_by_tools([("t", "7,1234; 8,5678")]) == set()
+    assert shown_by_tools([("t", "Margine 28.299,65.\nPunti 1.234 attivi")]) == {
+        "28.299,65",
+        "1.234",
+    }
+    cells = figures | {1234.0, 5678.0, 1.234}
+    assert typed_figures("rows = [[7,1234], [1234,5678], 1.234]", cells, shown_by_tools(csv)) == [
+        "1234",
+        "5678",
+        "1.234",
+    ]
+    # Only real escapes are blanked: a backslash before a figure does not hide it.
+    assert typed_figures("p = r'\\1234567.89'", figures) == ["1234567.89"]
     assert typed_figures("year = 2026; w = 24; x = 4521.5", figures) == []
     assert typed_figures("id = 'AG4521'", figures) == []
     results = [("orders_month", "first"), ("stock_report", "s"), ("orders_month", "second")]
@@ -939,6 +992,82 @@ async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> 
     }
 
 
+def test_the_pages_of_a_list_are_one_file() -> None:
+    def page(offset: int, rows: list[int], nxt: int | None) -> str:
+        return json.dumps({
+            "total": 5,
+            "offset": offset,
+            "nextOffset": nxt,
+            "rows": [{"contract": f"C{n}", "amount": n * 10.5} for n in rows],
+            "page": f"/list?offset={offset}",
+        })
+
+    results = [
+        ("registry_list", page(0, [1, 2], 2)),
+        ("stock_report", json.dumps({"rows": [{"contract": "X"}]})),
+        ("registry_list", page(2, [3, 4], 4)),
+        # A page that overlaps the one before (the list moved under it), and the last one.
+        ("registry_list", page(3, [4, 5], None)),
+    ]
+
+    def one(**f: Any) -> Any:
+        out = parse_files([{"name": "contracts.json", "fromTool": "registry_list", **f}], results)
+        return out if isinstance(out, str) else json.loads(out[0][1])
+
+    joined = one(calls=[1, 2, 3])
+    assert [r["contract"] for r in joined["rows"]] == ["C1", "C2", "C3", "C4", "C5"]
+    assert joined["rows"][4]["amount"] == pytest.approx(52.5)
+    # The other keys as the last call returned them: no next page.
+    assert joined["total"] == 5 and joined["nextOffset"] is None and joined["offset"] == 3
+    # In the order asked, and one call alone is that call's result as it was.
+    assert [r["contract"] for r in one(calls=[3, 1])["rows"]] == ["C4", "C5", "C1", "C2"]
+    assert one(calls=[2]) == json.loads(results[2][1])
+    # Rows repeated inside one page are the data's own, and stay.
+    twice = [("t", json.dumps([{"a": 1}, {"a": 1}])), ("t", json.dumps([{"a": 1}, {"a": 2}]))]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], twice)
+    assert not isinstance(out, str) and json.loads(out[0][1]) == [{"a": 1}, {"a": 1}, {"a": 2}]
+    # A row that repeats away from the boundary between two pages is the data's own.
+    rows = [
+        ("t", json.dumps({"rows": [{"p": "A", "amt": 10}]})),
+        ("t", json.dumps({"rows": [{"p": "B", "amt": 5}, {"p": "A", "amt": 10}]})),
+    ]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], rows)
+    assert not isinstance(out, str) and len(json.loads(out[0][1])["rows"]) == 3
+    # A page read again after another one is not at a boundary: it stays.
+    assert _join_lists([[1, 2], [3, 4], [1, 2]]) == [1, 2, 3, 4, 1, 2]
+    # The overlap is found in linear time, whatever the rows.
+    started = time.perf_counter()
+    assert len(_join_lists([[1] * 100_000, [*([1] * 99_999), 2]])) == 100_001
+    assert time.perf_counter() - started < 5
+    # The same page read twice is one page.
+    same = parse_files([{"name": "t.json", "fromTool": "t", "calls": [2, 2]}], rows)
+    assert isinstance(same, str)  # a call listed twice is a mistake
+    again = [*rows, rows[1]]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [2, 3]}], again)
+    assert not isinstance(out, str) and len(json.loads(out[0][1])["rows"]) == 2
+    both = one(call=1, calls=[1, 2])
+    assert isinstance(both, str) and "not both" in both
+    big = [
+        ("t", json.dumps({"rows": ["x" * 600_000]})),
+        ("t", json.dumps({"rows": ["y" * 600_000]})),
+    ]
+    large = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], big)
+    assert isinstance(large, str) and "two or more files" in large
+    # Only this turn's calls of that tool: never another tool's, never a call that was not made.
+    missing = one(calls=[1, 4])
+    assert isinstance(missing, str) and "called 3 time(s)" in missing and "every page" in missing
+    ran = parse_files([{"name": "x.json", "fromTool": "code_run", "calls": [1, 2]}], results)
+    assert isinstance(ran, str) and "called 0 time(s)" in ran
+    for bad in ([], [1, 1], [1, "2"], [True, 2], "all", list(range(1, 30))):
+        assert isinstance(one(calls=bad), str), bad
+    text = [("t", "not json"), ("t", "[1]")]
+    assert "not JSON" in str(parse_files([{"name": "a", "fromTool": "t", "calls": [1, 2]}], text))
+    mixed = [("t", json.dumps({"rows": [1]})), ("t", json.dumps({"items": [2]}))]
+    assert "no list in common" in str(
+        parse_files([{"name": "a", "fromTool": "t", "calls": [1, 2]}], mixed)
+    )
+
+
 async def test_figures_come_from_tools_never_typed(env: Env) -> None:
     fake = FakeKept()
     env.mcp.extra = {"revenue": 1234567.89}
@@ -962,6 +1091,54 @@ async def test_figures_come_from_tools_never_typed(env: Env) -> None:
     assert name == "m.json" and json.loads(text)["revenue"] == pytest.approx(1234567.89)
     refused = str(env.script.seen[2][1][-1])
     assert "1234567.89" in refused and "fromTool" in refused
+
+
+async def test_a_turn_passes_every_page_of_a_list_in_one_file(env: Env) -> None:
+    fake = FakeKept()
+    env.mcp.extra = {"rows": [{"contract": "C1"}, {"contract": "C2"}]}
+    await _enable(env, fake, **FILES)
+    env.script.add(
+        "function:primary",
+        [Tool("orders_month", {"period": "2026-11"}, "t1")],
+        [Tool("orders_month", {"period": "2026-11", "offset": 2}, "t2")],
+        [
+            Tool(
+                "code_run",
+                {
+                    "code": "load()",
+                    "files": [{"name": "o.json", "fromTool": "orders_month", "calls": [1, 2]}],
+                },
+                "c1",
+            )
+        ],
+        ["fatto"],
+    )
+    await env.chat((await env.token())["token"], text="excel")
+    assert len(fake.calls) == 1
+    name, text = fake.calls[0]["files"][0]
+    # The same rows on both pages: kept once.
+    assert name == "o.json" and json.loads(text)["rows"] == env.mcp.extra["rows"]
+
+
+async def test_a_figure_written_for_the_reader_is_not_typed_data(env: Env) -> None:
+    fake = FakeKept()
+    env.mcp.extra = {"margin": 28299.65}
+    await _enable(env, fake, **FILES)
+    env.script.add(
+        "function:primary",
+        [Tool("orders_month", {"period": "2026-11"}, "t1")],
+        [Tool("code_run", {"code": "notes = 'Il margine di novembre è 28.299,65 €.'"}, "c1")],
+        [Tool("code_run", {"code": "notes = 'The margin is 28,299.65 EUR.'"}, "c2")],
+        [Tool("code_run", {"code": "margin = 28299.65"}, "c3")],
+        ["fatto"],
+    )
+    await env.chat((await env.token())["token"], text="excel")
+    assert [c["code"] for c in fake.calls] == [
+        "notes = 'Il margine di novembre è 28.299,65 €.'",
+        "notes = 'The margin is 28,299.65 EUR.'",
+    ]
+    refused = str(env.script.seen[4][1][-1])
+    assert "28299.65" in refused and "fromTool" in refused
 
 
 async def test_sandbox_calls_are_limited_per_turn_and_per_day(env: Env) -> None:

@@ -126,11 +126,25 @@ figures reach the code without passing through the model's writing. Only the tur
 named, so the person's permissions on those tools are the only gate on what data exists. A tool that was not called
 in the turn is an error the model reads ("call the tool first").
 
+A list that comes in pages is one file: `"calls": [1, 2, 3]` joins those calls of the tool, in that order. Each result
+is a JSON list, or a JSON object whose lists are joined key by key (`rows` of every page in one `rows`, the other keys
+as the last call returned them, so a next-page marker says there is none). The rows a page repeats from the end of the
+page before (pages that overlap, or one read twice) are kept once; rows that repeat anywhere else are the data's own
+and stay. At most 20 calls, all of the same application tool in the same turn: the provenance is the one of a single
+call, and the output of `code_run` is never a source. `call` and `calls` together, results that are not JSON, have no
+list in common or are too large for one file together are an error the model reads.
+
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
-into the code or into a script's `args`: a number of four significant digits or more (a year aside), written as the
-tool wrote it or the Italian way (`1.234.567,89`), refuses the call, and the model is told to pass the tool's result
-with `fromTool` instead. This is the same principle as [charts from tools](client-tools.md): a document carries what
-the tools returned.
+into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),
+written as the tool wrote it (`1234567.89`), refuses the call, and the model is told to pass the tool's result with
+`fromTool` instead. This is the same principle as [charts from tools](client-tools.md): a document carries what the
+tools returned. A figure written for a reader, with grouped thousands or a decimal comma (`1.234.567,89`,
+`1,234,567.89`), is not a literal: it is that figure shown as the person reads it (in a slide's notes, say), and is
+accepted, while the pieces inside it are still checked as literals and a bare literal next to it is still refused. A
+number the tools themselves wrote for a reader in their text (`"Dicembre previsto a 172.928 €"`) is accepted when it is
+quoted as they wrote it (followed by a unit or a word, or ending a clause when its grouping cannot be read another way;
+the cells of a CSV are not text for a reader). Escapes (`\n` before a figure in JSON) do not hide a figure, and neither
+do underscores (`1_234_567.89`).
 
 ## Files for the person
 

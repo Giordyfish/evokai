@@ -1747,6 +1747,7 @@ export const en = {
   'cv.tool.args': 'Tool {name}, arguments being written',
   'cv.tool.waiting': 'Tool {name}, waiting for confirmation',
   'cv.tool.skipped': 'Tool {name}, not run',
+  'cv.tool.stopped': 'Tool {name}, stopped',
   'cv.reasoning': 'Reasoning shown',
   'cv.clientTool.done': 'Page tool {name}',
   'cv.clientTool.error': 'Page tool {name}, failed',

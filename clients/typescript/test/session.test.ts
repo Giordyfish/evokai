@@ -158,7 +158,7 @@ describe('EvokaiSession', () => {
     expect(answer.interrupted).toBe(true)
     expect(answer.parts).toEqual([
       { kind: 'text', text: 'Preparo il file. ' },
-      { kind: 'tool', name: 'skill_run', status: 'error' },
+      { kind: 'tool', name: 'skill_run', status: 'stopped' },
     ])
   })
 

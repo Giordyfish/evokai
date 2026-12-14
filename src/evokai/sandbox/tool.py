@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -49,9 +50,20 @@ MAX_FILE_RESULT_CHARS = 4_000
 """Characters of each text file of ``output/`` the model gets back."""
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _LITERAL = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
-_ITALIAN = re.compile(
-    r"(?<![\w.,])-?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d,])|(?<![\w.,])-?\d+,\d+(?![\d,])"
+_END = r"(?!\d|[.,]\d)"
+_SHOWN = re.compile(
+    r"(?<![\w.,])-?(?:"
+    rf"\d{{1,3}}(?:\.\d{{3}})+,\d+{_END}"  # 28.299,65
+    rf"|\d{{1,3}}(?:,\d{{3}})+\.\d+{_END}"  # 28,299.65
+    rf"|\d{{1,3}}(?:\.\d{{3}}){{2,}}{_END}"  # 1.234.567
+    rf"|\d{{1,3}}(?:,\d{{3}}){{2,}}{_END}"  # 1,234,567
+    rf"|\d{{1,3}}\.\d{{3}}{_END}"  # 1.234 (or the literal 1.234)
+    rf"|\d+,\d+{_END}"  # 1234,5 or 28,299
+    ")"
 )
+"""A number written for a reader: grouped thousands or a decimal comma, Italian or English."""
+MAX_JOINED_CALLS = 20
+"""Calls of one tool a ``fromTool`` file may join (``calls``): the pages of a list."""
 MIN_SIGNIFICANT = 4
 """Digits a typed number needs before it is checked against the tools' figures (a 12 or a
 0.25 in code is layout, a 1234.56 is data)."""
@@ -67,9 +79,11 @@ FILES_NOTE = (
     "Code: code_run runs Python 3 in an isolated sandbox with no internet access, kept for this "
     "conversation. Pass data from a tool with files: [{name, fromTool}] (the tool's result as it "
     "returned it, written under input/): never type figures a tool returned into code or "
-    "arguments. Files you save under output/ (xlsx, docx, pptx, pdf, csv, png) are given to the "
-    "person to download; output/ starts empty at every call (earlier outputs are in "
-    "delivered/). Keep working files elsewhere. For documents, load the skill of the format first."
+    "arguments. A list in pages: call the tool for every page, then pass them in one file with "
+    "calls: [1, 2, ...]. Files you save under output/ (xlsx, docx, pptx, pdf, csv, png) are "
+    "given to the person to download; output/ starts empty at every call (earlier outputs are "
+    "in delivered/). Keep working files elsewhere. For documents, load the skill of the format "
+    "first."
 )
 """The note instead of ``NOTE`` when the agent gives files to the person."""
 
@@ -80,7 +94,8 @@ FILES_SCHEMA: dict[str, Any] = {
     "description": (
         "Files to put under input/ first: a text you have (content), or the result an "
         "application tool returned in this turn (fromTool, its name; call, which of its calls, "
-        "1 for the first, the last by default)"
+        "1 for the first, the last by default; calls, several of its calls joined in one file: "
+        "the pages of a list, every page)"
     ),
     "items": {
         "type": "object",
@@ -89,6 +104,16 @@ FILES_SCHEMA: dict[str, Any] = {
             "content": {"type": "string", "description": "The file's text"},
             "fromTool": {"type": "string", "description": "A tool whose result to write"},
             "call": {"type": "integer", "minimum": 1, "description": "Which call of that tool"},
+            "calls": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "minItems": 1,
+                "maxItems": MAX_JOINED_CALLS,
+                "description": (
+                    "Several calls of that tool, like [1, 2, 3] for the pages of a list: their "
+                    "lists joined in order, the rows a page repeats from the one before kept once"
+                ),
+            },
         },
         "required": ["name"],
     },
@@ -191,7 +216,15 @@ def parse_files(
         if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
             return "A file name has letters, digits, dots, - and _ only (like data.csv)."
         if tool is not None:
-            content = _from_tool(tool, f.get("call"), results or [])
+            if f.get("calls") is not None and f.get("call") is not None:
+                return "Give call (one call of the tool) or calls (several), not both."
+            if f.get("calls") is not None:
+                joined = _joined(tool, f.get("calls"), results or [])
+                if joined[1] is not None:
+                    return joined[1]
+                content = joined[0]
+            else:
+                content = _from_tool(tool, f.get("call"), results or [])
             if content is None:
                 return (
                     f"No result of the tool {tool} in this turn (call {f.get('call') or 'last'}): "
@@ -221,6 +254,105 @@ def _from_tool(tool: Any, call: Any, results: list[tuple[str, str]]) -> str | No
     return mine[call - 1]
 
 
+def _overlap(before: list[str], page: list[str]) -> int:
+    """The longest start of ``page`` that ends ``before`` (a prefix function, linear).
+
+    Returns:
+        Its length.
+    """
+    n = min(len(before), len(page))
+    if not n:
+        return 0
+    seq: list[str | None] = [*page[:n], None, *before[-n:]]
+    pi = [0] * len(seq)
+    for i in range(1, len(seq)):
+        k = pi[i - 1]
+        while k and seq[i] != seq[k]:
+            k = pi[k - 1]
+        if seq[i] == seq[k]:
+            k += 1
+        pi[i] = k
+    return pi[-1]
+
+
+def _join_lists(pages: list[list[Any]]) -> list[Any]:
+    """Lists one after the other, without the rows a page repeats from the end of the one before.
+
+    Pages that overlap (a list that moved while it was read, or a page read twice) start with
+    the last rows of the page before: those are kept once. Rows that repeat anywhere else are the
+    data's own and stay.
+
+    Returns:
+        The list.
+    """
+    out: list[Any] = []
+    keys: list[str] = []
+    before: list[str] = []
+    for page in pages:
+        mine = [json.dumps(x, sort_keys=True, ensure_ascii=False) for x in page]
+        overlap = _overlap(before, mine)
+        out += page[overlap:]
+        keys += mine[overlap:]
+        before = mine
+    return out
+
+
+def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str | None, str | None]:
+    """Several calls of one application tool as one result: the pages of a list, joined.
+
+    Each result is a JSON list, or a JSON object whose lists are joined key by key (the other
+    keys as the last call returned them). The rows a page repeats from the end of the page before
+    are kept once (``_join_lists``). Only the turn's own results of that tool are read, so the
+    provenance is the same as for one call.
+
+    Returns:
+        (the joined result as JSON text, None), or (None, the problem to tell the model).
+    """
+    if not isinstance(tool, str):
+        return None, "fromTool is the name of a tool."
+    if (
+        not isinstance(calls, list)
+        or not 1 <= len(calls) <= MAX_JOINED_CALLS
+        or any(isinstance(c, bool) or not isinstance(c, int) for c in calls)
+        or len(set(calls)) != len(calls)
+    ):
+        return None, (
+            f"calls lists up to {MAX_JOINED_CALLS} different calls of the tool, by number "
+            "(1 for the first), like [1, 2]."
+        )
+    mine = [text for name, text in results if name == tool]
+    missing = [c for c in calls if not 1 <= c <= len(mine)]
+    if missing:
+        return None, (
+            f"The tool {tool} was called {len(mine)} time(s) in this turn, so there is no call "
+            f"{missing[0]}: call it for every page first, then pass the pages with calls."
+        )
+    if len(calls) == 1:
+        return mine[calls[0] - 1], None
+    if sum(len(mine[c - 1]) for c in calls) > MAX_FILE_CHARS:
+        return None, (
+            f"Those calls of {tool} are too large for one file (at most {MAX_FILE_CHARS} "
+            "characters): pass them in two or more files, each with some of the calls."
+        )
+    try:
+        pages = [json.loads(mine[c - 1]) for c in calls]
+    except json.JSONDecodeError:
+        return None, f"A result of {tool} is not JSON: pass its calls as separate files."
+    if all(isinstance(p, list) for p in pages):
+        return json.dumps(_join_lists(pages), ensure_ascii=False), None
+    if not all(isinstance(p, dict) for p in pages):
+        return None, f"The results of {tool} are not all lists or all objects: pass them apart."
+    keys = [k for k, v in pages[0].items() if isinstance(v, list)]
+    keys = [k for k in keys if all(isinstance(p.get(k), list) for p in pages)]
+    if not keys:
+        return None, f"The results of {tool} have no list in common to join: pass them apart."
+    # The other keys as the last call returned them: a next-page marker says there is none.
+    out = dict(pages[-1])
+    for k in keys:
+        out[k] = _join_lists([p[k] for p in pages])
+    return json.dumps(out, ensure_ascii=False), None
+
+
 def parse_args(
     args: dict[str, Any], results: list[tuple[str, str]] | None = None
 ) -> tuple[str, list[tuple[str, str]]] | str:
@@ -247,22 +379,96 @@ def _significant(token: str) -> bool:
     return len(digits) >= MIN_SIGNIFICANT
 
 
-def typed_figures(text: str, figures: set[float]) -> list[str]:
-    """Figures the tools returned that are typed into code or arguments.
+_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[nrtbfav\"'\\/])")
+"""An escape in JSON or in a Python string (``\\n``, ``\\u20ac``): blanked before a scan, so the
+letter it ends with does not hide the figure after it."""
+_FOR_A_READER = re.compile(r"[ \u00a0]?[€$£%]|[ \u00a0][^\W\d_]")
+"""What follows a number in a sentence: a unit or a word, never a delimiter."""
+_CLAUSE_END = re.compile(r"[.:!?)](?:\s|\Z)|\Z")
+"""The end of a clause or of the text, after a number grouped beyond doubt."""
+_GROUPED = re.compile(
+    r"-?\d{1,3}(?:(?:\.\d{3})+,\d+|(?:,\d{3})+\.\d+|(?:\.\d{3}){2,}|(?:,\d{3}){2,})"
+)
+"""A number whose grouping cannot be read another way (``1.234.567,89``; ``7,1234`` and
+``1.234`` can)."""
+_UNDERSCORED = re.compile(r"(?<![\w.])-?\d{1,3}(?:_\d{3})+(?:\.\d+)?(?![\w.])")
+"""A Python literal with underscores (``28_299.65``)."""
 
-    Written as the tools write them, or the Italian way (1.234,5).
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _strings(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _strings(v)]
+    return []
+
+
+def shown_by_tools(results: list[tuple[str, str]]) -> set[str]:
+    """The numbers the tools wrote for a reader in their own text (``"172.928 €"``).
+
+    Only in the strings of a JSON result (a number of the JSON itself is data, not text), or in a
+    result that is not JSON; and only a number a sentence goes on after (a unit or a word, or the
+    end of a clause for a number grouped beyond doubt), so the cells of a CSV are not text for a
+    reader.
+
+    Returns:
+        The numbers, as written.
+    """
+    out: set[str] = set()
+    for _, text in results:
+        try:
+            texts = _strings(json.loads(text))
+        except (json.JSONDecodeError, RecursionError):
+            texts = [text]
+        for t in texts:
+            out.update(
+                m.group()
+                for m in _SHOWN.finditer(t)
+                if _FOR_A_READER.match(t, m.end())
+                or (_GROUPED.fullmatch(m.group()) and _CLAUSE_END.match(t, m.end()))
+            )
+    return out
+
+
+def typed_figures(
+    text: str, figures: set[float], shown: set[str] | frozenset[str] = frozenset()
+) -> list[str]:
+    """Figures the tools returned that are typed into code or arguments as bare literals.
+
+    A bare literal (``28299.65``, ``28_299.65``) is data typed again: it is refused, and the
+    figure is read from the tool's result (``fromTool``) or a placeholder. A figure written for a
+    reader, with grouped thousands or a decimal comma (``28.299,65``, ``28,299.65``), is not a
+    literal: it is accepted, though the pieces inside it (``28.299``) are still checked on their
+    own, as literals. A number the tools wrote that way in their own text (``shown``) is accepted
+    whole when it is quoted as they wrote it. A number the tools did not return is never a match.
 
     Args:
         text: The code, or the arguments as JSON.
         figures: The numbers this turn's application tools returned.
+        shown: The numbers the tools wrote for a reader (``shown_by_tools``).
 
     Returns:
         The typed figures, as written (at most ten).
     """
     if not figures or not text:
         return []
+    text = _ESCAPE.sub(lambda m: " " * len(m.group()), text)
+    quoted: list[tuple[int, int]] = []
+    for m in _SHOWN.finditer(text):
+        tok = m.group()
+        if tok in shown:
+            quoted.append(m.span())
     found: list[str] = []
+    for m in _UNDERSCORED.finditer(text):
+        tok = m.group()
+        if _significant(tok.replace("_", "")) and float(tok.replace("_", "")) in figures:
+            found.append(tok)
     for m in _LITERAL.finditer(text):
+        start, end = m.span()
+        if any(a <= start and end <= b for a, b in quoted):
+            continue
         tok = m.group()
         try:
             v = float(tok)
@@ -270,14 +476,6 @@ def typed_figures(text: str, figures: set[float]) -> list[str]:
             continue
         if v.is_integer() and 1900 <= v <= 2100:
             continue  # a year
-        if _significant(tok) and v in figures:
-            found.append(tok)
-    for m in _ITALIAN.finditer(text):
-        tok = m.group()
-        try:
-            v = float(tok.replace(".", "").replace(",", "."))
-        except ValueError:
-            continue
         if _significant(tok) and v in figures:
             found.append(tok)
     return list(dict.fromkeys(found))[:10]
@@ -537,7 +735,7 @@ async def run_code(
             ok=False, text=parsed, attrs={**base, "type": "code", "outcome": "error"}
         )
     code, files = parsed
-    typed = typed_figures(code, call.figures or set())
+    typed = typed_figures(code, call.figures or set(), shown_by_tools(call.results))
     if typed:
         return CodeOutcome(
             ok=False,

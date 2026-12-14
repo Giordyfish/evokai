@@ -219,7 +219,8 @@ export interface ToolEvent extends EventMeta {
   /** A provider's built-in tool (web search, code execution). */
   builtin?: boolean
 }
-export type ToolStatus = 'start' | 'done' | 'error' | 'args' | 'waiting' | 'skipped'
+/** `stopped`: running when the person stopped the turn (set by the client on a stop; the service never sends it). */
+export type ToolStatus = 'start' | 'done' | 'error' | 'args' | 'waiting' | 'skipped' | 'stopped'
 /**
  * A piece of the model's reasoning while it works, for an agent that shows it (`show_reasoning`): a summary from most
  * providers, through the output checks. Consecutive pieces make one block; show it collapsed.

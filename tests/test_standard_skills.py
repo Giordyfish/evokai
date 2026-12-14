@@ -223,6 +223,25 @@ def test_references_placeholders_and_functions(tmp_path: Path) -> None:
     assert data.ref("sales.json:regions[-1].region") == "Abroad"
     assert data.ref("sales.json:regions.units") == [5120, 3980, 3305, 1702, 4235]
     assert data.value("sum(sales.json:regions.units)") == SALES["totals"]["units"]
+    # Several values in one call, as a model writes a total of separate counts.
+    assert (
+        data.value(
+            "sum(sales.json:totals.units, sales.json:totals.orders, sales.json:regions[0].units)"
+        )
+        == 18342 + 5120 + 5120
+    )
+    assert data.value("sum(sales.json:regions.units, sales.json:totals.orders)") == 18342 + 5120
+    assert data.value("min(sales.json:totals.units, sales.json:totals.orders)") == 5120
+    assert data.value("max(sales.json:regions.units, sales.json:totals.orders)") == 5120
+    assert data.value("avg(sales.json:totals.units, sales.json:totals.orders)") == 11731
+    assert data.value("count(sales.json:regions, sales.json:months)") == 17
+    (tmp_path / "n.json").write_text(json.dumps({"a": [1, 2], "b": 3, "n": None}), encoding="utf-8")
+    assert data.value("count(n.json:a, n.json:b, n.json:n)") == 3
+    assert data.value(
+        "sum(diff(sales.json:totals.revenue, sales.json:totals.previous), sales.json:totals.units)"
+    ) == pytest.approx(4567890.12 - 4102345.67 + 18342)
+    with pytest.raises(d.DocError, match=r"sum\(\) takes a reference to a list"):
+        data.value("sum()")
     assert data.ref("rows.csv:[0]") == {"code": "00184", "amount": 1234.5}
     text = data.text(INTRO, "it")
     assert text == (
