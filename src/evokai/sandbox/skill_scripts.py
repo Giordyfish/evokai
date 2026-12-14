@@ -63,7 +63,7 @@ def tool_def(skills: list[Skill]) -> dict[str, Any]:
             "object; the script reads them from stdin. You get what it prints and the files it "
             "saves under output/. You cannot change the script's code. Pass data from a tool "
             "with files: [{name, fromTool}] (written under input/), never by copying its figures "
-            "into args."
+            "into args; the pages of a list go in one file with calls: [1, 2, ...]."
         ),
         "schema": {
             "type": "object",

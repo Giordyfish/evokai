@@ -224,9 +224,12 @@ def test_references_placeholders_and_functions(tmp_path: Path) -> None:
     assert data.ref("sales.json:regions.units") == [5120, 3980, 3305, 1702, 4235]
     assert data.value("sum(sales.json:regions.units)") == SALES["totals"]["units"]
     # Several values in one call, as a model writes a total of separate counts.
-    assert data.value(
-        "sum(sales.json:totals.units, sales.json:totals.orders, sales.json:regions[0].units)"
-    ) == 18342 + 5120 + 5120
+    assert (
+        data.value(
+            "sum(sales.json:totals.units, sales.json:totals.orders, sales.json:regions[0].units)"
+        )
+        == 18342 + 5120 + 5120
+    )
     assert data.value("sum(sales.json:regions.units, sales.json:totals.orders)") == 18342 + 5120
     assert data.value("min(sales.json:totals.units, sales.json:totals.orders)") == 5120
     assert data.value("max(sales.json:regions.units, sales.json:totals.orders)") == 5120

@@ -36,6 +36,7 @@ from evokai.sandbox.tool import (
     CodeService,
     SandboxCall,
     parse_args,
+    parse_files,
     sandbox_session_id,
     typed_figures,
 )
@@ -952,6 +953,55 @@ async def test_no_files_unless_the_agent_and_the_sandbox_give_them(env: Env) -> 
     }
 
 
+def test_the_pages_of_a_list_are_one_file() -> None:
+    def page(offset: int, rows: list[int], nxt: int | None) -> str:
+        return json.dumps({
+            "total": 5,
+            "offset": offset,
+            "nextOffset": nxt,
+            "rows": [{"contract": f"C{n}", "amount": n * 10.5} for n in rows],
+            "page": f"/list?offset={offset}",
+        })
+
+    results = [
+        ("registry_list", page(0, [1, 2], 2)),
+        ("stock_report", json.dumps({"rows": [{"contract": "X"}]})),
+        ("registry_list", page(2, [3, 4], 4)),
+        # A page that overlaps the one before (the list moved under it), and the last one.
+        ("registry_list", page(3, [4, 5], None)),
+    ]
+
+    def one(**f: Any) -> Any:
+        out = parse_files([{"name": "contracts.json", "fromTool": "registry_list", **f}], results)
+        return out if isinstance(out, str) else json.loads(out[0][1])
+
+    joined = one(calls=[1, 2, 3])
+    assert [r["contract"] for r in joined["rows"]] == ["C1", "C2", "C3", "C4", "C5"]
+    assert joined["rows"][4]["amount"] == pytest.approx(52.5)
+    # The other keys as the first call returned them.
+    assert joined["total"] == 5 and joined["offset"] == 0 and joined["page"] == "/list?offset=0"
+    # In the order asked, and one call alone is that call's result as it was.
+    assert [r["contract"] for r in one(calls=[3, 1])["rows"]] == ["C4", "C5", "C1", "C2"]
+    assert one(calls=[2]) == json.loads(results[2][1])
+    # Rows repeated inside one page are the data's own, and stay.
+    twice = [("t", json.dumps([{"a": 1}, {"a": 1}])), ("t", json.dumps([{"a": 1}, {"a": 2}]))]
+    out = parse_files([{"name": "t.json", "fromTool": "t", "calls": [1, 2]}], twice)
+    assert not isinstance(out, str) and json.loads(out[0][1]) == [{"a": 1}, {"a": 1}, {"a": 2}]
+    # Only this turn's calls of that tool: never another tool's, never a call that was not made.
+    missing = one(calls=[1, 4])
+    assert isinstance(missing, str) and "called 3 time(s)" in missing and "every page" in missing
+    ran = parse_files([{"name": "x.json", "fromTool": "code_run", "calls": [1, 2]}], results)
+    assert isinstance(ran, str) and "called 0 time(s)" in ran
+    for bad in ([], [1, 1], [1, "2"], [True, 2], "all", list(range(1, 30))):
+        assert isinstance(one(calls=bad), str), bad
+    text = [("t", "not json"), ("t", "[1]")]
+    assert "not JSON" in str(parse_files([{"name": "a", "fromTool": "t", "calls": [1, 2]}], text))
+    mixed = [("t", json.dumps({"rows": [1]})), ("t", json.dumps({"items": [2]}))]
+    assert "no list in common" in str(
+        parse_files([{"name": "a", "fromTool": "t", "calls": [1, 2]}], mixed)
+    )
+
+
 async def test_figures_come_from_tools_never_typed(env: Env) -> None:
     fake = FakeKept()
     env.mcp.extra = {"revenue": 1234567.89}
@@ -975,6 +1025,33 @@ async def test_figures_come_from_tools_never_typed(env: Env) -> None:
     assert name == "m.json" and json.loads(text)["revenue"] == pytest.approx(1234567.89)
     refused = str(env.script.seen[2][1][-1])
     assert "1234567.89" in refused and "fromTool" in refused
+
+
+async def test_a_turn_passes_every_page_of_a_list_in_one_file(env: Env) -> None:
+    fake = FakeKept()
+    env.mcp.extra = {"rows": [{"contract": "C1"}, {"contract": "C2"}]}
+    await _enable(env, fake, **FILES)
+    env.script.add(
+        "function:primary",
+        [Tool("orders_month", {"period": "2026-11"}, "t1")],
+        [Tool("orders_month", {"period": "2026-11", "offset": 2}, "t2")],
+        [
+            Tool(
+                "code_run",
+                {
+                    "code": "load()",
+                    "files": [{"name": "o.json", "fromTool": "orders_month", "calls": [1, 2]}],
+                },
+                "c1",
+            )
+        ],
+        ["fatto"],
+    )
+    await env.chat((await env.token())["token"], text="excel")
+    assert len(fake.calls) == 1
+    name, text = fake.calls[0]["files"][0]
+    # The same rows on both pages: kept once.
+    assert name == "o.json" and json.loads(text)["rows"] == env.mcp.extra["rows"]
 
 
 async def test_a_figure_written_for_the_reader_is_not_typed_data(env: Env) -> None:

@@ -38,6 +38,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - A figure a tool returned, written for a reader in a script's `args` or in code (`28.299,65`, `28,299.65`), is accepted
   as that figure: a deck whose slide notes quoted the month's margin was refused once. A bare literal (`28299.65`) is
   still refused, and a number the tools did not return is never taken for theirs.
+- `fromTool` files take `calls: [1, 2, ...]`: several calls of one application tool in the turn, joined in one file
+  (their lists key by key, in order, a row repeated on the next page kept once). A list that comes in pages now goes
+  into a document whole; an Excel of 78 contracts from a tool that returns pages ended with `max_steps` and no file.
+  The skills' data reference tells the model to call every page and pass them all. The output of `code_run` is still
+  never a source.
 
 ## [0.11.0] - 2026-12-14
 

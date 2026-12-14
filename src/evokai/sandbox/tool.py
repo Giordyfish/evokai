@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -61,6 +62,8 @@ _SHOWN = re.compile(
     ")"
 )
 """A number written for a reader: grouped thousands or a decimal comma, Italian or English."""
+MAX_JOINED_CALLS = 20
+"""Calls of one tool a ``fromTool`` file may join (``calls``): the pages of a list."""
 MIN_SIGNIFICANT = 4
 """Digits a typed number needs before it is checked against the tools' figures (a 12 or a
 0.25 in code is layout, a 1234.56 is data)."""
@@ -76,9 +79,11 @@ FILES_NOTE = (
     "Code: code_run runs Python 3 in an isolated sandbox with no internet access, kept for this "
     "conversation. Pass data from a tool with files: [{name, fromTool}] (the tool's result as it "
     "returned it, written under input/): never type figures a tool returned into code or "
-    "arguments. Files you save under output/ (xlsx, docx, pptx, pdf, csv, png) are given to the "
-    "person to download; output/ starts empty at every call (earlier outputs are in "
-    "delivered/). Keep working files elsewhere. For documents, load the skill of the format first."
+    "arguments. A list in pages: call the tool for every page, then pass them in one file with "
+    "calls: [1, 2, ...]. Files you save under output/ (xlsx, docx, pptx, pdf, csv, png) are "
+    "given to the person to download; output/ starts empty at every call (earlier outputs are "
+    "in delivered/). Keep working files elsewhere. For documents, load the skill of the format "
+    "first."
 )
 """The note instead of ``NOTE`` when the agent gives files to the person."""
 
@@ -89,7 +94,8 @@ FILES_SCHEMA: dict[str, Any] = {
     "description": (
         "Files to put under input/ first: a text you have (content), or the result an "
         "application tool returned in this turn (fromTool, its name; call, which of its calls, "
-        "1 for the first, the last by default)"
+        "1 for the first, the last by default; calls, several of its calls joined in one file: "
+        "the pages of a list, every page)"
     ),
     "items": {
         "type": "object",
@@ -98,6 +104,16 @@ FILES_SCHEMA: dict[str, Any] = {
             "content": {"type": "string", "description": "The file's text"},
             "fromTool": {"type": "string", "description": "A tool whose result to write"},
             "call": {"type": "integer", "minimum": 1, "description": "Which call of that tool"},
+            "calls": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "minItems": 1,
+                "maxItems": MAX_JOINED_CALLS,
+                "description": (
+                    "Several calls of that tool, like [1, 2, 3] for the pages of a list: their "
+                    "lists joined in order, a row repeated on the next page kept once"
+                ),
+            },
         },
         "required": ["name"],
     },
@@ -200,7 +216,13 @@ def parse_files(
         if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
             return "A file name has letters, digits, dots, - and _ only (like data.csv)."
         if tool is not None:
-            content = _from_tool(tool, f.get("call"), results or [])
+            if f.get("calls") is not None:
+                joined = _joined(tool, f.get("calls"), results or [])
+                if joined[1] is not None:
+                    return joined[1]
+                content = joined[0]
+            else:
+                content = _from_tool(tool, f.get("call"), results or [])
             if content is None:
                 return (
                     f"No result of the tool {tool} in this turn (call {f.get('call') or 'last'}): "
@@ -228,6 +250,72 @@ def _from_tool(tool: Any, call: Any, results: list[tuple[str, str]]) -> str | No
     if isinstance(call, bool) or not isinstance(call, int) or not 1 <= call <= len(mine):
         return None
     return mine[call - 1]
+
+
+def _join_lists(pages: list[list[Any]]) -> list[Any]:
+    """Lists one after the other; an item an earlier page already had is not repeated.
+
+    Returns:
+        The list.
+    """
+    out: list[Any] = []
+    seen: set[str] = set()
+    for page in pages:
+        mine = [json.dumps(x, sort_keys=True, ensure_ascii=False) for x in page]
+        out += [x for x, key in zip(page, mine, strict=True) if key not in seen]
+        seen.update(mine)
+    return out
+
+
+def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str | None, str | None]:
+    """Several calls of one application tool as one result: the pages of a list, joined.
+
+    Each result is a JSON list, or a JSON object whose lists are joined key by key (the other
+    keys as the first call returned them). An item a later page repeats is kept once, where it
+    came first. Only the turn's own results of that tool are read, so the provenance is the same
+    as for one call.
+
+    Returns:
+        (the joined result as JSON text, None), or (None, the problem to tell the model).
+    """
+    if not isinstance(tool, str):
+        return None, "fromTool is the name of a tool."
+    if (
+        not isinstance(calls, list)
+        or not 1 <= len(calls) <= MAX_JOINED_CALLS
+        or any(isinstance(c, bool) or not isinstance(c, int) for c in calls)
+        or len(set(calls)) != len(calls)
+    ):
+        return None, (
+            f"calls lists up to {MAX_JOINED_CALLS} different calls of the tool, by number "
+            "(1 for the first), like [1, 2]."
+        )
+    mine = [text for name, text in results if name == tool]
+    missing = [c for c in calls if not 1 <= c <= len(mine)]
+    if missing:
+        return None, (
+            f"The tool {tool} was called {len(mine)} time(s) in this turn, so there is no call "
+            f"{missing[0]}: call it for every page first, then pass the pages with calls."
+        )
+    if len(calls) == 1:
+        return mine[calls[0] - 1], None
+    try:
+        pages = [json.loads(mine[c - 1]) for c in calls]
+    except json.JSONDecodeError:
+        return None, f"A result of {tool} is not JSON: pass its calls as separate files."
+    if all(isinstance(p, list) for p in pages):
+        return json.dumps(_join_lists(pages), ensure_ascii=False), None
+    if not all(isinstance(p, dict) for p in pages):
+        return None, f"The results of {tool} are not all lists or all objects: pass them apart."
+    first = pages[0]
+    keys = [k for k, v in first.items() if isinstance(v, list)]
+    keys = [k for k in keys if all(isinstance(p.get(k), list) for p in pages)]
+    if not keys:
+        return None, f"The results of {tool} have no list in common to join: pass them apart."
+    out = dict(first)
+    for k in keys:
+        out[k] = _join_lists([p[k] for p in pages])
+    return json.dumps(out, ensure_ascii=False), None
 
 
 def parse_args(

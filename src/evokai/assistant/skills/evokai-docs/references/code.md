@@ -126,6 +126,12 @@ figures reach the code without passing through the model's writing. Only the tur
 named, so the person's permissions on those tools are the only gate on what data exists. A tool that was not called
 in the turn is an error the model reads ("call the tool first").
 
+A list that comes in pages is one file: `"calls": [1, 2, 3]` joins those calls of the tool, in that order. Each result
+is a JSON list, or a JSON object whose lists are joined key by key (`rows` of every page in one `rows`, the other keys
+as the first call returned them); an item a later page repeats is kept once, where it came first. At most 20 calls,
+all of the same application tool in the same turn: the provenance is the one of a single call, and the output of
+`code_run` is never a source. Results that are not JSON, or have no list in common, are an error the model reads.
+
 When the agent gives files to the person (below), a figure an application tool returned in the turn may not be typed
 into the code or into a script's `args` as a bare literal: a number of four significant digits or more (a year aside),
 written as the tool wrote it (`1234567.89`), refuses the call, and the model is told to pass the tool's result with
