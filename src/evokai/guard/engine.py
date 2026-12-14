@@ -820,7 +820,7 @@ class TurnGuard:
         Returns:
             True when one is found.
         """
-        return bool(text) and bool(pii.find(text, self._types(), self.declared))
+        return bool(text) and bool(self._find(text))
 
     def protect_text(self, text: str) -> str:
         """Protect one text on its way to the model (page text, a run's input).
@@ -837,14 +837,32 @@ class TurnGuard:
         s = self.policy.settings.pii
         return frozenset(s.types) if s and s.types else None
 
+    def _allow(self) -> frozenset[str]:
+        s = self.policy.settings.pii
+        return frozenset(s.allow) if s and s.allow else frozenset()
+
+    def _find(self, text: str) -> list[pii.Span]:
+        """The identifiers of a text the policy looks for (its types, less the allowed ones).
+
+        Returns:
+            The spans.
+        """
+        return pii.find(text, self._types(), self.declared, self._allow())
+
+    def _mask(self, text: str) -> str:
+        """A text with the identifiers the policy looks for masked.
+
+        Returns:
+            The masked text.
+        """
+        return pii.mask(text, self._types(), self.declared, self._allow())
+
     def _model_pii(self) -> Any:
         p = self.policy
-        types = self._types()
         if not p.on("pii.model"):
             return lambda t, _found: t
         enforce = p.enforced("pii.model")
         vault = self.vault
-        declared = self.declared
 
         def protect(text: str, found: dict[str, int]) -> str:
             if not text:
@@ -852,9 +870,9 @@ class TurnGuard:
             if enforce and vault is not None:
                 text, spans = vault.tokenize(text)
             else:
-                spans = pii.find(text, types, declared)
+                spans = self._find(text)
                 if enforce and spans:
-                    text = pii.mask(text, types, declared)
+                    text = self._mask(text)
             for t, n in pii.counts(spans).items():
                 found[t] = found.get(t, 0) + n
             return text
@@ -903,14 +921,13 @@ class TurnGuard:
         p = self.policy
         if not p.on("pii.history"):
             return content_blocks, text
-        types = self._types()
         found: dict[str, int] = {}
 
         def scan(t: str) -> str:
-            spans = pii.find(t, types, self.declared)
+            spans = self._find(t)
             for k, n in pii.counts(spans).items():
                 found[k] = found.get(k, 0) + n
-            return pii.mask(t, types, self.declared) if spans and p.enforced("pii.history") else t
+            return self._mask(t) if spans and p.enforced("pii.history") else t
 
         blocks = [_stored_block(b, scan) for b in content_blocks]
         # A model's reasoning kept for a confirmation is sent back unchanged or not at all (its
@@ -930,9 +947,8 @@ class TurnGuard:
         Returns:
             The stored copy.
         """
-        types, declared = self._types(), self.declared
         if event.get("type") == "text":
-            return {**event, "delta": pii.mask(str(event.get("delta") or ""), types, declared)}
+            return {**event, "delta": self._mask(str(event.get("delta") or ""))}
         chart = event.get("chart")
         if (
             event.get("type") == "chart"
@@ -941,9 +957,7 @@ class TurnGuard:
         ):
             # An image (``code_run``) is bytes in base64: masking would corrupt it, never protect.
             data = chart.get("data")
-            masked = pii.transform_any(
-                {**event, "chart": {**chart, "data": ""}}, lambda t: pii.mask(t, types, declared)
-            )
+            masked = pii.transform_any({**event, "chart": {**chart, "data": ""}}, self._mask)
             return {**masked, "chart": {**masked["chart"], "data": data}}
         made = event.get("file")
         if event.get("type") == "file" and isinstance(made, dict):
@@ -951,9 +965,9 @@ class TurnGuard:
             # is the person's to read, masked like any text.
             return {
                 **event,
-                "file": {**made, "name": pii.mask(str(made.get("name") or ""), types, declared)},
+                "file": {**made, "name": self._mask(str(made.get("name") or ""))},
             }
-        return pii.transform_any(event, lambda t: pii.mask(t, types, declared))
+        return pii.transform_any(event, self._mask)
 
     # output
 
@@ -980,6 +994,7 @@ class TurnGuard:
             leak=p.enforced("output.system_prompt"),
             pii_types=self._types(),
             pii_declared=self.declared,
+            pii_allow=self._allow(),
             link_domains=self._link_domains(),
             known_secrets=self.guard.known_secrets,
             prompt_shingles=self.prompt_shingles() if p.enforced("output.system_prompt") else set(),
@@ -1037,7 +1052,7 @@ class TurnGuard:
             return None
         if p.on("pii.browser"):
             shown = self.vault.restore(text) if self.vault else text
-            spans = pii.find(shown, self._types(), self.declared)
+            spans = self._find(shown)
             if spans:
                 blocked = p.enforced("pii.browser")
                 self.record(
@@ -1160,7 +1175,7 @@ class TurnGuard:
                 self._pii_event("pii.browser", c.pii, add=True)
             elif p.on("pii.browser"):
                 shown = self.vault.restore(f.raw) if self.vault else f.raw
-                spans = pii.find(shown, self._types(), self.declared)
+                spans = self._find(shown)
                 self._pii_event("pii.browser", pii.counts(spans), add=True)
 
     @property
@@ -1398,6 +1413,7 @@ class TurnGuard:
             problems.append("instructions")
         if secrets.find(fact, self.guard.known_secrets):
             problems.append("secret")
+        # Memories keep no allowance: a fact is checked for every type the policy looks for.
         if pii.find(fact, self._types(), self.declared):
             problems.append("personal_data")
         if not problems:
@@ -1511,8 +1527,13 @@ class Guard:
             and policy.settings.pii
             and policy.settings.pii.model_action != "mask"
         ):
-            types = frozenset(policy.settings.pii.types) if policy.settings.pii.types else None
-            vault = pii.Vault(bytes.fromhex(self.keyed("pii", app.id, scope_id)), types, declared)
+            s = policy.settings.pii
+            vault = pii.Vault(
+                bytes.fromhex(self.keyed("pii", app.id, scope_id)),
+                frozenset(s.types) if s.types else None,
+                declared,
+                frozenset(s.allow or ()),
+            )
         log_masking.set(policy.enforced("pii.logs"))
         return TurnGuard(
             guard=self,

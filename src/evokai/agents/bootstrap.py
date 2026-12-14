@@ -519,18 +519,19 @@ def _identifiers(raw: Any) -> list[identifiers.IdentifierSpec]:
 
 
 def _check_pii_types(security: Any, declared: list[identifiers.IdentifierSpec], where: str) -> None:
-    """``security.pii.types`` names only built-in or declared identifiers.
+    """``security.pii.types`` and ``security.pii.allow`` name only built-in or declared identifiers.
 
     Raises:
         ConfigError: An unknown name.
     """
     pii_settings = (security or {}).get("pii") if isinstance(security, dict) else None
-    types = pii_settings.get("types") if isinstance(pii_settings, dict) else None
-    if isinstance(types, list) and (bad := identifiers.unknown_types(types, declared)):
-        raise ConfigError(
-            f"bootstrap: {where}: unknown personal data types: {bad} "
-            "(declare them in application.identifiers)"
-        )
+    for key in ("types", "allow"):
+        names = pii_settings.get(key) if isinstance(pii_settings, dict) else None
+        if isinstance(names, list) and (bad := identifiers.unknown_types(names, declared)):
+            raise ConfigError(
+                f"bootstrap: {where}: pii.{key}: unknown personal data types: {bad} "
+                "(declare them in application.identifiers)"
+            )
 
 
 def _ask_rules(raw: Any) -> list[dict[str, Any]] | None:
