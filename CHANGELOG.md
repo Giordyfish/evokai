@@ -8,6 +8,33 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Evals: a case can be a conversation. `turns` (at most 10, each with an input, an optional page and optional checks)
+  in place of `input`, `page` and `checks` run in order in one throw-away conversation, each turn seeing the ones
+  before; the case passes when every turn's checks pass. Results keep each turn's answer, checks, tools and latency.
+  A case of one input is unchanged. The console's case editor adds follow-up questions, and a run shows each turn
+  ([Evals](docs/evals.md#a-conversation-of-several-turns)). Migration `0042` adds the columns.
+- Evals: graded rubrics. A `rubric` check with `scale: "0-2"` gets a score from the judge (0 wrong or misleading,
+  1 right but missing what was asked, 2 right and complete) and passes at `pass_at` (2 by default). The judge reads the
+  whole conversation so far, the rubric and the text the agent's tools returned, and never which version, model or
+  reasoning effort produced the answer. The score is stored with the check and the case, and a run's `meanScore`
+  shows next to its pass rate in the history ([Evals](docs/evals.md#graded-rubrics)). A rubric without a scale is
+  judged as before.
+- Costs: «the lightest effort that passes». `POST /v1/admin/agents/{agent}/effort-recommendations {efforts?,
+  tolerance?}` runs the agent's eval cases on its own model at each chosen reasoning effort the model takes, and `GET`
+  reports per effort the pass rate, the mean score, the latency of a turn (median and p90), the output tokens and the
+  share of the eval budget used (never an amount), with the lightest effort that passes. Efforts the model does not
+  take are listed with the reason; an Azure OpenAI model on Chat Completions (which refuses reasoning together with
+  tools) compares only `none` and says to set `azure_api: responses`. Usage is kind `eval` tagged `evokai:efforts`. In
+  the console next to «Cheapest model that passes»; in the TypeScript client as `admin.costs.compareEfforts` and
+  `effortRecommendations` ([Costs](docs/costs.md#the-lightest-effort-that-passes)).
+
+### Changed
+
+- Evals: a run's `latencyMs` is the median latency of a turn (the same as before for cases of one input), with
+  `latencyP90Ms` next to it.
+
 ## [0.12.1] - 2026-12-14
 
 ### Changed

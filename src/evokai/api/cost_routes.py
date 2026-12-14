@@ -1,4 +1,4 @@
-"""Cost governance of an application: forecasts, alerts, model recommendations, cache hints.
+"""Cost governance: forecasts, alerts, model and effort recommendations, cache hints.
 
 Shares only: usage as a share of the caps, a model's cost as a percentage of the current model's.
 """
@@ -17,8 +17,10 @@ from evokai.api.deps import admin_app, services
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.costs.recommend import DEFAULT_TOLERANCE
 from evokai.db import models as m
+from evokai.evals.efforts import EFFORTS, SKIP_NOTES, Effort, current_effort
 from evokai.identity.models import AppPrincipal
 from evokai.llm.catalog import bare, normalize
+from evokai.llm.policy import agent_settings
 from evokai.services import Services
 
 router = APIRouter(prefix="/v1/admin", tags=["costs"])
@@ -165,6 +167,96 @@ async def comparisons(agent: str, svc: Svc, a: Admin) -> dict[str, Any]:
         "latest": svc.costs.comparison_view(runs[0]) if runs else None,
         "current": current,
         "candidates": candidates,
+        "history": [
+            {"id": r.id, "status": r.status, "startedAt": r.started_at.isoformat()} for r in runs
+        ],
+    }
+
+
+class EffortBody(BaseModel):
+    """The efforts to compare (default: every one the model takes) and the tolerance."""
+
+    efforts: list[Effort] | None = Field(default=None, min_length=1, max_length=len(EFFORTS))
+    tolerance: float = Field(default=DEFAULT_TOLERANCE, ge=0, le=50)
+
+
+async def _effort_agent(svc: Services, a: AppPrincipal, agent: str) -> AgentDef:
+    """The agent's active definition.
+
+    Returns:
+        The definition.
+
+    Raises:
+        NotFound: Unknown agent.
+    """
+    record = await svc.store.agents.active(a.application_id, agent)
+    if record is None:
+        raise NotFound("Unknown agent.", code="unknown_agent")
+    return AgentDef.model_validate({**record.definition, "version": record.version})
+
+
+@router.post("/agents/{agent}/effort-recommendations", status_code=202)
+async def start_effort_comparison(
+    agent: str, body: EffortBody, svc: Svc, a: Admin
+) -> dict[str, Any]:
+    """Run the agent's eval cases on its own model at each reasoning effort.
+
+    Only the efforts the model takes run; the others are listed in ``skipped`` with the reason.
+
+    Returns:
+        runId, model, efforts (the ones that run), skipped (effort, reason).
+
+    Raises:
+        BadRequest: No enabled case, or no chosen effort the model takes.
+        Conflict: An effort comparison of this agent is going.
+    """
+    app = await _app(svc, a)
+    definition = await _effort_agent(svc, a, agent)
+    if not any(c.enabled for c in await svc.store.evals.cases(app.id, agent)):
+        raise BadRequest("Add an enabled test case first.", code="no_cases")
+    model, facts, takes, left_out = svc.costs.efforts_of(definition)
+    wanted = list(dict.fromkeys(body.efforts or EFFORTS))
+    efforts = [e for e in takes if e in wanted]
+    skipped = {e: left_out[e] for e in wanted if e in left_out}
+    if facts is None or not efforts:
+        notes = sorted({SKIP_NOTES[r] for r in skipped.values()})
+        raise BadRequest(
+            f"{model} takes none of these reasoning efforts: {'; '.join(notes) or 'none chosen'}.",
+            code="no_efforts",
+        )
+    if await svc.store.evals.running(app.id, agent, "efforts"):
+        raise Conflict("A comparison of this agent is going.", code="comparison_running")
+    run = await svc.costs.start_effort_comparison(
+        app, definition, efforts, skipped, facts, created_by=a.key_id, tolerance=body.tolerance
+    )
+    return {
+        "runId": run.id,
+        "model": model,
+        "efforts": efforts,
+        "skipped": [{"effort": k, "reason": v} for k, v in skipped.items()],
+    }
+
+
+@router.get("/agents/{agent}/effort-recommendations")
+async def effort_comparisons(agent: str, svc: Svc, a: Admin) -> dict[str, Any]:
+    """The agent's latest effort comparison and the efforts its model takes now.
+
+    Returns:
+        latest (the comparison: efforts with passRate, meanScore, latencyMs, latencyP90Ms,
+        outputTokens, budgetPct, passes, recommended; or None), model, current (the effort the
+        agent asks for, None for the model's default), efforts, skipped (effort, reason), history
+        (404 for an unknown agent).
+    """
+    app = await _app(svc, a)
+    definition = await _effort_agent(svc, a, agent)
+    runs = await svc.store.evals.runs(app.id, agent, 10, "efforts")
+    model, _, takes, left_out = svc.costs.efforts_of(definition)
+    return {
+        "latest": svc.costs.effort_view(runs[0], app) if runs else None,
+        "model": model,
+        "current": current_effort(agent_settings(definition)),
+        "efforts": takes,
+        "skipped": [{"effort": k, "reason": v} for k, v in left_out.items()],
         "history": [
             {"id": r.id, "status": r.status, "startedAt": r.started_at.isoformat()} for r in runs
         ],

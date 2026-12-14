@@ -6,8 +6,9 @@
 import { useEffect, useState } from 'preact/hooks'
 import { useSaved, useUnsaved } from '../unsaved'
 
-import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalRunDetail } from '@client/core/types'
+import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalCheckResult, EvalRunDetail } from '@client/core/types'
 import { describe, forApp } from '../api'
+import { caseBody, draftTurns, MAX_TURNS, meanScoreText, newTurn, scoreText, turnsLabel, turnsReady, withScale, type TurnDraft } from '../evals'
 import { wordDiff } from '../diff'
 import { ago, ms, pl } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
@@ -16,6 +17,7 @@ import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
 import { RenameButton, useNaming } from './Naming'
 import { descriptionProblem } from '../naming'
 import { Loads } from './common'
+import { EffortChoice } from './EffortChoice'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
 import { statusTag } from './run-status'
@@ -54,7 +56,7 @@ export function checkText(c: EvalCheck): string {
     case 'tool_not_called':
       return t('evals.chk.notCalled', { tool: c.tool })
     case 'rubric':
-      return t('evals.chk.rubric', { rubric: c.rubric })
+      return c.scale ? t('evals.chk.rubricGraded', { rubric: c.rubric, at: num(c.pass_at ?? 2) }) : t('evals.chk.rubric', { rubric: c.rubric })
   }
 }
 
@@ -266,8 +268,13 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                         <b>{c.name}</b>
                         {!c.enabled ? <Tag>{t('evals.caseOff')}</Tag> : null}
                         {c.description ? <span class="s">{c.description}</span> : null}
-                        <span class="s">{c.input}</span>
-                        <span class="s">{c.checks.map(checkText).join(', ') || t('evals.noChecks')}</span>
+                        <span class="s">
+                          {c.input}
+                          {turnsLabel(c) ? ` (${turnsLabel(c)})` : ''}
+                        </span>
+                        <span class="s">
+                          {(c.turns?.length ? c.turns.flatMap((x) => x.checks ?? []) : c.checks).map(checkText).join(', ') || t('evals.noChecks')}
+                        </span>
                       </button>
                     </li>
                   ))}
@@ -287,6 +294,7 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                         <th>{t('evals.status')}</th>
                         <th>{t('evals.version')}</th>
                         <th class="r">{t('evals.passRate')}</th>
+                        <th class="r">{t('evals.meanScore')}</th>
                         <th class="r">{t('evals.passChange')}</th>
                         <th class="r">{t('evals.latencyChange')}</th>
                         <th class="r">{t('evals.tokensVs')}</th>
@@ -308,6 +316,9 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                               {r.baseline ? <span class="s">{t('evals.vs', { version: r.baseline.slice(0, 7) })}</span> : null}
                             </td>
                             <td class="num">{pctText(s?.passRate)}</td>
+                            <td class="num" title={t('evals.scaleHint')}>
+                              {meanScoreText(s)}
+                            </td>
                             <td class="num">{r.comparison ? pts(r.comparison.passRateDelta) : '-'}</td>
                             <td class="num">{r.comparison ? signed(r.comparison.latencyDeltaMs, ' ms') : '-'}</td>
                             <td class="num">{r.comparison ? pctText(r.comparison.tokensVsBaselinePct) : '-'}</td>
@@ -321,6 +332,7 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
               )}
             </Panel>
             {runId ? <RunDetail app={app} runId={runId} key={runId} /> : null}
+            <EffortChoice app={app} agent={agent} hasCases={cases.some((c) => c.enabled)} />
             <ModelChoice
               app={app}
               agent={agent}
@@ -370,16 +382,14 @@ function CaseEditor({
       save: (patch) => api.admin.evals.patchCase(agent, initial.id ?? initial.name, patch),
       onDone: () => void onClose(true),
     })
-  const [input, setInput] = useState(initial?.input ?? '')
-  const [path, setPath] = useState(initial?.page?.path ?? '')
-  const [pageText, setPageText] = useState(initial?.page?.text ?? '')
+  const [turns, setTurns] = useState<TurnDraft[]>(() => draftTurns(initial))
   const [enabled, setEnabled] = useState(initial?.enabled ?? true)
-  const [checks, setChecks] = useState<EvalCheck[]>(initial?.checks ?? [{ type: 'contains', value: '' }])
-  const [schemaText, setSchemaText] = useState<Record<number, string>>({})
+  /** A schema check's text while it is typed, by `turn:check`. */
+  const [schemaText, setSchemaText] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
-  const set = (i: number, c: EvalCheck) => setChecks(checks.map((x, k) => (k === i ? c : x)))
+  const setTurn = (i: number, d: Partial<TurnDraft>) => setTurns(turns.map((x, k) => (k === i ? { ...x, ...d } : x)))
   // The editor closes after a save, so what it opened with is what is saved; closing it discards the draft.
-  const { changed } = useSaved({ name, input, path, pageText, enabled, checks, schemaText })
+  const { changed } = useSaved({ name, turns, enabled, schemaText })
 
   const save = async (e?: Event): Promise<boolean> => {
     const el = e?.currentTarget as Element | undefined
@@ -390,14 +400,14 @@ function CaseEditor({
     }
     setBusy(true)
     try {
-      const parsed = checks.map((c, i) => (c.type === 'json_schema' && schemaText[i] !== undefined ? { ...c, schema: JSON.parse(schemaText[i]!) as Record<string, unknown> } : c))
-      await api.admin.evals.putCase(agent, name.trim(), {
-        input,
-        page: path || pageText ? { path: path || null, title: null, text: pageText || null } : null,
-        checks: parsed,
-        enabled,
-        description: description.trim(),
-      })
+      const parsed = turns.map((d, ti) => ({
+        ...d,
+        checks: d.checks.map((c, i) => {
+          const typed = schemaText[`${ti}:${i}`]
+          return c.type === 'json_schema' && typed !== undefined ? { ...c, schema: JSON.parse(typed) as Record<string, unknown> } : c
+        }),
+      }))
+      await api.admin.evals.putCase(agent, name.trim(), caseBody(parsed, enabled, description.trim()))
       done(el)
       toast(t('evals.caseSaved'), name)
       await onClose(true)
@@ -436,15 +446,85 @@ function CaseEditor({
       <Field label={t('name.description')} id="ev-desc" hint={descriptionProblem(description) ?? t('evals.descriptionHint')}>
         <input id="ev-desc" class="in" value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
       </Field>
-      <Field label={t('evals.input')} id="ev-input" hint={t('evals.inputHint')}>
-        <textarea id="ev-input" class="in" style="min-height:70px;height:auto;padding:10px 12px" value={input} onInput={(e) => setInput(e.currentTarget.value)} />
+      {turns.length > 1 ? <p class="hint">{t('evals.turnsHint')}</p> : null}
+      {turns.map((d, ti) => (
+        <TurnEditor
+          key={ti}
+          index={ti}
+          several={turns.length > 1}
+          turn={d}
+          schemaText={schemaText}
+          onSchema={(key, text) => setSchemaText({ ...schemaText, [key]: text })}
+          onChange={(change) => setTurn(ti, change)}
+          onRemove={() => setTurns(turns.filter((_, k) => k !== ti))}
+        />
+      ))}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <Btn sm disabled={turns.length >= MAX_TURNS} onClick={() => setTurns([...turns, newTurn()])}>
+          {t('evals.addTurn')}
+        </Btn>
+        <span style="flex:1" />
+        {initial ? (
+          <Btn sm kind="ghost danger" onClick={() => void remove()}>
+            {t('evals.removeCase')}
+          </Btn>
+        ) : null}
+        <Btn sm kind="ghost" onClick={() => void onClose(false)}>
+          {t('common.cancel')}
+        </Btn>
+        <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!name.trim() || !turnsReady(turns)} onClick={(e) => void save(e)}>
+          {t('evals.saveCase')}
+        </Btn>
+      </div>
+    </div>
+  )
+}
+
+function TurnEditor(p: {
+  index: number
+  several: boolean
+  turn: TurnDraft
+  schemaText: Record<string, string>
+  onSchema: (key: string, text: string) => void
+  onChange: (change: Partial<TurnDraft>) => void
+  onRemove: () => void
+}) {
+  const { index: ti, turn } = p
+  const id = `ev-${ti}`
+  const checks = turn.checks
+  const set = (i: number, c: EvalCheck) => p.onChange({ checks: checks.map((x, k) => (k === i ? c : x)) })
+  return (
+    <div class={p.several ? 'evturn' : undefined}>
+      {p.several ? (
+        <div style="display:flex;gap:8px;align-items:center">
+          <b>{t('evals.turn', { n: num(ti + 1) })}</b>
+          <span style="flex:1" />
+          <Btn sm kind="ghost" label={t('evals.removeTurn')} onClick={p.onRemove}>
+            {t('evals.remove')}
+          </Btn>
+        </div>
+      ) : null}
+      <Field label={t('evals.input')} id={`${id}-input`} hint={t(ti ? 'evals.followUpHint' : 'evals.inputHint')}>
+        <textarea
+          id={`${id}-input`}
+          class="in"
+          style="min-height:70px;height:auto;padding:10px 12px"
+          value={turn.input}
+          onInput={(e) => p.onChange({ input: e.currentTarget.value })}
+        />
       </Field>
       <div class="grid g-21" style="gap:0 14px">
-        <Field label={t('evals.pageText')} id="ev-page" hint={t('evals.pageTextHint')}>
-          <textarea id="ev-page" class="in" style="min-height:44px;height:auto;padding:10px 12px" value={pageText} onInput={(e) => setPageText(e.currentTarget.value)} />
+        <Field label={t('evals.pageText')} id={`${id}-page`} hint={t('evals.pageTextHint')}>
+          <textarea
+            id={`${id}-page`}
+            class="in"
+            style="min-height:44px;height:auto;padding:10px 12px"
+            value={turn.pageText}
+            onInput={(e) => p.onChange({ pageText: e.currentTarget.value })}
+          />
         </Field>
-        <Field label={t('evals.pagePath')} id="ev-path">
-          <input id="ev-path" class="in mono" value={path} placeholder="/orders/42" onInput={(e) => setPath(e.currentTarget.value)} />
+        <Field label={t('evals.pagePath')} id={`${id}-path`}>
+          <input id={`${id}-path`} class="in mono" value={turn.path} placeholder="/orders/42" onInput={(e) => p.onChange({ path: e.currentTarget.value })} />
         </Field>
       </div>
       <span class="lbl">{t('evals.checks')}</span>
@@ -465,39 +545,62 @@ function CaseEditor({
             ) : c.type === 'tool_called' || c.type === 'tool_not_called' ? (
               <input class="in mono" aria-label={t('evals.tool')} value={c.tool} placeholder={t('evals.toolPh')} onInput={(e) => set(i, { ...c, tool: e.currentTarget.value })} />
             ) : c.type === 'rubric' ? (
-              <input class="in" aria-label={t('evals.rubric')} value={c.rubric} placeholder={t('evals.rubricPh')} onInput={(e) => set(i, { ...c, rubric: e.currentTarget.value })} />
+              <span class="evrubric">
+                <textarea
+                  class="in"
+                  aria-label={t('evals.rubric')}
+                  style="min-height:44px;height:auto;padding:8px 10px"
+                  value={c.rubric}
+                  placeholder={t(c.scale ? 'evals.rubricGradedPh' : 'evals.rubricPh')}
+                  onInput={(e) => set(i, { ...c, rubric: e.currentTarget.value })}
+                />
+                <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <select
+                    class="in"
+                    style="width:auto"
+                    aria-label={t('evals.scale')}
+                    title={t('evals.scaleHint')}
+                    value={c.scale ? 'graded' : 'pass'}
+                    onChange={(e) => set(i, withScale(c, e.currentTarget.value === 'graded'))}
+                  >
+                    <option value="pass">{t('evals.scalePass')}</option>
+                    <option value="graded">{t('evals.scaleGraded')}</option>
+                  </select>
+                  {c.scale ? (
+                    <select
+                      class="in"
+                      style="width:auto"
+                      aria-label={t('evals.passAt')}
+                      value={String(c.pass_at ?? 2)}
+                      onChange={(e) => set(i, { ...c, pass_at: Number(e.currentTarget.value) === 2 ? null : Number(e.currentTarget.value) })}
+                    >
+                      {[2, 1].map((v) => (
+                        <option key={v} value={String(v)}>
+                          {t('evals.passAtN', { n: num(v) })}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </span>
+              </span>
             ) : (
               <textarea
                 class="in mono"
                 aria-label="JSON Schema"
                 style="min-height:60px;height:auto;padding:8px 10px"
-                value={schemaText[i] ?? JSON.stringify(c.type === "json_schema" ? c.schema : {}, null, 2)}
-                onInput={(e) => setSchemaText({ ...schemaText, [i]: e.currentTarget.value })}
+                value={p.schemaText[`${ti}:${i}`] ?? JSON.stringify(c.type === 'json_schema' ? c.schema : {}, null, 2)}
+                onInput={(e) => p.onSchema(`${ti}:${i}`, e.currentTarget.value)}
               />
             )}
-            <Btn sm kind="ghost" label={t('evals.removeCheck')} onClick={() => setChecks(checks.filter((_, k) => k !== i))}>
+            <Btn sm kind="ghost" label={t('evals.removeCheck')} onClick={() => p.onChange({ checks: checks.filter((_, k) => k !== i) })}>
               {t('evals.remove')}
             </Btn>
           </li>
         ))}
       </ul>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <Btn sm onClick={() => setChecks([...checks, { type: 'contains', value: '' }])}>
-          {t('evals.addCheck')}
-        </Btn>
-        <span style="flex:1" />
-        {initial ? (
-          <Btn sm kind="ghost danger" onClick={() => void remove()}>
-            {t('evals.removeCase')}
-          </Btn>
-        ) : null}
-        <Btn sm kind="ghost" onClick={() => void onClose(false)}>
-          {t('common.cancel')}
-        </Btn>
-        <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!name.trim() || !input.trim()} onClick={(e) => void save(e)}>
-          {t('evals.saveCase')}
-        </Btn>
-      </div>
+      <Btn sm onClick={() => p.onChange({ checks: [...checks, { type: 'contains', value: '' }] })}>
+        {t('evals.addCheck')}
+      </Btn>
     </div>
   )
 }
@@ -534,10 +637,36 @@ function RunDetail({ app, runId }: { app: ConsoleApplication; runId: string }) {
   )
 }
 
+function CheckList({ checks, error }: { checks: EvalCheckResult[]; error?: string | null }) {
+  return (
+    <ul class="evchk">
+      {checks.map((x, i) => (
+        <li key={i} data-o={x.outcome}>
+          <i aria-hidden="true" />
+          {checkText(x.check)}
+          {x.score != null ? <b> {t('evals.scored', { score: scoreText(x.score) })}</b> : null}
+          {x.detail ? <span class="s">: {x.detail}</span> : null}
+        </li>
+      ))}
+      {error ? <li data-o="failed">{error}</li> : null}
+    </ul>
+  )
+}
+
+function Answer({ now, before }: { now: string; before?: string | undefined }) {
+  return before !== undefined ? (
+    <div class="evdiff" aria-label={t('evals.diffLabel')}>
+      {wordDiff(before, now).map((d, i) => (d.kind === 'same' ? <span key={i}>{d.text}</span> : d.kind === 'add' ? <ins key={i}>{d.text}</ins> : <del key={i}>{d.text}</del>))}
+    </div>
+  ) : (
+    <div class="evdiff">{now || <span class="s">{t('evals.noAnswer')}</span>}</div>
+  )
+}
+
 function CaseResult(p: { name: string; version: string; baseline: string | null; results: Record<string, EvalCaseResult>; changed: boolean }) {
   const now = p.results[p.version]
   const before = p.baseline ? p.results[p.baseline] : undefined
-  const verdict = (r: EvalCaseResult | undefined) =>
+  const verdict = (r: { passed: boolean } | undefined) =>
     !r ? (
       <Tag>{t('evals.notRun')}</Tag>
     ) : r.passed ? (
@@ -553,36 +682,34 @@ function CaseResult(p: { name: string; version: string; baseline: string | null;
     <article class={`evres ${p.changed ? 'changed' : ''}`}>
       <h4>
         {p.name} {verdict(now)}
+        {now?.score != null ? <Tag title={t('evals.scaleHint')}>{t('evals.scored', { score: scoreText(now.score) })}</Tag> : null}
         {before ? <span class="s">{t(before.passed ? 'evals.wasPassing' : 'evals.wasFailing')}</span> : null}
         {p.changed ? <Tag tone="warn">{t('evals.changed')}</Tag> : null}
       </h4>
       {now ? (
         <>
-          <ul class="evchk">
-            {now.checks.map((x, i) => (
-              <li key={i} data-o={x.outcome}>
-                <i aria-hidden="true" />
-                {checkText(x.check)}
-                {x.detail ? <span class="s">: {x.detail}</span> : null}
-              </li>
-            ))}
-            {now.error ? <li data-o="failed">{now.error}</li> : null}
-          </ul>
+          {now.turns?.length ? (
+            <ol class="evturns">
+              {now.turns.map((turn, i) => (
+                <li key={i}>
+                  <div>
+                    <b>{t('evals.turn', { n: num(i + 1) })}</b> {verdict(turn)} <span class="s">{turn.input}</span>
+                  </div>
+                  <CheckList checks={turn.checks} error={turn.error} />
+                  <Answer now={turn.answer} before={before?.turns?.[i]?.answer} />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <CheckList checks={now.checks} error={now.error} />
+          )}
           <div class="s">
             {now.tools.length ? t('evals.tools', { tools: now.tools.map((x) => x.name).join(', ') }) : t('evals.noTools')}
             {ms(now.latencyMs)}, {pl(now.inputTokens + now.outputTokens, 'n.token')}
             {before ? t('evals.before', { time: ms(before.latencyMs), tokens: pl(before.inputTokens + before.outputTokens, 'n.token') }) : ''}.
             {now.reason === 'confirm' ? t('evals.stoppedConfirm') : ''}
           </div>
-          {before ? (
-            <div class="evdiff" aria-label={t('evals.diffLabel')}>
-              {wordDiff(before.answer, now.answer).map((d, i) =>
-                d.kind === 'same' ? <span key={i}>{d.text}</span> : d.kind === 'add' ? <ins key={i}>{d.text}</ins> : <del key={i}>{d.text}</del>,
-              )}
-            </div>
-          ) : (
-            <div class="evdiff">{now.answer || <span class="s">{t('evals.noAnswer')}</span>}</div>
-          )}
+          {now.turns?.length ? null : <Answer now={now.answer} before={before?.answer} />}
         </>
       ) : null}
     </article>

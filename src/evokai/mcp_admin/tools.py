@@ -87,6 +87,9 @@ ADMIN_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("GET", "/v1/admin/agents/{name}/version-stats", "get_agent_version_stats"),
     ToolSpec("POST", "/v1/admin/agents/{agent}/switch-model", "switch_agent_model"),
     ToolSpec("GET", "/v1/admin/agents/{agent}/model-recommendations", "get_model_recommendations"),
+    ToolSpec(
+        "GET", "/v1/admin/agents/{agent}/effort-recommendations", "get_effort_recommendations"
+    ),
     # Evals and red team.
     ToolSpec("GET", "/v1/admin/agents/{agent}/evals/cases", "list_eval_cases"),
     ToolSpec("PUT", "/v1/admin/agents/{agent}/evals/cases/{name}", "put_eval_case"),
