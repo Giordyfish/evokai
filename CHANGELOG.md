@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-14
+
 ### Fixed
 
 - `ui_navigate`: the page the person is on is recognised with its query parameters in any order
