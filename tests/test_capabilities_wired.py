@@ -75,6 +75,23 @@ async def test_ask_user_ends_the_turn_on_the_question_and_the_choice_resumes_it(
     assert span["attrs"]["source"] == "capability"
 
 
+async def test_ask_user_with_a_blank_question_shows_nothing_and_says_so(env: Env) -> None:
+    # The question model refuses it (whitespace stripped): no card, and the turn goes on.
+    await _enable(env, "ask_user")
+    blank = {"header": "Month", "question": "   ", "options": [{"label": "A"}, {"label": "B"}]}
+    env.script.add(
+        "function:primary",
+        [Tool("ask_user_question", {"questions": [blank]})],
+        ["Which month, September or October?"],
+    )
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Show me the orders")
+    assert not [e for e in ev if e["type"] == "ask"]
+    assert ev[-1]["reason"] == "end_turn"
+    told = " ".join(_returns(env.script.seen[-1][1]))
+    assert "Question shown" not in told and "at least 1 character" in told
+
+
 async def test_ask_user_shows_every_question_one_at_a_time(env: Env) -> None:
     import sqlalchemy as sa
 

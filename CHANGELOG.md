@@ -45,6 +45,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   again in that turn; before, it read as a failed run, the model tried the other tool, which was refused too, and
   some turns ended at `max_steps`. A refused call no longer records a session hour of usage and gives its call back
   to the person's day. New `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS` (default 600): the pool's cooldown.
+- A turn whose last model call reaches the output cap (`max_output_tokens`, a reasoning model's reasoning included)
+  before writing any text ended as `end_turn` with an empty answer. It now ends with the new reason `max_tokens` and a
+  short sentence for the person (`turn.maxTokens`, every shipped language), kept with the conversation; the call's
+  span says `stop: max_tokens`. Clients that list reasons: `DoneReason` (TypeScript) and the console's trace filter
+  know it.
+- A question card (`ui_ask`) without a question is refused like any invalid one, and a turn ends with reason `ask`
+  only when a question was shown.
 
 ## [0.12.1] - 2026-12-14
 

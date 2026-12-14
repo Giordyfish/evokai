@@ -2200,19 +2200,33 @@ class TurnEngine:
                                 return
                             if not any(isinstance(p, ToolCallPart) for p in response.parts):
                                 blocks = response_blocks(response)
+                                # The output cap (reasoning included) reached before any text: an
+                                # empty answer is never a success.
+                                cut = (
+                                    rs.final_note is None
+                                    and not rs.text.strip()
+                                    and response.finish_reason == "length"
+                                )
                                 if rs.final_note is not None and not rs.text.strip():
                                     # The last call at the cap gave no answer: the usual sentence.
                                     self._max_steps(run, emit, say)
+                                elif cut:
+                                    # Kept as the turn's answer, so a reload shows it too.
+                                    blocks = [{"text": self._cut_short(run, emit, say)}]
                                 if blocks:
                                     await self._add(
                                         run,
                                         role="assistant",
                                         content=blocks,
-                                        text=rs.text,
+                                        text=blocks[0]["text"] if cut else rs.text,
                                     )
                                 # At the cap the turn still ends as max_steps, answered or not.
                                 run.reason = (
-                                    "max_steps" if rs.final_note is not None else "end_turn"
+                                    "max_steps"
+                                    if rs.final_note is not None
+                                    else "max_tokens"
+                                    if cut
+                                    else "end_turn"
                                 )
                                 return
                         elif Agent.is_call_tools_node(node):
@@ -2322,7 +2336,9 @@ class TurnEngine:
                             await self._add(run, role="user", content=got, later=True)
                             # A question shown to the user ends the turn, like a confirmation: the
                             # next model call waits for the answer.
-                            if any(e["type"] == "ask" for e in rs.events):
+                            # A card without a question would end the turn on nothing: the
+                            # model goes on instead.
+                            if any(e["type"] == "ask" and e.get("question") for e in rs.events):
                                 run.reason = "ask"
                                 return
                             if run.agent.client_tools.end_turn_after_ui and _answered_with_ui(
@@ -2392,6 +2408,21 @@ class TurnEngine:
         finally:
             if rs.fallback:
                 run.timings["fallback"] = True
+
+    def _cut_short(self, run: TurnRun, emit: Any, say: Any) -> str:
+        """The output cap's sentence, when the turn's last call reached it before any text.
+
+        A reasoning model counts its reasoning against ``max_output_tokens``: it can spend the
+        whole cap and write nothing. The turn ends as ``max_tokens`` with this sentence instead
+        of an empty answer. Said aloud too in a voice turn.
+
+        Returns:
+            The sentence.
+        """
+        sentence = message(run.app, "turn.maxTokens", session=run.session)
+        emit({"type": "text", "delta": sentence})
+        say(speakable(sentence, run.rules))
+        return sentence
 
     def _max_steps(self, run: TurnRun, emit: Any, say: Any) -> None:
         """The tool-call cap's sentence, when the turn's last call gave no answer.
@@ -3977,7 +4008,7 @@ class TurnEngine:
             return ToolResult(True, "Diagram shown.")
         if name == "ui_ask":
             ask = visuals.to_ask(args)
-            if not ask:
+            if not ask or not ask.get("question"):
                 return ToolResult(
                     False, "Invalid question: it needs a question and 2-5 short, different answers."
                 )

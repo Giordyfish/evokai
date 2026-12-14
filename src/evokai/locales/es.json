@@ -17,6 +17,7 @@
     "turn.refusal": "De acuerdo, no he cambiado nada.",
     "turn.confirmPrompt": "Antes de continuar, confirma: {items}.",
     "turn.maxSteps": "He llegado al número máximo de pasos para esta solicitud. Dime cómo seguir.",
+    "turn.maxTokens": "Mi respuesta agotó el espacio disponible antes de que pudiera escribirla. Vuelve a preguntar, mejor por partes.",
     "turn.guard": "No puedo ayudarte con esta solicitud.",
     "turn.guardStopped": "He detenido esta respuesta: habría mostrado algo que no debe.",
     "turn.rewriteNothing": "Todavía no hay ningún mensaje que editar.",

@@ -18,6 +18,7 @@
     "turn.confirmPrompt": "Before I go ahead, please confirm: {items}.",
     "openai.confirmPrompt": "Before I go ahead, please confirm: {items}. Reply yes or no.",
     "turn.maxSteps": "I've reached the maximum number of steps for this request. Tell me how to go on.",
+    "turn.maxTokens": "My answer ran out of room before I could write it. Please ask again, perhaps one part at a time.",
     "turn.guard": "I can't help with this request.",
     "turn.guardStopped": "I've stopped this answer: it would have shown something it must not.",
     "turn.rewriteNothing": "There is no message to edit yet.",

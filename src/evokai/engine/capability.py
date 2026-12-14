@@ -280,7 +280,11 @@ async def finish_attempt(
             cacheReadTokens=u.cache_read_tokens or 0,
             cacheWriteTokens=u.cache_write_tokens or 0,
             ttftMs=st.first_ms,
-            stop="tool_call" if calls else "end_turn",
+            stop="tool_call"
+            if calls
+            else "max_tokens"
+            if response.finish_reason == "length"
+            else "end_turn",
             toolCalls=len(calls) or None,
         )
         st.trace.put(

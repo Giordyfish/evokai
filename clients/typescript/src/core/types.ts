@@ -317,7 +317,8 @@ export interface LimitErrorEvent extends EventMeta { type: 'error'; code: 'limit
 export interface OtherErrorEvent extends EventMeta { type: 'error'; code: Exclude<string, 'limit'>; message: string; limit?: undefined }
 export type ErrorEvent = LimitErrorEvent | OtherErrorEvent
 export type DoneReason =
-  | 'end_turn' | 'confirm' | 'ask' | 'limit' | 'max_steps' | 'cancelled' | 'empty' | 'expired' | 'model' | 'internal'
+  | 'end_turn' | 'confirm' | 'ask' | 'limit' | 'max_steps' | 'max_tokens' | 'cancelled' | 'empty' | 'expired' | 'model'
+  | 'internal'
   | 'disconnected' | 'barge_in' | 'superseded' | 'closed'
 export interface DoneEvent extends EventMeta {
   type: 'done'

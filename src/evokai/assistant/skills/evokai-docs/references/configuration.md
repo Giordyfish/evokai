@@ -177,6 +177,11 @@ The cap counts every token the model writes in the call, its reasoning included:
 `openai_reasoning_effort` other than `none`, a thinking budget) spends part of it before the first word of the answer,
 so the visible answer can be much shorter than the cap. The budget checks before a model step do not depend on the cap.
 
+When the turn's last model call reaches the cap before writing any text (the provider says it stopped at the length
+limit), the turn ends with reason `max_tokens` and the person gets a short sentence (`turn.maxTokens`, in the
+conversation's language) instead of an empty answer; the call's trace span says `stop: max_tokens`. An answer cut
+after some text stays an answer (`end_turn`). If it happens often, raise the cap or lower the reasoning effort.
+
 ## Wait phrases
 
 In voice mode an agent says a short phrase while the person waits, so the conversation does not fall silent:

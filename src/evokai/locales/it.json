@@ -18,6 +18,7 @@
     "turn.confirmPrompt": "Prima di procedere ti chiedo conferma: {items}.",
     "openai.confirmPrompt": "Prima di procedere ti chiedo conferma: {items}. Rispondi sì o no.",
     "turn.maxSteps": "Ho raggiunto il numero massimo di passaggi per questa richiesta. Dimmi come proseguire.",
+    "turn.maxTokens": "La risposta ha esaurito lo spazio disponibile prima che potessi scriverla. Chiedimelo di nuovo, magari una parte alla volta.",
     "turn.guard": "Non posso aiutarti con questa richiesta.",
     "turn.guardStopped": "Ho interrotto la risposta: avrebbe mostrato qualcosa che non deve.",
     "turn.rewriteNothing": "Non c’è ancora un messaggio da modificare.",
