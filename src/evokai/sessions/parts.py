@@ -5,7 +5,9 @@ in the conversation (its *parts*) are kept, in order: ``text`` and ``reasoning``
 joined into one), ``tool`` (one per call, holding its last status and, for an agent that shows them,
 the last arguments it was sent), ``client_tool`` (the call the page received and,
 for a call that waited, whether the page answered: ``status``), ``chart``, ``diagram``, ``ask``,
-``navigate``, ``connect``, ``confirm``, ``citation``, ``handoff`` and ``error``. Each stored
+``navigate``, ``connect``, ``confirm``, ``citation``, ``handoff``, ``error`` and ``file`` (a file
+the agent made: what its card shows, never its signed link, which expires; a client asks for a fresh
+one). Each stored
 assistant message takes the parts shown since the previous one (``events``), so a client rebuilds a
 reloaded conversation by applying them, in order, exactly as it applied the live events.
 
@@ -31,6 +33,7 @@ SHOWN = frozenset({
     "client_tool",
     "chart",
     "diagram",
+    "file",
     "ask",
     "navigate",
     "connect",
@@ -40,6 +43,9 @@ SHOWN = frozenset({
     "error",
 })
 """Event types that draw something in the conversation."""
+
+FILE_KEPT = ("id", "name", "mediaType", "size")
+"""What a ``file`` part keeps of the file: its card."""
 
 JOINED = frozenset({"text", "reasoning"})
 """Event types whose consecutive deltas make one part."""
@@ -107,6 +113,13 @@ class PartLog:
                 ):
                     p["status"] = event.get("status")
                     return
+        if kind == "file":
+            f = event.get("file")
+            if not isinstance(f, dict) or not f.get("id"):
+                return
+            # The card, not the link: a signed link is a short-lived credential.
+            parts.append({"type": "file", "file": {k: f.get(k) for k in FILE_KEPT}})
+            return
         part = dict(event)
         part.pop("batch", None)  # which calls waited together matters only while they wait
         parts.append(part)

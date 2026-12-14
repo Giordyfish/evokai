@@ -98,7 +98,9 @@ describe('<evokai-chat>', () => {
     expect($('.bubble')!.textContent).toBe('How did this week go?')
     expect($('.md strong')!.textContent).toBe('24')
     expect($$('.md table td').map((x) => x.textContent)).toEqual(['1', '2'])
-    expect($('.tool')!.textContent).toBe('orders_search')
+    // A tool without a label shows a generic one, never its raw name (kept in data-tool).
+    expect($('.tool')!.textContent).toBe('Using a tool')
+    expect($('.tool')!.dataset.tool).toBe('orders_search')
     expect($('figure .vt')!.textContent).toBe('Revenue by format')
     expect($('figure [role=img]')!.getAttribute('aria-label')).toBe('Paperback 1,200, Hardback 800')
     expect($('.confirm')!.getAttribute('role')).toBe('alertdialog')
@@ -182,7 +184,7 @@ describe('<evokai-chat>', () => {
     expect(details.querySelector('summary')!.textContent).toBe('Reasoning')
     expect(details.querySelector('.reasoning-text')!.textContent).toBe('I look up the refund.')
     expect($$('.tool').length).toBe(1)
-    expect($('.tool')!.textContent).toBe('order_refund, waiting for your confirmationreason: damaged, amount: 12')
+    expect($('.tool')!.textContent).toBe('Using a tool, waiting for your confirmationreason: damaged, amount: 12')
     expect($('.tool-args')!.textContent).toBe('reason: damaged, amount: 12')
   })
 
@@ -225,7 +227,7 @@ describe('<evokai-chat>', () => {
     await el.send('orders')
     await until(() => $('.mine'))
     expect($('.mine')!.textContent).toBe('orders_month:done')
-    expect($$('[part~="tool"]').map((x) => x.textContent)).toEqual(['stock_report'])
+    expect($$('[part~="tool"]').map((x) => x.dataset.tool)).toEqual(['stock_report'])
   })
 
   test('a reloaded conversation shows the tool cards, charts and sources in the order they were shown live', async () => {
@@ -255,7 +257,7 @@ describe('<evokai-chat>', () => {
     expect(answer.length).toBe(1)
     const order = [...answer[0]!.querySelectorAll<HTMLElement>('.md, .tool, figure')].map((x) => (x.matches('.tool') ? 'tool' : x.matches('figure') ? 'chart' : 'text'))
     expect(order).toEqual(['text', 'tool', 'text', 'chart'])
-    expect($('.tool')!.textContent).toBe('orders_month')
+    expect($('.tool')!.dataset.tool).toBe('orders_month')
     expect(answer[0]!.textContent).toContain('Returns policy')
   })
 

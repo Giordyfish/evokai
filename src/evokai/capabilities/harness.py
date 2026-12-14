@@ -24,8 +24,9 @@ from pydantic_ai.toolsets import AbstractToolset
 
 from evokai import capabilities as caps
 from evokai.engine.capability_tools import CapabilityTools
-from evokai.engine.state import RunState, Scope, StopRun
+from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope, StopRun
 from evokai.guard import tools as tp
+from evokai.tools.client_tools import SKILL_LOAD
 
 __all__ = ["CapabilityEvents", "CapabilityTools", "Context", "context", "factories"]
 
@@ -250,7 +251,27 @@ def tool_budgets(ctx: Context, config: dict[str, Any]) -> Any:
     total = config.get("total")
     total = min(int(total), ceiling) if total else ceiling
 
+    @dataclass
     class EvokaiToolBudgets(ToolBudgets[RunState]):
+        free_loads: int = 0
+        """``skill_load`` calls of this run outside the budgets, as outside the turn's cap."""
+
+        async def wrap_tool_execute(
+            self,
+            ctx: RunContext[RunState],
+            *,
+            call: Any,
+            tool_def: Any,
+            args: dict[str, Any],
+            handler: Any,
+        ) -> Any:
+            if call.tool_name == SKILL_LOAD["name"] and self.free_loads < FREE_SKILL_LOADS:
+                self.free_loads += 1
+                return await handler(args)
+            return await super().wrap_tool_execute(
+                ctx, call=call, tool_def=tool_def, args=args, handler=handler
+            )
+
         def _refuse(self, ctx: RunContext[RunState], call: Any, reason: Any, message: str) -> Any:
             g = ctx.deps.guard
             g.record(

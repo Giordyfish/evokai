@@ -170,7 +170,8 @@ ASK = {
     "description": " ".join([
         (
             "Ask the user a short question with 2-5 answers to tap; the turn ends and their "
-            "choice comes as their next message."
+            "choice comes as their next message. The question and the answers are shown in full: "
+            "keep the question to one short sentence and each answer to a few words."
         ),
         (
             "Use it only when it is really needed: the request is ambiguous and you cannot infer "
@@ -189,13 +190,16 @@ ASK = {
         "type": "object",
         "required": ["question", "options"],
         "properties": {
-            "question": {"type": "string", "description": "One sentence, e.g. 'Which month?'"},
+            "question": {
+                "type": "string",
+                "description": "One short sentence, e.g. 'Which month?'",
+            },
             "options": {
                 "type": "array",
                 "minItems": 2,
                 "maxItems": 5,
                 "items": {"type": "string"},
-                "description": "Short answers (max 40 characters)",
+                "description": "Short answers, a few words each (e.g. 'November 2026')",
             },
             "multiple": {"type": "boolean"},
             "other": {"type": "boolean"},

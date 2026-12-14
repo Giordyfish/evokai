@@ -151,6 +151,11 @@ export type Action =
   | { type: 'usage'; usage: UsageShares }
   | { type: 'failed'; local?: string; code: string; message: string }
   | { type: 'settled'; local?: string }
+  /**
+   * The page stopped following a running turn before its `done` arrived (the person pressed stop, so the stream was
+   * closed): the turn ends here as the service ends it, interrupted.
+   */
+  | { type: 'stopped'; turnId: string }
 
 export const initialState = (conversationId: string | null = null): SessionState => ({
   conversationId,
@@ -715,6 +720,19 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
         s = { ...s, messages }
       }
       return s
+    }
+    case 'stopped': {
+      if (state.currentTurn?.turnId !== action.turnId) return state
+      const messages = mapMessages(state.messages, (m) => {
+        if (m.turnId !== action.turnId || m.role !== 'assistant') return m
+        // What was still being written never ran; what was running was cut (the service answers it as interrupted).
+        const parts = m.parts
+          .filter((p) => !unfinished(p))
+          .map((p) => (p.kind === 'tool' && !p.client && p.status === 'start' ? { ...p, status: 'error' as const } : p))
+        return { ...m, parts, interrupted: true }
+      }).filter((m) => m.role === 'user' || m.parts.length > 0 || m.local !== undefined)
+      // The service decides again with the stopped turn's `done`: until then nothing can be edited or regenerated.
+      return { ...state, messages: withRegenerable(withRewritable(messages, false), false), currentTurn: null, busy: false, interrupted: true }
     }
     case 'settled': {
       // The request is over: drop its empty placeholder, stop waiting if nothing else is running.

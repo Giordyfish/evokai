@@ -11,7 +11,9 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 // +1.5 KB in November 2026: attachments (the paper clip, drop and paste, previews, the files of each question, EN+IT).
 // +0.5 KB in December 2026: Markdown and speech regexes bounded, so a hostile answer can not freeze the page.
 // +1 KB in December 2026: files the agent made (a download card with an icon per kind, its errors, EN+IT).
-const BUDGET_KB = { 'index.js': 51, 'react.js': 51.5 }
+// +0.5 KB in December 2026: stop that ends the turn, question cards in rows with a free answer, steps folded with a
+// count and labels for Evokai's own tools (EN+IT).
+const BUDGET_KB = { 'index.js': 51.5, 'react.js': 52 }
 const CLIENT_BUDGET_KB = 60
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024

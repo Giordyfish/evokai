@@ -4,6 +4,8 @@ export interface Call {
   method: string
   headers: Record<string, string>
   body: unknown
+  /** The request's abort signal (a real fetch errors the body when it fires). */
+  signal?: AbortSignal | null
 }
 
 export type Handler = (call: Call, n: number) => Response | Promise<Response>
@@ -20,7 +22,7 @@ export function mockFetch(routes: Record<string, Handler | Handler[]>) {
     })
     const raw = init.body
     const body = raw === undefined || raw === null ? undefined : typeof raw === 'string' ? JSON.parse(raw) : raw
-    const call: Call = { url: input, method, headers, body }
+    const call: Call = { url: input, method, headers, body, signal: init.signal ?? null }
     calls.push(call)
     const key = `${method} ${url.pathname}`
     const route = routes[key]

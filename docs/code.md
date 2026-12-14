@@ -45,7 +45,9 @@ guessed or named for anybody else's conversation, and the files and the Python s
 next while the conversation goes on. The two are kept apart because code the model writes keeps its Python state: in
 a shared session it could change what a skill's fixed script runs. The pool's
 cooldown ends a session left idle (keep it short: what a session holds lives that long after its last call);
-deleting or erasing the conversation ends it at once. A call without a
+deleting or erasing the conversation ends it at once, and so does its deletion by the time to live or with its
+application (a module purge), for the conversations that used the sandbox in the last day (older sessions are long
+gone), within two minutes and best effort. A call without a
 conversation (a server run) takes a new session and deletes it. Each call uploads the input files under
 `/mnt/data/input/` (the files API), moves what `output/` held to `delivered/` so `output/` starts empty, runs the code
 as it was sent, and reads `output/` back through the files API within the caps. Evokai authenticates with a Microsoft
@@ -109,6 +111,12 @@ saved under `output/` (images as charts in browser turns, text only in server ru
 on the way back (secrets removed, `untrusted.injection`, spotlighting). A session is recorded as usage of kind `code`
 and as a tool span with `skill` and `script`.
 
+The script's exit status decides whether the call failed. The runner never raises `SystemExit` (a notebook kernel
+answers it with its own traceback): it ends with its own line, `evokai-exit-<nonce>:<status>` with a nonce of the
+call, which Evokai reads and takes off stdout; without that line a call the sandbox did not already fail counts as
+failed. In `code_run`, the kernel's lines about the code's own `sys.exit` become one line, `Exited: <status or
+message>` (nothing for a clean exit).
+
 ## Data from tools: `fromTool`
 
 A file of `code_run` (and of `skill_run`) may come from a tool instead of the model:
@@ -144,7 +152,7 @@ code:
 | `files.max_files` | `5` | Files one call gives |
 | `files.max_conversation_mb` | `50` | What a conversation keeps, attachments and files together |
 | `max_calls_per_turn` | `6` | Sandbox calls (`code_run` and `skill_run`) in one turn (and one server run) |
-| `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC) |
+| `max_calls_per_day` | `60` | Sandbox calls of one person in a day (UTC), counted in one statement per call: turns and server runs at once never pass it together. A call that never ran (refused, sandbox unavailable) is given back; evaluations count against nobody's day |
 
 - **Checked from the bytes.** The extension must be allowed and the bytes must be that kind, within the size (16 MB
   unpacked at most, embedded workbooks included, 4 MB for one XML part, 300 pages for a PDF, and 4 million
@@ -154,10 +162,11 @@ code:
     external data, connections, web queries, add-ins or custom UI; a chart's own workbook is checked as a workbook),
     read with an XML parser (a DTD refuses the file); links only to `http`, `https` and `mailto`; Word fields for page
     numbers only; formulas (in cells, names, validation and conditional formatting) with ordinary functions only (no
-    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures; presentation actions only to jump between slides.
+    `WEBSERVICE`, `HYPERLINK`, `IMAGE`, other workbooks or DDE); pictures must be pictures, and a PNG inside keeps
+    only the chunks that draw it (the file is given repacked); presentation actions only to jump between slides.
   - PDF: walked from its trailer as a reader decodes it (escaped names, object streams): not encrypted, no
     JavaScript, launch, forms, embedded files, rich media or open actions; link actions only to `http`, `https` and
-    `mailto`.
+    `mailto`. No stream unpacks past the 16 MB, a bound set for that check only.
   - CSV: no `sep=` line and no cell a spreadsheet would run as a formula, whatever separator it splits on.
   - PNG: only the chunks that draw the picture are kept.
 
@@ -171,7 +180,9 @@ code:
 - **Kept with the conversation.** A file is stored with the conversation (Evokai storage) and deleted with it: time
   to live, the person's erasure, deletion. It counts towards the conversation's storage with the attachments.
 - **The event.** Each file reaches the person as a `file` event, `{file: {id, name, mediaType, size, path, url,
-  expiresAt}}`, kept with the message and replayed with the history. `<evokai-chat>` shows a download card.
+  expiresAt}}`. The history keeps it with the message as `{file: {id, name, mediaType, size}}`, without the link
+  (a credential that expires): a reloaded conversation, or a panel opened again, shows the same card, and a click asks
+  for a fresh link. `<evokai-chat>` shows a download card.
 - **The link.** `path` (under the API's base; `url` is absolute when `EVOKAI_PUBLIC_URL` is set) is
   `/v1/files/<id>?e=<expiry>&s=<signature>`: the signature covers the file, its application, its person, its
   conversation and the expiry, and works for `EVOKAI_FILE_LINK_TTL` seconds (default 300). The file is served as a

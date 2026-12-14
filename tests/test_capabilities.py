@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,7 +16,7 @@ from evokai import capabilities as caps
 from evokai.capabilities import harness
 from evokai.capabilities.catalog import ENTRIES, HOST_LOCAL, HOST_REMOTE, HOST_WORKSPACE
 from evokai.db import models as m
-from tests.conftest import Env, Tool, types
+from tests.conftest import Env, Tool, parse_sse, types
 
 
 def _adm(env: Env) -> dict[str, str]:
@@ -199,6 +200,91 @@ async def test_external_storage_is_never_compacted(env: Env) -> None:
     assert ev[-1]["reason"] == "end_turn"
     async with env.svc.db.session() as s:
         assert (await s.execute(sa.select(m.ConversationSummary))).scalars().all() == []
+
+
+async def test_a_stop_while_the_conversation_is_compacted_ends_the_turn_at_once(env: Env) -> None:
+    await _enable(env, "compaction", {"keep_tokens": 500})
+    env.svc.settings.history_messages = 4
+    tok = await env.token()
+    for i in range(3):
+        env.script.add("function:primary", [f"Risposta {i}."])
+        await env.chat(tok["token"], text=f"Domanda {i}")
+    # The summary call hangs (a slow model): the stop must not wait for it.
+    summarizing, never = asyncio.Event(), asyncio.Event()
+    compactor = env.svc.engine.compactor
+
+    async def slow(*_a: Any, **_k: Any) -> Any:
+        summarizing.set()
+        await never.wait()
+
+    compactor.compact = slow  # type: ignore[method-assign]
+    headers = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+
+    async def start() -> list[dict[str, Any]]:
+        r = await env.client.post(
+            "/agent/v1/session/chat", json={"text": "Domanda finale"}, headers=headers
+        )
+        return parse_sse(r.text)
+
+    task = asyncio.create_task(start())
+    await asyncio.wait_for(summarizing.wait(), 10)
+    running = env.svc.turns.running(tok["conversationId"])
+    assert running is not None
+    r = await env.client.post(f"/agent/v1/session/turns/{running.turn_id}/cancel", headers=headers)
+    assert r.json()["cancelled"] is True
+    ev = await asyncio.wait_for(task, 5)
+    assert ev[-1]["type"] == "done" and ev[-1]["reason"] == "cancelled"
+    assert not any(e["type"] == "text" for e in ev)
+
+
+async def test_a_stop_after_the_summary_call_still_records_what_it_cost(env: Env) -> None:
+    await _enable(env, "compaction", {"keep_tokens": 500})
+    env.svc.settings.history_messages = 4
+    tok = await env.token()
+    for i in range(3):
+        env.script.add("function:primary", [f"Risposta {i}."])
+        await env.chat(tok["token"], text=f"Domanda {i}")
+    env.script.add("function:primary", ["## Goal\nSapere le risposte."], ["Ultima."])
+
+    async def summaries() -> tuple[int, int]:
+        async with env.svc.db.session() as s:
+            kinds = (await s.execute(sa.select(m.UsageRecord.kind))).scalars().all()
+            rows = (await s.execute(sa.select(m.ConversationSummary))).scalars().all()
+        return kinds.count("summary"), len(rows)
+
+    before = await summaries()
+    # The summary came back; its usage record is being written when the person stops the turn.
+    usage = env.svc.store.usage
+    original, writing, release = usage.record, asyncio.Event(), asyncio.Event()
+
+    async def slow_record(*a: Any, **k: Any) -> Any:
+        if k.get("kind") == "summary":
+            writing.set()
+            await release.wait()
+        return await original(*a, **k)
+
+    usage.record = slow_record  # type: ignore[method-assign]
+    headers = {"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"}
+
+    async def start() -> list[dict[str, Any]]:
+        r = await env.client.post(
+            "/agent/v1/session/chat", json={"text": "Domanda finale"}, headers=headers
+        )
+        return parse_sse(r.text)
+
+    task = asyncio.create_task(start())
+    await asyncio.wait_for(writing.wait(), 10)
+    running = env.svc.turns.running(tok["conversationId"])
+    assert running is not None
+    r = await env.client.post(f"/agent/v1/session/turns/{running.turn_id}/cancel", headers=headers)
+    assert r.json()["cancelled"] is True
+    await asyncio.sleep(0.2)  # the turn sees the stop while the record waits
+    release.set()
+    ev = await asyncio.wait_for(task, 10)
+    assert ev[-1]["type"] == "done" and ev[-1]["reason"] == "cancelled"
+    # The paid summary is counted: its usage record is written.
+    after = await summaries()
+    assert after[0] == before[0] + 1
 
 
 async def test_a_too_long_request_is_compacted_once_and_sent_again(env: Env) -> None:

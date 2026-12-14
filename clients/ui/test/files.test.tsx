@@ -134,6 +134,53 @@ describe('<evokai-chat>: files the agent made', () => {
     await until(() => !button.disabled)
   })
 
+  test('a reloaded conversation draws the card from its history and gets a fresh link on click', async () => {
+    // What the service keeps: the card, never the link (it has expired by the time anyone reloads).
+    const kept = { id: 'f_1', name: LONG, mediaType: XLSX, size: 18342 }
+    const stored = [
+      { id: 'u1', turnId: 't1', role: 'user', text: 'Make me the workbook', events: [], feedback: null },
+      {
+        id: 'a1',
+        turnId: 't1',
+        role: 'assistant',
+        text: 'Here is the workbook.',
+        events: [{ type: 'tool', name: 'skill_run', status: 'done' }, { type: 'file', file: kept }, { type: 'text', delta: 'Here is the workbook.' }],
+        feedback: null,
+      },
+    ]
+    const expiresAt = Math.floor(Date.now() / 1000) + 300
+    const fresh = { ...kept, path: `/v1/files/f_1?e=${expiresAt}&s=new`, url: null, expiresAt }
+    localStorage.setItem('evokai.conversation', 'c1')
+    const evokai = fakeEvokai([])
+    const links: string[] = []
+    const el = document.createElement('evokai-chat') as EvokaiChatElement
+    el.fetcher = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/v1/session/conversation')) {
+        return new Response(JSON.stringify({ messages: stored, pending: null, lastSeq: 9, runningTurnId: null }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (/\/v1\/session\/files\/[^/]+\/link$/.test(url)) {
+        links.push(`${init?.method ?? 'GET'} ${url}`)
+        return new Response(JSON.stringify(fresh), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return evokai.fetch(input, init)
+    }
+    el.setAttribute('base-url', 'https://agents.test/agent')
+    el.setAttribute('token-url', '/api/agent/token')
+    document.body.append(el)
+    await tick()
+    const $ = (sel: string) => el.shadowRoot!.querySelector<HTMLElement>(sel)
+    el.open()
+    await until(() => $('[part~="file"]'))
+    expect(el.shadowRoot!.querySelectorAll('[part~="file"]').length).toBe(1)
+    expect($('[part~="file-name"]')!.textContent).toBe(LONG)
+    expect($('[part~="file-info"]')!.textContent).toBe('Excel spreadsheet · 18 kB')
+    $('[part~="file-download"]')!.click()
+    await until(() => clicked.length === 1)
+    expect(links).toEqual(['POST https://agents.test/agent/v1/session/files/f_1/link'])
+    expect(clicked[0]).toEqual({ href: `https://agents.test/agent/v1/files/f_1?e=${expiresAt}&s=new`, download: LONG })
+  })
+
   test('kinds and sizes', () => {
     const kind = (name: string, mediaType: string) => fileKind({ name, mediaType })
     expect(kind('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('doc')

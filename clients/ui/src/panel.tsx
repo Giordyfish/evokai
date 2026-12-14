@@ -9,7 +9,7 @@
 import type { TargetedKeyboardEvent, TargetedMouseEvent, VNode } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import { stripMarkup, type ChatMessage, type Citation, type Part, type ToolPart } from '@evokai/evokai-client/browser'
+import { stripMarkup, type ChatMessage, type Citation, type MadeFile, type Part, type ToolPart } from '@evokai/evokai-client/browser'
 import { AttachButton, fileError, MessageFiles, Previews, useFiles } from './attach'
 import type { ChatState } from './chatstate'
 import type { Controller, ControllerState } from './controller'
@@ -39,6 +39,13 @@ export interface PanelProps {
   onOpen: (open: boolean) => void
   /** The voice button and the stage (default true). */
   voice: boolean
+  /** The regenerate button under the last answer (default true). */
+  regenerate?: boolean | undefined
+  /**
+   * The free answer of a question card: `agent` (default) offers it when the agent asked for it, `always` on every
+   * question.
+   */
+  freeAnswer?: 'agent' | 'always' | undefined
   logo?: string | undefined
   orb?: Partial<OrbColors> | undefined
   /** The agent asked to open a page (or a link in an answer was clicked). */
@@ -149,6 +156,45 @@ function OwnPart({ render, part, children }: { render: ToolRenderer; part: ToolP
   return el ? <Own el={el} /> : children
 }
 
+type ToolLine = Extract<Part, { kind: 'tool' }>
+
+/** The label of one of Evokai's own tools, when the application has none for it. */
+function builtinLabel(s: Strings, name: string): string | undefined {
+  switch (name) {
+    case KNOWLEDGE_TOOL:
+      return s.searching
+    case 'run_code':
+      return s.toolRunCode
+    case 'code_run':
+      return s.toolCodeRun
+    case 'skill_run':
+      return s.toolSkillRun
+    case 'skill_load':
+      return s.toolSkillLoad
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Runs of the same tool one after another, by the index of their first part: how many calls it stands for (1 for a
+ * part on its own), 0 for the calls folded into it. Only plain lines fold: a client tool, a call showing its arguments
+ * or a tool the page draws with its own card stays one part per call.
+ */
+export function toolRepeats(parts: Part[], ownCard: (name: string) => boolean): number[] {
+  const out = parts.map(() => 1)
+  const plain = (p: Part | undefined): p is ToolLine => p?.kind === 'tool' && !p.client && !p.args && !ownCard(p.name)
+  let head = -1
+  parts.forEach((p, i) => {
+    const prev = head >= 0 ? parts[head] : undefined
+    if (plain(p) && plain(prev) && prev.name === p.name) {
+      out[head] = (out[head] ?? 1) + 1
+      out[i] = 0
+    } else head = i
+  })
+  return out
+}
+
 /** What a tool card says after its name: running, failed, or (shown arguments) not run yet. */
 function toolStatus(s: Strings, status: ToolPart['status']): string {
   switch (status) {
@@ -175,7 +221,13 @@ function argsText(args: Record<string, unknown>): string {
   return text.length > 240 ? `${text.slice(0, 239)}…` : text
 }
 
-function Parts({ m, p }: { m: ChatMessage; p: { busy: boolean; openAsk: string | null; c: Controller; st: ControllerState; keyTarget: EventTarget | null } }) {
+function Parts({
+  m,
+  p,
+}: {
+  m: ChatMessage
+  p: { busy: boolean; openAsk: string | null; c: Controller; st: ControllerState; keyTarget: EventTarget | null; freeAnswer?: 'agent' | 'always' | undefined }
+}) {
   const { s, toolLabel, toolRenderer } = useUi()
   // A page's own card for this tool (`toolRenderers`), else the default view.
   const mine = (i: number, part: ToolPart, view: VNode) => {
@@ -189,13 +241,17 @@ function Parts({ m, p }: { m: ChatMessage; p: { busy: boolean; openAsk: string |
     )
   }
   const cites = new Map((m.citations ?? []).map((c) => [c.index, c]))
+  // The application's label, else Evokai's for its own tools, else a generic one: never a raw tool name.
   const label = (name: string) => {
     const l = toolLabel(name)
-    return name === KNOWLEDGE_TOOL && l === name ? s.searching : l
+    return l && l !== name ? l : (builtinLabel(s, name) ?? s.toolGeneric)
   }
+  // The same step repeated one after another (a program calling a tool in a loop) is one line with a count.
+  const repeats = toolRepeats(m.parts, (name) => !!toolRenderer?.(name))
   return (
     <>
       {m.parts.map((part: Part, i) => {
+        if (repeats[i] === 0) return null
         switch (part.kind) {
           case 'text':
             return <Markdown key={i} text={stripMarkup(part.text, p.st.markup)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} />
@@ -210,14 +266,19 @@ function Parts({ m, p }: { m: ChatMessage; p: { busy: boolean; openAsk: string |
           case 'tool': {
             const { kind: _k, client: _c, ...shown } = part
             const args = !part.client && part.args ? argsText(part.args) : ''
+            const times = repeats[i] ?? 1
+            // A repeated step: how many times it ran; running while any call runs, else failed if any failed.
+            const run = m.parts.slice(i, i + times) as ToolLine[]
+            const status = run.some((x) => x.status === 'start') ? 'start' : run.some((x) => x.status === 'error') ? 'error' : part.status
             return mine(
               i,
               shown,
-              <div key={i} class={`tool ${part.status}`} part="tool" data-status={part.status}>
+              <div key={i} class={`tool ${status}`} part="tool" data-tool={part.name} data-status={status} data-count={times > 1 ? times : undefined}>
                 <i aria-hidden="true" />
                 <span>
                   {label(part.name)}
-                  {toolStatus(s, part.status)}
+                  {times > 1 ? ` · ${fill(s.toolRepeated, { n: String(times) })}` : ''}
+                  {toolStatus(s, status)}
                 </span>
                 {args ? (
                   <code class="tool-args" part="tool-args">
@@ -240,7 +301,7 @@ function Parts({ m, p }: { m: ChatMessage; p: { busy: boolean; openAsk: string |
                 question={part.question}
                 options={part.options}
                 multiple={part.multiple}
-                other={part.other}
+                other={part.other || p.freeAnswer === 'always'}
                 answered={part.answered}
                 active={part.askId === p.openAsk}
                 disabled={p.busy}
@@ -389,18 +450,35 @@ export function lineWindow(text: string, cut: number, before = 46, after = 18): 
   return { said, tosay }
 }
 
-/** Beside the launcher while voice goes on with the panel minimized: the status, the line, the latest chart. */
-function VoiceBubble({ st, chart, onOpen }: { st: ControllerState; chart: string | null; onOpen: () => void }): VNode {
+/**
+ * Beside the launcher while voice goes on with the panel minimized: the status, the line, the latest chart, and the
+ * latest answer's file as a download card (it stays while the bubble does: the person may save it after the answer).
+ */
+function VoiceBubble({
+  st,
+  chart,
+  file,
+  onOpen,
+  onDownload,
+}: {
+  st: ControllerState
+  chart: string | null
+  file?: MadeFile | null
+  onOpen: () => void
+  onDownload?: (file: MadeFile) => Promise<void>
+}): VNode {
   const { s } = useUi()
   const phase = stagePhase(st)
-  const small = phase === 'listening' || phase === 'thinking'
+  const waiting = phase === 'listening' || phase === 'thinking'
+  // A file keeps the bubble wide enough for its card.
+  const small = waiting && !file
   const line = st.line
   const w = phase === 'speaking' && line.text ? lineWindow(line.text, lineCut(line)) : null
   return (
     <div class={`vbubble ${small ? 'small' : ''}`} part="voice-bubble" data-phase={phase}>
       <div class="vst" part="voice-bubble-status">
         <span aria-live="polite">{voiceStatus(s, st, true)}</span>
-        {small && !st.muted ? (
+        {waiting && !st.muted ? (
           <i class="hop" aria-hidden="true">
             <b />
             <b />
@@ -425,6 +503,11 @@ function VoiceBubble({ st, chart, onOpen }: { st: ControllerState; chart: string
           <button type="button" part="voice-bubble-open" onClick={onOpen}>
             {s.openChart}
           </button>
+        </div>
+      ) : null}
+      {file && onDownload ? (
+        <div class="vfile" part="voice-bubble-file">
+          <FileCard key={file.id} file={file} onDownload={() => onDownload(file)} />
         </div>
       ) : null}
     </div>
@@ -619,6 +702,18 @@ export function Panel(props: PanelProps): VNode {
         </div>
       ))
     : null
+  // The latest answer's files: a voice turn shows them as download cards too (stage and bubble).
+  const files = (() => {
+    const a = [...msgs].reverse().find((m) => m.role === 'assistant')
+    return (a?.parts ?? []).flatMap((p) => (p.kind === 'file' ? [p.file] : []))
+  })()
+  const fileCards = files.length
+    ? files.slice(-2).map((f) => (
+        <div key={f.id} class="vcard" part="stage-card">
+          <FileCard file={f} onDownload={() => c.session.downloadFile(f)} />
+        </div>
+      ))
+    : null
   const lastVisual = visuals.at(-1)
   const chartTitle = lastVisual ? (lastVisual.kind === 'chart' ? lastVisual.chart.title : lastVisual.kind === 'diagram' ? lastVisual.diagram.title : '') || s.details : null
 
@@ -648,7 +743,9 @@ export function Panel(props: PanelProps): VNode {
   return (
     <div ref={rootRef} class="root" data-view={target}>
       <div class="dock" part="dock" data-mini={look.bubble ? '' : undefined} data-idle={target === 'closed' && !noSpeech ? '' : undefined}>
-        {look.bubble ? <VoiceBubble st={st} chart={chartTitle} onOpen={() => onOpen(true)} /> : null}
+        {look.bubble ? (
+          <VoiceBubble st={st} chart={chartTitle} file={files.at(-1) ?? null} onOpen={() => onOpen(true)} onDownload={(f) => c.session.downloadFile(f)} />
+        ) : null}
         <button
           ref={launcher}
           type="button"
@@ -820,43 +917,32 @@ export function Panel(props: PanelProps): VNode {
                       msgs.map((m) => (
                         <div key={m.id} class={`msg ${m.role}`} part={`message ${m.role}-message`}>
                           {m.role === 'user' ? (
-                            m.answer ? (
-                              <div class="answers" part="answers">
-                                {m.parts
-                                  .flatMap((p) => (p.kind === 'text' ? p.text.split(', ') : []))
-                                  .map((l, i) => (
-                                    <span key={i} class="chip on" part="answer-chip">
-                                      {l}
-                                    </span>
-                                  ))}
+                            // A chosen option is the person's message like a typed one, and looks the same.
+                            <>
+                              <div class="bubble" part="user-bubble" data-answer={m.answer ? '' : undefined}>
+                                <MessageFiles items={m.attachments} c={c} />
+                                {m.parts.map((p, i) => (p.kind === 'text' ? <span key={i}>{p.text}</span> : null))}
                               </div>
-                            ) : (
-                              <>
-                                <div class="bubble" part="user-bubble">
-                                  <MessageFiles items={m.attachments} c={c} />
-                                  {m.parts.map((p, i) => (p.kind === 'text' ? <span key={i}>{p.text}</span> : null))}
+                              {m.rewritable && !m.answer && !busy && !editing ? (
+                                <div class="fb" part="edit-message">
+                                  <button
+                                    type="button"
+                                    aria-label={s.edit}
+                                    onClick={() => {
+                                      setEditing(true)
+                                      setInput(m.parts.map((p) => (p.kind === 'text' ? p.text : '')).join(''))
+                                      box.current?.focus()
+                                    }}
+                                  >
+                                    <Icon d="edit" size={14} />
+                                  </button>
                                 </div>
-                                {m.rewritable && !busy && !editing ? (
-                                  <div class="fb" part="edit-message">
-                                    <button
-                                      type="button"
-                                      aria-label={s.edit}
-                                      onClick={() => {
-                                        setEditing(true)
-                                        setInput(m.parts.map((p) => (p.kind === 'text' ? p.text : '')).join(''))
-                                        box.current?.focus()
-                                      }}
-                                    >
-                                      <Icon d="edit" size={14} />
-                                    </button>
-                                  </div>
-                                ) : null}
-                              </>
-                            )
+                              ) : null}
+                            </>
                           ) : (
                             <>
-                              <Parts m={m} p={{ busy, openAsk, c, st, keyTarget: props.keyTarget }} />
-                              {m.regenerable && !busy ? (
+                              <Parts m={m} p={{ busy, openAsk, c, st, keyTarget: props.keyTarget, freeAnswer: props.freeAnswer }} />
+                              {m.regenerable && !busy && props.regenerate !== false ? (
                                 <div class="fb" part="regenerate">
                                   <button type="button" aria-label={s.regenerate} onClick={() => void c.session.regenerate()}>
                                     <Icon d="again" size={14} />
@@ -1019,9 +1105,10 @@ export function Panel(props: PanelProps): VNode {
                   </p>
                 ) : null}
                 {voiceLayer ? <Subtitles st={st} /> : <p class="subtitles" part="subtitles" />}
-                {voiceLayer && cards ? (
+                {voiceLayer && (cards || fileCards) ? (
                   <div class="vcards" part="stage-cards" role="group" aria-label={s.details}>
                     {cards}
+                    {fileCards}
                   </div>
                 ) : null}
               </div>

@@ -15,6 +15,7 @@ from evokai.core import modules
 from evokai.core.config import Settings
 from evokai.db import models as m
 from evokai.db.kinds import APPLICATION, GATEWAY, applications_only, gateways_only
+from evokai.db.repositories import Who
 from tests.conftest import Env
 
 OPERATOR_KEY = "evk_op_modules_tests_operator_key_0123456789"  # gitleaks:allow
@@ -294,7 +295,15 @@ async def test_purge_counts_exports_revokes_deletes_and_audits(owner: Env, tmp_p
     assert doc["module"] == "gateway"
     assert "secret_hash" not in doc["tables"]["evokai_api_keys"][0]
 
-    deleted = await module_purge.purge(store, plan, "cli:tester")
+    # A conversation of the application used the sandbox: its kept sessions are ended.
+    await store.usage.record(Who(gid, "u9"), [], kind="code", model="sandbox", session_id="c9")
+    ended: list[list[tuple[str, str, str]]] = []
+
+    async def end(rows: list[tuple[str, str, str]]) -> None:  # ruff: ignore[unused-async]
+        ended.append(rows)
+
+    deleted = await module_purge.purge(store, plan, "cli:tester", end_sandboxes=end)
+    assert ended == [[(gid, "u9", "c9")]]
     assert deleted["evokai_applications"] == 1
     assert await _counts(owner, gid) == (0, 0)
     # The applications module's rows are untouched.

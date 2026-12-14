@@ -6,6 +6,8 @@ Every query on conversation data is scoped by application and subject; ids alone
 from __future__ import annotations
 
 import hashlib
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,6 +19,8 @@ from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
 from evokai.db.kinds import APPLICATION, GATEWAY, applications_only, gateways_only
+
+log = logging.getLogger("evokai.db")
 
 DEFAULT_TITLE = "Conversation"
 """Title of a conversation until its first message names it."""
@@ -931,7 +935,9 @@ class SessionRepository(_Repo):
             q = sa.select(m.Session.id).where(m.Session.id == session_id)
             return (await s.execute(q)).scalar_one_or_none() is not None
 
-    async def purge_expired(self, now: datetime | None = None) -> int:
+    async def purge_expired(
+        self, now: datetime | None = None, *, end_sandboxes: SandboxEnder | None = None
+    ) -> int:
         """Delete conversations past their application's time to live, for good.
 
         The time to live counts from the last message, and for a system application from the
@@ -939,7 +945,8 @@ class SessionRepository(_Repo):
 
         Messages, attachments, summaries, events, turns, pending actions, threads and the
         conversation go; usage records stay (budgets keep counting) without their link to the
-        conversation or turn; bug reports lose the link too.
+        conversation or turn; bug reports lose the link too. ``end_sandboxes`` ends the kept
+        sandbox sessions of the deleted conversations that used one (after each batch is gone).
 
         Returns:
             How many conversations were deleted.
@@ -957,6 +964,7 @@ class SessionRepository(_Repo):
                     ).where(m.Application.conversation_ttl_days.is_not(None))
                 )
             ).all()
+        used: list[tuple[str, str, str]] = []
         for app_id, ttl, app_mode, system in apps:
             cutoff = now - timedelta(days=int(ttl or 0))
             # A system application's conversations (the console assistant's) go that many days
@@ -982,8 +990,14 @@ class SessionRepository(_Repo):
                     )
                     if not ids:
                         break
+                    if end_sandboxes is not None:
+                        used += await sandboxed_conversations(
+                            s, sessions=ids, applications=[app_id], now=now
+                        )
                     await _forget_sessions(s, ids)
                     deleted += len(ids)
+        if used and end_sandboxes is not None:
+            await end_bounded(end_sandboxes, used)
         return deleted
 
     async def create(
@@ -3616,6 +3630,58 @@ def _alive(cutoff: datetime | None, app_mode: str) -> Any:
     if cutoff is None:
         return sa.true()
     return sa.or_(m.Session.updated_at > cutoff, sa.not_(_stored_here(app_mode)))
+
+
+SandboxEnder = Callable[[list[tuple[str, str, str]]], Awaitable[None]]
+"""Ends the kept sandbox sessions of deleted conversations: (application, subject, conversation)."""
+
+
+SANDBOX_END_SECONDS = 120.0
+"""The most a purge waits for the sandbox pool to end sessions: past it the cooldown ends them."""
+
+
+async def end_bounded(end: SandboxEnder, used: list[tuple[str, str, str]]) -> None:
+    """End sandbox sessions within ``SANDBOX_END_SECONDS``, best effort (logged, never raised)."""
+    import asyncio
+
+    try:
+        async with asyncio.timeout(SANDBOX_END_SECONDS):
+            await end(used)
+    except Exception:  # the pool's cooldown ends them anyway
+        log.warning("sandbox_end_failed", extra={"conversations": len(used)}, exc_info=True)
+
+
+SANDBOX_SESSION_WINDOW = timedelta(days=1)
+"""How far back a sandbox call may have left a session alive: a pool ends an idle session after
+its cooldown (minutes), so older calls have nothing left to end."""
+
+
+async def sandboxed_conversations(
+    s: Any,
+    *,
+    sessions: list[str] | None = None,
+    applications: list[str] | None = None,
+    now: datetime | None = None,
+) -> list[tuple[str, str, str]]:
+    """The conversations that used the sandbox recently, read before they are deleted.
+
+    Usage of kind ``code`` within ``SANDBOX_SESSION_WINDOW``, of the given applications (by their
+    time index) and conversations.
+
+    Returns:
+        (application, subject, conversation), without repeats.
+    """
+    u = m.UsageRecord
+    since = (now or utcnow()) - SANDBOX_SESSION_WINDOW
+    q = sa.select(u.application_id, u.subject, u.session_id).where(
+        u.kind == "code", u.session_id.is_not(None), u.created_at >= since
+    )
+    if sessions is not None:
+        q = q.where(u.session_id.in_(sessions))
+    if applications is not None:
+        q = q.where(u.application_id.in_(applications))
+    rows = (await s.execute(q.distinct())).all()
+    return [(str(a), str(sub), str(c)) for a, sub, c in rows]
 
 
 async def _forget_sessions(s: Any, ids: list[str]) -> None:

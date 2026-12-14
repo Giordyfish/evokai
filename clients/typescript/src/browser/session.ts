@@ -133,7 +133,7 @@ export const FILE_LINK_MARGIN_S = 15
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
  * seconds). Past it, ask for a fresh link (`EvokaiSession.fileLink`).
  */
-export function fileLinkFresh(file: Pick<MadeFile, 'expiresAt'>, now = Date.now(), margin = FILE_LINK_MARGIN_S): boolean {
+export function fileLinkFresh(file: MadeFile | Pick<MadeFile, 'expiresAt'>, now = Date.now(), margin = FILE_LINK_MARGIN_S): boolean {
   return typeof file.expiresAt === 'number' && file.expiresAt - now / 1000 > margin
 }
 
@@ -149,6 +149,8 @@ export class EvokaiSession {
   private readonly tools = new Map<string, ClientToolHandler>()
   private readonly renderers = new Map<string, (part: ToolPart) => void>()
   private readonly controllers = new Set<AbortController>()
+  /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
+  private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
   /** The freshest link of each made file this session asked for (`fileLink`). */
   private readonly links = new Map<string, MadeFile>()
@@ -404,6 +406,7 @@ export class EvokaiSession {
       const header = res.headers.get('X-Turn-Id')
       if (header) {
         turnId = header
+        this.streamed.add(turnId)
         this.store.dispatch({ type: 'bind', local, turnId })
       }
       try {
@@ -417,6 +420,7 @@ export class EvokaiSession {
           }
           if (!turnId && event.turnId) {
             turnId = event.turnId
+            this.streamed.add(turnId)
             this.store.dispatch({ type: 'bind', local, turnId })
           }
           this.ingest(event)
@@ -439,6 +443,10 @@ export class EvokaiSession {
     } finally {
       input.signal?.removeEventListener('abort', onAbort)
       this.controllers.delete(ctrl)
+      if (turnId) this.streamed.delete(turnId)
+      // Closed before its `done` (a stop): closing the stream cancels the turn, so it ends here too, else the page
+      // would wait for a `done` that no longer comes to it.
+      if (turnId && !done && ctrl.signal.aborted) this.store.dispatch({ type: 'stopped', turnId })
       this.store.dispatch({ type: 'settled', local })
     }
   }
@@ -474,7 +482,7 @@ export class EvokaiSession {
    */
   async fileHref(file: MadeFile): Promise<string> {
     const known = this.links.get(file.id)
-    const best = known && known.expiresAt > file.expiresAt ? known : file
+    const best = known && (known.expiresAt ?? 0) > (file.expiresAt ?? 0) ? known : file
     const link = fileLinkFresh(best) ? best : await this.fileLink(file.id)
     return link.path ? joinUrl(this.baseUrl, link.path) : (link.url ?? joinUrl(this.baseUrl, `/v1/files/${encodeURIComponent(file.id)}`))
   }
@@ -528,6 +536,8 @@ export class EvokaiSession {
     const run = async () => {
       for (let i = 0; i < attempts && !found; i++) {
         if (i > 0) await sleep(delay * i)
+        // Its `done` already came another way (a stream, the voice channel): nothing left to replay.
+        if (target && this.state.lastDone?.turnId === target) break
         let events: EvokaiEvent[]
         try {
           events = await this.events(this.state.lastSeq)
@@ -559,6 +569,32 @@ export class EvokaiSession {
       method: 'POST',
     })
     return r.cancelled
+  }
+
+  /**
+   * The stop button: cancel the running turn and close the streams, and the turn ends on this page at once (`busy`
+   * goes false). A turn this page streams ends as interrupted, keeping what was said; one it follows by replay (it was
+   * running when the conversation loaded) gets its `done` by replay, or ends as interrupted. Resolves with whether the
+   * service cancelled a running turn; a failed cancel still stops here (closing a stream cancels its turn too).
+   */
+  async stop(turnId?: string | null): Promise<boolean> {
+    const id = turnId ?? this.state.currentTurn?.turnId ?? null
+    const replayed = id !== null && !this.streamed.has(id)
+    let cancelled = false
+    let reached = false
+    try {
+      if (id) cancelled = await this.cancel(id)
+      reached = true
+    } catch {
+      // Not reached: the streams closed below cancel their turns.
+    }
+    this.abort()
+    if (id && replayed && this.state.currentTurn?.turnId === id) {
+      // The service answered: cancelled now, or already over (its `done` is there to replay either way).
+      const done = reached ? await this.resume(id) : null
+      if (!done) this.store.dispatch({ type: 'stopped', turnId: id })
+    }
+    return cancelled
   }
 
   /** Close the open streams (the service cancels their turns). */

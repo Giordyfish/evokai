@@ -52,6 +52,10 @@ export interface EvokaiCommonProps {
 export interface EvokaiChatProps extends EvokaiCommonProps {
   open?: boolean
   voice?: boolean
+  /** `false` hides the regenerate button under the last answer (`regenerate="off"`). */
+  regenerate?: boolean
+  /** `always`: every question card has a field for an answer of the person's own (`free-answer`). */
+  freeAnswer?: 'agent' | 'always'
   position?: 'bottom-right' | 'bottom-left'
   /** The key that with Ctrl/⌘ toggles the panel (default `j`; `none`). */
   shortcut?: string
@@ -82,6 +86,8 @@ function attrs(p: Props): Record<string, string | undefined> {
     position: str(p.position),
     shortcut: str(p.shortcut),
     voice: p.voice === false ? 'off' : undefined,
+    regenerate: p.regenerate === false ? 'off' : undefined,
+    'free-answer': str(p.freeAnswer),
     unstyled: p.unstyled ? '' : undefined,
     for: str(p.for),
     theme: typeof p.theme === 'string' ? p.theme : undefined,

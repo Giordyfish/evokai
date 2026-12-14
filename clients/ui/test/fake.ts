@@ -86,10 +86,30 @@ export function fakeEvokai(
       // Every turn is 'tt' unless the test names its own (a regeneration replaces an earlier turn).
       const named = events.find((e) => 'turn' in e) as { turn?: string } | undefined
       const tid = named?.turn ?? 'tt'
-      const all = [{ type: 'conversation', id: 'c1', turnStarted: true, seq: ++seq, turnId: tid }, ...events, { type: 'done', conversationId: 'c1', reason: 'end_turn', seq: ++seq, turnId: tid }]
+      // A `hang` event: the turn goes on (a long tool) until the request is closed, and its `done` never comes.
+      const hang = events.findIndex((e) => (e.type as string) === 'hang')
+      const all = [
+        { type: 'conversation', id: 'c1', turnStarted: true, seq: ++seq, turnId: tid },
+        ...(hang >= 0 ? events.slice(0, hang) : events),
+        ...(hang >= 0 ? [] : [{ type: 'done', conversationId: 'c1', reason: 'end_turn', seq: ++seq, turnId: tid }]),
+      ]
       const text = all.map((e) => `event: ${e.type}\ndata: ${JSON.stringify({ ...e, turnId: tid })}\n\n`).join('')
-      return new Response(text, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      if (hang < 0) return new Response(text, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      const signal = init?.signal
+      let sent = false
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          if (!sent) {
+            sent = true
+            ctrl.enqueue(new TextEncoder().encode(text))
+            return
+          }
+          await new Promise<void>((r) => signal?.addEventListener('abort', () => (ctrl.error(new DOMException('aborted', 'AbortError')), r())))
+        },
+      })
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': tid } })
     }
+    if (/\/v1\/session\/turns\/[^/]+\/cancel$/.test(url)) return json({ ok: true, cancelled: true })
     if (url.includes('/feedback')) return json({ ok: true })
     if (url.endsWith('/v1/session/tool-results')) return json({ ok: true })
     if (url.endsWith('/conversations')) return json({ items: [{ id: 'c0', title: 'Order 1042' }, { id: 'c9', title: 'Conversation' }] })

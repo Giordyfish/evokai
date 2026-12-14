@@ -98,7 +98,7 @@ from evokai.engine.messages import (
 )
 from evokai.engine.models import USAGE_KIND as CAP_KIND
 from evokai.engine.models import RecordedModel
-from evokai.engine.state import RunState, Scope, StopRun
+from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope, StopRun
 from evokai.engine.subagents import EvokaiSubAgents
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.engine.workspace import NoLocalWorkspace
@@ -137,7 +137,7 @@ from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
-from evokai.sandbox.tool import SandboxCall, run_code, sandbox_session_id
+from evokai.sandbox.tool import SandboxCall, give_back_call, run_code, sandbox_session_id
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
@@ -1614,12 +1614,13 @@ class TurnEngine:
                 trace=rs.trace,
                 evaluation=inp.evaluation,
             )
-            if out is not None:
-                run.cost_micro_usd += out.cost_micro_usd
+            # Its cost is on the turn already (``compact`` adds it once the call is paid for).
             return out
 
         if over(plan, state):
-            out = await fold("threshold")
+            # The summary is a model call of its own, before the turn's first one: a stop while it
+            # runs ends the turn at once (nothing folded is kept), not when the summary is written.
+            out = await self._race(run, fold("threshold"))
             if out is not None:
                 state = out.state
 
@@ -2115,8 +2116,9 @@ class TurnEngine:
                     deps=rs,
                     deferred_tool_results=results,
                     model_settings=cast(ModelSettings, model_settings),
-                    # One request more than before: the last call without tools at the cap.
-                    usage_limits=UsageLimits(request_limit=max_calls + 3),
+                    # One request more than before: the last call without tools at the cap; and
+                    # one for each skill_load the cap does not count.
+                    usage_limits=UsageLimits(request_limit=max_calls + 3 + FREE_SKILL_LOADS),
                 ) as ar:
                     async for node in ar:
                         if Agent.is_model_request_node(node):
@@ -2659,13 +2661,16 @@ class TurnEngine:
 
         def sandboxed(name: str, runner: Any) -> Any:
             async def handle(args: dict[str, Any], cid: str, span: Any) -> ToolResult:
-                refused = await self.sandbox_refused(run, rs)
+                refused = await self.sandbox_refused(run, rs, evaluation=inp.evaluation)
                 if refused:
                     if span is not None:
                         span.set(outcome="error", type="code", limited=True)
                     return ToolResult(False, refused)
+                day = rs.extra.pop("sandboxDay", None)
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
                 result = await runner(args)
+                if day is not None and not result.ran:
+                    await give_back_call(self.store, run.who, day)
                 for chart in result.charts:
                     rs.show({"type": "chart", "chart": chart})
                 given = await self.keep_files(run, rs, result)
@@ -3153,10 +3158,14 @@ class TurnEngine:
             self.keyring, run.who.application_id, run.who.subject, run.session.id, purpose
         )
 
-    async def sandbox_refused(self, run: TurnRun, rs: RunState) -> str | None:
+    async def sandbox_refused(
+        self, run: TurnRun, rs: RunState, *, evaluation: bool = False
+    ) -> str | None:
         """Whether one more sandbox call goes over the turn's or the person's day's limit.
 
-        Counts the call when it may run.
+        Counts the call when it may run (the day's count in ``rs.extra["sandboxDay"]``, given
+        back when it does not run). An evaluation's turns are not anybody's day: only the turn's
+        limit applies to them.
 
         Returns:
             What to tell the model, or None.
@@ -3170,12 +3179,17 @@ class TurnEngine:
                 f"Limit reached: {code.max_calls_per_turn} sandbox calls in one turn. Answer with "
                 "what you have."
             )
-        day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-        if await self.store.usage.code_calls(run.who, day) >= code.max_calls_per_day:
-            return (
-                "Limit reached: this person has used the sandbox as much as allowed today. Tell "
-                "them, and answer without it."
-            )
+        from evokai.sandbox.tool import take_call_of_the_day
+
+        rs.extra.pop("sandboxDay", None)
+        if not evaluation:
+            day = await take_call_of_the_day(self.store, run.who, code.max_calls_per_day)
+            if day is None:
+                return (
+                    "Limit reached: this person has used the sandbox as much as allowed today. "
+                    "Tell them, and answer without it."
+                )
+            rs.extra["sandboxDay"] = day
         rs.extra["sandboxCalls"] = made + 1
         return None
 

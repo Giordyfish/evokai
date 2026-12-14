@@ -214,7 +214,8 @@ every event that drew something, in the order it was shown, with consecutive `te
 deltas, for an agent that [shows its reasoning](streaming.md)), a tool's `start` and end as one `tool` event with its
 last status (and, for an agent that shows its tools' arguments, the last arguments shown; a call still being written
 when the turn ends is dropped), a `client_tool` that waited with `status` (`done` or `error`), and
-`chart`, `diagram`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff` and `error` as they were sent. Each
+`chart`, `diagram`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff` and `error` as they were sent, and
+`file` without its signed link (`id`, `name`, `mediaType`, `size`: a client asks for a fresh link). Each
 assistant message of a turn (one per model step) takes what was shown since the previous one; what comes after the
 last one (the tool-call cap's sentence, an error) joins it. `GET /v1/session/conversation` and
 `GET /v1/conversations/{id}` give each message its `turnId`, and the clients apply the events of a turn's messages in

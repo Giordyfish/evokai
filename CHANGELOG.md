@@ -8,6 +8,58 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+### Added
+
+- `<evokai-chat>`: `regenerate="off"` (React `regenerate={false}`) hides the regenerate button under the last answer;
+  it stays on by default. `free-answer="always"` (React `freeAnswer="always"`) gives every question card a field for an
+  answer of the person's own, also when the agent did not ask for one; by default the agent decides, as before.
+- `<evokai-chat>` never shows a raw tool name: Evokai's own tools have labels when the application gives them none
+  (`run_code` «Working through the data», «Elaboro i dati»; `skill_run` «Preparing the file», «Preparo il file»;
+  `code_run`, `skill_load`; texts `toolRunCode`, `toolSkillRun`, `toolCodeRun`, `toolSkillLoad`), and any other tool
+  without a label shows `toolGeneric` («Using a tool», «Uso uno strumento»). The name stays in `data-tool` on the
+  `tool` part.
+
+### Changed
+
+- `<evokai-chat>`: the same step repeated one after another (a program calling a tool in a loop) is one line with a
+  count («Reading the list · 37 times», text `toolRepeated`, `data-count` on the `tool` part) instead of a line per
+  call. Client tools, calls that show their arguments and tools drawn by `toolRenderers` keep a line each.
+- `<evokai-chat>` question cards: the whole question and one option per row, long text wrapping; a free answer is a
+  field shown at once as the last row (no «Other» button to open it first). The option the person picks shows as
+  their message, the same bubble as a typed one (`user-bubble` with `data-answer`): the `answers` and `answer-chip`
+  parts are gone, style `user-bubble` instead. The default placeholder of the free answer is «Or write your own
+  answer» («Oppure scrivi la tua risposta»); the `other` text is no longer shown.
+- `ui_ask` and `ask_user_question` no longer cut the question (140 characters) or the options (40): they are shown in
+  full, and the tools' descriptions ask the model for one short sentence and options of a few words.
+  `ask_user_question` keeps the harness's own bounds (500 and 50 characters, refused rather than cut); `ui_ask` keeps
+  only a guard against a runaway call far above any real question (2000 and 200 characters).
+
+### Fixed
+
+- A file the agent made stays in the conversation: the history keeps its card (`id`, `name`, `mediaType`, `size`, never the signed link), so a reloaded conversation or a panel opened again shows it, and a click asks for a fresh link. It was shown only live. The events kept for replay leave the link out too, and `pii.history` masks a file's name but never its id. `MadeFile.path`, `url` and `expiresAt` are optional in the TypeScript client: a file from the history has none, and `downloadFile` / `fileHref` ask for one.
+- PowerPoint: `slideCount`, the number of slides the person asked for, title slide included. The script refuses a deck of another length and says how many to remove or add (nothing written). «Fammi 5 slide» gave a cover plus 5.
+- Tables and charts of the document skills: on rows made from an object, the names a model guesses for `_key` (`key`, `name`, `label`, `category` and Italian ones) and for `value` (`count`, `total` and Italian ones) read them, in columns, computations, `sort`, `total` and Excel charts, so the first call works. Rows with keys of their own, and computed columns, keep their names.
+- Excel: amounts are written as Python reads them (`987654.32`, not `987654.3199999999`).
+- The first three `skill_load` calls of a turn no longer count towards the tool-call cap or `tool_budgets` (and the model requests of a turn or a server run grow by three): a document turn that loads two skills ended with `max_steps`.
+- A failing skill script no longer comes back with the notebook kernel's `SystemExit` traceback: the runner reports the exit status on its own line (a run without it counts as failed), and in `code_run` the kernel's lines about `sys.exit` become `Exited: <status or message>`.
+- `<evokai-chat>` in voice mode: a file of the latest answer is a download card under the subtitles and, with the panel minimized, in the bubble (`voice-bubble-file`), where it stays after the answer is spoken. It was reachable only in the chat.
+- `clients/typescript/src/generated/openapi.ts` regenerated from the current `openapi.json`: it lagged behind it.
+- The stop button left the panel working forever: closing the stream right after the cancel lost the turn's `done`,
+  so the session stayed busy (the stop button stayed, and a message typed meanwhile could not be sent). The TypeScript
+  client now ends a turn it stopped following before its `done` as interrupted (what was said is kept, a running tool
+  shows as cut), and a stopped turn it follows by replay gets its `done` by replay. `<evokai-chat>` closes the stream
+  even when the cancel request fails.
+- A stop while the conversation was being compacted (the summary call before the turn's first model call) waited for
+  the summary; the turn now ends at once. A summary already paid for is still recorded and kept.
+- `EvokaiSession.stop()` (new) is the stop button's path: cancel, close the streams, end the turn on the page; a
+- A person's sandbox calls of the day are counted in one statement per call: turns and server runs running at once no longer pass `max_calls_per_day` together. A call that never ran is given back, and evaluations count against nobody's day (as before).
+- Conversations deleted by their time to live, or with their application (module purge), end their kept sandbox sessions, as a deletion or an erasure did.
+- A PNG inside a Word, Excel or PowerPoint file keeps only the chunks that draw it, as a PNG given on its own; the file is given repacked (and refused if the repacked file is over the size limit).
+- A PDF given to the person is checked with pypdf bounds of its own (16 MB unpacked per stream), set for that check only; a stream past pypdf's process-wide bound raised instead of refusing the file.
+  replay no longer polls for a `done` that already arrived another way.
+
 ## [0.10.1] - 2026-12-13
 
 ### Fixed

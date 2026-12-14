@@ -600,9 +600,17 @@ export class Controller {
 
   /** Stop the answer: silence, cancel the turn. */
   async stop(): Promise<void> {
-    if (this.voice_) await this.voice_.interrupt()
-    else await this.session.cancel()
-    this.session.abort()
+    if (!this.voice_) {
+      await this.session.stop()
+      return
+    }
+    try {
+      await this.voice_.interrupt()
+    } catch {
+      // Closing the streams below stops the turn all the same.
+    } finally {
+      this.session.abort()
+    }
   }
 
   /**

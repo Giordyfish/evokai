@@ -512,8 +512,9 @@ export function FileCard({ file, onDownload }: { file: MadeFile; onDownload: () 
 }
 
 /**
- * A question with tappable answers. While it is the open question, keys 1 to 5 pick an option when focus is not in a
- * field (or the message box is still empty).
+ * A question with tappable answers, one per row (long labels wrap). While it is the open question, keys 1 to 5 pick an
+ * option when focus is not in a field (or the message box is still empty). With `other`, the last row is a field for
+ * an answer of the person's own.
  */
 export function AskCard(p: {
   question: string
@@ -528,7 +529,7 @@ export function AskCard(p: {
 }): VNode {
   const { s } = useUi()
   const [sel, setSel] = useState<string[]>([])
-  const [free, setFree] = useState<string | null>(null)
+  const [free, setFree] = useState('')
   const done = p.answered !== null
   const { multiple, onAnswer, disabled } = p
   const pick = useCallback(
@@ -562,41 +563,45 @@ export function AskCard(p: {
   return (
     <div class="card ask" part="card ask-card">
       <p class="q">{p.question}</p>
-      <div role="group" aria-label={p.question} class="chips">
+      <div role="group" aria-label={p.question} class="opts">
         {p.options.map((o, i) => {
           const chosen = done ? (p.answered as string[]).includes(o) : sel.includes(o)
           return (
-            <button key={o} type="button" class={`chip ${chosen ? 'on' : ''} ${done && !chosen ? 'faded' : ''}`} aria-pressed={chosen} disabled={done || p.disabled} onClick={() => pick(o)}>
+            <button
+              key={o}
+              type="button"
+              class={`chip opt ${chosen ? 'on' : ''} ${done && !chosen ? 'faded' : ''}`}
+              part="ask-option"
+              aria-pressed={chosen}
+              disabled={done || p.disabled}
+              onClick={() => pick(o)}
+            >
               {!done ? <kbd>{i + 1}</kbd> : null}
-              {o}
+              <span>{o}</span>
             </button>
           )
         })}
         {extra.map((x) => (
-          <span key={x} class="chip on">
-            {x}
+          <span key={x} class="chip opt on" part="ask-option">
+            <span>{x}</span>
           </span>
         ))}
         {p.other && !done ? (
-          <button type="button" class="chip sub" disabled={p.disabled} aria-expanded={free !== null} onClick={() => setFree((f) => (f === null ? '' : null))}>
-            {s.other}
-          </button>
+          <form
+            class="free"
+            part="ask-free"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (free.trim()) p.onAnswer([free.trim()])
+            }}
+          >
+            <input value={free} disabled={p.disabled} onInput={(e) => setFree(e.currentTarget.value)} aria-label={s.yourAnswer} placeholder={s.writeAnswer} />
+            <button type="submit" class="chip on" disabled={!free.trim() || p.disabled}>
+              {s.submit}
+            </button>
+          </form>
         ) : null}
       </div>
-      {free !== null && !done ? (
-        <form
-          class="free"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (free.trim()) p.onAnswer([free.trim()])
-          }}
-        >
-          <input autoFocus value={free} onInput={(e) => setFree(e.currentTarget.value)} aria-label={s.yourAnswer} placeholder={s.writeAnswer} />
-          <button type="submit" class="chip on" disabled={!free.trim() || p.disabled}>
-            {s.submit}
-          </button>
-        </form>
-      ) : null}
       {p.multiple && !done ? (
         <div class="end">
           <button type="button" class="chip on strong" disabled={!sel.length || p.disabled} onClick={() => p.onAnswer(sel)}>

@@ -25,7 +25,7 @@ from evokai.core import modules
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.kinds import applications_only, gateways_only
-from evokai.db.repositories import Store
+from evokai.db.repositories import SandboxEnder, Store, end_bounded, sandboxed_conversations
 
 KEEP = frozenset({"evokai_audit_log"})
 """Tables of the core that keep their rows (the audit log has its own retention)."""
@@ -184,10 +184,13 @@ async def export(store: Store, p: Plan, path: Path) -> int:
     return written
 
 
-async def purge(store: Store, p: Plan, by: str) -> dict[str, int]:
+async def purge(
+    store: Store, p: Plan, by: str, *, end_sandboxes: SandboxEnder | None = None
+) -> dict[str, int]:
     """Revoke the module's keys, delete its rows and write one audit row.
 
-    The module must still be off: the plan is checked again first.
+    The module must still be off: the plan is checked again first. ``end_sandboxes`` ends the
+    kept sandbox sessions of the deleted conversations that used one.
 
     Returns:
         Rows deleted per table.
@@ -204,6 +207,7 @@ async def purge(store: Store, p: Plan, by: str) -> dict[str, int]:
         await s.execute(live.values(revoked_at=now))
     deleted: dict[str, int] = {}
     async with store.db.session() as s:
+        used = await sandboxed_conversations(s, applications=ids) if end_sandboxes else []
         for name, where in _statements(ids):
             r = await s.execute(sa.delete(_table(name)).where(where))
             if n := int(getattr(r, "rowcount", 0) or 0):
@@ -211,6 +215,8 @@ async def purge(store: Store, p: Plan, by: str) -> dict[str, int]:
         q = _of_module(p.module, sa.delete(m.Application).where(m.Application.id.in_(ids)))
         r = await s.execute(q)
         deleted[m.Application.__tablename__] = int(getattr(r, "rowcount", 0) or 0)
+    if used and end_sandboxes is not None:
+        await end_bounded(end_sandboxes, used)
     await store.audit.add(
         application_id=None,
         actor=by[:200],

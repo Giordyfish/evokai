@@ -71,6 +71,13 @@ class Attempt:
     index: int = 0
 
 
+FREE_SKILL_LOADS = 3
+"""``skill_load`` calls a turn makes outside its tool-call cap: reading the instructions of the
+application's own skills (a skill and a page or two of its references) is not work done with
+tools, and a document turn that loads two skills would otherwise end at the cap with its file half
+made. The calls after these count; the turn's model requests grow by as many."""
+
+
 @dataclass
 class RunState:
     """The deps of an Evokai agent run."""
@@ -140,7 +147,10 @@ class RunState:
     events: list[dict[str, Any]] = field(default_factory=list)
     """Events shown in this step (kept with its assistant message)."""
     tool_calls: int = 0
-    """Tool calls of the turn so far (not counting calls inside a program)."""
+    """Tool calls of the turn so far (not counting calls inside a program, nor the first
+    ``FREE_SKILL_LOADS`` of ``skill_load``)."""
+    skill_loads: int = 0
+    """``skill_load`` calls of the turn not counted in ``tool_calls``."""
     confirm: dict[str, Any] | None = None
     """The user's decision being carried out: ``{approve, waitedMs}``."""
     nested: int = 0
