@@ -52,6 +52,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   know it.
 - A question card (`ui_ask`) without a question is refused like any invalid one, and a turn ends with reason `ask`
   only when a question was shown.
+- TypeScript client: a turn's stream that sends nothing at all (no event, no `: ping`, which the service sends every 10
+  seconds) for `streamIdleMs` (default 45000; 0: never) is checked with one replay poll (`/v1/session/events`). When
+  the turn is over, its `done` comes from the replay and the stream is closed; while it runs, the stream stays open
+  (closing it would cancel the turn) and is checked again after the same silence. The message is never sent again.
+  Before, a connection a proxy held open after the service had ended the response left the page waiting for a `done`
+  that never came. `readSse` takes `{ idleMs, onIdle }` (without `onIdle` a silence throws `SseStalledError`), and
+  `resume(turnId, { attempts })` can poll a given number of times.
 
 ## [0.12.1] - 2026-12-14
 

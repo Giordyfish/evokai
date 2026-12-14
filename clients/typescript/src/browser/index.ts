@@ -41,10 +41,10 @@ export type { ChatInput, ClientToolHandler, EvokaiSessionOptions, TokenInfo, Tok
 export { SessionStore, reduce, initialState, fromStored, fromHistory, phaseOf, usageOf, seen } from './store'
 export type { Action, ChatMessage, ConfirmState, OpenAsk, Part, SessionState } from './store'
 export { confirmReasonText } from './reasons'
-export { SseParser, readSse } from './sse'
+export { SseParser, SseStalledError, readSse } from './sse'
 export { runAgui, interruptsOf } from './agui'
 export type { AguiEvent, AguiInterrupt, AguiMessage, AguiResume, RunAgentInput, RunAguiOptions } from './agui'
-export type { SseMessage } from './sse'
+export type { ReadSseOptions, SseMessage } from './sse'
 
 // speech text rules (shared with the server)
 export {
