@@ -311,10 +311,15 @@ class PiiSettings(BaseModel):
     types: list[str] | None = None
     """Which identifiers (default all): codice_fiscale, partita_iva, iban, email, phone,
     card, and the names of the application's own identifiers (``application.identifiers``)."""
+    allow: list[str] | None = None
+    """Types left as written by every personal data control of the application's turns and
+    runs (codes its people work with): their values are still recognised, so no other type is
+    looked for in their text (a meter code is not masked as a phone number), and they win over
+    ``types``. Log lines are masked of every type regardless."""
     model_action: Literal["tokenize", "mask"] | None = None
     """What ``pii.model: enforce`` does: reversible tokens (tools get the real value) or masks."""
 
-    @field_validator("types")
+    @field_validator("types", "allow")
     @classmethod
     def _types(cls, v: list[str] | None) -> list[str] | None:
         from evokai.guard.identifiers import NAME
@@ -449,7 +454,7 @@ DEFAULT_SETTINGS = SecurityPolicy(
     moderation=ModerationSettings(classifier="none", threshold=0.8),
     input=InputSettings(max_chars=8_000, max_run_chars=400_000),
     untrusted=UntrustedSettings(input="auto"),
-    pii=PiiSettings(types=None, model_action="tokenize"),
+    pii=PiiSettings(types=None, allow=[], model_action="tokenize"),
     links=LinkSettings(allow=[]),
     scope=ScopeSettings(topics=[], deny=[], refusal=None),
     tools=ToolSettings(

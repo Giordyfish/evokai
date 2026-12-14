@@ -9,6 +9,10 @@ An application may declare its own identifiers (``application.identifiers``, see
 :mod:`evokai.guard.identifiers`): an order number, a library card. They are found, masked and
 tokenised like the built-in types, under their own label.
 
+A policy may **allow** types (``security.pii.allow``): their values are found but left as written,
+and no other type is looked for in their text, so a meter code that looks like a phone number
+stays a meter code while phone numbers elsewhere are still masked.
+
 Two ways to hide a value:
 
 - **mask** (irreversible): ``[CODICE_FISCALE]``;
@@ -361,39 +365,120 @@ def find(
     text: str,
     types: frozenset[str] | set[str] | None = None,
     declared: Sequence[Identifier] | None = None,
+    allow: frozenset[str] | set[str] | None = None,
 ) -> list[Span]:
     """Every personal identifier in a text, without overlaps (the earlier, longer one wins).
 
     On the very same text a built-in type wins over a declared identifier, unless the declared
-    one was confirmed by its context; a declared identifier wins over a phone number.
+    one was confirmed by its context; a declared identifier wins over a phone number; an allowed
+    type wins over every other type. The values of an allowed type are never returned, and no
+    other type is looked for in their text.
 
     Args:
         text: The text.
         types: Only these types (default all, built-in and declared).
         declared: The application's own identifiers (default: every declared one, :func:`known`).
+        allow: Types left as written (``security.pii.allow``); they win over ``types``.
 
     Returns:
         Spans in text order.
     """
-    want = set(types) if types is not None else set(PII_TYPES)
+    identifiers = known() if declared is None else declared
+    if not allow:
+        return _resolve(_ranked(text, None if types is None else set(types), identifiers))
+    return _split(text, types, identifiers, allow)[0]
+
+
+def allowed(
+    text: str,
+    allow: frozenset[str] | set[str] | None,
+    declared: Sequence[Identifier] | None = None,
+    types: frozenset[str] | set[str] | None = None,
+) -> list[Span]:
+    """The values of allowed types in a text (what :func:`find` leaves as written).
+
+    Returns:
+        Spans in text order (none without an allowance).
+    """
+    if not allow:
+        return []
+    return _split(text, types, known() if declared is None else declared, allow)[1]
+
+
+_BLANK = "\x00"
+"""What an allowed value is replaced with while the other types are looked for again: no
+detector takes it for a word character, a digit or a separator."""
+_ALLOWED_RANK = -10
+"""Added to an allowed type's rank: on the very same text it wins over every other type."""
+
+
+def _split(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    identifiers: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    """The values to hide and the allowed values left as written.
+
+    Allowed and other types are resolved together, so an allowed value only wins on the very
+    same text: a longer or earlier value of another type (an IBAN, a card, a phone number
+    starting with ``+``) still wins over it. The allowed values that hold are then blanked out
+    (same length, so positions hold) and the other types are looked for again, so that a value a
+    detector ran into an allowed one (a phone number right after a meter code) is still found.
+
+    Returns:
+        (spans to hide, allowed spans), each in text order.
+    """
+    allow = set(allow)
+    want = (
+        set(types) if types is not None else {*PII_TYPES, *(i.name for i in identifiers)}
+    ) - allow
+    ranked = _ranked(text, want, identifiers)
+    ranked += [(s, r + _ALLOWED_RANK) for s, r in _ranked(text, allow, identifiers)]
+    first = _resolve(ranked)
+    kept = [s for s in first if s.type in allow]
+    hidden = [s for s in first if s.type not in allow]
+    if not kept:
+        return hidden, []
+    blank = list(text)
+    for s in kept:
+        blank[s.start : s.end] = _BLANK * (s.end - s.start)
+    again = [
+        Span(s.start, s.end, s.type, text[s.start : s.end])
+        for s in _resolve(_ranked("".join(blank), want, identifiers))
+        if not any(s.start < k.end and k.start < s.end for k in kept)
+    ]
+    return _resolve([(s, 0) for s in [*hidden, *again]]), kept
+
+
+def _ranked(
+    text: str, want: set[str] | None, identifiers: Sequence[Identifier]
+) -> list[tuple[Span, int]]:
+    """Candidate spans of the wanted types (None: every built-in and declared type).
+
+    Each comes with its rank on a tie (the lower wins).
+
+    Returns:
+        (span, rank) pairs, overlapping.
+    """
+    builtin = want if want is not None else set(PII_TYPES)
     ranked: list[tuple[Span, int]] = []
-    if "iban" in want:
+    if "iban" in builtin:
         ranked += [(s, 1) for m in _IBAN.finditer(text) if (s := _iban_span(m)) is not None]
-    if "codice_fiscale" in want:
+    if "codice_fiscale" in builtin:
         ranked += [
             (Span(m.start(), m.end(), "codice_fiscale", m.group(0)), 1)
             for m in _CF.finditer(text)
             if codice_fiscale_ok(m.group(0))
         ]
-    if "email" in want:
+    if "email" in builtin:
         ranked += [
             (Span(m.start(), m.end(), "email", m.group(0)), 1) for m in _EMAIL.finditer(text)
         ]
-    ranked += [(s, 1) for s in _digit_spans(text) if s.type in want]
-    identifiers = known() if declared is None else declared
+    ranked += [(s, 1) for s in _digit_spans(text) if s.type in builtin]
     if identifiers:
-        ranked += _declared_spans(text, identifiers, None if types is None else want)
-    if "phone" in want:
+        ranked += _declared_spans(text, identifiers, want)
+    if "phone" in builtin:
         ids = [(m.start(), m.end()) for m in _UUID.finditer(text)]
         ranked += [
             (Span(m.start(), m.end(), "phone", m.group(0)), 3)
@@ -401,7 +486,16 @@ def find(
             if not any(a <= m.start() and m.end() <= b for a, b in ids)
             and (m.re is _PHONE or _landline_ok(m.group(0)))
         ]
-    ranked.sort(key=lambda r: (r[0].start, -(r[0].end - r[0].start), r[1]))
+    return ranked
+
+
+def _resolve(ranked: list[tuple[Span, int]]) -> list[Span]:
+    """Spans without overlaps: the earlier, then the longer, then the better ranked one wins.
+
+    Returns:
+        Spans in text order.
+    """
+    ranked = sorted(ranked, key=lambda r: (r[0].start, -(r[0].end - r[0].start), r[1]))
     out: list[Span] = []
     for s, _ in ranked:
         if out and s.start < out[-1].end:
@@ -433,15 +527,17 @@ def mask(
     text: str,
     types: frozenset[str] | set[str] | None = None,
     declared: Sequence[Identifier] | None = None,
+    allow: frozenset[str] | set[str] | None = None,
 ) -> str:
-    """Replace identifiers with their type, for good.
+    """Replace identifiers with their type, for good (allowed types are left as written).
 
     Returns:
         The masked text.
     """
     identifiers = known() if declared is None else declared
     labels = _labels(identifiers)
-    return _replace(text, find(text, types, identifiers), lambda s: f"[{labels[s.type]}]")
+    spans = find(text, types, identifiers, allow)
+    return _replace(text, spans, lambda s: f"[{labels[s.type]}]")
 
 
 def _replace(text: str, spans: list[Span], sub: Any) -> str:
@@ -467,6 +563,8 @@ class Vault:
     types: frozenset[str] | None = None
     declared: tuple[Identifier, ...] | None = None
     """The application's own identifiers (default: every declared one)."""
+    allow: frozenset[str] = frozenset()
+    """Types left as written (``security.pii.allow``)."""
     values: dict[str, str] = field(default_factory=dict)
     """token → value."""
 
@@ -489,7 +587,7 @@ class Vault:
         Returns:
             The text and what was replaced.
         """
-        spans = find(text, self.types, self._declared())
+        spans = find(text, self.types, self._declared(), self.allow)
         return _replace(text, spans, self.token), spans
 
     def _declared(self) -> tuple[Identifier, ...]:

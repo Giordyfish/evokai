@@ -248,6 +248,7 @@ application:
     untrusted: {input: auto}          # auto: server-run inputs are data, chat messages are not
     pii:
       types: [codice_fiscale, partita_iva, iban, email, phone, card, order_number]   # default: all
+      allow: []                       # types recognised but left as written (below)
       model_action: tokenize          # or mask (irreversible)
     links: {allow: [help.inkwell-books.example]}   # besides relative paths and the allowed origins
     scope:
@@ -393,13 +394,41 @@ application:
   `ORD 123 456`), `omit` says nothing, `verbatim` reads it as written. Speech uses the same `match`; `speech.match`
   adds entries used when speaking only (a looser shape, so that nothing that looks like the code is ever read aloud).
   The browser client speaks the server's `say` events, so this holds for every voice engine.
+- **Allowed identifiers**: codes the application's people work with (a supply point, a meter number) can be named
+  in `pii.allow` (application or agent) instead of being left out of `pii.types`. An allowed type is still
+  recognised, but its values are left as written by `pii.model`, `pii.history` and `pii.browser`, and no other type
+  is looked for in their text. Left out of `pii.types` instead, a declared identifier no longer claims its text, and
+  the built-in detectors read it as what it looks like: a 14-digit code starting with `00` as a phone number, one
+  that passes Luhn with a card's issuer prefix as a card. With `pii.allow` the phone and card types stay on for
+  everything else:
+
+  ```yaml
+  application:
+    identifiers:
+      - name: meter_code
+        match:
+          - digits: 14
+            grouped: false
+    security:
+      pii: {allow: [meter_code]}    # phone, card and the others are still masked elsewhere
+  ```
+
+  An allowed value wins only on its own text: on the very same characters it beats every other type, but a longer
+  or earlier value of another type (an IBAN around it, a phone number starting with `+`) still wins and is masked.
+  `allow` wins over `types` (a type in both is left as written), takes built-in and declared types alike, and an
+  unknown name is refused like one in `pii.types`. The streaming filter holds an allowed value back whole, so a
+  value split between two chunks is never read as another type. Anything the allowed `match` accepts on its own is
+  left as written, so keep it as narrow as the code allows: a `context` or a `pattern` with a literal part protects
+  a phone number written as 14 digits together. `memory.write`, log lines, traces, memories and red team
+  transcripts look for every type regardless, and a [gateway](gateway.md) only leaves alone the built-in types named
+  in `allow`.
 - **Where it applies**: in the application's turns and server runs, the application's identifiers. Text masked
   outside a turn (log lines, traces, memories, workflow records) is masked with the identifiers of every application
   the service has loaded.
 - The file is the whole set: an identifier left out of it is no longer recognised at the next start. A `pii.types`
-  entry (application or agent) that is neither built-in nor declared stops the start; the console refuses it too
-  (`400 unknown_pii_types`). Patterns run on every text the guard reads: keep them simple and anchored to a literal
-  part.
+  or `pii.allow` entry (application or agent) that is neither built-in nor declared stops the start; the console
+  refuses it too (`400 unknown_pii_types`). Patterns run on every text the guard reads: keep them simple and
+  anchored to a literal part.
 
 Deployment: `EVOKAI_GUARD_ENABLED=false` turns every control off at once (an emergency switch); the classifiers'
 settings are below; `EVOKAI_SECURITY_EVENT_TTL_DAYS` (180) is the default retention of events.
