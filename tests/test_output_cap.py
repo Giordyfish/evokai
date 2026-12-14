@@ -55,6 +55,12 @@ def _spy(env: Env) -> list[dict[str, Any]]:
     return seen
 
 
+def test_the_deployment_default_is_4000() -> None:
+    from evokai.core.config import Settings
+
+    assert Settings.model_fields["max_output_tokens"].default == 4000
+
+
 async def test_a_turn_uses_the_cap_of_its_application(env: Env) -> None:
     adm = {"Authorization": f"Bearer {env.admin_key}"}
     seen = _spy(env)
@@ -63,12 +69,12 @@ async def test_a_turn_uses_the_cap_of_its_application(env: Env) -> None:
     await env.chat(tok["token"], text="ciao")
     assert seen[-1]["max_tokens"] == env.svc.settings.max_output_tokens
     r = await env.client.patch(
-        "/agent/v1/admin/application", headers=adm, json={"max_output_tokens": 4000}
+        "/agent/v1/admin/application", headers=adm, json={"max_output_tokens": 2500}
     )
     assert r.status_code == 200, r.text
     tok = await env.token()
     await env.chat(tok["token"], text="ciao")
-    assert seen[-1]["max_tokens"] == 4000
+    assert seen[-1]["max_tokens"] == 2500
 
 
 async def test_the_cap_is_checked_kept_exported_and_bootstrapped(env: Env, tmp_path: Path) -> None:

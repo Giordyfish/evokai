@@ -158,7 +158,9 @@ class Settings(BaseSettings):
     history_chars: int = 60_000
     page_text_chars: int = 6_000
     tool_result_chars: int = 12_000
-    max_output_tokens: int = 1_200
+    max_output_tokens: int = 4_000
+    """Output cap of one model call (``EVOKAI_MAX_OUTPUT_TOKENS``), inherited by applications and
+    agents that set none. A reasoning model's reasoning tokens count against it."""
     mcp_calls_at_once: int = Field(default=4, ge=1, le=16)
     """With an agent's ``batch_tool_calls``: how many calls of one model step may be in flight to
     the same MCP server at once."""
