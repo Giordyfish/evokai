@@ -8,6 +8,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- `ui_navigate`: the page the person is on is recognised with its query parameters in any order
+  (`?month=11&view=network` and `?view=network&month=11` are one page), so no navigation line is drawn for it.
+
 ## [0.11.1] - 2026-12-14
 
 ### Added

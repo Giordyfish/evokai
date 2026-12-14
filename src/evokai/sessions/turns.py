@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
-from urllib.parse import unquote_plus
+from urllib.parse import parse_qsl, unquote_plus, urlencode
 
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import CallDeferred, UsageLimitExceeded
@@ -2586,7 +2586,7 @@ class TurnEngine:
                     there = page_key(asked)
                     if (
                         there is not None
-                        and there == page_key(here)
+                        and page_key(asked, any_order=True) == page_key(here, any_order=True)
                         and re.match(agent.client_tools.navigate.path_pattern, there)
                     ):
                         if span is not None:
@@ -3950,11 +3950,18 @@ class TurnEngine:
         return ToolResult(False, f"Unknown tool: {name}")
 
 
-def page_key(path: Any) -> str | None:
+def page_key(path: Any, *, any_order: bool = False) -> str | None:
     """A page's path as ``ui_navigate`` compares it: decoded, no hash, no trailing slash.
 
     ``/a/b/?x=1``, ``#/a/b?x=1`` and ``/a/b?x%3D1`` name the same page; the query stays (it is part
     of what the page shows).
+
+    Args:
+        path: The path, as the agent or the page context wrote it.
+        any_order: Compare the query as its parsed parameters sorted by name, so ``?x=1&y=2`` and
+            ``?y=2&x=1`` give one key; a repeated name keeps the order of its values, and an encoded
+            ``&`` or ``=`` stays inside its value. The form to compare two paths with; without it
+            the key keeps the query as written, to show.
 
     Returns:
         The key, or None for no path.
@@ -3965,7 +3972,12 @@ def page_key(path: Any) -> str | None:
     if not p:
         return None
     base, mark, query = p.partition("?")
-    return (unquote_plus(base).rstrip("/") or "/") + mark + unquote_plus(query)
+    if any_order:
+        query = urlencode(sorted(parse_qsl(query, keep_blank_values=True), key=lambda kv: kv[0]))
+        mark = "?" if query else ""
+    else:
+        query = unquote_plus(query)
+    return (unquote_plus(base).rstrip("/") or "/") + mark + query
 
 
 def _call(call_id: str | None) -> dict[str, Any]:

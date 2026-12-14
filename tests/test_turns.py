@@ -9,6 +9,7 @@ import pytest
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelRequest, SystemPromptPart, ToolReturnPart, UserPromptPart
 
+from evokai.sessions.turns import page_key
 from tests.conftest import Env, Tool, parse_sse, system_text, types
 
 MAX_STEPS_EN = "I've reached the maximum number of steps for this request. Tell me how to go on."
@@ -176,6 +177,56 @@ async def test_opening_the_page_the_person_is_on_draws_no_navigation(env: Env) -
     conv = (await env.client.get("/agent/v1/session/conversation", headers=_h(tok))).json()
     stored = [e for m in conv["messages"] for e in m.get("events") or []]
     assert [e["path"] for e in stored if e["type"] == "navigate"] == ["/backend/agencies"]
+
+
+async def test_the_same_query_in_another_order_is_the_same_page(env: Env) -> None:
+    # The page context carries the query in the order the page wrote it; the model often writes the
+    # same parameters in another order. That is still the page the person is on: no line.
+    env.script.add(
+        "function:primary",
+        [
+            Tool(
+                "ui_navigate", {"path": "/backend/reports?view=network&month=2026-11&dir=desc"}, "a"
+            ),
+            Tool(
+                "ui_navigate", {"path": "/backend/reports?view=network&month=2026-10&dir=desc"}, "b"
+            ),
+        ],
+        ["Ecco."],
+    )
+    tok = await env.token()
+    ev = await env.chat(
+        tok["token"],
+        text="Le agenzie di novembre",
+        page={"path": "/backend/reports?month=2026-11&view=network&dir=desc", "title": "Reports"},
+    )
+    assert [e["path"] for e in ev if e["type"] == "navigate"] == [
+        "/backend/reports?view=network&month=2026-10&dir=desc"
+    ]
+    _, messages = env.script.seen[-1]
+    said = {
+        p.tool_call_id: str(p.content)
+        for m in messages
+        if isinstance(m, ModelRequest)
+        for p in m.parts
+        if isinstance(p, ToolReturnPart)
+    }
+    assert "already on /backend/reports?view=network&month=2026-11&dir=desc" in said["a"], said
+
+
+def test_page_key_in_any_order() -> None:
+    assert page_key("/a/?y=2&x=1", any_order=True) == page_key("#/a?x=1&y=2", any_order=True)
+    assert page_key("/a?y=2&from=2026%2D11", any_order=True) == page_key(
+        "/a?from=2026-11&y=2", any_order=True
+    )
+    assert page_key("/a?", any_order=True) == "/a"
+    # A repeated name is an ordered list; an encoded & or = belongs to its value.
+    assert page_key("/a?s=n&s=d", any_order=True) != page_key("/a?s=d&s=n", any_order=True)
+    assert page_key("/a?t=1&s=n&s=d", any_order=True) == page_key("/a?s=n&t=1&s=d", any_order=True)
+    assert page_key("/a?q=a&b=c", any_order=True) != page_key("/a?b=c%26q=a", any_order=True)
+    assert page_key("/a?a%3Db=c", any_order=True) != page_key("/a?a=b%3Dc", any_order=True)
+    assert page_key("/a?y=2&x=1") == "/a?y=2&x=1"
+    assert page_key("/a?x=1", any_order=True) != page_key("/a?x=2", any_order=True)
 
 
 async def test_a_hash_route_is_not_taken_for_the_page_context_path(env: Env) -> None:
