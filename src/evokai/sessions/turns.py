@@ -206,6 +206,9 @@ class TurnInput:
     model_override: str | None = None
     """Evaluation only: the model that answers instead of the agent's chain (a ``models`` run that
     tries each allowed model). Still within the allow-lists, the residency and the grants."""
+    settings_override: dict[str, Any] | None = None
+    """Evaluation only: the model settings in place of the agent's own (an ``efforts`` run that
+    tries each reasoning effort). Storage stays off and the output cap applies, as always."""
     channel: str = "browser"
     """How the person wrote: ``browser`` (a session token), or ``teams`` and ``slack``
     (``evokai.channels``), whose principal the channel builds for the mapped subject."""
@@ -1531,7 +1534,10 @@ class TurnEngine:
             t0,
             max_calls=guard.max_calls(agent.max_tool_calls_per_turn),
             model_settings=request_settings(
-                agent_settings(agent), output_cap(run.app, settings.max_output_tokens, agent)
+                inp.settings_override
+                if inp.evaluation and inp.settings_override is not None
+                else agent_settings(agent),
+                output_cap(run.app, settings.max_output_tokens, agent),
             ),
         )
 

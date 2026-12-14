@@ -50,6 +50,9 @@ import type {
   CostForecast,
   CacheSuggestion,
   ModelRecommendations,
+  EffortRecommendations,
+  ReasoningEffort,
+  SkippedEffort,
   MemoryState,
   EvalRunDetail,
   EvalRuns,
@@ -567,6 +570,17 @@ export class EvokaiServer {
         this.adminCall(`/agents/${enc(agent)}/model-recommendations`, { method: 'POST', body: opts }),
       recommendations: (agent: string): Promise<ModelRecommendations> =>
         this.adminCall<ModelRecommendations>(`/agents/${enc(agent)}/model-recommendations`),
+      /**
+       * Run the agent's cases on its own model at each reasoning effort (default: every one it takes; 409
+       * `comparison_running`, 400 `no_efforts` when it takes none of them).
+       */
+      compareEfforts: (
+        agent: string,
+        opts: { efforts?: ReasoningEffort[]; tolerance?: number } = {},
+      ): Promise<{ runId: string; model: string; efforts: ReasoningEffort[]; skipped: SkippedEffort[] }> =>
+        this.adminCall(`/agents/${enc(agent)}/effort-recommendations`, { method: 'POST', body: opts }),
+      effortRecommendations: (agent: string): Promise<EffortRecommendations> =>
+        this.adminCall<EffortRecommendations>(`/agents/${enc(agent)}/effort-recommendations`),
       /** Save a new version of the agent on another model (allow-lists, grants, evals and the red team gate apply). */
       switchModel: (agent: string, model: string): Promise<{ version: string; created: boolean; published: boolean; publishState?: string }> =>
         this.adminCall(`/agents/${enc(agent)}/switch-model`, { method: 'POST', body: { model } }),

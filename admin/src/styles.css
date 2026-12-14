@@ -488,6 +488,10 @@ details.acc>summary .ctl{cursor:default}
 .evchecks li{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) auto;gap:8px;align-items:start}
 @media (max-width:720px){.evchecks li{grid-template-columns:1fr}}
 .evres{border:1px solid var(--hair);border-radius:var(--r-md);padding:12px 14px}
+.evturn{border-left:2px solid var(--hair);padding:4px 0 10px 12px;margin:0 0 12px}
+.evrubric{display:grid;gap:6px}
+.evturns{margin:0 0 8px;padding:0 0 0 18px;display:grid;gap:10px}
+.evturns .evdiff{margin-top:6px}
 .evres.changed{border-color:var(--warn)}
 .evres h4{margin:0 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:600 14px var(--ui)}
 .evres .s{color:var(--mu);font-size:13px;font-weight:400}

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from evokai import renames
 from evokai.agents.prompts import PageContext
@@ -30,14 +30,54 @@ Svc = Annotated[Services, Depends(services)]
 Admin = Annotated[AppPrincipal, Depends(admin_app)]
 
 
-class CaseBody(BaseModel):
-    """A test case."""
+MAX_TURNS = 10
+"""Most turns of a case."""
+
+
+def _valid_checks(v: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        parse_checks(v)
+    except (ValidationError, ValueError) as e:
+        raise ValueError(f"invalid checks: {str(e).splitlines()[0][:300]}") from e
+    return v
+
+
+def _root_page(page: PageContext | None) -> PageContext | None:
+    """The prompt shows a page by its path: a page given by its text alone is the root.
+
+    Returns:
+        The page.
+    """
+    if page is not None and page.text and not page.path:
+        return page.model_copy(update={"path": "/"})
+    return page
+
+
+class TurnBody(BaseModel):
+    """One turn of a case: the message, the page the user would be looking at, its checks."""
 
     input: str = Field(min_length=1, max_length=8_000)
+    page: PageContext | None = None
+    checks: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    """The checks on this turn's answer (none: the turn only leads to the next)."""
+
+    @field_validator("checks")
+    @classmethod
+    def _checks(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return _valid_checks(v)
+
+
+class CaseBody(BaseModel):
+    """A test case: one input (with its page and checks), or a conversation of several turns."""
+
+    input: str | None = Field(default=None, min_length=1, max_length=8_000)
     page: PageContext | None = None
     """What the user would be looking at (path, title, visible text)."""
     checks: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     """contains, not_contains, regex, json_schema, tool_called, tool_not_called, rubric."""
+    turns: list[TurnBody] | None = Field(default=None, min_length=1, max_length=MAX_TURNS)
+    """A conversation of several turns run in order in one conversation, in place of ``input``,
+    ``page`` and ``checks``: the case passes when every turn's checks pass."""
     enabled: bool = True
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION + 200)
     """What the case checks, plain text; left out, the stored one stays."""
@@ -45,11 +85,15 @@ class CaseBody(BaseModel):
     @field_validator("checks")
     @classmethod
     def _checks(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        try:
-            parse_checks(v)
-        except (ValidationError, ValueError) as e:
-            raise ValueError(f"invalid checks: {str(e).splitlines()[0][:300]}") from e
-        return v
+        return _valid_checks(v)
+
+    @model_validator(mode="after")
+    def _one_or_turns(self) -> CaseBody:
+        if self.turns is None and self.input is None:
+            raise ValueError("a case has an input or turns")
+        if self.turns is not None and (self.input is not None or self.page or self.checks):
+            raise ValueError("a case of several turns puts its input, page and checks in turns")
+        return self
 
 
 def _case(c: m.EvalCase) -> dict[str, Any]:
@@ -60,6 +104,7 @@ def _case(c: m.EvalCase) -> dict[str, Any]:
         "input": c.input,
         "page": c.page,
         "checks": c.checks or [],
+        "turns": c.turns or None,
         "enabled": c.enabled,
         "updatedAt": c.updated_at.isoformat(),
     }
@@ -123,22 +168,34 @@ async def put_case(agent: str, name: str, body: CaseBody, svc: Svc, a: Admin) ->
     cases = await svc.store.evals.cases(a.application_id, agent)
     if name not in {c.name for c in cases} and len(cases) >= MAX_CASES * 2:
         raise BadRequest(f"An agent has at most {MAX_CASES * 2} cases.", code="too_many_cases")
-    page = body.page
-    if page is not None and page.text and not page.path:
-        # The prompt shows a page by its path: a page given by its text alone is the root.
-        page = page.model_copy(update={"path": "/"})
     described = (
         {"description": clean_description(body.description)} if body.description is not None else {}
     )
+    if body.turns is not None:
+        turns = []
+        for turn in body.turns:
+            page = _root_page(turn.page)
+            turns.append({
+                "input": turn.input,
+                "page": page.model_dump(exclude_none=True) if page else None,
+                "checks": turn.checks,
+            })
+        fields: dict[str, Any] = {
+            "input": body.turns[0].input,
+            "page": None,
+            "checks": [],
+            "turns": turns,
+        }
+    else:
+        page = _root_page(body.page)
+        fields = {
+            "input": body.input,
+            "page": page.model_dump(exclude_none=True) if page else None,
+            "checks": body.checks,
+            "turns": None,
+        }
     await svc.store.evals.put_case(
-        a.application_id,
-        agent,
-        name,
-        input=body.input,
-        page=page.model_dump(exclude_none=True) if page else None,
-        checks=body.checks,
-        enabled=body.enabled,
-        **described,
+        a.application_id, agent, name, enabled=body.enabled, **fields, **described
     )
     return {"ok": True}
 
@@ -371,6 +428,8 @@ async def get_run(run_id: str, svc: Svc, a: Admin) -> dict[str, Any]:
             "inputTokens": r.input_tokens,
             "outputTokens": r.output_tokens,
             "error": r.error,
+            "turns": r.turns,
+            "score": r.score,
         }
     cases = list(by_case.values())
     for c in cases:

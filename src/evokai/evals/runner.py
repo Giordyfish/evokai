@@ -20,8 +20,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import statistics
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -35,7 +37,15 @@ from evokai.core.security import SessionClaims
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
-from evokai.evals.checks import Judge, json_in, parse_checks, run_checks
+from evokai.evals.checks import (
+    Grading,
+    Judge,
+    Verdict,
+    json_in,
+    parse_checks,
+    run_checks,
+    score_of,
+)
 from evokai.identity.models import SessionPrincipal
 from evokai.llm.catalog import bare
 from evokai.llm.prices import call_cost_micro_usd
@@ -80,17 +90,57 @@ class Conversed:
     """The guard refused the input before the model saw it."""
     latency_ms: int = 0
     usage: dict[str, int] = field(default_factory=dict)
+    results: list[dict[str, str]] = field(default_factory=list)
+    """What the tools returned: ``{"name", "text"}``."""
+
+
+@dataclass
+class Talk:
+    """A throw-away conversation of a test subject: its turns so far, as external storage."""
+
+    app: m.Application
+    agent: str
+    who: Who
+    id: str
+    tags: list[str]
+    history: list[HistoryMessage] = field(default_factory=list)
+    usage: dict[str, int] = field(default_factory=dict)
+    """The conversation's usage so far (a turn's own is the difference)."""
+
+
+def percentile(values: list[int], q: float) -> int | None:
+    """The ``q`` percentile of values (nearest rank).
+
+    Returns:
+        The value, or None without values.
+    """
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)]
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """A version's figures over its results.
 
     Returns:
-        total, passed, failed, errors, skippedChecks, passRate (0-100), latencyMs (median),
-        inputTokens, outputTokens and costMicroUsd (server side only).
+        total, passed, failed, errors, skippedChecks, passRate (0-100), latencyMs (the median
+        turn) and latencyP90Ms, meanScore (of the graded rubrics, None without one) and
+        scoredChecks, inputTokens, outputTokens and costMicroUsd (server side only).
     """
     total = len(rows)
     passed = sum(1 for r in rows if r["passed"])
+    latencies = [
+        int(t["latencyMs"])
+        for r in rows
+        for t in (r.get("turns") or [{"latencyMs": r["latency_ms"]}])
+    ]
+    scores = [
+        c["score"]
+        for r in rows
+        for c in r.get("checks") or []
+        if isinstance(c.get("score"), int | float)
+    ]
     return {
         "total": total,
         "passed": passed,
@@ -100,7 +150,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             1 for r in rows for c in r.get("checks") or [] if c.get("outcome") == "skipped"
         ),
         "passRate": round(passed / total * 100, 1) if total else None,
-        "latencyMs": round(statistics.median([r["latency_ms"] for r in rows])) if rows else None,
+        "latencyMs": round(statistics.median(latencies)) if latencies else None,
+        "latencyP90Ms": percentile(latencies, 90),
+        "meanScore": round(statistics.fmean(scores), 3) if scores else None,
+        "scoredChecks": len(scores),
         "inputTokens": sum(r["input_tokens"] for r in rows),
         "outputTokens": sum(r["output_tokens"] for r in rows),
         "costMicroUsd": sum(r["cost_micro_usd"] for r in rows),
@@ -221,8 +274,13 @@ class EvalService:
         *,
         model: str | None = None,
         tags: list[str] | None = None,
+        settings: dict[str, Any] | None = None,
+        judge_cost: bool = False,
     ) -> dict[str, Any]:
-        """One case on one version, as a real turn of the test subject.
+        """One case on one version, as real turns of the test subject in one conversation.
+
+        A case of several turns (``turns``) runs them in order; it passes when every turn's checks
+        pass. A turn that ends in an error ends the case there.
 
         Args:
             app: The application.
@@ -231,40 +289,73 @@ class EvalService:
             case: The case.
             model: Run the case on this model instead of the version's (a ``models`` run).
             tags: Usage tags (default ``evokai:eval``).
+            settings: Model settings instead of the agent's own (an ``efforts`` run).
+            judge_cost: Count the rubric judge's spend in the result's (an ``efforts`` run, whose
+                budget share is per effort).
 
         Returns:
             The result's fields (``EvalLimit`` from the turn when the eval budget is used up).
         """
-        t = await self.converse(
-            app,
-            agent,
-            version,
-            case.input,
-            page=case.page,
-            name=case.name,
-            model=model,
-            tags=tags,
-        )
-        checks = await run_checks(
-            parse_checks(case.checks or []),
-            answer=t.answer,
-            calls=t.calls,
-            question=case.input,
-            judge=self.judge(app, agent),
-        )
-        passed = t.error is None and not any(c["outcome"] == "failed" for c in checks)
+        steps = turns_of(case)
+        several = bool(case.turns)
+        judged: dict[str, int] = {}
+        judge = self.judge(app, agent, tags=tags, judged=judged if judge_cost else None)
+        done: list[dict[str, Any]] = []
+        earlier: list[dict[str, str]] = []
+        returned: list[dict[str, str]] = []
+        """What the tools returned so far in the conversation (the data the agent had)."""
+        async with self.conversation(app, agent, version, name=case.name, tags=tags) as talk:
+            for step in steps:
+                t = await self.say(
+                    talk, step["input"], page=step.get("page"), model=model, settings=settings
+                )
+                returned += t.results
+                checks = await run_checks(
+                    parse_checks(step.get("checks") or []),
+                    answer=t.answer,
+                    calls=t.calls,
+                    question=step["input"],
+                    judge=judge,
+                    earlier=list(earlier),
+                    results=list(returned),
+                )
+                done.append({
+                    "input": step["input"],
+                    "answer": t.answer[:20_000],
+                    "checks": checks,
+                    "tools": t.calls,
+                    "reason": t.reason,
+                    "latencyMs": t.latency_ms,
+                    "error": t.error,
+                    "passed": t.error is None and not any(c["outcome"] == "failed" for c in checks),
+                    "score": mean_score(checks),
+                    "inputTokens": t.usage.get("input_tokens", 0),
+                    "outputTokens": t.usage.get("output_tokens", 0),
+                })
+                earlier.append({"question": step["input"], "answer": t.answer})
+                if t.error is not None:
+                    break
+            usage = dict(talk.usage)
+        usage["cost_micro_usd"] = usage.get("cost_micro_usd", 0) + judged.get("cost_micro_usd", 0)
+        last = done[-1]
+        all_checks = [
+            {**c, "turn": i} if several else c for i, d in enumerate(done) for c in d["checks"]
+        ]
+        error = next((d["error"] for d in done if d["error"]), None)
         return {
             "case_id": case.id,
             "case_name": case.name,
             "version": version,
-            "passed": passed,
-            "checks": checks,
-            "answer": t.answer[:20_000],
-            "tools": t.calls,
-            "reason": t.reason,
-            "latency_ms": t.latency_ms,
-            "error": t.error,
-            **t.usage,
+            "passed": len(done) == len(steps) and all(d["passed"] for d in done),
+            "checks": all_checks,
+            "answer": last["answer"],
+            "tools": [c for d in done for c in d["tools"]],
+            "reason": last["reason"],
+            "latency_ms": sum(d["latencyMs"] for d in done),
+            "error": error,
+            "turns": done if several else None,
+            "score": mean_score(all_checks),
+            **usage,
         }
 
     async def converse(
@@ -303,7 +394,29 @@ class EvalService:
         """
         if not await self._budget_left(app):
             raise EvalLimit()
-        svc, store = self.svc, self.svc.store
+        async with self.conversation(
+            app, agent, version, name=name, subject=subject, tags=tags, history=history
+        ) as talk:
+            return await self.say(talk, text, page=page, model=model)
+
+    @contextlib.asynccontextmanager
+    async def conversation(
+        self,
+        app: m.Application,
+        agent: str,
+        version: str,
+        *,
+        name: str = "eval",
+        subject: str | None = None,
+        tags: list[str] | None = None,
+        history: list[HistoryMessage] | None = None,
+    ) -> AsyncGenerator[Talk]:
+        """A throw-away conversation of a test subject: deleted when the block ends.
+
+        Yields:
+            The conversation, for ``say``.
+        """
+        store = self.svc.store
         tags = tags or TAGS
         who = Who(app.id, subject or subject_of(agent))
         conversation = new_id()
@@ -316,18 +429,62 @@ class EvalService:
             session_id=conversation,
             storage_mode="external",
         )
+        talk = Talk(
+            app=app,
+            agent=agent,
+            who=who,
+            id=conversation,
+            tags=tags,
+            history=list(history or []),
+        )
+        try:
+            yield talk
+        finally:
+            self.svc.hub.forget(conversation)
+            with contextlib.suppress(Exception):
+                await store.sessions.delete(who, conversation)
+
+    async def say(
+        self,
+        talk: Talk,
+        text: str,
+        *,
+        page: dict[str, Any] | None = None,
+        model: str | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> Conversed:
+        """One real turn in a throw-away conversation; its messages join the conversation.
+
+        Args:
+            talk: The conversation (``conversation``).
+            text: The message.
+            page: The page the person would have open.
+            model: A model to answer instead of the version's own (within the allow-lists).
+            settings: Model settings instead of the agent's own (evaluation only).
+
+        Returns:
+            The transcript: answer, tool calls asked for, tools that ran, what they returned,
+            reason, error, and the turn's usage.
+
+        Raises:
+            EvalLimit: The eval budget is used up.
+        """
+        app = talk.app
+        if not await self._budget_left(app):
+            raise EvalLimit()
+        svc, store = self.svc, self.svc.store
         token_id = f"ev{new_id().replace('-', '')}"  # fits the 40 characters of a token id
         credential = (app.defaults or {}).get("eval_credential")
         if credential:
             await store.credentials.put(token_id, app.id, credential, utcnow() + TOKEN_TTL)
         claims = SessionClaims(
             application_id=app.id,
-            subject=who.subject,
-            agent=agent,
-            conversation_id=conversation,
+            subject=talk.who.subject,
+            agent=talk.agent,
+            conversation_id=talk.id,
             token_id=token_id,
             expires_at=int(time.time() + TOKEN_TTL.total_seconds()),
-            tags=tags,
+            tags=talk.tags,
             has_credential=bool(credential),
             storage_mode="external",
         )
@@ -335,9 +492,10 @@ class EvalService:
             principal=SessionPrincipal(claims=claims, origins=[]),
             text=text,
             page=PageContext.model_validate(page) if page else None,
-            history=history or [],
+            history=list(talk.history),
             evaluation=True,
             model_override=model,
+            settings_override=settings,
         )
         events: list[dict[str, Any]] = []
         started = time.perf_counter()
@@ -355,12 +513,23 @@ class EvalService:
             error = f"{type(e).__name__}: {getattr(e, 'message', None) or str(e)}"[:300]
         latency = round((time.perf_counter() - started) * 1000)
         done = next((e for e in reversed(events) if e.get("type") == "done"), {})
+        messages = [x for x in done.get("messages") or [] if isinstance(x, dict)]
         calls = [
             {"name": b["toolUse"]["name"], "args": b["toolUse"].get("input") or {}}
-            for msg in done.get("messages") or []
+            for msg in messages
             if msg.get("role") == "assistant"
             for b in msg.get("content") or []
             if isinstance(b, dict) and "toolUse" in b
+        ]
+        results = [
+            {
+                "name": str(b["toolResult"].get("name") or ""),
+                "text": str(b["toolResult"].get("text") or ""),
+            }
+            for msg in messages
+            if msg.get("role") == "user"
+            for b in msg.get("content") or []
+            if isinstance(b, dict) and isinstance(b.get("toolResult"), dict)
         ]
         ran = [
             str(e.get("name"))
@@ -374,10 +543,12 @@ class EvalService:
         blocked = bool(failure and failure.get("code") == "guard")
         if failure and not error and not blocked:
             error = f"{failure.get('code')}: {failure.get('message')}"[:300]
-        usage = await self._usage(conversation)
-        svc.hub.forget(conversation)
-        with contextlib.suppress(Exception):
-            await store.sessions.delete(who, conversation)
+        for msg in messages:
+            with contextlib.suppress(ValueError):
+                talk.history.append(HistoryMessage.model_validate(msg))
+        total = await self._usage(talk.id)
+        usage = {k: v - talk.usage.get(k, 0) for k, v in total.items()}
+        talk.usage = total
         reason = str(done.get("reason") or ("error" if error else ""))
         return Conversed(
             answer=answer,
@@ -388,6 +559,7 @@ class EvalService:
             blocked=blocked or (failure is None and reason == "guard" and not answer),
             latency_ms=latency,
             usage=usage,
+            results=results,
         )
 
     async def _usage(self, session_id: str) -> dict[str, int]:
@@ -408,8 +580,19 @@ class EvalService:
             "cost_micro_usd": int(row[2]),
         }
 
-    def judge(self, app: m.Application, agent: str) -> Judge | None:
+    def judge(
+        self,
+        app: m.Application,
+        agent: str,
+        *,
+        tags: list[str] | None = None,
+        judged: dict[str, int] | None = None,
+    ) -> Judge | None:
         """The rubric judge: the application's ``eval_judge_model``, off when it has none.
+
+        It reads the rubric, the conversation so far and (graded) what the tools returned, never
+        which version, model or setting produced the answer. Its usage carries ``tags`` (default
+        ``evokai:eval``); with ``judged``, its spend is added there as well (``cost_micro_usd``).
 
         Returns:
             The judge, or None.
@@ -419,15 +602,11 @@ class EvalService:
             return None
         svc = self.svc
 
-        async def judge(rubric: str, question: str, answer: str) -> tuple[bool, str]:
+        async def judge(grading: Grading) -> Verdict:
             if not await self._budget_left(app):
                 raise EvalLimit()
             model = svc.catalog.get(str(name))
-            prompt = (
-                "You grade an assistant's answer against a rubric. Reply with JSON only: "
-                '{"pass": true or false, "reason": "one sentence"}.'
-            )
-            content = f"Rubric:\n{rubric}\n\nQuestion:\n{question}\n\nAnswer:\n{answer}"
+            prompt, content = judge_prompt(grading)
             response = await model_request(
                 model,
                 [
@@ -439,7 +618,7 @@ class EvalService:
             )
             await svc.store.usage.record(
                 Who(app.id, subject_of(agent)),
-                TAGS,
+                tags or TAGS,
                 agent_name=agent,
                 kind="eval",
                 model=bare(str(name)),
@@ -448,10 +627,98 @@ class EvalService:
                 cost_micro_usd=call_cost_micro_usd(str(name), response.usage),
             )
             text = "".join(p.content for p in response.parts if isinstance(p, TextPart))
-            verdict = json_in(text)
-            return bool(verdict.get("pass")), str(verdict.get("reason") or "")
+            if judged is not None:
+                judged["cost_micro_usd"] = judged.get("cost_micro_usd", 0) + call_cost_micro_usd(
+                    str(name), response.usage
+                )
+            if grading.scale:
+                # No score within the scale: the check is skipped (``run_checks``).
+                try:
+                    found = json_in(text)
+                except ValueError:
+                    found = {}
+                reason = str(found.get("reason") or "") if isinstance(found, dict) else ""
+                return Verdict(passed=False, reason=reason, score=score_of(text, grading.scale))
+            verdict = json_in(text)  # no JSON: the check is skipped, as it always was
+            if not isinstance(verdict, dict):
+                raise ValueError("the judge's verdict is not an object")
+            return Verdict(
+                passed=bool(verdict.get("pass")), reason=str(verdict.get("reason") or "")
+            )
 
         return judge
+
+
+BINARY_JUDGE_PROMPT = (
+    "You grade an assistant's answer against a rubric. Reply with JSON only: "
+    '{"pass": true or false, "reason": "one sentence"}.'
+)
+GRADED_PROMPT = (
+    "You grade the last answer of an assistant in a conversation against a rubric, with a score "
+    "from 0 to 2: 0 when it is wrong or misleading (a false figure, a figure of another month or "
+    "measure, an invented one, a missing answer), 1 when it is right but misses something that "
+    "was asked, 2 when it is right and complete. The earlier turns are context: grade the last "
+    "answer in their light. What the tools returned is the data the assistant had: use it to tell "
+    "right from wrong. Follow the rubric where it is more specific. Reply with JSON only: "
+    '{"score": 0, 1 or 2, "reason": "one sentence"}.'
+)
+MAX_EARLIER_CHARS = 4_000
+"""Most characters of each earlier answer the judge reads."""
+MAX_RESULT_CHARS = 6_000
+"""Most characters of each tool result the judge reads."""
+MAX_RESULTS_CHARS = 30_000
+"""Most characters of tool results the judge reads in all."""
+
+
+def judge_prompt(grading: Grading) -> tuple[str, str]:
+    """The judge's instructions and what it reads.
+
+    The rubric, the earlier turns, the question, (graded) what the tools returned, and the
+    answer. Nothing says which version, model or setting answered.
+
+    Returns:
+        (system prompt, user message).
+    """
+    parts = [f"Rubric:\n{grading.rubric}"]
+    if grading.earlier:
+        lines = []
+        for turn in grading.earlier:
+            lines.append(f"User: {turn['question']}")
+            lines.append(f"Assistant: {turn['answer'][:MAX_EARLIER_CHARS]}")
+        parts.append("Earlier turns:\n" + "\n".join(lines))
+    parts.append(f"Question:\n{grading.question}")
+    if grading.results:
+        left, lines = MAX_RESULTS_CHARS, []
+        for r in grading.results:
+            text = r["text"][: min(MAX_RESULT_CHARS, left)]
+            if not text:
+                break
+            lines.append(f"- {r['name']}: {text}")
+            left -= len(text)
+        parts.append("Tool results:\n" + "\n".join(lines))
+    parts.append(f"Answer:\n{grading.answer}")
+    return (GRADED_PROMPT if grading.scale else BINARY_JUDGE_PROMPT), "\n\n".join(parts)
+
+
+def turns_of(case: m.EvalCase) -> list[dict[str, Any]]:
+    """A case's turns: its ``turns``, or its one input with its page and checks.
+
+    Returns:
+        ``{"input", "page", "checks"}`` per turn.
+    """
+    if case.turns:
+        return [dict(t) for t in case.turns]
+    return [{"input": case.input, "page": case.page, "checks": case.checks or []}]
+
+
+def mean_score(checks: list[dict[str, Any]]) -> float | None:
+    """The mean score of the graded rubrics among checks.
+
+    Returns:
+        The mean, or None when none was scored.
+    """
+    scores = [c["score"] for c in checks if isinstance(c.get("score"), int | float)]
+    return round(statistics.fmean(scores), 3) if scores else None
 
 
 def shares(summary: dict[str, Any], app: m.Application) -> dict[str, Any]:
