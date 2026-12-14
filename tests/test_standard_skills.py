@@ -584,7 +584,8 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         # Whole lists whatever the next offset says, the end of a cursor, and next that is no link.
         "filled.json": {"total": 3, "offset": 0, "limit": 50, "nextOffset": 50, "rows": rows},
         # The last page alone is a page too.
-        "past.json": {"total": 80, "offset": 50, "nextOffset": 80, "rows": rows},
+        "past.json": {"total": 80, "offset": 50, "limit": 50, "nextOffset": 80, "rows": rows},
+        "clock.json": {"total": 1250.5, "offset": 3600, "items": rows},  # an amount, a time zone
         "metatotal.json": {"rows": rows, "meta": {"total": 78, "nextCursor": "c"}},
         # A result's own figures beside its page, and links that are no page links.
         "beside.json": {
@@ -596,8 +597,8 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
             "months": rows[:2],
             "byCommodity": {"luce": {"n": 1}, "gas": {"n": 2}},
         },
-        "cycle.json": {"items": rows, "links": {"next": "/backend/vita_cycle/2026-11"}},
-        "steps.json": {"page": "/backend/vita_cycle/2026-10", "next": "/backend/x", "steps": rows},
+        "cycle.json": {"items": rows, "links": {"next": "/backend/cycle/2026-11"}},
+        "steps.json": {"page": "/backend/cycle/2026-10", "next": "/backend/x", "steps": rows},
         "zero.json": {"next_cursor": 0, "rows": rows},
         "invoice.json": {"total": 1250.5, "next": "2027-01-15", "items": rows},
         "linked.json": {"page": "/backend/x", "next": "Tocca a te", "items": rows},
@@ -636,6 +637,7 @@ def test_a_list_read_from_one_page_of_a_longer_one_stops_the_script(tmp_path: Pa
         "beside.json:byCommodity",
         "cycle.json:items",
         "steps.json:steps",
+        "clock.json:items",
     ):
         assert len(data.rows(ref)) in (2, 3), ref
     with pytest.raises(d.DocError, match=r"one page"):

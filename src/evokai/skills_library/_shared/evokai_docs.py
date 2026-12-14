@@ -604,7 +604,7 @@ def _pages_follow(
     total, offset = _number(obj.get("total")), _number(obj.get("offset"))
     if total is not None and shown >= total:
         return None  # every row is here, whatever the next offset says
-    if total is not None and offset:
+    if total is not None and offset and _number(obj.get("limit")) is not None:
         return f"offset: {_short(obj.get('offset'))}", total  # a later page, alone
     for k in _NEXT_PAGE:
         v = obj.get(k)
