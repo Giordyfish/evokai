@@ -64,6 +64,16 @@ class SqlConfig(ConnectorConfig):
     queries: dict[str, NamedQuery] = Field(default_factory=dict)
     write_tables: list[str] = Field(default_factory=list)
     """Tables the write tools may change (only with ``writes: true``)."""
+    connect_timeout_seconds: float = Field(default=0, ge=0, le=300)
+    """Postgres: how long opening a connection may take. 0 leaves the driver's own (60 s)."""
+    tcp_user_timeout_seconds: float = Field(default=0, ge=0, le=3600)
+    """Postgres, Linux: a connection whose sent bytes stay unacknowledged this long is closed
+    (``TCP_USER_TIMEOUT``), so a dead network path fails in seconds, not about 15 minutes. 0 =
+    the kernel's own."""
+    keepalives_idle_seconds: int = Field(default=0, ge=0, le=32767)
+    """Postgres: TCP keepalive, the first probe after this many idle seconds. 0 sends none."""
+    keepalives_interval_seconds: int = Field(default=10, ge=1, le=32767)
+    keepalives_count: int = Field(default=3, ge=1, le=127)
 
     @field_validator("queries")
     @classmethod
@@ -120,11 +130,22 @@ class SqlConnector(Connector):
             The engine.
         """
         if self._engine is None:
-            from evokai.db.engine import async_url
+            from evokai.db.engine import async_url, dead_connection_args
 
             url = async_url(secret(self.cfg.dsn_env, f"SQL connector {self.name}"))
             pool = {} if url.startswith("sqlite") else {"pool_size": 2, "max_overflow": 2}
-            self._engine = create_async_engine(url, pool_pre_ping=True, **pool)
+            connect_args = {}
+            if url.startswith("postgresql+asyncpg"):
+                connect_args = dead_connection_args(
+                    connect_timeout_seconds=self.cfg.connect_timeout_seconds,
+                    tcp_user_timeout_seconds=self.cfg.tcp_user_timeout_seconds,
+                    keepalives_idle_seconds=self.cfg.keepalives_idle_seconds,
+                    keepalives_interval_seconds=self.cfg.keepalives_interval_seconds,
+                    keepalives_count=self.cfg.keepalives_count,
+                )
+            self._engine = create_async_engine(
+                url, pool_pre_ping=True, connect_args=connect_args, **pool
+            )
         return self._engine
 
     async def close(self) -> None:

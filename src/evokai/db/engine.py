@@ -14,6 +14,9 @@ connections that each prepare every statement again.
 from __future__ import annotations
 
 import contextlib
+import functools
+import logging
+import socket
 import ssl
 import time
 from collections.abc import AsyncGenerator
@@ -30,6 +33,8 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from evokai.core.config import Settings
+
+log = logging.getLogger("evokai.db")
 
 _ASYNC_DRIVERS = {
     "postgres": "postgresql+asyncpg",
@@ -90,6 +95,128 @@ def postgres_tls(url: str, settings: Settings) -> tuple[str, ssl.SSLContext | bo
     elif mode == "verify-ca":
         ctx.check_hostname = False
     return clean, ctx
+
+
+SocketOptions = tuple[tuple[int, int, int], ...]
+"""``(level, option, value)`` triples, as ``socket.setsockopt`` takes them."""
+
+
+def socket_options(
+    *,
+    tcp_user_timeout_seconds: float = 0,
+    keepalives_idle_seconds: int = 0,
+    keepalives_interval_seconds: int = 10,
+    keepalives_count: int = 3,
+) -> SocketOptions:
+    """The TCP options for a Postgres connection's socket; none with the defaults.
+
+    Without them a connection whose network path died without a reset (a NAT or a load balancer
+    that forgot the flow, a server that vanished) stays open until the kernel gives up
+    retransmitting, about 15 minutes on Linux: a statement sent on it, the pool's idle ping
+    among them, waits that long. ``TCP_USER_TIMEOUT`` closes a socket whose sent bytes stay
+    unacknowledged for that long; keepalive probes a socket that has been silent for
+    ``keepalives_idle_seconds``, then every interval, so a dead idle connection is found before
+    it is used. Neither limits how long a statement runs: the server's kernel acknowledges what
+    it receives at once, however busy the server is. With both set, Linux closes a dead idle
+    socket at the first probe past the user timeout, so the count matters only without it. An
+    option this platform's kernel lacks is left out (``TCP_USER_TIMEOUT`` is Linux's).
+
+    Returns:
+        The options, in the order they are set.
+    """
+    options: list[tuple[int, int, int]] = []
+    if keepalives_idle_seconds > 0:
+        options.append((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1))
+        for name, value in (
+            ("TCP_KEEPIDLE", keepalives_idle_seconds),
+            ("TCP_KEEPINTVL", keepalives_interval_seconds),
+            ("TCP_KEEPCNT", keepalives_count),
+        ):
+            if hasattr(socket, name):
+                options.append((socket.IPPROTO_TCP, getattr(socket, name), value))
+    if tcp_user_timeout_seconds > 0 and hasattr(socket, "TCP_USER_TIMEOUT"):
+        # At least 1 ms: 0 would mean the kernel's own behaviour, which is what "off" is for.
+        ms = max(1, round(tcp_user_timeout_seconds * 1000))
+        options.append((socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, ms))
+    return tuple(options)
+
+
+def _tune(transport: Any, options: SocketOptions) -> None:
+    """Set ``options`` on the socket under ``transport`` (TLS or not, asyncio's or uvloop's).
+
+    A Unix socket has no TCP to tune. A refused option is logged, never raised: the connection
+    works without it, as it always did.
+    """
+    sock = transport.get_extra_info("socket")
+    if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):
+        return
+    for level, option, value in options:
+        try:
+            sock.setsockopt(level, option, value)
+        except (OSError, TypeError, ValueError) as e:
+            log.warning("socket option %s not set on a database connection: %r", option, e)
+
+
+@functools.lru_cache
+def connection_class(options: SocketOptions) -> type:
+    """The asyncpg connection class, setting ``options`` on its socket as it opens.
+
+    Returns:
+        A subclass of ``asyncpg.Connection`` (one per set of options).
+    """
+    import asyncpg
+
+    class TunedConnection(asyncpg.Connection):
+        def __init__(self, protocol: Any, transport: Any, *args: Any, **kwargs: Any) -> None:
+            super().__init__(protocol, transport, *args, **kwargs)
+            _tune(transport, options)
+
+    return TunedConnection
+
+
+def dead_connection_args(
+    *,
+    connect_timeout_seconds: float = 0,
+    tcp_user_timeout_seconds: float = 0,
+    keepalives_idle_seconds: int = 0,
+    keepalives_interval_seconds: int = 10,
+    keepalives_count: int = 3,
+) -> dict[str, Any]:
+    """What asyncpg's ``connect`` takes so a dead connection fails in seconds; empty when off.
+
+    ``connect_timeout_seconds`` bounds opening a connection (TCP, TLS and authentication;
+    asyncpg's own default is 60 s); the others go on the socket (``socket_options``).
+
+    Returns:
+        ``timeout`` and ``connection_class``, each only when asked for.
+    """
+    args: dict[str, Any] = {}
+    if connect_timeout_seconds > 0:
+        args["timeout"] = connect_timeout_seconds
+    options = socket_options(
+        tcp_user_timeout_seconds=tcp_user_timeout_seconds,
+        keepalives_idle_seconds=keepalives_idle_seconds,
+        keepalives_interval_seconds=keepalives_interval_seconds,
+        keepalives_count=keepalives_count,
+    )
+    if options:
+        args["connection_class"] = connection_class(options)
+    return args
+
+
+def database_dead_connection_args(settings: Settings) -> dict[str, Any]:
+    """``dead_connection_args`` from the deployment's ``EVOKAI_DATABASE_*`` settings.
+
+    Returns:
+        The arguments for the engine on Evokai's own database (and its migrations).
+    """
+    return dead_connection_args(
+        connect_timeout_seconds=settings.database_connect_timeout_seconds,
+        tcp_user_timeout_seconds=settings.database_tcp_user_timeout_seconds,
+        keepalives_idle_seconds=settings.database_keepalives_idle_seconds,
+        keepalives_interval_seconds=settings.database_keepalives_interval_seconds,
+        keepalives_count=settings.database_keepalives_count,
+    )
 
 
 SQLITE_BUSY_SECONDS = 30
@@ -207,6 +334,9 @@ class Database:
                 server_settings["search_path"] = settings.database_schema
             connect_args["server_settings"] = server_settings
             connect_args["prepared_statement_cache_size"] = PREPARED_STATEMENTS
+            # Off unless configured: a connect timeout, keepalive and TCP_USER_TIMEOUT, so a
+            # connection whose network path died fails in seconds instead of about 15 minutes.
+            connect_args.update(database_dead_connection_args(settings))
             # The connection used last goes out first: its statements are prepared already, and
             # the others can idle out of the pool instead of each being kept warm.
             kwargs["pool_use_lifo"] = True

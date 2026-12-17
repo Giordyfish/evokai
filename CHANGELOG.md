@@ -8,6 +8,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Database: options that make a Postgres connection whose network path died fail in seconds instead of waiting about 15
+  minutes for the kernel to give up retransmitting (a request, or the pool's ping of an idle connection, waited that
+  long). `EVOKAI_DATABASE_CONNECT_TIMEOUT_SECONDS` bounds opening a connection, `EVOKAI_DATABASE_TCP_USER_TIMEOUT_SECONDS`
+  closes a socket whose sent bytes stay unacknowledged (Linux), and `EVOKAI_DATABASE_KEEPALIVES_IDLE_SECONDS`,
+  `_INTERVAL_SECONDS` and `_COUNT` turn on TCP keepalive. They apply to the service's pool and to `migrate` and
+  `db-setup`; the `sql` connector takes the same options in its configuration. All are off by default, so nothing
+  changes until they are set; none limits how long a statement runs
+  ([dead database connections](docs/configuration.md#dead-database-connections)).
+
 ## [0.13.2] - 2026-12-14
 
 ### Added

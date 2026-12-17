@@ -144,6 +144,22 @@ class Settings(BaseSettings):
     database_max_overflow: int = Field(default=10, ge=0)
     """Connections the pool may open beyond ``database_pool_size`` for a moment (closed when
     returned)."""
+    database_connect_timeout_seconds: float = Field(default=0, ge=0, le=300)
+    """Postgres: how long opening a connection (TCP, TLS, authentication) may take before it
+    fails. 0 leaves the driver's own (60 s for asyncpg)."""
+    database_tcp_user_timeout_seconds: float = Field(default=0, ge=0, le=3600)
+    """Postgres, Linux: how long bytes sent on a connection may stay unacknowledged before its
+    socket is closed (``TCP_USER_TIMEOUT``), so a connection whose network path died fails in
+    seconds instead of after the kernel's retransmissions (about 15 minutes). It does not limit
+    how long a statement runs. 0 leaves the kernel's own."""
+    database_keepalives_idle_seconds: int = Field(default=0, ge=0, le=32767)
+    """Postgres: TCP keepalive on every connection, the first probe after this many seconds
+    without traffic, so a dead idle connection is found before it is used. 0 sends none."""
+    database_keepalives_interval_seconds: int = Field(default=10, ge=1, le=32767)
+    """Postgres: seconds between keepalive probes (with ``database_keepalives_idle_seconds``)."""
+    database_keepalives_count: int = Field(default=3, ge=1, le=127)
+    """Postgres: unanswered keepalive probes before the connection is closed (with
+    ``database_keepalives_idle_seconds``; with a TCP user timeout too, that one decides)."""
     db_ca_file: str | None = Field(
         default=None, validation_alias=AliasChoices("EVOKAI_DB_CA_FILE", "EVOKAI_DATABASE_CA_FILE")
     )

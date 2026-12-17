@@ -35,6 +35,7 @@ mcp_servers:
 | `row_limit` | Most rows any call returns (`more: true` says there were more). |
 | `queries` | Named queries: one `SELECT`/`WITH` statement each, no `;`, no data-changing keywords, `:name` parameters. |
 | `writes`, `write_tables` | Opt-in writes, only to these tables, each one confirmed by the user. Updates need filters. |
+| `connect_timeout_seconds`, `tcp_user_timeout_seconds`, `keepalives_idle_seconds`, `keepalives_interval_seconds`, `keepalives_count` | Postgres (asyncpg) only, all off by default: a connection whose network path died fails in seconds instead of about 15 minutes. The same options as the service's own database, with the same meaning ([dead database connections](../configuration.md#dead-database-connections)); for example `10`, `15`, `30`, `10`, `3`. |
 
 Tools: `list_tables`, `describe_table`, `query` (columns, filters with `eq ne lt le gt ge like in is_null not_null`,
 `order_by`, `limit`), `aggregate` (`group_by`, metrics `count sum avg min max`), `query_<name>` per named query, and
