@@ -148,15 +148,16 @@ def test_the_values_stay_within_what_the_kernel_takes() -> None:
         ("database_connect_timeout_seconds", -1),
         ("database_connect_timeout_seconds", 301),
         ("database_tcp_user_timeout_seconds", 3601),
+        ("database_tcp_user_timeout_seconds", 0.015),  # milliseconds written as seconds
         ("database_keepalives_idle_seconds", 32768),
         ("database_keepalives_interval_seconds", 0),
         ("database_keepalives_count", 128),
     ):
         with pytest.raises(ValidationError):
             _settings(**{name: value})
-    if hasattr(socket, "TCP_USER_TIMEOUT"):
-        tiny = db_engine.socket_options(tcp_user_timeout_seconds=0.0004)
-        assert tiny == ((socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 1),)
+    with pytest.raises(ValidationError):
+        SqlConfig(dsn_env="CRM_DATABASE_URL", tables=["t"], tcp_user_timeout_seconds=0.5)
+    assert _settings(database_tcp_user_timeout_seconds=1).database_tcp_user_timeout_seconds == 1
 
 
 async def test_the_pool_connects_with_them(connect_seen: dict[str, Any]) -> None:
@@ -315,6 +316,7 @@ async def test_asyncpg_builds_the_tuned_connection_on_a_real_socket() -> None:
             connection.terminate()
     finally:
         server.close()
+        await server.wait_closed()
 
 
 @postgres_only

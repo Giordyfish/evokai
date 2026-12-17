@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     """Postgres, Linux: how long bytes sent on a connection may stay unacknowledged before its
     socket is closed (``TCP_USER_TIMEOUT``), so a connection whose network path died fails in
     seconds instead of after the kernel's retransmissions (about 15 minutes). It does not limit
-    how long a statement runs. 0 leaves the kernel's own."""
+    how long a statement runs. 0 leaves the kernel's own; otherwise at least 1."""
     database_keepalives_idle_seconds: int = Field(default=0, ge=0, le=32767)
     """Postgres: TCP keepalive on every connection, the first probe after this many seconds
     without traffic, so a dead idle connection is found before it is used. 0 sends none."""
@@ -627,6 +627,13 @@ class Settings(BaseSettings):
                 return json.loads(text)
             return [k.strip() for k in text.split(",") if k.strip()]
         return v
+
+    @field_validator("database_tcp_user_timeout_seconds")
+    @classmethod
+    def _tcp_user_timeout(cls, v: float) -> float:
+        from evokai.db.engine import check_tcp_user_timeout
+
+        return check_tcp_user_timeout(v)
 
     @field_validator("modules")
     @classmethod

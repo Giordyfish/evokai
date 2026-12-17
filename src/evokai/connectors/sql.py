@@ -69,11 +69,18 @@ class SqlConfig(ConnectorConfig):
     tcp_user_timeout_seconds: float = Field(default=0, ge=0, le=3600)
     """Postgres, Linux: a connection whose sent bytes stay unacknowledged this long is closed
     (``TCP_USER_TIMEOUT``), so a dead network path fails in seconds, not about 15 minutes. 0 =
-    the kernel's own."""
+    the kernel's own; otherwise at least 1."""
     keepalives_idle_seconds: int = Field(default=0, ge=0, le=32767)
     """Postgres: TCP keepalive, the first probe after this many idle seconds. 0 sends none."""
     keepalives_interval_seconds: int = Field(default=10, ge=1, le=32767)
     keepalives_count: int = Field(default=3, ge=1, le=127)
+
+    @field_validator("tcp_user_timeout_seconds")
+    @classmethod
+    def _tcp_user_timeout(cls, v: float) -> float:
+        from evokai.db.engine import check_tcp_user_timeout
+
+        return check_tcp_user_timeout(v)
 
     @field_validator("queries")
     @classmethod

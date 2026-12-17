@@ -434,8 +434,9 @@ application:
 
 A connection to Postgres whose network path died without a reset (a NAT or a load balancer that forgot an idle flow,
 a server that went away) looks open to the kernel: whatever is sent on it, a statement or the pool's ping of an idle
-connection, waits until the kernel gives up retransmitting, about 15 minutes on Linux, and the request with it. Four
-settings, all off by default, make such a connection fail in seconds; the pool then opens a new one:
+connection, waits until the kernel gives up retransmitting, about 15 minutes on Linux, and the request with it. Five
+settings, all off by default, make such a connection fail in seconds: when the pool's ping of an idle connection
+fails, the pool opens a new one and the request goes on (a statement already running on a dead connection fails):
 
 ```bash
 EVOKAI_DATABASE_CONNECT_TIMEOUT_SECONDS=10      # opening a connection: TCP, TLS, authentication
@@ -451,12 +452,17 @@ EVOKAI_DATABASE_KEEPALIVES_COUNT=3
   (a large pipelined `COPY`), which Evokai does not send.
 - **Keepalive.** It keeps an idle flow alive through the network (pick an idle time well under the idle timeout of
   any NAT or load balancer on the way: some forget a flow after 4 minutes) and finds a dead idle connection before
-  it is used. With a TCP user timeout set too, Linux closes a dead idle socket at the first probe past that timeout,
-  so the count matters only without it.
+  it is used. With a TCP user timeout set too, Linux closes a dead idle socket at the first keepalive timer after
+  that timeout (with the values above, about 40 s after the last traffic), so the count matters only without it.
+- **The TCP user timeout** is `0` (off) or at least 1 second: below that a healthy connection would be closed at its
+  first lost packet.
+- **Opening a connection.** The socket options are set once the connection is open (after TCP, TLS and
+  authentication); until then only the connect timeout bounds it. With several hosts in the URL, the connect timeout
+  is for all of them together.
 - **Where.** Every connection of the service's pool, and of `evokai migrate` and `db-setup`, which use the same
   engine. The [`sql` connector](connectors/sql.md) has the same options in its own configuration.
 - **Platforms.** Postgres through asyncpg only (the other drivers ignore them). `TCP_USER_TIMEOUT` is Linux's: on
-  another kernel it is left out, and an option the kernel refuses is logged (`socket option ... not set on a database
+  another kernel it is left out (as is the keepalive idle time where the kernel names it differently, as on macOS), and an option the kernel refuses is logged (`socket option ... not set on a database
   connection`) while the connection is kept. A connection over a Unix socket has no TCP to tune.
 
 Measured on Linux, with a pooled connection idle for 30 s whose path was then dropped (packets discarded, no reset):

@@ -141,6 +141,20 @@ def socket_options(
     return tuple(options)
 
 
+def check_tcp_user_timeout(seconds: float) -> float:
+    """0 (off) or at least 1 s: below that a healthy connection is closed at its first lost packet.
+
+    Returns:
+        ``seconds``, when it is one of those.
+
+    Raises:
+        ValueError: Between 0 and 1 s (milliseconds written as seconds, most likely).
+    """
+    if 0 < seconds < 1:
+        raise ValueError("a TCP user timeout is 0 (off) or at least 1 second")
+    return seconds
+
+
 def _tune(transport: Any, options: SocketOptions) -> None:
     """Set ``options`` on the socket under ``transport`` (TLS or not, asyncio's or uvloop's).
 
