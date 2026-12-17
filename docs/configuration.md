@@ -23,6 +23,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_DB_CA_FILE` | none | CA bundle for `?sslmode=verify-full` / `verify-ca` (e.g. the RDS bundle) |
 | `EVOKAI_DATABASE_SSL` | `false` | TLS (verify-full) when the URL has no `sslmode` |
 | `EVOKAI_DATABASE_PING_AFTER_IDLE_SECONDS` | `30` | A pooled connection idle longer than this is checked before use and replaced if the server closed it; one used more recently is not (on Postgres each check is one round trip). `0` checks every connection at every use (the behaviour of 0.9 and earlier) |
+| `EVOKAI_DATABASE_CONNECT_TIMEOUT_SECONDS` | `0` (the driver's 60 s) | Postgres: how long opening a connection may take before it fails ([dead connections](#dead-database-connections)) |
+| `EVOKAI_DATABASE_TCP_USER_TIMEOUT_SECONDS` | `0` (the kernel's) | Postgres on Linux: a connection whose sent bytes stay unacknowledged this long is closed, so a dead network path fails in seconds instead of about 15 minutes; it does not limit how long a statement runs ([dead connections](#dead-database-connections)) |
+| `EVOKAI_DATABASE_KEEPALIVES_IDLE_SECONDS` / `_INTERVAL_SECONDS` / `_COUNT` | `0` (none) / `10` / `3` | Postgres: TCP keepalive on every connection, the first probe after this many idle seconds, then one every interval, the connection closed after this many unanswered ([dead connections](#dead-database-connections)) |
 | `EVOKAI_DATABASE_POOL_SIZE` / `EVOKAI_DATABASE_MAX_OVERFLOW` | `10` / `10` | Connections each instance keeps in its pool, and how many more it may open for a moment when they are all in use (those are closed when returned). A turn reads several things at once (up to four connections); connections are opened only when needed, the one used last is reused first |
 | `EVOKAI_APP_DB_ROLE` / `EVOKAI_APP_DB_PASSWORD` | `evokai_app` / none | Used by `db-setup` only |
 | `EVOKAI_CONFIG_FILE` | none | Application YAML applied at start (agents, MCP servers, skills) |
@@ -426,6 +429,45 @@ application:
 
 `cost_alert_secret` (the webhook's HMAC key) is set with the admin API or the console only, never in the YAML. See
 [memory](memory.md), [red team](redteam.md) and [costs](costs.md).
+
+## Dead database connections
+
+A connection to Postgres whose network path died without a reset (a NAT or a load balancer that forgot an idle flow,
+a server that went away) looks open to the kernel: whatever is sent on it, a statement or the pool's ping of an idle
+connection, waits until the kernel gives up retransmitting, about 15 minutes on Linux, and the request with it. Five
+settings, all off by default, make such a connection fail in seconds: when the pool's ping of an idle connection
+fails, the pool opens a new one and the request goes on (a statement already running on a dead connection fails):
+
+```bash
+EVOKAI_DATABASE_CONNECT_TIMEOUT_SECONDS=10      # opening a connection: TCP, TLS, authentication
+EVOKAI_DATABASE_TCP_USER_TIMEOUT_SECONDS=15     # sent bytes unacknowledged this long: the socket is closed
+EVOKAI_DATABASE_KEEPALIVES_IDLE_SECONDS=30      # an idle connection is probed after 30 s, then every interval
+EVOKAI_DATABASE_KEEPALIVES_INTERVAL_SECONDS=10
+EVOKAI_DATABASE_KEEPALIVES_COUNT=3
+```
+
+- **What they limit.** `TCP_USER_TIMEOUT` and keepalive act on the socket, not on statements: the server's kernel
+  acknowledges what it receives at once, however long a query runs, so a slow query is never cut. No statement
+  timeout is set. The one case they could touch is megabytes queued behind a statement the server is still running
+  (a large pipelined `COPY`), which Evokai does not send.
+- **Keepalive.** It keeps an idle flow alive through the network (pick an idle time well under the idle timeout of
+  any NAT or load balancer on the way: some forget a flow after 4 minutes) and finds a dead idle connection before
+  it is used. With a TCP user timeout set too, Linux closes a dead idle socket at the first keepalive timer after
+  that timeout (with the values above, about 40 s after the last traffic), so the count matters only without it.
+- **The TCP user timeout** is `0` (off) or at least 1 second: below that a healthy connection would be closed at its
+  first lost packet.
+- **Opening a connection.** The socket options are set once the connection is open (after TCP, TLS and
+  authentication); until then only the connect timeout bounds it. With several hosts in the URL, the connect timeout
+  is for all of them together.
+- **Where.** Every connection of the service's pool, and of `evokai migrate` and `db-setup`, which use the same
+  engine. The [`sql` connector](connectors/sql.md) has the same options in its own configuration.
+- **Platforms.** Postgres through asyncpg only (the other drivers ignore them). `TCP_USER_TIMEOUT` is Linux's: on
+  another kernel it is left out (as is the keepalive idle time where the kernel names it differently, as on macOS), and an option the kernel refuses is logged (`socket option ... not set on a database
+  connection`) while the connection is kept. A connection over a Unix socket has no TCP to tune.
+
+Measured on Linux, with a pooled connection idle for 30 s whose path was then dropped (packets discarded, no reset):
+without them the pool's ping of that connection was still waiting at 120 s; with the values above it failed after
+15.5 s and the request went on with a new connection.
 
 ## Shared limits across instances
 
