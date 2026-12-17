@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-17
+
 ### Added
 
 - Database: options that make a Postgres connection whose network path died fail in seconds instead of waiting about 15
