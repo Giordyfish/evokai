@@ -108,9 +108,10 @@ In order, before anything is forwarded; the first that refuses ends them.
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
 | The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control); with `gateway.action: mask`, `input.secrets` and `pii.model` [mask instead](#masking-instead-of-refusing) |
 
-A token count (`count_tokens`) passes the key, provider, model and data protection checks only: it is not a model call,
-and its content is checked when it is sent for real. When the gateway masks, a count is masked the same way (without
-events), so the provider counts the masked request.
+A token count (`count_tokens`) is not a model call, but its body reaches the provider: it passes the key, provider, model
+and data protection checks and the input checks on its new text (a refusal stops it before the provider), with no rate
+or cap counted. When the gateway masks, a count is masked the same way (without events), so the provider counts the
+masked request.
 
 A refusal is in the provider's error shape (Anthropic: `{"type": "error", "error": {"type": "invalid_request_error",
 "message": ...}}` with `x-should-retry: false`; OpenAI: `{"error": {"message", "type", "code", "param"}}`), with a

@@ -410,8 +410,9 @@ class GatewayService:
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
-        A token count (``count_tokens``) only passes the provider, model and data protection
-        checks: it is not a model call, and its content is checked when it is sent for real.
+        A token count (``count_tokens``) is not a model call, but its body reaches the provider:
+        its text passes the same checks (a refusal stops it), with no rate or cap counted. A count
+        the gateway masks reaches the provider masked and is not checked again.
 
         Args:
             gw: The gateway.
@@ -419,9 +420,8 @@ class GatewayService:
             provider: ``anthropic`` or ``openai``.
             model: The model the request names.
             body: The provider's request (its new text is read from it unless ``text`` is given).
-            count: A token count: no rate or cap counts, and no text checks unless ``text`` is
-                given (the gateway proxy checks a count's text: it can carry what is then not
-                sent for real).
+            count: A token count: no rate or cap counts; its text is checked unless the
+                request is masked (it can carry what is then not sent for real).
             text: The new text, when the caller read it from another shape (the gateway proxy's
                 surfaces).
             check_model: False for a surface that names no model (Cowork's events).
@@ -495,7 +495,8 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 own=person.own(),
             )
-        if count and text is None:
+        if count and out.mask is not None and text is None:
+            # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
         events, record = checks.event_rows(gw.id, person.label, provider, model)
         if not count:
