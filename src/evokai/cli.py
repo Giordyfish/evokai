@@ -44,10 +44,11 @@ def _db_setup(settings: Settings) -> None:
     asyncio.run(grant(settings))
 
 
-def _prepare(settings: Settings, *, rotate: bool, migrate: bool) -> Settings:
+def _prepare(settings: Settings, *, rotate: bool, migrate: bool, show_key: bool = True) -> Settings:
     """Keys from the state directory, then the migrations when asked.
 
-    The keys are generated on first use and the operator key is printed once.
+    The keys are generated on first use; the operator key is printed when created only with
+    ``show_key`` (``evokai init``): the server says how to read it instead.
 
     Returns:
         The settings with their keys.
@@ -62,7 +63,7 @@ def _prepare(settings: Settings, *, rotate: bool, migrate: bool) -> Settings:
         else:
             _db_setup_or_migrate(settings)
     if state.created or settings.state_dir:
-        sys.stdout.write(banner(settings, state.operator_key) + "\n")
+        sys.stdout.write(banner(settings, state.operator_key, show_key=show_key) + "\n")
         sys.stdout.flush()
     return settings
 
@@ -264,6 +265,9 @@ def main(argv: list[str] | None = None) -> int:
     init.add_argument(
         "--rotate-operator-key", action="store_true", help="replace the operator key (shown once)"
     )
+    sub.add_parser(
+        "operator-key", help="print the operator key kept in EVOKAI_STATE_DIR (never logged)"
+    )
     sub.add_parser("migrate", help="apply database migrations")
     sub.add_parser(
         "db-setup", help="owner URL: create the runtime role and schema, migrate, grant (Postgres)"
@@ -337,13 +341,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "init":
         settings = _prepare(settings, rotate=args.rotate_operator_key, migrate=True)
         return 0
+    if args.cmd == "operator-key":
+        from evokai.core.state import stored_operator_key
+
+        if settings.operator_key:
+            sys.stderr.write("The operator key comes from EVOKAI_OPERATOR_KEY.\n")
+            return 1
+        key = stored_operator_key(settings)
+        if key is None:
+            sys.stderr.write("No operator key in EVOKAI_STATE_DIR: run `evokai init`.\n")
+            return 1
+        sys.stdout.write(key + "\n")
+        return 0
     if args.cmd == "serve":
         import uvicorn
 
         from evokai.main import create_app
         from evokai.observability.logging import setup_logging
 
-        settings = _prepare(settings, rotate=False, migrate=settings.auto_migrate)
+        settings = _prepare(settings, rotate=False, migrate=settings.auto_migrate, show_key=False)
         setup_logging()
         uvicorn.run(
             create_app(settings),

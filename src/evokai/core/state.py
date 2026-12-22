@@ -3,7 +3,9 @@
 With ``EVOKAI_STATE_DIR`` (a volume in Docker Compose), the token signing key, the encryption key
 and the operator key are generated once into ``keys.json`` (mode 0600) and read back on every start.
 Keys given in the environment always win, so a production deployment that injects them from a
-secret store never touches the file. The operator key is printed once, when it is created.
+secret store never touches the file. The server never writes the operator key to its output (a
+container's logs keep it): ``evokai operator-key``, run in the container, shows the stored one, and
+``evokai init`` prints one it creates or rotates.
 """
 
 from __future__ import annotations
@@ -105,8 +107,35 @@ def apply_state(settings: Settings, *, rotate_operator: bool = False) -> StateRe
     return StateResult(settings.model_copy(update=update), changed, announced)
 
 
-def banner(settings: Settings, operator_key: str | None) -> str:
-    """The first-start message: where the console is and the operator key, shown once.
+def stored_operator_key(settings: Settings) -> str | None:
+    """The operator key kept in the state directory (``evokai operator-key``).
+
+    Returns:
+        The key, or None without a state directory or a stored key.
+    """
+    if not settings.state_dir:
+        return None
+    path = Path(settings.state_dir) / KEYS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        return None
+    key = data.get("operatorKey") if isinstance(data, dict) else None
+    return str(key) if key else None
+
+
+SHOW_KEY = "docker compose exec evokai evokai operator-key"
+"""How a person reads the stored operator key without it reaching the logs."""
+
+
+def banner(settings: Settings, operator_key: str | None, *, show_key: bool = True) -> str:
+    """The first-start message: where the console is, and the operator key or how to read it.
+
+    Args:
+        settings: The settings.
+        operator_key: The operator key, when it was created now.
+        show_key: Print the key itself (``evokai init``, run by a person); the server prints only
+            how to read it, so the key never stays in its logs.
 
     Returns:
         Lines of text for the terminal.
@@ -122,7 +151,14 @@ def banner(settings: Settings, operator_key: str | None) -> str:
         "",
         f"  Console:       {url}/admin/",
     ]
-    if operator_key:
+    if operator_key and not show_key:
+        lines += [
+            "  Operator key:  created now. Show it (it is not written to these logs) with",
+            f"  `{SHOW_KEY}`",
+            "  and keep it in a password manager: it signs you in to the console and creates",
+            "  applications.",
+        ]
+    elif operator_key:
         lines += [
             f"  Operator key:  {operator_key}",
             "",
@@ -131,6 +167,6 @@ def banner(settings: Settings, operator_key: str | None) -> str:
             "  `evokai init --rotate-operator-key` in the service's container.",
         ]
     else:
-        lines.append("  Sign in with the operator key printed at the first start.")
+        lines.append(f"  Sign in with the operator key (`{SHOW_KEY}` shows it).")
     lines += [rule, ""]
     return "\n".join(lines)

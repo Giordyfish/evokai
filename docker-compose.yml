@@ -1,8 +1,12 @@
 # Evokai in five minutes: the service with its console and its own Postgres.
 #
 #   docker compose up -d --build        # first start: builds the image (a few minutes, once)
-#   docker compose logs evokai          # the console address and the operator key (shown once)
+#   docker compose logs evokai          # the console address
+#   docker compose exec evokai evokai operator-key   # the operator key (never written to the logs)
 #   open http://localhost:8787/agent/admin/
+#
+# The port is published on this machine only (127.0.0.1), over plain HTTP. To reach it from other
+# machines, put a TLS proxy in front, or set EVOKAI_HOST_ADDRESS=0.0.0.0 on a trusted network.
 #
 # Keys are generated on the first start into the evokai-data volume and reused afterwards; nothing
 # secret lives in this file. Models: the test model works with no account; for a real one, pass the
@@ -38,7 +42,7 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     user: "1001:1001"
-    ports: ["${EVOKAI_HOST_PORT:-8787}:8787"]
+    ports: ["${EVOKAI_HOST_ADDRESS:-127.0.0.1}:${EVOKAI_HOST_PORT:-8787}:8787"]
     environment:
       EVOKAI_DATABASE_URL: postgres://evokai:${EVOKAI_POSTGRES_PASSWORD:-evokai-local}@postgres:5432/evokai
       EVOKAI_STATE_DIR: /data

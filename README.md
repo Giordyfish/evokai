@@ -171,7 +171,7 @@ Five minutes, with Docker and nothing else ([the whole walk-through](docs/quicks
 ```bash
 git clone https://github.com/Giordyfish/evokai && cd evokai
 docker compose up -d --build     # Evokai, its console and its own Postgres; keys generated on first start
-docker compose logs evokai       # the console address and the operator key, printed once
+docker compose exec evokai evokai operator-key   # the operator key (never written to the logs)
 ```
 
 Open `http://localhost:8787/agent/admin/`, enter the operator key, and the console's setup creates your first

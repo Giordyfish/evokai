@@ -35,6 +35,9 @@ def test_first_start_writes_the_keys_once_and_reads_them_back(tmp_path: Path) ->
     assert again.settings.operator_key == s.operator_key
     assert "shown only now" in banner(s, first.operator_key)
     assert first.operator_key not in banner(s, None)
+    # The server says how to read the key: it never writes it to its logs.
+    served = banner(s, first.operator_key, show_key=False)
+    assert first.operator_key not in served and "evokai operator-key" in served
 
     rotated = apply_state(Settings(state_dir=str(tmp_path)), rotate_operator=True)
     assert rotated.operator_key and rotated.operator_key != first.operator_key
@@ -143,3 +146,20 @@ async def test_only_the_operator_probes_mcp_servers(env: Env) -> None:
         "/agent/v1/console/models"
     )
     assert anon.status_code == 401
+
+
+def test_the_server_never_logs_the_operator_key_and_the_cli_shows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("EVOKAI_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("EVOKAI_OPERATOR_KEY", raising=False)
+    cli.get_settings.cache_clear()
+    try:
+        settings = cli._prepare(cli.get_settings(), rotate=False, migrate=False, show_key=False)
+        out = capsys.readouterr().out
+        assert settings.operator_key and settings.operator_key not in out
+        assert "evokai operator-key" in out
+        assert cli.main(["operator-key"]) == 0
+        assert capsys.readouterr().out.strip() == settings.operator_key
+    finally:
+        cli.get_settings.cache_clear()
