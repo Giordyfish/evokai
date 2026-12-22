@@ -44,7 +44,8 @@ threads, stored responses or memories are ever used (`evokai.llm.policy`). Bedro
 prefix for 5 minutes or an hour with no id to address it and is opt-in per agent.
 
 **Logs** carry no message content. With `pii.logs` enforced (the default) every log line has identifiers and secrets
-masked; a subject that is an e-mail address appears masked too.
+masked, its formatted arguments, tracebacks and long values included; a subject that is an e-mail address appears masked
+too. Database errors never carry a statement's values (the engine hides bound parameters).
 
 **Encryption.** MCP server secrets, forwarded credentials and connection tokens are encrypted with the deployment's
 Fernet key. Everything

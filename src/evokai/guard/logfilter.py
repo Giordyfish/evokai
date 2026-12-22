@@ -1,9 +1,10 @@
 """Personal data and secrets masked in log records (the ``pii.logs`` control).
 
-A logging filter on every handler of the service: string fields of a record (its message and every
-extra field) lose identifiers and secrets before any formatter sees them. The policy of the turn
-being served decides (a context variable set by the guard); outside a turn the deployment default
-applies.
+A logging filter on every handler of the service: string fields of a record (its message with its
+arguments, and every extra field) lose identifiers and secrets before any formatter sees them, and
+the service's formatters mask what they add themselves (a traceback, a value turned into text)
+with ``mask_output``. The policy of the turn being served decides (a context variable set by the
+guard); outside a turn the deployment default applies.
 """
 
 from __future__ import annotations
@@ -35,9 +36,14 @@ def configure(enabled: bool) -> None:
     _default["on"] = enabled
 
 
+def _on() -> bool:
+    on = log_masking.get()
+    return _default["on"] if on is None else on
+
+
 def _clean(value: Any) -> Any:
     if isinstance(value, str):
-        return secrets.redact(pii.mask(value)) if len(value) < 20_000 else value
+        return secrets.redact(pii.mask(value))
     if isinstance(value, dict):
         return {k: _clean(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -54,13 +60,30 @@ class PiiLogFilter(logging.Filter):
         Returns:
             Always True (records are never dropped).
         """
-        on = log_masking.get()
-        if not (_default["on"] if on is None else on):
+        if not _on():
             return True
-        if isinstance(record.msg, str) and not record.args:
-            record.msg = _clean(record.msg)
+        if isinstance(record.msg, str):
+            # The message with its arguments: a value passed as an argument is masked too.
+            try:
+                text = record.getMessage()
+            except (TypeError, ValueError):
+                text = f"{record.msg} {record.args!r}"
+            record.msg, record.args = _clean(text), None
         for key, value in list(record.__dict__.items()):
             if key in _STD or key in _KEEP or key in {"msg", "args"}:
                 continue
             record.__dict__[key] = _clean(value)
         return True
+
+
+def mask_output(value: Any, key: str = "") -> Any:
+    """What a formatter writes, masked when the policy asks (strings, nested in dicts and lists).
+
+    The filter cleans a record's own fields; this covers what a formatter adds: the traceback of
+    an exception (whose text can carry a statement's parameters or a person's message) and values
+    it turns into text. Correlation identifiers (``key``) are left as they are.
+
+    Returns:
+        The value, masked or as it was.
+    """
+    return value if key in _KEEP or not _on() else _clean(value)

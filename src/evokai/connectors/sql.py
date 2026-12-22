@@ -151,7 +151,7 @@ class SqlConnector(Connector):
                     keepalives_count=self.cfg.keepalives_count,
                 )
             self._engine = create_async_engine(
-                url, pool_pre_ping=True, connect_args=connect_args, **pool
+                url, pool_pre_ping=True, connect_args=connect_args, hide_parameters=True, **pool
             )
         return self._engine
 
