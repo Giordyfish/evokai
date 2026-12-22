@@ -8264,6 +8264,11 @@ export interface components {
             roles?: components["schemas"]["RoleRule"][];
             /** Scopes */
             scopes?: string[];
+            /**
+             * Unverified Email
+             * @default false
+             */
+            unverified_email?: boolean;
         };
         /**
          * StartBody

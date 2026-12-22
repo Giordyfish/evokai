@@ -6545,6 +6545,11 @@
             },
             "title": "Scopes",
             "type": "array"
+          },
+          "unverified_email": {
+            "default": false,
+            "title": "Unverified Email",
+            "type": "boolean"
           }
         },
         "required": [

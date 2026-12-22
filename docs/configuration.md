@@ -610,8 +610,14 @@ so `require_mfa` must stay off there (enforce MFA with Conditional Access).
 
 Register `{EVOKAI_PUBLIC_URL}/v1/console/sso/callback` (or `redirect_uri`) at the provider; the Access page shows
 it. Rules match a value of the role claim (`claim`) or the e-mail (`email`, a pattern), and give a role over
-application slugs or `*`; the highest role wins, and a person no rule matches is refused. A disabled user's login ends
-at once; roles are read again at every sign-in (logins last `EVOKAI_CONSOLE_SESSION_TTL`). Admin keys and the
+application slugs or `*`; the highest role wins, and a person no rule matches is refused. Only an e-mail the provider
+marks verified (`email_verified: true`) counts for `allowed_domains`, `allowed_emails` and e-mail rules; one it does not
+mark, or `preferred_username` in its place, is shown but decides nothing unless `unverified_email` is on (for a provider
+whose directory sets e-mails, such as a single Microsoft Entra ID tenant), and with an allow-list set such a sign-in is
+refused (`email_unverified`). A disabled user's login ends at once; roles are read again at every sign-in (logins last
+`EVOKAI_CONSOLE_SESSION_TTL`, 30 minutes by default), so a role removed at the provider still applies to a login made
+before, until it expires: lower the lifetime for a shorter window, or disable the user on the Access page to end it at
+once. Admin keys and the
 operator key keep working, so a wrong provider never locks the console.
 
 ### Audit log

@@ -213,7 +213,9 @@ needs no code of its own, only these settings:
 - register a **Web** platform redirect URI `{EVOKAI_PUBLIC_URL}/v1/console/sso/callback` on the app registration, and
   a client secret (`EVOKAI_SSO_CLIENT_SECRET`, from Key Vault);
 - the e-mail comes from `email` when the app registration adds it as an optional claim, else from
-  `preferred_username` (the UPN);
+  `preferred_username` (the UPN). Entra marks neither as verified (no `email_verified`), so with `allowed_domains`,
+  `allowed_emails` or e-mail role rules set `unverified_email: true` (a single tenant, whose directory sets those
+  values; console: **Access**, «Unverified e-mail»), or give roles by `role_claim` only;
 - roles: `role_claim: "groups"` with the group object ids (the app registration emits security groups; past 200 groups
   Entra sends an overage marker instead and no rule matches), or `role_claim: "roles"` with app roles assigned to
   users and groups, which avoids the overage;
