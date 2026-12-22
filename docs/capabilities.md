@@ -102,6 +102,22 @@ tools over MCP (streamable HTTP, JSON answers):
   boundary instead: read-only root, uid 1001, no key. Where the runtime grants user namespaces (Docker with
   Playwright's seccomp profile, a Kubernetes `seccompProfile` that allows them), `playwright` takes it back with
   `EVOKAI_WORKER_CONFIG='{"chromium_sandbox": true}'`.
+- **Egress.** The browser never navigates to private addresses unless the operator says so: the worker turns on
+  `block_private_addresses` for `playwright` (IP literals and names that resolve to private, loopback, link-local and
+  other reserved addresses, the cloud metadata address included, for every request of every frame) and
+  `block_ip_addresses` for `browser_use` (IP literals and `localhost` names only: a public name that resolves to a
+  private address is not caught), and refuses to start with an `EVOKAI_WORKER_CONFIG` that turns them off unless
+  `EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES=1` (a worker meant to reach an internal app). `allowed_domains` in the
+  configuration narrows navigation further. These checks are not a network boundary (a name can resolve again before
+  Chromium connects), so give the browser worker an **egress policy at the network layer**: outbound HTTP and HTTPS to
+  the internet only, nothing to the cluster, the VPC, the cloud metadata endpoint or Evokai's own database, cache and
+  internal services; only Evokai may reach its port 8790, and the worker reaches Evokai only at `EVOKAI_URL`.
+- **One worker per tenant.** One worker process serves every conversation of the applications registered with it:
+  each conversation has its own browser context, but they share one process and user, the worker's secret and, with
+  Chromium's sandbox off, one renderer boundary. A page that broke out of the renderer could reach the other
+  conversations' sessions. Where applications (or groups of people) must not share that boundary, run one worker
+  deployment per tenant, each with its own `EVOKAI_WORKER_SECRET`, and register each only with its own applications;
+  turn Chromium's sandbox back on where the runtime allows it.
 - The application registers it as an MCP server with `auth: secret` (the worker's `EVOKAI_WORKER_SECRET`) and
   **`worker: true`** (console: MCP servers, «Evokai capability worker»; application file: `worker: true`), and an
   agent lists it in `mcp_servers`. Everything Evokai does for MCP tools applies unchanged: the grants, the tool

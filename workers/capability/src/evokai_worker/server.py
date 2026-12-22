@@ -23,6 +23,16 @@ Environment:
                               ``namespace``...; ``browser_use``: its own settings)
     EVOKAI_WORKER_IDLE_SECONDS  default 900
     EVOKAI_WORKER_PORT        default 8790
+    EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES  ``1`` lets ``EVOKAI_WORKER_CONFIG`` turn off the browser's
+                              block of private, loopback and link-local addresses (an internal app
+                              on purpose); without it a configuration that turns it off is refused
+
+The browser capabilities never navigate to private addresses unless the operator says so: the
+worker sends ``block_private_addresses`` (Playwright: IP literals and names that resolve to them,
+in every frame) and ``block_ip_addresses`` (browser-use: IP literals and localhost names) on, and
+refuses a configuration that turns them off without ``EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES``. It
+is not a network boundary (a name can resolve again before Chromium connects): the container's
+egress policy is (docs/capabilities.md).
 """
 
 from __future__ import annotations
@@ -69,22 +79,58 @@ READ_ONLY = {
 
 KINDS = ("kubernetes", "browser_use", "playwright")
 """What a worker can host (``browser_use`` and ``playwright`` share the browser image)."""
+PRIVATE_BLOCKS = {"playwright": "block_private_addresses", "browser_use": "block_ip_addresses"}
+"""Each browser capability's setting that keeps it off private addresses (on in the worker)."""
 
 
-def capabilities_for(kind: str, config: dict[str, Any], model: Any = None) -> list[Any]:
+def egress(kind: str, config: dict[str, Any], *, allow_private: bool = False) -> dict[str, Any]:
+    """A browser capability's settings with its private-address block on.
+
+    Args:
+        kind: The capability.
+        config: Its settings (``EVOKAI_WORKER_CONFIG``).
+        allow_private: The operator lets the configuration turn the block off
+            (``EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES``).
+
+    Returns:
+        The settings to build it with.
+
+    Raises:
+        ValueError: The configuration turns the block off without the operator's leave, or
+            replaces the egress policy (``policy``) of Playwright.
+    """
+    key = PRIVATE_BLOCKS.get(kind)
+    if key is None:
+        return config
+    if kind == "playwright" and "policy" in config:
+        raise ValueError("playwright: set allowed_domains, not policy, in EVOKAI_WORKER_CONFIG")
+    if config.get(key, True) is False and not allow_private:
+        raise ValueError(
+            f"{kind}: {key} is off in EVOKAI_WORKER_CONFIG; set "
+            "EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES=1 to let the browser reach private addresses"
+        )
+    return {**config, key: config.get(key, True)}
+
+
+def capabilities_for(
+    kind: str, config: dict[str, Any], model: Any = None, *, allow_private: bool = False
+) -> list[Any]:
     """The harness capabilities a worker hosts.
 
     Args:
         kind: The capability.
         config: Its settings.
         model: The model browser-use's own agent calls (``EvokaiModel``: through Evokai).
+        allow_private: The browser may be configured to reach private addresses (``egress``).
 
     Returns:
         Capabilities.
 
     Raises:
-        ValueError: An unknown kind, or browser-use without a way to call models through Evokai.
+        ValueError: An unknown kind, browser-use without a way to call models through Evokai, or
+            a browser configured to reach private addresses without the operator's leave.
     """
+    config = egress(kind, config, allow_private=allow_private)
     if kind == "kubernetes":
         from pydantic_ai_harness import FileSystem, Shell
         from pydantic_ai_harness.kubernetes_sandbox import KubernetesSandbox
@@ -223,6 +269,9 @@ class Worker:
     """Builds the hosted capabilities for a conversation's ``_meta`` (tests); by default
     ``capabilities_for`` the kind, with ``EvokaiModel`` as the person for browser-use."""
     evokai_url: str = ""
+    allow_private: bool = False
+    """``EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES``: the configuration may turn the browser's
+    private-address block off."""
     metas: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Each conversation's latest ``_meta`` (its call token changes every turn)."""
 
@@ -234,7 +283,7 @@ class Worker:
             from evokai_worker.model import EvokaiModel
 
             model = EvokaiModel(self.evokai_url, meta)
-        return capabilities_for(self.kind, self.config, model)
+        return capabilities_for(self.kind, self.config, model, allow_private=self.allow_private)
 
     def _session(self, key: str, meta: dict[str, Any] | None = None) -> Session:
         current = self.metas.setdefault(key, {})
@@ -379,12 +428,19 @@ def from_env() -> Worker:
     if kind == "browser_use" and not url:
         # browser-use's agent calls models: only through Evokai, never with a key of its own.
         raise SystemExit("browser_use needs EVOKAI_URL (its model calls go through Evokai)")
+    config = json.loads(os.environ.get("EVOKAI_WORKER_CONFIG") or "{}")
+    allow_private = os.environ.get("EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES", "") == "1"
+    try:
+        egress(kind, config, allow_private=allow_private)
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     return Worker(
         kind=kind,
-        config=json.loads(os.environ.get("EVOKAI_WORKER_CONFIG") or "{}"),
+        config=config,
         secret=secret,
         idle=float(os.environ.get("EVOKAI_WORKER_IDLE_SECONDS") or 900),
         evokai_url=url,
+        allow_private=allow_private,
     )
 
 
