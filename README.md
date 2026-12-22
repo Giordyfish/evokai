@@ -64,8 +64,9 @@ Governance is not a plug-in in Evokai: every request goes through it.
   data stop the turn and wait for the user's confirmation.
 - **Each application gets explicit grants**: which models, tools, skills, voice, channels and code
   execution its agents may use, each with its own keys and caps. Anything not granted is off.
-- **Budgets that hold.** Hard caps per application and defaults per user, by month and by day, enforced before every
-  model call. People only ever see percentages of their allowance, never amounts.
+- **Budgets that hold.** Caps per application and defaults per user, by month, week and day, checked before every
+  model call (calls already running finish, so a window can end slightly above its cap:
+  [limits](docs/configuration.md#limits)). People only ever see percentages of their allowance, never amounts.
 - **Data protection per application.** Data residency (where data may live and models may run), jurisdiction (which
   countries may control a provider) and retention (any, no training, zero retention), applied to every external
   processor: models, embeddings, classifiers, the code sandbox, speech. A provider the catalog cannot prove compliant

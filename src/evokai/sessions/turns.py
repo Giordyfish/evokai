@@ -1181,6 +1181,7 @@ class TurnEngine:
                 tags=claims.tags,
                 run_id=run.turn_id,
                 worker_calls=self.settings.worker_model_calls,
+                limits=claims.limits,
             )
 
         after = self._after(prep)
@@ -1601,6 +1602,7 @@ class TurnEngine:
             on_cost=add,
             locale=session_locale(run.app, run.session),
             storage=run.storage,
+            limits=claims.limits,
         )
 
     async def _compacted(
@@ -1857,6 +1859,8 @@ class TurnEngine:
                 tags=scope.tags,
                 run_id=scope.run_id,
                 worker_calls=self.settings.worker_model_calls,
+                limits=scope.limits,
+                subject_caps=scope.subject_caps,
             )
             # Nobody can confirm inside a delegation: a tool an ask rule may make wait for the
             # person (the caller's rules or the child's own) is not read-only for the child.

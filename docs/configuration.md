@@ -235,7 +235,13 @@ nothing for a slow answer. Setting any of its `wait_phrases` moves it to wait ph
 
 Evokai enforces them before every model call, with an estimate of the next call: the
 application's caps first, then the subject's, each in the order month, week, day. Several caps
-coexist (an application month and a weekly cap per person, say).
+coexist (an application month and a weekly cap per person, say). A capability worker's model
+calls are held to the same caps as the turn that called it (the session token's caps included).
+
+A cap is checked before a call and the call's cost is counted after it, with nothing reserved in
+between: calls already running when a cap is reached finish, so a window can end a little above its
+cap (by about the cost of the calls running at that moment). Keep `abuse.concurrency` in `enforce`
+to bound how many run at once for one person.
 
 ```yaml
 application:
