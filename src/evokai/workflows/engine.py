@@ -39,6 +39,7 @@ from jsonschema import Draft202012Validator
 from sqlalchemy.exc import IntegrityError
 
 from evokai.agents.definitions import AgentDef
+from evokai.connectors.base import reserved_env
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
@@ -592,7 +593,8 @@ class WorkflowService:
         trig = next((t for t in defn.triggers if t.kind == "webhook"), None) if defn else None
         if defn is None or trig is None:
             raise NotFound("Unknown workflow webhook.", code="unknown_workflow")
-        secret = os.environ.get(trig.secret_env or "", "")
+        name = trig.secret_env or ""
+        secret = "" if reserved_env(name) else os.environ.get(name, "")
         if not secret:
             raise Forbidden("This webhook's secret is not configured.", code="hook_secret")
         ts = headers.get("x-evokai-timestamp")
@@ -1544,7 +1546,8 @@ class WorkflowService:
             }
         secret = None
         if sdef.secret_env:
-            secret = os.environ.get(sdef.secret_env)
+            # A definition stored before reserved names were refused never reads one.
+            secret = None if reserved_env(sdef.secret_env) else os.environ.get(sdef.secret_env)
             if not secret:
                 raise StepFailed(
                     f"The secret {sdef.secret_env} is not set.", code="secret", retry=False
