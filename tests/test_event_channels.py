@@ -22,7 +22,7 @@ class _Store:
 
 
 async def test_a_channel_nobody_uses_is_forgotten_after_the_idle_time() -> None:
-    hub = ChannelHub(_Store())  # type: ignore[arg-type]
+    hub = ChannelHub(_Store())  # ty: ignore[invalid-argument-type]
     ch = await hub.get("s1", persist=False)
     ch.publish({"type": "text", "delta": "hello"}, "t1")
     busy = await hub.get("s2", persist=False)
@@ -37,7 +37,7 @@ async def test_a_channel_nobody_uses_is_forgotten_after_the_idle_time() -> None:
 
 
 async def test_a_recent_event_keeps_a_channel(monkeypatch: pytest.MonkeyPatch) -> None:
-    hub = ChannelHub(_Store())  # type: ignore[arg-type]
+    hub = ChannelHub(_Store())  # ty: ignore[invalid-argument-type]
     ch = await hub.get("s1", persist=False)
     monkeypatch.setattr(events.time, "monotonic", lambda: ch.used + events.IDLE_SECONDS - 1)
     ch.publish({"type": "status", "state": "thinking"}, "t1")
@@ -48,7 +48,7 @@ async def test_past_the_cap_the_least_recently_used_idle_channels_go(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(events, "MAX_CHANNELS", 20)
-    hub = ChannelHub(_Store())  # type: ignore[arg-type]
+    hub = ChannelHub(_Store())  # ty: ignore[invalid-argument-type]
     first = await hub.get("c0", persist=False)
     stop = first.listen(lambda _e: None)
     for i in range(1, 40):

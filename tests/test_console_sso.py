@@ -315,7 +315,7 @@ async def test_an_unverified_email_counts_only_when_the_provider_is_trusted_with
     assert await _sign_in(env, idp, claims) == "/login?sso_error=email_unverified"
     # Microsoft Entra ID sends no email_verified: a single-tenant deployment says it trusts it.
     store = env.svc.store
-    raw = dict(await store.console_settings.get(sso.SETTING))
+    raw = dict(await store.console_settings.get(sso.SETTING) or {})
     await store.console_settings.put(sso.SETTING, {**raw, "unverified_email": True}, "test")
     sso.forget_metadata()
     await _sign_in(env, idp, claims)

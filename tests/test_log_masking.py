@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+import sqlalchemy.exc
 
 from evokai.core.config import Settings
 from evokai.db.engine import Database

@@ -334,7 +334,7 @@ OWNED = {
 
 @pytest.mark.usefixtures("orders")
 async def test_sql_subject_columns_limit_every_call_to_the_persons_rows() -> None:
-    c = build("shop", "sql", OWNED)
+    c: Any = build("shop", "sql", OWNED)
     u1 = c.for_subject("u1")
     try:
 
@@ -395,7 +395,8 @@ def test_sql_subject_columns_require_named_queries_to_use_the_subject() -> None:
     with pytest.raises(BadRequest, match="bound to the person"):
         validate("sql", {**OWNED, "queries": {"x": asks}})
     # Without subject_columns nothing changes.
-    assert build("crm", "sql", SQL).for_subject("u1") is not None
+    plain: Any = build("crm", "sql", SQL)
+    assert plain.for_subject("u1") is not None
 
 
 @pytest.mark.usefixtures("orders")

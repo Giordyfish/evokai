@@ -40,7 +40,7 @@ async def test_a_confirm_that_read_the_action_open_runs_nothing_once_it_was_take
             seen.append(await real_open(who, session_id))
         return seen[0]
 
-    store.pending.open = stale_open  # type: ignore[method-assign]
+    store.pending.open = stale_open  # ty: ignore[invalid-assignment]
     decision = {"actionId": confirm["actionId"], "approve": True}
     env.script.add("function:primary", ["Rimborsato."])
     first = await env.chat(tok["token"], confirm=decision)
