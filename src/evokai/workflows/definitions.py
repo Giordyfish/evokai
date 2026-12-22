@@ -173,6 +173,25 @@ class WaitStep(_Step):
     """Template of an ISO date or time (a date means midnight in the workflow's time zone)."""
 
 
+SecretEnv = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{0,99}$")]
+
+
+def _secret_env(name: str | None) -> str | None:
+    """A ``secret_env`` that is not a variable of the deployment itself.
+
+    Returns:
+        The name.
+
+    Raises:
+        ValueError: A name reserved to the deployment (``EVOKAI_*``, cloud and provider keys).
+    """
+    from evokai.connectors.base import reserved_env
+
+    if name is not None and reserved_env(name):
+        raise ValueError(f"{name} is reserved to the deployment: name a variable of its own")
+    return name
+
+
 class NotifyStep(_Step):
     """A signed webhook to an allowed address."""
 
@@ -181,8 +200,10 @@ class NotifyStep(_Step):
     """Template of the address (https, on a domain of ``EVOKAI_WORKFLOW_NOTIFY_ALLOW``)."""
     body: Any = None
     """Template of the JSON body; default the run's id, workflow and step outputs so far."""
-    secret_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,99}$")
+    secret_env: SecretEnv | None = None
     """The environment variable that holds the HMAC secret (``X-Evokai-Signature``)."""
+
+    _reserved = field_validator("secret_env")(_secret_env)
 
 
 class Branch(_Model):
@@ -217,8 +238,10 @@ class Trigger(_Model):
     """``event``: only the runs of this agent."""
     status: Literal["done", "failed", "any"] = "done"
     """``event``: only runs that ended this way."""
-    secret_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,99}$")
+    secret_env: SecretEnv | None = None
     """``webhook``: the environment variable that holds the HMAC secret callers sign with."""
+
+    _reserved = field_validator("secret_env")(_secret_env)
     input: Any = None
     """Template of the run's input over ``trigger`` (and ``event``, ``now``); default the
     trigger's payload."""

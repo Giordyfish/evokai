@@ -253,6 +253,19 @@ def test_reserved_names_and_wait_without_a_duration_are_refused() -> None:
     assert problems and "seconds or until" in problems[0].message
 
 
+@pytest.mark.parametrize("name", ["EVOKAI_SIGNING_KEY", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY"])
+def test_a_secret_env_never_names_a_variable_of_the_deployment(name: str) -> None:
+    notify = {"id": "n", "kind": "notify", "url": "https://hooks.example.org/x", "secret_env": name}
+    _, problems = wd.parse({"name": "ok", "steps": [notify]})
+    assert problems and "reserved" in problems[0].message
+    hook = {"kind": "webhook", "secret_env": name}
+    wait = {"id": "w", "kind": "wait", "seconds": 1}
+    _, problems = wd.parse({"name": "ok", "triggers": [hook], "steps": [wait]})
+    assert problems and "reserved" in problems[0].message
+    fine = {**notify, "secret_env": "ORDERS_HOOK_SECRET"}
+    assert wd.parse({"name": "ok", "steps": [fine]})[1] == []
+
+
 def test_the_examples_of_the_docs_are_valid_definitions() -> None:
     import re
     from pathlib import Path

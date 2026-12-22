@@ -42,7 +42,7 @@ you connect.
 
 | | |
 | --- | --- |
-| ⚙️ **The agent backend** | The runtime and the API: model calls with fallbacks, your app's tools over MCP, confirmations, memory, knowledge bases, skills, code execution, voice, streaming with replay after a reconnect. Your app does not run any of it. |
+| ⚙️ **The agent backend** | The runtime and the API: model calls with fallbacks, your app's tools over MCP, confirmations, memory, knowledge bases, skills, code execution, voice, streaming with numbered events a reloaded page replays. Your app does not run any of it. |
 | 💬 **The interface** | `<evokai-chat>`, a launcher and a chat panel with tool activity, charts, confirmations, history, dictation and voice mode, and `<evokai-voice>`, a full-screen voice stage. One HTML tag in your page, themable, with React wrappers. Or a headless client (TypeScript, Python) if you draw your own. |
 | 🪄 **The admin console** | A web GUI for everything: applications, agents and their versions, what each app may use, MCP servers, connectors, skills, knowledge, channels, workflows, keys and limits, with a playground to try an agent before it ships. No YAML needed (YAML still works for infrastructure as code). |
 | 🛡️ **Governance** | Agents act as the signed-in user, per-app grants, confirmation before changes, hard budgets, data residency, a security layer, evals, SSO with roles and an audit log, compliance packs. [Below](#governance-built-in), in detail. |
@@ -58,12 +58,15 @@ you connect.
 Governance is not a plug-in in Evokai: every request goes through it.
 
 - **The agent is the user.** Your tools are called over MCP with the signed-in user's own credential, and filtered
-  per user, so an agent can never see or do more than that person. Tools that change data stop the turn and wait for
-  the user's confirmation.
+  per user, so an agent sees and does only what that person may. Ready connectors that act with the application's own
+  credential (SQL, OpenAPI, Drive, SharePoint, IMAP) reach the same data for every person unless you limit them (for
+  SQL, `subject_columns`); see [connectors](docs/connectors/README.md#one-credential-for-everyone). Tools that change
+  data stop the turn and wait for the user's confirmation.
 - **Each application gets explicit grants**: which models, tools, skills, voice, channels and code
   execution its agents may use, each with its own keys and caps. Anything not granted is off.
-- **Budgets that hold.** Hard caps per application and defaults per user, by month and by day, enforced before every
-  model call. People only ever see percentages of their allowance, never amounts.
+- **Budgets that hold.** Caps per application and defaults per user, by month, week and day, checked before every
+  model call (calls already running finish, so a window can end slightly above its cap:
+  [limits](docs/configuration.md#limits)). People only ever see percentages of their allowance, never amounts.
 - **Data protection per application.** Data residency (where data may live and models may run), jurisdiction (which
   countries may control a provider) and retention (any, no training, zero retention), applied to every external
   processor: models, embeddings, classifiers, the code sandbox, speech. A provider the catalog cannot prove compliant
@@ -160,7 +163,8 @@ flowchart LR
    `subject`) and an agent.
 2. The browser talks to Evokai directly with that token: text over SSE, voice in the browser or over WebRTC.
 3. Each turn runs the agent: model calls with fallbacks, your tools through MCP with the user's own credential,
-   confirmations, budgets. Events stream back numbered, so a reconnecting client replays what it missed.
+   confirmations, budgets. Events stream back numbered, so a reloaded page replays what was already shown. Closing
+   the stream stops the turn (the person pressed stop or left), so a dropped connection ends the answer there.
 
 ## Quick start
 
@@ -169,7 +173,7 @@ Five minutes, with Docker and nothing else ([the whole walk-through](docs/quicks
 ```bash
 git clone https://github.com/Giordyfish/evokai && cd evokai
 docker compose up -d --build     # Evokai, its console and its own Postgres; keys generated on first start
-docker compose logs evokai       # the console address and the operator key, printed once
+docker compose exec evokai evokai operator-key   # the operator key (never written to the logs)
 ```
 
 Open `http://localhost:8787/agent/admin/`, enter the operator key, and the console's setup creates your first

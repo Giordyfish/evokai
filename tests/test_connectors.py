@@ -296,6 +296,128 @@ async def test_a_connector_is_an_mcp_server_of_the_application_under_its_grants(
     assert "connector: sql" in exported["yaml"] and "dsn_env: CRM_DSN" in exported["yaml"]
 
 
+@pytest.fixture
+def orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    db = tmp_path / "orders.db"
+    c = sqlite3.connect(db)
+    c.executescript(
+        """
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, owner TEXT, amount REAL);
+        CREATE TABLE prices (id INTEGER PRIMARY KEY, item TEXT, price REAL);
+        CREATE TABLE notes (id INTEGER PRIMARY KEY, owner TEXT, body TEXT);
+        INSERT INTO orders VALUES (1, 'u1', 10), (2, 'u1', 20), (3, 'u2', 300);
+        INSERT INTO prices VALUES (1, 'pen', 2);
+        INSERT INTO notes VALUES (1, 'u2', 'private');
+        """
+    )
+    c.commit()
+    c.close()
+    monkeypatch.setenv("ORDERS_DSN", f"sqlite+aiosqlite:///{db}")
+    return str(db)
+
+
+OWNED = {
+    "dsn_env": "ORDERS_DSN",
+    "tables": ["orders", "prices", "notes"],
+    "subject_columns": {"orders": "owner"},
+    "shared_tables": ["prices"],
+    "queries": {
+        "total": {
+            "description": "The person's total.",
+            "sql": "SELECT sum(amount) AS total FROM orders WHERE owner = :subject",
+        }
+    },
+    "writes": True,
+    "write_tables": ["orders"],
+}
+
+
+@pytest.mark.usefixtures("orders")
+async def test_sql_subject_columns_limit_every_call_to_the_persons_rows() -> None:
+    c: Any = build("shop", "sql", OWNED)
+    u1 = c.for_subject("u1")
+    try:
+
+        async def call(name: str, args: dict[str, Any], who: Any = u1) -> Any:
+            r = await who.call_tool(name, args)
+            return json.loads(r.text) if r.ok else r.text
+
+        rows = await call("query", {"table": "orders"})
+        assert [r["id"] for r in rows["rows"]] == [1, 2]
+        # The model cannot widen it: its filters are added to the person's own.
+        other = await call(
+            "query",
+            {"table": "orders", "filters": [{"column": "owner", "op": "eq", "value": "u2"}]},
+        )
+        assert other["rows"] == []
+        figures = await call("aggregate", {"table": "orders", "metrics": [{"fn": "count"}]})
+        assert figures["rows"][0]["count_rows_0"] == 2
+        assert (await call("query_total", {}))["rows"] == [{"total": 30.0}]
+        # A shared table is read whole; a table without a subject column is not offered.
+        assert len((await call("query", {"table": "prices"}))["rows"]) == 1
+        assert [t["table"] for t in await call("list_tables", {})] == ["orders", "prices"]
+        assert "not available" in await call("query", {"table": "notes"})
+        # Writes: an insert belongs to the person, an update reaches only their rows.
+        assert await call("insert_row", {"table": "orders", "values": {"amount": 5}}) == {
+            "inserted": 1
+        }
+        hijack = await call(
+            "insert_row", {"table": "orders", "values": {"amount": 5, "owner": "u2"}}
+        )
+        assert "cannot be changed" in hijack
+        updated = await call(
+            "update_rows",
+            {
+                "table": "orders",
+                "values": {"amount": 0},
+                "filters": [{"column": "amount", "op": "gt", "value": 1}],
+            },
+        )
+        assert updated == {"updated": 3}
+        u2 = await call("query", {"table": "orders"}, c.for_subject("u2"))
+        assert u2["rows"] == [{"id": 3, "owner": "u2", "amount": 300.0}]
+        # Without a person (a call nobody is in), a limited table is refused.
+        assert "none is in this call" in await call("query", {"table": "orders"}, c)
+        assert "none is in this call" in await call("query_total", {}, c.for_subject(None))
+    finally:
+        await c.close()
+
+
+def test_sql_subject_columns_require_named_queries_to_use_the_subject() -> None:
+    bad = {"description": "d", "sql": "SELECT * FROM orders"}
+    with pytest.raises(BadRequest, match=":subject"):
+        validate("sql", {**OWNED, "queries": {"all": bad}})
+    asks = {
+        "description": "d",
+        "sql": "SELECT 1 WHERE :subject = 1",
+        "params": {"subject": "string"},
+    }
+    with pytest.raises(BadRequest, match="bound to the person"):
+        validate("sql", {**OWNED, "queries": {"x": asks}})
+    # Without subject_columns nothing changes.
+    plain: Any = build("crm", "sql", SQL)
+    assert plain.for_subject("u1") is not None
+
+
+@pytest.mark.usefixtures("orders")
+async def test_a_turn_reads_only_the_rows_of_its_person(env: Env) -> None:
+    adm = {"Authorization": f"Bearer {env.admin_key}"}
+    put = await env.client.put(
+        "/agent/v1/admin/mcp-servers/shop", json={"connector": "sql", "config": OWNED}, headers=adm
+    )
+    assert put.status_code == 200, put.text
+    agents = (await env.client.get("/agent/v1/admin/agents", headers=adm)).json()
+    helper = {k: v for k, v in agents["items"][0].items() if k != "version"}
+    helper["mcp_servers"] = ["app", "shop"]
+    r = await env.client.put("/agent/v1/admin/agents/helper", json=helper, headers=adm)
+    assert r.status_code == 200, r.text
+    env.script.add("function:primary", [Tool("query", {"table": "orders"})], ["Done."])
+    tok = await env.token(subject="u2")
+    await env.chat(tok["token"], text="My orders?")
+    tool_result = str([m for _, msgs in env.script.seen for m in msgs][-1])
+    assert "300" in tool_result and "u1" not in tool_result
+
+
 # ── REST / OpenAPI ────────────────────────────────────────────────────────────────────────────────
 
 SPEC = {

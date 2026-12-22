@@ -827,3 +827,20 @@ async def test_a_finished_record_not_yet_out_of_the_set_does_not_hold_the_wait(e
     assert task.done()
     assert await gw.idle(5) is True  # a spinning wait would never return (not even wait_for)
     assert await gw.close() == 0
+
+
+async def test_count_tokens_with_a_refused_secret_is_not_forwarded(gate: Gate) -> None:
+    # A count's body reaches the provider: in refuse mode its text is checked like a message.
+    await gate.policy({"modes": {"input.secrets": "enforce"}})
+    gate.up.headers = {"content-type": "application/json"}
+    gate.up.chunks = (b'{"input_tokens":42}',)
+    r = await gate.env.client.post(
+        f"{DOOR}/count_tokens?beta=true",
+        content=json.dumps(message(f"my key is {SECRET}")),
+        headers=gate.headers(),
+    )
+    assert r.status_code == 451
+    assert SECRET not in r.text
+    assert gate.up.calls == []
+    # A count is not a model call: nothing is recorded as a request.
+    assert await gate.env.svc.store.gateway.recent(gate.id) == []

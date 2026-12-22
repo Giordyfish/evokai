@@ -3,13 +3,16 @@
 Every event carries `turnId` and a per-session `seq`. Persistence is batched (text deltas are
 frequent) and flushed on every non-text event and at the end of a turn, so a client that reconnects
 can replay exactly what it missed. When the application keeps conversations itself, nothing is
-persisted: replay comes from a short in-memory buffer instead.
+persisted: replay comes from a short in-memory buffer instead, kept while the conversation is in
+use: a channel nobody listens to for ``IDLE_SECONDS`` is forgotten, and past ``MAX_CHANNELS`` the
+least recently used idle ones go first.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -19,6 +22,14 @@ from evokai.db.repositories import Store
 log = logging.getLogger("evokai.events")
 
 Listener = Callable[[dict[str, Any]], None]
+
+IDLE_SECONDS = 1_800.0
+"""A channel with no listener, nothing to persist and no event for this long is forgotten (its
+in-memory buffer with it; a later event numbers from 1 again, as after a restart)."""
+MAX_CHANNELS = 5_000
+"""Channels a process keeps at most: past this, idle ones go, least recently used first."""
+SWEEP_SECONDS = 60.0
+"""How often the hub looks for idle channels (on the next ``get``)."""
 
 
 def without_link(event: dict[str, Any]) -> dict[str, Any]:
@@ -66,6 +77,18 @@ class SessionChannel:
         self._lock = asyncio.Lock()
         self.persist_filter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         """What the stored copy of an event becomes (the guard masks personal data in it)."""
+        self.used = time.monotonic()
+        """When the channel was last opened or published to (``ChannelHub`` forgets idle ones)."""
+
+    def idle(self) -> bool:
+        """Whether nothing holds the channel: no listener, nothing left to persist.
+
+        Returns:
+            True when it may be forgotten.
+        """
+        # A flush in progress has already taken its events off ``_pending``: until they are stored,
+        # a channel reopened from the database would number new events from a stale last number.
+        return not self._listeners and not self._pending and not self._lock.locked()
 
     def has_listeners(self) -> bool:
         """Whether a client is connected to this session.
@@ -91,6 +114,7 @@ class SessionChannel:
             The event as sent (with turnId and seq).
         """
         self.seq += 1
+        self.used = time.monotonic()
         e = {**event, "turnId": turn_id, "seq": self.seq}
         self._recent.append(e)
         if self.persist:
@@ -134,6 +158,28 @@ class ChannelHub:
         """
         self.store = store
         self._channels: dict[str, SessionChannel] = {}
+        self._swept = time.monotonic()
+
+    def sweep(self, now: float | None = None) -> int:
+        """Forget idle channels: unused for ``IDLE_SECONDS``, then the oldest past ``MAX_CHANNELS``.
+
+        Returns:
+            How many were forgotten.
+        """
+        now = time.monotonic() if now is None else now
+        self._swept = now
+        idle = [(sid, ch) for sid, ch in self._channels.items() if ch.idle()]
+        gone = [sid for sid, ch in idle if now - ch.used >= IDLE_SECONDS]
+        over = len(self._channels) - len(gone) - MAX_CHANNELS
+        if over > 0:
+            left = sorted((ch.used, sid) for sid, ch in idle if now - ch.used < IDLE_SECONDS)
+            # A tenth more than needed, so a full hub does not sort on every new conversation.
+            gone += [sid for _, sid in left[: over + MAX_CHANNELS // 10]]
+        for sid in gone:
+            self._channels.pop(sid, None)
+        if gone:
+            log.info("event_channels_forgotten", extra={"count": len(gone)})
+        return len(gone)
 
     async def get(self, session_id: str, *, persist: bool = True) -> SessionChannel:
         """The channel of a session, opened on first use.
@@ -145,12 +191,16 @@ class ChannelHub:
         Returns:
             The channel.
         """
+        now = time.monotonic()
+        if now - self._swept >= SWEEP_SECONDS or len(self._channels) >= MAX_CHANNELS:
+            self.sweep(now)
         ch = self._channels.get(session_id)
         if ch is None:
             last = await self.store.events.max_seq(session_id) if persist else 0
             ch = SessionChannel(self.store, session_id, last, persist=persist)
             self._channels[session_id] = ch
         ch.persist = persist
+        ch.used = now
         return ch
 
     def forget(self, session_id: str) -> None:
@@ -160,7 +210,5 @@ class ChannelHub:
     def drop_if_idle(self, session_id: str) -> None:
         """Forget a channel nobody listens to and with nothing left to persist."""
         ch = self._channels.get(session_id)
-        # A flush in progress has already taken its events off ``_pending``: until they are stored,
-        # a channel reopened from the database would number new events from a stale last number.
-        if ch and ch.persist and not ch._listeners and not ch._pending and not ch._lock.locked():
+        if ch and ch.persist and ch.idle():
             self._channels.pop(session_id, None)

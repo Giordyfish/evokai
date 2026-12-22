@@ -62,7 +62,7 @@ the alert's `period`: `2026-11` for a month from the 1st, else its first day and
 - a log line `cost_alert` (warning) and the row (an event the console lists, with when and how it was delivered);
 - the console's banner until someone acknowledges it (`POST /v1/admin/costs/alerts/{id}/ack`);
 - a webhook, when `cost_alert_webhook` is set: https only, on a domain of `EVOKAI_ALERT_WEBHOOK_ALLOW`, resolving to
-  public addresses only, no redirects, a 5 second timeout. The JSON body carries shares only
+  public addresses only and sent to the address checked (no second lookup), no redirects, a 5 second timeout. The JSON body carries shares only
   (`{type: "evokai.cost_alert", application, scope, subjectKey, period, cap, threshold, forecastPct, usedPct, firedAt}`; a
   person appears as a keyed hash). It is signed: `X-Evokai-Signature: sha256=<hex>` is the HMAC-SHA256 of
   `<X-Evokai-Timestamp>.<body>` with `cost_alert_secret` (stored encrypted, never shown). Without a secret nothing is

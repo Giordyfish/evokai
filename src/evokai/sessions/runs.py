@@ -471,6 +471,8 @@ class AgentRunner:
             tags=tags,
             run_id=run_id,
             worker_calls=eng.settings.worker_model_calls,
+            limits=limits,
+            subject_caps=limits is not None,
         )
         # Nobody can confirm in a server run: tools that change data, and tools an ask rule may
         # make wait for the person, are not offered.
@@ -633,6 +635,8 @@ class AgentRunner:
             groups=groups,
             on_cost=add,
             locale=locale,
+            limits=limits,
+            subject_caps=limits is not None,
         )
         runner = build_agent(
             rs,

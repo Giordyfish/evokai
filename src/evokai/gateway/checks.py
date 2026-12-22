@@ -3,9 +3,11 @@
 In order: the provider is enabled on the gateway, the model is allowed, the data protection
 profiles (the gateway's and the system policy's) let the provider have the data, the person's rate
 and token caps, then the guard's input checks that make sense for a coding tool, on the **new text
-only**: the newest user turn's text and the tool results since the previous assistant message
-(what the person or their files add now). The history was checked when it was new; the tool's own
-system prompt is not the person's.
+only**: every string of the last turn (the person's messages and the tool results since the model's
+last message before the person's newest one, and a message the tool put after it), what the person
+or their files add now. The history was checked when it was new; the tool's own system prompt is
+not the person's. Images and files sent as bytes cannot be read: they are recorded
+(``gateway.content``).
 
 The input checks are ``input.size`` (``input.max_chars``), ``input.secrets``, ``pii.model`` (the
 guard's personal data types, ``pii.types`` less ``pii.allow``) and ``scope`` (``scope.deny``), each
@@ -26,7 +28,7 @@ from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
-from evokai.gateway.masking import Plan
+from evokai.gateway.masking import Plan, content_strings
 from evokai.guard.config import Effective
 from evokai.guard.pii import PII_TYPES
 
@@ -98,79 +100,89 @@ class Checked:
 # The new text of a request
 
 
-def _anthropic_blocks(content: Any) -> list[str]:
+def _strings(content: Any) -> list[str]:
     if isinstance(content, str):
         return [content]
-    out: list[str] = []
-    for b in content if isinstance(content, list) else []:
-        if not isinstance(b, dict):
-            continue
-        kind = b.get("type")
-        if kind == "text":
-            out.append(str(b.get("text") or ""))
-        elif kind == "tool_result":
-            out += _anthropic_blocks(b.get("content"))
-        elif kind == "document":
-            src = b.get("source") if isinstance(b.get("source"), dict) else {}
-            if src.get("type") == "text":
-                out.append(str(src.get("data") or ""))
-            elif src.get("type") == "content":
-                out += _anthropic_blocks(src.get("content"))
-    return out
+    return content_strings(content)[0]
+
+
+def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The messages of the last turn, to the end.
+
+    From the person's first message after the model's last one before the person's last message;
+    an assistant message the tool put after it (a prefill) is included.
+
+    Returns:
+        The messages.
+    """
+    if not isinstance(messages, list):
+        return []
+    rows = [m for m in messages if isinstance(m, dict)]
+    last = max((i for i, m in enumerate(rows) if m.get("role") in person), default=-1)
+    if last < 0:
+        return []
+    start = last
+    while start > 0 and rows[start - 1].get("role") != "assistant":
+        start -= 1
+    return rows[start:]
 
 
 def anthropic_new_text(body: dict[str, Any]) -> str:
     """The new text of an Anthropic Messages request.
 
-    The ``user`` messages after the last ``assistant`` message: their text and tool results.
-    Mid-conversation ``system`` entries are the tool's own reminders, not the person's.
+    The last turn (``_new_messages``): the ``user`` messages since the model's last message
+    before the person's last one, every string of their blocks (text, tool results, documents,
+    search results and whatever block a tool sends), and an ``assistant`` message the tool put
+    after them (a prefill). Mid-conversation ``system`` entries are the tool's own reminders, not
+    the person's; signed thinking is not read.
 
     Returns:
         The text (parts joined by new lines).
     """
-    messages = body.get("messages")
-    if not isinstance(messages, list):
-        return ""
-    last = max(
-        (i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "assistant"),
-        default=-1,
-    )
     parts: list[str] = []
-    for m in messages[last + 1 :]:
-        if isinstance(m, dict) and m.get("role") == "user":
-            parts += _anthropic_blocks(m.get("content"))
+    for m in _new_messages(body.get("messages"), ("user",)):
+        if m.get("role") in ("user", "assistant"):
+            parts += _strings(m.get("content"))
     return "\n".join(parts)
 
 
-_OUTPUTS = ("function_call_output", "custom_tool_call_output", "local_shell_call_output")
-_MODEL_ITEMS = (
-    "function_call",
-    "custom_tool_call",
-    "local_shell_call",
-    "reasoning",
-    "web_search_call",
-    "image_generation_call",
-    "mcp_call",
-)
+def _from_person(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    kind = item.get("type")
+    return item.get("role") == "user" or (isinstance(kind, str) and kind.endswith("_output"))
 
 
-def _openai_parts(content: Any) -> list[str]:
-    if isinstance(content, str):
-        return [content]
-    out: list[str] = []
-    for c in content if isinstance(content, list) else []:
-        if isinstance(c, dict) and c.get("type") in ("input_text", "text", "output_text"):
-            out.append(str(c.get("text") or ""))
-        elif isinstance(c, str):
-            out.append(c)
-    return out
+def _from_model(item: Any) -> bool:
+    if not isinstance(item, dict) or _from_person(item):
+        return False
+    kind = item.get("type")
+    if kind in (None, "message"):
+        return item.get("role") == "assistant"
+    return kind != "item_reference"
+
+
+def _new_range(items: list[Any]) -> tuple[int, int]:
+    """Where the last turn of a Responses request starts, and the person's last item in it.
+
+    Returns:
+        (first, last) indexes; last is -1 when the person said nothing.
+    """
+    last = max((i for i, it in enumerate(items) if _from_person(it)), default=-1)
+    if last < 0:
+        return 0, -1
+    start = last
+    while start > 0 and not _from_model(items[start - 1]):
+        start -= 1
+    return start, last
 
 
 def openai_new_items(body: dict[str, Any]) -> list[tuple[int, str, str]]:
     """The items of an OpenAI Responses request that are new: the person's and the tools'.
 
-    The person's messages and the tool outputs after the model's last item (an assistant message,
-    a tool call, reasoning). ``instructions`` and ``developer`` messages are the tool's own.
+    The person's messages and the tool outputs (every ``*_output`` item) since the model's last
+    item before the person's last one, with every string they hold. ``instructions`` and
+    ``developer`` messages are the tool's own.
 
     Returns:
         (index in ``input``, ``user`` or ``output``, text) of each, in order; a string ``input``
@@ -181,54 +193,69 @@ def openai_new_items(body: dict[str, Any]) -> list[tuple[int, str, str]]:
         return [(-1, "user", items)]
     if not isinstance(items, list):
         return []
-
-    def from_model(item: Any) -> bool:
-        if not isinstance(item, dict):
-            return False
-        return item.get("type") in _MODEL_ITEMS or item.get("role") == "assistant"
-
-    last = max((i for i, it in enumerate(items) if from_model(it)), default=-1)
+    start, last = _new_range(items)
     out: list[tuple[int, str, str]] = []
-    for i, it in enumerate(items[last + 1 :], start=last + 1):
-        if not isinstance(it, dict):
+    for i in range(start, last + 1):
+        it = items[i]
+        if not _from_person(it):
             continue
-        if it.get("type") in _OUTPUTS:
-            out.append((i, "output", "\n".join(_openai_parts(it.get("output")))))
-        elif it.get("role") == "user":
-            out.append((i, "user", "\n".join(_openai_parts(it.get("content")))))
+        if it.get("role") == "user":
+            out.append((i, "user", "\n".join(_strings(it.get("content")))))
+        else:
+            out.append((i, "output", "\n".join(_strings(it.get("output")))))
     return out
 
 
 def openai_new_text(body: dict[str, Any]) -> str:
     """The new text of an OpenAI Responses request (``openai_new_items``).
 
+    The model's items the tool put after the person's last one are read too.
+
     Returns:
         The text (parts joined by new lines).
     """
-    return "\n".join(text for _, _, text in openai_new_items(body) if text)
+    parts = [text for _, _, text in openai_new_items(body) if text]
+    items = body.get("input")
+    if isinstance(items, list):
+        _, last = _new_range(items)
+        if last >= 0:
+            parts += _strings(items[last + 1 :])
+    return "\n".join(parts)
 
 
 def chat_new_text(body: dict[str, Any]) -> str:
     """The new text of an OpenAI chat completions request.
 
-    The ``user`` and ``tool`` messages after the last ``assistant`` message. ``system`` and
-    ``developer`` messages are the tool's own.
+    The ``user`` and ``tool`` messages of the last turn (``_new_messages``) and an ``assistant``
+    message the tool put after them. ``system`` and ``developer`` messages are the tool's own.
 
     Returns:
         The text (parts joined by new lines).
     """
-    messages = body.get("messages")
-    if not isinstance(messages, list):
-        return ""
-    last = max(
-        (i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "assistant"),
-        default=-1,
-    )
     parts: list[str] = []
-    for m in messages[last + 1 :]:
-        if isinstance(m, dict) and m.get("role") in ("user", "tool"):
-            parts += _openai_parts(m.get("content"))
+    for m in _new_messages(body.get("messages"), ("user", "tool")):
+        if m.get("role") in ("user", "tool", "assistant"):
+            parts += _strings(m.get("content"))
+            if m.get("role") == "assistant":
+                parts += _strings(m.get("tool_calls"))
     return "\n".join(parts)
+
+
+def unread_content(body: dict[str, Any]) -> dict[str, int]:
+    """Content of a request's last turn the gateway cannot read: images, files, PDFs as bytes.
+
+    The input checks never see it, and masking cannot replace what is in it: it is recorded.
+
+    Returns:
+        Kind to count (empty when everything was read).
+    """
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        new: Any = _new_messages(messages, ("user", "tool"))
+    else:
+        items = body.get("input")
+        new = items[_new_range(items)[0] :] if isinstance(items, list) else []
+    return dict(content_strings(new)[1])
 
 
 # The controls
@@ -282,7 +309,13 @@ def _event(
     }
 
 
-SEVERITY = {"input.secrets": "high", "pii.model": "medium", "scope": "medium", "input.size": "low"}
+SEVERITY = {
+    "input.secrets": "high",
+    "pii.model": "medium",
+    "scope": "medium",
+    "input.size": "low",
+    "gateway.content": "low",
+}
 _HINT = (
     "Remove it from the prompt, or keep the file that holds it out of what the tool reads, "
     "and try again."

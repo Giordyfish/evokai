@@ -226,6 +226,8 @@ run did, and confirmations and approvals that wait in the database.
 - `notify` calls only https or http addresses on a domain of `EVOKAI_WORKFLOW_NOTIFY_ALLOW` (empty: notify is off),
   resolved to public addresses only and pinned to the checked one, with no redirects and no cookies, as knowledge
   fetching does. With `secret_env` the body is signed like inbound webhooks, and `Idempotency-Key` is the step's key.
+  A `secret_env` (of a `notify` step or a `webhook` trigger) may not name a variable reserved to the deployment
+  (`EVOKAI_*`, cloud and model provider credentials, the same list as connectors): such a definition is refused.
   Secrets come from the environment only.
 - `workflows` (`*`) is itself a grant: revoked, no run starts (403 `workflow_not_granted`).
 - Each run is a trace (kind `workflow`): a `workflow` root and one `step` span per step (kind, outcome, attempt, the

@@ -108,9 +108,10 @@ In order, before anything is forwarded; the first that refuses ends them.
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
 | The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control); with `gateway.action: mask`, `input.secrets` and `pii.model` [mask instead](#masking-instead-of-refusing) |
 
-A token count (`count_tokens`) passes the key, provider, model and data protection checks only: it is not a model call,
-and its content is checked when it is sent for real. When the gateway masks, a count is masked the same way (without
-events), so the provider counts the masked request.
+A token count (`count_tokens`) is not a model call, but its body reaches the provider: it passes the key, provider, model
+and data protection checks and the input checks on its new text (a refusal stops it before the provider), with no rate
+or cap counted. When the gateway masks, a count is masked the same way (without events), so the provider counts the
+masked request.
 
 A refusal is in the provider's error shape (Anthropic: `{"type": "error", "error": {"type": "invalid_request_error",
 "message": ...}}` with `x-should-retry: false`; OpenAI: `{"error": {"message", "type", "code", "param"}}`), with a
@@ -131,10 +132,14 @@ security event is written once.
 
 ### Which text is checked
 
-Only the **new text** of a request: the newest user turn's text and the tool results since the previous assistant
-message (what the person or their files add now). For Codex: the `user` messages and the tool outputs
-(`function_call_output`, `custom_tool_call_output`, `local_shell_call_output`) after the model's last item; its
-`instructions` and `developer` messages are the tool's own. The conversation's history was checked when it was new and is not
+Only the **new text** of a request: the last turn, from the person's first message after the model's last message
+before the person's newest one (what the person or their files add now), with every string of its blocks (text, tool
+results, documents and their titles, search results, MCP results, and any block a tool sends), and an assistant
+message the tool put after it (a prefill). For Codex: the `user` messages and the tool outputs (every `*_output` item)
+since the model's last item before the person's newest one, and the model's items the tool put after it; its
+`instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images and
+files sent as bytes cannot be read: a request whose new text carries one records a `gateway.content` event
+(`unread_content`, with the kinds and counts). The conversation's history was checked when it was new and is not
 checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked.
 A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
@@ -183,9 +188,12 @@ answer before it reaches the tool. The person and their tools work as if nothing
 gets the real value. The provider never sees it.
 
 - **The whole request.** Claude Code and Codex re-send the whole conversation, with the real values, on every
-  request. So masking covers the system prompt, the history, the new text, the tools' results and the model's earlier
-  tool calls, every time. Thinking and reasoning blocks are left alone, both ways: they carry a signature over their
-  text (the model's own placeholders stay in them, and a person who opens the thinking sees placeholders).
+  request. So masking covers every string of the system prompt and the messages, whatever block or item holds it (the
+  history, the new text, the tools' results and the model's earlier tool calls, documents, search results, MCP calls
+  and blocks Evokai does not know yet), numbers, and the keys of a tool call's arguments, every time. Fields that name
+  the request's shape (`type`, ids, names, `signature`, `encrypted_*`) are left as they are. Thinking and reasoning
+  blocks are left alone, both ways: they carry a signature over their text (the model's own placeholders stay in them,
+  and a person who opens the thinking sees placeholders).
 - **Deterministic, so the prompt cache keeps hitting.** A placeholder is `[EMAIL_3f9a1c07]` or
   `[AWS_ACCESS_KEY_0b12cd34]`: the kind of value and 32 bits of an HMAC-SHA256 of the value, keyed with a key derived
   from the deployment's signing key, the gateway and the person's key. The same value always becomes the same
@@ -225,6 +233,8 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
+- Images, PDFs and files sent as bytes (or by a provider file id) are neither read nor masked: what they show reaches
+  the provider as it is. Each request whose new text carries one records a `gateway.content` event.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
   the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
   format cannot be masked.

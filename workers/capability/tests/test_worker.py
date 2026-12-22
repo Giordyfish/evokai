@@ -187,8 +187,41 @@ def test_playwright_runs_chromium_without_its_sandbox_unless_asked(monkeypatch: 
 
     # Chromium's sandbox needs user namespaces, which Docker's default seccomp profile refuses: with it on,
     # Chromium dies at launch and every browser tool answers "the active tab has closed" (#25).
-    (default,) = capabilities_for("playwright", {"block_private_addresses": False})
-    assert default.kwargs == {"chromium_sandbox": False, "block_private_addresses": False}
+    (default,) = capabilities_for("playwright", {})
+    assert default.kwargs == {"chromium_sandbox": False, "block_private_addresses": True}
     # A runtime that grants user namespaces (Playwright's seccomp profile) can turn it back on.
     (asked,) = capabilities_for("playwright", {"chromium_sandbox": True})
-    assert asked.kwargs == {"chromium_sandbox": True}
+    assert asked.kwargs == {"chromium_sandbox": True, "block_private_addresses": True}
+
+
+def test_the_browser_never_reaches_private_addresses_unless_the_operator_says_so(
+    monkeypatch: Any,
+) -> None:
+    import pytest
+
+    from evokai_worker.server import egress, from_env
+
+    monkeypatch.delenv("EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES", raising=False)
+    monkeypatch.delenv("EVOKAI_SERVER_KEY", raising=False)
+    monkeypatch.delenv("EVOKAI_ADMIN_KEY", raising=False)
+    # On by default for both browsers, whatever the configuration leaves out.
+    assert egress("playwright", {})["block_private_addresses"] is True
+    assert egress("browser_use", {"max_steps": 5}) == {"max_steps": 5, "block_ip_addresses": True}
+    assert egress("kubernetes", {"namespace": "x"}) == {"namespace": "x"}
+    # A configuration that turns it off is refused, unless the operator allows it.
+    with pytest.raises(ValueError, match="EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES"):
+        egress("playwright", {"block_private_addresses": False})
+    with pytest.raises(ValueError, match="block_ip_addresses"):
+        egress("browser_use", {"block_ip_addresses": False})
+    with pytest.raises(ValueError, match="policy"):
+        egress("playwright", {"policy": {}})
+    allowed = egress("playwright", {"block_private_addresses": False}, allow_private=True)
+    assert allowed["block_private_addresses"] is False
+    # The worker refuses to start with such a configuration.
+    monkeypatch.setenv("EVOKAI_WORKER_SECRET", SECRET)
+    monkeypatch.setenv("EVOKAI_WORKER_CAPABILITY", "playwright")
+    monkeypatch.setenv("EVOKAI_WORKER_CONFIG", '{"block_private_addresses": false}')
+    with pytest.raises(SystemExit, match="private addresses"):
+        from_env()
+    monkeypatch.setenv("EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES", "1")
+    assert from_env().allow_private is True

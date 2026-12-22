@@ -60,10 +60,11 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
   const [emails, setEmails] = useState((c?.allowed_emails ?? []).join('\n'))
   const [claim, setClaim] = useState(c?.role_claim ?? 'groups')
   const [mfa, setMfa] = useState(c?.require_mfa ?? true)
+  const [unverified, setUnverified] = useState(c?.unverified_email ?? false)
   const [rules, setRules] = useState(JSON.stringify(c?.roles ?? EXAMPLE_ROLES, null, 2))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const values = { issuer, clientId, secret, label, domains, emails, claim, mfa, rules }
+  const values = { issuer, clientId, secret, label, domains, emails, claim, mfa, unverified, rules }
   const form = useSaved(values)
   const discard = () => {
     const s = form.saved
@@ -75,6 +76,7 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
     setEmails(s.emails)
     setClaim(s.claim)
     setMfa(s.mfa)
+    setUnverified(s.unverified)
     setRules(s.rules)
     setError(null)
   }
@@ -96,6 +98,7 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
       allowed_emails: lines(emails),
       role_claim: claim.trim() || 'groups',
       require_mfa: mfa,
+      unverified_email: unverified,
       roles,
       ...(secret ? { client_secret: secret } : {}),
       ...(c?.scopes ? { scopes: c.scopes } : {}),
@@ -189,6 +192,9 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
       </div>
       <Field label={t('access.mfa')} hint={t('access.mfaHint')}>
         <Switch on={mfa} label={t('access.requireMfa')} onChange={setMfa} />
+      </Field>
+      <Field label={t('access.unverified')} hint={t('access.unverifiedHint')}>
+        <Switch on={unverified} label={t('access.trustUnverified')} onChange={setUnverified} />
       </Field>
       <Field
         label={t('access.rules')}

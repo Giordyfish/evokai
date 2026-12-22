@@ -225,3 +225,28 @@ async def test_the_turn_s_budget_and_a_spent_cap_stop_worker_calls(env: Env) -> 
     await _register(env, "worker", worker=False)
     r = await _model_call(env, await _running_token(env, run_id="turn-4"))
     assert r.status_code == 403
+
+
+async def test_worker_calls_keep_to_the_session_token_s_own_caps(env: Env) -> None:
+    await _register(env, "worker", worker=True)
+    env.script.add("function:primary", ["One."])
+    # A session token that allows the person nothing today stops the worker too.
+    spent = await _running_token(env, limits={"caps": [{"period": "day", "amount": 0}]})
+    r = await _model_call(env, spent)
+    assert (r.status_code, r.json()["error"]) == (429, "limit")
+    # Without such a cap the same call goes through.
+    r = await _model_call(env, await _running_token(env, run_id="turn-5"))
+    assert r.status_code == 200, r.text
+    # The person's own cap is left out where the turn left it out (a server run without limits).
+    r = await env.client.patch(
+        "/agent/v1/admin/application",
+        json={"caps": {"subject": [{"period": "day", "amount": 0}]}},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    env.script.add("function:primary", ["Two."])
+    run = await _running_token(env, run_id="turn-6", subject_caps=False)
+    assert (await _model_call(env, run)).status_code == 200
+    person = await _running_token(env, run_id="turn-7")
+    r = await _model_call(env, person)
+    assert (r.status_code, r.json()["error"]) == (429, "limit")

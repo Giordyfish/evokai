@@ -117,7 +117,12 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
         raise Forbidden("No model of this agent is allowed.", code="model")
     name = candidates[0]
     who = Who(app.id, subject)
-    caps = await cap_state(svc.store, app, who, eng.now(), None)
+    # The turn's caps, as its own model calls see them: the session token's and, unless a
+    # server run left them out, the person's.
+    limits = claims.get("lim") if isinstance(claims.get("lim"), dict) else None
+    caps = await cap_state(
+        svc.store, app, who, eng.now(), limits, subject=bool(claims.get("scp", True))
+    )
     hit = caps.hit(estimate_call_usd(name))
     if hit:
         raise LimitReached(limit_message(app, hit))

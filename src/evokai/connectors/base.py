@@ -22,6 +22,7 @@ import logging
 import os
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, ClassVar
 
@@ -332,11 +333,24 @@ class Connector(ABC):
         Returns:
             The result.
         """
+        return await self.call_with(name, arguments, self.run)
+
+    async def call_with(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        run: Callable[[str, dict[str, Any]], Awaitable[Any]],
+    ) -> ToolResult:
+        """Call a tool through ``run`` (the connector's own, or one bound to a person).
+
+        Returns:
+            The result; a refusal or failure becomes one the model can read.
+        """
         known = {t.name: t for t in self.tools()}
         if name not in known:
             return ToolResult(ok=False, text=f"Unknown tool: {name}")
         try:
-            out = await self.run(name, arguments or {})
+            out = await run(name, arguments or {})
         except (BadRequest, ConfigError, ValueError, PermissionError, LookupError) as e:
             return ToolResult(ok=False, text=f"Error: {getattr(e, 'message', None) or e}")
         except Exception as e:

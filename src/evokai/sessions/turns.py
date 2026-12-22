@@ -1181,6 +1181,7 @@ class TurnEngine:
                 tags=claims.tags,
                 run_id=run.turn_id,
                 worker_calls=self.settings.worker_model_calls,
+                limits=claims.limits,
             )
 
         after = self._after(prep)
@@ -1233,7 +1234,15 @@ class TurnEngine:
 
         if inp.confirm is not None:
             approve = bool(inp.confirm.get("approve"))
-            if not pending or pending.id != inp.confirm.get("actionId"):
+            # The decision closes the confirmation atomically before anything runs: a second
+            # Confirm (a retry, another tab, another replica) that read it open finds it taken.
+            if (
+                not pending
+                or pending.id != inp.confirm.get("actionId")
+                or not await store.pending.take(
+                    who, pending.id, "approved" if approve else "rejected"
+                )
+            ):
                 emit({
                     "type": "error",
                     "code": "expired",
@@ -1268,7 +1277,6 @@ class TurnEngine:
                 content += [
                     _result(c["toolUseId"], c["name"], False, REJECTED_TEXT) for c in state["calls"]
                 ]
-                await store.pending.close(who, pending.id, "rejected")
                 await self._add(
                     run,
                     role="user",
@@ -1280,7 +1288,6 @@ class TurnEngine:
                 say(refusal)
                 await self._add(run, role="assistant", content=[{"text": refusal}], text=refusal)
                 return
-            await store.pending.close(who, pending.id, "approved" if approve else "rejected")
             resume = {"state": state, "approve": approve, "waitedMs": max(0, waited)}
         else:
             text = (inp.text or "").strip()
@@ -1318,7 +1325,9 @@ class TurnEngine:
                 text = user_text = run.markup.neutralise(text)
             # Accepted: the tools and the prompt modules are read while the message is stored.
             self._accepted(run, inp, prep)
-            if pending:
+            # A confirmation still open is superseded; one a Confirm took meanwhile is that
+            # turn's to answer.
+            if pending and await store.pending.take(who, pending.id, "superseded"):
                 content += [
                     _result(
                         r["toolUseId"], r["name"], r["ok"], r["text"], wrote=bool(r.get("wrote"))
@@ -1329,7 +1338,6 @@ class TurnEngine:
                     _result(c["toolUseId"], c["name"], False, SUPERSEDED_TEXT)
                     for c in pending.state["calls"]
                 ]
-                await store.pending.close(who, pending.id, "superseded")
             question = open_question(shown)
             content += await self._file_blocks(run, inp, guard)
             user_prompt = clip(
@@ -1594,6 +1602,7 @@ class TurnEngine:
             on_cost=add,
             locale=session_locale(run.app, run.session),
             storage=run.storage,
+            limits=claims.limits,
         )
 
     async def _compacted(
@@ -1850,6 +1859,8 @@ class TurnEngine:
                 tags=scope.tags,
                 run_id=scope.run_id,
                 worker_calls=self.settings.worker_model_calls,
+                limits=scope.limits,
+                subject_caps=scope.subject_caps,
             )
             # Nobody can confirm inside a delegation: a tool an ask rule may make wait for the
             # person (the caller's rules or the child's own) is not read-only for the child.

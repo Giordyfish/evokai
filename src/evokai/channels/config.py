@@ -151,6 +151,15 @@ class EmailConfig(_Strict):
     """With SMTP, drafts are appended to this IMAP folder (``imap`` is then needed)."""
     allowed_senders: list[str] = Field(default_factory=list, max_length=200)
     """Addresses or ``@domain`` entries allowed to write (empty: anyone)."""
+    authenticated_by: list[str] = Field(default_factory=list, max_length=20)
+    """The authserv-ids of the receiving servers whose ``Authentication-Results`` header is
+    trusted (``mx.acme.example``; ``none`` for a server that writes no authserv-id). A message is
+    handled only when the topmost such header says it passed DMARC, or DKIM or SPF for the domain
+    of its From address."""
+    trust_from_header: bool = False
+    """Handle mail without checking its authentication, believing its From header (only for a
+    mailbox whose server refuses forged mail itself). Without it and without ``authenticated_by``
+    every message is ignored (``unauthenticated``)."""
     max_body_chars: int = Field(default=20_000, ge=500, le=200_000)
     max_replies_per_sender_per_hour: int = Field(default=10, ge=1, le=1_000)
     """Loop protection: at most this many replies to one address an hour."""

@@ -84,6 +84,27 @@ async def test_public_hosts_pass_private_and_metadata_ones_do_not() -> None:
     await outbound.check("http://evokai/mcp/admin")  # this service's own admin MCP server
 
 
+@pytest.mark.usefixtures("strict")
+async def test_an_ipv4_address_inside_an_ipv6_one_is_judged_as_itself() -> None:
+    # NAT64, IPv4-compatible, 6to4 and Teredo forms reach the IPv4 address they carry where the
+    # network routes them; Python calls most of them global.
+    for ip in (
+        "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254
+        "64:ff9b:1::a9fe:a9fe",
+        "::169.254.169.254",  # IPv4-compatible
+        "2002:a9fe:a9fe::1",  # 6to4
+        "::ffff:169.254.169.254",
+    ):
+        assert outbound.metadata(ip), ip
+        with pytest.raises(outbound.OutboundRefused, match="metadata"):
+            await outbound.check(f"http://[{ip}]/latest/meta-data/")
+    for ip in ("64:ff9b::a00:407", "::10.0.4.7", "2001:0:4136:e378:8000:63bf:f5ff:fbf8"):
+        with pytest.raises(outbound.OutboundRefused):
+            await outbound.check(f"http://[{ip}]/")
+    # A public IPv4 address behind NAT64 is still public.
+    assert outbound.policy().address_allowed("64:ff9b::5db8:d822", "x")
+
+
 async def test_the_operator_allows_private_hosts_and_networks_never_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

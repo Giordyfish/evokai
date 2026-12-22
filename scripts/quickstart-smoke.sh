@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The quick start, end to end, as a newcomer runs it: build and start docker-compose.yml, read the operator key from
-# the logs, create an application and an agent on the test model, mint a session token and chat once.
+# The quick start, end to end, as a newcomer runs it: build and start docker-compose.yml, read the operator key with
+# `evokai operator-key` (it is never in the logs), create an application and an agent on the test model, mint a
+# session token and chat once.
 #
 #   scripts/quickstart-smoke.sh            # uses the compose project "evokai-smoke" and removes it at the end
 #   KEEP=1 scripts/quickstart-smoke.sh     # leaves it running
@@ -27,8 +28,12 @@ json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 
 "${compose[@]}" up -d --build --wait --wait-timeout 300
 
-operator=$("${compose[@]}" logs evokai 2>/dev/null | sed -n 's/.*Operator key: *\(evk_op_[A-Za-z0-9_-]*\).*/\1/p' | head -1)
-[ -n "$operator" ] || { echo "no operator key in the logs" >&2; exit 1; }
+operator=$("${compose[@]}" exec -T evokai evokai operator-key | tr -d '\r')
+[[ "$operator" == evk_op_* ]] || { echo "evokai operator-key printed no operator key" >&2; exit 1; }
+if "${compose[@]}" logs evokai 2>/dev/null | grep -qF "$operator"; then
+  echo "the operator key is in the container's logs" >&2
+  exit 1
+fi
 
 curl -fsS "$base/health" >/dev/null
 curl -fsS "$base/admin/" | grep -qi '<html' || { echo "the console does not load" >&2; exit 1; }

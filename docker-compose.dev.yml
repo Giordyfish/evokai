@@ -26,7 +26,7 @@ services:
       POSTGRES_USER: owner
       POSTGRES_PASSWORD: owner
       POSTGRES_DB: evokai
-    ports: ["55433:5432"]
+    ports: ["127.0.0.1:55433:5432"]
     volumes: [evokai-pg:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "owner", "-d", "evokai"]
@@ -45,7 +45,7 @@ services:
 
   evokai:
     <<: *evokai
-    ports: ["${EVOKAI_HOST_PORT:-18787}:8787"]
+    ports: ["${EVOKAI_HOST_ADDRESS:-127.0.0.1}:${EVOKAI_HOST_PORT:-18787}:8787"]
     environment:
       EVOKAI_DATABASE_URL: postgres://evokai_app:evokai-dev@postgres:5432/evokai
       EVOKAI_DATABASE_SCHEMA: evokai

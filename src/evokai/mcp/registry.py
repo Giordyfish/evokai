@@ -250,6 +250,10 @@ class McpRegistry:
             bind = getattr(source, "bind", None)
             if bind is not None and self.connections is not None:
                 return bind(self.connections, server.application_id, subject), key
+            for_subject = getattr(source, "for_subject", None)
+            if for_subject is not None:
+                # A SQL connector whose tables are limited to the person's rows.
+                return for_subject(subject), key
             return source, key
         return self._client(server, credential)
 
@@ -302,6 +306,8 @@ class McpRegistry:
         tags: list[str] | None = None,
         run_id: str | None = None,
         worker_calls: int = 50,
+        limits: dict[str, Any] | None = None,
+        subject_caps: bool = True,
     ) -> Toolbox:
         """The tools of an agent for this session.
 
@@ -319,6 +325,9 @@ class McpRegistry:
             tags: The session's usage tags (a worker's model calls are recorded with them).
             run_id: The turn or run: a worker's call token is valid while it runs.
             worker_calls: The model calls a worker may make through Evokai in this turn.
+            limits: The session token's caps: a worker's model calls are held to them too.
+            subject_caps: Whether the person's caps apply (off for a server run without
+                ``limits``, as for its own model calls).
 
         Returns:
             Tools and routes.
@@ -349,6 +358,8 @@ class McpRegistry:
                         agent=agent.name,
                         tags=list(tags or []),
                         calls=worker_calls,
+                        limits=limits,
+                        subject_caps=subject_caps,
                     )
                     box.meta[getattr(client, "name", server.name)] = {
                         "evokai/conversation": conversation,
@@ -427,8 +438,13 @@ class McpRegistry:
         agent: str,
         tags: list[str],
         calls: int,
+        limits: dict[str, Any] | None = None,
+        subject_caps: bool = True,
     ) -> str:
         """A capability worker's call token for one turn, and the mark that the turn runs.
+
+        The token carries the turn's caps (the session token's ``limits`` and whether the
+        person's caps apply), so a worker's model calls stop where the turn's own would.
 
         Returns:
             The token.
@@ -443,6 +459,8 @@ class McpRegistry:
                 "tid": run_id,
                 "srv": server,
                 "mcl": calls,
+                "lim": limits or None,
+                "scp": subject_caps,
             },
             ttl=WORKER_TOKEN_TTL,
         )

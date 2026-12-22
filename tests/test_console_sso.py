@@ -276,6 +276,20 @@ async def test_an_owner_of_every_application_owns_the_deployment(env: Env, idp: 
             _person("fay@inkwell-books.example", ["test-ops"], email_verified=False),
             "email_unverified",
         ),
+        # An e-mail the provider does not vouch for decides nothing: not the domain allow-list,
+        # not an e-mail role rule (some providers let a person write their own e-mail).
+        (
+            {k: v for k, v in _person("gil@partner.example", []).items() if k != "email_verified"},
+            "email_unverified",
+        ),
+        (
+            {
+                **{k: v for k, v in _person("x", ["test-ops"]).items() if k != "email"},
+                "preferred_username": "gil@partner.example",
+                "email_verified": None,
+            },
+            "email_unverified",
+        ),
     ],
 )
 async def test_sign_ins_that_are_refused(
@@ -287,6 +301,24 @@ async def test_sign_ins_that_are_refused(
 
 async def test_a_partner_domain_gets_its_role_from_the_email(env: Env, idp: FakeIdp) -> None:
     await _sign_in(env, idp, _person("gil@partner.example", []))
+    me = (await env.client.get("/agent/v1/console/me", headers=CONSOLE)).json()
+    assert me["roles"] == {"test": "viewer"}
+
+
+async def test_an_unverified_email_counts_only_when_the_provider_is_trusted_with_it(
+    env: Env, idp: FakeIdp
+) -> None:
+    claims = {
+        **{k: v for k, v in _person("x", []).items() if k not in ("email", "email_verified")},
+        "preferred_username": "gil@partner.example",
+    }
+    assert await _sign_in(env, idp, claims) == "/login?sso_error=email_unverified"
+    # Microsoft Entra ID sends no email_verified: a single-tenant deployment says it trusts it.
+    store = env.svc.store
+    raw = dict(await store.console_settings.get(sso.SETTING) or {})
+    await store.console_settings.put(sso.SETTING, {**raw, "unverified_email": True}, "test")
+    sso.forget_metadata()
+    await _sign_in(env, idp, claims)
     me = (await env.client.get("/agent/v1/console/me", headers=CONSOLE)).json()
     assert me["roles"] == {"test": "viewer"}
 

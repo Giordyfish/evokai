@@ -202,7 +202,10 @@ conversation (`storageMode`), and the conversation keeps it for good (older conv
   request; Evokai validates and windows it, runs the turn and returns the new messages in the
   `done` event or the JSON response (`Accept: application/json`). No message content, events or
   memories are kept at rest; a pending confirmation holds only the waiting tool calls and the
-  results gathered before them, with a one-hour TTL.
+  results gathered before them, with a one-hour TTL. Replay after a reconnect comes from a buffer in the process's
+  memory (the last 1,000 events of the conversation), forgotten when nobody listens and no event comes for 30 minutes,
+  and, past 5,000 conversations in one process, for the least recently used idle ones first; events then number from 1
+  again, as after a restart.
 
 History is windowed and repaired before each model call (no dangling tool calls; an interrupted
 answer is kept and marked as interrupted).
