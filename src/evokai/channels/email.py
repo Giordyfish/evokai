@@ -8,6 +8,10 @@ webhook (the raw RFC 822 message, signed). Before anything runs:
   ``List-Unsubscribe``), delivery reports (``multipart/report``, an empty ``Return-Path``),
   mailer daemons and no-reply senders, the agent's own address and aliases, Evokai's own replies
   (``X-Evokai-Channel``), and more than a few replies an hour to one address;
+- **authentication**: the From header is believed only when the receiving server says so: the
+  topmost ``Authentication-Results`` header of a server the channel trusts (``authenticated_by``)
+  must report DMARC, or DKIM or SPF for the From address's domain, as passed
+  (``trust_from_header`` turns the check off);
 - **allowed senders**, when the channel lists them.
 
 Replies keep the thread (``In-Reply-To``, ``References``, ``Re:``), say they are automatic
@@ -47,6 +51,8 @@ DAEMONS = re.compile(
 AUTO_HEADERS = ("x-autoreply", "x-autorespond", "x-autoresponse", "x-auto-response")
 BULK = {"bulk", "junk", "list", "auto_reply"}
 OWN_HEADER = "X-Evokai-Channel"
+UNNAMED = "none"
+"""``authenticated_by`` entry for a server whose Authentication-Results names no authserv-id."""
 GRAPH = "https://graph.microsoft.com/v1.0"
 
 
@@ -119,12 +125,69 @@ def parse(data: bytes, max_chars: int) -> Inbound:
     )
 
 
+def _aligned(domain: str, sender_domain: str) -> bool:
+    """Whether an authenticated domain stands for the sender's (equal, or one under the other).
+
+    Returns:
+        True when aligned (relaxed, as DMARC).
+    """
+    d, s = domain.lower().strip(".").lstrip("@"), sender_domain.lower()
+    return bool(d) and (d == s or s.endswith("." + d) or d.endswith("." + s))
+
+
+def authenticated(msg: EmailMessage | None, sender: str, servers: list[str]) -> bool:
+    """Whether a trusted server reported the message as authentic for its From address.
+
+    The topmost ``Authentication-Results`` header (RFC 8601) whose authserv-id is one of
+    ``servers`` is read (``none`` stands for a server that writes no authserv-id): the receiving
+    server adds it above what the message carried, and removes headers that claim its own id. It
+    must say ``dmarc=pass``, or ``dkim=pass`` with ``header.d`` (or ``header.i``) aligned to the
+    From domain, or ``spf=pass`` with ``smtp.mailfrom`` aligned.
+
+    Returns:
+        True when it passed.
+    """
+    if msg is None or not servers:
+        return False
+    trusted = {x.lower() for x in servers}
+    domain = sender.rpartition("@")[2].lower()
+    for header in msg.get_all("Authentication-Results") or []:
+        text = re.sub(r"\([^()]*\)", " ", str(header))
+        first, _, rest = text.partition(";")
+        server = (first.split() or [""])[0].lower()
+        if "=" in server:
+            # No authserv-id: the header starts with a result (Exchange Online writes it so).
+            server, rest = UNNAMED, text
+        if server not in trusted:
+            continue
+        for result in rest.split(";"):
+            words = result.split()
+            if not words or "=" not in words[0]:
+                continue
+            method, _, value = words[0].lower().partition("=")
+            if value != "pass":
+                continue
+            props = dict(w.lower().split("=", 1) for w in words[1:] if "=" in w)
+            if method == "dmarc":
+                return _aligned(props.get("header.from", domain), domain)
+            if method == "dkim":
+                signer = props.get("header.d") or props.get("header.i", "").rpartition("@")[2]
+                if signer and _aligned(signer, domain):
+                    return True
+            if method == "spf":
+                mailfrom = props.get("smtp.mailfrom", "").rpartition("@")[2]
+                if mailfrom and _aligned(mailfrom, domain):
+                    return True
+        return False
+    return False
+
+
 def loop_reason(m: Inbound, cfg: EmailConfig) -> str | None:
     """Why a message must not be answered, if it must not.
 
     Returns:
         ``auto_submitted``, ``autoreply``, ``bulk``, ``list``, ``report``, ``bounce``, ``daemon``,
-        ``own``, ``not_allowed``, or None.
+        ``own``, ``unauthenticated``, ``not_allowed``, or None.
     """
     msg = m.raw
     own = {cfg.address.lower(), *(a.lower() for a in cfg.aliases)}
@@ -148,6 +211,8 @@ def loop_reason(m: Inbound, cfg: EmailConfig) -> str | None:
             return "bounce"
     if DAEMONS.match(m.sender.partition("@")[0]):
         return "daemon"
+    if not cfg.trust_from_header and not authenticated(msg, m.sender, cfg.authenticated_by):
+        return "unauthenticated"
     if cfg.allowed_senders:
         domain = "@" + m.sender.partition("@")[2]
         allowed = {a.lower() for a in cfg.allowed_senders}

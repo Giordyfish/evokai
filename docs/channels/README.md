@@ -81,6 +81,7 @@ config:
          password_env: MAILBOX_PASSWORD}
   # graph: {tenant_id: ..., client_id: ..., client_secret_env: MAIL_APP_SECRET, mailbox: assistant@acme.example}
   drafts_folder: Drafts
+  authenticated_by: [mx.acme.example]   # the receiving server whose Authentication-Results is trusted
   allowed_senders: ["@acme.example", partner@other.example]   # empty: anyone
   max_replies_per_sender_per_hour: 10
   attachments: {mode: input, max_count: 5, max_bytes: 5000000, max_chars: 20000}
@@ -92,6 +93,18 @@ config:
 - **Webhook**: the provider (or a small relay in front of it: SES, Postmark, Mailgun, SendGrid inbound parse) posts
   the raw RFC 822 message to `.../email/{name}/inbound` with `X-Evokai-Timestamp` and `X-Evokai-Signature`
   (as above, with `webhook_secret_env`); Evokai answers 202 and handles it in the background.
+- **Authentication**: the From header is written by the sender, so it is believed only when the mailbox's receiving
+  server vouches for it. `authenticated_by` lists the authserv-ids of the servers whose `Authentication-Results` header
+  (RFC 8601) is trusted: the first token of the header that server adds (for example `mx.google.com`); read a
+  delivered message's headers to find yours. A server whose header starts with a result and names no authserv-id
+  (Exchange Online writes `Authentication-Results: spf=pass ...`) is listed as `none`. The topmost such header must report `dmarc=pass`, or `dkim=pass` with a
+  `header.d` of the From domain (or a parent or subdomain of it), or `spf=pass` with an `smtp.mailfrom` of that
+  domain; anything else is ignored as `unauthenticated` (logged, never answered). Only the topmost header of a trusted
+  server counts, so the server must add its own above the message (they all do) and should remove headers that claim
+  its id (RFC 8601 asks it to). With neither `authenticated_by` nor `trust_from_header: true` every message is ignored
+  and `channel_mail_unauthenticated` is logged: `trust_from_header` is only for a mailbox whose server refuses forged
+  mail itself. Without this check anyone could write as an allowed sender, or as a mapped person, and run the agent
+  with that person's caps and read connections.
 - **Untrusted input**: the message is the input of a server run on the `email` channel, so the guard scans it for
   hidden instructions and marks it as data (`untrusted.input: auto`), and only read-only tools are offered (nobody
   confirms in an e-mail). Attachments are always marked as data; their text is read (PDF, Word, PowerPoint, HTML,

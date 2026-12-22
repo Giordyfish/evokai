@@ -141,6 +141,10 @@ def run_input(env: Env) -> str:
     return str(getattr(env.script.seen[-1][1][0].parts[-1], "content", ""))
 
 
+MX = "mx.acme.example"
+"""The authserv-id of the mailbox's receiving server (``authenticated_by``)."""
+
+
 def raw_mail(
     *,
     sender: str = "Ada Lovelace <ada@customer.example>",
@@ -150,8 +154,13 @@ def raw_mail(
     message_id: str = "<m1@customer.example>",
     headers: dict[str, str] | None = None,
     attachments: list[tuple[str, str, bytes]] | None = None,
+    authenticated: bool = True,
 ) -> bytes:
     msg = EmailMessage()
+    if authenticated:
+        # What the mailbox's receiving server adds on top of a message that passed DMARC.
+        domain = sender.rpartition("@")[2].rstrip(">")
+        msg["Authentication-Results"] = f"{MX}; dmarc=pass header.from={domain}"
     msg["From"] = sender
     msg["To"] = to
     msg["Subject"] = subject
@@ -217,6 +226,7 @@ def _admin(env: Env) -> dict[str, str]:
 
 EMAIL = {
     "address": "assistant@acme.example",
+    "authenticated_by": [MX],
     "inbound": "webhook",
     "webhook_secret_env": "MAIL_HOOK_SECRET",
     "reply": "send",
@@ -750,3 +760,65 @@ async def test_an_email_reply_passes_the_controls_on_what_a_person_reads(env: En
     (reply,) = smtp.sent
     body = reply.get_content()
     assert "https://www.acme.example/hours" in body and "evil.example" not in body
+
+
+@pytest.mark.parametrize(
+    ("results", "handled"),
+    [
+        ([f"{MX}; dmarc=pass header.from=customer.example"], True),
+        ([f"{MX}; spf=fail; dkim=pass header.d=customer.example"], True),
+        ([f"{MX}; spf=pass smtp.mailfrom=bounce@mail.customer.example"], True),
+        ([f"{MX} 1; dkim=pass (good) header.i=@customer.example"], True),
+        ([], False),
+        ([f"{MX}; dmarc=fail header.from=customer.example"], False),
+        (
+            [
+                f"{MX}; dkim=pass header.d=attacker.example; "
+                "spf=pass smtp.mailfrom=x@attacker.example"
+            ],
+            False,
+        ),
+        # Written by the sender: another server's verdict is not believed.
+        (["mx.attacker.example; dmarc=pass header.from=customer.example"], False),
+        # Only the topmost header of the trusted server counts: one the sender put further down
+        # (below the receiving server's own) changes nothing.
+        (
+            [
+                f"{MX}; dmarc=fail header.from=customer.example",
+                f"{MX}; dmarc=pass header.from=customer.example",
+            ],
+            False,
+        ),
+    ],
+)
+def test_a_forged_from_is_not_believed(results: list[str], handled: bool) -> None:
+    cfg = EmailConfig.model_validate(EMAIL)
+    raw = raw_mail(authenticated=False, headers={})
+    msg = mail.parse(
+        b"".join(f"Authentication-Results: {r}\r\n".encode() for r in results) + raw, 10_000
+    )
+    assert mail.loop_reason(msg, cfg) == (None if handled else "unauthenticated")
+
+
+def test_a_server_that_names_no_authserv_id_is_listed_as_none() -> None:
+    header = (
+        "Authentication-Results: spf=pass (sender IP is 192.0.2.1) "
+        "smtp.mailfrom=customer.example; dkim=pass (signature was verified) "
+        "header.d=customer.example;dmarc=pass action=none header.from=customer.example\r\n"
+    )
+    msg = mail.parse(header.encode() + raw_mail(authenticated=False), 10_000)
+    assert mail.loop_reason(msg, EmailConfig.model_validate(EMAIL)) == "unauthenticated"
+    unnamed = EmailConfig.model_validate({**EMAIL, "authenticated_by": ["none"]})
+    assert mail.loop_reason(msg, unnamed) is None
+
+
+def test_without_a_trusted_server_mail_is_ignored_unless_the_from_header_is_trusted() -> None:
+    raw = mail.parse(raw_mail(), 10_000)
+    unset = EmailConfig.model_validate({**EMAIL, "authenticated_by": []})
+    assert mail.loop_reason(raw, unset) == "unauthenticated"
+    trusting = EmailConfig.model_validate({
+        **EMAIL,
+        "authenticated_by": [],
+        "trust_from_header": True,
+    })
+    assert mail.loop_reason(mail.parse(raw_mail(authenticated=False), 10_000), trusting) is None
