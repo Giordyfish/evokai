@@ -758,7 +758,7 @@ export const it: Messages = {
   'mcp.worker': 'Capability worker di Evokai',
   'mcp.workerHint': 'Solo per il capability worker di Evokai (workers/capability): le sue chiamate portano la conversazione, la persona e l’agente, e le sue chiamate ai modelli passano da Evokai. Mai per un altro server.',
   'mcp.secret': 'Secret',
-  'mcp.secretKept': 'Salvato cifrato. Lascia vuoto per mantenerlo.',
+  'mcp.secretKept': 'Salvato cifrato. Lascia vuoto per mantenerlo; con un host, una porta o uno schema nuovi va inserito di nuovo.',
   'mcp.secretNew': 'Salvato cifrato; non verrà più mostrato.',
   'mcp.remove': 'Rimuovi il server',
   'mcp.health': 'Stato',

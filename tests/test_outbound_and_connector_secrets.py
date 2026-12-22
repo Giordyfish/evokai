@@ -177,6 +177,35 @@ async def test_mcp_urls_are_checked_when_saved(env: Env, monkeypatch: pytest.Mon
     assert r.status_code == 200, r.text
 
 
+async def test_a_stored_secret_never_follows_the_server_to_another_address(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(outbound, "_policy", outbound.Policy.of([]))
+    monkeypatch.setattr(outbound, "_resolver", _dns)
+    url = f"{ADMIN}/mcp-servers/x"
+    body = {"url": "https://mcp.partner.example/mcp", "auth": "secret"}
+    r = await env.client.put(url, json={**body, "secret": "s" * 24}, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    # Same scheme, host and port: the secret is kept (a path or the default port written out).
+    for same in ("https://mcp.partner.example/v2/mcp", "https://MCP.partner.example:443/mcp"):
+        r = await env.client.put(url, json={**body, "url": same}, headers=_adm(env))
+        assert r.status_code == 200, (same, r.text)
+    # Another host, port or scheme: the secret must be given again.
+    for other in (
+        "https://api.shop.example/mcp",
+        "https://mcp.partner.example:8443/mcp",
+        "http://mcp.partner.example/mcp",
+    ):
+        r = await env.client.put(url, json={**body, "url": other}, headers=_adm(env))
+        assert r.status_code == 400 and r.json()["error"] == "secret_new_address", (other, r.text)
+    r = await env.client.put(
+        url,
+        json={**body, "url": "https://api.shop.example/mcp", "secret": "t" * 24},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+
+
 # ── connectors ───────────────────────────────────────────────────────────────────────────────────
 
 

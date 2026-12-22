@@ -72,6 +72,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Cost alerts: the webhook is sent to the address that was checked, instead of resolving the name again.
 - README: replay after a reload returns what was already shown; closing the stream stops the turn.
 
+### Security
+
+- An MCP tool its server does not annotate `readOnlyHint: true`, a tool without annotations included, now asks for the
+  person's confirmation before it runs, in turns, server runs, subagents and workflow steps, as the documentation
+  always said. Before, a tool without annotations ran at once. **What to do:** a read-only tool whose server does not
+  annotate it now asks: annotate it on the server, or accept the confirmation.
+- Only the owner role creates, rotates, renames or revokes admin keys, which act as the application's owner. Operators
+  keep server keys.
+- Changing the scheme, host or port of an MCP server that holds a secret needs the secret again (`400
+  secret_new_address`): the stored one is no longer sent to the new address.
+
 ## [0.13.3] - 2026-12-17
 
 ### Added

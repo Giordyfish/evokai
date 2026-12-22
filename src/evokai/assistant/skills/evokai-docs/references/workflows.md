@@ -219,7 +219,7 @@ run did, and confirmations and approvals that wait in the database.
   tag `workflow:<name>`. People see a run's usage only as a share of the monthly cap (`capPct`), never an amount.
 - Tool steps go through the granted toolbox (servers and tools the application is not granted are not there) and the
   policy's tool checks (deny lists, arguments, egress, rate). A tool that changes data (`destructiveHint`, not
-  `readOnlyHint`, or forced to confirm by the policy) runs only after an approval decided by a person, or when the
+  `readOnlyHint: true`, a tool without annotations included, or forced to confirm by the policy) runs only after an approval decided by a person, or when the
   definition marks it `safe: true` **and** the application is granted `workflows.autonomous` (off by default; an
   approval decided by its timeout counts as autonomous too). Servers that act as a signed-in user (`forward_user`)
   cannot be used: a workflow has no user, so give it a server with `auth: secret` or a connector.
