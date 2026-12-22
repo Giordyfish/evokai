@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import timedelta
@@ -9,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 
 from evokai.core.util import new_id, utcnow
+from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.privacy import model_geography, residency_allows
 from tests.conftest import ORIGIN, Env, Tool
@@ -140,6 +143,34 @@ async def test_erase_forgets_the_subject_but_the_caps_keep_counting(env: Env) ->
         "/agent/v1/privacy/erase", json={"subject": "u1"}, headers=_srv(env)
     )
     assert again.status_code == 200 and again.json()["conversations"] == 1  # the fresh one
+
+
+async def test_erase_stops_a_running_turn_before_deleting_so_nothing_is_left(env: Env) -> None:
+    env.script.gate = asyncio.Event()
+    env.script.add("function:primary", ["Sto ", "WAIT", "rispondendo"])
+    tok = await env.token("u1")
+    chat = asyncio.create_task(env.chat(tok["token"], text=f"Il mio CF è {CF}"))
+    await asyncio.wait_for(env.script.waiting.wait(), 10)
+    erase = asyncio.create_task(
+        env.client.post("/agent/v1/privacy/erase", json={"subject": "u1"}, headers=_srv(env))
+    )
+    # The turn goes on (its model answers) only after the erase had its chance to stop it.
+    await asyncio.sleep(0.2)
+    env.script.gate.set()
+    r = await erase
+    assert r.status_code == 200, r.text
+    await chat
+    await env.settled(tok["conversationId"])
+    async with env.svc.store.db.session() as s:
+        for table in (m.Session, m.Turn, m.Message, m.UsageRecord):
+            q = sa.select(sa.func.count()).select_from(table)
+            if hasattr(table, "application_id"):
+                q = q.where(table.application_id == env.app_id)
+            if hasattr(table, "subject"):
+                q = q.where(table.subject == "u1")
+            else:
+                q = q.where(table.session_id == tok["conversationId"])
+            assert (await s.execute(q)).scalar_one() == 0, table.__name__
 
 
 async def test_revoking_sessions_signs_the_subject_out_everywhere(env: Env) -> None:

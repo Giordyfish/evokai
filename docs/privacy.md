@@ -34,6 +34,9 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
+| Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the key is revoked | the label, the e-mail |
+| Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
+| Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
 
 With **external storage** (`storage_mode: external`) the application keeps the conversation: Evokai stores no
 message, event, title or memory, only turns, traces without content, usage, security events and a pending confirmation
@@ -71,7 +74,13 @@ curl -X POST $BASE/v1/privacy/revoke-sessions -H "Authorization: Bearer $SERVER_
   tokens are revoked at Google first) and channel threads are deleted at once; usage rows keep their tokens and cost under a random `erased:` pseudonym, so the
   application's monthly and daily caps stay correct (the person's own caps start again: there is no one left to
   attribute them to); security events lose the subject, the conversation and their snippet; every session token of
-  the person stops working immediately and their running turns are cancelled. Running it again is harmless.
+  the person stops working immediately. Their running turns on the instance that serves the erase are stopped
+  first, and the deletion runs a second time after the first, so a turn that was still storing its last rows (on
+  another instance, or slower than the wait of a few seconds) leaves nothing behind. Running it again is harmless.
+- **Gateway people** are not application subjects, so export and erase do not cover them: revoke the person's key on
+  the gateway (their requests are refused at once), and their request rows go with the gateway's
+  `security_event_ttl_days` and their proxy identities 30 days after last seen. To erase sooner, lower the gateway's
+  retention; an export of what a gateway recorded about a person is `GET /v1/admin/gateways/{id}/usage`.
 - Knowledge bases are the application's documents, not a person's data: erase leaves them. An application that puts
   personal data in a document deletes the document (or sets the base's `retention_days`); deleting a document removes
   its chunks and its file.

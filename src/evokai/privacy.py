@@ -391,10 +391,29 @@ def _consent(row: m.MemoryConsent | None) -> dict[str, Any] | None:
     return {"granted": row.granted, "source": row.source, "decidedAt": _iso(row.decided_at)}
 
 
+async def subject_conversations(store: Store, who: Who) -> list[str]:
+    """The conversations of a subject (to stop their turns before an erase).
+
+    Returns:
+        Their ids.
+    """
+    async with store.db.session() as s:
+        q = sa.select(m.Session.id).where(
+            m.Session.application_id == who.application_id, m.Session.subject == who.subject
+        )
+        return list((await s.execute(q)).scalars().all())
+
+
 async def erase_subject(
-    store: Store, who: Who, signing_key: str
+    store: Store, who: Who, signing_key: str, *, revoke: bool = True
 ) -> tuple[dict[str, int], list[str]]:
     """Erase a subject: delete their content, de-identify what must keep counting, revoke tokens.
+
+    Args:
+        store: The store.
+        who: The subject.
+        signing_key: Keys the subject's revocation.
+        revoke: Revoke their session tokens (the second pass of an erase does not again).
 
     Returns:
         How many rows of each kind were deleted or de-identified, and the conversations erased.
@@ -499,14 +518,15 @@ async def erase_subject(
             )
         )
         out["channelThreads"] = int(getattr(r, "rowcount", 0) or 0)
-        s.add(
-            m.SubjectRevocation(
-                id=new_id(),
-                application_id=who.application_id,
-                subject_key=subject_key(signing_key, who.application_id, who.subject),
-                revoked_at=utcnow(),
+        if revoke:
+            s.add(
+                m.SubjectRevocation(
+                    id=new_id(),
+                    application_id=who.application_id,
+                    subject_key=subject_key(signing_key, who.application_id, who.subject),
+                    revoked_at=utcnow(),
+                )
             )
-        )
     out["securityEventsDeidentified"] = await store.security_events.forget_subject(who)
     return out, ids
 

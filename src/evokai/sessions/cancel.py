@@ -95,6 +95,17 @@ class TurnRegistry:
             for w in pending:
                 w.cancel()
 
+    async def stop(self, session_ids: list[str], reason: str, timeout: float = 5.0) -> None:
+        """Cancel the running turns of these sessions and wait for them to finish."""
+        handles = [h for sid in session_ids if (h := self.running(sid))]
+        for h in handles:
+            h.cancel(reason)
+        if handles:
+            waits = [asyncio.create_task(h.finished.wait()) for h in handles]
+            _, pending = await asyncio.wait(waits, timeout=timeout)
+            for w in pending:
+                w.cancel()
+
     def running(self, session_id: str) -> TurnHandle | None:
         """The session's running turn (one that already sent ``done`` included, until finished).
 
