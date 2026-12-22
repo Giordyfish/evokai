@@ -8,6 +8,70 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Connectors: `subject_columns` on the `sql` connector limits each named table to the rows of the person the turn is
+  for: reads, aggregates and named queries filter on the owner column, an insert writes it, and an update or delete
+  touches only that person's rows; tables in neither `subject_columns` nor `shared_tables` are left out. A named query
+  must use `:subject`. Off by default: without it every person reads the same rows, as before, and the docs and the
+  console now say so for every connector that uses one credential for everyone
+  ([one credential for everyone](docs/connectors/README.md#one-credential-for-everyone),
+  [rows of one person](docs/connectors/sql.md#rows-of-one-person)).
+- Console sign-in: `unverified_email` (console: **Access**) lets an e-mail the provider does not mark verified decide
+  access, for a provider whose directory sets e-mails, such as a single Microsoft Entra ID tenant
+  ([single sign-on](docs/configuration.md#single-sign-on)).
+- CLI: `evokai operator-key` prints the operator key kept in `EVOKAI_STATE_DIR`
+  ([quick start](docs/quickstart.md)).
+- Gateway: images and files a gateway cannot read are recorded as a `gateway.content` event (low), so a policy can see
+  what it did not check ([gateway](docs/gateway.md#which-text-is-checked)).
+
+### Changed
+
+- E-mail channel: mail is believed only when a receiving server named in `authenticated_by` vouches for the sender in
+  its `Authentication-Results` header (DMARC pass, or DKIM or SPF aligned with the From domain). **A channel with
+  neither `authenticated_by` nor `trust_from_header: true` now ignores all mail** and logs a warning for each: add the
+  authserv-id of your receiving server (`none` for one that names none, such as Exchange Online)
+  ([channels](docs/channels/README.md)).
+- Channels: the mapping webhook follows the outbound policy, so a private address needs
+  `EVOKAI_OUTBOUND_PRIVATE_ALLOW`, like every other outbound call ([channels](docs/channels/README.md)).
+- Console sign-in: `allowed_domains`, `allowed_emails` and e-mail role rules use only an e-mail the ID token marks
+  `email_verified: true`; `preferred_username` or an unmarked e-mail is shown but decides nothing, and with an allow
+  list set such a sign-in is refused (`email_unverified`). Rules on `role_claim` are unchanged. With Microsoft Entra
+  ID, set `unverified_email: true` or give roles by group ([Azure](docs/azure.md#console-sign-in-with-microsoft-entra-id)).
+- Quick start: `docker compose` publishes the port on `127.0.0.1` (`EVOKAI_HOST_ADDRESS` changes it), and the server no
+  longer writes a new operator key to its logs: it says to run `evokai operator-key`. `evokai init` still prints a key
+  it creates or rotates ([quick start](docs/quickstart.md)).
+- Capability worker: the browser always blocks private addresses; a configuration that turns this off is refused
+  unless the worker runs with `EVOKAI_WORKER_ALLOW_PRIVATE_ADDRESSES=1`
+  ([capabilities](docs/capabilities.md)).
+- Workflows: a `secret_env` (notify step or webhook trigger) may not name a variable reserved to the deployment
+  (`EVOKAI_*`, cloud and model provider credentials); such a definition is refused
+  ([workflows](docs/workflows.md)).
+- Gateway: in `refuse` mode, `count_tokens` requests go through the same text checks as the requests they count.
+- Gateway: masking and checks cover every string of a request (tool results, tool arguments, system blocks, nested
+  content), not only the known text fields; signed blocks are left as they are. The text checked as new starts from
+  the person's last turn ([gateway](docs/gateway.md#which-text-is-checked)).
+- Logs: with `pii.logs`, the whole formatted line is masked, its formatted arguments, tracebacks and stack included,
+  and the database engines no longer put statement parameters in their errors ([privacy](docs/privacy.md)).
+- Caps: a capability worker's model calls are held to the turn's caps, the session token's own included. README and
+  the docs say caps are checked before every call with nothing reserved, so calls already running can end a window
+  slightly above its cap ([limits](docs/configuration.md#limits)).
+- Erase: the person's running turns are stopped first, and the deletion runs a second time after the first, so a turn
+  still storing rows leaves nothing behind. `docs/privacy.md` lists what a gateway keeps about its people
+  ([privacy](docs/privacy.md)).
+
+### Fixed
+
+- Confirmations: a confirmed change runs at most once, also when two confirmations of the same action arrive at once
+  or on two instances: the decision is taken atomically before the change runs.
+- Turns: two requests that supersede the same running turn no longer both go on.
+- Events: with external storage, an idle conversation's in-memory events are forgotten after 30 minutes and at most
+  5,000 conversations are kept, instead of growing until restart.
+- Outbound: an IPv4 address carried inside an IPv6 one (mapped, IPv4-compatible, NAT64, 6to4, Teredo) is judged as
+  that IPv4 address.
+- Cost alerts: the webhook is sent to the address that was checked, instead of resolving the name again.
+- README: replay after a reload returns what was already shown; closing the stream stops the turn.
+
 ## [0.13.3] - 2026-12-17
 
 ### Added

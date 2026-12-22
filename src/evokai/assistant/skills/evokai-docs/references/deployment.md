@@ -34,7 +34,8 @@ EVOKAI_VOICE=1 docker compose -f docker-compose.dev.yml up --build   # with serv
 
 Production injects `EVOKAI_SIGNING_KEY`, `EVOKAI_ENCRYPTION_KEY` and `EVOKAI_OPERATOR_KEY` from its secret store. An
 install without one sets `EVOKAI_STATE_DIR` to a persistent, private directory: on the first start (or
-`evokai init`) the three keys are generated into `keys.json` (mode 0600) and the operator key is printed once; later
+`evokai init`) the three keys are generated into `keys.json` (mode 0600); `evokai init` prints the operator key, the
+server only says how to read it (`evokai operator-key`, run where the service runs), so it never stays in its logs; later
 starts read them back. A key given in the environment always wins over the file. `evokai init
 --rotate-operator-key` prints a new operator key (it applies from the next start, and then ends every console login
 and assistant delegation made with the old one).
