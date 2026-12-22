@@ -2,11 +2,11 @@
 
 When a gateway's policy says ``gateway.action: mask``, ``input.secrets`` and ``pii.model`` in
 ``enforce`` no longer refuse a request: every secret and personal identifier of the **whole**
-request (the system prompt, the history, the new text, the tools' results and the model's earlier
-tool calls) is replaced by a placeholder such as ``[IBAN_3f9a1c07]``, and the placeholders the
-model writes back are replaced by the real values in its answer, as it streams, tool call
-arguments included. The person and their tools work as if nothing was masked; the provider never
-sees the values.
+request (every string of the system prompt and the messages, whatever block or item holds it:
+the history, the new text, the tools' results and the model's earlier tool calls) is replaced by
+a placeholder such as ``[IBAN_3f9a1c07]``, and the placeholders the model writes back are replaced
+by the real values in its answer, as it streams, tool call arguments included. The person and
+their tools work as if nothing was masked; the provider never sees the values.
 
 - **Deterministic.** A placeholder is a keyed hash of the value (HMAC-SHA256 with a key derived
   from the deployment's signing key, the gateway and the person's key: ``Plan.key``). The tools
@@ -181,32 +181,110 @@ class Masker:
 # The request
 
 
+SIGNED = frozenset({"thinking", "redacted_thinking", "reasoning"})
+"""Blocks and items whose text a signature covers: never masked, restored or read."""
+_SKIP_KEYS = frozenset({
+    "type",
+    "id",
+    "role",
+    "name",
+    "signature",
+    "media_type",
+    "mime_type",
+    "cache_control",
+    "status",
+    "model",
+    "format",
+    "detail",
+})
+"""Fields that name the shape of a request, not its content (with every ``*_id`` and
+``encrypted_*`` field): left as they are."""
+_UNREAD = frozenset({"image", "input_image", "input_file"})
+"""Blocks and items whose content the gateway cannot read (no text in them to scan)."""
+_ARGUMENTS = frozenset({"input", "action"})
+"""Fields that hold a tool call's arguments as an object (``tool_use``, ``local_shell_call``)."""
+
+
+def _skipped(key: str) -> bool:
+    return key in _SKIP_KEYS or key.endswith("_id") or key.startswith("encrypted_")
+
+
+def _binary(value: str) -> bool:
+    """Whether a string is a data URL: bytes (an image, a file), not text.
+
+    Returns:
+        True for a base64 data URL.
+    """
+    return value.startswith("data:") and ";base64," in value[:200]
+
+
 class _Texts:
-    """The strings of a request to mask: where each one is, so it can be written back."""
+    """The strings of a request to mask: where each one is, so it can be written back.
+
+    Every string of a request's content is found, whatever block or item holds it, except the
+    signed ones (``SIGNED``), the fields that name its shape (``_skipped``) and bytes (base64 data
+    and data URLs), which are recorded in ``unread`` with the content the gateway cannot read
+    (images, files). Numbers are found too (a phone number can be written as one), and so are the
+    keys of a tool call's arguments (a tool can use a value as a key).
+    """
 
     def __init__(self) -> None:
         self.refs: list[tuple[Any, Any]] = []
-        self.groups: list[tuple[int, int, Callable[[], None]]] = []
-        """(first ref, end ref, write): a JSON string rewritten when one of its refs changed."""
+        self.keys: list[tuple[dict[str, Any], str]] = []
+        """Object keys: renamed when masked (after the values, before the groups are written)."""
+        self.groups: list[tuple[int, int, int, int, Callable[[], None]]] = []
+        """(first ref, end ref, first key, end key, write): a JSON string rewritten when one of
+        its refs or keys changed."""
+        self.unread: Counter[str] = Counter()
+        """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
     def add(self, obj: Any, key: Any) -> None:
-        if isinstance(obj[key], str) and obj[key]:
+        value = obj[key]
+        if isinstance(value, str) and value and not _binary(value):
+            self.refs.append((obj, key))
+        elif isinstance(value, int) and not isinstance(value, bool):
             self.refs.append((obj, key))
 
-    def walk(self, value: Any) -> None:
-        """Every string inside a JSON value (tool call arguments)."""
+    def walk(self, value: Any, where: str = "", *, free: bool = False) -> None:
+        """Every string inside a JSON value: content blocks and items, tool call arguments.
+
+        ``free``: a tool call's arguments, whose fields are the tool's own: none is skipped, and
+        their keys are found too.
+        """
         if isinstance(value, dict):
-            for k in value:
-                if isinstance(value[k], str):
-                    self.add(value, k)
+            kind = None if free else value.get("type")
+            if kind in SIGNED:
+                return
+            if isinstance(kind, str) and kind not in ("base64", "url", "text", "content", "file"):
+                where = kind
+            if kind in _UNREAD:
+                self.unread[where] += 1
+            for k in list(value):
+                v = value[k]
+                if not isinstance(k, str):
+                    continue
+                if not free and _skipped(k):
+                    if k.endswith("file_id") and v and where not in _UNREAD:
+                        self.unread[where or "file"] += 1
+                    continue
+                if not free and ((kind == "base64" and k == "data") or k == "file_data"):
+                    if kind == "base64" and where not in _UNREAD:
+                        self.unread[where or "file"] += 1
+                    continue
+                if free:
+                    self.keys.append((value, k))
+                if k == "arguments" and isinstance(v, str) and not free:
+                    self.json_string(value, k)
+                elif isinstance(v, dict | list):
+                    self.walk(v, where, free=free or k in _ARGUMENTS)
                 else:
-                    self.walk(value[k])
+                    self.add(value, k)
         elif isinstance(value, list):
             for i, v in enumerate(value):
-                if isinstance(v, str):
-                    self.add(value, i)
+                if isinstance(v, dict | list):
+                    self.walk(v, where, free=free)
                 else:
-                    self.walk(v)
+                    self.add(value, i)
 
     def json_string(self, obj: dict[str, Any], key: str) -> None:
         """A string that holds JSON (OpenAI's tool call arguments): its own strings are masked."""
@@ -220,13 +298,21 @@ class _Texts:
         if not isinstance(parsed, dict | list):
             self.add(obj, key)
             return
-        first = len(self.refs)
-        self.walk(parsed)
+        first, first_key = len(self.refs), len(self.keys)
+        self.walk(parsed, free=True)
 
         def write() -> None:
             obj[key] = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
 
-        self.groups.append((first, len(self.refs), write))
+        self.groups.append((first, len(self.refs), first_key, len(self.keys), write))
+
+    def texts(self) -> list[str]:
+        """Every string found (values, numbers as text, then keys).
+
+        Returns:
+            The strings, in order.
+        """
+        return [str(obj[key]) for obj, key in self.refs] + [k for _, k in self.keys]
 
     def mask(self, masker: Masker) -> bool:
         """Mask every string found and write the changed ones back.
@@ -234,19 +320,42 @@ class _Texts:
         Returns:
             Whether anything changed.
         """
-        if not self.refs:
+        if not self.refs and not self.keys:
             return False
-        old = [obj[key] for obj, key in self.refs]
+        old = self.texts()
         new = masker.texts(old)
+        n = len(self.refs)
         changed: set[int] = set()
-        for i, ((obj, key), a, b) in enumerate(zip(self.refs, old, new, strict=True)):
+        for i, ((obj, key), a, b) in enumerate(zip(self.refs, old[:n], new[:n], strict=True)):
             if a != b:
                 obj[key] = b
                 changed.add(i)
-        for first, end, write in self.groups:
-            if any(first <= i < end for i in changed):
+        renamed: set[int] = set()
+        for j, ((obj, key), a, b) in enumerate(zip(self.keys, old[n:], new[n:], strict=True)):
+            if a != b and key in obj and b not in obj:
+                # The key is renamed in place: the object keeps its order.
+                items = [(b if k == key else k, v) for k, v in obj.items()]
+                obj.clear()
+                obj.update(items)
+                renamed.add(j)
+        # In the order found: a JSON string inside another one is written before the outer one.
+        for first, end, first_key, end_key, write in self.groups:
+            if any(first <= i < end for i in changed) or any(
+                first_key <= j < end_key for j in renamed
+            ):
                 write()
-        return bool(changed)
+        return bool(changed or renamed)
+
+
+def content_strings(value: Any) -> tuple[list[str], Counter[str]]:
+    """Every string a request's content holds, the way masking finds them, for the checks.
+
+    Returns:
+        The strings, and the content the gateway cannot read, by kind.
+    """
+    found = _Texts()
+    found.walk(value)
+    return found.texts(), found.unread
 
 
 def strip_notice(text: str) -> str:
@@ -258,31 +367,6 @@ def strip_notice(text: str) -> str:
     if not text.startswith(NOTICE_MARK):
         return text
     return _NOTICE.sub("", text, count=1)
-
-
-def _anthropic_blocks(blocks: Any, found: _Texts) -> None:
-    for b in blocks if isinstance(blocks, list) else []:
-        if not isinstance(b, dict):
-            continue
-        kind = b.get("type")
-        if kind == "text":
-            found.add(b, "text")
-        elif kind == "tool_result":
-            if isinstance(b.get("content"), str):
-                found.add(b, "content")
-            else:
-                _anthropic_blocks(b.get("content"), found)
-        elif kind == "tool_use":
-            if isinstance(b.get("input"), dict | list):
-                found.walk(b["input"])
-        elif kind == "document":
-            src = b.get("source")
-            if isinstance(src, dict):
-                if src.get("type") == "text":
-                    found.add(src, "data")
-                elif src.get("type") == "content":
-                    _anthropic_blocks(src.get("content"), found)
-        # thinking, redacted_thinking (signed), images and the server tools' results: untouched
 
 
 def _strip_anthropic(message: dict[str, Any]) -> bool:
@@ -322,31 +406,17 @@ def anthropic_body(body: dict[str, Any], masker: Masker) -> bool:
     if isinstance(system, str):
         found.add(body, "system")
     else:
-        _anthropic_blocks(system, found)
+        found.walk(system)
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
             continue
         if m.get("role") == "assistant":
             stripped = _strip_anthropic(m) or stripped
-        if isinstance(m.get("content"), str):
-            found.add(m, "content")
-        else:
-            _anthropic_blocks(m.get("content"), found)
+        found.walk(m)
     return found.mask(masker) or stripped
 
 
 _PARTS = ("input_text", "output_text", "text")
-_OUTPUTS = ("function_call_output", "custom_tool_call_output", "local_shell_call_output")
-
-
-def _responses_parts(item: dict[str, Any], key: str, found: _Texts) -> None:
-    value = item.get(key)
-    if isinstance(value, str):
-        found.add(item, key)
-        return
-    for p in value if isinstance(value, list) else []:
-        if isinstance(p, dict) and p.get("type") in _PARTS:
-            found.add(p, "text")
 
 
 def _strip_responses(item: dict[str, Any]) -> bool:
@@ -384,20 +454,9 @@ def responses_body(body: dict[str, Any], masker: Masker) -> bool:
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
-        kind = it.get("type")
-        if kind in (None, "message") and "role" in it:
-            if it.get("role") == "assistant":
-                stripped = _strip_responses(it) or stripped
-            _responses_parts(it, "content", found)
-        elif kind == "function_call":
-            found.json_string(it, "arguments")
-        elif kind == "custom_tool_call" and isinstance(it.get("input"), str):
-            found.add(it, "input")
-        elif kind in _OUTPUTS:
-            _responses_parts(it, "output", found)
-        elif kind == "local_shell_call" and isinstance(it.get("action"), dict):
-            found.walk(it["action"])
-        # reasoning (encrypted, signed) and the provider's own tool items: untouched
+        if it.get("type") in (None, "message") and it.get("role") == "assistant":
+            stripped = _strip_responses(it) or stripped
+        found.walk(it)
     return found.mask(masker) or stripped
 
 
