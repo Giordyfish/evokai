@@ -2028,15 +2028,6 @@ class PendingRepository(_Repo):
             )
             return _rowcount(await s.execute(q.values(status=status))) == 1
 
-    async def close(self, w: Who, pending_id: str, status: str) -> None:
-        """Close a confirmation (approved, rejected, superseded)."""
-        async with self.db.session() as s:
-            p = m.PendingAction
-            q = sa.update(p).where(
-                p.id == pending_id, p.application_id == w.application_id, p.subject == w.subject
-            )
-            await s.execute(q.values(status=status))
-
 
 class UsageRepository(_Repo):
     """Usage records: what was spent, by whom, on what."""

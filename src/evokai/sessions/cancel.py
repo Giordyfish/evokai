@@ -45,13 +45,14 @@ class TurnRegistry:
         Returns:
             The new turn's handle.
         """
-        previous = self._by_session.get(session_id)
-        if previous and not previous.finished.is_set():
+        # Checked again after every wait: another turn of the session may have registered
+        # meanwhile (two requests that superseded the same turn), and it is superseded in turn.
+        while (previous := self._by_session.get(session_id)) and not previous.finished.is_set():
             previous.cancel("superseded")
             try:
                 await asyncio.wait_for(previous.finished.wait(), timeout=5)
             except TimeoutError:
-                pass
+                break
         h = TurnHandle(turn_id=turn_id, session_id=session_id, user_id=user_id)
         self._by_turn[turn_id] = h
         self._by_session[session_id] = h
