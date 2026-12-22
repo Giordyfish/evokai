@@ -47,8 +47,10 @@ mapping:
 - `webhook`: Evokai POSTs `{channel, channelName, id, name, email, tenant}` to the application, signed like workflow
   webhooks (`X-Evokai-Timestamp`, `X-Evokai-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">`), and the
   application answers `{"subject": "u-123"}`, or `{"subject": null}` for someone it does not know (the person is told
-  their account is not enabled). Use it when the agent's tools need the application's own user id. The URL is called
-  as configured (it can be on the application's private network, like an MCP server).
+  their account is not enabled). Use it when the agent's tools need the application's own user id. The URL follows
+  the same outbound rules as an MCP server's: a public address, or a private one the operator allows with
+  `EVOKAI_OUTBOUND_PRIVATE_ALLOW` (never a cloud metadata address), called at the address checked, with no redirects
+  ([addresses applications choose](../security.md#addresses-applications-choose)).
 
 A thread of a channel belongs to one subject: a reply, a card or a button from someone else never continues another
 person's conversation.

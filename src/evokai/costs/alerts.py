@@ -5,7 +5,8 @@ it fires once however often the forecast is checked), a log line ``cost_alert``,
 banner and, when the application set one, a webhook:
 
 - only ``https`` addresses on a domain of ``EVOKAI_ALERT_WEBHOOK_ALLOW`` (a domain allows its
-  subdomains), resolving to public addresses only, never following redirects;
+  subdomains), resolving to public addresses only, sent to the address checked (no second
+  lookup), never following redirects;
 - the body is JSON with shares only (``forecastPct``, ``usedPct``, ``threshold``), never amounts;
 - it is signed: ``X-Evokai-Signature: sha256=<hex>``, the HMAC-SHA256 of ``<timestamp>.<body>``
   with the application's ``cost_alert_secret``, and ``X-Evokai-Timestamp`` (epoch seconds) so the
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from evokai.core import outbound
 from evokai.core.errors import BadRequest
 from evokai.guard.content import host_allowed
 from evokai.knowledge.fetch import public, resolve
@@ -122,8 +124,10 @@ async def deliver(
         "X-Evokai-Event": "cost_alert",
     }
     try:
-        r = await http.post(
-            url, content=body, headers=headers, timeout=TIMEOUT, follow_redirects=False
+        # Sent to the address just checked: a name that resolves elsewhere a moment later (DNS
+        # rebinding) is never reached.
+        r = await outbound.pinned(
+            http, "POST", url, addresses[0], content=body, headers=headers, timeout=TIMEOUT
         )
         return {"status": r.status_code, "at": at}
     except httpx.HTTPError as e:

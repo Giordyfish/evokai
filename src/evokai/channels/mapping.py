@@ -25,6 +25,7 @@ import httpx
 
 from evokai.channels.config import Mapping
 from evokai.connectors.base import secret
+from evokai.core import outbound
 from evokai.core.util import TtlCache
 from evokai.workflows.webhooks import sign
 
@@ -110,8 +111,13 @@ class Mapper:
         ).encode()
         ts = int(time.time())
         try:
-            r = await self.http.post(
+            # The operator's address passes the outbound policy like any other the service calls
+            # (no private or metadata address unless allowed), pinned to the address checked.
+            r = await outbound.request(
+                self.http,
+                "POST",
                 str(mapping.webhook_url),
+                what="The channel mapping webhook",
                 content=body,
                 headers={
                     "Content-Type": "application/json",
@@ -122,10 +128,9 @@ class Mapper:
                     "User-Agent": "Evokai-Channels/1.0",
                 },
                 timeout=10,
-                follow_redirects=False,
             )
             answer: Any = r.json() if r.status_code == 200 else None
-        except (httpx.HTTPError, ValueError) as e:
+        except (httpx.HTTPError, ValueError, outbound.OutboundRefused) as e:
             log.warning("mapping_webhook_failed", extra={"error": type(e).__name__})
             raise MappingRefused("the mapping webhook did not answer") from e
         found = str((answer or {}).get("subject") or "")[:200] if isinstance(answer, dict) else ""

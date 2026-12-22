@@ -146,6 +146,9 @@ async def test_a_delivery_is_signed_and_never_reaches_a_private_address() -> Non
     out = await al.deliver(http, url, "s3cret", payload, allow, resolver=public_dns)
     assert out["status"] == 204
     (req,) = seen
+    # Sent to the address checked, the name kept for the Host header and TLS (no second lookup).
+    assert req.url.host == "93.184.216.34" and req.headers["Host"] == "hooks.example.org"
+    assert req.extensions["sni_hostname"] == "hooks.example.org"
     ts = req.headers["X-Evokai-Timestamp"]
     expected = hmac.new(b"s3cret", f"{ts}.".encode() + req.content, hashlib.sha256).hexdigest()
     assert req.headers["X-Evokai-Signature"] == f"sha256={expected}"

@@ -6,6 +6,7 @@ outgoing call (SMTP, IMAP, the Bot Connector, Slack's Web API) goes to a fake.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -643,6 +644,37 @@ async def test_a_mapping_webhook_names_the_subject_or_refuses(env: Env, fx: Fake
     await _slack(env, "events", _event("hello", user="U9", event_id="Ev9"))
     posts = [c for c in fx.slack_calls if c[0] == "chat.postMessage"]
     assert "not enabled" in posts[-1][1]["text"]
+
+
+async def test_a_mapping_webhook_passes_the_outbound_policy(
+    env: Env, fx: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evokai.core import outbound
+
+    async def private(_host: str, _port: int) -> list[str]:
+        await asyncio.sleep(0)
+        return ["10.0.0.9"]
+
+    await _channel(
+        env,
+        "slack",
+        "team",
+        {
+            **SLACK,
+            "mapping": {
+                "strategy": "webhook",
+                "webhook_url": "https://mapping.test/who",
+                "webhook_secret_env": "MAPPING_SECRET",
+            },
+        },
+    )
+    monkeypatch.setattr(outbound, "_policy", outbound.Policy.of([]))
+    monkeypatch.setattr(outbound, "_resolver", private)
+    fx.mapping["T1:U1"] = "crm-user-77"
+    await _slack(env, "events", _event("hello"))
+    # A host that resolves to a private address is never called: the person is not mapped.
+    assert fx.mapping_calls == []
+    assert not env.script.seen
 
 
 # Teams
