@@ -6,6 +6,11 @@ bound parameters) from the table's reflected columns. Named queries written by t
 its configuration take typed parameters, bound as well. Every read runs in a read-only transaction
 that is rolled back. Writes (insert and update of single tables listed in ``write_tables``) exist
 only with ``writes: true`` and always ask the user to confirm.
+
+The connector reads with the application's own database credential, the same for every person.
+``subject_columns`` limits a table to the rows of the person the turn is for: every read and
+write of it gets ``column = <subject>``, which the model cannot remove, and once it is set a table
+without such a column is refused unless it is listed in ``shared_tables``.
 """
 
 from __future__ import annotations
@@ -16,11 +21,11 @@ from decimal import Decimal
 from typing import Any, ClassVar, Literal, cast
 
 import sqlalchemy as sa
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from evokai.connectors.base import Connector, ConnectorConfig, secret, tool
-from evokai.mcp.client import McpTool
+from evokai.mcp.client import McpTool, ToolResult
 
 OPS = ("eq", "ne", "lt", "le", "gt", "ge", "like", "in", "is_null", "not_null")
 FUNCS = ("count", "sum", "avg", "min", "max")
@@ -64,6 +69,13 @@ class SqlConfig(ConnectorConfig):
     queries: dict[str, NamedQuery] = Field(default_factory=dict)
     write_tables: list[str] = Field(default_factory=list)
     """Tables the write tools may change (only with ``writes: true``)."""
+    subject_columns: dict[str, str] = Field(default_factory=dict)
+    """Per table, the column that holds the subject (the person) a row belongs to: reads and
+    writes of the table are limited to the rows of the person the turn is for. Once set, a table
+    without an entry is refused unless listed in ``shared_tables``, and every named query must
+    use the ``:subject`` parameter (bound to the person, never asked of the model)."""
+    shared_tables: list[str] = Field(default_factory=list)
+    """With ``subject_columns``: tables every person may read whole (a price list)."""
     connect_timeout_seconds: float = Field(default=0, ge=0, le=300)
     """Postgres: how long opening a connection may take. 0 leaves the driver's own (60 s)."""
     tcp_user_timeout_seconds: float = Field(default=0, ge=0, le=3600)
@@ -89,6 +101,27 @@ class SqlConfig(ConnectorConfig):
             if not _NAME.match(name):
                 raise ValueError(f"query name {name!r}: letters, digits and _ only")
         return v
+
+    @field_validator("subject_columns")
+    @classmethod
+    def _subject_columns(cls, v: dict[str, str]) -> dict[str, str]:
+        for table, column in v.items():
+            if not _NAME.match(column):
+                raise ValueError(f"subject column of {table!r}: letters, digits and _ only")
+        return v
+
+    @model_validator(mode="after")
+    def _subject_queries(self) -> SqlConfig:
+        if not self.subject_columns:
+            return self
+        for name, q in self.queries.items():
+            if "subject" in q.params:
+                raise ValueError(f"query {name!r}: subject is bound to the person, not a parameter")
+            if not re.search(r":subject\b", q.sql):
+                raise ValueError(
+                    f"query {name!r}: with subject_columns every named query uses :subject"
+                )
+        return self
 
 
 def _plain(value: Any) -> Any:
@@ -232,6 +265,46 @@ class SqlConnector(Connector):
                 out.append(getattr(col, f"__{op}__")(v))
         return out
 
+    def readable(self, key: str) -> bool:
+        """Whether a table can be read for a person (always, without ``subject_columns``).
+
+        Returns:
+            True when it can.
+        """
+        cfg = self.cfg
+        return not cfg.subject_columns or key in cfg.subject_columns or key in cfg.shared_tables
+
+    def _scope(self, t: sa.Table, key: str, subject: str | None) -> list[Any]:
+        """The condition that limits a table to the person's rows (none without one set).
+
+        Returns:
+            The conditions to add.
+
+        Raises:
+            PermissionError: The table cannot be read for a person, or nobody is in the call.
+            LookupError: The configured subject column is not a column of the table.
+        """
+        if not self.cfg.subject_columns or key in self.cfg.shared_tables:
+            return []
+        column = self.cfg.subject_columns.get(key)
+        if column is None:
+            raise PermissionError(f"table {key!r} is not available; use list_tables")
+        if not subject:
+            raise PermissionError(
+                f"table {key!r} is read only for a person, and none is in this call"
+            )
+        if column not in t.c:
+            raise LookupError(f"the subject column {column!r} of {key} does not exist")
+        return [t.c[column] == subject]
+
+    def for_subject(self, subject: str | None) -> Any:
+        """This connector for one person's calls (itself when no table is limited to a person).
+
+        Returns:
+            A tool source for the toolbox.
+        """
+        return SubjectSql(self, subject) if self.cfg.subject_columns else self
+
     # ── tools ────────────────────────────────────────────────────────────────────────────────────
 
     def tools(self) -> list[McpTool]:
@@ -358,23 +431,32 @@ class SqlConnector(Connector):
                 await conn.rollback()
         return [{k: _plain(v) for k, v in r.items()} for r in rows]
 
-    async def run(self, tool_name: str, args: dict[str, Any]) -> Any:
+    async def run(self, tool_name: str, args: dict[str, Any], subject: str | None = None) -> Any:
         """Run a tool.
+
+        Args:
+            tool_name: The tool.
+            args: Its arguments.
+            subject: The person the call is for (``subject_columns`` limits tables to their rows).
 
         Returns:
             Its result.
 
         Raises:
             ValueError: An unknown function, or no metric.
+            PermissionError: A table limited to a person read without one.
         """
         if tool_name == "list_tables":
             return [
                 {"table": k, "columns": [c.name for c in t.c if c.name not in self._hidden(k)]}
                 for k, t in (await self.tables()).items()
+                if self.readable(k)
             ]
         if tool_name == "describe_table":
             key = str(args.get("table"))
             t = await self.table(key)
+            if not self.readable(key):
+                raise PermissionError(f"table {key!r} is not available; use list_tables")
             return {
                 "table": key,
                 "columns": [
@@ -389,7 +471,8 @@ class SqlConnector(Connector):
             t = await self.table(key)
             names = args.get("columns") or [c.name for c in t.c if c.name not in self._hidden(key)]
             cols = [self._column(t, key, str(c)) for c in names]
-            stmt = sa.select(*cols).where(*self._where(t, key, args.get("filters")))
+            scope = self._scope(t, key, subject)
+            stmt = sa.select(*cols).where(*self._where(t, key, args.get("filters")), *scope)
             for o in args.get("order_by") or []:
                 col = self._column(t, key, str(o.get("column")))
                 stmt = stmt.order_by(col.desc() if o.get("desc") else col.asc())
@@ -399,6 +482,7 @@ class SqlConnector(Connector):
         if tool_name == "aggregate":
             key = str(args.get("table"))
             t = await self.table(key)
+            scope = self._scope(t, key, subject)
             groups = [self._column(t, key, str(g)) for g in args.get("group_by") or []]
             metrics: list[Any] = []
             for i, mt in enumerate(args.get("metrics") or []):
@@ -412,7 +496,9 @@ class SqlConnector(Connector):
                 metrics.append(expr.label(f"{fn}_{mt.get('column') or 'rows'}_{i}"))
             if not metrics:
                 raise ValueError("ask for at least one metric")
-            stmt = sa.select(*groups, *metrics).where(*self._where(t, key, args.get("filters")))
+            stmt = sa.select(*groups, *metrics).where(
+                *self._where(t, key, args.get("filters")), *scope
+            )
             if groups:
                 stmt = stmt.group_by(*groups).order_by(*groups)
             rows = await self._read(stmt.limit(self.cfg.row_limit + 1))
@@ -420,11 +506,17 @@ class SqlConnector(Connector):
         if tool_name.startswith("query_"):
             q = self.cfg.queries[tool_name.removeprefix("query_")]
             params = {p: _coerce(args.get(p), t) for p, t in q.params.items()}
+            if self.cfg.subject_columns:
+                if not subject:
+                    raise PermissionError(
+                        "this query is run only for a person, and none is in this call"
+                    )
+                params["subject"] = subject
             rows = await self._read(sa.text(q.sql), params)
             return {"rows": rows[: self.cfg.row_limit], "more": len(rows) > self.cfg.row_limit}
-        return await self._write(tool_name, args)
+        return await self._write(tool_name, args, subject)
 
-    async def _write(self, tool_name: str, args: dict[str, Any]) -> Any:
+    async def _write(self, tool_name: str, args: dict[str, Any], subject: str | None) -> Any:
         key = str(args.get("table"))
         if not self.cfg.writes or key not in self.cfg.write_tables:
             raise PermissionError(f"writing to {key!r} is not allowed")
@@ -434,14 +526,20 @@ class SqlConnector(Connector):
             self._column(t, key, k)
         if not values:
             raise ValueError("give some values")
+        scope = self._scope(t, key, subject)
+        column = self.cfg.subject_columns.get(key) if scope else None
+        if column is not None and column in values and values[column] != subject:
+            raise PermissionError(f"{column!r} of {key} is the person's own: it cannot be changed")
         async with self.engine().begin() as conn:
             if tool_name == "insert_row":
+                if column is not None:
+                    values[column] = subject
                 await conn.execute(sa.insert(t).values(**values))
                 return {"inserted": 1}
             where = self._where(t, key, args.get("filters"))
             if not where:
                 raise ValueError("an update needs filters")
-            res = await conn.execute(sa.update(t).where(*where).values(**values))
+            res = await conn.execute(sa.update(t).where(*where, *scope).values(**values))
             return {"updated": int(getattr(res, "rowcount", 0) or 0)}
 
 
@@ -457,3 +555,35 @@ def _coerce(value: Any, kind: str) -> Any:
     if kind == "date":
         return date.fromisoformat(str(value)[:10])
     return str(value)
+
+
+class SubjectSql:
+    """A SQL connector whose tables are limited to one person's rows: what the toolbox calls."""
+
+    def __init__(self, connector: SqlConnector, subject: str | None) -> None:
+        """Bind.
+
+        Args:
+            connector: The connector.
+            subject: The person (None when nobody is in the loop: limited tables are refused).
+        """
+        self.connector = connector
+        self.subject = subject
+        self.name = connector.name
+
+    async def list_tools(self) -> list[McpTool]:
+        """The connector's tools.
+
+        Returns:
+            Tools.
+        """
+        return await self.connector.list_tools()
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
+        """Call a tool for the person.
+
+        Returns:
+            The result.
+        """
+        c = self.connector
+        return await c.call_with(name, arguments, lambda n, a: c.run(n, a, self.subject))

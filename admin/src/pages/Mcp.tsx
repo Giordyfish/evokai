@@ -331,6 +331,12 @@ function Detail({
                     <code>writes</code>
                     {t('mcp.configHint3')}
                     {Object.keys(((kinds.find((k) => k.kind === connector)?.schema ?? {}) as { properties?: object }).properties ?? {}).join(', ') || t('mcp.seeDocs')}
+                    {!DELEGATED_CONNECTORS.includes(connector) && (
+                      <>
+                        <br />
+                        {t('mcp.sharedCredential')}
+                      </>
+                    )}
                   </>
                 }
               >
@@ -457,6 +463,9 @@ function Detail({
 }
 
 /** A starting configuration per connector (docs/connectors has every key). */
+/** Connectors that act as each person, with their own connection (the others share the application's credential). */
+const DELEGATED_CONNECTORS = ['microsoft_365', 'google_workspace']
+
 const CONNECTOR_EXAMPLES: Record<string, string> = {
   sql: JSON.stringify({ dsn_env: 'SHOP_DATABASE_URL', tables: ['public.orders', 'public.books'], hidden_columns: { 'public.orders': ['email'] }, row_limit: 100 }, null, 2),
   openapi: JSON.stringify({ spec_url: 'https://api.example.com/openapi.json', operations: ['getOrder', 'listOrders'], auth: { header: 'Authorization', prefix: 'Bearer ', secret_env: 'SHOP_API_KEY' } }, null, 2),

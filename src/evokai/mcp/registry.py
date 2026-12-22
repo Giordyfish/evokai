@@ -250,6 +250,10 @@ class McpRegistry:
             bind = getattr(source, "bind", None)
             if bind is not None and self.connections is not None:
                 return bind(self.connections, server.application_id, subject), key
+            for_subject = getattr(source, "for_subject", None)
+            if for_subject is not None:
+                # A SQL connector whose tables are limited to the person's rows.
+                return for_subject(subject), key
             return source, key
         return self._client(server, credential)
 

@@ -747,6 +747,7 @@ export const en = {
   'mcp.configHint2': ' name environment variables of the service. Read-only unless ',
   'mcp.configHint3': ' is true; tools that write always ask the user to confirm. Keys: ',
   'mcp.seeDocs': 'see docs/connectors',
+  'mcp.sharedCredential': 'This connector acts with the application\'s own credential, the same for every person: anyone who may use the agent reaches all the data it allows. For SQL, subject_columns limits a table to the rows of the person the turn is for.',
   'mcp.endpoint': 'Endpoint',
   'mcp.auth': 'Authentication',
   'mcp.timeout': 'Timeout',

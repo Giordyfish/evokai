@@ -17,6 +17,18 @@ itself, enabled by configuration.
 The last two are **delegated**: each person connects their own account (OAuth with PKCE) and the tools act as them,
 with their permissions; the others act with the application's own credentials.
 
+### One credential for everyone
+
+`sql`, `openapi`, `google_drive`, `microsoft_files` and `imap` act with the application's credential, the same for every
+person who talks to the agent. They do **not** narrow what they return to that person: anyone who may use the agent can
+ask for every row of an allowed table, every allowed operation, every file of an allowed folder, every message of an
+allowed mailbox folder. Give them only data every user of the application may see, or limit them:
+
+- `sql`: `subject_columns` limits a table to the rows of the person the turn is for (the session's subject), on every
+  read and write, and refuses tables without one unless they are in `shared_tables` ([sql.md](sql.md#rows-of-one-person)).
+- The others have no per-person filter: point them at data that is not personal, or use a delegated connector or your
+  own MCP server called with the person's credential (`auth: forward_user`).
+
 ## Enable one
 
 In the application's config file, a connector is an MCP server with `connector` and `config` instead of `url`:

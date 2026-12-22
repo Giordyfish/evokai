@@ -58,8 +58,10 @@ you connect.
 Governance is not a plug-in in Evokai: every request goes through it.
 
 - **The agent is the user.** Your tools are called over MCP with the signed-in user's own credential, and filtered
-  per user, so an agent can never see or do more than that person. Tools that change data stop the turn and wait for
-  the user's confirmation.
+  per user, so an agent sees and does only what that person may. Ready connectors that act with the application's own
+  credential (SQL, OpenAPI, Drive, SharePoint, IMAP) reach the same data for every person unless you limit them (for
+  SQL, `subject_columns`); see [connectors](docs/connectors/README.md#one-credential-for-everyone). Tools that change
+  data stop the turn and wait for the user's confirmation.
 - **Each application gets explicit grants**: which models, tools, skills, voice, channels and code
   execution its agents may use, each with its own keys and caps. Anything not granted is off.
 - **Budgets that hold.** Hard caps per application and defaults per user, by month and by day, enforced before every

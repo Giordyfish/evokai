@@ -745,6 +745,7 @@ export const it: Messages = {
   'mcp.configHint2': " indicano variabili d'ambiente del servizio. Sola lettura se ",
   'mcp.configHint3': " non è true; gli strumenti che scrivono chiedono sempre conferma all'utente. Chiavi: ",
   'mcp.seeDocs': 'vedi docs/connectors',
+  'mcp.sharedCredential': "Questo connettore usa la credenziale dell'applicazione, la stessa per ogni persona: chiunque possa usare l'agente raggiunge tutti i dati che consente. Per SQL, subject_columns limita una tabella alle righe della persona per cui gira il turno.",
   'mcp.endpoint': 'Endpoint',
   'mcp.auth': 'Autenticazione',
   'mcp.timeout': 'Timeout',
