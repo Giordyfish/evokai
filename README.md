@@ -42,7 +42,7 @@ you connect.
 
 | | |
 | --- | --- |
-| ⚙️ **The agent backend** | The runtime and the API: model calls with fallbacks, your app's tools over MCP, confirmations, memory, knowledge bases, skills, code execution, voice, streaming with replay after a reconnect. Your app does not run any of it. |
+| ⚙️ **The agent backend** | The runtime and the API: model calls with fallbacks, your app's tools over MCP, confirmations, memory, knowledge bases, skills, code execution, voice, streaming with numbered events a reloaded page replays. Your app does not run any of it. |
 | 💬 **The interface** | `<evokai-chat>`, a launcher and a chat panel with tool activity, charts, confirmations, history, dictation and voice mode, and `<evokai-voice>`, a full-screen voice stage. One HTML tag in your page, themable, with React wrappers. Or a headless client (TypeScript, Python) if you draw your own. |
 | 🪄 **The admin console** | A web GUI for everything: applications, agents and their versions, what each app may use, MCP servers, connectors, skills, knowledge, channels, workflows, keys and limits, with a playground to try an agent before it ships. No YAML needed (YAML still works for infrastructure as code). |
 | 🛡️ **Governance** | Agents act as the signed-in user, per-app grants, confirmation before changes, hard budgets, data residency, a security layer, evals, SSO with roles and an audit log, compliance packs. [Below](#governance-built-in), in detail. |
@@ -162,7 +162,8 @@ flowchart LR
    `subject`) and an agent.
 2. The browser talks to Evokai directly with that token: text over SSE, voice in the browser or over WebRTC.
 3. Each turn runs the agent: model calls with fallbacks, your tools through MCP with the user's own credential,
-   confirmations, budgets. Events stream back numbered, so a reconnecting client replays what it missed.
+   confirmations, budgets. Events stream back numbered, so a reloaded page replays what was already shown. Closing
+   the stream stops the turn (the person pressed stop or left), so a dropped connection ends the answer there.
 
 ## Quick start
 
