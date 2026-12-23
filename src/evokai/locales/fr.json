@@ -38,6 +38,7 @@
     "channel.cancelled": "Annulé.",
     "channel.connect": "Connecter {provider}",
     "channel.connectText": "Pour cela, j’ai besoin d’accéder à votre compte {provider}. Connectez-le, puis redemandez-moi.",
+    "channel.connected": "{provider} est connecté. Vous pouvez me redemander maintenant.",
     "channel.unknownUser": "Je ne peux pas vous répondre ici : votre compte n’est pas activé pour cet assistant.",
     "channel.tooMany": "Trop de messages en peu de temps. Réessayez plus tard.",
     "channel.notAvailable": "L’assistant n’est pas disponible sur ce canal."

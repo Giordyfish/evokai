@@ -2320,6 +2320,52 @@
         "title": "Connection",
         "type": "object"
       },
+      "ConnectionComplete": {
+        "description": "Confirm a connection with the code the callback gave the browser.",
+        "properties": {
+          "code": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ConnectionComplete",
+        "type": "object"
+      },
+      "ConnectionDone": {
+        "description": "The connection the code confirmed.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "title"
+        ],
+        "title": "ConnectionDone",
+        "type": "object"
+      },
       "ConnectionStart": {
         "description": "Start connecting a provider.",
         "properties": {
@@ -18551,6 +18597,67 @@
           }
         },
         "summary": "Disconnect",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/agent/v1/session/connections/{provider}/complete": {
+      "post": {
+        "description": "Confirm a connection: the code the callback handed to the browser that came back.\n\nThe provider's tokens wait for this call, under the person who started the connection, so a\nlink opened by someone else connects nothing. The browser client posts it on its own (the\ncallback page messages the window that opened it, or puts it in ``returnTo``'s fragment as\n``evokaiConnection=<provider>:<code>``).\n\nReturns:\n    provider, title, account.\n\nRaises:\n    BadRequest: No connection of this person waits for this code (``confirm``).",
+        "operationId": "complete_connection_agent_v1_session_connections__provider__complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "microsoft365",
+                "google",
+                "github",
+                "linear",
+                "notion",
+                "slack"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionComplete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDone"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete Connection",
         "tags": [
           "connections"
         ]

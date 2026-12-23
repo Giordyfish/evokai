@@ -5021,6 +5021,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/session/connections/{provider}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Connection
+         * @description Confirm a connection: the code the callback handed to the browser that came back.
+         *
+         *     The provider's tokens wait for this call, under the person who started the connection, so a
+         *     link opened by someone else connects nothing. The browser client posts it on its own (the
+         *     callback page messages the window that opened it, or puts it in ``returnTo``'s fragment as
+         *     ``evokaiConnection=<provider>:<code>``).
+         *
+         *     Returns:
+         *         provider, title, account.
+         *
+         *     Raises:
+         *         BadRequest: No connection of this person waits for this code (``confirm``).
+         */
+        post: operations["complete_connection_agent_v1_session_connections__provider__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/session/connections/{provider}/start": {
         parameters: {
             query?: never;
@@ -6589,6 +6620,26 @@ export interface components {
              * @enum {string}
              */
             status: "connected" | "expired" | "not_connected";
+            /** Title */
+            title: string;
+        };
+        /**
+         * ConnectionComplete
+         * @description Confirm a connection with the code the callback gave the browser.
+         */
+        ConnectionComplete: {
+            /** Code */
+            code: string;
+        };
+        /**
+         * ConnectionDone
+         * @description The connection the code confirmed.
+         */
+        ConnectionDone: {
+            /** Account */
+            account?: string | null;
+            /** Provider */
+            provider: string;
             /** Title */
             title: string;
         };
@@ -15819,6 +15870,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_connection_agent_v1_session_connections__provider__complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "microsoft365" | "google" | "github" | "linear" | "notion" | "slack";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionComplete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDone"];
+                };
             };
             /** @description Validation Error */
             422: {

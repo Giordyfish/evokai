@@ -27,6 +27,8 @@ from evokai.models import (
     ComplianceProfile,
     ComplianceSnapshot,
     Connection,
+    ConnectionComplete,
+    ConnectionDone,
     ConnectionStart,
     ConnectionStarted,
     ConnectorKind,
@@ -595,6 +597,15 @@ def session_connection_start(provider: str, return_to: str | None) -> Call[Conne
         f"/v1/session/connections/{seg(provider)}/start",
         one(ConnectionStarted),
         body=ConnectionStart(return_to=return_to).model_dump(by_alias=True, exclude_none=True),
+    )
+
+
+def session_connection_complete(provider: str, code: str) -> Call[ConnectionDone]:
+    return Call(
+        "POST",
+        f"/v1/session/connections/{seg(provider)}/complete",
+        one(ConnectionDone),
+        body=ConnectionComplete(code=code).model_dump(by_alias=True),
     )
 
 

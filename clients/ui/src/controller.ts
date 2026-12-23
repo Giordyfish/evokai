@@ -447,31 +447,48 @@ export class Controller {
   }
 
   /**
-   * Connect a provider: the provider opens in a new window (opened at once, so the browser allows it) and the
-   * connections are read again when it closes or the page gets the focus back. Rejects when the service refused.
+   * Connect a provider: the provider opens in a new window (opened at once, so the browser allows it). Its return
+   * page hands this page a one-time code, confirmed here with this session (a link opened by someone else connects
+   * nothing); the window then closes and the connections are read again. They are also read again when the window
+   * closes or the page gets the focus back. Rejects when the service refused to start.
    */
   async connect(provider: ConnectionProvider): Promise<void> {
     const win = typeof window !== 'undefined' ? window.open('about:blank', '_blank', 'popup,width=520,height=700') : null
     this.patch({ connecting: provider })
+    let started: { authorizeUrl: string }
     try {
-      const started = await this.session.startConnection(provider)
-      if (win && !win.closed) win.location.href = started.authorizeUrl
-      else if (typeof window !== 'undefined') window.open(started.authorizeUrl, '_blank', 'noopener')
+      started = await this.session.startConnection(provider)
     } catch (e) {
       win?.close()
       this.patch({ connecting: null })
       throw e
     }
+    if (typeof window === 'undefined') return
+    const onMessage = (e: MessageEvent) => {
+      const got = this.session.connectionCode(e)
+      if (got?.provider !== provider) return
+      window.removeEventListener('message', onMessage)
+      void this.session
+        .completeConnection(provider, got.code)
+        .catch(() => 0)
+        .finally(() => {
+          win?.close()
+          void this.readConnections()
+        })
+    }
+    window.addEventListener('message', onMessage)
+    if (win && !win.closed) win.location.href = started.authorizeUrl
+    else window.open(started.authorizeUrl, '_blank')
     const done = () => {
       clearInterval(timer)
-      if (typeof window !== 'undefined') window.removeEventListener('focus', done)
+      window.removeEventListener('focus', done)
       this.patch({ connecting: null })
       void this.readConnections()
     }
     const timer = setInterval(() => {
       if (!win || win.closed) done()
     }, 800)
-    if (typeof window !== 'undefined') window.addEventListener('focus', done, { once: true })
+    window.addEventListener('focus', done, { once: true })
   }
 
   /** Disconnect a provider (the person's tokens are deleted). */

@@ -38,6 +38,7 @@
     "channel.cancelled": "Cancelado.",
     "channel.connect": "Conectar {provider}",
     "channel.connectText": "Para hacerlo necesito acceso a tu cuenta de {provider}. Conéctala y vuelve a pedírmelo.",
+    "channel.connected": "{provider} está conectado. Ya puedes volver a pedírmelo.",
     "channel.unknownUser": "No puedo responderte aquí: tu cuenta no está habilitada para este asistente.",
     "channel.tooMany": "Demasiados mensajes en poco tiempo. Inténtalo más tarde.",
     "channel.notAvailable": "El asistente no está disponible en este canal."

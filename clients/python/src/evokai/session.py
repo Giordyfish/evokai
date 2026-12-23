@@ -44,6 +44,7 @@ from evokai.events import (
 from evokai.models import (
     Attachment,
     Connection,
+    ConnectionDone,
     ConnectionStarted,
     HistoryMessage,
     Memory,
@@ -835,6 +836,14 @@ class EvokaiSession(_SessionBase):
         """
         return self._transport.send(calls.session_connection_start(provider, return_to), self.token)
 
+    def complete_connection(self, provider: str, code: str) -> ConnectionDone:
+        """Confirm a connection with the code its return page handed back (only this session can).
+
+        Returns:
+            The connection: provider, title, account.
+        """
+        return self._transport.send(calls.session_connection_complete(provider, code), self.token)
+
     def disconnect(self, provider: str) -> None:
         """Disconnect a provider: the person's tokens are deleted."""
         self._transport.send(calls.session_disconnect(provider), self.token)
@@ -1261,6 +1270,16 @@ class AsyncEvokaiSession(_SessionBase):
         """
         return await self._transport.send(
             calls.session_connection_start(provider, return_to), self.token
+        )
+
+    async def complete_connection(self, provider: str, code: str) -> ConnectionDone:
+        """Confirm a connection with the code its return page handed back (only this session can).
+
+        Returns:
+            The connection: provider, title, account.
+        """
+        return await self._transport.send(
+            calls.session_connection_complete(provider, code), self.token
         )
 
     async def disconnect(self, provider: str) -> None:

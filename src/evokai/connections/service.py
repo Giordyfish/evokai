@@ -28,8 +28,11 @@ Every provider is data (``evokai.connections.providers``): the service has no pr
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -56,6 +59,21 @@ STATE_TTL = 600
 REFRESH_EARLY = timedelta(seconds=90)
 """Refresh an access token this long before it expires."""
 CALLBACK_PATH = "/v1/oauth/callback"
+PENDING_TTL = 600
+"""Seconds a finished authorization waits for the person who started it to confirm it."""
+PENDING_TRIES = 5
+"""Wrong confirmation codes after which a waiting authorization is dropped."""
+CHANNEL_CODE = re.compile(r"^\s*(\d{4})[\s-]?(\d{4})\s*$")
+"""A channel's confirmation code as a person types it back: eight digits, maybe split in two."""
+
+
+def _pending_key(application_id: str, subject: str, provider_id: str) -> str:
+    who = hashlib.sha256(subject.encode()).hexdigest()[:32]
+    return f"oauth:pending:{application_id}:{who}:{provider_id}"
+
+
+def _digest(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
 
 
 class ProviderRefused(AppError):
@@ -419,6 +437,7 @@ class ConnectionService:
             "c": conversation_id,
             "t": return_to,
             "e": expires,
+            "w": via,
         }
         await self.shared.set(f"oauth:state:{state}", json.dumps(flow), STATE_TTL)
         p = s.provider
@@ -441,10 +460,19 @@ class ConnectionService:
         }
 
     async def callback(self, state: str, code: str | None, error: str | None) -> dict[str, Any]:
-        """Finish a connection: trade the code for tokens and keep them encrypted.
+        """Take the provider's answer: trade the code for tokens and hold them for confirmation.
+
+        The tokens are not the person's yet. Whoever completes the provider's page is not known
+        here (this address carries no session), so a link started by one person and opened by
+        another would otherwise connect the second one's account to the first. The tokens wait,
+        encrypted, for ``PENDING_TTL`` seconds under the person who started the flow, with a
+        one-time code that only the browser which came back here holds: the application that
+        opened the window confirms it with its own session (``complete``), and a channel's
+        person types the eight digits back in their own conversation (``complete_from_channel``).
 
         Returns:
-            provider, title, account, returnTo.
+            provider, title, account, returnTo, code, channel (whether the code is typed back in
+            a channel), origins (the application's, for the page's message to its opener).
 
         Raises:
             BadRequest: An unknown, used or expired state, or the person declined.
@@ -480,25 +508,97 @@ class ConnectionService:
             raise ProviderRefused(f"{provider.title} did not return a token.")
         granted = _granted(tokens) or s.scopes()
         account = _account(tokens) or await self._account_of(provider, str(tokens["access_token"]))
-        await self.repo.put(
-            flow["a"],
-            flow["s"],
-            provider.id,
-            account=account,
-            scopes=granted,
-            access=self.keyring.encrypt(str(tokens["access_token"])),
-            refresh=self.keyring.encrypt(str(tokens["refresh_token"]))
+        expires_at = _expires(tokens)
+        channel = (flow.get("w") or "session") != "session"
+        confirm = f"{secrets.randbelow(10**8):08d}" if channel else secrets.token_urlsafe(24)
+        pending = {
+            "h": _digest(confirm),
+            "n": 0,
+            "account": account,
+            "scopes": granted,
+            "access": self.keyring.encrypt(str(tokens["access_token"])),
+            "refresh": self.keyring.encrypt(str(tokens["refresh_token"]))
             if tokens.get("refresh_token")
             else None,
-            expires_at=_expires(tokens),
+            "x": expires_at.isoformat() if expires_at else None,
+        }
+        await self.shared.set(
+            _pending_key(flow["a"], flow["s"], provider.id), json.dumps(pending), PENDING_TTL
         )
-        log.info("connection_made", extra={"provider": provider.id})
+        app = await self.store.applications.get(flow["a"])
+        log.info("connection_authorized", extra={"provider": provider.id, "channel": channel})
         return {
             "provider": provider.id,
             "title": provider.title,
             "account": account,
             "returnTo": flow.get("t"),
+            "code": confirm,
+            "channel": channel,
+            "origins": [o.rstrip("/") for o in (app.allowed_origins if app else None) or []],
         }
+
+    async def complete(
+        self, application_id: str, subject: str, provider_id: str, code: str
+    ) -> dict[str, Any] | None:
+        """Confirm an authorization held by ``callback``: the person's tokens are kept.
+
+        Only the person who started the flow has a waiting authorization, so a code that came
+        back to someone else's browser confirms nothing. After ``PENDING_TRIES`` wrong codes the
+        authorization is dropped.
+
+        Returns:
+            provider, title, account; None when nothing waits or the code is wrong.
+        """
+        if provider_id not in PROVIDERS or not code:
+            return None
+        key = _pending_key(application_id, subject, provider_id)
+        raw = await self.shared.get(key)
+        if not raw:
+            return None
+        pending = json.loads(raw)
+        if not hmac.compare_digest(str(pending.get("h")), _digest(code.strip())):
+            pending["n"] = int(pending.get("n") or 0) + 1
+            if pending["n"] >= PENDING_TRIES:
+                await self.shared.delete(key)
+            else:
+                await self.shared.set(key, json.dumps(pending), PENDING_TTL)
+            log.info("connection_confirm_refused", extra={"provider": provider_id})
+            return None
+        if not await self.shared.take(key):
+            return None
+        provider = PROVIDERS[provider_id]
+        await self.repo.put(
+            application_id,
+            subject,
+            provider.id,
+            account=pending.get("account"),
+            scopes=list(pending.get("scopes") or []),
+            access=str(pending["access"]),
+            refresh=pending.get("refresh"),
+            expires_at=datetime.fromisoformat(pending["x"]) if pending.get("x") else None,
+        )
+        log.info("connection_made", extra={"provider": provider.id})
+        return {"provider": provider.id, "title": provider.title, "account": pending.get("account")}
+
+    async def complete_from_channel(
+        self, application_id: str, subject: str, text: str
+    ) -> dict[str, Any] | None:
+        """A channel message that is a confirmation code: the waiting authorization it confirms.
+
+        Returns:
+            provider, title, account when the message confirmed one; None when the message is not
+            a code, or nothing of this person's waits for it.
+        """
+        found = CHANNEL_CODE.match(text or "")
+        if not found:
+            return None
+        code = found.group(1) + found.group(2)
+        for provider_id in PROVIDERS:
+            if await self.shared.get(_pending_key(application_id, subject, provider_id)):
+                done = await self.complete(application_id, subject, provider_id, code)
+                if done:
+                    return done
+        return None
 
     async def _token_call(
         self, provider: Provider, tenant: str | None, form: dict[str, str]
