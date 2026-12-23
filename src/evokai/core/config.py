@@ -282,6 +282,11 @@ class Settings(BaseSettings):
     see ``evokai.identity.sso.SsoConfig``). The console can override it."""
     sso_client_secret: str | None = None
     """``EVOKAI_SSO_CLIENT_SECRET``: the client secret of ``EVOKAI_SSO``."""
+    connection_idle_days: int = 90
+    """``EVOKAI_CONNECTION_IDLE_DAYS``: a person's connection to a third-party system (Microsoft
+    365, Google, GitHub, Slack) nobody used for this many days is revoked at the provider and
+    deleted; the person connects again when an agent needs it. 0 keeps connections until they are
+    disconnected."""
     audit_ttl_days: int | None = 400
     """Audit log entries are deleted after this many days unless the application sets its own
     (deployment-wide entries always follow this)."""

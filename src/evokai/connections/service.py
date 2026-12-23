@@ -859,6 +859,26 @@ class ConnectionService:
             await self._revoke_at_provider(row, cfg)
         return await self.repo.delete_provider(application_id, provider_id)
 
+    async def purge_idle(self, days: int, now: datetime | None = None) -> int:
+        """Revoke at the provider and delete the connections nobody used for ``days`` days.
+
+        A connection that was never used counts from when it was made. ``days`` 0 keeps them all.
+
+        Returns:
+            How many were deleted.
+        """
+        if days <= 0:
+            return 0
+        cutoff = (now or utcnow()) - timedelta(days=days)
+        deleted = 0
+        while rows := await self.repo.idle(cutoff):
+            for row in rows:
+                await self._revoke_at_provider(row)
+                deleted += await self.repo.delete_id(row.id)
+            if len(rows) < 200:
+                break
+        return deleted
+
     async def forget_subject(self, application_id: str, subject: str) -> int:
         """Erase a subject's connections (revoked at the provider when it can be).
 

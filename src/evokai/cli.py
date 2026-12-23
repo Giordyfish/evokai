@@ -410,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "purge":
         from evokai.services import build_services
 
-        async def purge() -> tuple[int, int, int, int, int, int]:
+        async def purge() -> tuple[int, int, int, int, int, int, int]:
             svc = build_services(settings)
             try:
                 conversations = await svc.store.sessions.purge_expired(
@@ -421,15 +421,20 @@ def main(argv: list[str] | None = None) -> int:
                 entries = await svc.store.audit.purge(settings.audit_ttl_days)
                 documents = await svc.store.knowledge.purge()
                 records = await svc.store.capabilities.purge()
-                return conversations, traces, events, entries, documents, records
+                idle = (
+                    await svc.connections.purge_idle(settings.connection_idle_days)
+                    if svc.connections is not None
+                    else 0
+                )
+                return conversations, traces, events, entries, documents, records, idle
             finally:
                 await svc.close()
 
-        conversations, traces, events, entries, documents, records = asyncio.run(purge())
+        conversations, traces, events, entries, documents, records, idle = asyncio.run(purge())
         sys.stdout.write(
             f"purged {conversations} conversations, {traces} traces, {events} security events, "
             f"{entries} audit entries, {documents} knowledge documents, "
-            f"{records} capability records\n"
+            f"{records} capability records, {idle} idle connections\n"
         )
         return 0
     if args.cmd == "proxy":

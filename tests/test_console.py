@@ -461,6 +461,9 @@ async def test_an_application_created_from_the_console_protects_data_by_default(
     assert app.conversation_ttl_days == 180
     assert app.defaults["memory_mode"] == "ask" and app.defaults["memory_ttl_days"] == 365
     assert app.security["modes"] == {"pii.history": "enforce", "memory.write": "enforce"}
+    region = env.svc.settings.aws_region
+    if region.startswith("eu-"):
+        assert app.residency == {"region": region, "model_regions": ["eu"]}
     # The application set by configuration in the tests keeps what it had.
     test = await env.svc.store.applications.by_slug("test")
     assert test is not None

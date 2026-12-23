@@ -1084,9 +1084,20 @@ def _dpia_criteria(facts: dict[str, Any]) -> list[tuple[str, bool | None, list[s
     g = (facts.get("profile") or {}).get("gdpr") or {}
     q = (facts.get("profile") or {}).get("ai_act") or {}
     answered = bool(g)
+    app = facts.get("application") or {}
+    # Memory keeps what a person said and brings it back: an evaluation of personal aspects
+    # (criterion 1) and a combination with each new conversation (criterion 6), whatever the
+    # profile says. Connections to a person's mail, files or calendar combine data too.
+    memory = (facts.get("grants") or {}).get("memory") and app.get("memoryMode", "on") != "off"
+    connected = any(c.get("granted") for c in facts.get("connections") or [])
+    profiling = bool(q.get("profiling")) if answered or q else None
     return [
         ("innovative", True, ["agent.models"]),
-        ("evaluation", bool(q.get("profiling")) if answered or q else None, ["profile.ai_act"]),
+        (
+            "evaluation",
+            True if memory else profiling,
+            ["profile.ai_act", "grant.memory"] if memory else ["profile.ai_act"],
+        ),
         ("automated", bool(g.get("automated_decisions")) if answered else None, ["profile.gdpr"]),
         (
             "monitoring",
@@ -1101,8 +1112,10 @@ def _dpia_criteria(facts: dict[str, Any]) -> list[tuple[str, bool | None, list[s
         ),
         (
             "matching",
-            bool(facts["mcpServers"]) and bool(facts["knowledgeBases"]),
-            ["mcp.servers", "table.knowledge"],
+            (bool(facts["mcpServers"]) and bool(facts["knowledgeBases"]))
+            or bool(memory)
+            or connected,
+            ["mcp.servers", "table.knowledge", "grant.memory", "grant.connection"],
         ),
         ("vulnerable", bool(g.get("vulnerable_subjects")) if answered else None, ["profile.gdpr"]),
         ("prevents", None, ["profile.gdpr"]),

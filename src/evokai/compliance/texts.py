@@ -2267,6 +2267,10 @@ SOURCES: dict[str, tuple[str, str]] = {
         "Channels: e-mail, Teams, Slack (evokai_channels)",
         "Canali: e-mail, Teams, Slack (evokai_channels)",
     ),
+    "grant.memory": (
+        "Capability grant memory (evokai_grants) and the application's memory mode",
+        "Permesso memoria (evokai_grants) e modalità della memoria dell'applicazione",
+    ),
     "grant.workflow": (
         "Capability grants: workflows (evokai_grants)",
         "Permessi: workflow (evokai_grants)",

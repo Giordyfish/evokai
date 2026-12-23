@@ -334,7 +334,7 @@ async def create_application(body: NewApplication, svc: Svc, request: Request) -
     if await svc.store.applications.by_slug(body.slug, kind=None):
         raise Conflict("An application with this slug already exists.", code="slug_taken")
     fields = privacy.with_privacy_defaults(
-        body.model_dump(exclude={"slug", "name"}, exclude_none=True)
+        body.model_dump(exclude={"slug", "name"}, exclude_none=True), svc.settings.aws_region
     )
     fields["description"] = clean_description(body.description)
     actor = deployment_actor(request, svc)

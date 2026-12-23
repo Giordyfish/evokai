@@ -167,6 +167,30 @@ class ConnectionRepository:
         async with self.db.session() as s:
             return _rowcount(await s.execute(q))
 
+    async def idle(self, cutoff: datetime, limit: int = 200) -> list[m.OAuthConnection]:
+        """Connections last used (or, never used, created) at or before ``cutoff``.
+
+        Returns:
+            Connections, oldest first.
+        """
+        last = sa.func.coalesce(m.OAuthConnection.last_used_at, m.OAuthConnection.created_at)
+        async with self.db.session() as s:
+            q = sa.select(m.OAuthConnection).where(last <= cutoff).order_by(last).limit(limit)
+            return list((await s.execute(q)).scalars().all())
+
+    async def delete_id(self, connection_id: str) -> int:
+        """Delete one connection.
+
+        Returns:
+            How many were deleted (0 or 1).
+        """
+        async with self.db.session() as s:
+            return _rowcount(
+                await s.execute(
+                    sa.delete(m.OAuthConnection).where(m.OAuthConnection.id == connection_id)
+                )
+            )
+
     async def all_of_provider(self, application_id: str, provider: str) -> list[m.OAuthConnection]:
         """Every connection of an application to a provider (to revoke them all).
 

@@ -91,8 +91,15 @@ out of memory. Applications that exist already, and those a configuration file d
 what they have."""
 
 
-def with_privacy_defaults(fields: dict[str, Any]) -> dict[str, Any]:
+def with_privacy_defaults(fields: dict[str, Any], aws_region: str | None = None) -> dict[str, Any]:
     """A new application's fields with the data protection defaults where it set nothing.
+
+    In a deployment whose region is in the EU the application also starts with the EU residency
+    (``model_regions: [eu]``): its models run in the EU unless someone widens it.
+
+    Args:
+        fields: What the caller gave.
+        aws_region: The deployment's region (``EVOKAI_AWS_REGION``).
 
     Returns:
         The fields, the defaults added under what the caller gave.
@@ -106,6 +113,8 @@ def with_privacy_defaults(fields: dict[str, Any]) -> dict[str, Any]:
         **(security.get("modes") or {}),
     }
     out["security"] = security
+    if aws_region and aws_region.startswith("eu-") and not out.get("residency"):
+        out["residency"] = {"region": aws_region, "model_regions": ["eu"]}
     return out
 
 

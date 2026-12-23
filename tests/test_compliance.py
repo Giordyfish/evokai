@@ -353,3 +353,24 @@ async def test_connections_show_up_in_both_packs(env: Env) -> None:
     assert "Posta, calendario e file degli account" in str(gdpr)
     act = str(await _pack(env, "ai-act"))
     assert "the person's own OAuth connection" in act
+
+
+def test_memory_and_connections_meet_the_evaluation_and_matching_criteria() -> None:
+    from evokai.compliance.packs import _dpia_criteria
+
+    base: dict[str, Any] = {
+        "profile": {},
+        "application": {"memoryMode": "off"},
+        "grants": {"memory": True},
+        "connections": [],
+        "mcpServers": [],
+        "knowledgeBases": [],
+    }
+    met = {k: v for k, v, _ in _dpia_criteria(base)}
+    assert met["evaluation"] is None and met["matching"] is False
+    with_memory = {**base, "application": {"memoryMode": "ask"}}
+    met = {k: v for k, v, _ in _dpia_criteria(with_memory)}
+    assert met["evaluation"] is True and met["matching"] is True
+    connected = {**base, "connections": [{"provider": "google", "granted": True}]}
+    met = {k: v for k, v, _ in _dpia_criteria(connected)}
+    assert met["matching"] is True
