@@ -31,7 +31,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Session revocations | `evokai_subject_revocations` | erase or sign-out everywhere | 20 minutes | a keyed hash of the subject only |
 | Knowledge bases: documents, their files and chunks | `evokai_knowledge_*` | the application adds documents | until deleted, or the base's `retention_days` | whatever the documents contain: they belong to the application, not to a subject |
 | Workflow runs: input, output, each step's input and output, approvals (question, summary, who decided) | `evokai_workflow_runs`, `evokai_workflow_steps`, `evokai_workflow_approvals` | a workflow runs | the workflow's `retention_days` after the run started (default 90) | the run's subject when it has one; what its steps read and wrote (masked when `pii.history` is `enforce`) |
-| Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
+| Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, nobody uses it for `EVOKAI_CONNECTION_IDLE_DAYS` (90 days), or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
 | Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the key is revoked | the label, the e-mail |
@@ -128,7 +128,9 @@ the code sandbox, server speech and connections, and the GDPR pack lists every p
 An application created from the console or the operator API starts with the settings GDPR art. 25(2) asks for:
 conversations, traces and bug reports go 180 days after the last message, memory asks the person first
 (`memory_mode: ask`) and memories last 365 days, and `pii.history` and `memory.write` are in `enforce` (identifiers
-are masked in what is stored and kept out of memory). Every value can be changed afterwards. Applications that
+are masked in what is stored and kept out of memory). Every value can be changed afterwards. For personal data of people in the EU, also declare the EU
+residency (`model_regions: [eu]`, [data residency](#data-residency)): it is not a default because it refuses
+self-hosted and test models whose geography nobody states. Applications that
 already exist, and those a configuration file declares, keep what they have: set the same values there.
 
 In production set `EVOKAI_HASH_KEY` to its own value: the keyed hashes of subjects (audit, traces, revocations,
@@ -142,6 +144,7 @@ channel threads) are pseudonymous only while their key is kept apart from the ke
 | Conversations (Evokai storage) | `conversation_ttl_days` | kept; 180 days for an application created from the console or the operator API |
 | Traces (every turn and server run) | `conversation_ttl_days` | as conversations |
 | Bug reports | `conversation_ttl_days` | as conversations |
+| Connections (OAuth tokens) | `EVOKAI_CONNECTION_IDLE_DAYS` from the last use (revoked at the provider, then deleted) | 90 days |
 | Security events | `security_event_ttl_days`, else `EVOKAI_SECURITY_EVENT_TTL_DAYS` | 180 days |
 | Audit log | `audit_ttl_days`, else `EVOKAI_AUDIT_TTL_DAYS` (also for deployment-wide entries); the assistant's application 30 days at least | 400 days |
 | Forwarded credentials | the session token's life | at most 15 minutes |

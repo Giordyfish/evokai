@@ -23,6 +23,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `memory.write` in `enforce`. Existing applications and those declared in configuration are unchanged. Bug reports
   now go with `conversation_ttl_days`. In production Evokai logs `hash_key_shared` while `EVOKAI_HASH_KEY` is not
   set. What to do: nothing; to keep the old behaviour for a new application, change its settings after creating it.
+- Privacy by default, continued: a person's connection nobody used for 90 days is revoked at the
+  provider and deleted (`EVOKAI_CONNECTION_IDLE_DAYS`, 0 keeps them); `evokai purge` does it too. The GDPR pack's DPIA
+  screening counts memory as evaluation and combination of data, and connections as combination of data. What to do:
+  set `EVOKAI_CONNECTION_IDLE_DAYS=0` to keep the old behaviour.
 - Connections: the OAuth callback no longer connects the account by itself. It holds the provider's tokens for ten
   minutes under the person who started, and they become theirs when the starting session confirms with
   `POST /v1/session/connections/{provider}/complete` and the code the callback handed back (a `postMessage` to the window

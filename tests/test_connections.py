@@ -601,3 +601,23 @@ async def test_a_channel_person_types_the_code_back(env: Env, fx: FakeProviders)
     done = await conns.complete_from_channel(app.id, "teams-user", typed)
     assert done is not None and done["provider"] == "microsoft365"
     assert [row.subject for row in await _rows(env)] == ["teams-user"]
+
+
+async def test_connections_nobody_used_for_the_idle_days_are_revoked_and_deleted(
+    env: Env, fx: FakeProviders
+) -> None:
+    await _setup(env)
+    await _connect(env, fx, await _session(env, "u1"), "google")
+    await _connect(env, fx, await _session(env, "u2"), "google")
+    old = utcnow() - timedelta(days=91)
+    async with env.svc.db.session() as db:
+        await db.execute(
+            sa
+            .update(m.OAuthConnection)
+            .where(m.OAuthConnection.subject == "u1")
+            .values(created_at=old, last_used_at=old)
+        )
+    assert await env.svc.connections.purge_idle(0) == 0
+    assert await env.svc.connections.purge_idle(90) == 1
+    assert fx.revoked == ["rt-1"]
+    assert [r.subject for r in await _rows(env)] == ["u2"]

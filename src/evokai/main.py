@@ -129,6 +129,12 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.memories.purge():
                     state["memoriesDeleted"] = n
                     logger.info("memories_purged", extra={"count": n})
+                idle_days = svc.settings.connection_idle_days
+                if svc.connections is not None and (
+                    n := await svc.connections.purge_idle(idle_days)
+                ):
+                    state["connectionsDeleted"] = n
+                    logger.info("idle_connections_purged", extra={"count": n})
                 if n := await svc.store.capabilities.purge():
                     state["capabilityRecordsDeleted"] = n
                     logger.info("capability_records_purged", extra={"count": n})
