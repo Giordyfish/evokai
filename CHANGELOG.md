@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
 ### Added
 
 - Connectors: `subject_columns` on the `sql` connector limits each named table to the rows of the person the turn is
@@ -73,6 +75,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - README: replay after a reload returns what was already shown; closing the stream stops the turn.
 
 ### Security
+
+Advisory [GHSA-487c-fwvg-5cqp](https://github.com/Giordyfish/evokai/security/advisories/GHSA-487c-fwvg-5cqp).
 
 - An MCP tool its server does not annotate `readOnlyHint: true`, a tool without annotations included, now asks for the
   person's confirmation before it runs, in turns, server runs, subagents and workflow steps, as the documentation
