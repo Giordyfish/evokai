@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-24
+
 ### Added
 
 - Privacy: the subject export now also carries reviewers' notes and labels (without the reviewer's name), pending
