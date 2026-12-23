@@ -219,13 +219,15 @@ run did, and confirmations and approvals that wait in the database.
   tag `workflow:<name>`. People see a run's usage only as a share of the monthly cap (`capPct`), never an amount.
 - Tool steps go through the granted toolbox (servers and tools the application is not granted are not there) and the
   policy's tool checks (deny lists, arguments, egress, rate). A tool that changes data (`destructiveHint`, not
-  `readOnlyHint`, or forced to confirm by the policy) runs only after an approval decided by a person, or when the
+  `readOnlyHint: true`, a tool without annotations included, or forced to confirm by the policy) runs only after an approval decided by a person, or when the
   definition marks it `safe: true` **and** the application is granted `workflows.autonomous` (off by default; an
   approval decided by its timeout counts as autonomous too). Servers that act as a signed-in user (`forward_user`)
   cannot be used: a workflow has no user, so give it a server with `auth: secret` or a connector.
 - `notify` calls only https or http addresses on a domain of `EVOKAI_WORKFLOW_NOTIFY_ALLOW` (empty: notify is off),
   resolved to public addresses only and pinned to the checked one, with no redirects and no cookies, as knowledge
   fetching does. With `secret_env` the body is signed like inbound webhooks, and `Idempotency-Key` is the step's key.
+  A `secret_env` (of a `notify` step or a `webhook` trigger) may not name a variable reserved to the deployment
+  (`EVOKAI_*`, cloud and model provider credentials, the same list as connectors): such a definition is refused.
   Secrets come from the environment only.
 - `workflows` (`*`) is itself a grant: revoked, no run starts (403 `workflow_not_granted`).
 - Each run is a trace (kind `workflow`): a `workflow` root and one `step` span per step (kind, outcome, attempt, the

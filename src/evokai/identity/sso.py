@@ -84,6 +84,12 @@ class SsoConfig(BaseModel):
     """``amr`` values that count as multi-factor."""
     label: str = Field(default="Single sign-on", max_length=60)
     """The button of the sign-in page."""
+    unverified_email: bool = False
+    """Let ``allowed_domains``, ``allowed_emails`` and e-mail role rules use an e-mail the provider
+    does not mark verified (no ``email_verified: true``), or ``preferred_username`` when the token
+    has no ``email``. Microsoft Entra ID sends neither ``email_verified`` nor, by default,
+    ``email``: turn it on there for a single tenant whose directory sets those values. Off, such
+    an e-mail is shown but decides nothing (role rules on ``role_claim`` still apply)."""
     redirect_uri: str | None = Field(default=None, max_length=500)
     """Where the provider sends people back; default ``{EVOKAI_PUBLIC_URL}/v1/console/sso/callback``
     or the address the console was reached at."""
@@ -338,10 +344,16 @@ def identity(cfg: SsoConfig, claims: dict[str, Any]) -> Identity:
     email = str(claims.get("email") or claims.get("preferred_username") or "").strip().lower()
     if claims.get("email_verified") is False:
         raise SsoError("email_unverified")
-    domain = email.rsplit("@", 1)[-1] if "@" in email else ""
+    # Only an e-mail the provider vouches for decides who gets in: a missing ``email_verified``
+    # (or a username in its place) is anyone's to write at some providers.
+    verified = bool(claims.get("email")) and claims.get("email_verified") is True
+    trusted = email if verified or cfg.unverified_email else ""
+    domain = trusted.rsplit("@", 1)[-1] if "@" in trusted else ""
+    if (cfg.allowed_domains or cfg.allowed_emails) and not trusted:
+        raise SsoError("email_unverified")
     if (cfg.allowed_domains or cfg.allowed_emails) and not (
         domain in {d.lower().lstrip("@") for d in cfg.allowed_domains}
-        or email in {e.lower() for e in cfg.allowed_emails}
+        or trusted in {e.lower() for e in cfg.allowed_emails}
     ):
         raise SsoError("not_allowed", domain)
     amr = claims.get("amr") or []
@@ -354,8 +366,8 @@ def identity(cfg: SsoConfig, claims: dict[str, Any]) -> Identity:
     for rule in cfg.roles:
         hit = (rule.claim is not None and rule.claim in values) or (
             rule.email is not None
-            and bool(email)
-            and fnmatch.fnmatchcase(email, rule.email.lower())
+            and bool(trusted)
+            and fnmatch.fnmatchcase(trusted, rule.email.lower())
         )
         if hit:
             for app in rule.applications:

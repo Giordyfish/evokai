@@ -8,30 +8,33 @@ model answers without one, and a model on your own machine works through Ollama)
 ```bash
 git clone https://github.com/Giordyfish/evokai && cd evokai
 docker compose up -d --build        # the first build takes a few minutes, once
-docker compose logs evokai          # the console address and the operator key
+docker compose logs evokai          # the console address
+docker compose exec evokai evokai operator-key   # the operator key
 ```
 
-The first start prints, once:
+The first start prints:
 
 ```text
 ========================================================================
   Evokai is ready.
 
   Console:       http://localhost:8787/agent/admin/
-  Operator key:  evk_op_...
-
-  This key is shown only now. Keep it in a password manager: it signs you in to
-  the console and creates applications. Lost it? Run
-  `evokai init --rotate-operator-key` in the service's container.
+  Operator key:  created now. Show it (it is not written to these logs) with
+  `docker compose exec evokai evokai operator-key`
+  and keep it in a password manager: it signs you in to the console and creates
+  applications.
 ========================================================================
 ```
+
+The key never goes to the container's logs, which anyone with access to the Docker host or a log collector can read.
+Lost it? `docker compose exec evokai evokai init --rotate-operator-key` makes a new one and prints it once.
 
 What runs:
 
 | Service | What it is |
 | --- | --- |
 | `postgres` | Postgres 17 with its data in the `evokai-pg` volume. Not published on the host. |
-| `evokai` | The service and its console on port 8787, read-only root, unprivileged, with a health check. It migrates the database at start. |
+| `evokai` | The service and its console on port 8787 of this machine only (`127.0.0.1`, plain HTTP), read-only root, unprivileged, with a health check. It migrates the database at start. |
 
 The token signing key, the encryption key and the operator key are generated on the first start into the
 `evokai-data` volume (`/data/keys.json`, readable by the service only) and reused afterwards. `docker compose down`
@@ -90,6 +93,7 @@ Put the variables in a `.env` file next to `docker-compose.yml` to keep them acr
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EVOKAI_HOST_PORT` | `8787` | The port on your machine |
+| `EVOKAI_HOST_ADDRESS` | `127.0.0.1` | The address the port is published on. `0.0.0.0` reaches it from other machines, over plain HTTP: only on a trusted network, or behind a TLS proxy |
 | `EVOKAI_PUBLIC_URL` | `http://localhost:8787/agent` | Where people reach the API (printed in the first-start message) |
 | `EVOKAI_POSTGRES_PASSWORD` | `evokai-local` | The database password (the database is not published on the host) |
 | `EVOKAI_MODEL_ALLOW` | Bedrock EU, OpenAI, Mistral, Ollama, test | JSON list of `provider:model` patterns |

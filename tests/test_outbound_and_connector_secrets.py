@@ -84,6 +84,27 @@ async def test_public_hosts_pass_private_and_metadata_ones_do_not() -> None:
     await outbound.check("http://evokai/mcp/admin")  # this service's own admin MCP server
 
 
+@pytest.mark.usefixtures("strict")
+async def test_an_ipv4_address_inside_an_ipv6_one_is_judged_as_itself() -> None:
+    # NAT64, IPv4-compatible, 6to4 and Teredo forms reach the IPv4 address they carry where the
+    # network routes them; Python calls most of them global.
+    for ip in (
+        "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254
+        "64:ff9b:1::a9fe:a9fe",
+        "::169.254.169.254",  # IPv4-compatible
+        "2002:a9fe:a9fe::1",  # 6to4
+        "::ffff:169.254.169.254",
+    ):
+        assert outbound.metadata(ip), ip
+        with pytest.raises(outbound.OutboundRefused, match="metadata"):
+            await outbound.check(f"http://[{ip}]/latest/meta-data/")
+    for ip in ("64:ff9b::a00:407", "::10.0.4.7", "2001:0:4136:e378:8000:63bf:f5ff:fbf8"):
+        with pytest.raises(outbound.OutboundRefused):
+            await outbound.check(f"http://[{ip}]/")
+    # A public IPv4 address behind NAT64 is still public.
+    assert outbound.policy().address_allowed("64:ff9b::5db8:d822", "x")
+
+
 async def test_the_operator_allows_private_hosts_and_networks_never_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -151,6 +172,35 @@ async def test_mcp_urls_are_checked_when_saved(env: Env, monkeypatch: pytest.Mon
     r = await env.client.put(
         f"{ADMIN}/mcp-servers/x",
         json={"url": "http://crm.internal.corp/mcp", "auth": "none"},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_a_stored_secret_never_follows_the_server_to_another_address(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(outbound, "_policy", outbound.Policy.of([]))
+    monkeypatch.setattr(outbound, "_resolver", _dns)
+    url = f"{ADMIN}/mcp-servers/x"
+    body = {"url": "https://mcp.partner.example/mcp", "auth": "secret"}
+    r = await env.client.put(url, json={**body, "secret": "s" * 24}, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    # Same scheme, host and port: the secret is kept (a path or the default port written out).
+    for same in ("https://mcp.partner.example/v2/mcp", "https://MCP.partner.example:443/mcp"):
+        r = await env.client.put(url, json={**body, "url": same}, headers=_adm(env))
+        assert r.status_code == 200, (same, r.text)
+    # Another host, port or scheme: the secret must be given again.
+    for other in (
+        "https://api.shop.example/mcp",
+        "https://mcp.partner.example:8443/mcp",
+        "http://mcp.partner.example/mcp",
+    ):
+        r = await env.client.put(url, json={**body, "url": other}, headers=_adm(env))
+        assert r.status_code == 400 and r.json()["error"] == "secret_new_address", (other, r.text)
+    r = await env.client.put(
+        url,
+        json={**body, "url": "https://api.shop.example/mcp", "secret": "t" * 24},
         headers=_adm(env),
     )
     assert r.status_code == 200, r.text

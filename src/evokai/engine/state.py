@@ -59,6 +59,10 @@ class Scope:
     storage: str | None = None
     """Where the conversation is kept (``evokai`` or ``external``); None for a server run, which
     keeps nothing of a conversation for capabilities."""
+    limits: dict[str, Any] | None = None
+    """The session token's caps (``claims.limits``), for calls made on the turn's behalf."""
+    subject_caps: bool = True
+    """Whether the person's caps apply (a server run without ``limits`` leaves them out)."""
 
 
 @dataclass

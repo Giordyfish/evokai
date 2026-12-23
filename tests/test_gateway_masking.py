@@ -691,3 +691,139 @@ async def test_end_to_end_codex_websocket_answers_get_the_values_back(tmp_path: 
         assert got[-1]["response"]["output"][0]["content"][0]["text"] == said
         rows = await s.gate.records()
         assert [(r.outcome, r.output_tokens) for r in rows] == [("forwarded", 2)]
+
+
+# Every string of a request, whatever block or item holds it
+
+
+def test_every_anthropic_block_with_text_is_masked_but_signed_ones_and_bytes() -> None:
+    image = "iVBORw0KGgo" + "A" * 40
+    body = fx.messages_body("look")
+    body["messages"][0]["content"] = [
+        {"type": "text", "text": "look"},
+        {
+            "type": "search_result",
+            "source": f"https://crm.example/{EMAIL}",
+            "title": f"Customer {EMAIL}",
+            "content": [{"type": "text", "text": f"IBAN {IBAN}"}],
+        },
+        {
+            "type": "document",
+            "title": f"Contract of {EMAIL}",
+            "source": {"type": "text", "media_type": "text/plain", "data": "terms"},
+        },
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image}},
+        {
+            "type": "mcp_tool_result",
+            "tool_use_id": "m1",
+            "content": [{"type": "text", "text": SECRET}],
+        },
+        {"type": "some_future_block", "payload": {"note": f"write to {EMAIL}"}},
+    ]
+    body["messages"].insert(
+        1,
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "redacted_thinking", "data": f"opaque {EMAIL}"},
+                {
+                    "type": "mcp_tool_use",
+                    "id": "m1",
+                    "name": "crm",
+                    "server_name": "crm",
+                    "input": {EMAIL: 3331234567, "iban": IBAN},
+                },
+            ],
+        },
+    )
+    body["messages"].append({"role": "user", "content": "thanks"})
+    raw = masking.mask_request("anthropic", body, plan()).body or b""
+    out = json.loads(raw)
+    for value in (IBAN, SECRET, "3331234567"):
+        assert value.encode() not in raw
+    # The signed block and the image's bytes are left exactly as they were.
+    assert out["messages"][1]["content"][0]["data"] == f"opaque {EMAIL}"
+    assert out["messages"][0]["content"][3]["source"]["data"] == image
+    assert raw.count(EMAIL.encode()) == 1
+    # A value used as a key is renamed in place; ids and names are not touched.
+    tool = out["messages"][1]["content"][1]
+    assert [TOKEN.fullmatch(k) is not None for k in tool["input"]] == [True, False]
+    assert (tool["id"], tool["name"]) == ("m1", "crm")
+
+
+def test_every_responses_item_with_text_is_masked_but_reasoning() -> None:
+    body = fx.responses_body("go on")
+    body["input"] += [
+        {"type": "shell_call", "call_id": "s", "action": {"commands": [f"mail {EMAIL}"]}},
+        {"type": "shell_call_output", "call_id": "s", "output": [{"stdout": f"IBAN {IBAN}"}]},
+        {
+            "type": "apply_patch_call",
+            "call_id": "p",
+            "operation": {"type": "update_file", "path": "a.txt", "diff": f"+{SECRET}"},
+        },
+        {"type": "mcp_call", "id": "x", "arguments": json.dumps({"q": EMAIL}), "output": IBAN},
+        {
+            "type": "reasoning",
+            "encrypted_content": "opaque",
+            "summary": [{"type": "summary_text", "text": EMAIL}],
+        },
+    ]
+    raw = masking.mask_request("responses", body, plan()).body or b""
+    for value in (IBAN, SECRET):
+        assert value.encode() not in raw
+    assert raw.count(EMAIL.encode()) == 1  # only inside the signed reasoning item
+    assert json.loads(raw)["input"][-1]["encrypted_content"] == "opaque"
+
+
+def test_the_new_text_starts_from_the_last_user_turn() -> None:
+    # A message the tool puts after the person's (a prefill) does not empty the new text.
+    body = {
+        "messages": [
+            {"role": "user", "content": "old"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": [{"type": "text", "text": f"key {SECRET}"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Sure, "}]},
+        ]
+    }
+    assert checks.anthropic_new_text(body) == f"key {SECRET}\nSure, "
+    responses = {
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "a"}]},
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "b"}],
+            },
+        ]
+    }
+    assert checks.openai_new_text(responses) == "a\nb"
+    blocks = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"type": "search_result", "source": "s", "title": "t", "content": []}],
+            }
+        ]
+    }
+    assert checks.anthropic_new_text(blocks) == "s\nt"
+
+
+async def test_a_trailing_assistant_message_does_not_skip_the_checks(gate: Gate) -> None:
+    await gate.policy({"modes": {"input.secrets": "enforce"}})
+    body = message(f"my key is {SECRET}")
+    body["messages"].append({"role": "assistant", "content": [{"type": "text", "text": "Ok"}]})
+    r = await gate.send(body)
+    assert r.status_code == 451
+    assert gate.up.calls == []
+
+
+async def test_content_the_gateway_cannot_read_is_recorded(gate: Gate) -> None:
+    body = message("what is in this picture?")
+    body["messages"][0]["content"].append({
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"},
+    })
+    r = await gate.send(body)
+    assert r.status_code == 200
+    (e,) = [e for e in await gate.events() if e.control == "gateway.content"]
+    assert (e.rule, e.action, e.details["kinds"]) == ("unread_content", "logged", {"image": 1})

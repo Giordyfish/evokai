@@ -48,10 +48,13 @@ class McpTool:
     def mutating(self) -> bool:
         """Whether the tool changes data (it then needs confirmation).
 
+        MCP annotations are optional: a tool counts as read-only only when its server says so
+        (``readOnlyHint: true``). A tool without annotations may write, so it asks.
+
         Returns:
-            True for destructive or non read-only tools.
+            True unless the tool declares itself read-only and not destructive.
         """
-        return bool(self.destructive) or self.read_only is False
+        return bool(self.destructive) or self.read_only is not True
 
 
 @dataclass

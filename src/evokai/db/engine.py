@@ -363,7 +363,11 @@ class Database:
             connect_args["timeout"] = SQLITE_BUSY_SECONDS
         if settings.database_schema:
             kwargs["execution_options"] = {"schema_translate_map": {None: settings.database_schema}}
-        self.engine: AsyncEngine = create_async_engine(url, connect_args=connect_args, **kwargs)
+        # A statement's bound values (a person's message, a tool result) stay out of the text of
+        # database errors, which reach the logs with their traceback.
+        self.engine: AsyncEngine = create_async_engine(
+            url, connect_args=connect_args, hide_parameters=True, **kwargs
+        )
         if url.startswith("sqlite"):
             event.listen(self.engine.sync_engine, "connect", _sqlite_pragmas)
         elif idle > 0:

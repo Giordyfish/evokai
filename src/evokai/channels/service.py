@@ -375,6 +375,9 @@ class ChannelService:
         except ValueError:
             return "unreadable"
         reason = mail.loop_reason(msg, cfg)
+        if reason == "unauthenticated" and not cfg.authenticated_by:
+            # Nothing to check against: the channel was never told which server to trust.
+            log.warning("channel_mail_unauthenticated", extra={"channelName": rec.name})
         if reason is not None:
             log.info("channel_mail_ignored", extra={"reason": reason, "channelName": rec.name})
             return reason

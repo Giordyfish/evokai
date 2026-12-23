@@ -40,6 +40,21 @@ class LogSettings(BaseSettings):
 _STD_ATTRS = set(vars(logging.LogRecord("", 0, "", 0, "", (), None)).keys())
 
 
+def _masked(key: str, value: Any) -> Any:
+    """A value a formatter writes, masked by the ``pii.logs`` policy unless it is an identifier.
+
+    The filter cleans the record's own fields; what a formatter adds (a traceback, a value turned
+    into text) is masked here, so the final output never carries what the filter could not see.
+
+    Returns:
+        The value, masked or as it was.
+    """
+    # Imported here, as in setup_logging: importing the guard package loads its engine.
+    from evokai.guard.logfilter import mask_output
+
+    return mask_output(value, key)
+
+
 def _extras(record: logging.LogRecord) -> dict[str, Any]:
     return {
         k: v for k, v in record.__dict__.items() if k not in _STD_ATTRS and k not in {"msg", "args"}
@@ -60,16 +75,18 @@ class JsonLineFormatter(logging.Formatter):
             "time": self.formatTime(record, "%Y-%m-%dT%H:%M:%S") + f".{int(record.msecs):03d}Z",
             "level": record.levelname,
             "logger": record.name,
-            "message": msg,
+            "message": _masked("message", msg),
         }
         for k, v in _extras(record).items():
             try:
                 json.dumps(v)
-                payload[k] = v
             except (TypeError, ValueError):
-                payload[k] = str(v)
+                v = str(v)
+            payload[k] = _masked(k, v)
         if record.exc_info:
-            payload["err"] = self.formatException(record.exc_info)
+            payload["err"] = _masked("err", self.formatException(record.exc_info))
+        if record.stack_info:
+            payload["stack"] = _masked("stack", self.formatStack(record.stack_info))
         return json.dumps(payload, ensure_ascii=False)
 
 
@@ -92,10 +109,11 @@ class ColoredConsoleFormatter(logging.Formatter):
             One or more lines.
         """
         color = self.COLORS.get(record.levelname, "")
-        msg = (
+        msg = _masked(
+            "message",
             json.dumps(record.msg, ensure_ascii=False)
             if isinstance(record.msg, (dict, list))
-            else record.getMessage()
+            else record.getMessage(),
         )
         lines = [
             f"{self.CYAN}{self.formatTime(record, '%Y-%m-%d %H:%M:%S')} {color}│{self.RESET} "
@@ -105,16 +123,18 @@ class ColoredConsoleFormatter(logging.Formatter):
         extras = list(_extras(record).items())
         for i, (k, v) in enumerate(extras):
             connector = "└─" if i == len(extras) - 1 else "├─"
-            value = (
+            value = _masked(
+                k,
                 json.dumps(v, ensure_ascii=False, default=str)
                 if isinstance(v, (dict, list))
-                else str(v)
+                else str(v),
             )
             lines.append(f'    {self.DIM}{connector} "{k}": {value}{self.RESET}')
         if record.exc_info:
-            lines.append(
-                f"{self.COLORS['ERROR']}{self.formatException(record.exc_info)}{self.RESET}"
-            )
+            err = _masked("err", self.formatException(record.exc_info))
+            lines.append(f"{self.COLORS['ERROR']}{err}{self.RESET}")
+        if record.stack_info:
+            lines.append(_masked("stack", self.formatStack(record.stack_info)))
         return "\n".join(lines)
 
 

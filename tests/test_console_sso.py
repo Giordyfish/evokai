@@ -241,6 +241,31 @@ async def test_an_operator_changes_agents_but_not_settings_or_security(
     assert put["after"]["instructions"] == "Be brief."
 
 
+async def test_an_operator_cannot_make_or_touch_an_admin_key(env: Env, idp: FakeIdp) -> None:
+    # An admin key acts as the owner: an operator who could mint one would make itself owner.
+    await _sign_in(env, idp, _person("bob@inkwell-books.example", ["test-ops"]))
+    r = await env.client.post("/agent/v1/admin/keys", json={"kind": "adm"}, headers=_app(env))
+    assert r.status_code == 403 and r.json()["error"] == "role"
+    keys = (await env.client.get("/agent/v1/admin/keys", headers=_app(env))).json()["items"]
+    adm = next(k for k in keys if k["kind"] == "adm" and not k["revoked"])
+    base = f"/agent/v1/admin/keys/{adm['id']}"
+    for r in (
+        await env.client.post(f"{base}/rotate", headers=_app(env)),
+        await env.client.patch(base, json={"name": "mine"}, headers=_app(env)),
+        await env.client.delete(base, headers=_app(env)),
+    ):
+        assert r.status_code == 403 and r.json()["error"] == "role", r.text
+    # Its server keys stay an operator's.
+    srv = await env.client.post("/agent/v1/admin/keys", json={"kind": "srv"}, headers=_app(env))
+    assert srv.status_code == 200
+    r = await env.client.post(f"/agent/v1/admin/keys/{srv.json()['id']}/rotate", headers=_app(env))
+    assert r.status_code == 200
+    # The owner still can.
+    await _sign_in(env, idp, _person("cy@inkwell-books.example", ["evokai-owners"]))
+    r = await env.client.post("/agent/v1/admin/keys", json={"kind": "adm"}, headers=_app(env))
+    assert r.status_code == 200, r.text
+
+
 async def test_an_owner_of_every_application_owns_the_deployment(env: Env, idp: FakeIdp) -> None:
     await _sign_in(env, idp, _person("cy@inkwell-books.example", ["evokai-owners"]))
     r = await env.client.patch(
@@ -276,6 +301,20 @@ async def test_an_owner_of_every_application_owns_the_deployment(env: Env, idp: 
             _person("fay@inkwell-books.example", ["test-ops"], email_verified=False),
             "email_unverified",
         ),
+        # An e-mail the provider does not vouch for decides nothing: not the domain allow-list,
+        # not an e-mail role rule (some providers let a person write their own e-mail).
+        (
+            {k: v for k, v in _person("gil@partner.example", []).items() if k != "email_verified"},
+            "email_unverified",
+        ),
+        (
+            {
+                **{k: v for k, v in _person("x", ["test-ops"]).items() if k != "email"},
+                "preferred_username": "gil@partner.example",
+                "email_verified": None,
+            },
+            "email_unverified",
+        ),
     ],
 )
 async def test_sign_ins_that_are_refused(
@@ -287,6 +326,24 @@ async def test_sign_ins_that_are_refused(
 
 async def test_a_partner_domain_gets_its_role_from_the_email(env: Env, idp: FakeIdp) -> None:
     await _sign_in(env, idp, _person("gil@partner.example", []))
+    me = (await env.client.get("/agent/v1/console/me", headers=CONSOLE)).json()
+    assert me["roles"] == {"test": "viewer"}
+
+
+async def test_an_unverified_email_counts_only_when_the_provider_is_trusted_with_it(
+    env: Env, idp: FakeIdp
+) -> None:
+    claims = {
+        **{k: v for k, v in _person("x", []).items() if k not in ("email", "email_verified")},
+        "preferred_username": "gil@partner.example",
+    }
+    assert await _sign_in(env, idp, claims) == "/login?sso_error=email_unverified"
+    # Microsoft Entra ID sends no email_verified: a single-tenant deployment says it trusts it.
+    store = env.svc.store
+    raw = dict(await store.console_settings.get(sso.SETTING) or {})
+    await store.console_settings.put(sso.SETTING, {**raw, "unverified_email": True}, "test")
+    sso.forget_metadata()
+    await _sign_in(env, idp, claims)
     me = (await env.client.get("/agent/v1/console/me", headers=CONSOLE)).json()
     assert me["roles"] == {"test": "viewer"}
 

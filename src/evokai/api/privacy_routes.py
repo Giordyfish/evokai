@@ -97,14 +97,18 @@ async def erase(body: SubjectRequest, svc: Svc, app: App, request: Request) -> d
     who = Who(app.application_id, body.subject)
     # Connections first: Google's refresh tokens are revoked at Google before they are deleted.
     revoked = await svc.connections.forget_subject(app.application_id, body.subject)
+    # Their running turns stop first (on this instance), so none stores a row after the deletion.
+    await svc.turns.stop(await privacy.subject_conversations(svc.store, who), "erased")
     counts, conversations = await privacy.erase_subject(svc.store, who, svc.keyring.hash_key)
+    await svc.auth.forget_revocation(app.application_id, body.subject)
+    # Then once more: what a turn of another instance, or one slower than the wait, stored.
+    again, more = await privacy.erase_subject(svc.store, who, svc.keyring.hash_key, revoke=False)
+    for kind, n in again.items():
+        counts[kind] = counts.get(kind, 0) + n
+    conversations = list(dict.fromkeys([*conversations, *more]))
     if svc.code is not None:
         await svc.code.forget(svc.keyring, app.application_id, body.subject, conversations)
     counts["connections"] = counts.get("connections", 0) + revoked
-    await svc.auth.forget_revocation(app.application_id, body.subject)
-    for conversation_id in conversations:
-        if running := svc.turns.running(conversation_id):
-            running.cancel("erased")
     await audit.record(
         request, app, "privacy.erase", target=_subject(svc, app, body.subject), after=counts
     )

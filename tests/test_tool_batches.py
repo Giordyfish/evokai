@@ -546,7 +546,10 @@ async def test_a_program_in_a_step_runs_alone_between_the_reads(tmp_path: Path) 
         assert list(_returns(env.script.seen[-1][1])) == ["a", "b", "c"]
 
 
-async def test_a_tool_its_server_does_not_mark_read_only_runs_alone(tmp_path: Path) -> None:
+async def test_a_tool_its_server_does_not_mark_read_only_waits_for_the_person(
+    tmp_path: Path,
+) -> None:
+    # MCP annotations are optional: a tool with none may write, so it asks before it runs.
     async with _slow_env(tmp_path) as (env, slow):
         slow.unannotated = {"stock_report"}
         await _batches(env)
@@ -557,16 +560,15 @@ async def test_a_tool_its_server_does_not_mark_read_only_runs_alone(tmp_path: Pa
         )
         tok = await env.token()
         ev = await env.chat(tok["token"], text="Ordini e magazzino?")
-        assert types(ev)[-1] == "done"
-        assert slow.peak == 1
-        assert _tools(ev) == [
-            ("start", "a"),
-            ("done", "a"),
-            ("start", "b"),
-            ("done", "b"),
-            ("start", "c"),
-            ("done", "c"),
-        ]
+        assert ev[-1]["reason"] == "confirm"
+        confirm = next(e for e in ev if e["type"] == "confirm")
+        assert "stock_report" not in [c[0] for c in env.mcp.calls]
+        env.script.add("function:primary", ["Ok."])
+        ev2 = await env.chat(
+            tok["token"], confirm={"actionId": confirm["actionId"], "approve": True}
+        )
+        assert types(ev2)[-1] == "done"
+        assert [c[0] for c in env.mcp.calls][-1] == "stock_report"
 
 
 async def test_a_refused_first_call_does_not_hold_the_others(tmp_path: Path) -> None:

@@ -79,13 +79,38 @@ async def resolve(host: str, port: int) -> list[str]:
     return sorted(found, key=lambda a: (":" in a, a))
 
 
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+"""NAT64 prefixes (RFC 6052 well-known, RFC 8215 local use): the last 32 bits are an IPv4 address
+a NAT64 gateway connects to."""
+
+
 def _ip(text: str) -> Address | None:
+    """An address, with an IPv4 address carried inside an IPv6 one taken out.
+
+    IPv4-mapped (``::ffff:a.b.c.d``), IPv4-compatible (``::a.b.c.d``), NAT64 (``64:ff9b::a.b.c.d``),
+    6to4 and Teredo addresses reach the IPv4 address they carry, where a network routes them:
+    that address is the one judged (Python calls most of these forms global).
+
+    Returns:
+        The address, or None when the text is not one.
+    """
     try:
         addr = ipaddress.ip_address(text.split("%", 1)[0].strip("[]"))
     except ValueError:
         return None
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+    if not isinstance(addr, ipaddress.IPv6Address):
+        return addr
+    if addr.ipv4_mapped is not None:
         return addr.ipv4_mapped
+    raw = int(addr)
+    if raw >> 32 == 0 and raw > 1:
+        return ipaddress.IPv4Address(raw & 0xFFFFFFFF)
+    if any(addr in n for n in _NAT64):
+        return ipaddress.IPv4Address(raw & 0xFFFFFFFF)
+    if addr.sixtofour is not None:
+        return addr.sixtofour
+    if addr.teredo is not None:
+        return addr.teredo[1]
     return addr
 
 
@@ -293,15 +318,37 @@ async def request(
     ips = [] if _own(text) else await check_host(host, _port(text), what)
     if not ips or _ip(host) is not None:
         return await http.request(method, text, follow_redirects=False, **kwargs)
-    ip = ips[0]
+    return await pinned(http, method, text, ips[0], **kwargs)
+
+
+async def pinned(
+    http: httpx.AsyncClient, method: str, url: str, ip: str, **kwargs: Any
+) -> httpx.Response:
+    """Send a request to an address already checked, connecting to that IP (no second lookup).
+
+    The host name stays in ``Host`` and in the TLS server name, so certificates are checked as
+    usual; a name that resolves elsewhere a moment later is never reached.
+
+    Args:
+        http: The client.
+        method: The method.
+        url: The address.
+        ip: One of the addresses its host resolved to, checked.
+        **kwargs: As ``httpx.AsyncClient.request`` (``follow_redirects`` is always off).
+
+    Returns:
+        The response.
+    """
+    parts = urlsplit(url.strip())
+    kwargs.pop("follow_redirects", None)
     netloc = f"[{ip}]" if ":" in ip else ip
     if parts.port:
         netloc += f":{parts.port}"
-    pinned = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+    target = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
     headers = httpx.Headers(kwargs.pop("headers", None))
     headers["Host"] = parts.netloc.rsplit("@", 1)[-1]
     extensions = dict(kwargs.pop("extensions", None) or {})
-    extensions["sni_hostname"] = host
+    extensions["sni_hostname"] = parts.hostname or ""
     auth = kwargs.pop("auth", httpx.USE_CLIENT_DEFAULT)
-    req = http.build_request(method, pinned, headers=headers, extensions=extensions, **kwargs)
+    req = http.build_request(method, target, headers=headers, extensions=extensions, **kwargs)
     return await http.send(req, auth=auth, follow_redirects=False)
