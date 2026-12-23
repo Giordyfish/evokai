@@ -20,13 +20,14 @@ from typing import Annotated, Any, Literal, get_args
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from evokai import audit, policies
+from evokai import audit, policies, privacy
 from evokai.api.deps import console_login, services
 from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
+from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway.checks import initial_policy
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
@@ -522,3 +523,105 @@ async def gateway_usage(
         for r in await svc.store.gateway.recent(a.gateway.id)
     ]
     return {"days": days, **usage, "recent": recent}
+
+
+class PersonRequest(BaseModel):
+    """A data protection request about one person of a gateway: their key, their e-mail, or both.
+
+    In the body, never in the address, so it stays out of access logs.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    key_id: str | None = Field(default=None, min_length=1, max_length=36)
+    """One of the person's keys on the gateway (revoked or not), as the People page lists it."""
+    email: str | None = Field(default=None, min_length=3, max_length=254)
+    """Their work e-mail: their keys on the gateway with that e-mail (or that label), requests and
+    events of the account when the proxy let it through unidentified, and its proxy identity
+    bindings."""
+
+
+async def _person(svc: Services, a: Access, body: PersonRequest) -> gateway_privacy.Person:
+    """The person a request names (400 ``person_missing``, 404 ``unknown_key``).
+
+    Returns:
+        The person.
+
+    Raises:
+        BadRequest: Neither key_id nor email.
+        NotFound: An unknown key and no e-mail.
+    """
+    if not body.key_id and not body.email:
+        raise BadRequest("Name the person by key_id or email.", code="person_missing")
+    p = await gateway_privacy.find(
+        svc.db,
+        a.gateway.id,
+        key_id=body.key_id,
+        email=body.email,
+        deployment=a.login.deployment_owner,
+    )
+    if not p.found:
+        raise NotFound("Unknown key.", code="unknown_key")
+    return p
+
+
+def _person_target(svc: Services, a: Access, body: PersonRequest) -> str:
+    """The person as the audit log names it: a keyed hash, never the key id or the e-mail.
+
+    Returns:
+        ``subject:<hash>``.
+    """
+    who = (body.email or "").strip().lower() or str(body.key_id)
+    return f"subject:{privacy.subject_key(svc.keyring.hash_key, a.gateway.id, who)[:16]}"
+
+
+@one.post("/privacy/export")
+async def export_person(body: PersonRequest, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+    """Everything the gateway keeps about one person (right of access), as JSON (operators).
+
+    Their keys (never the secret), request rows (no content), the gateway's security events that
+    name them and the proxy's identity bindings of their e-mail (a deployment owner reaches those
+    of any e-mail; a gateway's operators, those of their own people). Audited as
+    ``privacy.export`` with a keyed hash of the person.
+
+    Returns:
+        gateway, people, requests, securityEvents, proxyIdentities.
+    """
+    p = await _person(svc, a, body)
+    data = await gateway_privacy.export_person(svc.db, a.gateway, p)
+    await audit.record(
+        request,
+        a.login,
+        "privacy.export",
+        application_id=a.gateway.id,
+        target=_person_target(svc, a, body),
+    )
+    return data
+
+
+@one.post("/privacy/erase")
+async def erase_person(body: PersonRequest, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+    """Erase one person from the gateway (right to erasure, operators). Idempotent.
+
+    Their keys on the gateway are revoked (their requests are refused at once) and lose their
+    label and e-mail; their request rows keep tokens, model and outcome under a random
+    ``erased:`` pseudonym; the gateway's security events lose the person; the proxy's identity
+    bindings of their e-mail are deleted. Audited as ``privacy.erase`` with a keyed hash of the
+    person and the counts.
+
+    Returns:
+        ok, and how many rows of each kind were revoked, de-identified or deleted.
+    """
+    p = await _person(svc, a, body)
+    counts = await gateway_privacy.erase_person(svc.db, a.gateway, p)
+    if counts["people"]:
+        await svc.auth.forget_cached_keys()
+    svc.gateway.forget(a.gateway.id)
+    await audit.record(
+        request,
+        a.login,
+        "privacy.erase",
+        application_id=a.gateway.id,
+        target=_person_target(svc, a, body),
+        after=counts,
+    )
+    return {"ok": True, **counts}

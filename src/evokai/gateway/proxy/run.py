@@ -1,8 +1,10 @@
 """``evokai proxy`` and ``evokai proxy init-ca``.
 
 ``evokai proxy`` refuses to start, with the reason, unless ``EVOKAI_PROXY=on``, the gateway
-module is on and a constrained CA is configured (``EVOKAI_PROXY_CA_KEY``,
-``EVOKAI_PROXY_CA_CERT``). It does not migrate the database: the API does.
+module is on, a constrained CA is configured (``EVOKAI_PROXY_CA_KEY``,
+``EVOKAI_PROXY_CA_CERT``) and a deployment owner recorded the legal checklist
+(``evokai.gateway.proxy.legal``; a proxy that ran before that check existed keeps running, with a
+warning). It does not migrate the database: the API does.
 
 On SIGTERM it drains: it stops accepting connections, lets the open ones finish for
 ``EVOKAI_PROXY_DRAIN_SECONDS``, writes a last heartbeat saying it stopped and exits; a second
@@ -76,7 +78,7 @@ async def serve(settings: Any) -> None:
         Refused: Why the proxy must not start.
     """
     from evokai import policies
-    from evokai.gateway.proxy import status
+    from evokai.gateway.proxy import legal, status
     from evokai.gateway.proxy.engine import Engine
     from evokai.gateway.proxy.service import ProxyService
     from evokai.observability.telemetry import setup_telemetry
@@ -96,6 +98,10 @@ async def serve(settings: Any) -> None:
                 f"the database is not ready for the proxy ({type(e).__name__}): "
                 "run `evokai migrate`"
             ) from e
+        try:
+            await legal.check_start(svc, status.instance_name())
+        except legal.LegalRefused as e:
+            raise Refused(str(e)) from e
         with contextlib.suppress(Exception):
             await policies.load_system(svc.store)
         setup_telemetry(

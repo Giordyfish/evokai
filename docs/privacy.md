@@ -34,7 +34,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, nobody uses it for `EVOKAI_CONNECTION_IDLE_DAYS` (90 days), or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
-| Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the key is revoked | the label, the e-mail |
+| Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the person is [erased](#gateway-people) (a revoked key keeps its label for the audit log) | the label, the e-mail |
 | Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
 | Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
 
@@ -81,10 +81,8 @@ curl -X POST $BASE/v1/privacy/revoke-sessions -H "Authorization: Bearer $SERVER_
   the person stops working immediately. Their running turns on the instance that serves the erase are stopped
   first, and the deletion runs a second time after the first, so a turn that was still storing its last rows (on
   another instance, or slower than the wait of a few seconds) leaves nothing behind. Running it again is harmless.
-- **Gateway people** are not application subjects, so export and erase do not cover them: revoke the person's key on
-  the gateway (their requests are refused at once), and their request rows go with the gateway's
-  `security_event_ttl_days` and their proxy identities 30 days after last seen. To erase sooner, lower the gateway's
-  retention; an export of what a gateway recorded about a person is `GET /v1/admin/gateways/{id}/usage`.
+- **Gateway people** are not application subjects: they have [their own export and erase](#gateway-people), on the
+  gateway.
 - Knowledge bases are the application's documents, not a person's data: erase leaves them. An application that puts
   personal data in a document deletes the document (or sets the base's `retention_days`); deleting a document removes
   its chunks and its file.
@@ -92,6 +90,40 @@ curl -X POST $BASE/v1/privacy/revoke-sessions -H "Authorization: Bearer $SERVER_
 
 With external storage the application erases its own copy of the conversations; Evokai's erase still removes the
 rest.
+
+### Gateway people
+
+A [gateway](gateway.md)'s people are employees, known by their gateway key (its label and their work e-mail) and,
+through the [proxy](gateway-proxy.md), by the company account the providers' answers named. A gateway's operators answer
+their requests with the operator key or a console login; the person travels in the body (`key_id`, one of their keys
+on the gateway as the People page lists it, and/or `email`, their work e-mail), never in the address:
+
+```bash
+curl -X POST $BASE/v1/admin/gateways/dev/privacy/export -H "Authorization: Bearer $OPERATOR_KEY" \
+  -d '{"email": "ada@example.com"}'
+curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Bearer $OPERATOR_KEY" \
+  -d '{"email": "ada@example.com"}'
+```
+
+- **Export**: their keys on the gateway (label, e-mail, dates; never the secret), their request rows (provider,
+  model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, and the
+  proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
+  credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
+  found by its e-mail.
+- **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
+  e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
+  totals stay right; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
+  are deleted (each proxy replica forgets its cached copy within minutes). Running it again is harmless.
+- **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails; a
+  deployment owner (the operator key, or `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on
+  no gateway.
+- Events are found by the person's label as it is now (and their e-mail): events written under a label the person
+  had before a rename keep it, until the gateway's retention removes them.
+- Both are written to the audit log as `privacy.export` and `privacy.erase`, on the gateway, with a keyed hash of the
+  person (and the counts, for an erase).
+
+Without a request, a person's rows go with the gateway's `security_event_ttl_days` and their proxy identities 30
+days after they were last seen.
 
 ## Data residency
 

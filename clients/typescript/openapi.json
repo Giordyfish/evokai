@@ -3698,6 +3698,28 @@
         "title": "KnowledgeDef",
         "type": "object"
       },
+      "LegalRecord": {
+        "additionalProperties": false,
+        "description": "The organisation's statement that it completed the proxy's legal checklist.",
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Items",
+            "type": "array"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "LegalRecord",
+        "type": "object"
+      },
       "LinkSettings": {
         "additionalProperties": false,
         "description": "Links in answers.",
@@ -4536,6 +4558,40 @@
           }
         },
         "title": "PersonChange",
+        "type": "object"
+      },
+      "PersonRequest": {
+        "additionalProperties": false,
+        "description": "A data protection request about one person of a gateway: their key, their e-mail, or both.\n\nIn the body, never in the address, so it stays out of access logs.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          }
+        },
+        "title": "PersonRequest",
         "type": "object"
       },
       "PiiSettings": {
@@ -11777,6 +11833,116 @@
         ]
       }
     },
+    "/agent/v1/admin/gateways/{gateway_id}/privacy/erase": {
+      "post": {
+        "description": "Erase one person from the gateway (right to erasure, operators). Idempotent.\n\nTheir keys on the gateway are revoked (their requests are refused at once) and lose their\nlabel and e-mail; their request rows keep tokens, model and outcome under a random\n``erased:`` pseudonym; the gateway's security events lose the person; the proxy's identity\nbindings of their e-mail are deleted. Audited as ``privacy.erase`` with a keyed hash of the\nperson and the counts.\n\nReturns:\n    ok, and how many rows of each kind were revoked, de-identified or deleted.",
+        "operationId": "erase_person_agent_v1_admin_gateways__gateway_id__privacy_erase_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Erase Person Agent V1 Admin Gateways  Gateway Id  Privacy Erase Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Erase Person",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/privacy/export": {
+      "post": {
+        "description": "Everything the gateway keeps about one person (right of access), as JSON (operators).\n\nTheir keys (never the secret), request rows (no content), the gateway's security events that\nname them and the proxy's identity bindings of their e-mail (a deployment owner reaches those\nof any e-mail; a gateway's operators, those of their own people). Audited as\n``privacy.export`` with a keyed hash of the person.\n\nReturns:\n    gateway, people, requests, securityEvents, proxyIdentities.",
+        "operationId": "export_person_agent_v1_admin_gateways__gateway_id__privacy_export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Export Person Agent V1 Admin Gateways  Gateway Id  Privacy Export Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Person",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
     "/agent/v1/admin/gateways/{gateway_id}/usage": {
       "get": {
         "description": "Tokens through a gateway, per person and per model, and its latest requests.\n\nNever an amount: the traffic is people's own subscriptions. Requests hold no content.\n\nReturns:\n    days, people, models, outcomes, recent (timings, sizes, outcome per request).",
@@ -13736,7 +13902,7 @@
     },
     "/agent/v1/admin/proxy": {
       "get": {
-        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit.\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,\n    with ``warning`` while a proxy runs without it).\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
         "operationId": "proxy_status_agent_v1_admin_proxy_get",
         "responses": {
           "200": {
@@ -13753,6 +13919,72 @@
           }
         },
         "summary": "Proxy Status",
+        "tags": [
+          "gateway proxy"
+        ]
+      }
+    },
+    "/agent/v1/admin/proxy/legal": {
+      "delete": {
+        "description": "Withdraw the record (deployment owners): ``evokai proxy`` refuses its next start.\n\nA running proxy keeps running until it stops. Audited as ``proxy.legal_withdraw``.\n\nReturns:\n    The record, as the status page shows it.",
+        "operationId": "delete_proxy_legal_agent_v1_admin_proxy_legal_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Proxy Legal Agent V1 Admin Proxy Legal Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Proxy Legal",
+        "tags": [
+          "gateway proxy"
+        ]
+      },
+      "put": {
+        "description": "Record that the organisation completed the legal checklist (deployment owners).\n\n``evokai proxy`` starts only once it is recorded (a proxy that ran before this check keeps\nrunning, with a warning, until it is). Who and when are kept, with an audit row\n(``proxy.legal_acknowledge``).\n\nReturns:\n    The record, as the status page shows it.\n\nRaises:\n    BadRequest: An item missing or unknown (``proxy_legal_incomplete``).",
+        "operationId": "put_proxy_legal_agent_v1_admin_proxy_legal_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Proxy Legal Agent V1 Admin Proxy Legal Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Proxy Legal",
         "tags": [
           "gateway proxy"
         ]
