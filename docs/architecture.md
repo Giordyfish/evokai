@@ -335,8 +335,8 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | * | `/v1/workflows/...` | server key | start a run, read or cancel it, list approvals and decide them for the application's users |
 | POST | `/v1/workflow-hooks/{app}/{workflow}` | the webhook's HMAC signature | start a run from an outside system |
 | GET/PUT/DELETE | `/v1/console/sso/config`, `/v1/console/users`, `/v1/console/audit` | deployment owner | the sign-in provider, console users, the whole audit log |
-| GET, POST, DELETE | `/v1/session/connections[/{provider}[/start]]` | session | the person's [connections](connectors/connections.md): list, start (the authorize URL), disconnect |
-| GET | `/v1/oauth/callback` | the provider's redirect (single-use state) | finish a connection |
+| GET, POST, DELETE | `/v1/session/connections[/{provider}[/start]]`, `/v1/session/connections/{provider}/complete` | session | the person's [connections](connectors/connections.md): list, start (the authorize URL), confirm (the callback's code), disconnect |
+| GET | `/v1/oauth/callback` | the provider's redirect (single-use state) | hold a connection's tokens until the starter confirms |
 | GET, DELETE | `/v1/connections[/{provider}]?subject=` | server key | a subject's connections |
 | GET, DELETE | `/v1/admin/connections[/{provider}]` | console role or admin key | providers, connected counts, revoke all |
 | PUT, DELETE | `/v1/admin/connections/{provider}/app` | console role or admin key | the OAuth app of GitHub, Linear, Notion or Slack (client id, write-only secret, writes) |

@@ -26,6 +26,7 @@ from evokai.connections.providers import PERSONAL, PROVIDERS
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from tests.conftest import ORIGIN, Env
+from tests.connection_confirm import confirm
 
 ADMIN = "/agent/v1/admin"
 SECRET = "fake-client-secret-for-tests"  # gitleaks:allow
@@ -189,6 +190,8 @@ async def _connect(env: Env, fake: FakeOAuth, s: dict[str, str], provider: str) 
         "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
     )
     assert cb.status_code == 200, cb.text
+    done = await confirm(env, cb, s, provider)
+    assert done.status_code == 200, done.text
     return q
 
 
@@ -267,7 +270,8 @@ async def test_connect_refresh_reconnect_and_revoke(
     cb = await env.client.get(
         "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
     )
-    assert cb.status_code == 200 and "connected" in cb.text
+    assert cb.status_code == 200 and "authorized" in cb.text
+    assert (await confirm(env, cb, s, provider)).status_code == 200
     assert fake.token_calls[-1][2]["accept"] == "application/json"
     async with env.svc.db.session() as db:
         row = (await db.execute(sa.select(m.OAuthConnection))).scalar_one()

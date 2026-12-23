@@ -2521,6 +2521,13 @@ export type Connection = Omit<Schemas['Connection'], 'provider' | 'status'> & {
 
 /** Where to send the person to connect a provider (`POST /v1/session/connections/{provider}/start`). */
 export type ConnectionStarted = Schemas['ConnectionStarted']
+/** The connection a confirmation code completed. */
+export type ConnectionDone = Omit<Schemas['ConnectionDone'], 'provider'> & { provider: ConnectionProvider }
+/** The code the provider's return page hands back, to confirm with `completeConnection`. */
+export interface ConnectionCode {
+  provider: ConnectionProvider
+  code: string
+}
 
 // ── connections and channels (console) ─────────────────────────────────────────────────────────────────────────
 

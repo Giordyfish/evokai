@@ -1,4 +1,5 @@
-import { EvokaiSession } from '../src/browser/session'
+// @vitest-environment jsdom
+import { connectionCodeFromUrl, EvokaiSession } from '../src/browser/session'
 import { fromStored, initialState, reduce } from '../src/browser/store'
 import { json, mockFetch } from './helpers/fetch'
 
@@ -38,5 +39,28 @@ describe('connections', () => {
       null,
     )
     expect(stored[0]!.parts[1]).toEqual({ kind: 'connect', provider: 'microsoft365', title: 'Microsoft 365' })
+  })
+
+  test('the return page code is read only from the service origin, then confirmed', async () => {
+    const m = mockFetch({
+      'POST /agent/v1/session/connections/google/complete': () =>
+        json({ provider: 'google', title: 'Google Workspace', account: 'ada@example.com' }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    const data = { type: 'evokai.connection', provider: 'google', code: 'c-1' }
+    expect(s.connectionCode(new MessageEvent('message', { data, origin: 'https://evil.test' }))).toBeNull()
+    expect(s.connectionCode(new MessageEvent('message', { data: { type: 'other' }, origin: 'https://agents.test' }))).toBeNull()
+    const got = s.connectionCode(new MessageEvent('message', { data, origin: 'https://agents.test' }))
+    expect(got).toEqual({ provider: 'google', code: 'c-1' })
+    const done = await s.completeConnection(got!.provider, got!.code)
+    expect(done.account).toBe('ada@example.com')
+    expect(m.calls[0]!.body).toEqual({ code: 'c-1' })
+  })
+
+  test('after returnTo the fragment code is read and taken out of the address', () => {
+    expect(connectionCodeFromUrl()).toBeNull()
+    window.history.replaceState(null, '', '/settings?x=1#tab=a&evokaiConnection=microsoft365:abc_-1')
+    expect(connectionCodeFromUrl()).toEqual({ provider: 'microsoft365', code: 'abc_-1' })
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/settings?x=1#tab=a')
   })
 })

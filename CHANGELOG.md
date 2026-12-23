@@ -8,6 +8,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- Connections: the OAuth callback no longer connects the account by itself. It holds the provider's tokens for ten
+  minutes under the person who started, and they become theirs when the starting session confirms with
+  `POST /v1/session/connections/{provider}/complete` and the code the callback handed back (a `postMessage` to the window
+  that opened it, or `#evokaiConnection=<provider>:<code>` in `returnTo`). `@evokai/evokai-ui` does it on its own; an
+  application with its own interface calls `session.connectionCode(event)` and `session.completeConnection(...)`, or
+  `connectionCodeFromUrl()` and `session.completeConnection(...)` after `returnTo`. In Teams and Slack the page shows
+  an eight-digit code that the person sends in their conversation. What to do: update `@evokai/evokai-client` and
+  `@evokai/evokai-ui`; an interface of your own adds the confirmation call.
+
+### Security
+
+- Connections: a link to a provider started by one person and completed by another no longer connects the second
+  person's account to the first one's subject (OAuth connection fixation, CWE-352).
+
 ## [0.14.0] - 2026-12-23
 
 ### Added

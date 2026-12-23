@@ -620,14 +620,22 @@ def test_connections_list_start_and_disconnect(router: respx.MockRouter) -> None
             json={"provider": "google", "authorizeUrl": "https://accounts.test/a", "expiresAt": 9},
         )
     )
+    done = router.post("/v1/session/connections/google/complete").mock(
+        return_value=httpx.Response(
+            200,
+            json={"provider": "google", "title": "Google Workspace", "account": "ada@example.com"},
+        )
+    )
     gone = router.delete("/v1/session/connections/google").mock(return_value=httpx.Response(204))
     with _sync() as s:
         (c,) = s.connections()
         assert c.status == "connected" and c.connected_at == "2026-11-16T10:00:00Z"
         started = s.start_connection("google", "https://app.test/back")
         assert started.authorize_url == "https://accounts.test/a"
+        assert s.complete_connection("google", "c-1").account == "ada@example.com"
         s.disconnect("google")
     assert sent_json(start) == {"returnTo": "https://app.test/back"}
+    assert sent_json(done) == {"code": "c-1"}
     assert gone.called
 
 

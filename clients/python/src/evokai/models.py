@@ -289,6 +289,20 @@ class ConnectionStarted(WireModel):
     expires_at: int
 
 
+class ConnectionComplete(WireModel):
+    """Confirm a connection with the code the callback handed back."""
+
+    code: str
+
+
+class ConnectionDone(WireModel):
+    """The connection a code confirmed."""
+
+    provider: str
+    title: str
+    account: str | None = None
+
+
 class PageContext(WireModel):
     """The page the user is looking at, sent with a message."""
 

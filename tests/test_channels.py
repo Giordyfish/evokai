@@ -854,3 +854,25 @@ def test_without_a_trusted_server_mail_is_ignored_unless_the_from_header_is_trus
         "trust_from_header": True,
     })
     assert mail.loop_reason(mail.parse(raw_mail(authenticated=False), 10_000), trusting) is None
+
+
+async def test_a_connection_code_in_slack_confirms_it_and_runs_no_turn(
+    env: Env, fx: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _channel(env, "slack", "team", SLACK)
+    seen: list[tuple[str, str]] = []
+
+    async def complete_from_channel(app_id: str, subject: str, text: str) -> Any:  # ruff: ignore[unused-async]
+        assert app_id == env.app_id
+        seen.append((subject, text))
+        return (
+            {"provider": "google", "title": "Google", "account": None} if "1234" in text else None
+        )
+
+    monkeypatch.setattr(env.svc.connections, "complete_from_channel", complete_from_channel)
+    assert (await _slack(env, "events", _event("1234 5678"))).status_code == 200
+    posts = [c for c in fx.slack_calls if c[0] == "chat.postMessage"]
+    assert [p[1]["text"] for p in posts] == ["Google is connected. You can ask me again now."]
+    assert seen == [("slack:T1:U1", "1234 5678")]
+    async with env.svc.db.session() as db:
+        assert (await db.execute(sa.select(m.ChannelThread))).first() is None

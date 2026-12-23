@@ -89,21 +89,33 @@ Set **`EVOKAI_PUBLIC_URL`**: the redirect URI is `{EVOKAI_PUBLIC_URL}/v1/oauth/c
 
 - **In the chat panel** (`@evokai/evokai-ui`): when a tool needs a provider the person has not connected, the turn shows
   a «Connect Microsoft 365» card (a `connect` event: `{provider, title, server}`); the button opens the provider in a
-  new window. The panel's **Connections** view lists every provider with its state, account and last use, and a
+  new window, and the panel confirms the connection with its own session when the provider sends the person back. The panel's **Connections** view lists every provider with its state, account and last use, and a
   **Disconnect** button.
 - **From the application's own interface**, with the session token:
 
   ```http
   GET    /v1/session/connections                       → {connections: [{provider, title, status, account, scopes, families, connectedAt, lastUsedAt}]}
   POST   /v1/session/connections/{provider}/start      {returnTo?} → {provider, authorizeUrl, expiresAt}
+  POST   /v1/session/connections/{provider}/complete   {code} → {provider, title, account}
   DELETE /v1/session/connections/{provider}            → 204
   ```
 
-  Open `authorizeUrl` in a popup or a new tab. After the provider, the browser comes back to the callback, which
-  shows «connected, you can close this window» or redirects to `returnTo` (it must be on one of the application's
-  allowed origins). Poll `GET /v1/session/connections` (or refresh it when the window closes).
+  Open `authorizeUrl` in a window your page opens. After the provider, the browser comes back to the callback, which
+  trades the code for the tokens and **holds them**, for ten minutes, under the person who started: they become the
+  person's only when the session that started confirms with `complete`. The code reaches only that browser:
+
+  - without `returnTo`, the callback page posts `{type: "evokai.connection", provider, code}` to the window that
+    opened it (`postMessage`, to the application's allowed origins only). Check that the message's origin is
+    Evokai's, then call `complete` and close the window. The browser client does it with
+    `session.connectionCode(event)` and `session.completeConnection(provider, code)`;
+  - with `returnTo` (one of the application's allowed origins), the browser goes back there with
+    `#evokaiConnection=<provider>:<code>` in the fragment; `connectionCodeFromUrl()` reads it and takes it out of the
+    address; confirm it with `session.completeConnection(...)`.
+
+  Five wrong codes drop the held tokens. Then refresh `GET /v1/session/connections`.
 - **From Teams or Slack** ([channels](../channels/README.md)): the card is a button with the authorize link, made for
-  the person the channel mapped.
+  the person the channel mapped. After the provider, the page shows an eight-digit code that the person sends in
+  their own conversation with the assistant; that message confirms the connection (no turn runs for it).
 - **The application's backend** (server key): `GET /v1/connections?subject=` and
   `DELETE /v1/connections/{provider}?subject=`.
 
@@ -125,7 +137,11 @@ the explicit opt-in.
 
 - **State**: random, single use, valid ten minutes, kept server-side (in the shared state, Redis with several
   instances) together with the application, the subject, the provider, the session's conversation and the PKCE
-  verifier. The browser never sees the verifier; a callback cannot be replayed or bound to another person.
+  verifier. The browser never sees the verifier; a callback cannot be replayed.
+- **The person who finishes is the person who started.** The callback carries no session, so whoever opens a link
+  completes the provider's page. Its tokens therefore wait for a one-time code that only the returning browser holds,
+  confirmed by the session (or the channel conversation) that started the flow: a link sent to someone else connects
+  that person's account to nobody.
 - **PKCE S256** on every flow, and the client secret on the token request (confidential client). The client secret
   of a connector comes from the environment; the OAuth app's secret is encrypted in the database.
 - **Tokens** are encrypted with the deployment's Fernet key (`EVOKAI_ENCRYPTION_KEY`), like MCP secrets; the client
