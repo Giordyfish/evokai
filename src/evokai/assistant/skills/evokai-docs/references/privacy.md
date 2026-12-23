@@ -128,8 +128,9 @@ the code sandbox, server speech and connections, and the GDPR pack lists every p
 An application created from the console or the operator API starts with the settings GDPR art. 25(2) asks for:
 conversations, traces and bug reports go 180 days after the last message, memory asks the person first
 (`memory_mode: ask`) and memories last 365 days, and `pii.history` and `memory.write` are in `enforce` (identifiers
-are masked in what is stored and kept out of memory). In a deployment whose region (`EVOKAI_AWS_REGION`) is in the EU it also starts with the EU residency
-(`model_regions: [eu]`). Every value can be changed afterwards. Applications that
+are masked in what is stored and kept out of memory). Every value can be changed afterwards. For personal data of people in the EU, also declare the EU
+residency (`model_regions: [eu]`, [data residency](#data-residency)): it is not a default because it refuses
+self-hosted and test models whose geography nobody states. Applications that
 already exist, and those a configuration file declares, keep what they have: set the same values there.
 
 In production set `EVOKAI_HASH_KEY` to its own value: the keyed hashes of subjects (audit, traces, revocations,
