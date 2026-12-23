@@ -83,7 +83,8 @@ workflow's or a durable agent step, an e-mail reply) before it is returned, stri
 reads the answer as it is: the browser (session tokens, the OpenAI-compatible API with one) and e-mail replies. A
 leak of the instructions in an answer that was not streamed fails the run with `guard` (400) instead of returning it.
 
-Confirmation of tools that change data (`destructiveHint`, or not `readOnlyHint`) was already enforced by the turn
+Confirmation of tools that change data (`destructiveHint`, or anything but `readOnlyHint: true`, a tool without
+annotations included) was already enforced by the turn
 engine before this layer and stays so: those calls never run without the user's yes, and server runs never get them.
 The tool policy adds tools to that list (`tools.confirm`) and removes tools altogether (`tools.deny`). Ask rules add
 confirmations call by call ([below](#ask-rules)).

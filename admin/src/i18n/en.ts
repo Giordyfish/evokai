@@ -760,7 +760,7 @@ export const en = {
   'mcp.worker': 'Evokai capability worker',
   'mcp.workerHint': 'Only for Evokai’s own capability worker (workers/capability): its calls carry the conversation, the person and the agent, and its model calls go through Evokai. Never for another server.',
   'mcp.secret': 'Secret',
-  'mcp.secretKept': 'Stored encrypted. Leave empty to keep it.',
+  'mcp.secretKept': 'Stored encrypted. Leave empty to keep it; a new host, port or scheme needs it again.',
   'mcp.secretNew': 'Stored encrypted; never shown again.',
   'mcp.remove': 'Remove server',
   'mcp.health': 'Health',

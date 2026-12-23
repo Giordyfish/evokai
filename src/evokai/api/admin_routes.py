@@ -6,6 +6,7 @@ The application, its keys, agents, MCP servers, skills.
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -53,6 +54,7 @@ from evokai.db import models as m
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
+from evokai.identity import roles
 from evokai.identity.models import AppPrincipal
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
@@ -430,6 +432,19 @@ async def patch_application(
     return {"ok": True}
 
 
+def _owner_for_admin_keys(a: AppPrincipal, kind: str) -> None:
+    """Refuse an admin key's change to a role below owner.
+
+    Admin keys act as the application's owner: only an owner creates, rotates, changes or revokes
+    them. Server keys stay an operator's.
+
+    Raises:
+        Forbidden: A role below owner on an admin key.
+    """
+    if kind == "adm" and not roles.at_least(a.role, "owner"):
+        raise Forbidden("Admin keys need the owner role.", code="role")
+
+
 class KeyRequest(BaseModel):
     """A new key."""
 
@@ -446,6 +461,7 @@ async def create_key(body: KeyRequest, svc: Svc, a: Admin, request: Request) -> 
     Returns:
         The key, shown only now, and its id.
     """
+    _owner_for_admin_keys(a, body.kind)
     key = generate_key(body.kind)
     description = clean_description(body.description)
     key_id = await svc.store.applications.add_key(
@@ -514,6 +530,7 @@ async def rotate_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
     )
     if old is None:
         raise NotFound()
+    _owner_for_admin_keys(a, old.kind)
     key = generate_key(old.kind)
     new_id = await svc.store.applications.add_key(
         a.application_id,
@@ -542,6 +559,7 @@ async def patch_key(
     row = await svc.store.applications.key(key_id)
     if row is None or row.application_id != a.application_id:
         raise NotFound()
+    _owner_for_admin_keys(a, row.kind)
     key = row
 
     async def rename(new: str) -> renames.Renamed:
@@ -579,6 +597,9 @@ async def revoke_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
     """
     if key_id == a.key_id:
         raise BadRequest("You cannot revoke the key you are using.", code="self_revoke")
+    known = await svc.store.applications.key(key_id)
+    if known is not None and known.application_id == a.application_id:
+        _owner_for_admin_keys(a, known.kind)
     if not await svc.store.applications.revoke_key(a.application_id, key_id):
         raise NotFound()
     await svc.auth.forget_cached_keys()
@@ -961,6 +982,21 @@ class McpServerBody(BaseModel):
     """What the server is for, plain text; left out, the stored one stays."""
 
 
+def _origin(url: str | None) -> tuple[str, str, int | None]:
+    """The scheme, host and port of an address (the default port when it names none).
+
+    Returns:
+        The three, lower-cased; empty for no address.
+    """
+    parts = urlsplit(url or "")
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return scheme, (parts.hostname or "").lower(), port or {"http": 80, "https": 443}.get(scheme)
+
+
 @router.get("/mcp-servers")
 async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     """MCP servers (secrets never leave the service).
@@ -1075,6 +1111,16 @@ async def put_mcp(
         )
         return {"ok": True}
     kept = existing.secret_encrypted if existing and existing.auth == "secret" else None
+    if (
+        kept
+        and existing is not None
+        and body.auth == "secret"
+        and not body.secret
+        and _origin(existing.url) != _origin(body.url)
+    ):
+        # The stored secret is sent as a bearer token: it never follows the server to another
+        # scheme, host or port without being given again.
+        raise BadRequest("A new address needs the secret again.", code="secret_new_address")
     if body.auth == "secret" and not body.secret and not kept:
         raise BadRequest("auth=secret needs a secret.", code="secret")
     if body.auth != "secret":

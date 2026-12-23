@@ -582,8 +582,8 @@ changes need operator, the routes below need owner, and a route not listed is a 
 | Role | May |
 |---|---|
 | `viewer` | read everything of its applications: agents, permissions, MCP servers, skills, keys (never their secrets), limits, usage as shares, conversations, security events, the audit log |
-| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and keys, use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
-| `owner` | also change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices |
+| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
+| `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices |
 | owner of `*` | a deployment owner: also creates applications, sets the sign-in provider, disables console users, reads the whole audit log (the console's **Access** page) |
 
 ### Single sign-on
