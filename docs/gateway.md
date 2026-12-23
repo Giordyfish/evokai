@@ -262,8 +262,9 @@ input (`tests/test_gateway.py`).
   (`security_event_ttl_days`, else `EVOKAI_SECURITY_EVENT_TTL_DAYS`).
 - **Security events** of the gateway's checks, without a snippet (a gateway keeps no content); the person's label is
   their subject. The console's **Events** page lists them.
-- **Audit**: `gateway.create`, `gateway.update` (settings and policy), `gateway.key_create`, `gateway.key_revoke`, and
-  the policy's own entries.
+- **Audit**: `gateway.create`, `gateway.update` (settings and policy), `gateway.key_create`, `gateway.key_revoke`,
+  `privacy.export` and `privacy.erase` (a person's data, with a keyed hash of the person), and the policy's own
+  entries.
 
 ## The admin API
 
@@ -277,6 +278,7 @@ input (`tests/test_gateway.py`).
 | `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
+| `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |
 
 Roles on a gateway are those of an application with its slug (single sign-on roles by slug, `*` for every one). The
 console edits a gateway's policy with the application routes (`/v1/admin/security`, `/v1/admin/policy/...`,

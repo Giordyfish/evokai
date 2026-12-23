@@ -2165,6 +2165,149 @@ T.update({
     "feat.rectify": ("Memories editable by the person", "Memorie modificabili dalla persona"),
 })
 
+T.update({
+    # GDPR pack: the gateways and the proxy (a processing of employees' data of its own)
+    "gd.gateways": (
+        "7. Gateways and the proxy: employees' AI tools",
+        "7. Gateway e proxy: strumenti di IA dei dipendenti",
+    ),
+    "gw.intro": (
+        "This deployment also runs gateways for the AI tools employees use (coding tools, and "
+        "through the proxy the AI apps of company PCs). It is a processing of its own, beside "
+        "the application's: its own entry in the record of processing, its own retention and its "
+        "own DPIA. A check on the use of a work tool also falls under national labour law (in "
+        "Italy art. 4 of the Statuto dei lavoratori, Law 300/1970).",
+        "Questa installazione gestisce anche gateway per gli strumenti di IA usati dai dipendenti "
+        "(strumenti di sviluppo e, tramite il proxy, le app di IA dei PC aziendali). È un "
+        "trattamento a sé, distinto da quello dell'applicazione: ha una propria voce nel registro "
+        "dei trattamenti, una propria conservazione e una propria DPIA. Un controllo sull'uso di "
+        "uno strumento di lavoro ricade anche nel diritto del lavoro nazionale (in Italia l'art. "
+        "4 dello Statuto dei lavoratori, legge 300/1970).",
+    ),
+    "gw.ropa": (
+        "Record of processing (Art. 30): gateways",
+        "Registro dei trattamenti (art. 30): gateway",
+    ),
+    "gw.purposes": (
+        "Security of the use of AI tools (secrets and personal data kept from the providers, "
+        "allowed models and accounts) and management of licences and token caps",
+        "Sicurezza nell'uso degli strumenti di IA (segreti e dati personali tenuti lontani dai "
+        "fornitori, modelli e account ammessi) e gestione di licenze e limiti di token",
+    ),
+    "gw.subjects": (
+        "Employees and collaborators with a gateway key or a company account on the AI tools",
+        "Dipendenti e collaboratori con una chiave del gateway o un account aziendale sugli "
+        "strumenti di IA",
+    ),
+    "gw.categories": (
+        "The person's label or work e-mail, their company account, model, tokens, timings and "
+        "outcome of each request, security events without content.",
+        "Etichetta o email di lavoro della persona, account aziendale, modello, token, tempi ed "
+        "esito di ogni richiesta, eventi di sicurezza senza contenuto.",
+    ),
+    "gw.categoriesProxy": (
+        "The proxy reads the content of every request in transit (prompts, files, tool results) "
+        "and stores none of it; it keeps a digest of each app's credential with the account's "
+        "e-mail, account and organisation.",
+        "Il proxy legge in transito il contenuto di ogni richiesta (prompt, file, risultati degli "
+        "strumenti) e non ne conserva nulla; conserva un'impronta della credenziale di ogni app "
+        "con email, account e organizzazione dell'account.",
+    ),
+    "gw.recipients": (
+        "The providers the gateways reach ({providers}), as processors under the organisation's "
+        "own agreements with them: check their terms and where they process the data.",
+        "I fornitori raggiunti dai gateway ({providers}), come responsabili del trattamento in "
+        "base agli accordi dell'organizzazione con ciascuno: verificarne condizioni e luoghi del "
+        "trattamento.",
+    ),
+    "gw.retentionSee": (
+        "See the retention table of this section.",
+        "Vedere la tabella di conservazione di questa sezione.",
+    ),
+    "gw.legal": (
+        "Legal checklist of the proxy",
+        "Adempimenti legali del proxy",
+    ),
+    "gw.legalDone": (
+        "Recorded as completed on {at} (works council agreement or authorisation, Art. 13 "
+        "notice, DPIA, retention, access, CA key).",
+        "Registrati come completati il {at} (accordo sindacale o autorizzazione, informativa "
+        "art. 13, DPIA, conservazione, accessi, chiave della CA).",
+    ),
+    "gw.legalGrandfathered": (
+        "Not recorded: the proxy ran before the checklist was required and keeps running. Record "
+        "it on the console's Proxy page once the agreement or authorisation (art. 4 of the "
+        "Statuto dei lavoratori), the Art. 13 notice and the DPIA are in place.",
+        "Non registrati: il proxy era in funzione prima che gli adempimenti fossero richiesti e "
+        "resta attivo. Registrarli nella pagina Proxy della console quando accordo o "
+        "autorizzazione (art. 4 dello Statuto dei lavoratori), informativa art. 13 e DPIA sono in "
+        "essere.",
+    ),
+    "gw.legalMissing": (
+        "Not recorded: the proxy starts only once a deployment owner records the checklist on "
+        "the console's Proxy page.",
+        "Non registrati: il proxy si avvia solo dopo che un proprietario dell'installazione li "
+        "registra nella pagina Proxy della console.",
+    ),
+    "gw.list": ("Gateways", "Gateway"),
+    "col.gateway": ("Gateway", "Gateway"),
+    "col.providers": ("Providers", "Fornitori"),
+    "col.people": ("Active people", "Persone attive"),
+    "gw.status.active": ("active", "attivo"),
+    "gw.status.disabled": ("disabled", "disattivato"),
+    "gw.retention": ("Retention", "Conservazione"),
+    "gw.ret.requests": (
+        "Requests and security events of the gateway {name}",
+        "Richieste ed eventi di sicurezza del gateway {name}",
+    ),
+    "gw.ret.keys": (
+        "People's keys (label, work e-mail)",
+        "Chiavi delle persone (etichetta, email di lavoro)",
+    ),
+    "gw.ret.keysKept": (
+        "until the person is erased (a revoked key keeps its label for the audit log)",
+        "fino alla cancellazione della persona (una chiave revocata conserva l'etichetta per il "
+        "registro di audit)",
+    ),
+    "gw.ret.identities": (
+        "Proxy identity bindings (credential digest, e-mail, account, organisation)",
+        "Associazioni di identità del proxy (impronta della credenziale, email, account, "
+        "organizzazione)",
+    ),
+    "gw.ret.identitiesKept": (
+        "{n} days after their last use",
+        "{n} giorni dall'ultimo uso",
+    ),
+    "gw.dpia": (
+        "DPIA screening of the gateways (WP248)",
+        "Verifica preliminare DPIA dei gateway (WP248)",
+    ),
+    "gw.crit.innovative": (
+        "AI tools read and checked in transit",
+        "strumenti di IA letti e verificati in transito",
+    ),
+    "gw.crit.monitoring": (
+        "every request of the people's AI tools is checked and recorded",
+        "ogni richiesta degli strumenti di IA delle persone è verificata e registrata",
+    ),
+    "gw.crit.vulnerable": (
+        "employees, in an imbalance of power with the controller",
+        "dipendenti, in posizione di squilibrio rispetto al titolare",
+    ),
+    "gw.rights": (
+        "A gateway's operators answer its people's requests: POST "
+        "/v1/admin/gateways/{id}/privacy/export returns everything the gateway keeps about a "
+        "person (keys, requests, events, proxy identity bindings), and POST "
+        ".../privacy/erase revokes their keys and erases them; both are written to the audit log "
+        "with a keyed hash of the person.",
+        "Gli operatori di un gateway rispondono alle richieste delle sue persone: POST "
+        "/v1/admin/gateways/{id}/privacy/export restituisce tutto ciò che il gateway conserva su "
+        "una persona (chiavi, richieste, eventi, associazioni di identità del proxy), e POST "
+        ".../privacy/erase ne revoca le chiavi e la cancella; entrambe sono scritte nel registro "
+        "di audit con un hash con chiave della persona.",
+    ),
+})
+
 SOURCES: dict[str, tuple[str, str]] = {
     "profile.system": (
         "Compliance profile: system, description, purpose, organisations (Compliance page)",
@@ -2401,6 +2544,38 @@ SOURCES: dict[str, tuple[str, str]] = {
         "Linee guida EDPB sulla DPIA, WP248 rev.01, e articolo 35, paragrafo 3, GDPR",
     ),
 }
+SOURCES.update({
+    "gateway.settings": (
+        "Gateways: status, providers and people (evokai_applications of kind gateway, "
+        "evokai_api_keys)",
+        "Gateway: stato, fornitori e persone (evokai_applications di tipo gateway, "
+        "evokai_api_keys)",
+    ),
+    "table.gateway_requests": (
+        "Gateway request rows (evokai_gateway_requests): no content",
+        "Righe delle richieste ai gateway (evokai_gateway_requests): nessun contenuto",
+    ),
+    "proxy.status": (
+        "The proxy's heartbeats and its records (proxy.status in evokai_console_settings)",
+        "Heartbeat del proxy e suoi record (proxy.status in evokai_console_settings)",
+    ),
+    "proxy.identities": (
+        "Proxy identity bindings (evokai_gateway_proxy_identities)",
+        "Associazioni di identità del proxy (evokai_gateway_proxy_identities)",
+    ),
+    "proxy.legal": (
+        "The legal checklist recorded on the console's Proxy page (proxy.legal)",
+        "Adempimenti legali registrati nella pagina Proxy della console (proxy.legal)",
+    ),
+    "api.gateway_privacy": (
+        "Gateway privacy routes (/v1/admin/gateways/{id}/privacy/export and erase)",
+        "Route privacy dei gateway (/v1/admin/gateways/{id}/privacy/export ed erase)",
+    ),
+    "law.statuto": (
+        "Art. 4 of the Statuto dei lavoratori (Law 300/1970) and Art. 88 GDPR",
+        "Art. 4 dello Statuto dei lavoratori (legge 300/1970) e art. 88 GDPR",
+    ),
+})
 SOURCES.update({
     f"map.{f}": (
         f"Control mapping: {T[f'feat.{f}'][0]} (docs/security.md, docs/privacy.md)",

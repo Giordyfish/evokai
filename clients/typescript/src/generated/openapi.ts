@@ -1855,6 +1855,63 @@ export interface paths {
         patch: operations["change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch"];
         trace?: never;
     };
+    "/agent/v1/admin/gateways/{gateway_id}/privacy/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase Person
+         * @description Erase one person from the gateway (right to erasure, operators). Idempotent.
+         *
+         *     Their keys on the gateway are revoked (their requests are refused at once) and lose their
+         *     label and e-mail; their request rows keep tokens, model and outcome under a random
+         *     ``erased:`` pseudonym; the gateway's security events lose the person; the proxy's identity
+         *     bindings of their e-mail are deleted. Audited as ``privacy.erase`` with a keyed hash of the
+         *     person and the counts.
+         *
+         *     Returns:
+         *         ok, and how many rows of each kind were revoked, de-identified or deleted.
+         */
+        post: operations["erase_person_agent_v1_admin_gateways__gateway_id__privacy_erase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/privacy/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Person
+         * @description Everything the gateway keeps about one person (right of access), as JSON (operators).
+         *
+         *     Their keys (never the secret), request rows (no content), the gateway's security events that
+         *     name them and the proxy's identity bindings of their e-mail (a deployment owner reaches those
+         *     of any e-mail; a gateway's operators, those of their own people). Audited as
+         *     ``privacy.export`` with a keyed hash of the person.
+         *
+         *     Returns:
+         *         gateway, people, requests, securityEvents, proxyIdentities.
+         */
+        post: operations["export_person_agent_v1_admin_gateways__gateway_id__privacy_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/gateways/{gateway_id}/usage": {
         parameters: {
             query?: never;
@@ -2764,7 +2821,8 @@ export interface paths {
          *         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
          *         no instance counts PCs),
          *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
-         *         last 7 days), settings, gateways, catalogue, canEdit.
+         *         last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,
+         *         with ``warning`` while a proxy runs without it).
          *
          *     Raises:
          *         Forbidden: Not an operator or owner of the deployment.
@@ -2773,6 +2831,45 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/proxy/legal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Proxy Legal
+         * @description Record that the organisation completed the legal checklist (deployment owners).
+         *
+         *     ``evokai proxy`` starts only once it is recorded (a proxy that ran before this check keeps
+         *     running, with a warning, until it is). Who and when are kept, with an audit row
+         *     (``proxy.legal_acknowledge``).
+         *
+         *     Returns:
+         *         The record, as the status page shows it.
+         *
+         *     Raises:
+         *         BadRequest: An item missing or unknown (``proxy_legal_incomplete``).
+         */
+        put: operations["put_proxy_legal_agent_v1_admin_proxy_legal_put"];
+        post?: never;
+        /**
+         * Delete Proxy Legal
+         * @description Withdraw the record (deployment owners): ``evokai proxy`` refuses its next start.
+         *
+         *     A running proxy keeps running until it stops. Audited as ``proxy.legal_withdraw``.
+         *
+         *     Returns:
+         *         The record, as the status page shows it.
+         */
+        delete: operations["delete_proxy_legal_agent_v1_admin_proxy_legal_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7185,6 +7282,19 @@ export interface components {
             top_k?: number | null;
         };
         /**
+         * LegalRecord
+         * @description The organisation's statement that it completed the proxy's legal checklist.
+         */
+        LegalRecord: {
+            /** Items */
+            items?: string[];
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+        };
+        /**
          * LinkSettings
          * @description Links in answers.
          */
@@ -7531,6 +7641,18 @@ export interface components {
             email?: string | null;
             /** Label */
             label?: string | null;
+        };
+        /**
+         * PersonRequest
+         * @description A data protection request about one person of a gateway: their key, their e-mail, or both.
+         *
+         *     In the body, never in the address, so it stays out of access logs.
+         */
+        PersonRequest: {
+            /** Email */
+            email?: string | null;
+            /** Key Id */
+            key_id?: string | null;
         };
         /**
          * PiiSettings
@@ -11352,6 +11474,80 @@ export interface operations {
             };
         };
     };
+    erase_person_agent_v1_admin_gateways__gateway_id__privacy_erase_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_person_agent_v1_admin_gateways__gateway_id__privacy_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     gateway_usage_agent_v1_admin_gateways__gateway_id__usage_get: {
         parameters: {
             query?: {
@@ -12709,6 +12905,63 @@ export interface operations {
         };
     };
     proxy_status_agent_v1_admin_proxy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_proxy_legal_agent_v1_admin_proxy_legal_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegalRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_proxy_legal_agent_v1_admin_proxy_legal_delete: {
         parameters: {
             query?: never;
             header?: never;

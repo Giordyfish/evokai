@@ -1156,3 +1156,74 @@ async def test_end_to_end_a_body_that_cannot_be_decoded_is_refused(tmp_path: Pat
         )
         assert r.status_code == 200 and b"Format not recognised" in r.content
         assert not [x for x in s.up.seen if x.path == "/v1/messages"]
+
+
+# The legal checklist
+
+
+async def test_the_proxy_starts_only_once_the_legal_checklist_is_recorded(gate: Gate) -> None:
+    from evokai.gateway.proxy import legal
+
+    env = gate.env
+    with pytest.raises(legal.LegalRefused, match="legal checklist"):
+        await legal.check_start(env.svc, "proxy-1")
+    status_page = (await env.client.get(PROXY, headers=OP)).json()
+    assert status_page["legal"]["acknowledged"] is False
+    assert status_page["legal"]["warning"] is False  # nothing runs yet
+    # Every item is needed.
+    r = await env.client.put(f"{PROXY}/legal", json={"items": ["notice"]}, headers=OP)
+    assert r.status_code == 400 and r.json()["error"] == "proxy_legal_incomplete"
+    r = await env.client.put(
+        f"{PROXY}/legal", json={"items": [*legal.CHECKLIST, "other"]}, headers=OP
+    )
+    assert r.status_code == 400
+    r = await env.client.put(
+        f"{PROXY}/legal",
+        json={"items": list(legal.CHECKLIST), "note": "RSU agreement, folder HR-12"},
+        headers=OP,
+    )
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["acknowledged"] is True and got["by"] == "operator-key" and got["at"]
+    assert got["items"] == list(legal.CHECKLIST) and got["note"] == "RSU agreement, folder HR-12"
+    assert await legal.check_start(env.svc, "proxy-1") == "acknowledged"
+    (entry,) = await env.svc.store.audit.query(
+        None, everything=True, action="proxy.legal_acknowledge"
+    )
+    assert (entry.after or {}).get("items") == list(legal.CHECKLIST)
+    # Withdrawn: the next start is refused again.
+    r = await env.client.delete(f"{PROXY}/legal", headers=OP)
+    assert r.status_code == 200 and r.json()["acknowledged"] is False
+    assert await env.svc.store.audit.query(None, everything=True, action="proxy.legal_withdraw")
+    with pytest.raises(legal.LegalRefused):
+        await legal.check_start(env.svc, "proxy-1")
+
+
+async def test_a_proxy_that_ran_before_keeps_running_with_a_warning(gate: Gate) -> None:
+    from evokai.gateway.proxy import legal, status
+
+    env = gate.env
+    # A proxy of an earlier release worked here: its heartbeat is in the console settings.
+    await status.beat(env.svc, gate.proxy, 3128, "proxy-old")
+    assert await legal.check_start(env.svc, "proxy-2") == "grandfathered"
+    # Recorded once, with an audit row; the next start finds it.
+    assert await legal.check_start(env.svc, "proxy-2") == "grandfathered"
+    entries = await env.svc.store.audit.query(
+        None, everything=True, action="proxy.legal_grandfathered"
+    )
+    assert len(entries) == 1
+    page = (await env.client.get(PROXY, headers=OP)).json()["legal"]
+    assert page["grandfathered"] is True and page["warning"] is True
+    r = await env.client.put(f"{PROXY}/legal", json={"items": list(legal.CHECKLIST)}, headers=OP)
+    assert r.json()["warning"] is False and r.json()["grandfathered"] is True
+    # Withdrawn: traces of past work no longer grandfather it.
+    await env.client.delete(f"{PROXY}/legal", headers=OP)
+    with pytest.raises(legal.LegalRefused):
+        await legal.check_start(env.svc, "proxy-2")
+
+
+def test_the_legal_record_needs_a_deployment_owner() -> None:
+    from evokai.identity.roles import required
+
+    assert required("PUT", "/v1/admin/proxy/legal") == "owner"
+    assert required("DELETE", "/v1/admin/proxy/legal") == "owner"

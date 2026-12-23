@@ -139,6 +139,8 @@ async def test_each_login_sees_only_own_assistant_conversations(env: Env) -> Non
         for method in ops
         if re.search(r"conversation|trace|privacy/(export|erase)|bug-reports|security/events", path)
         and not SESSION_ROUTES.match(path.removeprefix("/agent"))
+        # A gateway's people (their own export and erase) hold no conversation: no content.
+        and not path.startswith("/agent/v1/admin/gateways/")
         and not path.endswith(("/version-stats", "/notes/{note_id}/x"))
     }
     assert found <= CONTENT_ROUTES, found - CONTENT_ROUTES

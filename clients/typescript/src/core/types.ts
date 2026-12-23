@@ -1615,6 +1615,28 @@ export interface ProxyStatus {
   catalogue: string[]
   /** A deployment owner: may change the settings. */
   canEdit: boolean
+  legal: ProxyLegal
+}
+/**
+ * The organisation's record that it completed the proxy's legal checklist (`PUT /v1/admin/proxy/legal`): `evokai proxy`
+ * starts only once it is recorded, unless it ran before the check existed (`grandfathered`: it keeps running, with a
+ * warning).
+ */
+export interface ProxyLegal {
+  acknowledged: boolean
+  /** When it was recorded. */
+  at: string | null
+  /** Who recorded it (the console login). */
+  by: string | null
+  items: string[]
+  /** Where the documents are kept. */
+  note: string
+  grandfathered: boolean
+  grandfatheredAt: string | null
+  /** Every item of the checklist, in order (`workers`, `notice`, `dpia`, `retention`, `access`, `ca_key`). */
+  checklist: string[]
+  /** A proxy runs (or ran before the check) and nothing is recorded. */
+  warning: boolean
 }
 export interface SecurityEventQuery {
   from?: Date | string

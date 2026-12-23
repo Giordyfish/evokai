@@ -6,6 +6,10 @@
 - ``GET`` (the operator key, or a single sign-on role of operator or owner on ``*``): the status
   page, whether the proxy runs (its instances' heartbeats), the last day's PCs, people and requests,
   format alerts, refused organisations, unidentified requests, and the ``proxy`` settings.
+- ``PUT /legal`` and ``DELETE /legal`` (deployment owners): the record that the organisation
+  completed the legal checklist (``evokai.gateway.proxy.legal``), which ``evokai proxy`` needs
+  before it starts; each writes an audit row (``proxy.legal_acknowledge``,
+  ``proxy.legal_withdraw``).
 - ``PUT /settings`` and ``DELETE /settings`` (deployment owners): the console setting ``proxy``
   (``allowed_orgs`` per provider, ``unidentified``, ``default_gateway``, ``sites``), which
   overrides the environment; each change writes an audit row. The proxy reads it within 30
@@ -29,7 +33,7 @@ from evokai.api.gateway_admin_routes import Login, gateway_login
 from evokai.api.proxy_routes import forget
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db.kinds import GATEWAY
-from evokai.gateway.proxy import catalogue, sites, status
+from evokai.gateway.proxy import catalogue, legal, sites, status
 from evokai.gateway.proxy.service import SETTING
 from evokai.identity import console
 from evokai.identity.roles import at_least, authorize, highest
@@ -121,7 +125,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
         no instance counts PCs),
         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
-        last 7 days), settings, gateways, catalogue, canEdit.
+        last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,
+        with ``warning`` while a proxy runs without it).
 
     Raises:
         Forbidden: Not an operator or owner of the deployment.
@@ -153,7 +158,23 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         "gateways": [{"id": g.id, "slug": g.slug, "name": g.name} for g in gws],
         "catalogue": list(catalogue.INTERCEPTED),
         "canEdit": login.deployment_owner,
+        "legal": await _legal_view(svc, beats),
     }
+
+
+async def _legal_view(svc: Services, beats: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The legal checklist's record, and whether the console must warn about it.
+
+    Returns:
+        ``legal.view`` with ``warning``: a proxy runs (or ran before the check) and nothing is
+        recorded.
+    """
+    beats = beats if beats is not None else await status.heartbeats(svc.db)
+    out = legal.view(await legal.stored(svc.store))
+    out["warning"] = not out["acknowledged"] and (
+        out["grandfathered"] or any(b["running"] for b in beats)
+    )
+    return out
 
 
 ORG = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]{1,80}$")]
@@ -266,3 +287,64 @@ async def delete_proxy_settings(request: Request, svc: Svc, login: Login) -> dic
         request, login, "proxy.settings_reset", target="proxy", before=before["value"]
     )
     return await _settings_view(svc)
+
+
+class LegalRecord(BaseModel):
+    """The organisation's statement that it completed the proxy's legal checklist."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[str] = Field(default_factory=list, max_length=20)
+    """Every item of the checklist (``workers``, ``notice``, ``dpia``, ``retention``, ``access``,
+    ``ca_key``): all are needed."""
+    note: str = Field(default="", max_length=legal.MAX_NOTE)
+    """Where the documents are kept (the agreement or authorisation, the notice, the DPIA), plain
+    text."""
+
+
+@router.put("/legal")
+async def put_proxy_legal(
+    body: LegalRecord, request: Request, svc: Svc, login: Login
+) -> dict[str, Any]:
+    """Record that the organisation completed the legal checklist (deployment owners).
+
+    ``evokai proxy`` starts only once it is recorded (a proxy that ran before this check keeps
+    running, with a warning, until it is). Who and when are kept, with an audit row
+    (``proxy.legal_acknowledge``).
+
+    Returns:
+        The record, as the status page shows it.
+
+    Raises:
+        BadRequest: An item missing or unknown (``proxy_legal_incomplete``).
+    """
+    authorize(request, deployment_role(login), svc.settings.base_path)
+    try:
+        value = await legal.acknowledge(svc.store, login.actor, body.items, body.note)
+    except ValueError as e:
+        raise BadRequest(
+            f"The legal checklist is not complete: {e}.", code="proxy_legal_incomplete"
+        ) from e
+    await audit.record(
+        request,
+        login,
+        "proxy.legal_acknowledge",
+        target="proxy",
+        after={k: v for k, v in value["acknowledged"].items() if k != "by"},
+    )
+    return await _legal_view(svc)
+
+
+@router.delete("/legal")
+async def delete_proxy_legal(request: Request, svc: Svc, login: Login) -> dict[str, Any]:
+    """Withdraw the record (deployment owners): ``evokai proxy`` refuses its next start.
+
+    A running proxy keeps running until it stops. Audited as ``proxy.legal_withdraw``.
+
+    Returns:
+        The record, as the status page shows it.
+    """
+    authorize(request, deployment_role(login), svc.settings.base_path)
+    before = legal.view(await legal.stored(svc.store), people=False)
+    await legal.withdraw(svc.store, login.actor)
+    await audit.record(request, login, "proxy.legal_withdraw", target="proxy", before=before)
+    return await _legal_view(svc)

@@ -10,7 +10,7 @@ import { useState } from 'preact/hooks'
 
 import type { ProxySettings, ProxySite, ProxyStatus } from '@client/core/types'
 import { describe } from '../api'
-import { ago } from '../format'
+import { ago, dateTime } from '../format'
 import { proxy, PROXY_APPS } from '../gateway'
 import { siteKey, SUGGESTED_SITES, unlisted } from '../sites'
 import { sparkle, toast } from '../magic'
@@ -116,6 +116,8 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
         ) : null}
       </Panel>
 
+      <LegalPanel key={JSON.stringify(s.legal)} s={s} reload={reload} />
+
       <h3 style="font:600 17px var(--disp);margin:24px 0 10px">{t('px.lastDay')}</h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap" data-tour="px-day">
         <Stat label={t('px.pcs')} value={d.pcs} hint={d.pcs === null ? t('px.pcsOff', { v: 'EVOKAI_PROXY_ADDRESS_IDENTITY' }) : t('px.pcsHint')} />
@@ -220,6 +222,112 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
         {t('px.setupHint')}
       </p>
     </div>
+  )
+}
+
+/**
+ * The legal checklist (docs/gateway-proxy.md): the proxy starts only once a deployment owner records that the
+ * organisation completed it. A proxy that ran before the check keeps running, with this panel's warning.
+ */
+function LegalPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void> }) {
+  const l = s.legal
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set(l.acknowledged ? l.items : []))
+  const [note, setNote] = useState(l.note)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const edit = s.canEdit
+  const all = l.checklist.every((x) => ticked.has(x))
+  const toggle = (x: string) =>
+    setTicked((cur) => {
+      const next = new Set(cur)
+      if (next.has(x)) next.delete(x)
+      else next.add(x)
+      return next
+    })
+  const act = async (e: Event | undefined, run: () => Promise<unknown>, done: string) => {
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      await run()
+      sparkle(btn)
+      toast(done, t('px.legalSavedSub'), null)
+      await reload()
+    } catch (err) {
+      setError(describe(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const record = (e: Event) => {
+    if (!confirm(t('px.legalConfirm'))) return
+    void act(e, () => proxy.recordLegal([...l.checklist], note), t('px.legalRecorded'))
+  }
+  const withdraw = (e: Event) => {
+    if (!confirm(t('px.legalWithdrawConfirm'))) return
+    void act(e, () => proxy.withdrawLegal(), t('px.legalWithdrawn'))
+  }
+  return (
+    <Panel
+      title={t('px.legal')}
+      style="margin-top:16px"
+      tour="px-legal"
+      actions={
+        l.acknowledged ? (
+          <Tag tone="ok" dot>
+            {t('px.legalDone')}
+          </Tag>
+        ) : (
+          <Tag tone={l.warning ? 'bad' : 'warn'} dot>
+            {t('px.legalMissing')}
+          </Tag>
+        )
+      }
+    >
+      {l.acknowledged ? (
+        <p class="hint">{t('px.legalDoneHint', { by: l.by ?? '-', at: l.at ? dateTime(l.at) : '-' })}</p>
+      ) : l.warning ? (
+        <p class="hint" role="alert" style="color:var(--s-bad)">
+          {t(l.grandfathered ? 'px.legalGrandfathered' : 'px.legalRunning')}
+        </p>
+      ) : (
+        <p class="hint">{t('px.legalHint')}</p>
+      )}
+      {l.acknowledged && l.note ? (
+        <p class="s" style="margin:0 0 10px">
+          {t('px.legalNote')}: {l.note}
+        </p>
+      ) : null}
+      <div style="display:grid;gap:6px;margin-bottom:12px">
+        {l.checklist.map((x) => (
+          <label class="tick" key={x}>
+            <input type="checkbox" checked={ticked.has(x)} disabled={!edit || l.acknowledged || busy} onChange={() => toggle(x)} />{' '}
+            {has(`px.legalItem.${x}`) ? t(`px.legalItem.${x}` as TextKey) : x}
+          </label>
+        ))}
+      </div>
+      {edit && !l.acknowledged ? (
+        <Field label={t('px.legalNote')} hint={t('px.legalNoteHint')} id="px-legal-note">
+          <input id="px-legal-note" class="in" maxLength={500} value={note} onInput={(e) => setNote(e.currentTarget.value)} />
+        </Field>
+      ) : null}
+      {error ? (
+        <p class="hint" role="alert" style="color:var(--s-bad)">
+          {error}
+        </p>
+      ) : null}
+      {!edit ? (
+        <p class="hint">{t('px.ownerOnlyLegal')}</p>
+      ) : l.acknowledged ? (
+        <Btn kind="ghost" disabled={busy} onClick={(e) => withdraw(e)}>
+          {t('px.legalWithdraw')}
+        </Btn>
+      ) : (
+        <Btn kind="pri" fx="confirm" disabled={!all} busy={busy ? t('common.saving') : false} onClick={(e) => record(e)}>
+          {t('px.legalRecord')}
+        </Btn>
+      )}
+    </Panel>
   )
 }
 

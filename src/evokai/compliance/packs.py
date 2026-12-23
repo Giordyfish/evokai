@@ -1432,7 +1432,179 @@ def gdpr(facts: dict[str, Any], tx: Tx, snapshot: dict[str, Any] | None = None) 
     s.add(_p("dpa.intro", tx("gd.dpaIntro"), ["code.privacy"]))
     for group, items in _toms(facts, tx):
         s.add(_list(f"dpa.{group}", items, title=tx(f"tom.{group}")))
+    _gateways(pk, facts, tx)
     return pk
+
+
+GATEWAY_PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "github": "GitHub"}
+
+
+def _gateway_dpia_criteria(facts: dict[str, Any]) -> list[tuple[str, bool | None, list[str]]]:
+    """The WP248 screening of the gateways' processing: three criteria are met by its nature.
+
+    Returns:
+        (criterion, met (None: the controller answers), sources).
+    """
+    gw = facts.get("gateways") or {}
+    active = any(x["status"] == "active" for x in gw.get("items") or []) or bool(
+        (gw.get("proxy") or {}).get("used")
+    )
+    met = True if active else None
+    src = ["gateway.settings", "proxy.status"]
+    return [
+        ("innovative", met, src),
+        ("evaluation", None, ["profile.gdpr"]),
+        ("automated", None, ["profile.gdpr"]),
+        ("monitoring", met, src),
+        ("sensitive", None, ["profile.gdpr"]),
+        ("scale", None, ["profile.gdpr"]),
+        ("matching", None, ["profile.gdpr"]),
+        ("vulnerable", met, src),
+        ("prevents", None, ["profile.gdpr"]),
+    ]
+
+
+def _gateways(pk: Pack, facts: dict[str, Any], tx: Tx) -> None:
+    """The gateways and the proxy: a processing of employees' data of its own.
+
+    Beside the application's, with its record entry, retention, screening and the legal
+    checklist. Nothing when the deployment has no gateway and no proxy ever ran (older snapshots
+    too).
+    """
+    gw = facts.get("gateways") or {}
+    items, proxy = gw.get("items") or [], gw.get("proxy") or {}
+    used = bool(proxy.get("used"))
+    if not items and not used:
+        return
+    s = pk.section("gateways", tx("gd.gateways"))
+    s.add(_p("gateways.intro", tx("gw.intro"), ["gateway.settings", "law.statuto"]))
+    providers = sorted(
+        {p for x in items for p in x["providers"]} | set(proxy.get("providers") or [])
+    )
+    names = [GATEWAY_PROVIDERS.get(p, p) for p in providers]
+    legal = proxy.get("legal") or {}
+    fields = [
+        Item("purposes", cells=[tx("f.purposes"), tx("gw.purposes")], sources=["gateway.settings"]),
+        Item("basis", cells=[tx("f.basis"), tx("todo")], sources=["profile.gdpr"], flag="human"),
+        Item("subjects", cells=[tx("f.subjects"), tx("gw.subjects")], sources=["gateway.settings"]),
+        Item(
+            "categories",
+            cells=[
+                tx("f.categories"),
+                tx("gw.categories") + (f" {tx('gw.categoriesProxy')}" if used else ""),
+            ],
+            sources=["table.gateway_requests", *(["proxy.identities"] if used else [])],
+        ),
+        Item(
+            "recipients",
+            cells=[tx("f.recipients"), tx("gw.recipients", providers=tx.join(names) or "-")],
+            sources=["gateway.settings"],
+            flag="human",
+        ),
+        Item("retention", cells=[tx("f.retention"), tx("gw.retentionSee")], sources=["code.purge"]),
+    ]
+    if used:
+        if legal.get("acknowledged"):
+            text, flag = tx("gw.legalDone", at=tx.date(legal.get("at") or "")), None
+        elif legal.get("grandfathered"):
+            text, flag = tx("gw.legalGrandfathered"), "warn"
+        else:
+            text, flag = tx("gw.legalMissing"), "warn"
+        fields.append(
+            Item("legal", cells=[tx("gw.legal"), text], sources=["proxy.legal"], flag=flag)
+        )
+    s.add(_fields("gateways.ropa", fields, title=tx("gw.ropa")))
+    if items:
+        s.add(
+            _table(
+                "gateways.list",
+                [tx("col.gateway"), tx("col.status"), tx("col.providers"), tx("col.people")],
+                (
+                    Item(
+                        f"gw.{x['slug']}",
+                        cells=[
+                            x["name"],
+                            tx(f"gw.status.{x['status']}")
+                            if x["status"] in ("active", "disabled")
+                            else str(x["status"]),
+                            tx.join(GATEWAY_PROVIDERS.get(p, p) for p in x["providers"]),
+                            str(x["people"]),
+                        ],
+                        sources=["gateway.settings"],
+                    )
+                    for x in items
+                ),
+                title=tx("gw.list"),
+            )
+        )
+    rows = [
+        Item(
+            f"gwret.{x['slug']}",
+            cells=[
+                tx("gw.ret.requests", name=x["name"]),
+                "evokai_gateway_requests, evokai_security_events",
+                _retention(x["retentionDays"], tx),
+            ],
+            sources=["table.gateway_requests", "app.security_event_ttl_days", "code.purge"],
+        )
+        for x in items
+    ]
+    rows.append(
+        Item(
+            "gwret.keys",
+            cells=[tx("gw.ret.keys"), "evokai_api_keys", tx("gw.ret.keysKept")],
+            sources=["gateway.settings", "api.gateway_privacy"],
+        )
+    )
+    if used:
+        rows.append(
+            Item(
+                "gwret.identities",
+                cells=[
+                    tx("gw.ret.identities"),
+                    "evokai_gateway_proxy_identities",
+                    tx("gw.ret.identitiesKept", n=proxy.get("identityDays") or 30),
+                ],
+                sources=["proxy.identities", "code.purge"],
+            )
+        )
+    s.add(
+        _table(
+            "gateways.retention",
+            [tx("col.data"), tx("col.table"), tx("col.kept")],
+            rows,
+            title=tx("gw.retention"),
+        )
+    )
+    crit = _gateway_dpia_criteria(facts)
+    met = sum(1 for _, v, _ in crit if v)
+    s.add(
+        _table(
+            "gateways.dpia",
+            [tx("col.criterion"), tx("col.met")],
+            (
+                Item(
+                    f"gwcrit.{k}",
+                    cells=[
+                        tx(f"crit.{k}") + (f" ({tx(f'gw.crit.{k}')})" if v else ""),
+                        tx("yes") if v else tx("no") if v is False else tx("todo"),
+                    ],
+                    sources=src,
+                    flag="human" if v is None else None,
+                )
+                for k, v, src in crit
+            ),
+            title=tx("gw.dpia"),
+        )
+    )
+    s.add(
+        _p(
+            "gateways.dpiaVerdict",
+            tx("gd.dpiaRequired", n=met) if met >= 2 else tx("gd.dpiaMaybe", n=met),
+            ["law.wp248", "gateway.settings"],
+        )
+    )
+    s.add(_p("gateways.rights", tx("gw.rights"), ["api.gateway_privacy"]))
 
 
 def _toms(facts: dict[str, Any], tx: Tx) -> list[tuple[str, list[Item]]]:

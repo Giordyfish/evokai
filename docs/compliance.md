@@ -6,7 +6,7 @@ configuration of an application and its recent activity, never personal data. Th
 | Pack | Regulation or standard | What is in it |
 |---|---|---|
 | `ai-act` | Regulation (EU) 2024/1689 | the system and its intended purpose; the risk classification with its reasoning and the obligations that follow; technical documentation in the spirit of Annex IV (agents and versions, models and providers with their regions, tools and which change data, human oversight, red team and eval scores with trends, security controls with OWASP LLM Top 10 and NIST AI 600-1, logging and retention); the log of significant changes; what the organisation completes |
-| `gdpr` | Regulation (EU) 2016/679 | the record of processing for the AI processing (Art. 30), sub-processors and recipients with the data protection profile and every external processor's residency, jurisdiction and terms as the provider catalog knows them, transfers, retention per type of data, a DPIA template (WP248 screening, systematic description, risks with the measures in force, residual risks and sign-off left to complete), data subject rights and how each is fulfilled, the DPA annex of technical and organisational measures (Art. 28, 32) |
+| `gdpr` | Regulation (EU) 2016/679 | the record of processing for the AI processing (Art. 30), sub-processors and recipients with the data protection profile and every external processor's residency, jurisdiction and terms as the provider catalog knows them, transfers, retention per type of data, a DPIA template (WP248 screening, systematic description, risks with the measures in force, residual risks and sign-off left to complete), data subject rights and how each is fulfilled, the DPA annex of technical and organisational measures (Art. 28, 32); when the deployment runs [gateways](gateway.md) or a [proxy](gateway-proxy.md), their own part (see below) |
 | `controls` | ISO/IEC 27001:2022 Annex A, SOC 2 Trust Services Criteria, ISO/IEC 42001:2023 Annex A | which controls Evokai's features support, with evidence pointers (settings, tables, endpoints, tests) and a status: supported, available but not configured, partly supported, or the organisation's |
 
 Every pack opens with the same disclaimer: it supports the controller's own assessment and is not legal advice. The
@@ -33,7 +33,7 @@ Workspace: whether granted, the tool families, how many people connected) and ch
 name, agent, whether on); skills; knowledge bases with their retention and
 access groups; workflows with their approval steps; grants; the application's settings (storage, retention,
 residency, tracing content, memory, red team gate); the deployment's region, embeddings, guardrail, voice, code
-sandbox, OpenTelemetry, shared state, single sign-on; red team and eval scores of the last runs; activity counts of
+sandbox, OpenTelemetry, shared state, single sign-on, its gateways and proxy; red team and eval scores of the last runs; activity counts of
 the last 30 days (traces by kind, conversations, security events by control and action, code runs); and the audit
 log's changes to the system. Nothing that names a person is read: no subject, message, title, e-mail or audit actor;
 the audit log contributes the action, its target and the kind of actor, and subject requests are left out.
@@ -43,6 +43,30 @@ name the setting, table or endpoint behind it, such as `app.residency` ("Applica
 (evokai_applications.residency)") or `mcp.tools`. The renderers number them as footnotes in order of first use. Parts
 only the controller can state are flagged `human` ("to be completed"), gaps the configuration shows are flagged `warn`
 (logs kept less than six months for a high-risk system, a model outside the EU geography, no red team gate).
+
+## Gateways and the proxy
+
+A deployment's [gateways](gateway.md) and its [proxy](gateway-proxy.md) process employees' data (the person's label
+or work e-mail, their company account, model, tokens, timings and outcome; the proxy reads the content in transit and
+stores none of it). That is a processing of its own, beside any application's, so every GDPR pack generated on a
+deployment with a gateway, or where a proxy runs or ran, ends with a part on it (`gateways`):
+
+- a **record of processing** entry: purposes (security of the use of AI tools, licences and token caps), data
+  subjects (employees), categories (with the proxy's reading in transit and its identity bindings), the legal basis
+  to complete, the recipients (the providers the gateways reach, as processors under the organisation's own
+  agreements) and, when a proxy is in use, whether the organisation recorded the [legal
+  checklist](gateway-proxy.md#legal-checklist-italy) (`warn` until it did);
+- the gateways (status, providers, active people);
+- **retention**: request rows and security events per gateway (its `security_event_ttl_days`, else
+  `EVOKAI_SECURITY_EVENT_TTL_DAYS`, as the hourly purge applies it), people's keys, and the proxy's identity bindings
+  (30 days after their last use);
+- a **DPIA screening** of its own, with three WP248 criteria met by its nature when a gateway is active or a proxy is
+  in use: systematic monitoring, vulnerable data subjects (employees) and innovative technology; the others are left to
+  the controller;
+- how a gateway person's requests are answered ([export and erase](privacy.md#gateway-people)).
+
+The facts hold counts and settings only: gateway names, providers, the number of people, the retention, whether a
+proxy runs (its heartbeats) or ran (its records), and when the checklist was recorded, never by whom.
 
 ## The controller's statements
 

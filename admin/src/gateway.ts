@@ -52,6 +52,8 @@ export const proxy = {
   status: () => consoleJson<ProxyStatus>('GET', '/v1/admin/proxy'),
   save: (body: ProxySettings) => consoleJson<ProxyStatus['settings']>('PUT', '/v1/admin/proxy/settings', body),
   reset: () => consoleJson<ProxyStatus['settings']>('DELETE', '/v1/admin/proxy/settings'),
+  recordLegal: (items: string[], note: string) => consoleJson<ProxyStatus['legal']>('PUT', '/v1/admin/proxy/legal', { items, note }),
+  withdrawLegal: () => consoleJson<ProxyStatus['legal']>('DELETE', '/v1/admin/proxy/legal'),
 }
 
 /** A plain e-mail check, as the service's (`name@domain.tld`). */
