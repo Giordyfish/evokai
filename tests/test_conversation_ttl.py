@@ -158,3 +158,24 @@ async def test_the_time_to_live_follows_each_conversations_own_storage(env: Env)
     await _age(env, here, 8)
     assert await env.svc.store.sessions.purge_expired() == 1
     assert await _count(env, m.Session, here) == 0
+
+
+async def test_the_purge_deletes_bug_reports_older_than_the_time_to_live(env: Env) -> None:
+    await _ttl(env, 7)
+    app = await env.svc.store.applications.by_slug("test")
+    assert app is not None
+    app_id = app.id
+    async with env.svc.db.session() as s:
+        s.add(
+            m.BugReport(
+                application_id=app_id,
+                subject="u1",
+                description="old",
+                created_at=utcnow() - timedelta(days=8),
+            )
+        )
+        s.add(m.BugReport(application_id=app_id, subject="u1", description="new"))
+    await env.svc.store.sessions.purge_expired()
+    async with env.svc.db.session() as s:
+        left = (await s.execute(sa.select(m.BugReport.description))).scalars().all()
+    assert left == ["new"]

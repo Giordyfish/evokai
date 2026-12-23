@@ -268,6 +268,16 @@ class Keyring:
             if settings.production:
                 raise ConfigError(message)
             log.warning("hash_key_missing", extra={"hint": message})
+        if settings.production and not settings.hash_key:
+            # Pseudonymisation holds only while the key of the hashes is kept apart from the key
+            # that signs tokens (GDPR art. 4(5), 32): whoever gets one should not get both.
+            log.warning(
+                "hash_key_shared",
+                extra={
+                    "hint": "set EVOKAI_HASH_KEY to its own value (the signing key's current "
+                    "value, if hashes already exist)"
+                },
+            )
         self.hash_key = settings.hash_key or self.signing_key
         """The key of keyed hashes kept at rest (``privacy.subject_key`` and the like)."""
         try:
