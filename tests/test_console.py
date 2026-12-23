@@ -446,3 +446,22 @@ async def test_a_code_from_a_key_revoked_meanwhile_does_not_sign_in(env: Env) ->
     env.client.cookies.clear()
     r = await env.client.post("/agent/v1/console/login", json={"code": code})
     assert (r.status_code, r.json()["error"]) == (401, "login_code")
+
+
+async def test_an_application_created_from_the_console_protects_data_by_default(env: Env) -> None:
+    env.svc.settings.operator_key = OPERATOR_KEY
+    assert (await _login(env, OPERATOR_KEY)).status_code == 204
+    created = await env.client.post(
+        "/agent/v1/operator/applications", json={"slug": "hr", "name": "HR"}, headers=CONSOLE
+    )
+    assert created.status_code == 201
+    app = await env.svc.store.applications.get(created.json()["id"])
+    assert app is not None
+    assert app.security is not None
+    assert app.conversation_ttl_days == 180
+    assert app.defaults["memory_mode"] == "ask" and app.defaults["memory_ttl_days"] == 365
+    assert app.security["modes"] == {"pii.history": "enforce", "memory.write": "enforce"}
+    # The application set by configuration in the tests keeps what it had.
+    test = await env.svc.store.applications.by_slug("test")
+    assert test is not None
+    assert test.conversation_ttl_days is None

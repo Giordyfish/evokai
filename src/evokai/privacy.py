@@ -79,6 +79,36 @@ def subject_key(signing_key: str, application_id: str, subject: str) -> str:
     return hmac.new(f"evokai-subject:{signing_key}".encode(), msg, hashlib.sha256).hexdigest()
 
 
+NEW_APPLICATION_DEFAULTS: dict[str, Any] = {
+    "conversation_ttl_days": 180,
+    "defaults": {"memory_mode": "ask", "memory_ttl_days": 365},
+    "security": {"modes": {"pii.history": "enforce", "memory.write": "enforce"}},
+}
+"""Data protection by default (GDPR art. 25(2)) for an application created from the console or
+the operator API: conversations, traces and bug reports go 180 days after the last message,
+memory asks the person first and lasts a year, identifiers are masked in what is stored and kept
+out of memory. Applications that exist already, and those a configuration file declares, keep
+what they have."""
+
+
+def with_privacy_defaults(fields: dict[str, Any]) -> dict[str, Any]:
+    """A new application's fields with the data protection defaults where it set nothing.
+
+    Returns:
+        The fields, the defaults added under what the caller gave.
+    """
+    out = dict(fields)
+    out.setdefault("conversation_ttl_days", NEW_APPLICATION_DEFAULTS["conversation_ttl_days"])
+    out["defaults"] = {**NEW_APPLICATION_DEFAULTS["defaults"], **(out.get("defaults") or {})}
+    security = dict(out.get("security") or {})
+    security["modes"] = {
+        **NEW_APPLICATION_DEFAULTS["security"]["modes"],
+        **(security.get("modes") or {}),
+    }
+    out["security"] = security
+    return out
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 

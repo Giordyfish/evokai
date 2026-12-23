@@ -21,7 +21,7 @@ import yaml
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from evokai import audit
+from evokai import audit, privacy
 from evokai.agents.definitions import AgentDef
 from evokai.agents.skills import SkillError, parse_skill_text
 from evokai.api.deps import admin_app, console_login, login_alive, operator, services
@@ -333,7 +333,9 @@ async def create_application(body: NewApplication, svc: Svc, request: Request) -
     """
     if await svc.store.applications.by_slug(body.slug, kind=None):
         raise Conflict("An application with this slug already exists.", code="slug_taken")
-    fields = body.model_dump(exclude={"slug", "name"}, exclude_none=True)
+    fields = privacy.with_privacy_defaults(
+        body.model_dump(exclude={"slug", "name"}, exclude_none=True)
+    )
     fields["description"] = clean_description(body.description)
     actor = deployment_actor(request, svc)
     app = await svc.store.applications.create(body.slug, body.name, by=actor.actor, **fields)

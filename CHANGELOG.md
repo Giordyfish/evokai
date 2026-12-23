@@ -18,6 +18,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Changed
 
+- Privacy by default: an application created from the console or the operator API starts with conversations, traces
+  and bug reports kept 180 days, memory that asks first (`memory_mode: ask`) and lasts 365 days, and `pii.history` and
+  `memory.write` in `enforce`. Existing applications and those declared in configuration are unchanged. Bug reports
+  now go with `conversation_ttl_days`. In production Evokai logs `hash_key_shared` while `EVOKAI_HASH_KEY` is not
+  set. What to do: nothing; to keep the old behaviour for a new application, change its settings after creating it.
 - Connections: the OAuth callback no longer connects the account by itself. It holds the provider's tokens for ten
   minutes under the person who started, and they become theirs when the starting session confirms with
   `POST /v1/session/connections/{provider}/complete` and the code the callback handed back (a `postMessage` to the window

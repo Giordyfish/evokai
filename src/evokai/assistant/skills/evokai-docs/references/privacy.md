@@ -27,7 +27,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Usage: tokens, model, cost per call | `evokai_usage_records` | every model call | for good (caps and invoices) | subject, tags |
 | Forwarded credential (the user's token for the application's tools) | `evokai_session_credentials` | a session token asks for it | the token's life (at most 15 minutes), encrypted (Fernet) | a credential |
 | Security events | `evokai_security_events` | a control finds or acts | `security_event_ttl_days` (default 180) | subject; the snippet is always masked |
-| Bug reports | `evokai_bug_reports` | the user reports a problem | until deleted or erased | subject, description, context the client sent |
+| Bug reports | `evokai_bug_reports` | the user reports a problem | until deleted or erased, or `conversation_ttl_days` after the report when set | subject, description, context the client sent |
 | Session revocations | `evokai_subject_revocations` | erase or sign-out everywhere | 20 minutes | a keyed hash of the subject only |
 | Knowledge bases: documents, their files and chunks | `evokai_knowledge_*` | the application adds documents | until deleted, or the base's `retention_days` | whatever the documents contain: they belong to the application, not to a subject |
 | Workflow runs: input, output, each step's input and output, approvals (question, summary, who decided) | `evokai_workflow_runs`, `evokai_workflow_steps`, `evokai_workflow_approvals` | a workflow runs | the workflow's `retention_days` after the run started (default 90) | the run's subject when it has one; what its steps read and wrote (masked when `pii.history` is `enforce`) |
@@ -123,19 +123,32 @@ models: where data may be processed (`residency`: geographies or countries), who
 the code sandbox, server speech and connections, and the GDPR pack lists every processor with its facts. See
 [data protection](data-protection.md#the-data-protection-profile).
 
+## Data protection by default
+
+An application created from the console or the operator API starts with the settings GDPR art. 25(2) asks for:
+conversations, traces and bug reports go 180 days after the last message, memory asks the person first
+(`memory_mode: ask`) and memories last 365 days, and `pii.history` and `memory.write` are in `enforce` (identifiers
+are masked in what is stored and kept out of memory). Every value can be changed afterwards. Applications that
+already exist, and those a configuration file declares, keep what they have: set the same values there.
+
+In production set `EVOKAI_HASH_KEY` to its own value: the keyed hashes of subjects (audit, traces, revocations,
+channel threads) are pseudonymous only while their key is kept apart from the key that signs tokens. Evokai logs
+`hash_key_shared` at start until it is set (use the current signing key's value if hashes already exist).
+
 ## Retention
 
 | What | Setting | Default |
 |---|---|---|
-| Conversations (Evokai storage) | `conversation_ttl_days` | kept |
-| Traces (every turn and server run) | `conversation_ttl_days` | kept |
+| Conversations (Evokai storage) | `conversation_ttl_days` | kept; 180 days for an application created from the console or the operator API |
+| Traces (every turn and server run) | `conversation_ttl_days` | as conversations |
+| Bug reports | `conversation_ttl_days` | as conversations |
 | Security events | `security_event_ttl_days`, else `EVOKAI_SECURITY_EVENT_TTL_DAYS` | 180 days |
 | Audit log | `audit_ttl_days`, else `EVOKAI_AUDIT_TTL_DAYS` (also for deployment-wide entries); the assistant's application 30 days at least | 400 days |
 | Forwarded credentials | the session token's life | at most 15 minutes |
 | Pending confirmations (external storage) | fixed | one hour |
 | Session revocations | the longest token life plus a margin | 20 minutes |
 | Knowledge documents | the base's `retention_days` | kept |
-| Memories | `memory_ttl_days` (and withdrawing consent deletes them at once) | kept |
+| Memories | `memory_ttl_days` (and withdrawing consent deletes them at once) | kept; 365 days for an application created from the console or the operator API |
 | Capability records | memory files: `memory_ttl_days`; a conversation's: as the conversation (spilled results a week at most); spend counters: their window | kept |
 
 The service purges hourly; `evokai purge` does the same from a scheduler.
