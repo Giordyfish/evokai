@@ -13,14 +13,14 @@ application uses e-mail addresses as subjects, those are personal data in every 
 |---|---|---|---|---|
 | Conversations: title, agent and version, storage mode, consent record, kiosk exit code (hashed) | `evokai_sessions` | Evokai storage mode | `conversation_ttl_days` after the last message (else until deleted) | subject, title (first words of the first message) |
 | Conversation settings: the prompt modules a session token chose with their values (free text included), its locale, the client tools it declared | `evokai_sessions` | a session token sets them | as the conversation; with external storage until the conversation is deleted or the person erased | whatever the application wrote in a free-text value (exported with the conversation as `promptOptions`) |
-| Messages: what the model saw and what the user saw, events shown (in order: the text, the names of the tools that ran and their outcome, charts, questions, confirmations, citations, errors; never a tool's arguments or result) | `evokai_messages`, `evokai_threads` | Evokai storage mode | as the conversation | everything the user and the tools wrote (masked with `pii.history`) |
+| Messages: what the model saw and what the user saw, events shown (in order: the text, the names of the tools that ran and their outcome, charts, questions, confirmations, citations, errors; never a tool's arguments or result) | `evokai_messages`, `evokai_threads` | Evokai storage mode | as the conversation | everything the user and the tools wrote; identifiers are masked only when `pii.history` is set to `enforce` (default `monitor`: found and logged, stored as written) |
 | Attachments: the files a person attached to a chat message (images without their metadata), with name, type, size and hash | `evokai_attachments` | Evokai storage mode, an agent that takes attachments ([attachments](attachments.md)) | as the conversation | whatever the files hold |
 | Replay events (the stream as sent) | `evokai_events` | Evokai storage mode | as the conversation | as the messages |
 | Turns: mode, outcome, timings | `evokai_turns` | always | as the conversation | subject |
 | Traces: the steps of each turn and server run (model calls, tools, guard decisions, speech) with timings and counts; content only as `tracing_content` allows (masked by default, none with external storage) | `evokai_traces` | every turn and server run | `conversation_ttl_days` after the turn (else until deleted) | subject (shown only as a keyed hash); the masked content |
 | Reviewers' notes and labels on a conversation | `evokai_review_notes` | a console user adds one | as the conversation | subject; what the reviewer wrote |
 | Pending confirmations: the tool calls waiting for a yes | `evokai_pending_actions` | a change awaits confirmation | until decided; one hour with external storage | the calls' arguments |
-| Memories: preferences, facts about the person's work, summaries of finished conversations (opt-in per agent), with their embeddings | `evokai_memories` | the agent remembers, with the person's consent per `memory_mode` ([memory](memory.md)) | until forgotten, erased, consent withdrawn, or `memory_ttl_days` after written or confirmed; superseded ones 30 days | subject, the text (`memory.write` keeps instructions, secrets and identifiers out; episodes are masked) |
+| Memories: preferences, facts about the person's work, summaries of finished conversations (opt-in per agent), with their embeddings | `evokai_memories` | the agent remembers, with the person's consent per `memory_mode` ([memory](memory.md)) | until forgotten, erased, consent withdrawn, or `memory_ttl_days` after written or confirmed; superseded ones 30 days | subject, the text (with `memory.write` set to `enforce`, instructions, secrets and identifiers are kept out; the default `monitor` only records what it finds; episodes are masked) |
 | What harness capabilities keep: memory files (per person and agent), plans and step logs (per conversation), spilled tool results (per conversation, a week at most), spend counters (per window, no person's data) | `evokai_capability_records` | an agent with the capability turned on ([capabilities](capabilities.md#stores)); conversation content only with Evokai storage, memory files only with the person's memory active | memory files as memories (`memory_ttl_days`, consent withdrawn, «forget everything»); a conversation's records as the conversation; spend counters until their window rolls over | subject; what the agent wrote (`memory.write` checks memory files) |
 | Memory consent: the person's answer, its source and time | `evokai_memory_consents` | the person or the application answers | until erased | subject |
 | Cost alerts: thresholds a forecast crossed, as shares | `evokai_cost_alerts` | a forecast crosses a threshold | kept | a person only as a keyed hash |
@@ -30,7 +30,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Bug reports | `evokai_bug_reports` | the user reports a problem | until deleted or erased | subject, description, context the client sent |
 | Session revocations | `evokai_subject_revocations` | erase or sign-out everywhere | 20 minutes | a keyed hash of the subject only |
 | Knowledge bases: documents, their files and chunks | `evokai_knowledge_*` | the application adds documents | until deleted, or the base's `retention_days` | whatever the documents contain: they belong to the application, not to a subject |
-| Workflow runs: input, output, each step's input and output, approvals (question, summary, who decided) | `evokai_workflow_runs`, `evokai_workflow_steps`, `evokai_workflow_approvals` | a workflow runs | the workflow's `retention_days` after the run started (default 90) | the run's subject when it has one; what its steps read and wrote (masked with `pii.history`) |
+| Workflow runs: input, output, each step's input and output, approvals (question, summary, who decided) | `evokai_workflow_runs`, `evokai_workflow_steps`, `evokai_workflow_approvals` | a workflow runs | the workflow's `retention_days` after the run started (default 90) | the run's subject when it has one; what its steps read and wrote (masked when `pii.history` is `enforce`) |
 | Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
@@ -66,9 +66,13 @@ curl -X POST $BASE/v1/privacy/erase  -H "Authorization: Bearer $SERVER_KEY" -d '
 curl -X POST $BASE/v1/privacy/revoke-sessions -H "Authorization: Bearer $SERVER_KEY" -d '{"subject": "u-123"}'
 ```
 
-- **Export** (access, portability): JSON with every conversation (messages, turns, consent), memories (superseded
-  ones too) and the memory consent, usage (with amounts for a server key, without for the console), traces, security
-  events (masked), bug reports and the person's connections (provider, account, scopes, dates: never the tokens).
+- **Export** (access, portability): JSON with every conversation (messages, attachments with their content, turns,
+  consent), memories (superseded ones too) and the memory consent, what harness capabilities kept, usage (with
+  amounts for a server key, without for the console), traces, workflow runs with each step's input and output,
+  reviewers' notes and labels (without the reviewer's name, a third party's data), pending confirmations (the calls
+  waiting and the results already known), channel threads (the reply reference), security events (masked), bug
+  reports and the person's connections (provider, account, scopes, dates: never the tokens). Every table the erase
+  deletes from is in the export too: a test keeps the two lists paired.
 - **Erase** (right to be forgotten): conversations, messages, replay events, turns, traces (server runs included),
   reviewers' notes, pending confirmations, memories, the memory consent, bug reports, connections (Google's refresh
   tokens are revoked at Google first) and channel threads are deleted at once; usage rows keep their tokens and cost under a random `erased:` pseudonym, so the
@@ -166,6 +170,10 @@ Who else may process personal data, depending on how the deployment is configure
 - **Observability**: only when OpenTelemetry is enabled (`EVOKAI_OTEL_ENABLED`), to the configured exporter (an
   OpenTelemetry Collector, Langfuse, LangSmith, Grafana): traces with the subject as a keyed hash and content only as
   the application's `tracing_content` allows; logs go to the platform's log service (for example CloudWatch), masked.
+  An erase deletes the person's traces in Evokai but sends nothing to the exporter: set the exporter's retention no
+  longer than `conversation_ttl_days`, delete there by the subject's keyed hash (the
+  spans' `user.id` attribute) when a person is erased, or keep `tracing_content: none` when the exporter is a third
+  party.
 - **Shared state**: with `EVOKAI_REDIS_URL`, the Redis or Valkey that holds rate counters and sign-in codes, under
   keyed hashes only (no subject, address or code in clear), each with an expiry of minutes.
 - **The identity provider** of console sign-in (SSO), for the console's users only.
