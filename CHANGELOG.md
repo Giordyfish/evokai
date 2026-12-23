@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Privacy: the subject export now also carries reviewers' notes and labels (without the reviewer's name), pending
+  confirmations (the calls waiting and the results already known), channel threads and each workflow step's input and
+  output, the categories the erase already deleted. A test keeps export and erase paired. `docs/privacy.md` now says
+  that masking with `pii.history` and `memory.write` applies only in `enforce` (the default `monitor` records what it
+  finds), and what to do with an OpenTelemetry exporter when a person is erased.
+
 ### Changed
 
 - Connections: the OAuth callback no longer connects the account by itself. It holds the provider's tokens for ten

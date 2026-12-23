@@ -848,6 +848,7 @@ async def test_runs_of_a_subject_are_erased_and_kept_masked_when_pii_history_is_
         "/agent/v1/privacy/export", json={"subject": "cust-1"}, headers=_srv(env)
     )
     assert [x["id"] for x in exported.json()["workflowRuns"]] == [run["id"]]
+    assert isinstance(exported.json()["workflowRuns"][0]["steps"], list)
     r = await env.client.post(
         "/agent/v1/privacy/erase", json={"subject": "cust-1"}, headers=_srv(env)
     )
