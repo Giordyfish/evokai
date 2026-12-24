@@ -1,0 +1,281 @@
+"""Data protection for a gateway's people: what a gateway keeps about a person, exported or erased.
+
+A gateway person is not an application subject: they are known by their gateway key (its label,
+their name or e-mail, and their work e-mail) and, through the gateway proxy, by the company
+account the providers' answers named. What a gateway keeps about them:
+
+- **their keys** on the gateway (label, e-mail, dates; never the secret);
+- **request rows** (``evokai_gateway_requests``): their key, or, for a request the proxy let
+  through unidentified on the default gateway, the person ``unidentified <e-mail>``; never content;
+- **security events** of the gateway, which name the person by the key's label (or the account's
+  e-mail when unidentified);
+- **proxy identity bindings** (``evokai_gateway_proxy_identities``): a digest of a credential with
+  the account's e-mail, account and organisation ids. They belong to the deployment, not to one
+  gateway, so a gateway's operators reach those of their own people's e-mails; a deployment owner
+  reaches those of any e-mail.
+
+**Export** returns all of it. **Erase** revokes the person's keys on the gateway and blanks their
+label and e-mail, replaces the person on their request rows with a random ``erased:`` pseudonym
+(tokens, models and outcomes stay for the gateway's totals), takes the person out of its security
+events and deletes their identity bindings (the proxy forgets its cached copy within minutes).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+
+from evokai.core.security import GATEWAY_KIND
+from evokai.core.util import new_id, utcnow
+from evokai.db import models as m
+
+UNIDENTIFIED = "unidentified "
+"""How a request let through unidentified names its person (``proxy.service``)."""
+ERASED_LABEL = "erased"
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _is_email(value: str) -> bool:
+    local, at, domain = value.partition("@")
+    return bool(at and local and "." in domain and " " not in value)
+
+
+@dataclass
+class Person:
+    """Everything that identifies one person on one gateway."""
+
+    keys: list[m.ApiKey] = field(default_factory=list)
+    emails: set[str] = field(default_factory=set)
+    """E-mails whose proxy identity bindings the caller may reach."""
+    labels: set[str] = field(default_factory=set)
+    """How the gateway's security events name the person."""
+    unidentified: set[str] = field(default_factory=set)
+    """How request rows let through unidentified name the person."""
+
+    @property
+    def key_ids(self) -> list[str]:
+        """The ids of their keys."""
+        return [k.id for k in self.keys]
+
+    @property
+    def found(self) -> bool:
+        """Whether anything identifies the person."""
+        return bool(self.keys or self.emails or self.labels)
+
+
+async def find(
+    db: Any, gateway_id: str, *, key_id: str | None, email: str | None, deployment: bool
+) -> Person:
+    """The person a request names, by their key or their e-mail.
+
+    Args:
+        db: The database.
+        gateway_id: The gateway.
+        key_id: One of their keys on the gateway, revoked or not.
+        email: Their work e-mail (their keys on the gateway with that e-mail, or that label).
+        deployment: The caller is a deployment owner: the proxy bindings of an e-mail with no key
+            on this gateway are reached too.
+
+    Returns:
+        The person (``found`` False when nothing matches).
+    """
+    email = (email or "").strip().lower() or None
+    k = m.ApiKey
+    conds = []
+    if key_id:
+        conds.append(k.id == key_id)
+    if email:
+        conds += [sa.func.lower(k.email) == email, sa.func.lower(k.label) == email]
+    keys: list[m.ApiKey] = []
+    if conds:
+        async with db.session() as s:
+            keys = list(
+                (
+                    await s.execute(
+                        sa
+                        .select(k)
+                        .where(k.application_id == gateway_id, k.kind == GATEWAY_KIND)
+                        .where(sa.or_(*conds))
+                        .order_by(k.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+    p = Person(keys=keys)
+    for key in keys:
+        if key.label:
+            p.labels.add(key.label)
+        for value in (key.email, key.label):
+            if value and _is_email(value.lower()):
+                p.emails.add(value.lower())
+    if email and (keys or deployment):
+        p.emails.add(email)
+    if email:
+        # An account the proxy let through, or refused, unidentified on this gateway.
+        p.labels.add(email)
+    p.unidentified = {f"{UNIDENTIFIED}{e}"[:120] for e in {*p.emails, *([email] if email else [])}}
+    p.labels |= {x[:200] for x in p.unidentified}
+    return p
+
+
+def _requests(gateway_id: str, p: Person) -> Any:
+    r = m.GatewayRequest
+    who = []
+    if p.key_ids:
+        who.append(r.key_id.in_(p.key_ids))
+    if p.unidentified:
+        who.append(r.person.in_(sorted(p.unidentified)))
+    return sa.and_(r.application_id == gateway_id, sa.or_(*who) if who else sa.false())
+
+
+def _events(gateway_id: str, p: Person) -> Any:
+    e = m.SecurityEvent
+    return sa.and_(
+        e.application_id == gateway_id,
+        e.subject.in_(sorted(p.labels)) if p.labels else sa.false(),
+    )
+
+
+def _identities(p: Person) -> Any:
+    i = m.ProxyIdentity
+    return i.email.in_(sorted(p.emails)) if p.emails else sa.false()
+
+
+async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str, Any]:
+    """Everything the gateway keeps about the person.
+
+    Returns:
+        gateway, people (their keys, never the secret), requests, securityEvents, proxyIdentities
+        (never the credential's digest).
+    """
+    async with db.session() as s:
+        r, e, i = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity
+        requests = (
+            (await s.execute(sa.select(r).where(_requests(gateway.id, p)).order_by(r.created_at)))
+            .scalars()
+            .all()
+        )
+        events = (
+            (await s.execute(sa.select(e).where(_events(gateway.id, p)).order_by(e.created_at)))
+            .scalars()
+            .all()
+        )
+        identities = (
+            (await s.execute(sa.select(i).where(_identities(p)).order_by(i.first_seen)))
+            .scalars()
+            .all()
+        )
+    return {
+        "gateway": gateway.slug,
+        "people": [
+            {
+                "id": k.id,
+                "label": k.label,
+                "email": k.email,
+                "prefix": f"evk_gw_{k.prefix}",
+                "createdAt": _iso(k.created_at),
+                "lastUsedAt": _iso(k.last_used_at),
+                "revokedAt": _iso(k.revoked_at),
+            }
+            for k in p.keys
+        ],
+        "requests": [
+            {
+                "at": _iso(x.created_at),
+                "person": x.person,
+                "provider": x.provider,
+                "model": x.model,
+                "surface": x.surface,
+                "outcome": x.outcome,
+                "control": x.control,
+                "status": x.status,
+                "inputTokens": x.input_tokens,
+                "outputTokens": x.output_tokens,
+                "cacheReadTokens": x.cache_read_tokens,
+                "cacheWriteTokens": x.cache_write_tokens,
+                "requestBytes": x.request_bytes,
+                "responseBytes": x.response_bytes,
+                "firstByteMs": x.first_byte_ms,
+                "durationMs": x.duration_ms,
+            }
+            for x in requests
+        ],
+        "securityEvents": [
+            {
+                "at": _iso(x.created_at),
+                "control": x.control,
+                "rule": x.rule,
+                "action": x.action,
+                "mode": x.mode,
+                "severity": x.severity,
+                "direction": x.direction,
+                "details": x.details or {},
+            }
+            for x in events
+        ],
+        "proxyIdentities": [
+            {
+                "provider": x.provider,
+                "email": x.email,
+                "accountId": x.account_id,
+                "orgId": x.org_id,
+                "firstSeen": _iso(x.first_seen),
+                "lastSeen": _iso(x.last_seen),
+                "expiresAt": _iso(x.expires_at),
+            }
+            for x in identities
+        ],
+    }
+
+
+async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, int]:
+    """Erase the person from the gateway (idempotent).
+
+    Returns:
+        How many rows of each kind were revoked, de-identified or deleted: people, requests,
+        securityEvents, proxyIdentities.
+    """
+    pseudonym = f"erased:{new_id()[:8]}"
+    async with db.session() as s:
+        r, e, i, k = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity, m.ApiKey
+        people = 0
+        if p.key_ids:
+            mine = sa.and_(k.application_id == gateway.id, k.id.in_(p.key_ids))
+            await s.execute(
+                sa.update(k).where(mine, k.revoked_at.is_(None)).values(revoked_at=utcnow())
+            )
+            res = await s.execute(sa.update(k).where(mine).values(label=ERASED_LABEL, email=None))
+            people = int(getattr(res, "rowcount", 0) or 0)
+        res = await s.execute(
+            sa
+            .update(r)
+            .where(_requests(gateway.id, p))
+            .values(person=pseudonym, key_id=None)
+            .execution_options(synchronize_session=False)
+        )
+        requests = int(getattr(res, "rowcount", 0) or 0)
+        res = await s.execute(
+            sa
+            .update(e)
+            .where(_events(gateway.id, p))
+            .values(subject=None)
+            .execution_options(synchronize_session=False)
+        )
+        events = int(getattr(res, "rowcount", 0) or 0)
+        res = await s.execute(
+            sa.delete(i).where(_identities(p)).execution_options(synchronize_session=False)
+        )
+        identities = int(getattr(res, "rowcount", 0) or 0)
+    return {
+        "people": people,
+        "requests": requests,
+        "securityEvents": events,
+        "proxyIdentities": identities,
+    }

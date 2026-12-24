@@ -8,6 +8,58 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-24
+
+### Added
+
+- Privacy: the subject export now also carries reviewers' notes and labels (without the reviewer's name), pending
+  confirmations (the calls waiting and the results already known), channel threads and each workflow step's input and
+  output, the categories the erase already deleted. A test keeps export and erase paired. `docs/privacy.md` now says
+  that masking with `pii.history` and `memory.write` applies only in `enforce` (the default `monitor` records what it
+  finds), and what to do with an OpenTelemetry exporter when a person is erased.
+- Gateways: export and erase of one person's data, `POST /v1/admin/gateways/{id}/privacy/export` and `.../erase`
+  (operators; `{key_id}` or `{email}` in the body), audited as `privacy.export` and `privacy.erase` with a keyed hash.
+  The export carries the person's keys, request rows, the gateway's security events that name them and the proxy's
+  identity bindings of their e-mail; the erase revokes their keys and blanks their label and e-mail, puts a random
+  `erased:` pseudonym on their request rows, takes them out of the events and deletes their bindings. A test keeps
+  the two paired.
+- Compliance: every GDPR pack of a deployment with gateways, or where the proxy runs or ran, ends with a part on them:
+  a record of processing entry (employees, categories, the providers as recipients), retention per gateway and of the
+  proxy's identity bindings, a DPIA screening with systematic monitoring, employees and innovative technology met, how
+  a gateway person's requests are answered, and whether the proxy's legal checklist is recorded.
+
+### Changed
+
+- Gateway proxy: `evokai proxy` starts only once a deployment owner has recorded that the organisation completed the
+  legal checklist (art. 4 of the Statuto dei lavoratori agreement or authorisation, art. 13 notice, DPIA, retention,
+  access, CA key) on the console's Proxy page or with `PUT /v1/admin/proxy/legal`, audited with who and when. A proxy
+  that already ran on the deployment is not stopped: at its next start it records the deployment as grandfathered and
+  keeps running, with a warning in its log, on the Proxy page and in the GDPR packs until the checklist is recorded.
+  What to do: if your proxy already runs, nothing breaks; once the agreement, the notice and the DPIA are in place,
+  record the checklist on the Proxy page. A new proxy needs the record before its first start.
+- Privacy by default: an application created from the console or the operator API starts with conversations, traces
+  and bug reports kept 180 days, memory that asks first (`memory_mode: ask`) and lasts 365 days, and `pii.history` and
+  `memory.write` in `enforce`. Existing applications and those declared in configuration are unchanged. Bug reports
+  now go with `conversation_ttl_days`. In production Evokai logs `hash_key_shared` while `EVOKAI_HASH_KEY` is not
+  set. What to do: nothing; to keep the old behaviour for a new application, change its settings after creating it.
+- Privacy by default, continued: a person's connection nobody used for 90 days is revoked at the
+  provider and deleted (`EVOKAI_CONNECTION_IDLE_DAYS`, 0 keeps them); `evokai purge` does it too. The GDPR pack's DPIA
+  screening counts memory as evaluation and combination of data, and connections as combination of data. What to do:
+  set `EVOKAI_CONNECTION_IDLE_DAYS=0` to keep the old behaviour.
+- Connections: the OAuth callback no longer connects the account by itself. It holds the provider's tokens for ten
+  minutes under the person who started, and they become theirs when the starting session confirms with
+  `POST /v1/session/connections/{provider}/complete` and the code the callback handed back (a `postMessage` to the window
+  that opened it, or `#evokaiConnection=<provider>:<code>` in `returnTo`). `@evokai/evokai-ui` does it on its own; an
+  application with its own interface calls `session.connectionCode(event)` and `session.completeConnection(...)`, or
+  `connectionCodeFromUrl()` and `session.completeConnection(...)` after `returnTo`. In Teams and Slack the page shows
+  an eight-digit code that the person sends in their conversation. What to do: update `@evokai/evokai-client` and
+  `@evokai/evokai-ui`; an interface of your own adds the confirmation call.
+
+### Security
+
+- Connections: a link to a provider started by one person and completed by another no longer connects the second
+  person's account to the first one's subject (OAuth connection fixation, CWE-352).
+
 ## [0.14.0] - 2026-12-23
 
 ### Added

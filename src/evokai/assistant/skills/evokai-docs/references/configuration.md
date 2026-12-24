@@ -66,6 +66,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_AUTO_MIGRATE` | `false` | Apply the migrations when `serve` starts (as the URL's user; on Postgres the schema is created if missing) |
 | `EVOKAI_PUBLIC_URL` | `http://localhost:{port}{base}` | Where people reach the API, for the first-start message; also the base of the OAuth redirect URI of [connections](connectors/connections.md) (`/v1/oauth/callback`) and of the [channel](channels/README.md) endpoints |
 | `EVOKAI_SSO` / `EVOKAI_SSO_CLIENT_SECRET` | none | The console's OpenID Connect provider as JSON, and its client secret ([console sign-in](#console-sign-in-and-roles)) |
+| `EVOKAI_CONNECTION_IDLE_DAYS` | `90` | A person's connection to Microsoft 365, Google, GitHub or Slack nobody used for this many days is revoked at the provider and deleted; `0` keeps connections |
 | `EVOKAI_AUDIT_TTL_DAYS` | `400` | Audit log entries are deleted after this many days unless the application sets `audit_ttl_days` |
 | `EVOKAI_GUARD_ENABLED` | `true` | The security layer; `false` turns every control off at once ([security](security.md)) |
 | `EVOKAI_GUARD_CLASSIFIER` | none | Optional third-party prompt-injection classifier, `module:factory` (the policy's `custom` choice) |

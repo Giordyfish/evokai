@@ -9,7 +9,8 @@ organisation's accounts.
 !!! warning "Preview, not yet for every employee"
     The proxy reads every request an app sends to the AI providers it serves (it stores none of it). Before turning it
     on for employees the organisation needs its own agreements and notices: see the
-    [legal checklist](#legal-checklist-italy). The format watch comes in a later release; the ChatGPT and GitHub
+    [legal checklist](#legal-checklist-italy). `evokai proxy` starts only once a deployment owner has recorded that
+    the checklist is complete (the console's **Proxy** page). The format watch comes in a later release; the ChatGPT and GitHub
     Copilot adapters are best effort, not measured.
 
 This page is for the administrators who run the proxy and decide its rules. Setting up the PCs (Intune, macOS, Linux,
@@ -250,7 +251,9 @@ for attribution, and it has limits an administrator should know:
   ready macOS configuration profile, the providers' IP allowlists with the egress address, the PAC fallback and the
   check page. The values come from `GET /v1/admin/proxy/setup` (any console login that sees a gateway; nothing in it
   is secret).
-- **Proxy** (deployment owners, and single sign-on operators of every gateway, `*`): whether the proxy runs,
+- **Proxy** (deployment owners, and single sign-on operators of every gateway, `*`): the
+  [legal checklist](#recording-the-checklist) and whether it is recorded (a warning while a proxy runs without it),
+  whether the proxy runs,
   the last 24 hours (PCs, people, accounts, model requests per surface, unidentified requests), format alerts
   (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
   above, and the other sites with their action and attempts over the last 7 days, with suggested AI services to add
@@ -343,8 +346,10 @@ export EVOKAI_PROXY=on \
 evokai proxy                              # same EVOKAI_DATABASE_URL as the API; it does not migrate
 ```
 
-`evokai proxy` refuses to start, with the reason, unless `EVOKAI_PROXY=on`, the gateway module is on and a constrained
-CA is configured. Then, with a gateway that enables Anthropic and a person whose e-mail is the account's:
+`evokai proxy` refuses to start, with the reason, unless `EVOKAI_PROXY=on`, the gateway module is on, a constrained
+CA is configured and a deployment owner has [recorded the legal checklist](#recording-the-checklist) (locally:
+`curl -X PUT $BASE/v1/admin/proxy/legal -H "Authorization: Bearer $OPERATOR_KEY" -d '{"items": ["workers", "notice",
+"dpia", "retention", "access", "ca_key"]}'`). Then, with a gateway that enables Anthropic and a person whose e-mail is the account's:
 
 ```bash
 HTTPS_PROXY=http://127.0.0.1:3128 NODE_EXTRA_CA_CERTS=/tmp/proxy-ca/root.crt claude -p "reply only: ok"
@@ -505,7 +510,8 @@ organisation (DPO, legal, HR) needs at least the following. This list is not leg
 - **DPIA under art. 35 GDPR.** Systematic monitoring of employees with a new technology is on the Garante's list of
   processing that needs a data protection impact assessment. Document the purpose, why less intrusive means (the
   base URL door, the providers' own enterprise controls) are not enough, the controls on the data, and the residual
-  risk.
+  risk. Every GDPR pack of the deployment carries a part on the gateways and the proxy with the screening pre-filled
+  ([compliance](compliance.md#gateways-and-the-proxy)).
 - **Retention.** Usage rows and security events hold no content and follow the retention of the gateway they belong
   to (its event retention, on the gateway's Events and Notice pages). Identity bindings (a digest of the credential an
   app sends, the account's e-mail, account and organisation ids) expire 30 days after their last use. The audit log
@@ -515,3 +521,28 @@ organisation (DPO, legal, HR) needs at least the following. This list is not leg
   agreement and the notice say otherwise.
 - **The CA key.** Whoever holds the intermediate key can read the AI traffic of every PC that trusts the root. Keep it
   in a key vault readable only by the proxy's identity, and the root key offline.
+
+### Recording the checklist
+
+The proxy starts only once the organisation has recorded that it completed the checklist above. A deployment owner
+ticks each item on the console's **Proxy** page (or `PUT /v1/admin/proxy/legal` with `{"items": ["workers",
+"notice", "dpia", "retention", "access", "ca_key"], "note": "..."}`: every item is needed, else 400
+`proxy_legal_incomplete`) and may note where the documents are kept. The console login and the time are kept, with an
+audit entry (`proxy.legal_acknowledge`); until then `evokai proxy` refuses to start and says why.
+
+| Item | Means |
+|---|---|
+| `workers` | art. 4 of the Statuto dei lavoratori: an agreement with the workers' representatives, the Ispettorato's authorisation, or counsel's written assessment |
+| `notice` | the art. 13 notice given to every person whose PC goes through the proxy |
+| `dpia` | the DPIA completed |
+| `retention` | the retention stated in the notice and the record of processing |
+| `access` | who reads the gateways' usage and events, and for which purposes, written down |
+| `ca_key` | the intermediate key in a vault only the proxy reads, the root key offline |
+
+- **A proxy that ran before this check** is not stopped. At its next start it finds its own past work (its
+  heartbeats, identity bindings or usage rows with a surface), records the deployment as grandfathered (audit entry
+  `proxy.legal_grandfathered`) and keeps running, with a warning in its log, on the console's Proxy page and in every
+  GDPR pack ([compliance](compliance.md#gateways-and-the-proxy)) until an owner records the checklist.
+- **Withdrawing** (`DELETE /v1/admin/proxy/legal`, the console's **Withdraw**, audited as `proxy.legal_withdraw`)
+  leaves a running proxy alone; its next start is refused, past work or not, until the checklist is recorded again.
+- The record is the organisation's statement, not a legal check: Evokai keeps who made it and when.

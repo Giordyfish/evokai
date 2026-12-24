@@ -3,8 +3,9 @@
 ``collect`` reads the stored configuration of one application (agents and their versions,
 models, MCP servers and connectors, skills, knowledge bases, workflows, grants, the security
 policy, retention, residency), the deployment's settings that matter to it (region, embeddings,
-guardrails, voice, code sandbox, observability, single sign-on) and recent activity as counts
-(turns, server runs, security events by control, red team and eval scores). Nothing that names or
+guardrails, voice, code sandbox, observability, single sign-on, the gateways and the proxy) and
+recent activity as counts (turns, server runs, security events by control, red team and eval
+scores). Nothing that names or
 identifies a person is read: no subject, message, title, e-mail or audit actor. The audit log
 contributes the action, its target and the kind of actor only; subject requests are left out.
 
@@ -272,6 +273,58 @@ def _models(agents: list[dict[str, Any]], region: str) -> list[dict[str, Any]]:
     return sorted(seen.values(), key=lambda r: r["id"])
 
 
+async def _gateways(svc: Services) -> dict[str, Any]:
+    """The deployment's gateways and its proxy: a processing of employees' data of its own.
+
+    Counts and settings only, never a person: how many people each gateway has, its providers and
+    the retention of its request rows (the gateway's ``security_event_ttl_days``, else the
+    deployment's, as the purge job applies it); whether a proxy runs or ran (heartbeats, identity
+    bindings, rows with a surface) and whether the organisation recorded the legal checklist (when,
+    never who).
+
+    Returns:
+        items (one per gateway) and proxy.
+    """
+    from evokai.core.security import GATEWAY_KIND
+    from evokai.db.kinds import GATEWAY
+    from evokai.gateway.proxy import legal, status
+    from evokai.gateway.proxy.identity import BINDING_DAYS
+
+    st = svc.settings
+    items = []
+    for gw in await svc.store.applications.all(kind=GATEWAY):
+        keys = [k for k in await svc.store.applications.keys(gw.id) if k.kind == GATEWAY_KIND]
+        items.append({
+            "slug": gw.slug,
+            "name": gw.name,
+            "status": gw.status,
+            "providers": sorted((gw.gateway or {}).get("providers") or []),
+            "people": sum(1 for k in keys if k.revoked_at is None),
+            "retentionDays": gw.security_event_ttl_days or st.security_event_ttl_days,
+        })
+    try:
+        beats = await status.heartbeats(svc.db)
+        ran = await legal.ran_before(svc.db)
+        record = legal.view(await legal.stored(svc.store), people=False)
+    except Exception:
+        beats, ran, record = [], False, legal.view({}, people=False)
+    running = any(b["running"] for b in beats)
+    return {
+        "items": items,
+        "proxy": {
+            "running": running,
+            "used": running or ran,
+            "providers": sorted({p for b in beats if b["running"] for p in b["providers"]}),
+            "identityDays": BINDING_DAYS,
+            "legal": {
+                "acknowledged": record["acknowledged"],
+                "at": record["at"],
+                "grandfathered": record["grandfathered"],
+            },
+        },
+    }
+
+
 async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) -> dict[str, Any]:
     """Everything the packs need about one application, as of now.
 
@@ -492,4 +545,5 @@ async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) ->
         "activity": await _counts(svc, app.id),
         "changes": changes,
         "dataProtection": await protection_report(svc, app),
+        "gateways": await _gateways(svc),
     }

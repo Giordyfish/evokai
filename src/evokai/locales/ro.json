@@ -38,6 +38,7 @@
     "channel.cancelled": "Anulat.",
     "channel.connect": "Conectează {provider}",
     "channel.connectText": "Pentru asta am nevoie de acces la contul dumneavoastră {provider}. Conectați-l, apoi întrebați-mă din nou.",
+    "channel.connected": "{provider} este conectat. Acum mă poți întreba din nou.",
     "channel.unknownUser": "Nu vă pot răspunde aici: contul dumneavoastră nu este activat pentru acest asistent.",
     "channel.tooMany": "Prea multe mesaje într-un timp scurt. Încercați mai târziu.",
     "channel.notAvailable": "Asistentul nu este disponibil pe acest canal."

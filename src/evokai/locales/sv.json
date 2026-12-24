@@ -38,6 +38,7 @@
     "channel.cancelled": "Avbrutet.",
     "channel.connect": "Anslut {provider}",
     "channel.connectText": "För att göra det behöver jag åtkomst till ditt {provider}-konto. Anslut det och fråga mig sedan igen.",
+    "channel.connected": "{provider} är anslutet. Nu kan du fråga mig igen.",
     "channel.unknownUser": "Jag kan inte svara dig här: ditt konto är inte aktiverat för den här assistenten.",
     "channel.tooMany": "För många meddelanden på kort tid. Försök igen senare.",
     "channel.notAvailable": "Assistenten är inte tillgänglig i den här kanalen."

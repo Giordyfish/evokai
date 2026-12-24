@@ -4,8 +4,9 @@
 |---|---|---|
 | GET | ``/v1/session/connections`` | session: the person's connections, one per granted provider |
 | POST | ``/v1/session/connections/{provider}/start`` | session: the authorize URL to open |
+| POST | ``/v1/session/connections/{provider}/complete`` | session: confirm (the callback's code) |
 | DELETE | ``/v1/session/connections/{provider}`` | session: disconnect (tokens deleted) |
-| GET | ``/v1/oauth/callback`` | the provider's redirect (the state binds it to the person) |
+| GET | ``/v1/oauth/callback`` | the provider's redirect: tokens held until the starter confirms |
 | GET, DELETE | ``/v1/connections[/{provider}]?subject=`` | server key: a subject's connections |
 | GET, DELETE | ``/v1/admin/connections[/{provider}]`` | console: providers and counts, revoke all |
 | PUT, DELETE | ``/v1/admin/connections/{provider}/app`` | console: an OAuth app (GitHub, ...) |
@@ -14,6 +15,8 @@
 from __future__ import annotations
 
 import html
+import json
+import secrets
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -24,7 +27,7 @@ from evokai import audit
 from evokai.api.deps import admin_app, server_app, services, session
 from evokai.connections.providers import PROVIDERS
 from evokai.connections.service import CALLBACK_PATH
-from evokai.core.errors import AppError, NotFound
+from evokai.core.errors import AppError, BadRequest, NotFound
 from evokai.identity.models import AppPrincipal, SessionPrincipal
 from evokai.services import Services
 
@@ -67,6 +70,20 @@ class ConnectionStart(BaseModel):
     returnTo: str | None = Field(default=None, max_length=1000)
     """Where the browser goes after the provider (one of the application's origins); without it,
     a page that says the window can be closed."""
+
+
+class ConnectionComplete(BaseModel):
+    """Confirm a connection with the code the callback gave the browser."""
+
+    code: str = Field(min_length=1, max_length=200)
+
+
+class ConnectionDone(BaseModel):
+    """The connection the code confirmed."""
+
+    provider: str
+    title: str
+    account: str | None = None
 
 
 class ConnectionStarted(BaseModel):
@@ -121,6 +138,31 @@ async def start_connection(
     )
 
 
+@router.post("/v1/session/connections/{provider}/complete", response_model=ConnectionDone)
+async def complete_connection(
+    provider: Provider, body: ConnectionComplete, svc: Svc, s: Sess
+) -> dict[str, Any]:
+    """Confirm a connection: the code the callback handed to the browser that came back.
+
+    The provider's tokens wait for this call, under the person who started the connection, so a
+    link opened by someone else connects nothing. The browser client posts it on its own (the
+    callback page messages the window that opened it, or puts it in ``returnTo``'s fragment as
+    ``evokaiConnection=<provider>:<code>``).
+
+    Returns:
+        provider, title, account.
+
+    Raises:
+        BadRequest: No connection of this person waits for this code (``confirm``).
+    """
+    done = await svc.connections.complete(
+        s.claims.application_id, s.claims.subject, provider, body.code
+    )
+    if done is None:
+        raise BadRequest("Nothing to confirm with this code: connect again.", code="confirm")
+    return done
+
+
 @router.delete("/v1/session/connections/{provider}", status_code=204)
 async def disconnect(provider: Provider, svc: Svc, s: Sess) -> Response:
     """Disconnect a provider: its tokens are deleted (and revoked at the provider when it can).
@@ -141,12 +183,46 @@ text-align:center}}h1{{font-size:1.25rem;margin:0 0 .5rem}}p{{margin:0;color:#55
 PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 
 
-def _page(title: str, text: str, status: int = 200) -> HTMLResponse:
+def _page(title: str, text: str, status: int = 200, *, script: str = "") -> HTMLResponse:
+    csp, tag = PAGE_CSP, ""
+    if script:
+        nonce = secrets.token_urlsafe(16)
+        csp = f"{PAGE_CSP}; script-src 'nonce-{nonce}'"
+        tag = f'<script nonce="{nonce}">{script}</script>'
+    body = PAGE.format(title=html.escape(title), text=html.escape(text))
     return HTMLResponse(
-        PAGE.format(title=html.escape(title), text=html.escape(text)),
+        body.replace("</body>", f"{tag}</body>") if tag else body,
         status_code=status,
-        headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"},
+        headers={
+            "Content-Security-Policy": csp,
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
     )
+
+
+def _to_opener(provider: str, code: str, origins: list[str]) -> str:
+    """The page's script: hand the code to the window that opened it, on the application's origins.
+
+    ``postMessage`` delivers only to a window on the named origin, so the code reaches the
+    application's own page and nothing else.
+
+    Returns:
+        JavaScript, with the values JSON-encoded (and ``<`` escaped) for an inline script.
+    """
+    data = json.dumps({"type": "evokai.connection", "provider": provider, "code": code})
+    data = data.replace("<", "\\u003c")
+    targets = json.dumps(origins).replace("<", "\\u003c")
+    js = (
+        f"(function(){{var m={data},o={targets},w=window.opener;"
+        "if(!w)return;o.forEach(function(t){try{w.postMessage(m,t)}catch(e){}})})();"
+    )
+    return js
+
+
+def _with_fragment(url: str, provider: str, code: str) -> str:
+    part = f"evokaiConnection={provider}:{code}"
+    return f"{url}&{part}" if "#" in url else f"{url}#{part}"
 
 
 @router.get(CALLBACK_PATH, include_in_schema=False)
@@ -170,12 +246,24 @@ async def callback(
             f"{e.message} Close this window and try again. / Chiudi questa finestra e riprova.",
             400,
         )
+    if done["channel"]:
+        code = f"{done['code'][:4]} {done['code'][4:]}"
+        return _page(
+            f"{done['title']}: one more step / ancora un passo",
+            f"Send {code} in your conversation with the assistant to finish. Do not give it to "
+            "anyone else. / "
+            f"Scrivi {code} nella tua conversazione con l’assistente per finire. Non darlo a "
+            "nessun altro.",
+        )
     if done.get("returnTo"):
-        return RedirectResponse(str(done["returnTo"]), status_code=303)
+        return RedirectResponse(
+            _with_fragment(str(done["returnTo"]), done["provider"], done["code"]), status_code=303
+        )
     return _page(
-        f"{done['title']}: connected / collegato",
-        "You can close this window and go back to the assistant. / "
-        "Puoi chiudere questa finestra e tornare all’assistente.",
+        f"{done['title']}: authorized / autorizzato",
+        "Go back to the assistant to finish; this window then closes. / "
+        "Torna all’assistente per finire; questa finestra poi si chiude.",
+        script=_to_opener(done["provider"], done["code"], done["origins"]),
     )
 
 

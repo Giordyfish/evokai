@@ -79,6 +79,36 @@ def subject_key(signing_key: str, application_id: str, subject: str) -> str:
     return hmac.new(f"evokai-subject:{signing_key}".encode(), msg, hashlib.sha256).hexdigest()
 
 
+NEW_APPLICATION_DEFAULTS: dict[str, Any] = {
+    "conversation_ttl_days": 180,
+    "defaults": {"memory_mode": "ask", "memory_ttl_days": 365},
+    "security": {"modes": {"pii.history": "enforce", "memory.write": "enforce"}},
+}
+"""Data protection by default (GDPR art. 25(2)) for an application created from the console or
+the operator API: conversations, traces and bug reports go 180 days after the last message,
+memory asks the person first and lasts a year, identifiers are masked in what is stored and kept
+out of memory. Applications that exist already, and those a configuration file declares, keep
+what they have."""
+
+
+def with_privacy_defaults(fields: dict[str, Any]) -> dict[str, Any]:
+    """A new application's fields with the data protection defaults where it set nothing.
+
+    Returns:
+        The fields, the defaults added under what the caller gave.
+    """
+    out = dict(fields)
+    out.setdefault("conversation_ttl_days", NEW_APPLICATION_DEFAULTS["conversation_ttl_days"])
+    out["defaults"] = {**NEW_APPLICATION_DEFAULTS["defaults"], **(out.get("defaults") or {})}
+    security = dict(out.get("security") or {})
+    security["modes"] = {
+        **NEW_APPLICATION_DEFAULTS["security"]["modes"],
+        **(security.get("modes") or {}),
+    }
+    out["security"] = security
+    return out
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -205,6 +235,53 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             .scalars()
             .all()
         )
+        # Kept about the person by reviewers, channels and confirmations: erased with them, so
+        # exported too (the reviewer's own name is a third party's data and stays out).
+        review_notes = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.ReviewNote)
+                    .where(
+                        m.ReviewNote.application_id == who.application_id,
+                        m.ReviewNote.subject == who.subject,
+                    )
+                    .order_by(m.ReviewNote.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        threads = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.ChannelThread)
+                    .where(
+                        m.ChannelThread.application_id == who.application_id,
+                        m.ChannelThread.subject == who.subject,
+                    )
+                    .order_by(m.ChannelThread.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        pending = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.PendingAction)
+                    .where(
+                        m.PendingAction.application_id == who.application_id,
+                        m.PendingAction.subject == who.subject,
+                    )
+                    .order_by(m.PendingAction.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
     by_session: dict[str, list[dict[str, Any]]] = {}
     for x in messages:
         by_session.setdefault(x.session_id, []).append({
@@ -268,6 +345,26 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
     kept = await store.capabilities.for_subject(who.application_id, who.subject)
     workflow_runs = await store.workflows.for_subject(who.application_id, who.subject)
     connections = await store.connections.of_subject(who.application_id, who.subject)
+    steps_of: dict[str, list[dict[str, Any]]] = {}
+    if workflow_runs:
+        async with store.db.session() as s:
+            for st in (
+                await s.execute(
+                    sa
+                    .select(m.WorkflowStep)
+                    .where(m.WorkflowStep.run_id.in_([x.id for x in workflow_runs]))
+                    .order_by(m.WorkflowStep.run_id, m.WorkflowStep.started_at)
+                )
+            ).scalars():
+                steps_of.setdefault(st.run_id, []).append({
+                    "step": st.step_id,
+                    "kind": st.kind,
+                    "status": st.status,
+                    "input": st.input,
+                    "output": st.output,
+                    "startedAt": _iso(st.started_at),
+                    "finishedAt": _iso(st.finished_at),
+                })
     return {
         "subject": who.subject,
         "exportedAt": utcnow().isoformat(),
@@ -337,6 +434,7 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
                 "output": x.output,
                 "startedAt": _iso(x.started_at),
                 "finishedAt": _iso(x.finished_at),
+                "steps": steps_of.get(x.id, []),
             }
             for x in workflow_runs
         ],
@@ -353,6 +451,37 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
         "bugReports": [
             {"description": r.description, "context": r.context, "createdAt": _iso(r.created_at)}
             for r in reports
+        ],
+        "reviewNotes": [
+            {
+                "conversationId": x.session_id,
+                "turnId": x.turn_id,
+                "label": x.label,
+                "note": x.note,
+                "createdAt": _iso(x.created_at),
+            }
+            for x in review_notes
+        ],
+        "channelThreads": [
+            {
+                "channel": x.channel_id,
+                "conversationId": x.conversation_id,
+                "reference": x.reference or {},
+                "createdAt": _iso(x.created_at),
+                "updatedAt": _iso(x.updated_at),
+            }
+            for x in threads
+        ],
+        "pendingConfirmations": [
+            {
+                "conversationId": x.session_id,
+                "status": x.status,
+                "calls": (x.state or {}).get("calls", []),
+                "ready": (x.state or {}).get("ready", []),
+                "expiresAt": _iso(x.expires_at),
+                "createdAt": _iso(x.created_at),
+            }
+            for x in pending
         ],
         "connections": [
             {

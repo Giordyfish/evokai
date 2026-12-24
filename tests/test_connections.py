@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -22,6 +23,7 @@ from evokai.core.errors import BadRequest
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from tests.conftest import ORIGIN, Env, Tool, types
+from tests.connection_confirm import confirm, page_code
 
 ADMIN = "/agent/v1/admin"
 
@@ -203,6 +205,9 @@ async def _connect(env: Env, fx: FakeProviders, s: dict[str, str], provider: str
     cb = await env.client.get(
         "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
     )
+    if cb.status_code == 200:
+        done = await confirm(env, cb, s, provider)
+        assert done.status_code == 200, done.text
     return url, q, cb
 
 
@@ -246,8 +251,9 @@ async def test_the_flow_with_pkce_stores_encrypted_tokens_once(env: Env, fx: Fak
     assert q["redirect_uri"].endswith("/agent/v1/oauth/callback")
     assert set(q["scope"].split()) >= {"offline_access", "Mail.Read", "Calendars.Read"}
     assert "Mail.ReadWrite" not in q["scope"]  # no write scopes without writes
-    assert cb.status_code == 200 and "connected" in cb.text
-    assert "style-src 'unsafe-inline'" in cb.headers["content-security-policy"]
+    assert cb.status_code == 200 and "authorized" in cb.text
+    csp = cb.headers["content-security-policy"]
+    assert "style-src 'unsafe-inline'" in csp and "script-src 'nonce-" in csp
     # The state is single use.
     again = await env.client.get(
         "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
@@ -493,3 +499,125 @@ async def test_revoke_all_deletes_every_connection_of_a_provider(
     assert r.json() == {"revoked": 2}
     admin = (await env.client.get(f"{ADMIN}/connections", headers=_admin(env))).json()
     assert next(p for p in admin["providers"] if p["provider"] == "microsoft365")["connected"] == 0
+
+
+async def _authorized(env: Env, fx: FakeProviders, s: dict[str, str], **body: Any):
+    r = await env.client.post(
+        "/agent/v1/session/connections/microsoft365/start", json=body, headers=s
+    )
+    assert r.status_code == 200, r.text
+    q = {k: v[0] for k, v in parse_qs(urlparse(r.json()["authorizeUrl"]).query).items()}
+    fx.challenges["code-1"] = q["code_challenge"]
+    return await env.client.get(
+        "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
+    )
+
+
+async def _rows(env: Env) -> list[m.OAuthConnection]:
+    async with env.svc.db.session() as db:
+        return list((await db.execute(sa.select(m.OAuthConnection))).scalars())
+
+
+async def test_a_link_opened_by_someone_else_connects_nobody(env: Env, fx: FakeProviders) -> None:
+    await _setup(env)
+    mallory, ada = await _session(env, "mallory"), await _session(env, "ada")
+    # Mallory starts, Ada's browser completes the provider's page: the tokens only wait.
+    cb = await _authorized(env, fx, mallory)
+    assert cb.status_code == 200 and await _rows(env) == []
+    code = page_code(cb.text)
+    # The page hands the code only to the application's own origin.
+    assert f'o=["{ORIGIN}"]' in cb.text
+    # Ada's own session cannot confirm what Mallory started, and nothing is kept for anyone.
+    r = await env.client.post(
+        "/agent/v1/session/connections/microsoft365/complete", json={"code": code}, headers=ada
+    )
+    assert r.status_code == 400 and r.json()["error"] == "confirm"
+    assert await _rows(env) == []
+
+
+async def test_wrong_codes_drop_the_waiting_authorization(env: Env, fx: FakeProviders) -> None:
+    await _setup(env)
+    s = await _session(env)
+    cb = await _authorized(env, fx, s)
+    code = page_code(cb.text)
+    for _ in range(5):
+        r = await env.client.post(
+            "/agent/v1/session/connections/microsoft365/complete",
+            json={"code": "not-it"},
+            headers=s,
+        )
+        assert r.status_code == 400
+    r = await env.client.post(
+        "/agent/v1/session/connections/microsoft365/complete", json={"code": code}, headers=s
+    )
+    assert r.status_code == 400 and await _rows(env) == []
+
+
+async def test_return_to_carries_the_code_in_its_fragment(env: Env, fx: FakeProviders) -> None:
+    await _setup(env)
+    s = await _session(env)
+    cb = await _authorized(env, fx, s, returnTo=f"{ORIGIN}/settings")
+    assert cb.status_code == 303
+    url, _, fragment = cb.headers["location"].partition("#")
+    assert url == f"{ORIGIN}/settings" and fragment.startswith("evokaiConnection=microsoft365:")
+    code = fragment.split(":", 1)[1]
+    r = await env.client.post(
+        "/agent/v1/session/connections/microsoft365/complete", json={"code": code}, headers=s
+    )
+    assert r.status_code == 200 and r.json()["account"] == "ada@contoso.example"
+    assert [row.subject for row in await _rows(env)] == ["u1"]
+    # Used once.
+    again = await env.client.post(
+        "/agent/v1/session/connections/microsoft365/complete", json={"code": code}, headers=s
+    )
+    assert again.status_code == 400
+
+
+async def test_a_channel_person_types_the_code_back(env: Env, fx: FakeProviders) -> None:
+    await _setup(env)
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    conns = env.svc.connections
+    started = await conns.start(
+        app,
+        "teams-user",
+        "microsoft365",
+        redirect_uri=conns.redirect_uri("http://test/agent"),
+        via="teams",
+    )
+    q = {k: v[0] for k, v in parse_qs(urlparse(started["authorizeUrl"]).query).items()}
+    fx.challenges["code-1"] = q["code_challenge"]
+    cb = await env.client.get(
+        "/agent/v1/oauth/callback", params={"state": q["state"], "code": "code-1"}
+    )
+    assert cb.status_code == 200 and "<script" not in cb.text
+    found = re.search(r"Send (\d{4}) (\d{4}) in your conversation", cb.text)
+    assert found
+    typed = f"{found.group(1)} {found.group(2)}"
+    # Not a code, or someone else's conversation: nothing happens.
+    assert await conns.complete_from_channel(app.id, "teams-user", "hello") is None
+    assert await conns.complete_from_channel(app.id, "someone-else", typed) is None
+    assert await _rows(env) == []
+    done = await conns.complete_from_channel(app.id, "teams-user", typed)
+    assert done is not None and done["provider"] == "microsoft365"
+    assert [row.subject for row in await _rows(env)] == ["teams-user"]
+
+
+async def test_connections_nobody_used_for_the_idle_days_are_revoked_and_deleted(
+    env: Env, fx: FakeProviders
+) -> None:
+    await _setup(env)
+    await _connect(env, fx, await _session(env, "u1"), "google")
+    await _connect(env, fx, await _session(env, "u2"), "google")
+    old = utcnow() - timedelta(days=91)
+    async with env.svc.db.session() as db:
+        await db.execute(
+            sa
+            .update(m.OAuthConnection)
+            .where(m.OAuthConnection.subject == "u1")
+            .values(created_at=old, last_used_at=old)
+        )
+    assert await env.svc.connections.purge_idle(0) == 0
+    assert await env.svc.connections.purge_idle(90) == 1
+    assert fx.revoked == ["rt-1"]
+    assert [r.subject for r in await _rows(env)] == ["u2"]

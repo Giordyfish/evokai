@@ -315,6 +315,15 @@ class ChannelService:
                 out.reason = str(e.get("reason") or "end_turn")
         return out
 
+    async def _confirmed(self, app: m.Application, subject: str, text: str) -> str | None:
+        """A message that is the code a connection's page showed: confirm it (no turn runs).
+
+        Returns:
+            The reply saying what is connected; None when the message is not such a code.
+        """
+        done = await self.svc.connections.complete_from_channel(app.id, subject, text)
+        return message(app, "channel.connected", provider=done["title"]) if done else None
+
     async def _connect(
         self,
         app: m.Application,
@@ -604,6 +613,10 @@ class ChannelService:
                 text = str(value.get("answer") or "")
             if not (text or confirm):
                 return
+            if text and not confirm and (done := await self._confirmed(app, subject, text)):
+                await self.teams.send(cfg, ref, {"text": done})
+                await self.svc.store.channels.seen(rec.id, status="ok")
+                return
             conversation_id = await self._conversation(
                 rec, subject, _h(subject, str(ref.get("conversationId"))), ref
             )
@@ -727,6 +740,10 @@ class ChannelService:
                 return
             text = slack_text(event)
             if not text:
+                return
+            if done := await self._confirmed(app, subject, text):
+                await self._slack_post(cfg, channel, thread_ts, done)
+                await self.svc.store.channels.seen(rec.id, status="ok")
                 return
             ref = {"channel": channel, "threadTs": thread_ts, "team": team}
             conversation_id = await self._conversation(

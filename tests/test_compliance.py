@@ -353,3 +353,82 @@ async def test_connections_show_up_in_both_packs(env: Env) -> None:
     assert "Posta, calendario e file degli account" in str(gdpr)
     act = str(await _pack(env, "ai-act"))
     assert "the person's own OAuth connection" in act
+
+
+def test_memory_and_connections_meet_the_evaluation_and_matching_criteria() -> None:
+    from evokai.compliance.packs import _dpia_criteria
+
+    base: dict[str, Any] = {
+        "profile": {},
+        "application": {"memoryMode": "off"},
+        "grants": {"memory": True},
+        "connections": [],
+        "mcpServers": [],
+        "knowledgeBases": [],
+    }
+    met = {k: v for k, v, _ in _dpia_criteria(base)}
+    assert met["evaluation"] is None and met["matching"] is False
+    with_memory = {**base, "application": {"memoryMode": "ask"}}
+    met = {k: v for k, v, _ in _dpia_criteria(with_memory)}
+    assert met["evaluation"] is True and met["matching"] is True
+    connected = {**base, "connections": [{"provider": "google", "granted": True}]}
+    met = {k: v for k, v, _ in _dpia_criteria(connected)}
+    assert met["matching"] is True
+
+
+async def test_gateways_and_the_proxy_have_their_own_part_of_the_gdpr_pack(env: Env) -> None:
+    from evokai.core.util import utcnow
+    from evokai.gateway.proxy import legal, status
+
+    op = {"Authorization": "Bearer evk_op_compliance_tests_operator_key_0123456789"}
+    env.svc.settings.operator_key = op["Authorization"].split()[1]
+    gdpr = await _pack(env, "gdpr")
+    assert "gateways" not in [s["id"] for s in gdpr["sections"]]
+    r = await env.client.post(
+        "/agent/v1/admin/gateways",
+        json={"slug": "dev", "name": "Developers", "providers": ["anthropic", "openai"]},
+        headers=op,
+    )
+    assert r.status_code == 201, r.text
+    r = await env.client.post(
+        f"/agent/v1/admin/gateways/{r.json()['id']}/people",
+        json={"label": "Mario", "email": EMAIL},
+        headers=op,
+    )
+    assert r.status_code == 201, r.text
+    # A proxy runs, and nobody recorded the legal checklist (a proxy of an earlier release).
+    await env.svc.store.console_settings.put(
+        f"{status.HEARTBEAT_KEY}proxy-1",
+        {"at": utcnow().isoformat(), "state": "running", "providers": ["anthropic"]},
+        "proxy",
+    )
+    for lang in ("en", "it"):
+        gdpr = await _pack(env, "gdpr", lang)
+        (section,) = [s for s in gdpr["sections"] if s["id"] == "gateways"]
+        blocks = {b["id"]: b for b in section["blocks"]}
+        for b in section["blocks"]:
+            assert all(k in SOURCES for k in b["sources"])
+            assert all(
+                i["sources"] and set(i["sources"]) <= set(SOURCES) for i in b.get("items", [])
+            )
+        screening = {i["id"]: i for i in blocks["gateways.dpia"]["items"]}
+        for k in ("innovative", "monitoring", "vulnerable"):
+            assert screening[f"gwcrit.{k}"].get("flag") is None
+            assert screening[f"gwcrit.{k}"]["cells"][1] == ("Yes" if lang == "en" else "Sì")
+        assert screening["gwcrit.sensitive"].get("flag") == "human"
+        fields = {i["id"]: i for i in blocks["gateways.ropa"]["items"]}
+        assert fields["legal"].get("flag") == "warn"
+        assert "Anthropic" in fields["recipients"]["cells"][1]
+        kept = {i["id"]: i["cells"] for i in blocks["gateways.retention"]["items"]}
+        assert "gwret.identities" in kept and "evokai_gateway_requests" in kept["gwret.dev"][1]
+        assert EMAIL not in str(gdpr) and "Mario" not in str(gdpr)
+    assert "Statuto dei lavoratori" in str(await _pack(env, "gdpr", "it"))
+    r = await env.client.put(
+        "/agent/v1/admin/proxy/legal", json={"items": list(legal.CHECKLIST)}, headers=op
+    )
+    assert r.status_code == 200, r.text
+    gdpr = await _pack(env, "gdpr")
+    (section,) = [s for s in gdpr["sections"] if s["id"] == "gateways"]
+    (ropa,) = [b for b in section["blocks"] if b["id"] == "gateways.ropa"]
+    legal_row = next(i for i in ropa["items"] if i["id"] == "legal")
+    assert legal_row.get("flag") is None and "Recorded as completed" in legal_row["cells"][1]

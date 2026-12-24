@@ -38,6 +38,7 @@
     "channel.cancelled": "Abgebrochen.",
     "channel.connect": "{provider} verbinden",
     "channel.connectText": "Dafür brauche ich Zugriff auf Ihr {provider}-Konto. Verbinden Sie es und fragen Sie mich dann noch einmal.",
+    "channel.connected": "{provider} ist verbunden. Sie können mich jetzt erneut fragen.",
     "channel.unknownUser": "Ich kann Ihnen hier nicht antworten: Ihr Konto ist für diesen Assistenten nicht freigeschaltet.",
     "channel.tooMany": "Zu viele Nachrichten in kurzer Zeit. Versuchen Sie es später erneut.",
     "channel.notAvailable": "Der Assistent ist auf diesem Kanal nicht verfügbar."

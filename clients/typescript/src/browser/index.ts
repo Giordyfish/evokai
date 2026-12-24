@@ -36,7 +36,7 @@ export { MicrophonePcm, ServerStt, toPcm16 } from './stt/server'
 export type { PcmSource, ServerSttOptions, SocketLike } from './stt/server'
 
 // session and state
-export { EvokaiSession, FILE_LINK_MARGIN_S, fileLinkFresh, isLimitError } from './session'
+export { connectionCodeFromUrl, EvokaiSession, FILE_LINK_MARGIN_S, fileLinkFresh, isLimitError } from './session'
 export type { ChatInput, ClientToolHandler, EvokaiSessionOptions, TokenInfo, TokenRequestContext } from './session'
 export { SessionStore, reduce, initialState, fromStored, fromHistory, phaseOf, usageOf, seen } from './store'
 export type { Action, ChatMessage, ConfirmState, OpenAsk, Part, SessionState } from './store'

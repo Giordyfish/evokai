@@ -15,7 +15,9 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 // count and labels for Evokai's own tools (EN+IT).
 // +0.5 KB in December 2026: steps="compact" (the step in progress, the earlier ones behind a button) and stopped steps
 // (EN+IT).
-const BUDGET_KB = { 'index.js': 52, 'react.js': 52.5 }
+// +0.5 KB in December 2026: a connection confirmed with the code the provider's return page posts back, so a link
+// opened by someone else connects nothing.
+const BUDGET_KB = { 'index.js': 52.5, 'react.js': 53 }
 const CLIENT_BUDGET_KB = 60
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024

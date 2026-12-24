@@ -945,8 +945,9 @@ class SessionRepository(_Repo):
 
         Messages, attachments, summaries, events, turns, pending actions, threads and the
         conversation go; usage records stay (budgets keep counting) without their link to the
-        conversation or turn; bug reports lose the link too. ``end_sandboxes`` ends the kept
-        sandbox sessions of the deleted conversations that used one (after each batch is gone).
+        conversation or turn; bug reports lose the link too, and go themselves once older than the
+        time to live. ``end_sandboxes`` ends the kept sandbox sessions of the deleted conversations
+        that used one (after each batch is gone).
 
         Returns:
             How many conversations were deleted.
@@ -996,6 +997,14 @@ class SessionRepository(_Repo):
                         )
                     await _forget_sessions(s, ids)
                     deleted += len(ids)
+            # Bug reports carry what the person wrote and the client's context: they go with the
+            # conversations' time to live (GDPR art. 5(1)(e)).
+            async with self.db.session() as s:
+                await s.execute(
+                    sa.delete(m.BugReport).where(
+                        m.BugReport.application_id == app_id, m.BugReport.created_at <= cutoff
+                    )
+                )
         if used and end_sandboxes is not None:
             await end_bounded(end_sandboxes, used)
         return deleted

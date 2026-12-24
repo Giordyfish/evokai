@@ -296,3 +296,84 @@ async def test_a_config_file_declares_the_residency(env: Env, tmp_path: Path) ->
     )
     with pytest.raises(ConfigError):
         await bootstrap(env.svc.store, env.svc.keyring, path, {})
+
+
+async def test_what_erase_deletes_about_the_subject_is_in_their_export(env: Env) -> None:
+    tok = await _history(env)
+    conv = tok["conversationId"]
+    async with env.svc.store.db.session() as s:
+        s.add(
+            m.ReviewNote(
+                application_id=env.app_id,
+                session_id=conv,
+                subject="u1",
+                label="wrong",
+                note="Risposta imprecisa",
+                author="Reviewer Name",
+            )
+        )
+        s.add(
+            m.ChannelThread(
+                application_id=env.app_id,
+                channel_id=new_id(),
+                thread_key="k1",
+                subject="u1",
+                conversation_id=conv,
+                reference={"thread": "T1"},
+            )
+        )
+        s.add(
+            m.PendingAction(
+                session_id=conv,
+                application_id=env.app_id,
+                subject="u1",
+                state={
+                    "calls": [{"tool": "crm_update", "args": {"x": 1}}],
+                    "ready": [],
+                    "textHash": "h",
+                },
+            )
+        )
+    data = (
+        await env.client.post("/agent/v1/privacy/export", json={"subject": "u1"}, headers=_srv(env))
+    ).json()
+    assert [x["note"] for x in data["reviewNotes"]] == ["Risposta imprecisa"]
+    assert "Reviewer Name" not in json.dumps(data)  # the reviewer's name is a third party's data
+    assert data["channelThreads"][0]["reference"] == {"thread": "T1"}
+    (p,) = data["pendingConfirmations"]
+    assert p["calls"][0]["tool"] == "crm_update" and "textHash" not in p
+    r = await env.client.post("/agent/v1/privacy/erase", json={"subject": "u1"}, headers=_srv(env))
+    assert r.status_code == 200, r.text
+    after = (
+        await env.client.post("/agent/v1/privacy/export", json={"subject": "u1"}, headers=_srv(env))
+    ).json()
+    assert after["reviewNotes"] == after["channelThreads"] == after["pendingConfirmations"] == []
+
+
+def test_every_table_erase_deletes_has_a_place_in_the_export() -> None:
+    """Export and erase stay paired: a table erase_subject deletes from is exported too."""
+    import inspect
+
+    from evokai import privacy
+
+    erased = set(re.findall(r"sa\.delete\(m\.(\w+)\)", inspect.getsource(privacy.erase_subject)))
+    exported = {
+        "Memory": "memories",
+        "Attachment": "attachments",
+        "CapabilityRecord": "capabilityRecords",
+        "MemoryConsent": "memoryConsent",
+        "BugReport": "bugReports",
+        "Turn": "turns",
+        "PendingAction": "pendingConfirmations",
+        "Trace": "traces",
+        "ReviewNote": "reviewNotes",
+        "OAuthConnection": "connections",
+        "ChannelThread": "channelThreads",
+        "Session": "conversations",
+        "Message": "messages",
+        "ConversationSummary": "summary",
+    }
+    source = inspect.getsource(privacy.export_subject)
+    assert erased <= set(exported), f"erased but not mapped to the export: {erased - set(exported)}"
+    for table in erased:
+        assert f'"{exported[table]}"' in source, f"{table} is erased but not exported"

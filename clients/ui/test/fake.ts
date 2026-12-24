@@ -71,6 +71,14 @@ export function fakeEvokai(
       return json({ deleted: before - mem.items.length })
     }
     if (url.endsWith('/v1/session/connections') && method === 'GET') return json({ connections })
+    const done = /\/v1\/session\/connections\/([^/]+)\/complete$/.exec(url)
+    if (done && method === 'POST') {
+      const code = (JSON.parse(String(init?.body ?? '{}')) as { code?: string }).code
+      const c = connections.find((x) => x.provider === done[1])
+      if (code !== 'good-code' || !c) return json({ error: 'confirm', message: 'Nothing to confirm.' }, 400)
+      Object.assign(c, { status: 'connected', account: 'ada@example.com' })
+      return json({ provider: c.provider, title: c.title, account: 'ada@example.com' })
+    }
     const conn = /\/v1\/session\/connections\/([^/]+)(\/start)?$/.exec(url)
     if (conn && method === 'POST') return json({ provider: conn[1], authorizeUrl: `https://login.test/authorize?p=${conn[1]}`, expiresAt: 1 })
     if (conn && method === 'DELETE') {

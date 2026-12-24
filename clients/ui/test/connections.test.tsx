@@ -108,6 +108,25 @@ describe('the connections view', () => {
     await until(() => m.$('[data-provider="google"]')?.dataset.status === 'connected', 3000)
   })
 
+  test('the return page code is confirmed with this session, and only from the service origin', async () => {
+    const win = { closed: false, close: vi.fn(), location: { href: '' } }
+    vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
+    const conns = CONNS()
+    const m = await mounted(conns)
+    await openView(m)
+    m.$('[part~="connection-connect"]')!.click()
+    await until(() => win.location.href === 'https://login.test/authorize?p=google')
+    const data = { type: 'evokai.connection', provider: 'google', code: 'good-code' }
+    // Another origin's message is ignored.
+    window.dispatchEvent(new MessageEvent('message', { data, origin: 'https://evil.test' }))
+    await tick(20)
+    expect(m.evokai.calls.some((c) => c.url.endsWith('/complete'))).toBe(false)
+    window.dispatchEvent(new MessageEvent('message', { data, origin: 'https://agents.test' }))
+    await until(() => m.evokai.calls.some((c) => c.url.endsWith('/v1/session/connections/google/complete')))
+    await until(() => win.close.mock.calls.length > 0)
+    await until(() => m.$('[data-provider="google"]')?.dataset.status === 'connected', 3000)
+  })
+
   test('no menu entry when there is nothing to connect', async () => {
     const m = await mounted([])
     m.el.open()

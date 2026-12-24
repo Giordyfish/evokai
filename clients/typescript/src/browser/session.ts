@@ -19,6 +19,8 @@ import type {
   ClientToolEvent,
   ToolPart,
   Connection,
+  ConnectionCode,
+  ConnectionDone,
   ConnectionProvider,
   ConnectionStarted,
   DoneEvent,
@@ -770,15 +772,39 @@ export class EvokaiSession {
   }
 
   /**
-   * Start connecting a provider: open `authorizeUrl` in a new window (the link is single use, valid ten minutes).
-   * `returnTo` (one of the application's origins) is where the browser goes afterwards; without it, a page says the
-   * window can be closed. Read `connections()` again when the window closes.
+   * Start connecting a provider: open `authorizeUrl` in a window this page opens (the link is single use, valid ten
+   * minutes). The provider's tokens then wait for `completeConnection` with this session: the return page posts the
+   * code to this window (read it with `connectionCode(event)` in a `message` listener), or, with `returnTo` (one of
+   * the application's origins), the browser comes back there with the code in the fragment
+   * (`connectionCodeFromUrl()`, then `completeConnection`).
    */
   async startConnection(provider: ConnectionProvider, returnTo?: string): Promise<ConnectionStarted> {
     return this.call<ConnectionStarted>('/v1/session/connections/' + encodeURIComponent(provider) + '/start', {
       method: 'POST',
       body: returnTo ? { returnTo } : {},
     })
+  }
+
+  /**
+   * Confirm a connection with the code the provider's return page handed back: only the session that started it can,
+   * so a link someone else opened connects nothing.
+   */
+  async completeConnection(provider: ConnectionProvider, code: string): Promise<ConnectionDone> {
+    return this.call<ConnectionDone>('/v1/session/connections/' + encodeURIComponent(provider) + '/complete', {
+      method: 'POST',
+      body: { code },
+    })
+  }
+
+  /**
+   * The confirmation code in a `message` event, when it comes from Evokai's return page (the service's own origin);
+   * null for any other message.
+   */
+  connectionCode(event: MessageEvent): ConnectionCode | null {
+    if (typeof window === 'undefined' || event.origin !== new URL(this.baseUrl, window.location.href).origin) return null
+    const d = event.data as { type?: unknown; provider?: unknown; code?: unknown } | null
+    if (!d || d.type !== 'evokai.connection' || typeof d.provider !== 'string' || typeof d.code !== 'string') return null
+    return { provider: d.provider as ConnectionProvider, code: d.code }
   }
 
   /** Disconnect a provider: the person's tokens are deleted (and revoked at the provider when it can be). */
@@ -871,4 +897,21 @@ async function base64(f: Blob): Promise<string> {
   let bin = ''
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(bin)
+}
+
+/**
+ * After a `returnTo` connection: the code in this page's fragment (`evokaiConnection=<provider>:<code>`), taken out of
+ * the address; confirm it with `session.completeConnection(code.provider, code.code)`. Null when the address carries
+ * none.
+ */
+export function connectionCodeFromUrl(): ConnectionCode | null {
+  if (typeof window === 'undefined') return null
+  const parts = window.location.hash.replace(/^#/, '').split('&')
+  const found = parts.find((p) => p.startsWith('evokaiConnection='))
+  if (!found) return null
+  const rest = parts.filter((p) => p !== found).join('&')
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + (rest ? '#' + rest : ''))
+  const value = decodeURIComponent(found.slice('evokaiConnection='.length))
+  const at = value.indexOf(':')
+  return at > 0 ? { provider: value.slice(0, at) as ConnectionProvider, code: value.slice(at + 1) } : null
 }
