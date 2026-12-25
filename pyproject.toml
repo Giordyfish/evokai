@@ -14,13 +14,13 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "cryptography>=50.0.2",
-    "fastapi>=0.165.0",
+    "fastapi>=0.168.4",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.6,<4.3",
+    "fastmcp>=4.2.11,<4.3",
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
-    "httpx2>=2.16.0",
+    "httpx2>=2.18.1",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
     # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
@@ -29,15 +29,15 @@ dependencies = [
     "pydantic-ai-slim[bedrock,mistral,openai]",
     "pydantic-ai-harness[codemode]==0.77.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
-    "pypdf>=7.2.0",
-    "pyyaml>=6.0.4",
-    "redis>=8.2.0",
+    "pypdf>=7.4.2",
+    "pyyaml>=6.0.5",
+    "redis>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
     "num2words>=0.5.14",
-    "google-re2>=1.1.20251105",
+    "google-re2>=1.1.20261208",
 ]
 
 [project.optional-dependencies]
@@ -83,7 +83,7 @@ prompt-guard = [
     "tokenizers>=0.22",
 ]
 proxy = [
-    "mitmproxy==12.3.1",
+    "mitmproxy==12.3.2",
 ]
 
 [project.scripts]
@@ -105,13 +105,13 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.17.6",
-    "ty>=1.0.0",
-    "onnx>=1.19",
-    "fakeredis>=2.41.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "onnx>=1.24.0",
+    "fakeredis>=2.42.0",
     "pytest-recording>=0.15",
     "vcrpy>=9.4",
-    "pytest-xdist>=3.8",
+    "pytest-xdist>=3.9.0",
     # The standard skills' scripts (src/evokai/skills_library), tested here: the versions of the Azure
     # Container Apps Python code interpreter they run on (read in a live session, 13/12/2026).
     "openpyxl==3.1.5",
@@ -121,7 +121,7 @@ dev = [
 ]
 # The documentation site (mkdocs.yml): never installed with the service.
 docs = [
-    "mkdocs-material>=9.8.2",
+    "mkdocs-material>=9.8.3",
 ]
 
 [tool.uv]
