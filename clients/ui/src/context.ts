@@ -18,7 +18,8 @@ export const defaultFormat: ValueFormatter = (value, unit, locale) => {
     const n = new Intl.NumberFormat(locale, { maximumFractionDigits: secs ? 1 : 0 }).format(secs ? value / 1000 : value)
     return secs ? `${n} s` : `${n} ms`
   }
-  const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: unit === 'count' || unit === 'pct' ? 1 : Math.abs(value) < 100 && value % 1 ? 2 : 0 })
+  // Grouped from the thousands on in every language: «1.440», not «1440» next to a «1.406» in the text.
+  const nf = new Intl.NumberFormat(locale, { useGrouping: 'always' as unknown as boolean, maximumFractionDigits: unit === 'count' || unit === 'pct' ? 1 : Math.abs(value) < 100 && value % 1 ? 2 : 0 })
   return unit === 'pct' ? `${nf.format(value)}%` : nf.format(value)
 }
 

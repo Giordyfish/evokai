@@ -75,6 +75,10 @@ export interface Strings {
   /** The button over a turn's earlier steps (`steps="compact"`), one step and `{n}` steps. */
   stepOne: string
   stepsCount: string
+  /** The same with how long they took: `{steps}` is one of the two above, `{time}` a duration. */
+  stepsTime: string
+  /** After a step that failed and then worked. */
+  toolRetried: string
   /** The model's reasoning, shown collapsed (`show_reasoning`). */
   reasoning: string
   /** Knowledge: the sources under an answer, a passage's page, the search tool's label. */
@@ -174,6 +178,9 @@ export interface Strings {
   /** Charts and diagrams. */
   chartOther: string
   current: string
+  /** A chart's second series without a name, and how far a value is from the first one. */
+  previous: string
+  since: string
   total: string
   stepDone: string
   stepCurrent: string
@@ -316,6 +323,8 @@ export const en: Strings = {
   toolStopped: 'stopped',
   stepOne: '1 step',
   stepsCount: '{n} steps',
+  stepsTime: '{steps} in {time}',
+  toolRetried: 'tried again',
   reasoning: 'Reasoning',
   sources: 'Sources',
   sourcePage: 'p. {page}',
@@ -374,13 +383,13 @@ export const en: Strings = {
   restoreHint: 'Open the panel again',
   openChart: 'Open',
   small: 'Write here, without opening',
-  smallHint: 'Shrink beside the orb',
+  smallHint: 'Shrink to the icon',
   closeSmall: 'Close the small view',
   askMore: 'Ask something else…',
   launcherActions: 'Actions for {title}',
   layoutSide: 'Place beside the page',
   layoutWide: 'Make it wide',
-  layoutFloat: 'Float over the page',
+  layoutFloat: 'Shrink to a window',
   panelWidth: 'Panel width',
   askSelection: 'Ask {title}',
   removeQuote: 'Remove the quote',
@@ -390,6 +399,8 @@ export const en: Strings = {
   voiceActions: 'Voice mode',
   chartOther: 'Other',
   current: 'Current',
+  previous: 'Previous',
+  since: '{delta} since {label}',
   total: 'total',
   stepDone: 'done',
   stepCurrent: 'in progress',
@@ -518,6 +529,8 @@ export const it: Strings = {
   toolStopped: 'interrotto',
   stepOne: '1 passaggio',
   stepsCount: '{n} passaggi',
+  stepsTime: '{steps} in {time}',
+  toolRetried: 'riprovato',
   reasoning: 'Ragionamento',
   sources: 'Fonti',
   sourcePage: 'p. {page}',
@@ -576,13 +589,13 @@ export const it: Strings = {
   restoreHint: 'Riapri il pannello',
   openChart: 'Apri',
   small: 'Scrivi qui, senza aprire',
-  smallHint: 'Riduci accanto alla sfera',
+  smallHint: 'Riduci a icona',
   closeSmall: 'Chiudi la versione piccola',
   askMore: 'Chiedi altro…',
   launcherActions: 'Azioni di {title}',
   layoutSide: 'Affianca alla pagina',
   layoutWide: 'Allarga',
-  layoutFloat: 'Stacca dalla pagina',
+  layoutFloat: 'Riduci a finestra',
   panelWidth: 'Larghezza del pannello',
   askSelection: 'Chiedi a {title}',
   removeQuote: 'Togli la citazione',
@@ -592,6 +605,8 @@ export const it: Strings = {
   voiceActions: 'Modalità vocale',
   chartOther: 'Altro',
   current: 'Attuale',
+  previous: 'Precedente',
+  since: '{delta} da {label}',
   total: 'totale',
   stepDone: 'fatto',
   stepCurrent: 'in corso',

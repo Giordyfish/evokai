@@ -180,7 +180,9 @@ export function inline(text: string, key = 'i', cites?: Map<number, Citation>, c
 
 /** A Markdown answer as elements. */
 export function Markdown({ text, cites, cite }: { text: string; cites?: Map<number, Citation>; cite?: CiteRenderer }): VNode {
-  const inline_ = (t: string, k: string) => inline(t, k, cites, cite)
+  // A figure and its sign stay together: «28.300 €» never breaks before the sign.
+  const inline_ = (t: string, k: string) => inline(t.replace(/(\d) (?=[€%])/g, '$1\u00a0'), k, cites, cite)
+  const figure = (t: string | undefined) => (/^[-+−]?[\d.,]*\d\s?[€$£%]?$/.test((t ?? '').replace(/\*\*/g, '').trim()) ? 'n' : undefined)
   return (
     <div class="md" part="markdown">
       {blocks(text).map((b, i) => {
@@ -225,7 +227,7 @@ export function Markdown({ text, cites, cite }: { text: string; cites?: Map<numb
                   <thead>
                     <tr>
                       {b.head.map((c, j) => (
-                        <th key={j} style={b.align[j] ? { textAlign: b.align[j] as string } : undefined}>
+                        <th key={j} class={b.rows.length && b.rows.every((r) => figure(r[j])) ? 'n' : undefined} style={b.align[j] ? { textAlign: b.align[j] as string } : undefined}>
                           {inline_(c, `${k}h${j}`)}
                         </th>
                       ))}
@@ -235,7 +237,7 @@ export function Markdown({ text, cites, cite }: { text: string; cites?: Map<numb
                     {b.rows.map((r, ri) => (
                       <tr key={ri}>
                         {b.head.map((_, j) => (
-                          <td key={j} style={b.align[j] ? { textAlign: b.align[j] as string } : undefined}>
+                          <td key={j} class={figure(r[j])} style={b.align[j] ? { textAlign: b.align[j] as string } : undefined}>
                             {inline_(r[j] ?? '', `${k}r${ri}c${j}`)}
                           </td>
                         ))}

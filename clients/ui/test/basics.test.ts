@@ -79,7 +79,7 @@ describe('numbers and shares', () => {
     // A duration: milliseconds below a second, seconds above, in the page's language.
     expect(defaultFormat(850, 'ms', 'en-US')).toBe('850 ms')
     expect(defaultFormat(4338, 'ms', 'it-IT')).toBe('4,3 s')
-    expect(defaultFormat(1234, 'eur', 'it-IT')).toBe('1234')
+    expect(defaultFormat(1234, 'eur', 'it-IT')).toBe('1.234')
     expect(defaultFormat(12.25, 'pct', 'en-US')).toBe('12.3%')
     expect(defaultFormat(3, 'count', 'en-US')).toBe('3')
     expect(defaultFormat(9, 'eur', 'en-US')).not.toMatch(/[€$£]/)

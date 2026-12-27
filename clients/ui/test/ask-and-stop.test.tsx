@@ -60,12 +60,12 @@ describe('<evokai-chat>: question cards', () => {
     await until(() => $('[part~="ask-card"]'))
     expect($('[part~="ask-card"] .q')!.textContent).toBe(QUESTION)
     const opts = $$('[part~="ask-option"]')
-    expect(opts.map((o) => o.textContent)).toEqual(['1Novembre 2026', '2Ultimi 12 mesi', '3Contratti con attivazione prevista nei prossimi tre mesi'])
+    expect(opts.map((o) => o.textContent)).toEqual(['Novembre 20261', 'Ultimi 12 mesi2', 'Contratti con attivazione prevista nei prossimi tre mesi3'])
     // One per row: the options are a column, each as wide as the card, and their text wraps.
     expect(opts.every((o) => o.parentElement!.classList.contains('opts'))).toBe(true)
     const css = CSS
     expect(css).toMatch(/\.opts\{display:flex;flex-direction:column/)
-    expect(css).toMatch(/\.chip\.opt\{[^}]*width:100%[^}]*white-space:normal/)
+    expect(css).toMatch(/\.opt\{[^}]*width:100%[^}]*overflow-wrap:anywhere/)
     expect(css).toMatch(/\.q\{[^}]*overflow-wrap:anywhere/)
     // The free answer is there at once, no «Other» button to open it.
     expect($('[part~="ask-free"] input')).not.toBeNull()

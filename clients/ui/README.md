@@ -28,7 +28,7 @@ while the chat and voice layers crossfade.
   On a phone the panel is full screen.
 - **small**: the panel closed and the agent beside its orb: a bubble with the answer being written (and its questions
   and confirmations, decided there), and one line to ask again. The page stays in full view while the agent works on
-  it. It opens from the button that comes up over the launcher, from the panel's minimize button or with `minimize()`;
+  it. It opens from the button that comes up over the launcher, from the panel's menu or with `minimize()`;
   a click on the orb opens the panel, Escape closes the bubble.
 - **voice**: voice mode inside the panel, the page behind still visible and usable: the orb (the user's voice swells
   it, the agent's moves the plasma, a ring turns while it thinks), the status, the subtitles (said and still to say),
@@ -207,7 +207,7 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `voice` | on | `off` hides voice mode |
 | `regenerate` | on | `off` hides the regenerate button under the last answer |
 | `free-answer` | `agent` | `always`: every question card has a field for an answer of the person's own (`agent`: only when the agent asks for one) |
-| `steps` | `all` | `compact`: while a turn runs only the step in progress shows, the earlier ones behind a closed button («3 steps»); once it ends, all of them, above the answer |
+| `steps` | `all` | `compact`: the steps are one thread, open while the agent works and then one line («3 steps in 8 s») above the answer, which opens them |
 | `layout` | `float` | `side` or `wide`: [how the open panel sits](#three-shapes-of-the-panel) |
 | `layout-switch` | on | `off` takes the shapes out of the header menu |
 | `small` | | The [small mode](#one-orb-five-views) is on (reflects `minimize()`) |
@@ -238,9 +238,10 @@ Return `null` to keep the default. A tool step never shows a raw name: Evokai's 
 `knowledge_search`) have labels in the texts when `toolLabels` gives none, any other tool shows `toolGeneric`, and
 the name stays in `data-tool`; the same step repeated one after another is one line with a count
 (`toolRepeated`, `data-count`). A step that was running when the person stopped the turn says so (`toolStopped`,
-`data-status="stopped"`). With `steps="compact"` (React: `steps="compact"`) the steps (plain tool lines and page
-moves, not client tools or tools drawn by `toolRenderers`) make one block: the step in progress, and the earlier ones
-in a list behind a button with `aria-expanded` (`stepOne`, `stepsCount`). `evokai types --agent <name>` writes the arguments' and results' TypeScript
+`data-status="stopped"`), and one that failed and then worked says that instead (`toolRetried`,
+`data-status="retried"`). With `steps="compact"` (React: `steps="compact"`) the steps (tool lines and page moves, not
+tools drawn by `toolRenderers`) make one thread, open while the agent works; then a button with `aria-expanded` opens
+it (`stepOne`, `stepsCount`, `stepsTime`). `evokai types --agent <name>` writes the arguments' and results' TypeScript
 types of an agent's tools ([streaming](https://giordyfish.github.io/evokai/streaming/)).
 
 ```js
@@ -275,8 +276,8 @@ conversation. `start()` (from a click: the microphone needs a user gesture) open
 When an agent searches its knowledge bases, the service sends a `citation` event for each passage it found and the
 answer cites them as `[1]`, `[2]`. The panel draws each marker of a known citation as a superscript number (a link to
 the document when the citation has an address: the application's own link, or a signed, short-lived link to the file)
-and lists the cited sources under the answer: the document's title, its page and section, and the start of the
-passage. Markers without a citation stay as text. Texts: `sources`, `sourcePage` and `searching` (the label of the
+and shows the passage over it on hover and keyboard focus. Under the answer one line with the sources' numbers opens
+them: the document's title, its page and section, and the start of the passage. Markers without a citation stay as text. Texts: `sources`, `sourcePage` and `searching` (the label of the
 search while it runs); parts: `citation`, `sources`, `source`. Both schemes use the theme's tokens (`muted`, `brand`,
 `border`, `subtle`).
 
@@ -408,11 +409,11 @@ Parts: `root`, `dock` (the launcher with the bubble and its buttons), `launcher`
 `data-kind` = `orb`, `element` or `images`), `orb-image` (the image of an orb made of images, with `data-state`),
 `orb-slot` (its three resting places, with `data-rest` and, where it rests, `data-here`), `panel` (with `data-box`
 and `data-layer`), `aurora`, `header`, `avatar` (a logo), `title`, `tagline`, `usage`, `usage-tip`,
-`header-buttons`, `header-button` (with `menu-button`, `history-button`, `new-button`, `minimize-button`,
-`close-button`), `menu`,
-`menu-item` (with `memory-menu-item` or `connections-menu-item`), `history`, `history-item`,
+`header-buttons`, `header-button` (with `menu-button`, `history-button`, `new-button`, `close-button` and,
+in voice mode, `minimize-button`), `menu`,
+`menu-item` (with `memory-menu-item`, `connections-menu-item`, `layout-menu-item` or `small-menu-item`), `history`, `history-item`,
 `messages`, `starters`, `starter`, `message` (with `user-message` or `assistant-message`), `user-bubble` (with
-`data-answer` when it is a chosen option), `markdown`, `citation` (a `[n]` marker, in superscript), `sources` (the list under an answer) and
+`data-answer` when it is a chosen option), `markdown`, `citation` (a `[n]` marker, in superscript), `citation-card` (its passage, on hover and focus), `sources` (the list under an answer) and
 `source` (one entry, with `data-index`), `steps` (the block of `steps="compact"`, with `steps-toggle` and
 `steps-list`), `tool` (with `data-status`) and `tool-args` (the arguments an agent with
 `show_tool_args` shows), `reasoning` (the collapsed reasoning of an agent with `show_reasoning`), `navigation`,
@@ -481,6 +482,7 @@ npm test            # vitest (jsdom): markdown, theme, texts, the elements again
 npm run build       # ESM + types; fails when the bundle size budget is exceeded
 npm run smoke       # Playwright against the running demo (light, dark, a custom theme), screenshots in test-results/
 node e2e/shapes.mjs [folder]   # the shapes of the panel, small mode, the mark on the page, offline (demo/fake.html)
+node e2e/drawings.mjs [folder] [chromium,webkit]      # every drawing at 39 widths and 3 text sizes: no text over another, cut or outside
 node e2e/voice-panel.mjs [folder] [--skin look.mjs]   # every view and the orb between places, offline (demo/fake.html)
 ```
 
@@ -491,6 +493,7 @@ EVOKAI_URL=http://localhost:8787/agent EVOKAI_SERVER_KEY=evk_srv_... EVOKAI_AGEN
 VITE_EVOKAI_URL=http://localhost:8787/agent npm run demo      # http://localhost:5174 (add it to the allowed origins)
 ```
 
-**Size budget** (gzip, checked by `npm run build`): the components with Preact 58.5 KB (today about 58.4 KB); the
-headless client is a peer dependency (its browser entry about 31 KB, budget 60 KB). The in-browser neural voice and its
-runtime load on demand and are never part of these.
+**Size budget** (gzip, checked by `npm run build`): everything a page downloads for the chat, the components with Preact
+and the headless client, stays under 150 KB (today about 113 KB, of which the client is about 50 KB). The build also says
+when a release adds more than 5 KB to the last one, so the pull request can explain why. The in-browser neural voice and
+its runtime load on demand and are never part of these.
