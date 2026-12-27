@@ -276,6 +276,7 @@ describe('the card', () => {
   })
   it('takes the side asked for when it fits', () => {
     expect(placeCard(small, card, view, 'right')).toMatchObject({ side: 'right', left: 514, top: 100 })
+    expect(placeCard({ ...small, top: 2000 }, card, view).top).toBe(view.height - card.height - 16) // off the page: the card stays on it
     expect(placeCard(small, card, view, 'left').side).toBe('bottom')
   })
   it('stays inside the screen', () => {

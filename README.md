@@ -51,7 +51,9 @@ you connect.
 | 🚪 **Gateway for your people's AI tools** | Claude Code, Codex, Claude Desktop, ChatGPT and GitHub Copilot on the company's own seats, through Evokai: a personal key per person, a data-protection and security policy like your apps' (secrets and personal data refused or masked), rate limits and token caps, one usage row per request and never its content. Tools that take a base URL use the [gateway](docs/gateway.md); the desktop apps go through a [PAC proxy](docs/gateway-proxy.md). Preview. |
 | 🧠 **Any model** | Amazon Bedrock, Azure OpenAI, Google Vertex AI, OpenAI, Anthropic, Mistral, European clouds (Scaleway, OVHcloud, IONOS, STACKIT), or your own servers through Ollama, vLLM or LM Studio. An allow-list and an ordered fallback chain per agent; switching model is one line. |
 
-<p align="center"><img src="docs/assets/screenshot-console.png" alt="The Evokai console in the dark theme: an application's overview with what its agents may use, its share of the monthly cap and its open standard endpoints" width="860" /></p>
+<p align="center"><img src="docs/assets/screenshot-console.png" alt="The Evokai console in the dark theme: the Today page, with a refund that waits for a person, its values, the steps of its workflow and the buttons to approve or reject it" width="860" /></p>
+
+<p align="center"><img src="docs/assets/screenshot-agent.png" alt="An agent in the Evokai console: its instructions, a live conversation that used a tool, its model, tools and channels, and the result of its test cases" width="860" /></p>
 
 ## Governance, built in
 

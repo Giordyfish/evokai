@@ -18,7 +18,7 @@ function narrowShell(): string {
 
 describe('the narrow shell', () => {
   it('turns the sidebar into a drawer', () => {
-    expect(narrowShell()).toContain('.shell.open .side{transform:none}')
+    expect(narrowShell()).toContain('.shell.open>.side{transform:none}')
   })
   it('hides the assistant launcher while the drawer is open, so it never covers the drawer', () => {
     // The launcher sits above everything (its own z-index); on a phone it fell on the drawer's foot.

@@ -2,6 +2,7 @@ import '@fontsource-variable/bricolage-grotesque'
 import '@fontsource-variable/onest'
 import '@fontsource/fragment-mono'
 import './styles.css'
+import './workspace.css'
 
 import { render } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
@@ -158,7 +159,6 @@ function Root() {
   useEffect(() => onLocale(() => setN((n) => n + 1)), [])
   return (
     <>
-      <div class="aurora" aria-hidden="true" />
       <App />
       <div class="progress" id="prog">
         <i />

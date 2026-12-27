@@ -36,7 +36,7 @@ must be one whose provider offers the tool: pydantic-ai refuses the call otherwi
 Evokai never lets a provider keep a conversation. `file_search` with the provider's vector stores and `memory` keep
 data at the provider, so they are refused unless the application's [data protection](data-protection.md) profile sets
 `provider_tool_storage: true` (an agent that lists one cannot be saved: 400 `provider_storage`; a profile with
-`retention: zero_retention` cannot set it). The console's Protection page lists every agent's built-in tools and
+`retention: zero_retention` cannot set it). The console's Privacy page lists every agent's built-in tools and
 whether each may run.
 
 ## Security policy
@@ -55,7 +55,7 @@ matches, is taken off the list. Tools that must wait for the person belong in Ev
 - **Egress:** while `tools.egress` is enforced with an allow-list, `web_search` and `web_fetch` are limited to it: an
   agent's own `allowed_domains` can narrow it, never widen it (a tool left with no domain is not offered, and an empty
   allow-list allows none). An `mcp_server` outside an allow-list is left out, in monitor too. Without an allow-list
-  they reach any address, like every other tool: the Protection page says so.
+  they reach any address, like every other tool: the Privacy page says so.
 - **Regenerating:** an answer that called `mcp_server`, `memory` or `code_execution` (they can change data) is not
   regenerable.
 - **Output:** what the tools return reaches the person only through the model's answer, which the output guard

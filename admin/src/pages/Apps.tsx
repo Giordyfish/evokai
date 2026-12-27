@@ -9,7 +9,7 @@ import { appHref, go, setTitle, useConsole } from '../state'
 import { AppAvatar, Bar, Btn, Field, Hero, Icon, Panel, Tag } from '../ui'
 import { storageLabel, voiceText } from './summary'
 import { Desc } from './Naming'
-import { t } from '../i18n'
+import { num, t } from '../i18n'
 
 function health(status: string | null) {
   if (status === 'slow') return <Tag tone="warn" dot>{t('apps.slowServer')}</Tag>
@@ -49,48 +49,47 @@ export function Apps() {
           </Empty>
         </Panel>
       ) : (
-        <div class="grid g3" data-tour="apps-list">
+        <div class="cards apps" data-tour="apps-list">
           {c.apps.map((a) => {
             const used = a.usage.monthPct
             return (
-              <article class="panel appc" key={a.id} tabIndex={0} onClick={() => go(appHref(a.slug))} onKeyDown={(e) => e.key === 'Enter' && go(appHref(a.slug))}>
-                <div class="row">
+              <article class="acard" key={a.id}>
+                <div class="ac-h">
                   <AppAvatar slug={a.slug} name={a.name} />
                   <div>
-                    <h2>{a.name}</h2>
-                    <span class="s" style="color:var(--mu);font-size:13px">
-                      {a.slug}
-                    </span>
-                    <Desc text={a.description} n={70} />
+                    <a href={appHref(a.slug)}>{a.name}</a>
+                    <small>{a.slug}</small>
                   </div>
-                  <span style="margin-left:auto">{health(a.mcpStatus)}</span>
+                  <span class="menu-cell">{health(a.mcpStatus)}</span>
                 </div>
-                <div class="meter">
-                  <b>{sharePct(used, t('apps.noCap'))}</b>
-                  <span style="color:var(--mu)">
-                    {used != null ? t('apps.capUsed', { left: sharePct(a.usage.monthLeftPct) }) : t('apps.noMonthlyCap')}
+                {a.description ? <Desc text={a.description} n={110} /> : null}
+                <div class="ac-use">
+                  <span>
+                    <b>{sharePct(used, t('apps.noCap'))}</b> {used != null ? t('apps.capUsed', { left: sharePct(a.usage.monthLeftPct) }) : t('apps.noMonthlyCap')}
                   </span>
+                  <Bar value={bar(used)} />
                 </div>
-                <Bar value={bar(used)} />
-                <div class="caps">
-                  <Tag tone="vi">{pl(a.counts.agents, 'n.agent')}</Tag>
-                  <Tag>{pl(a.grants.tools.on, 'n.tool')}</Tag>
-                  <Tag>{voiceText(a.grants)}</Tag>
-                  <Tag>{storageLabel(a.grants)}</Tag>
-                  <Tag tone="kserver">{pl(a.counts.overrides, 'n.override')}</Tag>
-                </div>
+                <dl>
+                  <div>
+                    <dt>{t('area.agents')}</dt>
+                    <dd>{num(a.counts.agents)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('apps.tools')}</dt>
+                    <dd>{num(a.grants.tools.on)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('sum.voice')}</dt>
+                    <dd>{voiceText(a.grants)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('sum.storage')}</dt>
+                    <dd>{storageLabel(a.grants)}</dd>
+                  </div>
+                </dl>
               </article>
             )
           })}
-          {c.canCreate ? (
-            <button class="newc" onClick={() => go('#/setup')}>
-              <div>
-                <Icon name="plus" />
-                <div style="font-weight:550">{t('apps.newApplication')}</div>
-                <div style="font-size:13px">{t('apps.newCardSub')}</div>
-              </div>
-            </button>
-          ) : null}
         </div>
       )}
     </>

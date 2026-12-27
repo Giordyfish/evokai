@@ -60,7 +60,7 @@ export function outcomeTone(t: Pick<TraceSummary, 'status' | 'reason' | 'error'>
   if (t.status === 'failed') return 'bad'
   if (t.status === 'blocked' || t.reason === 'guard' || t.reason === 'limit' || t.reason === 'max_tokens') return 'warn'
   if (t.status === 'interrupted') return ''
-  if (t.reason === 'confirm' || t.reason === 'ask') return 'vi'
+  if (t.reason === 'confirm' || t.reason === 'ask' || t.status === 'waiting') return 'vi'
   return t.error ? 'warn' : 'ok'
 }
 

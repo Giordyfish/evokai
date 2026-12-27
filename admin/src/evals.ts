@@ -96,3 +96,17 @@ export function effortRows(rows: EffortComparisonRow[]): EffortComparisonRow[] {
 export function pickedEfforts(available: ReasoningEffort[], picked: ReadonlySet<ReasoningEffort>): ReasoningEffort[] {
   return EFFORTS.filter((e) => available.includes(e) && picked.has(e))
 }
+
+/** A free name for a case made from a question: its first words, lower case, and a number when it is taken. */
+export function caseName(question: string, taken: string[]): string {
+  const words = question
+    .normalize('NFD')
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const base = words.slice(0, 48).replace(/-[^-]*$/, (cut) => (words.length > 48 ? '' : cut)) || 'case'
+  let name = base
+  for (let n = 2; taken.includes(name); n++) name = `${base}-${n}`
+  return name
+}

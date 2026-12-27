@@ -1,167 +1,163 @@
-/** Workflows: the list with their runs, the definition editor with its flow, and a run's step timeline. */
-import { useEffect, useRef, useState } from 'preact/hooks'
-import { useUnsaved } from '../unsaved'
+/**
+ * Workflows: the list at the left, the workflow as a drawing in the middle (or as its YAML or JSON), the step being
+ * read or changed at the right with the latest runs. A run is the same drawing with what each step did; every run is
+ * in the table of `?view=runs`.
+ */
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { DiscardBtn, useUnsaved } from '../unsaved'
 
 import type {
+  AgentItem,
   ConsoleApplication,
+  McpServerInfo,
+  WorkflowApproval,
+  WorkflowDefinition,
   WorkflowDetail,
-  WorkflowSummary,
   WorkflowOutlineStep,
   WorkflowProblem,
   WorkflowRun,
   WorkflowRunDetail,
   WorkflowStepState,
+  WorkflowSummary,
 } from '@client/core/types'
 import { describe, forApp } from '../api'
-import { ago, dateTime, ms, sharePct } from '../format'
-import { done, Empty, sparkle, toast } from '../magic'
+import { ago, copy, dateTime, modelName, ms, sharePct } from '../format'
+import { addStep, cronText, draw, dropStep, END, NEW_KINDS, type NewKind, NODE_H, NODE_W, patchStep, START, stepIn } from '../graph'
+import { done, Empty, Motes, sparkle, toast } from '../magic'
+import { Orb } from '../orb'
+import { Back, Mark, Pane, Panes, Part, Row, StepMark, TopActions, TopInfo, useKeys } from '../panes'
+import { Menu, type MenuItem, Pick } from '../pop'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
-import { Btn, Hero, KV, Panel, Seg, Tag } from '../ui'
-import {
-  arrowsOf,
-  canCancel,
-  canRetry,
-  ordered,
-  problemLines,
-  RETRIED,
-  RUN_STATUSES,
-  RUN_TONE,
-  type RunFilter,
-  runHref,
-  STEP_TONE,
-  stepDetail,
-  TEMPLATE,
-  toYaml,
-  viewOf,
-  workflowHref,
-} from '../workflows'
+import { Btn, Field, Icon, type IconName, Modal, Panel, Seg, Tag } from '../ui'
+import { canCancel, canRetry, ordered, problemLines, RETRIED, RUN_STATUSES, RUN_TONE, type RunFilter, runHref, stepDetail, TEMPLATE, toYaml, viewOf, workflowHref } from '../workflows'
 import { Loads } from './common'
-import { Desc, NameMenu, RenameButton, useNaming } from './Naming'
+import { ParamsForm } from './ModuleParams'
+import { Desc, useNaming } from './Naming'
 import { t, type TextKey } from '../i18n'
 
 const runStatus = (s: string): string => t(`wf.status.${s}` as TextKey)
 const stepStatus = (s: string): string => t(`wf.stepStatus.${s}` as TextKey)
 const kindLabel = (k: string): string => (['agent', 'tool', 'approval', 'condition', 'wait', 'notify', 'parallel'].includes(k) ? t(`wf.kind.${k}` as TextKey) : k)
 const triggerLabel = (k: string): string => t(`wf.trigger.${k}` as TextKey)
+const KIND_ICON: Record<string, IconName> = { agent: 'agents', tool: 'mcp', approval: 'person', condition: 'fork', wait: 'clock', notify: 'out', parallel: 'split' }
 
-export function Workflows({ app, id }: { app: ConsoleApplication; id: string | null }) {
-  const view = viewOf(id)
-  if (view.kind === 'run') return <RunDetail key={view.id} app={app} runId={view.id} />
-  if (view.kind === 'new') return <Editor key="new" app={app} name={null} />
-  if (view.kind === 'edit') return <Editor key={view.name} app={app} name={view.name} />
-  return <List app={app} />
+/** How a workflow starts, in words. */
+function startText(triggers: WorkflowSummary['triggers']): string {
+  const parts = triggers.map((x) =>
+    x.kind === 'schedule' ? cronText(x.cron) : x.kind === 'webhook' ? t('wf.onHook') : x.agent ? t('wf.onEventOf', { agent: x.agent }) : t('wf.onEvent'),
+  )
+  return parts.join(', ') || t('wf.byHand')
 }
 
-function List({ app }: { app: ConsoleApplication }) {
+export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
   setTitle(t('tab.workflows'), app.name)
   const api = forApp(app.id)
+  const view = viewOf(id)
   const list = useLoad(() => api.admin.workflows.list(), [app.id])
-  const naming = useNaming()
-  const nameIt = (w: WorkflowSummary, all: WorkflowSummary[], focus: 'name' | 'description') =>
-    naming.open({
-      target: { kind: 'workflow', name: w.name, description: w.description ?? '', descriptionMax: 2000 },
-      taken: all.map((x) => x.name),
-      focus,
-      save: (patch) => api.admin.workflows.patch(w.id ?? w.name, patch),
-      onDone: () => void list.reload(),
-    })
+  const items = list.data?.items ?? []
+  // The run being read says which workflow it belongs to once it is loaded.
+  const [ofRun, setOfRun] = useState<string | null>(null)
+  const name = view.kind === 'edit' ? view.name : view.kind === 'run' ? ofRun : view.kind === 'new' ? null : (items[0]?.name ?? null)
+  const all = view.kind === 'list' && q.get('view') === 'runs'
+  const move = (n: number) => {
+    const to = items[items.findIndex((w) => w.name === name) + n]
+    if (to) go(workflowHref(app.slug, to.name))
+  }
+  useKeys(all ? {} : { j: () => move(1), k: () => move(-1) })
+  const views = (
+    <Seg
+      options={['flow', 'runs'] as const}
+      value={all ? 'runs' : 'flow'}
+      labels={{ flow: t('tab.workflows'), runs: t('wf.runs') }}
+      onChange={(v) => go(`${appHref(app.slug, 'workflows')}${v === 'runs' ? '?view=runs' : ''}`)}
+    />
+  )
   const add = (
     <Btn kind="pri" href={appHref(app.slug, 'workflows', 'new')}>
       {t('wf.add')}
     </Btn>
   )
+  if (all)
+    return (
+      <Panes cls="solo">
+        <Pane kind="main" label={t('wf.runs')}>
+          <TopInfo>{views}</TopInfo>
+          <div class="sheet wide">
+            <Runs app={app} workflows={items.map((w) => w.name)} />
+          </div>
+        </Pane>
+      </Panes>
+    )
+  if (list.data && !items.length && view.kind === 'list')
+    return (
+      <Panes cls="solo">
+        <Pane kind="main" label={t('tab.workflows')}>
+          <Empty action={add}>
+            <b>{t('wf.empty')}</b>
+            <br />
+            {t('wf.emptyText')}
+          </Empty>
+        </Pane>
+      </Panes>
+    )
+  const back = () => go(appHref(app.slug, 'workflows'))
   return (
-    <>
-      <Hero title={t('tab.workflows')} sub={t('wf.sub')} actions={add} />
-      <Loads load={list} what={t('what.workflows')}>
-        {(data) => (
-          <>
-            {data.pendingApprovals ? (
-              <p class="hint" style="margin:0 0 12px">
-                <Tag tone="gold" dot href={appHref(app.slug, 'approvals')}>
-                  {t('wf.pendingApprovals', { n: data.pendingApprovals })}
-                </Tag>
-              </p>
-            ) : null}
-            {data.items.length ? (
-              <Panel cls="flat">
-                <div class="wx">
-                  <table class="tbl">
-                    <thead>
-                      <tr>
-                        <th>{t('wf.workflow')}</th>
-                        <th>{t('wf.triggers')}</th>
-                        <th class="r">{t('wf.steps')}</th>
-                        <th>{t('wf.runs30')}</th>
-                        <th>{t('wf.lastRun')}</th>
-                        <th>{t('wf.nextRun')}</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.items.map((w) => (
-                        <tr key={w.name} data-go onClick={() => go(workflowHref(app.slug, w.name))}>
-                          <td>
-                            <b>{w.title || w.name}</b>
-                            <div class="s">
-                              <code>{w.name}</code> · {w.version}
-                            </div>
-                            <Desc text={w.description} />
-                          </td>
-                          <td>
-                            <Tag>{triggerLabel('manual')}</Tag>{' '}
-                            {w.triggers.map((x, i) => (
-                              <Tag key={i} tone={x.kind === 'schedule' ? 'teal' : x.kind === 'event' ? 'vi' : 'kserver'} title={x.cron ?? x.agent ?? undefined}>
-                                {triggerLabel(x.kind)}
-                              </Tag>
-                            ))}
-                          </td>
-                          <td class="num">{w.steps}</td>
-                          <td>
-                            {Object.entries(w.runs).map(([s, n]) => (
-                              <Tag key={s} tone={RUN_TONE[s as keyof typeof RUN_TONE]}>
-                                {runStatus(s)} {n}
-                              </Tag>
-                            ))}
-                            {Object.keys(w.runs).length ? null : <span class="s">{t('wf.noRuns')}</span>}
-                          </td>
-                          <td class="s">{w.lastRunAt ? ago(w.lastRunAt) : t('wf.never')}</td>
-                          <td class="s">{w.nextRunAt ? dateTime(w.nextRunAt) : '·'}</td>
-                          <td class="menu-cell">
-                            <NameMenu
-                              name={w.name}
-                              onRename={() => nameIt(w, data.items, 'name')}
-                              onDescribe={() => nameIt(w, data.items, 'description')}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Panel>
-            ) : (
-              <Panel>
-                <Empty action={add}>
-                  <b>{t('wf.empty')}</b>
-                  <br />
-                  {t('wf.emptyText')}
-                </Empty>
-              </Panel>
-            )}
-            <Runs app={app} workflows={data.items.map((w) => w.name)} />
-          </>
-        )}
-      </Loads>
-      {naming.dialog}
-    </>
+    <Panes open={view.kind !== 'list'}>
+      <Pane
+        kind="list"
+        label={t('tab.workflows')}
+        cls="slim"
+        foot={
+          <a class="lnk" href={appHref(app.slug, 'workflows', 'new')}>
+            <Icon name="add" />
+            {t('wf.add')}
+          </a>
+        }
+      >
+        <Loads load={list} what={t('what.workflows')} panel={false}>
+          {() => (
+            <>
+              {view.kind === 'new' ? (
+                <Row on href={appHref(app.slug, 'workflows', 'new')} lead={<Mark icon="add" tone="vi" size={30} />} top={t('common.new')}>
+                  {t('wf.new')}
+                </Row>
+              ) : null}
+              {items.map((w) => (
+                <Row
+                  key={w.name}
+                  on={w.name === name}
+                  href={workflowHref(app.slug, w.name)}
+                  lead={<Mark icon="workflows" tone={w.runs.waiting ? 'warn' : w.name === name ? 'vi' : undefined} size={30} />}
+                  top={startText(w.triggers)}
+                  meta={w.runs.waiting ? t('wf.nWaiting', { n: w.runs.waiting }) : w.lastRunAt ? ago(w.lastRunAt) : undefined}
+                  metaTone={w.runs.waiting ? 'warn' : undefined}
+                >
+                  {w.title || w.name}
+                </Row>
+              ))}
+            </>
+          )}
+        </Loads>
+      </Pane>
+      {view.kind === 'run' ? (
+        <RunView key={view.id} app={app} title={items.find((w) => w.name === ofRun)?.title} runId={view.id} onWorkflow={setOfRun} views={views} back={back} />
+      ) : view.kind === 'new' ? (
+        <Editor key="new" app={app} name={null} views={views} back={back} onSaved={() => void list.reload()} />
+      ) : name ? (
+        <Editor key={name} app={app} name={name} views={views} back={back} onSaved={() => void list.reload()} />
+      ) : (
+        <Pane kind="main" label={t('tab.workflows')}>
+          {null}
+        </Pane>
+      )}
+    </Panes>
   )
 }
 
-function Runs({ app, workflows, only }: { app: ConsoleApplication; workflows: string[]; only?: string }) {
+function Runs({ app, workflows }: { app: ConsoleApplication; workflows: string[] }) {
   const api = forApp(app.id)
   const [status, setStatus] = useState<RunFilter>('all')
-  const [workflow, setWorkflow] = useState(only ?? '')
+  const [workflow, setWorkflow] = useState('')
   const runs = useLoad(
     () => api.admin.workflows.runs({ status: status === 'all' ? undefined : status, workflow: workflow || undefined, limit: 50 }),
     [app.id, status, workflow],
@@ -170,20 +166,12 @@ function Runs({ app, workflows, only }: { app: ConsoleApplication; workflows: st
   return (
     <Panel
       title={t('wf.runs')}
-      style="margin-top:16px"
       actions={
         <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <Seg options={RUN_STATUSES} value={status} onChange={setStatus} labels={labels} />
-          {only ? null : (
-            <select class="in" style="height:34px;width:auto" value={workflow} aria-label={t('wf.workflow')} onChange={(e) => setWorkflow(e.currentTarget.value)}>
-              <option value="">{t('wf.allWorkflows')}</option>
-              {workflows.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
-          )}
+          <span style="width:190px">
+            <Pick label={t('wf.workflow')} value={workflow} options={[{ value: '', label: t('wf.allWorkflows') }, ...workflows.map((w) => ({ value: w, label: w }))]} onChange={setWorkflow} />
+          </span>
         </span>
       }
     >
@@ -238,25 +226,155 @@ function RunRow({ app, r }: { app: ConsoleApplication; r: WorkflowRun }) {
   )
 }
 
-// the editor
+// the drawing
 
-function Editor({ app, name }: { app: ConsoleApplication; name: string | null }) {
-  setTitle(name ?? t('wf.new'), app.name)
-  const api = forApp(app.id)
-  const load = useLoad<WorkflowDetail | null>(() => (name ? api.admin.workflows.get(name) : Promise.resolve(null)), [app.id, name])
+type State = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'skipped' | 'cancelled'
+
+/** What the drawing shows of a run: how each step stands, and the lines the run went along. */
+interface Trail {
+  state: Map<string, State>
+  went: (from: string, to: string) => boolean
+  /** The buttons inside a step that waits for a decision. */
+  waiting?: (id: string) => preact.ComponentChildren
+}
+
+function Board({ steps, start, selected, onSelect, trail, problems }: { steps: WorkflowOutlineStep[]; start: string; selected: string | null; onSelect: (id: string) => void; trail?: Trail; problems?: ReadonlySet<string> }) {
+  const heightOf = (s: WorkflowOutlineStep): number =>
+    s.branches ? NODE_H + 14 + Math.max(...s.branches.map((b) => b.steps.length)) * 30 + 24 : NODE_H + (trail?.state.get(s.id) === 'waiting' && trail.waiting ? 46 : 0)
+  const widthOf = (s: WorkflowOutlineStep): number => (s.branches ? Math.max(NODE_W, s.branches.length * 172 + 24) : NODE_W)
+  const d = draw(steps, heightOf, widthOf)
+  const over = trail?.state.get(END) === 'done'
+  const mini = (s: WorkflowOutlineStep) => {
+    const st = trail?.state.get(s.id)
+    return (
+      <button key={s.id} type="button" class={`wn-m ${st ?? ''}`} aria-pressed={selected === s.id} onClick={() => onSelect(s.id)} title={stepDetail(s)}>
+        {st ? <StepMark state={st === 'cancelled' ? 'skipped' : st} /> : <Icon name={KIND_ICON[s.kind] ?? 'dots'} />}
+        <span>{s.title || s.id}</span>
+      </button>
+    )
+  }
   return (
-    <Loads load={load} what={name ?? t('wf.new')}>
-      {(w) => <EditorBody app={app} w={w} onSaved={() => void load.reload()} />}
-    </Loads>
+    <div class="board" style={{ width: `${d.width}px`, height: `${d.height}px` }}>
+      <svg width={d.width} height={d.height} fill="none" aria-hidden="true">
+        {d.lines.map((l) => {
+          const k = `${l.from}>${l.to}`
+          const went = trail?.went(l.from, l.to) ?? false
+          const live = went && trail?.state.get(l.to) === 'running'
+          return (
+            <g key={k}>
+              <path d={l.path} class="wl" />
+              {went ? <path d={l.path} class="wl on" pathLength={1} /> : null}
+              {live ? (
+                <circle r="4" class="wl-dot">
+                  <animateMotion dur="1.1s" {...{ path: l.path }} repeatCount="indefinite" calcMode="spline" keyTimes="0;1" keySplines=".5 0 .3 1" />
+                </circle>
+              ) : null}
+            </g>
+          )
+        })}
+      </svg>
+      {d.lines.map((l) =>
+        l.label ? (
+          <span key={`${l.from}${l.to}`} class="wl-t" style={{ left: `${l.lx}px`, top: `${l.ly}px` }}>
+            {t(`wf.way.${l.label}`)}
+          </span>
+        ) : null,
+      )}
+      {[START, ...steps.map((s) => s.id), END].map((id) => {
+        const b = d.boxes.get(id)!
+        const s = steps.find((x) => x.id === id)
+        const at = { left: `${b.x - b.w / 2}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` }
+        if (id === END)
+          return (
+            <span key={id} class={`wn-end ${over ? 'on' : ''}`} style={at}>
+              {t('wf.end')}
+            </span>
+          )
+        const st = trail ? (id === START ? 'done' : (trail.state.get(id) ?? 'pending')) : null
+        return (
+          <div key={id} class={`wn ${st ?? ''} ${selected === id ? 'sel' : ''} ${problems?.has(id) ? 'wrong' : ''}`} style={at}>
+            <button type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
+              {s?.kind === 'agent' && s.agent ? (
+                <Orb name={s.agent} size={32} state={st === 'running' ? 'working' : 'idle'} />
+              ) : (
+                <span class="wn-i">
+                  <Icon name={s ? (KIND_ICON[s.kind] ?? 'dots') : 'bolt'} />
+                </span>
+              )}
+              <span class="wn-b">
+                <b>{s ? s.title || s.id : start}</b>
+                <small>{s ? stepDetail(s) || kindLabel(s.kind) : t('wf.start')}</small>
+              </span>
+              {st === 'running' ? <Motes /> : st && st !== 'pending' && st !== 'waiting' ? <StepMark state={st === 'cancelled' ? 'skipped' : st} /> : null}
+            </button>
+            {s?.branches ? (
+              <div class="wn-p">
+                {s.branches.map((x) => (
+                  <div key={x.name}>
+                    <small>{x.name}</small>
+                    {x.steps.map(mini)}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {st === 'waiting' && trail?.waiting ? <div class="wn-a">{trail.waiting(id)}</div> : null}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
-function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowDetail | null; onSaved: () => void }) {
+const flat = (steps: WorkflowOutlineStep[]): WorkflowOutlineStep[] => steps.flatMap((s) => [s, ...(s.branches ?? []).flatMap((b) => flat(b.steps))])
+
+// the editor
+
+function Editor(p: { app: ConsoleApplication; name: string | null; views: preact.ComponentChildren; back: () => void; onSaved: () => void }) {
+  const { app, name } = p
+  const api = forApp(app.id)
+  const load = useLoad(
+    async () => {
+      const [w, agents, servers] = await Promise.all([
+        name ? api.admin.workflows.get(name) : Promise.resolve(null),
+        api.admin.agents.list().catch(() => [] as AgentItem[]),
+        api.admin.mcpServers.list().catch(() => [] as McpServerInfo[]),
+      ])
+      return { w, agents, servers }
+    },
+    [app.id, name],
+  )
+  if (!load.data)
+    return (
+      <Pane kind="main" label={name ?? t('wf.new')}>
+        <Loads load={load} what={name ?? t('wf.new')} panel={false}>
+          {() => null}
+        </Loads>
+      </Pane>
+    )
+  return (
+    <EditorBody
+      {...p}
+      {...load.data}
+      key={load.data.w?.version ?? 'new'}
+      onSaved={() => {
+        p.onSaved()
+        void load.reload()
+      }}
+    />
+  )
+}
+
+function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: ConsoleApplication; w: WorkflowDetail | null; agents: AgentItem[]; servers: McpServerInfo[]; views: preact.ComponentChildren; back: () => void; onSaved: () => void }) {
   const c = useConsole()
   const api = forApp(app.id)
   const [format, setFormat] = useState<'yaml' | 'json'>('yaml')
   const [text, setText] = useState(() => (w ? toYaml(ordered(w.definition)) : TEMPLATE))
   const [problems, setProblems] = useState<WorkflowProblem[]>([])
+  /** The definition the drawing shows and changes: the last one that could be read. */
+  const [def, setDef] = useState<WorkflowDefinition | null>(w?.definition ?? null)
+  const [mode, setMode] = useState<'flow' | 'text'>('flow')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
   const [outline, setOutline] = useState<WorkflowOutlineStep[]>(w?.outline ?? [])
   const [checked, setChecked] = useState<{ ok: boolean; version: string | null } | null>(null)
   const [busy, setBusy] = useState<'save' | 'run' | null>(null)
@@ -273,6 +391,7 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
         .then((v) => {
           setProblems(v.problems)
           if (v.outline.length) setOutline(v.outline)
+          if (v.definition) setDef(v.definition)
           setChecked({ ok: v.ok, version: v.version })
         })
         .catch((e: unknown) => setProblems([{ path: '', message: describe(e), line: null }]))
@@ -327,19 +446,16 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
       setBusy(null)
     }
   }
-  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText) })
+  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText), own: true })
 
-  const runNow = async () => {
+  /** A change made from the drawing: the text follows it. */
+  const change = (d: WorkflowDefinition) => {
+    setDef(d)
+    setText(format === 'json' ? JSON.stringify(ordered(d), null, 2) : toYaml(ordered(d)))
+  }
+
+  const runNow = async (input: Record<string, unknown>) => {
     if (!w) return
-    const raw = prompt(t('wf.runInput'), '{}')
-    if (raw === null) return
-    let input: Record<string, unknown>
-    try {
-      input = JSON.parse(raw || '{}') as Record<string, unknown>
-    } catch {
-      toast(t('wf.badInput'), '', null)
-      return
-    }
     setBusy('run')
     try {
       const r = await api.admin.workflows.start(w.name, { input })
@@ -378,31 +494,70 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
   const byLine = problemLines(problems)
   const lines = text.split('\n')
   const gutterText = lines.map((_, i) => `${byLine.has(i + 1) ? '●' : ' '}${String(i + 1).padStart(3)}`).join('\n')
+  const steps = flat(outline)
+  const step = steps.find((s) => s.id === selected) ?? null
+  const wrong = new Set(problems.map((p) => /^steps\[(\d+)\]/.exec(p.path)?.[1]).flatMap((i) => (i == null ? [] : [outline[Number(i)]?.id ?? ''])))
+  const can = app.role !== 'viewer'
+  const more: MenuItem[] = w
+    ? [
+        { label: t('name.rename'), icon: 'pencil', onClick: rename, disabled: !can },
+        ...(w.hookPath ? [{ label: t('wf.copyHook'), icon: 'connections' as const, note: w.hookPath, onClick: () => void copy(w.hookPath!).then((ok) => ok && toast(t('ov.std.copied'), w.hookPath!)) }] : []),
+        '-',
+        { label: t('wf.remove'), icon: 'trash', danger: true, onClick: () => void remove(), disabled: !can },
+      ]
+    : []
   return (
     <>
       {naming.dialog}
-      <Hero
-        title={w ? w.title || w.name : t('wf.new')}
-        sub={w ? (w.description || t('wf.editSub')) : t('wf.newSub')}
-        actions={
-          <>
-            {w ? <RenameButton onClick={rename} /> : null}
-            {w ? (
-              <Btn kind="ghost" busy={busy === 'run' ? t('wf.starting') : false} onClick={() => void runNow()}>
-                {t('wf.runNow')}
-              </Btn>
-            ) : null}
-            <Btn kind="pri" check busy={busy === 'save' ? t('common.saving') : false} onClick={(e) => void save(e)}>
-              {t('common.save')}
-            </Btn>
-          </>
-        }
-      />
-      <div class="grid g-21">
-        <Panel
-          title={t('wf.definition')}
-          actions={<Seg options={['yaml', 'json'] as const} value={format} onChange={switchFormat} labels={{ yaml: 'YAML', json: 'JSON' }} />}
-        >
+      {asking && w ? <RunDialog schema={w.definition.input_schema} busy={busy === 'run'} onClose={() => setAsking(false)} onRun={runNow} /> : null}
+      <TopInfo>{views}</TopInfo>
+      <TopActions>
+        {w && changed ? <DiscardBtn onDiscard={() => setText(savedText)} /> : null}
+        {w && !changed ? (
+          <Btn sm disabled={!can} busy={busy === 'run' ? t('wf.starting') : false} onClick={() => setAsking(true)}>
+            <Icon name="run" />
+            {t('wf.runNow')}
+          </Btn>
+        ) : null}
+        {changed || !w ? (
+          <Btn sm kind="pri" check disabled={!can} busy={busy === 'save' ? t('common.saving') : false} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+        ) : null}
+        {w ? (
+          <Menu
+            trigger={
+              <button type="button" class="btn sq sm" aria-label={t('shell.more')}>
+                <Icon name="dots" />
+              </button>
+            }
+            items={more}
+          />
+        ) : null}
+      </TopActions>
+      <Pane kind="main" label={w?.title || w?.name || t('wf.new')} cls="wf-main">
+        <div class="wf-top">
+          <Back onClick={back} label={t('td.back')} />
+          <h2>{w ? w.title || w.name : t('wf.new')}</h2>
+          <p>{w ? w.description || t('wf.editSub') : t('wf.newSub')}</p>
+        </div>
+        <div class="wf-bar">
+          <Seg options={['flow', 'text'] as const} value={mode} onChange={setMode} labels={{ flow: t('wf.flow'), text: t('wf.definition') }} />
+          {mode === 'text' ? <Seg options={['yaml', 'json'] as const} value={format} onChange={switchFormat} labels={{ yaml: 'YAML', json: 'JSON' }} /> : null}
+          <span class="sp" />
+          {problems.length ? (
+            <button type="button" class="tag bad" onClick={() => setMode('text')}>
+              <i />
+              {t('wf.nProblems', { n: problems.length })}
+            </button>
+          ) : checked?.ok ? (
+            <Tag tone={changed ? 'vi' : 'ok'} dot>
+              {changed && checked.version && w && checked.version !== w.version ? t('wf.newVersion', { version: checked.version.slice(0, 7) }) : t('wf.valid')}
+            </Tag>
+          ) : null}
+        </div>
+        {mode === 'text' ? (
+          <div class="wf-text">
           <div class="wfed">
             <pre class="wfed-g" ref={gutter} aria-hidden="true">
               {gutterText}
@@ -438,106 +593,350 @@ function EditorBody({ app, w, onSaved }: { app: ConsoleApplication; w: WorkflowD
                 </li>
               ))}
             </ul>
-          ) : checked?.ok ? (
-            <p class="hint">
-              <Tag tone="ok" dot>
-                {t('wf.valid')}
-              </Tag>{' '}
-              {checked.version && w && checked.version !== w.version ? t('wf.newVersion', { version: checked.version }) : null}
-            </p>
           ) : null}
-        </Panel>
-        <div>
-          <Panel title={t('wf.flow')}>
-            {outline.length ? <Flow steps={outline} /> : <p class="hint">{t('wf.noFlow')}</p>}
-          </Panel>
-          {w ? (
-            <Panel title={t('wf.details')} style="margin-top:16px">
-              <KV
-                rows={[
-                  [t('wf.version'), <code key="v">{w.version}</code>],
-                  [t('wf.timezone'), w.timezone],
-                  [t('wf.retention'), t('wf.days', { n: w.retentionDays })],
-                  [t('wf.nextRun'), w.nextRunAt ? dateTime(w.nextRunAt) : t('common.none')],
-                  ...(w.hookPath ? [[t('wf.hook'), <code key="h">{w.hookPath}</code>] as [string, preact.JSX.Element]] : []),
-                ]}
-              />
-              <p class="hint" style="margin-top:10px">
-                {t('wf.versions', { n: w.versions.length })}
-              </p>
-              <Btn sm kind="ghost danger" onClick={() => void remove()}>
-                {t('wf.remove')}
-              </Btn>
-            </Panel>
-          ) : null}
-        </div>
-      </div>
-      {w ? <Runs app={app} workflows={[w.name]} only={w.name} /> : null}
+          </div>
+        ) : outline.length ? (
+          <div class="wf-canvas">
+            <Board steps={outline} start={startText(triggersOf(def, w))} selected={selected ?? START} onSelect={setSelected} problems={wrong} />
+          </div>
+        ) : (
+          <p class="hint" style="text-align:center">{t('wf.noFlow')}</p>
+        )}
+      </Pane>
+      <Pane kind="side" label={t('wf.details')} cls="keep">
+        {step && def ? (
+          <StepForm
+            key={step.id}
+            def={def}
+            step={step}
+            outline={outline}
+            agents={agents}
+            servers={servers}
+            can={can}
+            change={change}
+            problems={problems.filter((x) => outline[Number(/^steps\[(\d+)\]/.exec(x.path)?.[1] ?? -1)]?.id === step.id)}
+            select={setSelected}
+          />
+        ) : (
+          <Part title={t('wf.details')} aside={def && can ? <AddStep after={START} def={def} agents={agents} servers={servers} change={change} select={setSelected} /> : null}>
+            <dl class="facts">
+              <div>
+                <dt>{t('wf.triggers')}</dt>
+                <dd>{startText(triggersOf(def, w))}</dd>
+              </div>
+              {w ? (
+                <>
+                  <div>
+                    <dt>{t('wf.nextRun')}</dt>
+                    <dd>{w.nextRunAt ? dateTime(w.nextRunAt) : t('common.none')}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('wf.version')}</dt>
+                    <dd>
+                      <code>{w.version.slice(0, 7)}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('wf.versionsSaved')}</dt>
+                    <dd>{w.versions.length}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('wf.timezone')}</dt>
+                    <dd>{w.timezone}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('wf.retention')}</dt>
+                    <dd>{t('wf.days', { n: w.retentionDays })}</dd>
+                  </div>
+                </>
+              ) : null}
+            </dl>
+          </Part>
+        )}
+        {w ? <Latest app={app} workflow={w.name} current={null} /> : null}
+      </Pane>
     </>
   )
 }
 
-/** The steps as a vertical flow: a box per step, its arrows when they do not go to the step below, branches side by side. */
-export function Flow({ steps }: { steps: WorkflowOutlineStep[] }) {
+/** The triggers of the draft (the saved ones while it cannot be read). */
+const triggersOf = (d: WorkflowDefinition | null, w: WorkflowDetail | null): WorkflowSummary['triggers'] => (d?.triggers as WorkflowSummary['triggers'] | undefined) ?? w?.triggers ?? []
+
+const toolsOf = (servers: McpServerInfo[]): string[] => servers.flatMap((s) => (s.tools ?? []).map((x) => `${s.name}/${x.name}`))
+
+function AddStep({ after, def, agents, servers, change, select }: { after: string; def: WorkflowDefinition; agents: AgentItem[]; servers: McpServerInfo[]; change: (d: WorkflowDefinition) => void; select: (id: string) => void }) {
+  const add = (kind: NewKind) => {
+    const agent = agents.find((a) => (a.channels ?? []).includes('server')) ?? agents[0]
+    const r = addStep(def, after, kind, { agent: agent?.name, tool: toolsOf(servers)[0] })
+    change(r.definition)
+    select(r.id)
+  }
   return (
-    <ol class="flow" role="list">
-      {steps.map((s, i) => {
-        const below = steps[i + 1]?.id ?? null
-        const arrows = arrowsOf(s, below)
-        return (
-          <li key={s.id} class={`flow-s k-${s.kind}`}>
-            <div class="flow-b">
-              <Tag tone={s.kind === 'approval' ? 'gold' : s.kind === 'agent' ? 'vi' : s.kind === 'tool' ? 'kserver' : s.kind === 'condition' ? 'teal' : ''}>
-                {kindLabel(s.kind)}
-              </Tag>
-              <code>{s.id}</code>
-              {s.title ? <span class="s">{s.title}</span> : null}
-              {stepDetail(s) ? <small>{stepDetail(s)}</small> : null}
-              {s.approval ? <small>{t('wf.afterApproval', { step: s.approval })}</small> : null}
-              {arrows.length ? (
-                <span class="flow-a">
-                  {arrows.map((a) => (
-                    <span key={a.label}>
-                      {t(`wf.arrow.${a.label}` as TextKey)} → <code>{a.to === 'end' ? t('wf.end') : a.to}</code>
-                    </span>
-                  ))}
+    <Menu
+      trigger={
+        <button type="button" class="btn sm">
+          <Icon name="add" />
+          {t('wf.addStep')}
+        </button>
+      }
+      items={NEW_KINDS.map((k) => ({ label: t(`wf.new.${k}`), note: t(`wf.newNote.${k}`), icon: KIND_ICON[k], onClick: () => add(k) }))}
+    />
+  )
+}
+
+/** The step being changed: its fields, where it goes next, a step after it. What a field does not cover is in the text. */
+function StepForm(p: {
+  def: WorkflowDefinition
+  step: WorkflowOutlineStep
+  outline: WorkflowOutlineStep[]
+  agents: AgentItem[]
+  servers: McpServerInfo[]
+  can: boolean
+  change: (d: WorkflowDefinition) => void
+  problems: WorkflowProblem[]
+  select: (id: string | null) => void
+}) {
+  const { step: s, def, can } = p
+  const raw = stepIn(def.steps, s.id) ?? {}
+  const set = (patch: Record<string, unknown>) => p.change(patchStep(def, s.id, patch))
+  const at = p.outline.findIndex((x) => x.id === s.id)
+  const later = p.outline.slice(at + 1).map((x) => ({ value: x.id, label: x.title || x.id, note: x.title ? x.id : undefined }))
+  const text = (k: string, area = false, mono = false) => {
+    const v = raw[k]
+    if (v !== undefined && typeof v !== 'string') return <p class="hint">{t('wf.inText')}</p>
+    const props = { class: `in ${mono ? 'mono' : ''}`, value: (v as string | undefined) ?? '', disabled: !can }
+    return area ? <textarea {...props} rows={3} onInput={(e) => set({ [k]: e.currentTarget.value })} /> : <input {...props} onInput={(e) => set({ [k]: e.currentTarget.value })} />
+  }
+  const way = (k: 'then' | 'else' | 'next', none: string) => (
+    <Pick label={t(`wf.arrow.${k}`)} value={(raw[k] as string | undefined) ?? ''} disabled={!can} options={[{ value: '', label: none }, ...later, { value: END, label: t('wf.end') }]} onChange={(v) => set({ [k]: v })} />
+  )
+  const tools = toolsOf(p.servers)
+  const tool = `${String(raw.server ?? '')}/${String(raw.tool ?? '')}`
+  const approvals = p.outline.slice(0, Math.max(0, at)).filter((x) => x.kind === 'approval')
+  return (
+    <Part title={s.title || s.id} aside={<Tag>{kindLabel(s.kind)}</Tag>} cls="stepform">
+      {p.problems.map((x) => (
+        <p key={x.path + x.message} class="hint bad">
+          {x.message}
+        </p>
+      ))}
+      <Field label={t('wf.f.title')}>{text('title')}</Field>
+      {s.kind === 'agent' ? (
+        <>
+          <Field label={t('tr.agent')}>
+            <Pick
+              label={t('tr.agent')}
+              value={String(raw.agent ?? '')}
+              disabled={!can}
+              options={p.agents.map((a) => ({ value: a.name, label: a.title || a.name, note: modelName(a.model), lead: <Orb name={a.name} size={20} /> }))}
+              onChange={(v) => set({ agent: v })}
+            />
+          </Field>
+          <Field label={t('wf.f.input')} hint={t('wf.f.inputHint')}>
+            {text('input', true, true)}
+          </Field>
+        </>
+      ) : s.kind === 'tool' ? (
+        <>
+          <Field label={t('wf.f.tool')}>
+            <Pick
+              label={t('wf.f.tool')}
+              value={tool}
+              disabled={!can}
+              options={(tools.includes(tool) ? tools : [tool, ...tools]).map((x) => ({ value: x, label: x.split('/')[1] ?? x, note: x.split('/')[0] }))}
+              onChange={(v) => {
+                const [server, name] = v.split('/')
+                set({ server, tool: name })
+              }}
+            />
+          </Field>
+          <Field label={t('wf.f.approval')}>
+            <Pick
+              label={t('wf.f.approval')}
+              value={String(raw.approval ?? '')}
+              disabled={!can}
+              options={[{ value: '', label: t('wf.f.noApproval') }, ...approvals.map((x) => ({ value: x.id, label: x.title || x.id }))]}
+              onChange={(v) => set({ approval: v })}
+            />
+          </Field>
+        </>
+      ) : s.kind === 'condition' ? (
+        <>
+          <Field label={t('wf.f.if')} hint={t('wf.f.ifHint')}>
+            {text('if', true, true)}
+          </Field>
+          <Field label={t('wf.arrow.then')}>{way('then', t('wf.f.below'))}</Field>
+          <Field label={t('wf.arrow.else')}>{way('else', t('wf.f.below'))}</Field>
+        </>
+      ) : s.kind === 'approval' ? (
+        <Field label={t('wf.f.question')}>{text('question', true)}</Field>
+      ) : s.kind === 'wait' ? (
+        <Field label={t('wf.f.seconds')}>
+          {raw.until ? text('until') : <input class="in" type="number" min={1} value={Number(raw.seconds ?? 0)} disabled={!can} onInput={(e) => set({ seconds: Number(e.currentTarget.value) || undefined })} />}
+        </Field>
+      ) : s.kind === 'notify' ? (
+        <Field label={t('wf.f.url')}>{text('url', false, true)}</Field>
+      ) : null}
+      {s.kind !== 'condition' && at >= 0 ? <Field label={t('wf.f.next')}>{way('next', t('wf.f.below'))}</Field> : null}
+      <p class="hint">
+        <code>{s.id}</code>. {t('wf.f.rest')}
+      </p>
+      {can ? (
+        <div class="links" style="gap:8px;margin-top:10px;display:flex">
+          <AddStep after={s.id} def={def} agents={p.agents} servers={p.servers} change={p.change} select={p.select} />
+          <Btn
+            sm
+            kind="ghost danger"
+            disabled={flat(p.outline).length < 2}
+            onClick={() => {
+              p.change(dropStep(def, s.id))
+              p.select(null)
+            }}
+          >
+            {t('wf.dropStep')}
+          </Btn>
+        </div>
+      ) : null}
+    </Part>
+  )
+}
+
+/** The input of a run started by hand: the fields its schema names, or its JSON. */
+function RunDialog({ schema, busy, onClose, onRun }: { schema?: Record<string, unknown>; busy: boolean; onClose: () => void; onRun: (input: Record<string, unknown>) => void }) {
+  const fields = Object.keys((schema?.properties as object | undefined) ?? {}).length > 0
+  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [raw, setRaw] = useState('{}')
+  const [asJson, setAsJson] = useState(!fields)
+  const go = () => {
+    if (!asJson) return onRun(values)
+    try {
+      onRun(JSON.parse(raw || '{}') as Record<string, unknown>)
+    } catch {
+      toast(t('wf.badInput'), '', null)
+    }
+  }
+  return (
+    <Modal label={t('wf.runNow')} onClose={onClose} cls="namedlg">
+      <h2>{t('wf.runNow')}</h2>
+      <p class="hint">{t('wf.runReal')}</p>
+      {asJson ? (
+        <Field label={t('wf.runInput')}>
+          <textarea class="in mono" rows={6} value={raw} onInput={(e) => setRaw(e.currentTarget.value)} />
+        </Field>
+      ) : (
+        <ParamsForm schema={schema} values={values} onChange={setValues} idPrefix="run" />
+      )}
+      <div class="a" style="display:flex;gap:8px;align-items:center;margin-top:14px">
+        {fields ? (
+          <button
+            type="button"
+            class="lnk"
+            onClick={() => {
+              if (!asJson) setRaw(JSON.stringify(values, null, 2))
+              setAsJson(!asJson)
+            }}
+          >
+            {t(asJson ? 'wf.asFields' : 'wf.asJson')}
+          </button>
+        ) : null}
+        <span style="flex:1" />
+        <Btn kind="ghost" onClick={onClose}>
+          {t('common.cancel')}
+        </Btn>
+        <Btn kind="pri" busy={busy ? t('wf.starting') : false} onClick={go}>
+          {t('wf.start')}
+        </Btn>
+      </div>
+    </Modal>
+  )
+}
+
+/** The latest runs of a workflow, in the inspector. */
+function Latest({ app, workflow, current }: { app: ConsoleApplication; workflow: string; current: string | null }) {
+  const runs = useLoad(() => forApp(app.id).admin.workflows.runs({ workflow, limit: 8 }), [app.id, workflow, current])
+  if (!runs.data) return null
+  return (
+    <Part
+      title={t('wf.latest')}
+      aside={
+        <a class="lnk" href={`${appHref(app.slug, 'workflows')}?view=runs`}>
+          {t('wf.allRuns')}
+        </a>
+      }
+    >
+      {runs.data.items.length ? (
+        <ul class="mini">
+          {runs.data.items.map((r) => (
+            <li key={r.id}>
+              <a href={runHref(app.slug, r.id)} aria-current={r.id === current ? 'true' : undefined}>
+                <StepMark state={r.status === 'rejected' || r.status === 'cancelled' ? 'skipped' : r.status} />
+                <span class="t">
+                  <b>{runStatus(r.status)}</b>
                 </span>
-              ) : null}
-            </div>
-            {s.branches ? (
-              <div class="flow-p">
-                {s.branches.map((b) => (
-                  <div key={b.name}>
-                    <small>{b.name}</small>
-                    <Flow steps={b.steps} />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </li>
-        )
-      })}
-    </ol>
+                <small>{r.startedAt ? ago(r.startedAt) : ''}</small>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="hint">{t('wf.noRunsHere')}</p>
+      )}
+    </Part>
   )
 }
 
 // a run
 
-function RunDetail({ app, runId }: { app: ConsoleApplication; runId: string }) {
-  setTitle(t('wf.run'), app.name)
+function RunView({ app, title, runId, onWorkflow, views, back }: { app: ConsoleApplication; title?: string; runId: string; onWorkflow: (name: string) => void; views: preact.ComponentChildren; back: () => void }) {
   const api = forApp(app.id)
   const load = useLoad(() => api.admin.workflows.run(runId), [app.id, runId])
+  const r = load.data
   useEffect(() => {
-    const live = load.data && canCancel(load.data.status)
-    if (!live) return
-    const h = setInterval(() => void load.reload(), 4000)
+    if (r) onWorkflow(r.workflow)
+  }, [r?.workflow])
+  useEffect(() => {
+    if (!r || !canCancel(r.status)) return
+    const h = setInterval(() => void load.reload(), r.status === 'running' ? 1200 : 4000)
     return () => clearInterval(h)
-  }, [load.data?.status])
-  return <Loads load={load} what={t('wf.run')}>{(r) => <RunBody app={app} r={r} reload={load.reload} />}</Loads>
+  }, [r?.status])
+  if (!r)
+    return (
+      <Pane kind="main" label={t('wf.run')}>
+        <Loads load={load} what={t('wf.run')} panel={false}>
+          {() => null}
+        </Loads>
+      </Pane>
+    )
+  return <RunBody app={app} title={title} r={r} reload={load.reload} views={views} back={back} />
 }
 
-function RunBody({ app, r, reload }: { app: ConsoleApplication; r: WorkflowRunDetail; reload: () => Promise<void> }) {
+/** Where a run went: a line is lit when both its ends took part and, after a condition, when it is the way it chose. */
+function trailOf(r: WorkflowRunDetail): Omit<Trail, 'waiting'> {
+  const state = new Map<string, State>()
+  const next = new Map<string, string>()
+  for (const s of r.steps) {
+    state.set(s.id, s.status)
+    if (typeof s.meta.next === 'string') next.set(s.id, s.meta.next)
+  }
+  if (r.status === 'done') state.set(END, 'done')
+  const order = r.outline.map((s) => s.id)
+  const took = (id: string) => id === START || ['done', 'running', 'waiting', 'failed'].includes(state.get(id) ?? '')
+  return {
+    state,
+    went: (from, to) => {
+      if (!took(from) || !(to === END ? r.status === 'done' : took(to))) return false
+      const chosen = next.get(from)
+      if (chosen) return chosen === to || (chosen === '(next)' && (order[order.indexOf(from) + 1] ?? END) === to)
+      return true
+    },
+  }
+}
+
+function RunBody({ app, title, r, reload, views, back }: { app: ConsoleApplication; title?: string; r: WorkflowRunDetail; reload: () => Promise<void>; views: preact.ComponentChildren; back: () => void }) {
   const api = forApp(app.id)
+  const c = useConsole()
+  const [picked, setPicked] = useState<string | null>(null)
+  const [deciding, setDeciding] = useState(false)
   const act = async (what: 'retry' | 'cancel') => {
     if (what === 'cancel' && !confirm(t('wf.confirmCancel'))) return
     try {
@@ -548,127 +947,203 @@ function RunBody({ app, r, reload }: { app: ConsoleApplication; r: WorkflowRunDe
       toast(t('wf.actionFailed'), describe(err), null)
     }
   }
+  const decide = async (a: WorkflowApproval, decision: 'approve' | 'reject', el: Element) => {
+    setDeciding(true)
+    try {
+      await api.admin.workflows.decide(a.id, { decision })
+      if (decision === 'approve') sparkle(el)
+      toast(t(decision === 'approve' ? 'ap.approved' : 'ap.rejected'), a.question)
+      await Promise.all([reload(), c.reloadApps()])
+    } catch (err) {
+      toast(t('ap.notDecided'), describe(err), null)
+    } finally {
+      setDeciding(false)
+    }
+  }
+  const can = app.role !== 'viewer'
+  const trail: Trail = useMemo(() => trailOf(r), [r])
+  if (can)
+    trail.waiting = (id) => {
+      const a = r.approvals.find((x) => x.step === id && x.status === 'pending')
+      return a ? (
+        <>
+          <Btn sm kind="pri" disabled={deciding} onClick={(e) => void decide(a, 'approve', e.currentTarget)}>
+            {t('ap.approve')}
+          </Btn>
+          <Btn sm disabled={deciding} onClick={(e) => void decide(a, 'reject', e.currentTarget)}>
+            {t('ap.reject')}
+          </Btn>
+        </>
+      ) : null
+    }
+  const steps = flat(r.outline)
+  // The step that says most about the run: the one that waits, runs or failed, else the last one done.
+  const now = r.steps.find((s) => ['failed', 'waiting', 'running'].includes(s.status)) ?? [...r.steps].reverse().find((s) => s.status === 'done')
+  const id = picked ?? now?.id ?? START
+  const outline = steps.find((s) => s.id === id)
+  const state = r.steps.find((s) => s.id === id)
+  const pending = r.approvals.find((a) => a.step === id && a.status === 'pending')
   return (
     <>
-      <Hero
-        title={r.workflow}
-        sub={
-          <>
-            <Tag tone={RUN_TONE[r.status]} dot>
-              {runStatus(r.status)}
-            </Tag>{' '}
-            {r.startedAt ? dateTime(r.startedAt) : ''}
-          </>
-        }
-        actions={
-          <>
-            <Btn kind="ghost" href={appHref(app.slug, 'traces', r.traceId)}>
-              {t('wf.trace')}
-            </Btn>
-            {canRetry(r.status, r.reason) ? (
-              <Btn kind="pri" onClick={() => void act('retry')}>
-                {t('wf.retry')}
-              </Btn>
-            ) : null}
-            {canCancel(r.status) ? (
-              <Btn kind="ghost danger" onClick={() => void act('cancel')}>
-                {t('wf.cancel')}
-              </Btn>
-            ) : null}
-          </>
-        }
-      />
-      <div class="grid g-21">
-        <Panel title={t('wf.timeline')}>
-          {r.error ? (
-            <p class="hint" style="color:var(--s-bad);margin:0 0 10px">
-              {r.error}
-            </p>
-          ) : null}
-          <ol class="stl" role="list">
-            {r.steps.map((s) => (
-              <StepItem key={s.id + (s.branch ?? '')} app={app} s={s} />
-            ))}
-          </ol>
-          {r.approvals
-            .filter((a) => a.status === 'pending')
-            .map((a) => (
-              <p key={a.id} class="hint">
-                <Tag tone="gold" dot href={appHref(app.slug, 'approvals')}>
-                  {t('wf.waitingFor', { step: a.step })}
+      <TopInfo>{views}</TopInfo>
+      <TopActions>
+        {canRetry(r.status, r.reason) && can ? (
+          <Btn sm kind="pri" onClick={() => void act('retry')}>
+            {t('wf.retry')}
+          </Btn>
+        ) : null}
+        {canCancel(r.status) && can ? (
+          <Btn sm kind="ghost danger" onClick={() => void act('cancel')}>
+            {t('wf.cancel')}
+          </Btn>
+        ) : null}
+        <Btn sm href={appHref(app.slug, 'traces', r.traceId)}>
+          {t('wf.trace')}
+        </Btn>
+      </TopActions>
+      <Pane kind="main" label={t('wf.run')} cls="wf-main">
+        <div class="wf-top">
+          <Back onClick={back} label={t('td.back')} />
+          <h2>
+            <a href={workflowHref(app.slug, r.workflow)}>{title ?? r.workflow}</a>
+          </h2>
+          <p>{t('wf.runOf', { when: r.startedAt ? dateTime(r.startedAt) : '', how: triggerLabel(r.trigger) })}</p>
+        </div>
+        <div class="wf-bar">
+          <Tag tone={RUN_TONE[r.status]} dot>
+            {runStatus(r.status)}
+          </Tag>
+          {r.durationMs != null ? <span class="hint" style="margin:0">{ms(r.durationMs)}</span> : null}
+          <span class="sp" />
+          <Btn sm kind="ghost" href={workflowHref(app.slug, r.workflow)}>
+            <Icon name="pencil" />
+            {t('wf.editFlow')}
+          </Btn>
+        </div>
+        {r.error ? <p class="runerr">{r.error}</p> : null}
+        <div class="wf-canvas">
+          <Board steps={r.outline} start={triggerLabel(r.trigger)} selected={id} onSelect={setPicked} trail={trail} />
+        </div>
+      </Pane>
+      <Pane kind="side" label={t('wf.details')} cls="keep">
+        {outline ? (
+          <Part
+            title={outline.title || outline.id}
+            aside={
+              state ? (
+                <Tag tone={state.status === 'done' ? 'ok' : state.status === 'failed' ? 'bad' : state.status === 'waiting' ? 'gold' : state.status === 'running' ? 'vi' : ''} dot>
+                  {stepStatus(state.status)}
                 </Tag>
+              ) : null
+            }
+          >
+            <StepFacts app={app} s={state} kind={outline.kind} />
+            {pending ? (
+              <p style="margin-top:12px">
+                <Btn sm href={appHref(app.slug, 'approvals')}>
+                  {t('wf.openApproval')}
+                </Btn>
               </p>
-            ))}
-        </Panel>
-        <div>
-          <Panel title={t('wf.details')}>
-            <KV
-              rows={[
-                [t('wf.status'), runStatus(r.status)],
-                [t('wf.reason'), r.reason ?? t('common.none')],
-                [t('wf.trigger'), triggerLabel(r.trigger)],
-                [t('wf.version'), <a key="v" href={workflowHref(app.slug, r.workflow)}><code>{r.version}</code></a>],
-                [t('wf.duration'), ms(r.durationMs)],
+            ) : null}
+          </Part>
+        ) : (
+          <Part title={t('wf.input')}>
+            <Value v={r.input} />
+          </Part>
+        )}
+        <Part title={t('wf.run')}>
+          <dl class="facts">
+            {(
+              [
+                [t('wf.version'), <code key="v">{r.version.slice(0, 7)}</code>],
                 [t('wf.usage'), sharePct(r.capPct)],
+                [t('wf.reason'), r.reason ?? t('common.none')],
                 [t('wf.subject'), r.subjectKey ? <code key="s">{r.subjectKey}</code> : t('common.none')],
                 [t('wf.finished'), r.finishedAt ? dateTime(r.finishedAt) : t('wf.notYet')],
-              ]}
-            />
-            {r.masked ? <p class="hint">{t('wf.masked')}</p> : null}
-          </Panel>
-          <Panel title={t('wf.input')} style="margin-top:16px">
-            <Value v={r.input} />
-          </Panel>
-          <Panel title={t('wf.output')} style="margin-top:16px">
-            <Value v={r.output} />
-          </Panel>
-          <Panel title={t('wf.flow')} style="margin-top:16px">
-            <Flow steps={r.outline} />
-          </Panel>
+              ] as Array<[string, preact.ComponentChildren]>
+            ).map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {r.masked ? <p class="hint">{t('wf.masked')}</p> : null}
+          {r.output != null ? (
+            <div class="kept">
+              <span>{t('wf.output')}</span>
+              <Value v={r.output} />
+            </div>
+          ) : null}
+        </Part>
+        <Latest app={app} workflow={r.workflow} current={r.id} />
+      </Pane>
+    </>
+  )
+}
+
+function StepFacts({ app, s, kind }: { app: ConsoleApplication; s: WorkflowStepState | undefined; kind: string }) {
+  if (!s) return <p class="hint">{t('wf.notReached')}</p>
+  const took = s.startedAt && s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null
+  const runId = typeof s.meta.runId === 'string' ? s.meta.runId : null
+  return (
+    <>
+      <dl class="facts">
+        <div>
+          <dt>{t('wf.kindOf')}</dt>
+          <dd>{kindLabel(kind)}</dd>
         </div>
-      </div>
+        {took !== null ? (
+          <div>
+            <dt>{t('wf.duration')}</dt>
+            <dd>{ms(took)}</dd>
+          </div>
+        ) : null}
+        {typeof s.meta.model === 'string' ? (
+          <div>
+            <dt>{t('tr.model')}</dt>
+            <dd>{modelName(s.meta.model)}</dd>
+          </div>
+        ) : null}
+        {s.attempt > 1 && RETRIED.has(s.kind) ? (
+          <div>
+            <dt>{t('wf.attempts')}</dt>
+            <dd>{s.attempt}</dd>
+          </div>
+        ) : null}
+        {s.dueAt && s.status !== 'done' ? (
+          <div>
+            <dt>{t('wf.due')}</dt>
+            <dd>{dateTime(s.dueAt)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {s.error ? <p class="hint bad">{s.error}</p> : null}
+      {s.input != null ? (
+        <div class="kept">
+          <span>{t('wf.input')}</span>
+          <Value v={s.input} />
+        </div>
+      ) : null}
+      {s.output != null ? (
+        <div class="kept">
+          <span>{t('wf.output')}</span>
+          <Value v={s.output} />
+        </div>
+      ) : null}
+      {runId ? (
+        <p style="margin-top:10px;font-size:13.5px">
+          <a class="lnk" href={appHref(app.slug, 'traces', runId)}>
+            {t('wf.agentTrace')}
+            <Icon name="chev" />
+          </a>
+        </p>
+      ) : null}
     </>
   )
 }
 
 function Value({ v }: { v: unknown }) {
   if (v === null || v === undefined) return <p class="hint">{t('wf.hidden')}</p>
-  return <pre class="wcode">{typeof v === 'string' ? v : JSON.stringify(v, null, 2)}</pre>
-}
-
-function StepItem({ app, s }: { app: ConsoleApplication; s: WorkflowStepState }) {
-  const took = s.startedAt && s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null
-  const runId = typeof s.meta.runId === 'string' ? s.meta.runId : null
-  return (
-    <li class={`stl-i st-${s.status}`}>
-      <i aria-hidden="true" />
-      <div>
-        <div class="stl-h">
-          <code>{s.id}</code>
-          <Tag>{kindLabel(s.kind)}</Tag>
-          <Tag tone={STEP_TONE[s.status]} dot>
-            {stepStatus(s.status)}
-          </Tag>
-          {s.attempt > 1 && RETRIED.has(s.kind) ? <span class="s">{t('wf.attempt', { n: s.attempt })}</span> : null}
-          {took !== null ? <span class="s">{ms(took)}</span> : null}
-          {s.branch ? <span class="s">{t('wf.branch', { branch: s.branch })}</span> : null}
-        </div>
-        {s.error ? <small class="bad">{s.error}</small> : null}
-        {s.dueAt && s.status !== 'done' ? <small>{t('wf.dueAt', { at: dateTime(s.dueAt) })}</small> : null}
-        {runId ? (
-          <small>
-            <a href={appHref(app.slug, 'traces', runId)}>{t('wf.agentTrace')}</a>
-            {typeof s.meta.model === 'string' ? ` · ${s.meta.model}` : ''}
-          </small>
-        ) : null}
-        {s.input !== null || s.output !== null ? (
-          <details>
-            <summary>{t('wf.io')}</summary>
-            {s.input !== null ? <pre class="wcode">{JSON.stringify(s.input, null, 2)}</pre> : null}
-            {s.output !== null ? <pre class="wcode">{JSON.stringify(s.output, null, 2)}</pre> : null}
-          </details>
-        ) : null}
-      </div>
-    </li>
-  )
+  return <pre class="raw">{typeof v === 'string' ? v : JSON.stringify(v, null, 2)}</pre>
 }

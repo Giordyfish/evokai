@@ -6,11 +6,12 @@ import type { ConnectorKind, ConsoleApplication, GrantView, McpServerInfo } from
 import { describe, forApp } from '../api'
 import { ago, ms, pl } from '../format'
 import { toolGranted } from '../grants'
-import { done, Empty, Motes, oneshot, sparkle, toast } from '../magic'
+import { done, Motes, oneshot, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
-import { Btn, Field, Hero, Icon, Panel, Seg, StatusTag, Switch, Tag } from '../ui'
-import { Loads } from './common'
-import { Desc, NameMenu, RenameButton, useNaming } from './Naming'
+import { Btn, Field, Hero, Panel, Seg, StatusTag, Switch, Tag } from '../ui'
+import { Mark } from '../panes'
+import { Shelf } from './shelf'
+import { RenameButton, useNaming } from './Naming'
 import { descriptionProblem } from '../naming'
 import { t } from '../i18n'
 
@@ -21,84 +22,31 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
     const [servers, grants] = await Promise.all([api.admin.mcpServers.list(), api.admin.grants.get()])
     return { servers, grants }
   }, [app.id])
-  const naming = useNaming()
-  const nameIt = (s: McpServerInfo, all: McpServerInfo[], focus: 'name' | 'description') =>
-    naming.open({
-      target: { kind: 'mcp_server', name: s.name, description: s.description ?? '' },
-      taken: all.map((x) => x.name),
-      focus,
-      save: (patch) => api.admin.mcpServers.patch(s.id ?? s.name, patch),
-      onDone: () => void load.reload(),
-    })
-  if (id)
-    return (
-      <Loads load={load} what={id === 'new' ? t('what.newServer') : id}>
-        {(d) => {
-          const s = d.servers.find((x) => x.name === id || x.id === id)
-          if (!s && id !== 'new')
-            return (
-              <Panel>
-                <Empty>
-                  <b>{t('mcp.noServer', { name: id })}</b>
-                  <br />
-                  <a href={appHref(app.slug, 'mcp')}>{t('mcp.back')}</a>
-                </Empty>
-              </Panel>
-            )
-          return <Detail key={id} app={app} server={s ?? null} grants={d.grants} reload={load.reload} taken={d.servers.map((x) => x.name)} />
-        }}
-      </Loads>
-    )
-  const add = (
-    <Btn kind="pri" href={appHref(app.slug, 'mcp', 'new')}>
-      {t('mcp.add')}
-    </Btn>
-  )
   return (
-    <>
-      <Hero title={t('tab.mcp')} sub={t('mcp.sub')} actions={add} />
-      <Loads load={load} what={t('what.mcpServers')}>
-        {({ servers }) =>
-          servers.length ? (
-            <div class="grid g2">
-              {servers.map((s) => (
-                <article class="panel appc" key={s.name} tabIndex={0} onClick={() => go(appHref(app.slug, 'mcp', s.name))}>
-                  <div class="row">
-                    <span class="av all" style="border-radius:50%">
-                      <Icon name="mcp" style="width:16px;height:16px" />
-                    </span>
-                    <div style="min-width:0">
-                      <h2 style="font-size:19px">{s.name}</h2>
-                      <code style="color:var(--mu);font-size:12px">{s.connector ? t('mcp.readyConnector', { name: s.connector }) : s.url.replace(/^https?:\/\//, '')}</code>
-                    </div>
-                    <span style="margin-left:auto" class="row">
-                      <StatusTag status={s.status} />
-                      <NameMenu name={s.name} onRename={() => nameIt(s, servers, 'name')} onDescribe={() => nameIt(s, servers, 'description')} />
-                    </span>
-                  </div>
-                  <Desc text={s.description} />
-                  <div class="caps">
-                    <Tag tone="vi">{s.auth}</Tag>
-                    {s.tools ? <Tag>{pl(s.tools.length, 'n.tool')}</Tag> : <Tag>{t('mcp.toolsNotListed')}</Tag>}
-                    {s.tools ? <Tag tone="gold">{t('mcp.askFirst', { n: s.tools.filter((x) => x.mutating).length })}</Tag> : null}
-                    {s.latencyMs != null ? <Tag>{ms(s.latencyMs)}</Tag> : null}
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <Panel>
-              <Empty action={add}>
-                <b>{t('mcp.empty')}</b>
-                <br />
-                {t('mcp.emptyText')}
-              </Empty>
-            </Panel>
-          )
-        }
-      </Loads>
-      {naming.dialog}
-    </>
+    <Shelf
+      app={app}
+      tab="mcp"
+      id={id}
+      load={load}
+      label={t('tab.mcp')}
+      what={t('what.mcpServers')}
+      add={t('mcp.add')}
+      icon="mcp"
+      empty={{ title: t('mcp.empty'), text: t('mcp.emptyText') }}
+      missing={(name) => t('mcp.noServer', { name })}
+      items={({ servers }) =>
+        servers.map((s) => ({
+          name: s.name,
+          id: s.id,
+          lead: <Mark icon="mcp" tone={s.status === 'down' ? 'bad' : s.status === 'slow' ? 'warn' : s.status === 'ok' ? 'ok' : undefined} size={30} />,
+          top: s.description || (s.connector ? t('mcp.readyConnector', { name: s.connector }) : s.url.replace(/^https?:\/\//, '')),
+          meta: s.status === 'down' ? t('common.down') : s.tools ? pl(s.tools.length, 'n.tool') : undefined,
+          metaTone: s.status === 'down' ? ('bad' as const) : undefined,
+        }))
+      }
+    >
+      {(d, name) => <Detail key={name} app={app} server={d.servers.find((x) => x.name === name) ?? null} grants={d.grants} reload={load.reload} taken={d.servers.map((x) => x.name)} />}
+    </Shelf>
   )
 }
 

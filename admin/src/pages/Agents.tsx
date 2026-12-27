@@ -3,13 +3,13 @@ import type { ConsoleApplication } from '@client/core/types'
 import { forApp } from '../api'
 import { modelName } from '../format'
 import { Empty } from '../magic'
-import { appHref, go, setTitle, useLoad } from '../state'
+import { Orb } from '../orb'
+import { appHref, setTitle, useLoad } from '../state'
 import { Btn, Hero, Panel } from '../ui'
 import { Loads } from './common'
-import { Desc, NameMenu, useNaming } from './Naming'
-import { t } from '../i18n'
+import { NameMenu, useNaming } from './Naming'
+import { t, type TextKey } from '../i18n'
 import { pl } from '../format'
-import { ChannelTags } from './Overview'
 
 export function Agents({ app }: { app: ConsoleApplication }) {
   setTitle(t('tab.agents'), app.name)
@@ -46,54 +46,49 @@ export function Agents({ app }: { app: ConsoleApplication }) {
               </Empty>
             </Panel>
           ) : (
-            <Panel cls="flat" tour="agents-list">
-              <div class="wx">
-                <table class="tbl">
-                  <thead>
-                    <tr>
-                      <th>{t('agents.agent')}</th>
-                      <th>{t('agents.channels')}</th>
-                      <th>{t('agents.chain')}</th>
-                      <th>MCP</th>
-                      <th>Skills</th>
-                      <th class="r">{t('agents.live')}</th>
-                      <th class="r">{t('agents.thisMonth')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {agents.map((g) => (
-                      <tr key={g.name} data-go onClick={() => go(appHref(app.slug, 'agents', g.name))}>
-                        <td>
-                          <b>{g.name}</b>
-                          {g.title && g.title !== g.name ? <div class="s">{g.title}</div> : null}
-                          <Desc text={g.description} />
-                        </td>
-                        <td>
-                          <ChannelTags channels={g.channels ?? ['browser']} />
-                        </td>
-                        <td class="s">{[g.model, ...(g.fallbacks ?? [])].map(modelName).join(t('common.then'))}</td>
-                        <td>
-                          <code>{(g.mcp_servers ?? []).join(', ') || t('common.none')}</code>
-                        </td>
-                        <td class="num" style="text-align:left">
-                          {g.skills == null ? t('agents.allSkills') : g.skills.length}
-                        </td>
-                        <td class="num">{g.version.slice(0, 7)}</td>
-                        <td class="num">{pl(calls.get(g.name) ?? 0, 'n.call')}</td>
-                        <td class="menu-cell">
-                          <NameMenu
-                            name={g.name}
-                            onRename={() => name(g, agents.map((x) => x.name), 'name')}
-                            onDescribe={() => name(g, agents.map((x) => x.name), 'description')}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
+            <div class="cards" data-tour="agents-list">
+              {agents.map((g) => {
+                const names = agents.map((x) => x.name)
+                const channels = [...(g.channels ?? ['browser']), ...(g.a2a ? ['a2a'] : [])]
+                return (
+                  <article key={g.name} class="acard">
+                    <div class="ac-h">
+                      <Orb name={g.name} size={46} />
+                      <div>
+                        <a href={appHref(app.slug, 'agents', g.name)}>{g.title || g.name}</a>
+                        <small>{g.name}</small>
+                      </div>
+                      <span class="menu-cell">
+                        <NameMenu name={g.name} onRename={() => name(g, names, 'name')} onDescribe={() => name(g, names, 'description')} />
+                      </span>
+                    </div>
+                    <p>{g.description || t('agents.noDescription')}</p>
+                    <dl>
+                      <div>
+                        <dt>{t('agents.chain')}</dt>
+                        <dd>{[g.model, ...(g.fallbacks ?? [])].map(modelName).join(t('common.then'))}</dd>
+                      </div>
+                      <div>
+                        <dt>MCP</dt>
+                        <dd>{(g.mcp_servers ?? []).join(', ') || t('common.none')}</dd>
+                      </div>
+                      <div>
+                        <dt>Skills</dt>
+                        <dd>{g.skills == null ? t('agents.allSkills') : g.skills.join(', ') || t('common.none')}</dd>
+                      </div>
+                      <div>
+                        <dt>{t('agents.channels')}</dt>
+                        <dd>{channels.map((x) => t(`ch.${x}` as TextKey)).join(', ')}</dd>
+                      </div>
+                      <div>
+                        <dt>{t('agents.thisMonth')}</dt>
+                        <dd>{pl(calls.get(g.name) ?? 0, 'n.call')}</dd>
+                      </div>
+                    </dl>
+                  </article>
+                )
+              })}
+            </div>
           )
         }
       </Loads>

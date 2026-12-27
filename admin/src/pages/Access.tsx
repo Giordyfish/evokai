@@ -35,12 +35,12 @@ export function Access() {
   return (
     <>
       <Hero title={t('page.access')} sub={t('access.sub')} />
-      <div class="grid g2">
+      <Loads load={users} what={t('what.users')}>
+        {(items) => <Users items={items} reload={users.reload} />}
+      </Loads>
+      <div class="formcol" style="margin-top:28px">
         <Loads load={load} what={t('what.signInProvider')}>
           {(v) => <Provider key={JSON.stringify(v)} view={v} onSaved={(x) => load.set(x)} />}
-        </Loads>
-        <Loads load={users} what={t('what.users')}>
-          {(items) => <Users items={items} reload={users.reload} />}
         </Loads>
       </div>
       <div style="margin-top:16px">
@@ -217,7 +217,7 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
     }
   }
   return (
-    <Panel title={t('access.users')} cls="flat">
+    <Panel title={t('access.users')} cls={items.length ? 'flat' : ''}>
       {items.length ? (
         <div class="wx">
           <table class="tbl">
@@ -257,7 +257,7 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
           </table>
         </div>
       ) : (
-        <p class="hint" style="padding:14px">{t('access.nobody')}</p>
+        <p class="hint">{t('access.nobody')}</p>
       )}
     </Panel>
   )

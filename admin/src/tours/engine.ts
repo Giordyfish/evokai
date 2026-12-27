@@ -209,9 +209,9 @@ export function placeCard(
   const clampY = (y: number) => Math.min(Math.max(margin, y), Math.max(margin, view.height - card.height - margin))
   switch (side) {
     case 'bottom':
-      return { side, spot, top: spot.top + spot.height + gap, left: clampX(spot.left) }
+      return { side, spot, top: clampY(spot.top + spot.height + gap), left: clampX(spot.left) }
     case 'top':
-      return { side, spot, top: spot.top - gap - card.height, left: clampX(spot.left) }
+      return { side, spot, top: clampY(spot.top - gap - card.height), left: clampX(spot.left) }
     case 'right':
       return { side, spot, left: spot.left + spot.width + gap, top: clampY(spot.top) }
     case 'left':

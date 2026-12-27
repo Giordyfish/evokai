@@ -9,7 +9,8 @@ import { localePack, type ClientToolHandler, type CreateVoiceOptions, type Evoka
 import { type ChatState, chatState, fromEvent } from './chatstate'
 import { Ui, defaultFormat, type ToolRenderer, type UiContext, type ValueFormatter } from './context'
 import { Controller, type ConversationItem } from './controller'
-import { Panel, useController } from './panel'
+import { mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
+import { Panel, useController, type Layout } from './panel'
 import { VoiceStage } from './stage'
 import { baseCss } from './styles'
 import { stringsFor, type Strings } from './strings'
@@ -17,7 +18,7 @@ import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './the
 import { ChartView, DiagramView } from './visuals'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
-const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images'] as const
+const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools'] as const
 
 // Outside a browser (server rendering) the module still loads; the elements are only defined in a browser.
 const HTMLBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? (Object as unknown as typeof HTMLElement) : HTMLElement
@@ -82,9 +83,14 @@ abstract class EvokaiBase extends HTMLBase {
     if (c) this.handleTools(c.session)
   }
 
-  private handleTools(session: EvokaiSession): void {
+  /** The tools the element answers by itself, under yours. */
+  protected ownTools(): Record<string, ClientToolHandler> {
+    return {}
+  }
+
+  protected handleTools(session: EvokaiSession): void {
     for (const off of this.unhandle) off()
-    this.unhandle = Object.entries(this.tools_ ?? {}).map(([name, fn]) => session.handleTool(name, fn))
+    this.unhandle = Object.entries({ ...this.ownTools(), ...this.tools_ }).map(([name, fn]) => session.handleTool(name, fn))
   }
 
   /** The theme: a preset name (`evokai`) or a `Theme` object. */
@@ -238,7 +244,8 @@ abstract class EvokaiBase extends HTMLBase {
     }
   }
 
-  attributeChangedCallback(): void {
+  attributeChangedCallback(name?: string): void {
+    if (name === 'page-tools' && this.controller_) this.handleTools(this.controller_.session)
     this.update()
   }
 
@@ -305,7 +312,7 @@ export class EvokaiChatElement extends EvokaiBase {
     } else if (e.key === 'Escape' && !e.defaultPrevented && this.isOpen && !this.controller?.state.voiceOn) this.close()
   }
 
-  /** What is on screen, on the host for your styles: `data-view` = `closed`, `chat`, `voice` or `minimized`. */
+  /** What is on screen, on the host for your styles: `data-view` = `closed`, `chat`, `voice`, `minimized` or `small`. */
   private onView = (view: string) => {
     if (this.getAttribute('data-view') !== view) this.setAttribute('data-view', view)
   }
@@ -315,12 +322,137 @@ export class EvokaiChatElement extends EvokaiBase {
     if (this.getAttribute('data-orb') !== at) this.setAttribute('data-orb', at)
   }
 
+  /** The panel's shape and its width beside the page: the person's last choice, else the `layout` attribute. */
+  private shape: { layout?: Layout; width?: number } | null = null
+
+  private get shapeKey(): string {
+    const base = this.getAttribute('storage-key') ?? 'evokai'
+    return base ? `${base}.layout` : ''
+  }
+
+  private chosen(): { layout?: Layout; width?: number } {
+    if (!this.shape) {
+      this.shape = {}
+      try {
+        const v: unknown = this.shapeKey ? JSON.parse(localStorage.getItem(this.shapeKey) ?? '{}') : {}
+        if (v && typeof v === 'object') this.shape = v
+      } catch {
+        // No storage, or not ours: the attribute decides.
+      }
+    }
+    return this.shape
+  }
+
+  private choose(next: { layout?: Layout; width?: number }): void {
+    this.shape = { ...this.chosen(), ...next }
+    try {
+      if (this.shapeKey) localStorage.setItem(this.shapeKey, JSON.stringify(this.shape))
+    } catch {
+      // Not remembered.
+    }
+    this.update()
+  }
+
+  /** The panel's shape: `float` over the page (default), `side` beside it, `wide`. */
+  get layout(): Layout {
+    const off = this.getAttribute('layout-switch') === 'off'
+    const v = (off ? undefined : this.chosen().layout) ?? this.getAttribute('layout')
+    return v === 'side' || v === 'wide' ? v : 'float'
+  }
+
+  set layout(v: Layout) {
+    this.choose({ layout: v })
+  }
+
+  /**
+   * The room the panel takes from the page beside it, as `--evokai-chat-space` on the document (0 when it floats, is
+   * closed or fills a phone) and as an `evokai-layout` event: `body{padding-right:var(--evokai-chat-space,0)}`.
+   */
+  private space = -1
+  private syncShape = (): void => {
+    const layout = this.layout
+    const width = this.chosen().width ?? 408
+    if (this.getAttribute('data-layout') !== layout) this.setAttribute('data-layout', layout)
+    this.style.setProperty('--ek-side', `${width}px`)
+    const space = this.isConnected && this.isOpen && layout === 'side' && innerWidth > 640 ? width : 0
+    if (space === this.space) return
+    const first = this.space < 0
+    this.space = space
+    document.documentElement.style.setProperty('--evokai-chat-space', `${space}px`)
+    if (!first) this.dispatchEvent(new CustomEvent('evokai-layout', { detail: { layout, space }, bubbles: true, composed: true }))
+  }
+
+  protected override ownTools(): Record<string, ClientToolHandler> {
+    if (!this.hasAttribute('page-tools')) return {}
+    const root = () => document.querySelector<HTMLElement>(this.getAttribute('page-tools') || 'main') ?? document.body
+    return { read_page: () => readPage(root()), show_on_page: (args) => this.show(root(), args) }
+  }
+
+  /** On a phone the panel fills the screen: it steps aside, so the person sees the place. */
+  private aside(): void {
+    if (this.isOpen && innerWidth <= 640) this.minimize()
+  }
+
+  private markOptions(label?: string): MarkOptions {
+    const cs = getComputedStyle(this)
+    const orb = this.root?.querySelector('[part~="orb"]')?.getBoundingClientRect()
+    const color = cs.getPropertyValue('--ek-accent').trim()
+    const ink = cs.getPropertyValue('--ek-surface').trim()
+    return {
+      label: label ?? this.getAttribute('title') ?? 'Assistant',
+      ...(color ? { color } : {}),
+      ...(ink ? { ink } : {}),
+      from: orb && orb.width ? { x: orb.left + orb.width / 2, y: orb.top + orb.height / 2 } : null,
+    }
+  }
+
+  /** Move the view to a text of the page and mark it, or scroll by a screen (the `show_on_page` client tool). */
+  show(root: HTMLElement, args: ShowArgs, pane?: HTMLElement | null): ReturnType<typeof showOnPage> {
+    this.aside()
+    return showOnPage(root, args, { ...this.markOptions(), pane: pane ?? null })
+  }
+
+  /**
+   * Point at a place of the page: a trail leaves the orb and a border with the assistant's name settles on it. Takes
+   * a selector, an element or several (marked as one). Returns false when the page has none of them.
+   */
+  highlight(target: string | HTMLElement | HTMLElement[], label?: string): boolean {
+    const els = (typeof target === 'string' ? [...document.querySelectorAll<HTMLElement>(target)] : [target].flat()).filter((e) => e.getClientRects().length > 0)
+    if (!els.length) return false
+    this.aside()
+    mark(els, this.markOptions(label))
+    return true
+  }
+
+  get isSmall(): boolean {
+    return this.hasAttribute('small')
+  }
+
+  /** Go on beside the launcher orb: the panel closes, the conversation stays in the bubble with its message box. */
+  minimize(): void {
+    this.setSmall(true)
+  }
+
+  private setSmall(on: boolean): void {
+    if (on === this.isSmall) {
+      if (on) this.close()
+      return
+    }
+    this.toggleAttribute('small', on)
+    if (on) {
+      this.close()
+      void this.controller?.open()
+    }
+    this.dispatchEvent(new CustomEvent('evokai-small', { detail: { small: on }, bubbles: true, composed: true }))
+  }
+
   get isOpen(): boolean {
     return this.hasAttribute('open')
   }
 
   open(): void {
     if (this.isOpen) return
+    this.setSmall(false)
     this.setAttribute('open', '')
     this.dispatchEvent(new CustomEvent('evokai-open', { bubbles: true, composed: true }))
   }
@@ -346,15 +478,19 @@ export class EvokaiChatElement extends EvokaiBase {
   override connectedCallback(): void {
     super.connectedCallback()
     addEventListener('keydown', this.keys)
+    addEventListener('resize', this.syncShape)
   }
 
   override disconnectedCallback(): void {
     removeEventListener('keydown', this.keys)
+    removeEventListener('resize', this.syncShape)
+    if (this.space > 0) this.syncShape()
     super.disconnectedCallback()
   }
 
   protected view(theme: Theme): VNode | null {
     const c = this.controller
+    this.syncShape()
     if (!c) return null
     return (
       <Panel
@@ -374,6 +510,13 @@ export class EvokaiChatElement extends EvokaiBase {
         onView={this.onView}
         onOrb={this.onOrb}
         host={this}
+        small={this.isSmall}
+        onSmall={(on) => this.setSmall(on)}
+        layout={this.layout}
+        onLayout={this.getAttribute('layout-switch') === 'off' ? undefined : (l) => (this.layout = l)}
+        onWidth={(width) => this.choose({ width })}
+        greeting={this.getAttribute('greeting') ?? undefined}
+        askSelection={this.hasAttribute('ask-selection')}
       />
     )
   }
