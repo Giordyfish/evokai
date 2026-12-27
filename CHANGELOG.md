@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
 ### Added
 
 - Chat component, small mode: the panel closed and the agent beside its orb, with a bubble that shows the answer being
