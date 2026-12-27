@@ -119,7 +119,7 @@ function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName
 
   const title = current ? current.title || current.name : ''
   return (
-    <Panes>
+    <Panes open>
       <TopInfo>
         <div class="fbar" data-tour="pg-pick">
           <Pick label={t('pg.application')} value={app.slug} options={c.apps.map((a) => ({ value: a.slug, label: a.name }))} onChange={onApp} />

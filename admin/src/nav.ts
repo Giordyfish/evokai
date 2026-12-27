@@ -62,7 +62,7 @@ const ADMIN: string[] = ['health', 'usage', 'access', 'policy', 'modules', 'assi
 export const isAdmin = (view: string): view is AdminView => ADMIN.includes(view)
 
 /** Pages that keep their list beside the item: opening another item does not load the page again. */
-export const LISTED: ReadonlySet<Tab> = new Set<Tab>(['conversations', 'traces', 'workflows'])
+export const LISTED: ReadonlySet<Tab> = new Set<Tab>(['conversations', 'traces', 'workflows', 'evals', 'knowledge', 'mcp', 'skills', 'prompts'])
 
 /**
  * Whether a page is a workspace: panes that fill the window and scroll on their own, instead of one page that
@@ -76,6 +76,7 @@ export function workspace(r: Route): 'no' | 'yes' | 'dense' {
   if (r.tab === 'traces') return r.id || r.q.get('view') !== 'versions' ? 'dense' : 'no'
   if (r.tab === 'agents') return r.id ? 'dense' : 'no'
   if (r.tab === 'workflows') return 'dense'
+  if (LISTED.has(r.tab)) return 'yes'
   return 'no'
 }
 

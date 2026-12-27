@@ -512,10 +512,6 @@ details.acc>summary .ctl{cursor:default}
 .ssoerr{color:var(--s-bad)}
 
 /* Evals */
-.evcases{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.evcases button{display:grid;grid-template-columns:auto auto 1fr;gap:4px 10px;align-items:baseline;width:100%;text-align:left;padding:10px 12px;border-radius:var(--r-md);border:1px solid var(--hair);background:transparent;color:inherit;font:inherit;cursor:pointer}
-.evcases button:hover{background:var(--hair2)}
-.evcases .s{grid-column:1/-1;color:var(--mu);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .evedit{border:1px solid var(--hair);border-radius:var(--r-md);padding:14px;margin-bottom:14px}
 .evchecks{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
 .evchecks li{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) auto;gap:8px;align-items:start}
@@ -775,8 +771,8 @@ textarea.in.corr-json{min-height:96px}
 :where(.content a:not([class]):not([role])){color:var(--vi)}
 
 /* The assistant: its page (disclaimers), the first-use notice (where the chat opens, bottom right) and the mascot */
-.disclaimer{border-left:3px solid var(--vi)}
-.disclaimer.warn{border-left-color:var(--warn)}
+.disclaimer{border:0;border-radius:var(--r-xl);padding:16px 18px;background:var(--vis)}
+.disclaimer.warn{background:var(--warnt)}
 .reqs{margin:8px 0 4px;padding-left:20px;font-size:13.5px;line-height:1.6}
 .tick{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:13.5px;cursor:pointer}
 .tick input{margin-top:3px;accent-color:var(--vi)}

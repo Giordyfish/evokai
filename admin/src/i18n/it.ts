@@ -3936,4 +3936,7 @@ export const it: Messages = {
   'ch.teams': 'Teams',
   'ch.slack': 'Slack',
   'ch.a2a': 'A2A',
+  'skills.none': "Non c'è una skill di nome {name}.",
+  'prm.none': "Non c'è un prompt di nome {name}.",
+  'evals.noAgentNamed': "Non c'è un agente di nome {name}.",
 }

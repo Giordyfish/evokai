@@ -313,7 +313,7 @@ export function Shell({ route }: { route: Route }) {
       <nav class="subnav" aria-label={t('area.settings')}>
         {SETTINGS.map((g) => [
           <h6 key={g.id}>{t(`set.${g.id}`)}</h6>,
-          ...g.tabs.map((k) => (
+          ...g.tabs.map((k) => [
             <a key={k} href={appHref(app.slug, k)} aria-current={route.view === 'app' && route.tab === k ? 'page' : undefined}>
               {tabLabel(k)}
               {counts[k] ? (
@@ -321,19 +321,21 @@ export function Shell({ route }: { route: Route }) {
                   {counts[k]}
                 </span>
               ) : null}
-            </a>
-          )),
+            </a>,
+            route.view === 'app' && route.tab === k ? <PageParts key={`${k}-parts`} of={key} /> : null,
+          ]),
         ])}
       </nav>
     ) : admin ? (
       <nav class="subnav" aria-label={t('admin.title')}>
         {adminPages(c.me).map((g) => [
           <h6 key={g.id}>{t(`admin.${g.id}`)}</h6>,
-          ...g.views.map((v) => (
+          ...g.views.map((v) => [
             <a key={v} href={`#/${v}`} aria-current={route.view === v ? 'page' : undefined}>
               {adminLabel(v)}
-            </a>
-          )),
+            </a>,
+            route.view === v ? <PageParts key={`${v}-parts`} of={key} /> : null,
+          ]),
         ])}
       </nav>
     ) : null
@@ -439,6 +441,53 @@ export function Shell({ route }: { route: Route }) {
         <TourOverlay />
       </div>
     </TipGroup>
+  )
+}
+
+/**
+ * The sections of the settings page being read, under its name in the column: a long page is a click from any of its
+ * parts. They are the titles of its panels, read again when the page changes.
+ */
+function PageParts({ of }: { of: string }) {
+  const [parts, setParts] = useState<Array<{ text: string; el: HTMLElement }>>([])
+  const [at, setAt] = useState(0)
+  useEffect(() => {
+    const main = document.querySelector<HTMLElement>('main.page')
+    if (!main) return
+    const read = () => {
+      const found = [...main.querySelectorAll<HTMLElement>('.panel > h3')]
+        .filter((h) => !h.parentElement!.parentElement!.closest('.panel') && h.offsetParent)
+        .map((el) => ({ el, text: (el.firstChild?.textContent ?? '').trim() }))
+        .filter((x) => x.text)
+      setParts((now) => (now.length === found.length && now.every((x, i) => x.el === found[i]!.el && x.text === found[i]!.text) ? now : found))
+    }
+    let due = 0
+    const seen = new MutationObserver(() => {
+      clearTimeout(due)
+      due = window.setTimeout(read, 120)
+    })
+    seen.observe(main, { childList: true, subtree: true })
+    read()
+    return () => {
+      seen.disconnect()
+      clearTimeout(due)
+    }
+  }, [of])
+  useEffect(() => {
+    const on = () => setAt(Math.max(0, parts.filter((x) => x.el.getBoundingClientRect().top < 160).length - 1))
+    on()
+    addEventListener('scroll', on, { passive: true })
+    return () => removeEventListener('scroll', on)
+  }, [parts])
+  if (parts.length < 4) return null
+  return (
+    <div class="parts">
+      {parts.map((x, i) => (
+        <button key={i} type="button" aria-current={i === at ? 'true' : undefined} onClick={() => x.el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' })}>
+          {x.text}
+        </button>
+      ))}
+    </div>
   )
 }
 

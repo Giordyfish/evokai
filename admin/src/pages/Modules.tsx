@@ -97,7 +97,7 @@ function Switches({ view, onSaved }: { view: ModulesView; onSaved: (v: ModulesVi
             <Switch
               on={draft.includes(m)}
               disabled={view.pinned || busy}
-              label={t(`modules.${m}`)}
+              aria={t(`modules.${m}`)}
               onChange={(v) => flip(m, v)}
             />
             <div style="flex:1">

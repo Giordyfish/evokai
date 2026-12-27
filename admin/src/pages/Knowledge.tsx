@@ -23,8 +23,10 @@ import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { bodyOf, formOf, groups, type Form } from '../knowledge'
+import { Mark } from '../panes'
 import { Loads } from './common'
-import { NameMenu, RenameButton, useNaming } from './Naming'
+import { Shelf } from './shelf'
+import { RenameButton, useNaming } from './Naming'
 import { num, t, tn, type TextKey } from '../i18n'
 
 const STATUS_TONE: Record<DocumentStatus, 'ok' | 'bad' | 'vi' | undefined> = { ready: 'ok', failed: 'bad', ingesting: 'vi', queued: undefined }
@@ -34,111 +36,32 @@ export function Knowledge({ app, id }: { app: ConsoleApplication; id: string | n
   setTitle(id ? (id === 'new' ? t('kb.new') : id) : t('tab.knowledge'), app.name)
   const api = forApp(app.id)
   const list = useLoad(() => api.admin.knowledge.list(), [app.id])
-  const naming = useNaming()
-  const nameIt = (b: KnowledgeBase, all: KnowledgeBase[], focus: 'name' | 'description') =>
-    naming.open({
-      target: { kind: 'knowledge_base', name: b.name, description: b.description ?? '' },
-      taken: all.map((x) => x.name),
-      focus,
-      save: (patch) => api.admin.knowledge.patch(b.id ?? b.name, patch),
-      onDone: () => void list.reload(),
-    })
-  if (id)
-    return (
-      <Loads load={list} what={id === 'new' ? t('kb.new') : id}>
-        {(l) =>
-          id === 'new' || l.items.some((b) => b.name === id || b.id === id) ? (
-            <Detail
-              key={id}
-              app={app}
-              list={l}
-              name={id === 'new' ? null : (l.items.find((b) => b.name === id || b.id === id)?.name ?? id)}
-              reloadList={list.reload}
-            />
-          ) : (
-            <Panel>
-              <Empty>
-                <b>{t('kb.noBase', { name: id })}</b>
-                <br />
-                <a href={appHref(app.slug, 'knowledge')}>{t('kb.back')}</a>
-              </Empty>
-            </Panel>
-          )
-        }
-      </Loads>
-    )
-  const add = (
-    <Btn kind="pri" href={appHref(app.slug, 'knowledge', 'new')}>
-      {t('kb.add')}
-    </Btn>
-  )
   return (
-    <>
-      <Hero title={t('tab.knowledge')} sub={t('kb.sub')} actions={add} />
-      <Loads load={list} what={t('what.knowledge')}>
-        {({ items }) =>
-          items.length ? (
-            <div class="grid g2">
-              {items.map((b) => (
-                <BaseCard
-                  key={b.name}
-                  b={b}
-                  onOpen={() => go(appHref(app.slug, 'knowledge', b.name))}
-                  menu={<NameMenu name={b.name} onRename={() => nameIt(b, items, 'name')} onDescribe={() => nameIt(b, items, 'description')} />}
-                />
-              ))}
-            </div>
-          ) : (
-            <Panel>
-              <Empty action={add}>
-                <b>{t('kb.empty')}</b>
-                <br />
-                {t('kb.emptyText')}
-              </Empty>
-            </Panel>
-          )
-        }
-      </Loads>
-      {naming.dialog}
-    </>
-  )
-}
-
-function BaseCard({ b, onOpen, menu }: { b: KnowledgeBase; onOpen: () => void; menu?: ComponentChildren }) {
-  return (
-    <article class="panel appc" tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
-      <div class="row">
-        <span class="av all" style="border-radius:50%">
-          <Icon name="knowledge" style="width:16px;height:16px" />
-        </span>
-        <div style="min-width:0">
-          <h2 style="font-size:19px">{b.title || b.name}</h2>
-          <code style="color:var(--mu);font-size:12px">{b.name}</code>
-        </div>
-        {menu ? <span style="margin-left:auto">{menu}</span> : null}
-      </div>
-      {b.description ? (
-        <p class="hint" style="margin:10px 0 0">
-          {b.description}
-        </p>
-      ) : null}
-      <div class="caps">
-        <Tag tone="vi">{pl(b.documents, 'n.document')}</Tag>
-        <Tag>{pl(b.chunks, 'n.chunk')}</Tag>
-        {b.pending ? (
-          <Tag tone="gold" dot>
-            {t('kb.inProgress', { n: b.pending })}
-          </Tag>
-        ) : null}
-        {b.failed ? (
-          <Tag tone="bad" dot>
-            {t('kb.failedN', { n: b.failed })}
-          </Tag>
-        ) : null}
-        <Tag>{`${b.embeddingModel.replace(/^bedrock:/, '')}, ${b.dimensions}`}</Tag>
-        {b.access.length ? <Tag tone="teal">{b.access.join(', ')}</Tag> : null}
-      </div>
-    </article>
+    <Shelf
+      app={app}
+      tab="knowledge"
+      id={id}
+      load={list}
+      label={t('tab.knowledge')}
+      what={t('what.knowledge')}
+      add={t('kb.add')}
+      icon="knowledge"
+      empty={{ title: t('kb.empty'), text: t('kb.emptyText') }}
+      missing={(name) => t('kb.noBase', { name })}
+      items={({ items }) =>
+        items.map((b) => ({
+          name: b.name,
+          id: b.id,
+          title: b.title,
+          lead: <Mark icon="knowledge" tone={b.failed ? 'bad' : b.pending ? 'warn' : 'vi'} size={30} />,
+          top: pl(b.documents, 'n.document'),
+          meta: b.failed ? t('kb.failedN', { n: b.failed }) : b.pending ? t('kb.inProgress', { n: b.pending }) : undefined,
+          metaTone: b.failed ? ('bad' as const) : ('warn' as const),
+        }))
+      }
+    >
+      {(l, name) => <Detail key={name} app={app} list={l} name={name === 'new' ? null : name} reloadList={list.reload} />}
+    </Shelf>
   )
 }
 

@@ -3938,6 +3938,9 @@ export const en = {
   'ch.teams': 'Teams',
   'ch.slack': 'Slack',
   'ch.a2a': 'A2A',
+  'skills.none': 'There is no skill called {name}.',
+  'prm.none': 'There is no prompt called {name}.',
+  'evals.noAgentNamed': 'There is no agent called {name}.',
 } satisfies Record<string, string | Plural>
 
 export type Messages = { [K in keyof typeof en]: (typeof en)[K] extends Plural ? Plural : string }

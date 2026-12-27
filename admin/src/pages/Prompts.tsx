@@ -14,8 +14,9 @@ import { done, Empty, sparkle, toast } from '../magic'
 import { blankParam, builderToSchema, dataCheck, PARAM_TYPES, schemaToBuilder, type BuilderParam, type ParamType } from '../modules'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, KV, Panel, Seg, Switch, Tag } from '../ui'
-import { Loads } from './common'
-import { NameMenu, RenameButton, useNaming } from './Naming'
+import { Mark } from '../panes'
+import { Shelf } from './shelf'
+import { RenameButton, useNaming } from './Naming'
 import { MAX_DESCRIPTION } from '../naming'
 import { ParamsForm } from './ModuleParams'
 import { isLegacyPrompt } from '../templates'
@@ -38,96 +39,33 @@ export function Prompts({ app, id }: { app: ConsoleApplication; id: string | nul
     const [prompts, agents] = await Promise.all([api.admin.prompts.list(), api.admin.agents.list()])
     return { prompts, agents }
   }, [app.id])
-  const naming = useNaming()
-  const nameIt = (p: PromptVersion, all: string[], focus: 'name' | 'description') =>
-    naming.open({
-      target: { kind: 'prompt', name: p.name, description: p.description ?? '' },
-      taken: all,
-      focus,
-      save: (patch) => api.admin.prompts.patch(p.id ?? p.name, patch),
-      onDone: () => void list.reload(),
-    })
-  const add = (
-    <Btn kind="pri" href={appHref(app.slug, 'prompts', 'new')}>
-      {t('prm.add')}
-    </Btn>
-  )
-  if (id)
-    return (
-      <Loads load={list} what={id === 'new' ? t('prm.new') : id}>
-        {(d) => {
-          const own = d.prompts.filter((p) => p.name === id || p.id === id)
-          const names = [...new Set(d.prompts.map((p) => p.name))]
-          return <Detail key={id} app={app} id={own[0]?.name ?? id} versions={own} agents={d.agents} reload={list.reload} names={names} />
-        }}
-      </Loads>
-    )
   return (
-    <>
-      <Hero title={t('tab.prompts')} sub={t('prm.sub')} actions={add} />
-      <Loads load={list} what={t('what.prompts')}>
-        {({ prompts, agents }) => {
-          const rows = latest(prompts)
-          return rows.length ? (
-            <Panel cls="flat">
-              <div class="wx">
-                <table class="tbl">
-                  <thead>
-                    <tr>
-                      <th>{t('prm.prompt')}</th>
-                      <th>{t('prm.description')}</th>
-                      <th>{t('prm.kind')}</th>
-                      <th>{t('prm.agents')}</th>
-                      <th class="r">{t('prm.version')}</th>
-                      <th class="r">{t('prm.updated')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((p) => {
-                      const by = usedBy(agents, p.name)
-                      return (
-                        <tr key={p.name} data-go onClick={() => go(appHref(app.slug, 'prompts', p.name))}>
-                          <td>
-                            <code>{p.name}</code>
-                          </td>
-                          <td class="s" style="max-width:420px">
-                            {p.description}
-                          </td>
-                          <td>
-                            {p.parameters ? <Tag tone="vi">{t('prm.module')}</Tag> : <Tag>{t('prm.plain')}</Tag>}
-                            {isLegacyPrompt(p) ? <Tag tone="warn">{t('tpl.legacy')}</Tag> : null}
-                          </td>
-                          <td>{by.length ? by.map((x) => <Tag key={x}>{x}</Tag>) : <Tag>{t('prm.unused')}</Tag>}</td>
-                          <td class="num">v{num(p.version)}</td>
-                          <td class="num">{day(p.createdAt)}</td>
-                          <td class="menu-cell">
-                            <NameMenu
-                              name={p.name}
-                              onRename={() => nameIt(p, rows.map((x) => x.name), 'name')}
-                              onDescribe={() => nameIt(p, rows.map((x) => x.name), 'description')}
-                            />
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-          ) : (
-            <Panel>
-              <Empty action={add}>
-                <b>{t('prm.empty')}</b>
-                <br />
-                {t('prm.emptyText')}
-              </Empty>
-            </Panel>
-          )
-        }}
-      </Loads>
-      {naming.dialog}
-    </>
+    <Shelf
+      app={app}
+      tab="prompts"
+      id={id}
+      load={list}
+      label={t('tab.prompts')}
+      what={t('what.prompts')}
+      add={t('prm.add')}
+      icon="prompts"
+      empty={{ title: t('prm.empty'), text: t('prm.emptyText') }}
+      missing={(name) => t('prm.none', { name })}
+      items={({ prompts }) =>
+        latest(prompts).map((p) => ({
+          name: p.name,
+          id: p.id,
+          lead: <Mark icon="prompts" tone={p.parameters ? 'vi' : undefined} size={30} />,
+          top: p.description || t(p.parameters ? 'prm.module' : 'prm.plain'),
+          meta: isLegacyPrompt(p) ? t('tpl.legacy') : `v${num(p.version)}`,
+          metaTone: isLegacyPrompt(p) ? ('warn' as const) : undefined,
+        }))
+      }
+    >
+      {(d, name) => (
+        <Detail key={name} app={app} id={name} versions={d.prompts.filter((p) => p.name === name)} agents={d.agents} reload={list.reload} names={[...new Set(d.prompts.map((p) => p.name))]} />
+      )}
+    </Shelf>
   )
 }
 
