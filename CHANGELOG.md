@@ -497,7 +497,7 @@ Not on npm: `@evokai/evokai-ui` and the `evokai` alias (the publish stopped afte
 ### Changed
 
 - A turn answers sooner: fewer database waits before the first text and before `done`, and none of the writes the
-  person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between Vita's app and its
+  person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between an application and its
   database), a warm second message, 0.9.1 then now: started 194 to 76 ms, first text 562 to 208 ms, `done` 875 to
   260 ms (round trips 8, 23, 36 to 5, 16, 19); a message with a tool call: started 337 to 76 ms, first text 1047 to
   287 ms, `done` 1360 to 339 ms. One chat message 47 to 29 round trips, `POST /v1/session-tokens` 11 to 6. Nothing
@@ -517,7 +517,7 @@ Not on npm: `@evokai/evokai-ui` and the `evokai` alias (the publish stopped afte
 - An MCP server's tool list is reused for five minutes (was one) for the same server, as configured, and the same
   forwarded credential (for a delegated connector, the same person). A failed call, a change to the application's
   servers or a change to the server's configuration lists again; the grants filter the list at every turn as before.
-  On Vita a list took 1.7 to 2 s on the first turn of almost every conversation.
+  On one application a list took 1.7 to 2 s on the first turn of almost every conversation.
 - At start the service imports the model providers' modules and opens database connections in the background (the
   first turn after a start took about a second more), and the connection to an Azure OpenAI endpoint stays open
   for two minutes between calls (it was closed after five seconds of idleness, so a person's next message paid a

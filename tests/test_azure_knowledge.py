@@ -30,7 +30,7 @@ from tests.test_knowledge import CODICE, KB, POLICY, _adm, _base, _ready
 
 LAYOUT = """# Contratto di fornitura
 
-<!-- PageHeader="Vita Energy" -->
+<!-- PageHeader="Inkwell Books" -->
 
 Il cliente paga entro trenta giorni.
 
