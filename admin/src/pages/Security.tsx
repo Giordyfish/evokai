@@ -338,7 +338,7 @@ export function Policy({
         cls="flat"
       >
         <div class="wx">
-          <table class="tbl">
+          <table class="tbl stack">
             <thead>
               <tr>
                 <th>{t('sec.control')}</th>

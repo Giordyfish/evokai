@@ -65,12 +65,28 @@ const slugOf = (name: string): string =>
 function GatewayList() {
   setTitle(t('page.gateways'))
   const load = useLoad(() => gateways.list(), [])
+  const [creating, setCreating] = useState(false)
+  // With no gateway the form is the page; with some, it opens from the button.
+  const form = !!load.data?.canCreate && (creating || !load.data.items.length)
   return (
     <>
-      <Hero title={t('page.gateways')} sub={t('gw.sub')} />
+      <Hero
+        title={t('page.gateways')}
+        sub={t('gw.sub')}
+        actions={
+          load.data?.canCreate && !form ? (
+            <span data-tour="gw-create">
+              <Btn kind="pri" onClick={() => setCreating(true)}>
+                {t('gw.create')}
+              </Btn>
+            </span>
+          ) : null
+        }
+      />
       <Loads load={load} what={t('what.gateways')}>
-        {({ items, canCreate, providers }) => (
-          <>
+        {({ items, providers }) => (
+          <div data-tour={items.length ? undefined : 'gw-list'}>
+            {form ? <CreateGateway options={providers ?? PROVIDERS} onClose={items.length ? () => setCreating(false) : undefined} /> : null}
             {items.length ? (
               <Panel cls="flat" tour="gw-list">
                 <div class="wx">
@@ -110,8 +126,8 @@ function GatewayList() {
                   </table>
                 </div>
               </Panel>
-            ) : (
-              <Panel tour="gw-list">
+            ) : form ? null : (
+              <Panel>
                 <Empty k="ember">
                   <b>{t('gw.empty')}</b>
                   <br />
@@ -119,8 +135,7 @@ function GatewayList() {
                 </Empty>
               </Panel>
             )}
-            {canCreate ? <CreateGateway options={providers ?? PROVIDERS} /> : null}
-          </>
+          </div>
         )}
       </Loads>
     </>
@@ -139,7 +154,7 @@ function StatusOf({ g }: { g: Gateway }) {
   )
 }
 
-function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
+function CreateGateway({ options, onClose }: { options: readonly GatewayProvider[]; onClose?: () => void }) {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [description, setDescription] = useState('')
@@ -167,7 +182,7 @@ function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
     }
   }
   return (
-    <Panel title={t('gw.create')} style="margin-top:16px" tour="gw-create">
+    <Panel title={t('gw.create')} cls="formcol" style="margin-bottom:24px" tour="gw-create">
       <p class="hint">{t('gw.createSub')}</p>
       <div class="grid g2">
         <Field label={t('gw.name')} id="gw-name">
@@ -191,6 +206,11 @@ function CreateGateway({ options }: { options: readonly GatewayProvider[] }) {
       <Btn kind="pri" busy={busy ? t('common.saving') : false} disabled={!name.trim() || !providers.length} onClick={(e) => void create(e)}>
         {t('gw.createBtn')}
       </Btn>
+      {onClose ? (
+        <Btn kind="ghost" style="margin-left:8px" onClick={onClose}>
+          {t('common.cancel')}
+        </Btn>
+      ) : null}
     </Panel>
   )
 }

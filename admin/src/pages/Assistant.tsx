@@ -263,7 +263,6 @@ export function Assistant() {
           </>
         }
       />
-      {state.active || state.off ? <p class="hint">{t('assistant.switchHint')}</p> : null}
       <div class="grid">
         <Panel cls="disclaimer" title={t('assistant.disclaimerTitle')}>
           <p class="hint">{t('assistant.disclaimerText')}</p>
@@ -278,7 +277,6 @@ export function Assistant() {
             <p class="hint">{t('assistant.needsOwner')}</p>
           </Panel>
         ) : null}
-        {owner ? <SystemApp state={state} onChanged={load} /> : null}
         {trial ? (
           <Panel title={t('assistant.trialTitle', { model: trial.model ?? '' })}>
             <Bar value={trial.progressPct} />
@@ -298,7 +296,7 @@ export function Assistant() {
         <Panel cls="flat" title={t('assistant.candidates')}>
           {state.candidates.length ? (
             <div class="wx">
-              <table class="tbl">
+              <table class="tbl stack">
                 <thead>
                   <tr>
                     <th>{t('assistant.model')}</th>
@@ -324,7 +322,7 @@ export function Assistant() {
                           </Tag>
                           {cand.estimate ? <div class="s">{fitReasons(cand.estimate).join(' · ')}</div> : null}
                         </td>
-                        <td>
+                        <td style="min-width:220px">
                           <Numbers c={cand} />
                         </td>
                         <td class="r" style="white-space:nowrap">
@@ -377,6 +375,7 @@ export function Assistant() {
             </div>
           </Panel>
         ) : null}
+        {owner ? <SystemApp state={state} onChanged={load} /> : null}
       </div>
     </>
   )

@@ -148,7 +148,7 @@ function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) 
         }
       >
         <div class="wx">
-          <table class="tbl">
+          <table class="tbl stack">
             <thead>
               <tr>
                 <th>{t('sec.control')}</th>

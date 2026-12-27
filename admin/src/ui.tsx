@@ -3,7 +3,7 @@
  * styles.css (its tokens) and here.
  */
 import { cloneElement, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
-import { useEffect, useLayoutEffect, useRef } from 'preact/hooks'
+import { useEffect, useId, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { appColor } from './format'
 import { t } from './i18n'
@@ -227,9 +227,17 @@ export function Field(p: {
           'aria-invalid': p.error ? 'true' : undefined,
         })
       : child
+  // Without an id, the label still names the control under it.
+  const box = useRef<HTMLDivElement>(null)
+  const labelId = useId()
+  useEffect(() => {
+    if (p.id) return
+    const el = box.current?.querySelector('input,select,textarea')
+    if (el && !el.id && !el.hasAttribute('aria-label') && !el.closest('label')) el.setAttribute('aria-labelledby', labelId)
+  })
   return (
-    <div class={`fld ${p.changed ? 'chg' : ''} ${p.error ? 'err' : ''}`}>
-      <label class="lbl" for={p.id}>
+    <div ref={box} class={`fld ${p.changed ? 'chg' : ''} ${p.error ? 'err' : ''}`}>
+      <label class="lbl" id={labelId} for={p.id}>
         {p.label}
         {p.changed ? <ChangedMark /> : null}
       </label>

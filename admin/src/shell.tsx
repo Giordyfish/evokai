@@ -375,7 +375,7 @@ export function Shell({ route }: { route: Route }) {
                     : null,
                 ])
               : null}
-            <span class="grow" />
+            {navApp ? <span class="grow" /> : null}
             {appsOn && !navApp ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
             {gatewayOn ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy') : null}
@@ -444,6 +444,15 @@ export function Shell({ route }: { route: Route }) {
   )
 }
 
+/** The words of a heading without the tags after them. */
+const firstText = (el: Node): string => {
+  for (const n of el.childNodes) {
+    const v = n.nodeType === Node.TEXT_NODE ? (n.textContent ?? '').trim() : firstText(n)
+    if (v) return v
+  }
+  return ''
+}
+
 /**
  * The sections of the settings page being read, under its name in the column: a long page is a click from any of its
  * parts. They are the titles of its panels, read again when the page changes.
@@ -457,7 +466,7 @@ function PageParts({ of }: { of: string }) {
     const read = () => {
       const found = [...main.querySelectorAll<HTMLElement>('.panel > h3')]
         .filter((h) => !h.parentElement!.parentElement!.closest('.panel') && h.offsetParent)
-        .map((el) => ({ el, text: (el.firstChild?.textContent ?? '').trim() }))
+        .map((el) => ({ el, text: firstText(el) }))
         .filter((x) => x.text)
       setParts((now) => (now.length === found.length && now.every((x, i) => x.el === found[i]!.el && x.text === found[i]!.text) ? now : found))
     }

@@ -18,18 +18,6 @@ import { runHref } from '../workflows'
 import { Loads } from './common'
 import { agentBefore, Decision, left } from './Decision'
 
-export function ChannelTags({ channels }: { channels: string[] }) {
-  return (
-    <>
-      {channels.map((c) => (
-        <Tag key={c} tone={c === 'server' ? 'kserver' : 'vi'}>
-          {c}
-        </Tag>
-      ))}{' '}
-    </>
-  )
-}
-
 function activityText(a: ActivityItem, keys: Map<string, string>): [string, string] {
   const by = a.by
     ? a.by === 'config'
