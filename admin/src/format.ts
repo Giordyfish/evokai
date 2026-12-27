@@ -97,8 +97,14 @@ export function ago(iso: string | number | Date | null | undefined): string {
 
 const one = (v: number) => num(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
+/** Minutes, hours or days: what a run that waits for a person takes. */
+function long(v: number): string {
+  const min = Math.round(v / 60_000)
+  return min < 120 ? `${num(min)} min` : min < 2880 ? `${num(Math.round(min / 60))} h` : t('fmt.days', { n: num(Math.round(min / 1440)) })
+}
+
 export const ms = (v: number | null | undefined): string =>
-  v == null ? t('fmt.none') : v >= 1000 ? `${one(v / 1000)} s` : `${num(Math.round(v))} ms`
+  v == null ? t('fmt.none') : v >= 120_000 ? long(v) : v >= 1000 ? `${one(v / 1000)} s` : `${num(Math.round(v))} ms`
 
 export function bytes(n: number): string {
   return n < 1000 ? `${n} B` : `${one(n / 1000)} kB`

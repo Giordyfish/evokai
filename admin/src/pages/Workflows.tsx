@@ -4,7 +4,7 @@
  * in the table of `?view=runs`.
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { useUnsaved } from '../unsaved'
+import { DiscardBtn, useUnsaved } from '../unsaved'
 
 import type {
   AgentItem,
@@ -109,7 +109,7 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
         cls="slim"
         foot={
           <a class="lnk" href={appHref(app.slug, 'workflows', 'new')}>
-            <Icon name="plus" />
+            <Icon name="add" />
             {t('wf.add')}
           </a>
         }
@@ -118,7 +118,7 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
           {() => (
             <>
               {view.kind === 'new' ? (
-                <Row on href={appHref(app.slug, 'workflows', 'new')} lead={<Mark icon="plus" tone="vi" size={30} />} top={t('common.new')}>
+                <Row on href={appHref(app.slug, 'workflows', 'new')} lead={<Mark icon="add" tone="vi" size={30} />} top={t('common.new')}>
                   {t('wf.new')}
                 </Row>
               ) : null}
@@ -140,7 +140,7 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
         </Loads>
       </Pane>
       {view.kind === 'run' ? (
-        <RunView key={view.id} app={app} runId={view.id} onWorkflow={setOfRun} views={views} back={back} />
+        <RunView key={view.id} app={app} title={items.find((w) => w.name === ofRun)?.title} runId={view.id} onWorkflow={setOfRun} views={views} back={back} />
       ) : view.kind === 'new' ? (
         <Editor key="new" app={app} name={null} views={views} back={back} onSaved={() => void list.reload()} />
       ) : name ? (
@@ -446,7 +446,7 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
       setBusy(null)
     }
   }
-  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText) })
+  useUnsaved(changed, { label: w?.name ?? t('tab.workflows'), save: () => save(), discard: () => setText(savedText), own: true })
 
   /** A change made from the drawing: the text follows it. */
   const change = (d: WorkflowDefinition) => {
@@ -512,8 +512,9 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
       {asking && w ? <RunDialog schema={w.definition.input_schema} busy={busy === 'run'} onClose={() => setAsking(false)} onRun={runNow} /> : null}
       <TopInfo>{views}</TopInfo>
       <TopActions>
-        {w ? (
-          <Btn sm disabled={!can || changed} busy={busy === 'run' ? t('wf.starting') : false} onClick={() => setAsking(true)}>
+        {w && changed ? <DiscardBtn onDiscard={() => setText(savedText)} /> : null}
+        {w && !changed ? (
+          <Btn sm disabled={!can} busy={busy === 'run' ? t('wf.starting') : false} onClick={() => setAsking(true)}>
             <Icon name="run" />
             {t('wf.runNow')}
           </Btn>
@@ -674,7 +675,7 @@ function AddStep({ after, def, agents, servers, change, select }: { after: strin
     <Menu
       trigger={
         <button type="button" class="btn sm">
-          <Icon name="plus" />
+          <Icon name="add" />
           {t('wf.addStep')}
         </button>
       }
@@ -886,7 +887,7 @@ function Latest({ app, workflow, current }: { app: ConsoleApplication; workflow:
 
 // a run
 
-function RunView({ app, runId, onWorkflow, views, back }: { app: ConsoleApplication; runId: string; onWorkflow: (name: string) => void; views: preact.ComponentChildren; back: () => void }) {
+function RunView({ app, title, runId, onWorkflow, views, back }: { app: ConsoleApplication; title?: string; runId: string; onWorkflow: (name: string) => void; views: preact.ComponentChildren; back: () => void }) {
   const api = forApp(app.id)
   const load = useLoad(() => api.admin.workflows.run(runId), [app.id, runId])
   const r = load.data
@@ -906,7 +907,7 @@ function RunView({ app, runId, onWorkflow, views, back }: { app: ConsoleApplicat
         </Loads>
       </Pane>
     )
-  return <RunBody app={app} r={r} reload={load.reload} views={views} back={back} />
+  return <RunBody app={app} title={title} r={r} reload={load.reload} views={views} back={back} />
 }
 
 /** Where a run went: a line is lit when both its ends took part and, after a condition, when it is the way it chose. */
@@ -931,7 +932,7 @@ function trailOf(r: WorkflowRunDetail): Omit<Trail, 'waiting'> {
   }
 }
 
-function RunBody({ app, r, reload, views, back }: { app: ConsoleApplication; r: WorkflowRunDetail; reload: () => Promise<void>; views: preact.ComponentChildren; back: () => void }) {
+function RunBody({ app, title, r, reload, views, back }: { app: ConsoleApplication; title?: string; r: WorkflowRunDetail; reload: () => Promise<void>; views: preact.ComponentChildren; back: () => void }) {
   const api = forApp(app.id)
   const c = useConsole()
   const [picked, setPicked] = useState<string | null>(null)
@@ -1004,7 +1005,7 @@ function RunBody({ app, r, reload, views, back }: { app: ConsoleApplication; r: 
         <div class="wf-top">
           <Back onClick={back} label={t('td.back')} />
           <h2>
-            <a href={workflowHref(app.slug, r.workflow)}>{r.workflow}</a>
+            <a href={workflowHref(app.slug, r.workflow)}>{title ?? r.workflow}</a>
           </h2>
           <p>{t('wf.runOf', { when: r.startedAt ? dateTime(r.startedAt) : '', how: triggerLabel(r.trigger) })}</p>
         </div>

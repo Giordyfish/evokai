@@ -18,6 +18,8 @@ export interface Draft {
   save: () => Promise<boolean>
   /** Puts the draft back to what is saved. */
   discard: () => void
+  /** The page shows its own save and discard: the bar stays away (leaving still asks). */
+  own?: boolean
 }
 
 const drafts = new Map<number, Draft>()
@@ -48,6 +50,9 @@ export function useSaved<T>(now: T): { changed: boolean; saved: T; mark: (values
 /** Whether any page holds unsaved changes now. */
 export const hasUnsaved = (): boolean => drafts.size > 0
 
+/** The labels of the drafts the bar stands for, each once. */
+const barLabels = (): string[] => [...new Set([...drafts.values()].filter((d) => !d.own).map((d) => d.label))]
+
 /** The labels of the unsaved drafts, each once. */
 export const unsavedLabels = (): string[] => [...new Set([...drafts.values()].map((d) => d.label))]
 
@@ -58,6 +63,7 @@ export function useUnsaved(dirty: boolean, draft: Draft): void {
   useEffect(() => {
     if (!dirty) return
     return registerDraft({
+      own: latest.current.own,
       get label() {
         return latest.current.label
       },
@@ -173,7 +179,8 @@ export function installLeaveGuard(): void {
 
 /** The sticky bar at the bottom of the page while it has unsaved changes. */
 export function UnsavedBar() {
-  const labels = useDrafts()
+  useDrafts()
+  const labels = barLabels()
   const [busy, setBusy] = useState(false)
   if (!labels.length) return null
   const save = async () => {
@@ -258,5 +265,20 @@ export function LeaveDialog() {
         </Btn>
       </div>
     </Modal>
+  )
+}
+
+/** Drops the draft, for a page that shows its own save (`own`): beside it in the top bar. */
+export function DiscardBtn({ onDiscard }: { onDiscard: () => void }) {
+  return (
+    <Btn
+      sm
+      kind="ghost"
+      onClick={() => {
+        if (confirm(t('unsaved.confirmDiscard'))) onDiscard()
+      }}
+    >
+      {t('unsaved.discard')}
+    </Btn>
   )
 }

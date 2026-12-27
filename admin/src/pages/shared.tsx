@@ -1,8 +1,13 @@
 /** Pieces several pages show: a chart or a diagram of an answer, the button that opens the filters of a list. */
 import type { ComponentChildren } from 'preact'
+import { useState } from 'preact/hooks'
 
-import type { Chart, Diagram } from '@client/core/types'
+import type { Chart, ConsoleApplication, Diagram } from '@client/core/types'
+import { describe, forApp } from '../api'
+import { caseName } from '../evals'
+import { sparkle, toast } from '../magic'
 import { Pop } from '../pop'
+import { appHref } from '../state'
 import { Btn, Icon } from '../ui'
 import { num, t } from '../i18n'
 
@@ -83,5 +88,38 @@ export function Filters(p: { active: number; onClear: () => void; children: Comp
         </Btn>
       ) : null}
     </Pop>
+  )
+}
+
+/** A turn just tried, kept as a test case of the agent: the question, and a check for each tool it used. */
+export function SaveCase({ app, agent, turn }: { app: ConsoleApplication; agent: string; turn: { said: string; tools: string[] } }) {
+  const [state, setState] = useState<'no' | 'busy' | 'yes'>('no')
+  const save = async (e: Event) => {
+    const el = e.currentTarget as Element
+    setState('busy')
+    try {
+      const name = caseName(turn.said, (await forApp(app.id).admin.evals.cases(agent)).map((c) => c.name))
+      await forApp(app.id).admin.evals.putCase(agent, name, {
+        input: turn.said,
+        checks: [...new Set(turn.tools)].map((tool) => ({ type: 'tool_called' as const, tool })),
+        enabled: true,
+      })
+      sparkle(el)
+      toast(t('sc.saved'), name)
+      setState('yes')
+    } catch (err) {
+      setState('no')
+      toast(t('evals.notSaved'), describe(err), null)
+    }
+  }
+  return state === 'yes' ? (
+    <a class="lnk" href={appHref(app.slug, 'evals', agent)}>
+      {t('sc.open')}
+    </a>
+  ) : (
+    <Btn sm kind="ghost" busy={state === 'busy' ? t('common.saving') : false} disabled={app.role === 'viewer'} onClick={(e) => void save(e)}>
+      <Icon name="evals" />
+      {t('sc.save')}
+    </Btn>
   )
 }
