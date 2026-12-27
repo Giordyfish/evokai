@@ -23,6 +23,7 @@ import { Icon, type IconName } from './icons'
 import { ConnectCard, ConnectionsView } from './connections'
 import { MemoryAsk, MemoryView } from './memory'
 import { fill, type Strings } from './strings'
+import { stepIcon, Thinking, Trace, type Step } from './trace'
 import type { OrbColors, OrbImages } from './theme'
 import { UsageRing } from './usage'
 import { AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
@@ -50,8 +51,8 @@ export interface PanelProps {
    */
   freeAnswer?: 'agent' | 'always' | undefined
   /**
-   * How a turn's steps show: `all` (default) one line each; `compact` only the step in progress, the others in a
-   * collapsed list («3 passaggi») that stays above the answer.
+   * How a turn's steps show: `all` (default) one line each; `compact` a thread open while the agent works, then one
+   * line («3 passaggi in 8 s») that opens them and stays above the answer.
    */
   steps?: 'all' | 'compact' | undefined
   logo?: string | undefined
@@ -103,56 +104,87 @@ export function usedCitations(m: ChatMessage): Citation[] {
     .filter((c): c is Citation => !!c)
 }
 
-/** A citation marker: the number in superscript, linking to the source when it has an address. */
+/** A citation marker: the number, linking to the source when it has an address; the passage shows over it. */
 function Cite({ c }: { c: Citation }) {
   const { s } = useUi()
   const label = fill(s.openSource, { title: c.title })
+  const mark = useRef<HTMLElement>(null)
+  const [at, setAt] = useState<{ left: number; bottom: number; width: number } | null>(null)
+  const show = () => {
+    const el = mark.current
+    const room = el?.closest('.list,.slist')?.getBoundingClientRect()
+    if (!el || !room) return
+    const r = el.getBoundingClientRect()
+    const width = Math.min(300, room.width - 24)
+    setAt({ width, left: Math.max(room.left + 12, Math.min(r.left + r.width / 2 - width / 2, room.right - 12 - width)), bottom: innerHeight - r.top + 6 })
+  }
+  const hide = () => setAt(null)
   return (
-    <sup class="cite" part="citation" data-index={c.index}>
+    <sup ref={mark} class="cite" part="citation" data-index={c.index} onPointerEnter={show} onPointerLeave={hide} onFocusIn={show} onFocusOut={hide}>
       {c.url ? (
-        <a href={c.url} target="_blank" rel="noopener noreferrer" title={c.title} aria-label={label}>
+        <a href={c.url} target="_blank" rel="noopener noreferrer" aria-label={label}>
           {c.index}
         </a>
       ) : (
-        <span title={c.title}>{c.index}</span>
+        <span>{c.index}</span>
       )}
+      {at ? (
+        <span class="citecard" part="citation-card" aria-hidden="true" style={{ left: `${at.left}px`, bottom: `${at.bottom}px`, width: `${at.width}px` }}>
+          <Passage c={{ ...c, url: null }} />
+        </span>
+      ) : null}
     </sup>
   )
 }
 
-/** The sources under an answer: each cited passage's document, place and the start of its text. */
-function Sources({ cites, brief }: { cites: Citation[]; brief?: boolean | undefined }) {
+/** The sources under an answer: one line with their numbers, which opens each passage's document, place and text. */
+function Sources({ cites }: { cites: Citation[] }) {
   const { s } = useUi()
   if (!cites.length) return null
   return (
-    <details class="sources" part="sources" open={!brief && cites.length < 3}>
+    <details class="sources" part="sources">
       <summary class="sources-title">
+        <span class="snums" aria-hidden="true">
+          {cites.slice(0, 4).map((c) => (
+            <i key={c.index}>{c.index}</i>
+          ))}
+        </span>
         {s.sources} <span class="num">{cites.length}</span>
+        <Icon d="down" size={13} />
       </summary>
       <ol>
-        {cites.map((c) => {
-          const where = whereLabel(c, s.sourcePage)
-          return (
-            <li key={c.index} part="source" data-index={c.index} value={c.index}>
-              <span class="src-n" aria-hidden="true">
-                {c.index}
-              </span>
-              <span class="src-body">
-                {c.url ? (
-                  <a class="src-title" href={c.url} target="_blank" rel="noopener noreferrer">
-                    {c.title}
-                  </a>
-                ) : (
-                  <span class="src-title">{c.title}</span>
-                )}
-                {where ? <span class="src-where">{where}</span> : null}
-                {c.snippet ? <span class="src-snippet">{c.snippet}</span> : null}
-              </span>
-            </li>
-          )
-        })}
+        {cites.map((c) => (
+          <li key={c.index} part="source" data-index={c.index} value={c.index}>
+            <Passage c={c} />
+          </li>
+        ))}
       </ol>
     </details>
+  )
+}
+
+/** One cited passage: its document, where in it, and how it starts. */
+function Passage({ c }: { c: Citation }) {
+  const { s } = useUi()
+  const where = whereLabel(c, s.sourcePage)
+  return (
+    <>
+      <span class="src-head">
+        <Icon d="fileDoc" size={14} />
+        {c.url ? (
+          <a class="src-title" href={c.url} target="_blank" rel="noopener noreferrer">
+            {c.title}
+          </a>
+        ) : (
+          <span class="src-title">{c.title}</span>
+        )}
+        <span class="src-n" aria-hidden="true">
+          {c.index}
+        </span>
+      </span>
+      {c.snippet ? <span class="src-snippet">{c.snippet}</span> : null}
+      {where ? <span class="src-where">{where}</span> : null}
+    </>
   )
 }
 
@@ -262,8 +294,6 @@ function Parts({
     keyTarget: EventTarget | null
     freeAnswer?: 'agent' | 'always' | undefined
     steps?: 'all' | 'compact' | undefined
-    /** The small mode: the sources start folded. */
-    brief?: boolean | undefined
   }
 }) {
   const { s, toolLabel, toolRenderer } = useUi()
@@ -286,6 +316,23 @@ function Parts({
   }
   // The same step repeated one after another (a program calling a tool in a loop) is one line with a count.
   const repeats = toolRepeats(m.parts, (name) => !!toolRenderer?.(name))
+  const step = (part: Extract<Part, { kind: 'tool' | 'navigate' }>, i: number): Step => {
+    if (part.kind === 'navigate') return { key: i, icon: 'go', label: part.path, status: 'done' }
+    const args = !part.client && part.args ? argsText(part.args) : ''
+    const times = repeats[i] ?? 1
+    // A repeated step: how many times it ran; running while any call runs, else stopped or failed if any was.
+    const run = m.parts.slice(i, i + times) as ToolLine[]
+    const status = run.some((x) => x.status === 'start') ? 'start' : run.some((x) => x.status === 'stopped') ? 'stopped' : run.some((x) => x.status === 'error') ? 'error' : part.status
+    const retried = status === 'error' && m.parts.slice(i + times).some((x) => x.kind === 'tool' && x.name === part.name && x.status === 'done')
+    return {
+      key: i,
+      icon: stepIcon(part.name),
+      label: `${label(part.name)}${times > 1 ? ` · ${fill(s.toolRepeated, { n: String(times) })}` : ''}${retried ? `, ${s.toolRetried}` : toolStatus(s, status)}`,
+      status: retried ? 'retried' : status,
+      ...(args ? { detail: args } : {}),
+      data: { 'data-tool': part.name, 'data-count': times > 1 ? times : undefined },
+    }
+  }
   const view = (part: Part, i: number): VNode | null => {
     switch (part.kind) {
       case 'text':
@@ -300,34 +347,7 @@ function Parts({
         )
       case 'tool': {
         const { kind: _k, client: _c, ...shown } = part
-        const args = !part.client && part.args ? argsText(part.args) : ''
-        const times = repeats[i] ?? 1
-        // A repeated step: how many times it ran; running while any call runs, else stopped or failed if any was.
-        const run = m.parts.slice(i, i + times) as ToolLine[]
-        const status = run.some((x) => x.status === 'start')
-          ? 'start'
-          : run.some((x) => x.status === 'stopped')
-            ? 'stopped'
-            : run.some((x) => x.status === 'error')
-              ? 'error'
-              : part.status
-        return mine(
-          i,
-          shown,
-          <div key={i} class={`tool ${status}`} part="tool" data-tool={part.name} data-status={status} data-count={times > 1 ? times : undefined}>
-            <i aria-hidden="true" />
-            <span>
-              {label(part.name)}
-              {times > 1 ? ` · ${fill(s.toolRepeated, { n: String(times) })}` : ''}
-              {toolStatus(s, status)}
-            </span>
-            {args ? (
-              <code class="tool-args" part="tool-args">
-                {args}
-              </code>
-            ) : null}
-          </div>,
-        )
+        return mine(i, shown, <Trace key={i} steps={[step(part, i)]} working={false} bare />)
       }
       case 'chart':
         return mine(i, { name: 'ui_chart', status: 'done', result: part.chart }, <ChartView key={i} chart={part.chart} />)
@@ -353,7 +373,8 @@ function Parts({
       case 'navigate':
         return (
           <div key={i} class="nav" part="navigation">
-            → {part.path}
+            <Icon d="go" size={13} />
+            {part.path}
           </div>
         )
       case 'connect':
@@ -369,53 +390,28 @@ function Parts({
     }
     return null
   }
-  // `steps="compact"`: the steps (plain tool lines, page moves) make one block where the first one was. While the turn
-  // runs it shows the step in progress under a collapsed list of the earlier ones; once it ends, only the list.
+  // `steps="compact"`: the steps (plain tool lines, page moves) make one thread where the first one was, open while the
+  // agent works and one line afterwards.
   const heads = m.parts.flatMap((part, i) => (repeats[i] !== 0 && p.steps === 'compact' && isStep(part, toolRenderer) ? [i] : []))
   const turn = p.st.session.currentTurn
   const live = !!turn && (turn.turnId ? turn.turnId === m.turnId : p.st.session.messages.at(-1)?.id === m.id)
-  const now = live ? heads.at(-1) : undefined
-  const earlier = heads.filter((i) => i !== now)
+  // At work until something else than a step follows the last one.
+  const working = live && m.parts.length > 0 && isStep(m.parts.at(-1) as Part, toolRenderer)
   return (
     <>
       {m.parts.map((part: Part, i) => {
         if (repeats[i] === 0) return null
         if (!heads.includes(i)) return view(part, i)
         if (i !== heads[0]) return null
-        return (
-          <div key={i} class="tsteps" part="steps">
-            {earlier.length ? <Steps n={earlier.length}>{earlier.map((j) => view(m.parts[j] as Part, j))}</Steps> : null}
-            {now !== undefined ? view(m.parts[now] as Part, now) : null}
-          </div>
-        )
+        return <Trace key={i} steps={heads.map((j) => step(m.parts[j] as Extract<Part, { kind: 'tool' | 'navigate' }>, j))} working={working} />
       })}
-      <Sources cites={usedCitations(m)} brief={p.brief} />
     </>
   )
 }
 
-/** A step of `steps="compact"`: a plain tool line (not a client tool, not drawn by the page) or a page move. */
+/** A step of the thread: a tool line (not one the page draws with its own card) or a page move. */
 function isStep(part: Part, ownCard: ((name: string) => unknown) | undefined): boolean {
-  return part.kind === 'navigate' || (part.kind === 'tool' && !part.client && !ownCard?.(part.name))
-}
-
-let stepLists = 0
-
-/** The earlier steps of a turn, behind one button («3 passaggi») that opens and closes the list. */
-function Steps({ n, children }: { n: number; children: (VNode | null)[] }) {
-  const { s } = useUi()
-  const [open, setOpen] = useState(false)
-  const [id] = useState(() => `ek-steps-${++stepLists}`)
-  return (
-    <>
-      <button type="button" class="tsteps-toggle" part="steps-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        {n === 1 ? s.stepOne : fill(s.stepsCount, { n: String(n) })}
-      </button>
-      <div id={id} class="tsteps-list" part="steps-list" hidden={!open}>
-        {children}
-      </div>
-    </>
-  )
+  return part.kind === 'navigate' || (part.kind === 'tool' && !ownCard?.(part.name))
 }
 
 export interface MenuItem {
@@ -642,7 +638,8 @@ function SmallBubble(p: { m: ChatMessage | undefined; view: Parameters<typeof Pa
             </div>
           ) : null}
           {p.m ? <Parts m={p.m} p={p.view} /> : null}
-          {p.waiting ? <Dots /> : null}
+          {p.m && !busy ? <Sources cites={usedCitations(p.m)} /> : null}
+          {p.waiting ? <Thinking /> : null}
         </div>
       ) : null}
       <form
@@ -666,18 +663,6 @@ function SmallBubble(p: { m: ChatMessage | undefined; view: Parameters<typeof Pa
           </button>
         )}
       </form>
-    </div>
-  )
-}
-
-/** The answer has not started: three dots. */
-function Dots(): VNode {
-  const { s } = useUi()
-  return (
-    <div class="dots" part="thinking" role="status" aria-label={s.thinking}>
-      <i />
-      <i />
-      <i />
     </div>
   )
 }
@@ -992,9 +977,10 @@ export function Panel(props: PanelProps): VNode {
     ...(props.onLayout
       ? (['side', 'wide'] as const).map((l) => {
           const on = props.layout === l
-          return { id: l, label: on ? s.layoutFloat : l === 'side' ? s.layoutSide : s.layoutWide, icon: on ? ('float' as const) : l, part: 'layout-menu-item', onSelect: () => props.onLayout?.(on ? 'float' : l) }
+          return { id: l as string, label: on ? s.layoutFloat : l === 'side' ? s.layoutSide : s.layoutWide, icon: on ? ('float' as const) : l, part: 'layout-menu-item', onSelect: () => props.onLayout?.(on ? 'float' : l) }
         })
       : []),
+    ...(props.onSmall ? [{ id: 'small', label: s.smallHint, icon: 'mini' as const, part: 'small-menu-item', onSelect: () => props.onSmall?.(true) }] : []),
   ]
   const closeMemory = () => {
     c.closeMemory()
@@ -1011,12 +997,13 @@ export function Panel(props: PanelProps): VNode {
   const here = (r: Rest) => (look.orb === r ? '' : undefined)
 
   return (
-    <div ref={rootRef} class="root" data-view={target}>
+    // The empty title keeps the host's `title` (the assistant's name) from being a tooltip over the whole panel.
+    <div ref={rootRef} class="root" title="" data-view={target}>
       <div class="dock" part="dock" data-mini={look.bubble ? '' : undefined} data-idle={target === 'closed' ? '' : undefined}>
         {look.bubble && target === 'small' ? (
           <SmallBubble
             m={last?.role === 'assistant' ? last : undefined}
-            view={{ ...view, steps: 'compact', brief: true }}
+            view={{ ...view, steps: 'compact' }}
             waiting={waiting}
             error={!!st.error}
             onSend={(text) => void c.send(text)}
@@ -1184,11 +1171,6 @@ export function Panel(props: PanelProps): VNode {
                   >
                     <Icon d="plus" />
                   </button>
-                  {props.onSmall ? (
-                    <button type="button" class="ib" part="header-button minimize-button" aria-label={s.smallHint} title={s.smallHint} onClick={() => props.onSmall?.(true)}>
-                      <Icon d="minimize" />
-                    </button>
-                  ) : null}
                 </>
               )}
               <button type="button" class="ib" part="header-button close-button" aria-label={s.close} onClick={closePanel}>
@@ -1250,7 +1232,7 @@ export function Panel(props: PanelProps): VNode {
                         ))}
                       </div>
                     ) : (
-                      msgs.map((m) => (
+                      msgs.map((m) => waiting && m === last && m.role === 'assistant' ? null : (
                         <div key={m.id} class={`msg ${m.role}`} part={`message ${m.role}-message`}>
                           {m.role === 'user' ? (
                             // A chosen option is the person's message like a typed one, and looks the same.
@@ -1278,6 +1260,7 @@ export function Panel(props: PanelProps): VNode {
                           ) : (
                             <>
                               <Parts m={m} p={{ ...view, steps: props.steps }} />
+                              {busy && m === last ? null : <Sources cites={usedCitations(m)} />}
                               <div class="fbrow">
                               {!(busy && m === last) && m.parts.some((p) => p.kind === 'text') ? <CopyButton m={m} /> : null}
                               {m.regenerable && !busy && props.regenerate !== false ? (
@@ -1304,7 +1287,7 @@ export function Panel(props: PanelProps): VNode {
                       ))
                     )}
                     {waiting ? (
-                      <Dots />
+                      <Thinking />
                     ) : null}
                   </div>
 

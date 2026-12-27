@@ -123,22 +123,34 @@ describe('<evokai-chat>: steps="compact"', () => {
   ]
   const shown = (el: HTMLElement) => !el.closest('[hidden]')
 
-  test('while the turn runs: the step in progress, the earlier ones behind a closed button that opens them', async () => {
+  test('while the turn runs: every step on an open thread, the one in progress last', async () => {
     const { $, $$ } = await mounted([...steps, { type: 'hang' }], { steps: 'compact' })
     await until(() => $$('[part~="tool"]').some((l) => l.dataset.tool === 'skill_run'))
-    const toggle = $('[part~="steps-toggle"]') as HTMLButtonElement
-    expect(toggle.tagName).toBe('BUTTON')
-    expect(toggle.textContent).toBe('3 passaggi')
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect($(`#${toggle.getAttribute('aria-controls')}`)!.hidden).toBe(true)
-    const visible = $$('[part~="tool"], [part~="navigation"]').filter(shown)
-    expect(visible.map((l) => l.textContent)).toEqual(['Preparo il file…'])
-    expect(visible[0]!.dataset.status).toBe('start')
-    toggle.click()
-    await tick()
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    const listed = [...$(`#${toggle.getAttribute('aria-controls')}`)!.children].map((l) => l.textContent)
-    expect(listed).toEqual(['Leggo il cruscotto', '→ /backend/registry', 'Scorro l’anagrafica · 2 volte'])
+    expect($('[part~="steps-toggle"]')).toBeNull()
+    const visible = $$('[part~="tool"]').filter(shown)
+    expect(visible.map((l) => l.textContent)).toEqual(['Leggo il cruscotto', '/backend/registry', 'Scorro l’anagrafica · 2 volte', 'Preparo il file…'])
+    expect(visible.at(-1)!.dataset.status).toBe('start')
+  })
+
+  test('a step that failed and then worked says it was tried again, not that it failed', async () => {
+    const { $, $$ } = await mounted(
+      [
+        { type: 'tool', name: 'agencies', status: 'start' },
+        { type: 'tool', name: 'agencies', status: 'error' },
+        { type: 'tool', name: 'registry_list', status: 'start' },
+        { type: 'tool', name: 'registry_list', status: 'error' },
+        { type: 'tool', name: 'agencies', status: 'start' },
+        { type: 'tool', name: 'agencies', status: 'done' },
+        { type: 'text', delta: 'Ecco.' },
+      ],
+      { steps: 'compact' },
+    )
+    await until(() => $('.panel')!.textContent!.includes('Ecco.'))
+    expect($$('[part~="tool"]').map((l) => [l.textContent, l.dataset.status])).toEqual([
+      ['Leggo il cruscotto, riprovato', 'retried'],
+      ['Scorro l’anagrafica, non riuscito', 'error'],
+      ['Leggo il cruscotto', 'done'],
+    ])
   })
 
   test('once the turn ends, every step is in the closed list above the answer', async () => {
@@ -148,6 +160,9 @@ describe('<evokai-chat>: steps="compact"', () => {
     const toggle = $('[part~="steps-toggle"]') as HTMLButtonElement
     expect(toggle.textContent).toBe('4 passaggi')
     expect($$('[part~="tool"], [part~="navigation"]').filter(shown)).toEqual([])
+    toggle.click()
+    await tick()
+    expect($$('[part~="tool"]').filter(shown)).toHaveLength(4)
     const block = $('[part~="steps"]')!
     const answer = [...$$('p')].find((x) => x.textContent === 'Ecco il file.')!
     expect(block.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -159,7 +174,7 @@ describe('<evokai-chat>: steps="compact"', () => {
     expect($('[part~="steps-toggle"]')).toBeNull()
     expect($$('[part~="tool"], [part~="navigation"]').map((l) => l.textContent)).toEqual([
       'Leggo il cruscotto',
-      '→ /backend/registry',
+      '/backend/registry',
       'Scorro l’anagrafica · 2 volte',
       'Preparo il file',
     ])
