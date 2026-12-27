@@ -14,7 +14,7 @@ local speech, talking over the agent (it holds, resumes from the word it reached
 turns («Interrupt by speaking» off). With long-term memory on, it also asks the person once whether the agents may
 remember things about them and shows what is remembered, to change or delete (see [Memory](#memory)).
 
-## One orb, four views
+## One orb, five views
 
 There is only ever one orb on screen. It rests in the launcher (panel closed), in the header (chat) or in the middle of
 the panel (voice mode). It never travels across the page: it hops, fading out where it was and fading in where it goes
@@ -26,6 +26,10 @@ while the chat and voice layers crossfade.
 - **closed**: the launcher orb, bottom right (bottom left with `position="bottom-left"`).
 - **chat**: the panel; the launcher is hidden while it is open, so on a desktop the panel reaches the bottom margin.
   On a phone the panel is full screen.
+- **small**: the panel closed and the agent beside its orb: a bubble with the answer being written (and its questions
+  and confirmations, decided there), and one line to ask again. The page stays in full view while the agent works on
+  it. It opens from the button that comes up over the launcher, from the panel's minimize button or with `minimize()`;
+  a click on the orb opens the panel, Escape closes the bubble.
 - **voice**: voice mode inside the panel, the page behind still visible and usable: the orb (the user's voice swells
   it, the agent's moves the plasma, a ring turns while it thinks), the status, the subtitles (said and still to say),
   the latest charts under them, keyboard, mute and end, and «Interrupt by speaking». The header shows the phase and a
@@ -35,9 +39,13 @@ while the chat and voice layers crossfade.
   brings the panel back). Hovering the orb (or moving the keyboard focus to it) raises mute, restore and end above it;
   a click on the orb restores the panel. End stops voice and leaves the panel closed.
 
+Hovering the closed launcher (or moving the keyboard focus to it) raises two actions above it: talk, which starts voice
+mode without opening the panel, where this browser can listen, and small mode. On a touch screen the launcher opens
+the panel, which offers both. An answer that ends while the panel is closed leaves a dot on the launcher.
+
 Closing the panel from voice mode ends voice; closing it any other way while voice is on (`close()`, Ctrl/⌘+J, the
 React `open` prop) minimizes it, and `open()` restores it. The view is on the host as `data-view` (`closed`, `chat`,
-`voice`, `minimized`), and where the orb is as `data-orb` (`launcher`, `head`, `center`, `flying`). With
+`small`, `voice`, `minimized`), and where the orb is as `data-orb` (`launcher`, `head`, `center`, `flying`). With
 `prefers-reduced-motion` every change is instant.
 
 With `position="bottom-left"` everything mirrors: the launcher and the panel sit on the left, the minimized bubble
@@ -92,6 +100,40 @@ chat.append(figure)
 chat.addEventListener('statechange', (e) => figure.dataset.state = e.detail.state)
 ```
 
+## Three shapes of the panel
+
+`layout` says how the open panel sits on a page wider than 700 px (on a phone it is always full screen):
+
+- `float` (default): over the page, in the corner of the launcher.
+- `side`: as tall as the window, on the side of the launcher. The page can make room: while the panel is beside it, the
+  custom property `--evokai-chat-space` on `<html>` holds its width (else `0px`). The inner edge is dragged, or moved
+  with the arrow keys, to widen it.
+- `wide`: in the middle of the page, for long answers and tables.
+
+```css
+main { margin-right: var(--evokai-chat-space, 0) }
+```
+
+The person changes it from the header menu, and this browser remembers the choice (with `storage-key`);
+`layout-switch="off"` takes it out of the menu and keeps yours.
+
+## The page under the chat
+
+**Point at a place.** `chat.highlight('#invoice-1042')` (a selector or an element, and an optional label) brings it into
+view: a dot leaves the orb and a border with the assistant's name settles on the place for a moment, following it while
+the page scrolls. It returns `false` when there is nothing to mark. On a phone an open panel goes small first, so the
+place can be seen.
+
+**Let the agent do it.** With `page-tools` the component answers two client tools on its own: `read_page` (the path, the
+title and the visible text of `page-selector`) and `show_on_page` (`text`: a text the page shows, found and marked;
+or `scroll`: `up`, `down`, `top`, `bottom`). Declare them on the agent as
+[client tools](https://giordyfish.github.io/evokai/client-tools/#the-page-tools); a handler of yours with the same name
+in `tools` wins.
+
+**Ask about a text.** With `ask-selection`, selecting text inside `page-selector` shows a button: the text goes into the
+message box as a quote, over the question. It is sent as a Markdown quote at the start of the message, and drawn as a
+quote in the conversation. Anything under `data-evokai-ignore` is left out.
+
 ## Install
 
 ```bash
@@ -144,7 +186,9 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 />
 ```
 
-`ref` gives the element: `open()`, `close()`, `toggle()`, `send(text)`, `startVoice()`.
+`ref` gives the element: `open()`, `close()`, `toggle()`, `minimize()`, `send(text)`, `startVoice()`,
+`highlight(target, label?)`, `isOpen`, `isSmall`, `layout`. The attributes below are props in camel case (`askSelection`,
+`pageTools`, `layoutSwitch`).
 
 ## Attributes, properties, events
 
@@ -164,8 +208,14 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `regenerate` | on | `off` hides the regenerate button under the last answer |
 | `free-answer` | `agent` | `always`: every question card has a field for an answer of the person's own (`agent`: only when the agent asks for one) |
 | `steps` | `all` | `compact`: while a turn runs only the step in progress shows, the earlier ones behind a closed button («3 steps»); once it ends, all of them, above the answer |
+| `layout` | `float` | `side` or `wide`: [how the open panel sits](#three-shapes-of-the-panel) |
+| `layout-switch` | on | `off` takes the shapes out of the header menu |
+| `small` | | The [small mode](#one-orb-five-views) is on (reflects `minimize()`) |
+| `greeting` | from the texts | The line over an empty conversation |
+| `ask-selection` | | A question can be asked about the text selected on the page |
+| `page-tools` | | The component answers `read_page` and `show_on_page` ([the page under the chat](#the-page-under-the-chat)) |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
-| `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice) in this browser; empty: nothing |
+| `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice, the shape and the width of the panel) in this browser; empty: nothing |
 | `page-context` | on | `off`: no page text is sent with messages |
 | `page-selector` | `main` | The element whose text is the page (the components are never part of it) |
 | `open` | | The panel is open (reflects `open()`/`close()`) |
@@ -212,7 +262,8 @@ answer, or always with `free-answer="always"` (React: `freeAnswer="always"`), it
 of the person's own. The option the person picks shows in the conversation as their message, like a typed one (the
 `user-bubble` part, with `data-answer`).
 
-Events (bubbling, composed): `evokai-open`, `evokai-close` (also when voice is minimized), `evokai-event` (every session event, `detail` is the
+Events (bubbling, composed): `evokai-open`, `evokai-close` (also when voice is minimized), `evokai-small`
+(`detail.small`), `evokai-layout` (`detail`: `layout` and `space`, the room taken in px), `evokai-event` (every session event, `detail` is the
 event), `evokai-navigate` (`detail.path`, cancelable: by default a relative path is opened with `location.assign`;
 call `preventDefault()` and route it yourself in a single-page application), `evokai-voice-end`.
 
@@ -331,7 +382,8 @@ questions, confirmations, usage, history, dictation, voice) and redraw the compo
 - **Unstyled.** With the `unstyled` attribute (React `unstyled`) the default look is dropped: only the tokens, a reset
   and the behaviour remain, and the skin draws everything.
 - **State on the host.** `data-phase` (`idle`, `listening`, `thinking`, `speaking`, `interrupted`), `data-busy`,
-  `data-voice`, `data-dictating`, `data-view` (`closed`, `chat`, `voice`, `minimized`) and `data-orb` (`launcher`,
+  `data-voice`, `data-dictating`, `data-layout` (`float`, `side`, `wide`), `data-view` (`closed`, `chat`, `small`,
+  `voice`, `minimized`) and `data-orb` (`launcher`,
   `head`, `center`, `flying`) are kept on the element: `evokai-chat[data-phase=speaking]::part(title)`, or
   `:host([data-busy]) ...` in a skin.
 - **The conversation's state, for slotted content.** `data-state` on the host says in one word what the conversation is
@@ -346,7 +398,8 @@ questions, confirmations, usage, history, dictation, voice) and redraw the compo
   and the voice signals.
 - **Icons.** `chat.icons = { up: '<svg ...>...</svg>', mic: '<path d="..."/>' }`: a whole SVG, or its content drawn in
   a 24 by 24 box with `currentColor`. Names: `history`, `plus`, `x`, `mic`, `wave`, `up`, `stop`, `thumbUp`,
-  `thumbDown`, `more`, `back`, `memory`, `edit`, `trash`, `keyboard`, `minimize` and `restore` (one family: an arrow
+  `thumbDown`, `more`, `back`, `memory`, `edit`, `trash`, `keyboard`, `side`, `float`, `wide`,
+  `chat`, `copy`, `check`, `down`, `minimize` and `restore` (one family: an arrow
   into the orb's corner and out of it), `chart` (the bubble's chart chip), `clip` (attach files), `download` and the
   kinds of a file the agent made: `fileSheet`, `fileDoc`, `fileSlides`, `filePdf`, `fileCsv`, `fileImage`, `fileOther`.
 
@@ -376,7 +429,11 @@ inside its bubble), `user-attachment`; voice mode (the layer inside the panel, a
 `stage-controls`, `stage-button` (with `keyboard-button`, `mute-button`, `end-button`), `talk-over`, `stage-cards`,
 `stage-card`; minimized voice: `voice-bubble` (with `data-phase`), `voice-bubble-status`, `voice-bubble-text`,
 `voice-bubble-chart`, `voice-bubble-open`, `voice-bubble-file` (the latest answer's file, a `file` card), `voice-actions`, `voice-action` (with `mute-action`, `restore-action`,
-`end-action`); memory: `memory-view`, `memory-back`, `memory-title`, `memory-group` (with `data-kind`),
+`end-action`); the closed launcher: `launcher-actions` (with `voice-mini-action`, `small-action`), `unread` (the dot of an
+answer that arrived); small mode: `small-bubble`, `small-answer`, `small-composer`, `small-input`, `small-send`,
+`small-stop`, `close-small-action`; the shapes: `layout-menu-item`, `edge` (what is dragged to widen the panel); quotes:
+`ask-selection` (the button on the page), `quote` (in the message box), `user-quote` (in the conversation); `greeting`,
+`copy` (copies an answer); memory: `memory-view`, `memory-back`, `memory-title`, `memory-group` (with `data-kind`),
 `memory-item` (with `data-kind` and `data-id`), `memory-text`, `memory-meta`, `memory-edit`, `memory-editor`,
 `memory-input`, `memory-save`, `memory-cancel`, `memory-delete`, `memory-error`, `memory-empty`, `memory-off`,
 `memory-forget-all`, `memory-consent` (turn memory on or off, with `data-action`), `memory-confirm` (an inline
@@ -411,7 +468,7 @@ back to its button. In the memory view the focus moves to its title; Escape canc
 then goes back to the conversation. Voice mode inside the panel is not modal (the page stays usable): the focus moves
 to its controls, Escape ends voice mode and gives the focus back to the voice button (the keyboard button gives it to
 the message box); the status and the subtitles are announced, in the panel and in the minimized bubble. Minimizing and
-ending voice from the orb give the focus to the launcher, whose buttons come up with keyboard focus too. The
+ending voice from the orb give the focus to the launcher (small mode gives it to its message box), whose buttons come up with keyboard focus too. The
 full-screen stage of `<evokai-voice>` is a modal dialog: the focus stays inside (Tab cycles), Escape ends voice mode.
 With `prefers-reduced-motion` the orb draws one still frame, nothing hops and nothing animates.
 
@@ -422,6 +479,7 @@ npm run demo        # a sample page against a local Evokai (see below)
 npm test            # vitest (jsdom): markdown, theme, texts, the elements against a fake Evokai, the React wrapper
 npm run build       # ESM + types; fails when the bundle size budget is exceeded
 npm run smoke       # Playwright against the running demo (light, dark, a custom theme), screenshots in test-results/
+node e2e/shapes.mjs [folder]   # the shapes of the panel, small mode, the mark on the page, offline (demo/fake.html)
 node e2e/voice-panel.mjs [folder] [--skin look.mjs]   # every view and the orb between places, offline (demo/fake.html)
 ```
 
@@ -432,6 +490,6 @@ EVOKAI_URL=http://localhost:8787/agent EVOKAI_SERVER_KEY=evk_srv_... EVOKAI_AGEN
 VITE_EVOKAI_URL=http://localhost:8787/agent npm run demo      # http://localhost:5174 (add it to the allowed origins)
 ```
 
-**Size budget** (gzip, checked by `npm run build`): the components with Preact 49.5 KB (today about 49.2 KB); the
+**Size budget** (gzip, checked by `npm run build`): the components with Preact 58.5 KB (today about 58.4 KB); the
 headless client is a peer dependency (its browser entry about 31 KB, budget 60 KB). The in-browser neural voice and its
 runtime load on demand and are never part of these.

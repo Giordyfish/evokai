@@ -1,4 +1,4 @@
-import { cleanText, pickTarget } from '../src/assistant/page'
+import { cleanText, pickTarget } from '@ui/page'
 
 describe('the assistant reads and moves the page', () => {
   it('reads the visible text one block per line, cut at a maximum', () => {

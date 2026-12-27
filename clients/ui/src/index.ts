@@ -19,5 +19,8 @@ export { DARK, LIGHT, ORB, themes, themeVars, resolveTheme, orbRgb } from './the
 export type { OrbColors, OrbImages, OrbState, Palette, Theme } from './theme'
 export { blocks, inline, safeHref } from './markdown'
 export { ringShare, pctText } from './usage'
+export { cleanText, mark, pickTarget, readPage, showOnPage } from './page'
+export type { MarkOptions, ShowArgs, Shown } from './page'
+export type { Layout } from './panel'
 export { stagePhase, trapFocus } from './stage'
 export type { Chart, Diagram, MadeFile, UsageShares } from '@evokai/evokai-client/browser'

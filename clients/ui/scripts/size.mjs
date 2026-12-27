@@ -17,7 +17,9 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 // (EN+IT).
 // +0.5 KB in December 2026: a connection confirmed with the code the provider's return page posts back, so a link
 // opened by someone else connects nothing.
-const BUDGET_KB = { 'index.js': 52.5, 'react.js': 53 }
+// +6 KB in December 2026: the small mode, the panel beside the page or wide, the mark on the page with the page tools,
+// questions about a selected text, copying an answer and the new look (EN+IT).
+const BUDGET_KB = { 'index.js': 58.5, 'react.js': 59 }
 const CLIENT_BUDGET_KB = 60
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024

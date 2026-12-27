@@ -2,7 +2,7 @@
  * The chat panel and its launcher: answers in Markdown, tool activity, charts and schemas, files to download,
  * questions and confirmations, the usage ring (shares only), the conversation list, starter questions, feedback,
  * dictation and voice mode (inside the panel, and minimized into the launcher orb with a speech bubble), the header
- * menu with what the agents remember, and the one-time question about memory. One orb travels between the launcher, the header and the
+ * menu with what the agents remember, and the one-time question about memory; and the small mode, where the written conversation goes on in a bubble beside the launcher. One orb travels between the launcher, the header and the
  * middle of the voice layer (`flow.ts`, `travel.tsx`); an element of the page (`slot="orb"`) or images per state can
  * travel in its place.
  */
@@ -32,6 +32,9 @@ export function useController(c: Controller): ControllerState {
   useEffect(() => c.subscribe(set), [c])
   return s
 }
+
+/** The panel's shape: floating over the page (default), beside it, or wide. */
+export type Layout = 'float' | 'side' | 'wide'
 
 export interface PanelProps {
   controller: Controller
@@ -65,6 +68,18 @@ export interface PanelProps {
   state?: ChatState
   /** Images per chat state in place of the orb (a slotted `orb` element wins over them). */
   images?: OrbImages | null | undefined
+  /** The conversation goes on beside the launcher while the panel is closed (`small` on the element). */
+  small?: boolean | undefined
+  onSmall?: ((small: boolean) => void) | undefined
+  /** The panel's shape, and whether the person may change it from the menu. */
+  layout?: Layout | undefined
+  onLayout?: ((layout: Layout) => void) | undefined
+  /** The width beside the page, changed from its edge. */
+  onWidth?: ((px: number) => void) | undefined
+  /** A line above the suggestions of a new conversation. */
+  greeting?: string | undefined
+  /** A text selected in the page can be brought into the question. */
+  askSelection?: boolean | undefined
   /** The host element, whose children fill the slots (read from the first render on). */
   host?: Element | undefined
 }
@@ -106,12 +121,14 @@ function Cite({ c }: { c: Citation }) {
 }
 
 /** The sources under an answer: each cited passage's document, place and the start of its text. */
-function Sources({ cites }: { cites: Citation[] }) {
+function Sources({ cites, brief }: { cites: Citation[]; brief?: boolean | undefined }) {
   const { s } = useUi()
   if (!cites.length) return null
   return (
-    <div class="sources" part="sources">
-      <div class="sources-title">{s.sources}</div>
+    <details class="sources" part="sources" open={!brief && cites.length < 3}>
+      <summary class="sources-title">
+        {s.sources} <span class="num">{cites.length}</span>
+      </summary>
       <ol>
         {cites.map((c) => {
           const where = whereLabel(c, s.sourcePage)
@@ -135,7 +152,7 @@ function Sources({ cites }: { cites: Citation[] }) {
           )
         })}
       </ol>
-    </div>
+    </details>
   )
 }
 
@@ -176,6 +193,10 @@ function builtinLabel(s: Strings, name: string): string | undefined {
       return s.toolSkillRun
     case 'skill_load':
       return s.toolSkillLoad
+    case 'read_page':
+      return s.toolReadPage
+    case 'show_on_page':
+      return s.toolShowOnPage
     default:
       return undefined
   }
@@ -241,6 +262,8 @@ function Parts({
     keyTarget: EventTarget | null
     freeAnswer?: 'agent' | 'always' | undefined
     steps?: 'all' | 'compact' | undefined
+    /** The small mode: the sources start folded. */
+    brief?: boolean | undefined
   }
 }) {
   const { s, toolLabel, toolRenderer } = useUi()
@@ -366,7 +389,7 @@ function Parts({
           </div>
         )
       })}
-      <Sources cites={usedCitations(m)} />
+      <Sources cites={usedCitations(m)} brief={p.brief} />
     </>
   )
 }
@@ -523,18 +546,21 @@ function VoiceBubble({
   file,
   onOpen,
   onDownload,
+  asks,
 }: {
   st: ControllerState
   chart: string | null
   file?: MadeFile | null
   onOpen: () => void
   onDownload?: (file: MadeFile) => Promise<void>
+  /** The question or confirmation that waits on the person: answered here, or aloud. */
+  asks?: VNode | null
 }): VNode {
   const { s } = useUi()
   const phase = stagePhase(st)
   const waiting = phase === 'listening' || phase === 'thinking'
   // A file keeps the bubble wide enough for its card.
-  const small = waiting && !file
+  const small = waiting && !file && !asks
   const line = st.line
   const w = phase === 'speaking' && line.text ? lineWindow(line.text, lineCut(line)) : null
   return (
@@ -573,8 +599,166 @@ function VoiceBubble({
           <FileCard key={file.id} file={file} onDownload={() => onDownload(file)} />
         </div>
       ) : null}
+      {asks ? (
+        <div class="vask" part="voice-bubble-ask">
+          {asks}
+        </div>
+      ) : null}
     </div>
   )
+}
+
+/** The small mode: the latest answer in a bubble beside the launcher, with everything it carries, and a message box. */
+function SmallBubble(p: { m: ChatMessage | undefined; view: Parameters<typeof Parts>[0]['p']; waiting: boolean; error: boolean; onSend: (text: string) => void; onStop: () => void; onClose: () => void }): VNode {
+  const { s, names } = useUi()
+  const t = (x: string) => fill(x, { title: names.title, app: names.app })
+  const [text, setText] = useState('')
+  const box = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => box.current?.focus({ preventScroll: true }), [])
+  useLayoutEffect(() => {
+    const el = list.current
+    if (el && typeof el.scrollTo === 'function') el.scrollTo({ top: el.scrollHeight })
+  }, [p.m])
+  const { busy } = p.view
+  return (
+    <div
+      class="vbubble sbubble"
+      part="small-bubble"
+      role="region"
+      aria-label={names.title}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return
+        e.preventDefault()
+        e.stopPropagation()
+        p.onClose()
+      }}
+    >
+      {p.m || p.waiting || p.error ? (
+        <div ref={list} class="slist msg assistant" part="small-answer" aria-live="polite">
+          {p.error ? (
+            <div class="err" role="alert">
+              {s.unreachable}
+            </div>
+          ) : null}
+          {p.m ? <Parts m={p.m} p={p.view} /> : null}
+          {p.waiting ? <Dots /> : null}
+        </div>
+      ) : null}
+      <form
+        class="sform"
+        part="small-composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (busy || !text.trim()) return
+          p.onSend(text.trim())
+          setText('')
+        }}
+      >
+        <input ref={box} part="small-input" value={text} aria-label={t(s.message)} placeholder={p.m ? s.askMore : t(s.placeholder)} onInput={(e) => setText(e.currentTarget.value)} />
+        {busy ? (
+          <button type="button" class="cb send" part="small-stop" aria-label={s.stop} onClick={p.onStop}>
+            <Icon d="stop" size={14} />
+          </button>
+        ) : (
+          <button type="submit" class="cb send" part="small-send" disabled={!text.trim()} aria-label={s.send}>
+            <Icon d="up" />
+          </button>
+        )}
+      </form>
+    </div>
+  )
+}
+
+/** The answer has not started: three dots. */
+function Dots(): VNode {
+  const { s } = useUi()
+  return (
+    <div class="dots" part="thinking" role="status" aria-label={s.thinking}>
+      <i />
+      <i />
+      <i />
+    </div>
+  )
+}
+
+/** Copies the answer's text as written (Markdown). */
+function CopyButton({ m }: { m: ChatMessage }): VNode {
+  const { s } = useUi()
+  const [done, setDone] = useState(false)
+  const copy = () => {
+    const text = m.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('').trim()
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        setDone(true)
+        setTimeout(() => setDone(false), 1600)
+      },
+      () => undefined,
+    )
+  }
+  return (
+    <div class="fb" part="copy">
+      <button type="button" aria-label={done ? s.copied : s.copy} title={done ? s.copied : s.copy} onClick={copy}>
+        <Icon d={done ? 'check' : 'copy'} size={14} />
+      </button>
+    </div>
+  )
+}
+
+const QUOTE_CHARS = 400
+
+/** A question about a text of the page: the text quoted over it, and back. */
+export const withQuote = (quote: string, text: string): string => `> ${quote}\n\n${text}`
+export function splitQuote(text: string): { quote: string | null; text: string } {
+  const m = /^> ([^\n]+)\n\n([\s\S]+)$/.exec(text)
+  return m ? { quote: m[1] as string, text: m[2] as string } : { quote: null, text }
+}
+
+/** The person's words, with the quoted text of the page over them. */
+function Said({ text }: { text: string }): VNode {
+  const q = splitQuote(text)
+  return (
+    <>
+      {q.quote ? (
+        <span class="quoted" part="user-quote">
+          {q.quote}
+        </span>
+      ) : null}
+      <span>{q.text}</span>
+    </>
+  )
+}
+
+/** The text selected in the page (outside the component) and where to offer the question about it. */
+function useSelection(on: boolean, host: Element | undefined): [{ text: string; x: number; y: number } | null, () => void] {
+  const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!on) return
+    const read = () =>
+      setTimeout(() => {
+        const z = document.getSelection()
+        const text = z?.toString().replace(/\s+/g, ' ').trim() ?? ''
+        if (!z || z.isCollapsed || text.length < 4 || !z.rangeCount || (z.anchorNode && host?.contains(z.anchorNode))) return setSel(null)
+        const r = z.getRangeAt(0).getBoundingClientRect()
+        setSel({ text: text.slice(0, QUOTE_CHARS), x: Math.min(innerWidth - 90, Math.max(90, r.left + r.width / 2)), y: r.top > 56 ? r.top - 44 : r.bottom + 8 })
+      }, 0)
+    const hide = () => setSel(null)
+    document.addEventListener('pointerup', read)
+    document.addEventListener('keyup', read)
+    addEventListener('scroll', hide, true)
+    return () => {
+      document.removeEventListener('pointerup', read)
+      document.removeEventListener('keyup', read)
+      removeEventListener('scroll', hide, true)
+    }
+  }, [on, host])
+  return [
+    sel,
+    () => {
+      setSel(null)
+      document.getSelection()?.removeAllRanges()
+    },
+  ]
 }
 
 /** Animation support: without it (or with reduced motion) every change of view is instant. */
@@ -598,6 +782,8 @@ export function Panel(props: PanelProps): VNode {
   const box = useRef<HTMLTextAreaElement>(null)
   const voiceBtn = useRef<HTMLButtonElement>(null)
   const launcher = useRef<HTMLButtonElement>(null)
+  const [quote, setQuote] = useState('')
+  const [selection, dropSelection] = useSelection(!!props.askSelection, props.host)
   const menuBtn = useRef<HTMLButtonElement | null>(null)
   const launchSlot = useRef<HTMLSpanElement>(null)
   const headSlot = useRef<HTMLSpanElement>(null)
@@ -619,7 +805,7 @@ export function Panel(props: PanelProps): VNode {
     own.current = true
     startMini.current = false
   }
-  const target = viewOf(open, st.voiceOn, own.current)
+  const target = viewOf(open, st.voiceOn, own.current, props.small)
 
   const slot = (r: Rest) => (r === 'launcher' ? launchSlot.current : r === 'head' ? headSlot.current : centerSlot.current)
   const [look, setLook] = useState<Look>(() => settled(target))
@@ -658,6 +844,7 @@ export function Panel(props: PanelProps): VNode {
     const inside = !!(rootRef.current?.getRootNode() as ShadowRoot | Document | undefined)?.activeElement
     if (target === 'chat') aim.current = was === 'voice' ? 'voiceButton' : 'opened'
     else if (target === 'voice') aim.current = 'voice'
+    else if (target === 'small') aim.current = null
     else aim.current = inside || was === 'minimized' ? 'launcher' : null
   }, [target])
   useEffect(() => {
@@ -703,6 +890,9 @@ export function Panel(props: PanelProps): VNode {
   const custom = (r: Look['orb']) => (r === 'launcher' ? slotted('launcher') : r === 'head' ? !!props.logo || slotted('avatar') : r === 'center' ? slotted('stage-orb') : false)
 
   useEffect(() => {
+    if (props.voice) c.prepare()
+  }, [props.voice, c])
+  useEffect(() => {
     if (open) void c.open()
   }, [open, c])
   useEffect(() => {
@@ -716,9 +906,11 @@ export function Panel(props: PanelProps): VNode {
 
   const submit = (e?: Event) => {
     e?.preventDefault()
-    const text = input.trim()
-    if (!text || busy) return
+    const words = input.trim()
+    if (!words || busy) return
+    const text = quote && !editing ? withQuote(quote, words) : words
     setInput('')
+    setQuote('')
     if (editing) {
       setEditing(false)
       void c.rewrite(text)
@@ -753,7 +945,16 @@ export function Panel(props: PanelProps): VNode {
   const noSpeech = st.support === 'unsupported' || st.support === 'checking'
   const openAsk = ss.openAsk?.askId ?? null
   const last = msgs.at(-1)
+  // An answer that arrived while the panel was closed: a dot on the launcher until it opens.
+  const [unread, setUnread] = useState(false)
+  useEffect(() => c.session.on('done', () => setUnread(latest.current === 'closed')), [c])
+  useEffect(() => {
+    if (target !== 'closed') setUnread(false)
+  }, [target])
   const waiting = busy && (!last || last.role === 'user' || last.parts.length === 0)
+  const view = { busy, openAsk, c, st, keyTarget: props.keyTarget, freeAnswer: props.freeAnswer }
+  // What waits on the person, for the bubble of minimized voice.
+  const asks = (last?.role === 'assistant' ? last.parts : []).filter((p) => (p.kind === 'ask' && p.askId === openAsk) || (p.kind === 'confirm' && p.state === 'open'))
   const visuals = (() => {
     const a = [...msgs].reverse().find((m) => m.role === 'assistant')
     return (a?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram').slice(-2)
@@ -788,6 +989,12 @@ export function Panel(props: PanelProps): VNode {
     ...(st.connections?.length
       ? [{ id: 'connections', label: s.connectionsMenu, icon: 'link' as const, part: 'connections-menu-item', onSelect: () => void c.openConnections() }]
       : []),
+    ...(props.onLayout
+      ? (['side', 'wide'] as const).map((l) => {
+          const on = props.layout === l
+          return { id: l, label: on ? s.layoutFloat : l === 'side' ? s.layoutSide : s.layoutWide, icon: on ? ('float' as const) : l, part: 'layout-menu-item', onSelect: () => props.onLayout?.(on ? 'float' : l) }
+        })
+      : []),
   ]
   const closeMemory = () => {
     c.closeMemory()
@@ -805,9 +1012,22 @@ export function Panel(props: PanelProps): VNode {
 
   return (
     <div ref={rootRef} class="root" data-view={target}>
-      <div class="dock" part="dock" data-mini={look.bubble ? '' : undefined} data-idle={target === 'closed' && !noSpeech ? '' : undefined}>
-        {look.bubble ? (
-          <VoiceBubble st={st} chart={chartTitle} file={files.at(-1) ?? null} onOpen={() => onOpen(true)} onDownload={(f) => c.session.downloadFile(f)} />
+      <div class="dock" part="dock" data-mini={look.bubble ? '' : undefined} data-idle={target === 'closed' ? '' : undefined}>
+        {look.bubble && target === 'small' ? (
+          <SmallBubble
+            m={last?.role === 'assistant' ? last : undefined}
+            view={{ ...view, steps: 'compact', brief: true }}
+            waiting={waiting}
+            error={!!st.error}
+            onSend={(text) => void c.send(text)}
+            onStop={() => void c.stop()}
+            onClose={() => props.onSmall?.(false)}
+          />
+        ) : look.bubble && st.voiceOn ? (
+          <VoiceBubble
+            st={st}
+            asks={asks.length && last ? <Parts m={{ ...last, parts: asks, citations: [] }} p={view} /> : null}
+            chart={chartTitle} file={files.at(-1) ?? null} onOpen={() => onOpen(true)} onDownload={(f) => c.session.downloadFile(f)} />
         ) : null}
         <button
           ref={launcher}
@@ -815,7 +1035,7 @@ export function Panel(props: PanelProps): VNode {
           class={`launcher ${open ? 'is-open' : ''}`}
           part="launcher"
           data-hidden={shown ? '' : undefined}
-          aria-label={open ? s.close : target === 'minimized' ? s.restoreHint : t(s.open)}
+          aria-label={open ? s.close : target === 'minimized' || target === 'small' ? s.restoreHint : unread ? `${t(s.open)}. ${s.answerReady}` : t(s.open)}
           aria-expanded={open}
           title={target === 'minimized' ? s.restoreHint : names.title}
           onClick={() => onOpen(!open)}
@@ -824,7 +1044,7 @@ export function Panel(props: PanelProps): VNode {
             <slot name="launcher" />
           </span>
         </button>
-        {look.bubble ? (
+        {look.bubble && st.voiceOn ? (
           <div class="acts" part="voice-actions" role="group" aria-label={s.voiceActions}>
             <button
               type="button"
@@ -844,26 +1064,64 @@ export function Panel(props: PanelProps): VNode {
               <Icon d="x" />
             </button>
           </div>
-        ) : target === 'closed' && !noSpeech ? (
-          <div class="acts" part="launcher-actions">
-            <button
-              type="button"
-              class="ab"
-              part="voice-mini-action"
-              title={t(s.voiceModeHint)}
-              onClick={() => {
-                // From the click itself (audio needs the gesture); a refusal leaves the launcher as it was.
-                startMini.current = true
-                void c.toggleVoice().finally(() => {
-                  if (!c.state.voiceOn) startMini.current = false
-                })
-              }}
-            >
-              <Icon d="wave" />
-            </button>
+        ) : target === 'closed' || target === 'small' ? (
+          <div class="acts" part="launcher-actions" role="group" aria-label={t(s.launcherActions)}>
+            {noSpeech || !props.voice ? null : (
+              <button
+                type="button"
+                class="ab"
+                part="voice-mini-action"
+                // The session says which voice engine it uses: read it before the click needs it.
+                onPointerEnter={() => void c.open()}
+                onFocus={() => void c.open()}
+                aria-label={t(s.voiceModeHint)}
+                title={t(s.voiceModeHint)}
+                onClick={() => {
+                  // From the click itself (audio needs the gesture); a refusal leaves the launcher as it was.
+                  startMini.current = true
+                  void c.toggleVoice().finally(() => {
+                    if (!c.state.voiceOn) startMini.current = false
+                  })
+                }}
+              >
+                <Icon d="wave" />
+              </button>
+            )}
+            {target === 'small' ? (
+              <>
+                <button type="button" class="ab" part="restore-action" aria-label={s.restoreHint} title={s.restoreHint} onClick={() => onOpen(true)}>
+                  <Icon d="restore" />
+                </button>
+                <button type="button" class="ab fin" part="close-small-action" aria-label={s.closeSmall} title={s.closeSmall} onClick={() => props.onSmall?.(false)}>
+                  <Icon d="x" />
+                </button>
+              </>
+            ) : props.onSmall ? (
+              <button type="button" class="ab" part="small-action" aria-label={s.small} title={s.small} onClick={() => props.onSmall?.(true)}>
+                <Icon d="keyboard" />
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
+      {unread && target === 'closed' ? <i class="unread" part="unread" aria-hidden="true" /> : null}
+      {selection ? (
+        <button
+          type="button"
+          class="asksel"
+          part="ask-selection"
+          style={{ left: `${selection.x}px`, top: `${selection.y}px` }}
+          onClick={() => {
+            setQuote(selection.text)
+            dropSelection()
+            onOpen(true)
+            box.current?.focus()
+          }}
+        >
+          <Icon d="chat" size={15} />
+          {t(s.askSelection)}
+        </button>
+      ) : null}
       {shown ? (
         <section
           ref={panelRef}
@@ -876,6 +1134,7 @@ export function Panel(props: PanelProps): VNode {
           data-layer={look.layer}
           inert={look.box === 'pre' || look.box === 'out'}
         >
+          {props.layout === 'side' && props.onWidth ? <Edge onWidth={props.onWidth} left={props.host?.getAttribute('position') === 'bottom-left'} /> : null}
           <div class="aurora" part="aurora" aria-hidden="true">
             <i />
             <i />
@@ -886,9 +1145,18 @@ export function Panel(props: PanelProps): VNode {
               <slot name="avatar">{props.logo ? <img class="logo" part="avatar" src={props.logo} alt="" /> : null}</slot>
             </span>
             <div class="ht">
-              <div id="ek-title" class="title" part="title">
-                {names.title}
-              </div>
+              {c.hasHistory && !voiceLayer ? (
+                <button type="button" class="title tbtn" part="history-button" aria-label={`${names.title}. ${s.history}`} title={s.history} aria-expanded={!!st.history} onClick={() => void c.toggleHistory()}>
+                  <span id="ek-title" part="title">
+                    {names.title}
+                  </span>
+                  <Icon d="down" size={14} />
+                </button>
+              ) : (
+                <div id="ek-title" class="title" part="title">
+                  {names.title}
+                </div>
+              )}
               <div class="sub tag" part="tagline" aria-live="polite">
                 {phaseText}
               </div>
@@ -902,11 +1170,6 @@ export function Panel(props: PanelProps): VNode {
               ) : (
                 <>
                   {menu.length ? <HeaderMenu items={menu} buttonRef={menuBtn} /> : null}
-                  {c.hasHistory ? (
-                    <button type="button" class="ib" part="header-button history-button" aria-label={s.history} aria-expanded={!!st.history} onClick={() => void c.toggleHistory()}>
-                      <Icon d="history" />
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     class="ib"
@@ -921,6 +1184,11 @@ export function Panel(props: PanelProps): VNode {
                   >
                     <Icon d="plus" />
                   </button>
+                  {props.onSmall ? (
+                    <button type="button" class="ib" part="header-button minimize-button" aria-label={s.smallHint} title={s.smallHint} onClick={() => props.onSmall?.(true)}>
+                      <Icon d="minimize" />
+                    </button>
+                  ) : null}
                 </>
               )}
               <button type="button" class="ib" part="header-button close-button" aria-label={s.close} onClick={closePanel}>
@@ -964,6 +1232,11 @@ export function Panel(props: PanelProps): VNode {
                   <div ref={list} class="list" part="messages" role="log" aria-live="polite" aria-relevant="additions" onClick={onLink}>
                     {msgs.length === 0 ? (
                       <div class="starters" part="starters">
+                        {props.greeting ? (
+                          <h2 class="greet" part="greeting">
+                            {props.greeting}
+                          </h2>
+                        ) : null}
                         <slot name="empty" />
                         {st.error ? (
                           <div class="err" role="alert">
@@ -984,7 +1257,7 @@ export function Panel(props: PanelProps): VNode {
                             <>
                               <div class="bubble" part="user-bubble" data-answer={m.answer ? '' : undefined}>
                                 <MessageFiles items={m.attachments} c={c} />
-                                {m.parts.map((p, i) => (p.kind === 'text' ? <span key={i}>{p.text}</span> : null))}
+                                {m.parts.map((p, i) => (p.kind === 'text' ? <Said key={i} text={p.text} /> : null))}
                               </div>
                               {m.rewritable && !m.answer && !busy && !editing ? (
                                 <div class="fb" part="edit-message">
@@ -1004,7 +1277,9 @@ export function Panel(props: PanelProps): VNode {
                             </>
                           ) : (
                             <>
-                              <Parts m={m} p={{ busy, openAsk, c, st, keyTarget: props.keyTarget, freeAnswer: props.freeAnswer, steps: props.steps }} />
+                              <Parts m={m} p={{ ...view, steps: props.steps }} />
+                              <div class="fbrow">
+                              {!(busy && m === last) && m.parts.some((p) => p.kind === 'text') ? <CopyButton m={m} /> : null}
                               {m.regenerable && !busy && props.regenerate !== false ? (
                                 <div class="fb" part="regenerate">
                                   <button type="button" aria-label={s.regenerate} onClick={() => void c.session.regenerate()}>
@@ -1022,17 +1297,14 @@ export function Panel(props: PanelProps): VNode {
                                   </button>
                                 </div>
                               ) : null}
+                              </div>
                             </>
                           )}
                         </div>
                       ))
                     )}
                     {waiting ? (
-                      <div class="dots" part="thinking" role="status" aria-label={s.thinking}>
-                        <i />
-                        <i />
-                        <i />
-                      </div>
+                      <Dots />
                     ) : null}
                   </div>
 
@@ -1076,6 +1348,14 @@ export function Panel(props: PanelProps): VNode {
                   >
                     {editing ? null : <Previews files={attached.files} error={attached.error} onRemove={attached.remove} />}
                     <div class="field" part="field">
+                      {quote && !editing ? (
+                        <div class="quote" part="quote">
+                          <span>{quote}</span>
+                          <button type="button" class="ib" aria-label={s.removeQuote} title={s.removeQuote} onClick={() => setQuote('')}>
+                            <Icon d="x" size={13} />
+                          </button>
+                        </div>
+                      ) : null}
                       <textarea
                         ref={box}
                         data-evokai="composer"
@@ -1111,11 +1391,11 @@ export function Panel(props: PanelProps): VNode {
                       >
                         <Icon d="mic" />
                       </button>
-                      {props.voice ? (
+                      {props.voice && !busy && (!input.trim() || st.voiceOn) ? (
                         <button
                           ref={voiceBtn}
                           type="button"
-                          class={`cb ${st.voiceOn ? 'on' : ''}`}
+                          class={`cb ${noSpeech && !st.voiceOn ? '' : 'on'}`}
                           part="composer-button voice-button"
                           disabled={noSpeech && c.session.voiceEngine === 'browser'}
                           aria-pressed={st.voiceOn}
@@ -1130,7 +1410,7 @@ export function Panel(props: PanelProps): VNode {
                         <button type="button" class="cb send" part="composer-button send-button stop-button" aria-label={s.stop} onClick={() => void c.stop()}>
                           <Icon d="stop" size={14} />
                         </button>
-                      ) : (
+                      ) : props.voice && !noSpeech && !input.trim() ? null : (
                         <button type="submit" class="cb send" part="composer-button send-button" disabled={!input.trim()} aria-label={s.send}>
                           <Icon d="up" />
                         </button>
@@ -1196,5 +1476,40 @@ export function Panel(props: PanelProps): VNode {
         state={props.state ?? 'idle'}
       />
     </div>
+  )
+}
+
+const EDGE_MIN = 360
+const EDGE_MAX = 720
+
+/** The panel's edge beside the page: dragged, or moved with the arrow keys. */
+function Edge({ onWidth, left }: { onWidth: (px: number) => void; left: boolean }): VNode {
+  const { s } = useUi()
+  const set = (px: number) => onWidth(Math.round(Math.min(EDGE_MAX, innerWidth - 320, Math.max(EDGE_MIN, px))))
+  return (
+    <div
+      class="edge"
+      part="edge"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={s.panelWidth}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.preventDefault()
+        const move = (z: PointerEvent) => set(left ? z.clientX : innerWidth - z.clientX)
+        const up = () => {
+          removeEventListener('pointermove', move)
+          removeEventListener('pointerup', up)
+        }
+        addEventListener('pointermove', move)
+        addEventListener('pointerup', up)
+      }}
+      onKeyDown={(e) => {
+        const by = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0
+        if (!by) return
+        e.preventDefault()
+        set((e.currentTarget.parentElement as HTMLElement).offsetWidth + (left ? -by : by))
+      }}
+    />
   )
 }

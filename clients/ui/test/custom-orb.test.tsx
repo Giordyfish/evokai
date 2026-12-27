@@ -189,6 +189,6 @@ describe('the launcher on the left', () => {
     expect(CSS).toContain('.vbubble{position:absolute;right:calc(100% + 16px)')
     expect(CSS).toContain(':host([position=bottom-left]) .vbubble{right:auto;left:calc(100% + 16px)')
     expect(CSS).toContain(':host([position=bottom-left]) .dock{right:auto;left:24px}')
-    expect(CSS).toContain(':host([position=bottom-left]) .panel{right:auto;left:24px}')
+    expect(CSS).toContain(':host([position=bottom-left]) .panel{right:auto;left:20px}')
   })
 })

@@ -15,7 +15,7 @@ import { ORB_MAX } from '@ui/travel'
 import type { ConsoleApplication } from '@client/core/types'
 import { adminJson, baseUrl, describe } from '../api'
 import { drivePlayground } from './drive'
-import { readPage, showOnPage } from './page'
+import { readPage, scrollingPane } from './page'
 import { pageContext, SKIN, sessionApp } from './launcher'
 import { assistantActive, type AssistantState } from './choice'
 import { type AssistantPrivacy, type LocalVoice, needsNotice, noticeLines, viewedLine, voiceKind, voiceOptions, voiceText } from './privacy'
@@ -167,11 +167,18 @@ export function AssistantLauncher({ state, dark }: { state: AssistantState | nul
     el.tools = {
       playground: (args) => drivePlayground(args, go),
       read_page: () => readPage(),
-      show_on_page: (args) => showOnPage(args),
+      // The mark leaves the mascot and settles on the place, with the assistant's name.
+      show_on_page: (args) => {
+        const page = document.querySelector('main')
+        if (!page) throw new Error('No console page is open.')
+        return el.show(page, args, scrollingPane(page))
+      },
       // A guided tour, started in front of the person; its steps come back to the assistant.
       start_tour: (args) => startTourTool(args),
     }
     el.skin = SKIN
+    el.setAttribute('steps', 'compact')
+    el.setAttribute('ask-selection', '')
     const onState = (e: Event) => {
       const { state: now, previous } = (e as CustomEvent<{ state: ChatState; previous: ChatState }>).detail
       setMood((m) => ({ now, before: previous, applied: previous === 'confirm' && now === 'tool', greeting: m.greeting && now === 'idle' }))

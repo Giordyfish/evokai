@@ -504,6 +504,11 @@ export class Controller {
     return !!this.opts.voice?.allowOnlineRecognition
   }
 
+  /** Before the panel opens: whether this browser can listen, so the launcher offers voice at once. No session yet. */
+  prepare(): void {
+    if (this.st.support === 'checking' && !this.opened) void this.checkSupport()
+  }
+
   private async checkSupport(): Promise<void> {
     const s = await recognitionSupport({ lang: this.lang, allowOnline: this.allowOnline }).catch(() => 'unsupported' as const)
     this.patch({ support: s })

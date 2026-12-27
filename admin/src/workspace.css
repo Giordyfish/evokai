@@ -263,6 +263,15 @@ span.chip{cursor:default}
 .tl-c::before{content:"";position:absolute;left:-5px;top:-2px;width:12px;height:12px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--glass)}
 @media (max-width:1240px){.pn.side{width:280px}.pn.list{width:304px}}
 @media (max-width:1080px){.pn.side:not(.keep){display:none}}
+/* the same when the assistant sits beside the page and the window is wide */
+@media (min-width:901px){
+  .panes{container:panes/inline-size}
+  @container panes (max-width:1040px){.pn.list{width:272px}.pn.side{width:264px}.sheet{padding-inline:22px}}
+  @container panes (max-width:820px){.pn.side:not(.keep){display:none}}
+}
+.tmln{container:tmln/inline-size}
+@container tmln (max-width:560px){.tl-k{display:none}.tl-n{width:112px}.tl-t:nth-of-type(even){font-size:0}}
+@container tmln (max-width:400px){.tl-h .of{display:none}}
 @media (max-width:900px){
   main.ws{height:auto;min-height:calc(var(--vh) - var(--bar))}
   .panes{display:block}
@@ -270,6 +279,7 @@ span.chip{cursor:default}
   .pn-b{overflow:visible}
   .panes:not(.solo):not(.open) .pn.main{display:none}
   .panes.open .pn.list{display:none}
+  .panes.open>.pn.talkpane:not(.try){min-height:calc(var(--vh) - 100px)}
   .shell:has(.panes:not(.solo):not(.open)) #top-actions{display:none}
   .topbar #top-info .pick{max-width:130px}
   .sheet{padding:16px 16px 28px}.sheet h2{font-size:22px}
@@ -425,3 +435,9 @@ span.chip{cursor:default}
 .subnav .parts button:hover{color:var(--tx)}
 .subnav .parts button[aria-current]{border-left-color:var(--vi);color:var(--tx)}
 @media (max-width:900px){.subnav .parts{display:none}}
+/* the assistant beside the page: the console makes room for it */
+.shell{margin-right:var(--evokai-chat-space,0)}
+evokai-chat{--evokai-font:var(--ui);--evokai-display-font:var(--disp)}
+/* the launcher sits over the bottom right corner: what is under it can be scrolled clear */
+body:has(evokai-chat) :is(.pn.side .pn-b,.page){padding-bottom:112px}
+.hint:has(+.disclaimer){margin-bottom:14px}

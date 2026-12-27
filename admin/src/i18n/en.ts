@@ -3074,7 +3074,7 @@ export const en = {
   "assistant.trialEnded": "Ended: {status}",
   "assistant.trialLimit": "Stopped: this month's eval budget of the assistant's application is used up. The tries already made are kept; a new try works when the budget renews next month, or after an owner raises it.",
   "assistant.trialBudget": "{pct}% of the eval budget used",
-  "assistant.panelTitle": "Evokai assistant",
+  "assistant.panelTitle": "Evokai",
   "assistant.noticeTitle": "Before you start",
   "assistant.noticeRetention": "Your conversations with the assistant are kept for {days} days from when they start, then deleted. You cannot delete them sooner: they record the changes you make through it.",
   "assistant.noticeWho": "Only you can read them. Owners of the assistant's application see when people talk to it and its security events (masked), not the conversations; an owner can open one only for a written reason, which is recorded and shown to you here.",

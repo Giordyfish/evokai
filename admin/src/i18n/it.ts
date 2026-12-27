@@ -3072,7 +3072,7 @@ export const it: Messages = {
   "assistant.trialEnded": "Terminata: {status}",
   "assistant.trialLimit": "Interrotta: il budget mensile degli evals dell'applicazione dell'assistente è esaurito. Le prove già fatte restano; una nuova prova funziona quando il budget si rinnova il mese prossimo, o dopo che un owner lo alza.",
   "assistant.trialBudget": "{pct}% del budget degli evals usato",
-  "assistant.panelTitle": "Assistente di Evokai",
+  "assistant.panelTitle": "Evokai",
   "assistant.noticeTitle": "Prima di iniziare",
   "assistant.noticeRetention": "Le tue conversazioni con l'assistente sono conservate per {days} giorni da quando iniziano, poi cancellate. Non puoi cancellarle prima: documentano le modifiche che fai tramite l'assistente.",
   "assistant.noticeWho": "Solo tu puoi leggerle. Gli owner dell'applicazione dell'assistente vedono quando le persone lo usano e i suoi eventi di sicurezza (mascherati), non le conversazioni; un owner può aprirne una solo indicando un motivo scritto, che viene registrato e mostrato qui a te.",

@@ -209,7 +209,9 @@ describe('the memory view', () => {
     el.open()
     await until(() => $$('.starter').length === 2)
     await tick(20)
-    expect($('[part~="menu-button"]')).toBeNull()
+    $('[part~="menu-button"]')!.click()
+    await until(() => $('[role=menu]'))
+    expect($('[part~="memory-menu-item"]')).toBeNull()
     expect($('[part~="new-button"]')).not.toBeNull()
   })
 
