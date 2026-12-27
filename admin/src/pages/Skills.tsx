@@ -146,7 +146,7 @@ function Detail({ app, id, agents, names, reloadList }: { app: ConsoleApplicatio
             {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
             <div class="grid g-21">
               <Panel title="SKILL.md">
-                <textarea class="in" style="min-height:300px" spellcheck={false} value={value} onInput={(e) => setText(e.currentTarget.value)} />
+                <textarea aria-label="SKILL.md" class="in" style="min-height:300px" spellcheck={false} value={value} onInput={(e) => setText(e.currentTarget.value)} />
               </Panel>
               <Panel title={t('skills.details')}>
                 <KV
