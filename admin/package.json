@@ -12,9 +12,11 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "@fontsource-variable/bricolage-grotesque": "^5.2.8",
     "@fontsource-variable/onest": "^5.2.8",
     "@fontsource/fragment-mono": "^5.2.6",
+    "@number-flow/react": "^0.6.2",
     "preact": "^11.2.0"
   },
   "devDependencies": {

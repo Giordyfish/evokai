@@ -7,10 +7,13 @@ import { defineConfig } from 'vite'
 const client = fileURLToPath(new URL('../clients/typescript/src', import.meta.url))
 const ui = fileURLToPath(new URL('../clients/ui/src', import.meta.url))
 
+// Base UI and NumberFlow are written for React: they run on Preact's compatibility layer, React itself is never bundled.
+const compat = { react: 'preact/compat', 'react-dom': 'preact/compat', 'react/jsx-runtime': 'preact/jsx-runtime' }
+
 export default defineConfig({
   base: './',
   // The UI components' sources import preact: always the console's own copy (clients/ui has no node_modules in CI).
-  resolve: { alias: { '@client': client, '@ui': ui, '@evokai/evokai-client/browser': `${client}/browser/index.ts` }, dedupe: ['preact'] },
+  resolve: { alias: { ...compat, '@client': client, '@ui': ui, '@evokai/evokai-client/browser': `${client}/browser/index.ts` }, dedupe: ['preact'] },
   oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } },
   // Nothing inlined as data: URIs: the console's CSP allows fonts and scripts from its own origin only.
   build: { outDir: 'dist', emptyOutDir: true, assetsDir: 'assets', assetsInlineLimit: 0, sourcemap: false, target: 'es2022' },

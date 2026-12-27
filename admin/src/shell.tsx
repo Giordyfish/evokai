@@ -8,7 +8,6 @@ import { useAssistantState } from './assistant/active'
 import { assistantActive } from './assistant/choice'
 import { AssistantLauncher } from './assistant/Panel'
 import { ALERTS_CHANGED, alertText, bannerAlert } from './costs'
-import { pl } from './format'
 import { BrandMark } from './magic'
 import { Access } from './pages/Access'
 import { SystemPolicy } from './pages/SystemPolicy'
@@ -27,6 +26,7 @@ import { ModuleOff, Modules } from './pages/Modules'
 import { Connections } from './pages/Connections'
 import { Channels } from './pages/Channels'
 import { NotFound } from './pages/NotFound'
+import { General } from './pages/General'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
 import { Evals } from './pages/Evals'
@@ -48,10 +48,11 @@ import { States } from './pages/States'
 import { AppUsage, AllUsage } from './pages/Usage'
 import { moduleOf, moduleOn, proxyReader } from './moduleSwitch'
 import { appHref, go, type Route, type Tab, useConsole } from './state'
-import { tabCounts, tabLabel, tabs, voiceLabel } from './nav'
+import { adminLabel, adminPages, areaLabel, areaOf, AREAS, type AreaId, isAdmin, SETTINGS, tabCounts, tabLabel, workspace } from './nav'
 import { t, tn } from './i18n'
 import { toggleTheme, useDark } from './theme'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
+import { Menu, type MenuItem, Tip, TipGroup } from './pop'
 import { GuidesMenu, TourInvite, TourOverlay } from './tours/Tour'
 import { setTourEnv } from './tours/run'
 import { LeaveDialog, UnsavedBar, whenLeaving } from './unsaved'
@@ -67,6 +68,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
     switch (route.tab) {
       case 'overview':
         return <Overview app={app} />
+      case 'general':
+        return <General app={app} />
       case 'agents':
         return id ? <AgentEditor app={app} name={id} /> : <Agents app={app} />
       case 'evals':
@@ -142,27 +145,89 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
   }
 }
 
+const AREA_ICON: Record<AreaId, IconName> = {
+  today: 'today',
+  conversations: 'conversations',
+  agents: 'agents',
+  workflows: 'workflows',
+  resources: 'resources',
+  usage: 'usage',
+  settings: 'settings',
+}
+
+const RAIL = 'evokai-console-rail'
+/** The sidebar the person chose: open, folded to its icons, or none yet (then the page decides). */
+const railChoice = (): 'open' | 'rail' | null => {
+  try {
+    const v = localStorage.getItem(RAIL)
+    return v === 'open' || v === 'rail' ? v : null
+  } catch {
+    return null
+  }
+}
+const LAST = 'evokai-console-app'
+const lastApp = (): string | null => {
+  try {
+    return sessionStorage.getItem(LAST)
+  } catch {
+    return null
+  }
+}
+
+/** The sidebar folded to its icons or not, and its toggle (also Ctrl B). */
+function useRail(dense: boolean): [boolean, () => void] {
+  const [choice, setChoice] = useState(railChoice)
+  const [mid, setMid] = useState(() => matchMedia('(max-width:1180px)').matches)
+  useEffect(() => {
+    const m = matchMedia('(max-width:1180px)')
+    const on = () => setMid(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  const rail = choice ? choice === 'rail' : dense || mid
+  const flip = () => {
+    const next = rail ? 'open' : 'rail'
+    setChoice(next)
+    try {
+      localStorage.setItem(RAIL, next)
+    } catch {
+      // Private mode: the choice lasts until the page is reloaded.
+    }
+  }
+  return [rail, flip]
+}
+
 export function Shell({ route }: { route: Route }) {
   const c = useConsole()
   const appsOn = moduleOn(c.me, 'applications')
   const gatewayOn = moduleOn(c.me, 'gateway')
   const app = route.view === 'app' ? (c.apps.find((a) => a.slug === route.app) ?? null) : null
   const [open, setOpen] = useState(false)
-  const [pop, setPop] = useState(false)
   const [pal, setPal] = useState(false)
-  const switcher = useRef<HTMLButtonElement>(null)
   const dark = useDark()
-  const [lastApp, setLastApp] = useState<string | null>(null)
-  const fresh = app && app.slug !== lastApp
   const alerts = useCostAlerts(app)
   const assistant = useAssistantState(route.view === 'assistant')
   const assistantOn = assistantActive(assistant)
+  const ws = app || route.view === 'playground' ? workspace(route) : 'no'
+  const [rail, flipRail] = useRail(ws === 'dense')
+  const flip = useRef(flipRail)
+  flip.current = flipRail
+  // The application the menu shows: the page's own, the playground's, or the last one opened (from a server page).
+  const slug = route.view === 'app' ? route.app : route.view === 'playground' ? (route.q.get('app') ?? lastApp()) : route.view === 'apps' ? null : lastApp()
+  const navApp = appsOn ? (c.apps.find((a) => a.slug === slug) ?? null) : null
   // The guided tours show the applications this person sees, with their rights.
   setTourEnv({ slugs: c.apps.map((a) => a.slug), canCreate: c.canCreate, owner: !!c.me.deploymentOwner })
 
   useEffect(() => {
+    if (!app) return
+    try {
+      sessionStorage.setItem(LAST, app.slug)
+    } catch {
+      // Private mode: the server pages show no application menu.
+    }
+  }, [app?.slug])
+  useEffect(() => {
     setOpen(false)
-    setPop(false)
     scrollTo(0, 0)
   }, [route.view, route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : ''])
   // With the applications module off, the home page is the gateways.
@@ -170,70 +235,47 @@ export function Shell({ route }: { route: Route }) {
     if (route.view === 'apps' && !appsOn && gatewayOn) go('#/gateways')
   }, [route.view, appsOn, gatewayOn])
   useEffect(() => {
-    if (app) setTimeout(() => setLastApp(app.slug), 1300)
-    else setLastApp(null)
-  }, [app?.slug])
-  useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPal(true)
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'k') {
+          e.preventDefault()
+          setPal(true)
+        }
+        // In a text field Ctrl B stays the browser's.
+        if (key === 'b' && !(e.target as Element).closest?.('input,textarea,[contenteditable]')) {
+          e.preventDefault()
+          flip.current()
+        }
       }
-      // Escape closes the application switcher (the focus goes back to it) and the narrow-screen menu.
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        setPop((was) => {
-          if (was) switcher.current?.focus()
-          return false
-        })
-        setOpen(false)
-      }
-    }
-    const away = (e: MouseEvent) => {
-      if (!(e.target as Element).closest('.switch')) setPop(false)
+      if (e.key === 'Escape' && !e.defaultPrevented) setOpen(false)
     }
     addEventListener('keydown', k)
-    addEventListener('click', away)
-    return () => {
-      removeEventListener('keydown', k)
-      removeEventListener('click', away)
-    }
+    return () => removeEventListener('keydown', k)
   }, [])
 
   const nav = (href: string, label: string, icon: IconName, current: boolean, badge?: ComponentChildren) => (
-    <a href={href} aria-current={current ? 'page' : undefined}>
-      <Icon name={icon} />
-      {label}
-      {badge}
-    </a>
+    <Tip key={label} label={label} side="right" off={!rail}>
+      <a href={href} aria-current={current ? 'page' : undefined}>
+        <Icon name={icon} />
+        <span class="lb">{label}</span>
+        {badge}
+      </a>
+    </Tip>
   )
-  const counts = app ? tabCounts(app) : {}
-  const crumbs: Array<[string, string?]> = []
-  if (route.view === 'app') {
-    crumbs.push([t('page.applications'), '#/apps'])
-    if (app) {
-      crumbs.push([app.name, appHref(app.slug)])
-      if (route.tab !== 'overview') crumbs.push([tabLabel(route.tab), appHref(app.slug, route.tab)])
-      if (route.id)
-        crumbs.push([
-          route.id === 'new'
-            ? t('common.new')
-            : route.tab === 'workflows' && route.id.startsWith('run:')
-              ? t('wf.runCrumb', { id: route.id.slice(4, 12) })
-              : route.id,
-        ])
-    }
-  } else if (route.view === 'proxy') {
-    crumbs.push([t('page.gateways'), '#/gateways'], [t('page.proxy')])
-  } else if (route.view === 'gateways') {
-    crumbs.push([t('page.gateways'), '#/gateways'])
-    if (route.gateway) crumbs.push([route.gateway])
-  } else if (route.view === 'apps') crumbs.push([t('page.applications')])
-  else if (route.view === 'setup') crumbs.push([t('page.applications'), '#/apps'], [t('page.setup')])
-  else
-    crumbs.push([
-      ({ playground: t('page.playground'), usage: t('page.usage'), health: t('page.health'), access: t('page.access'), policy: t('page.systemPolicy'), modules: t('page.modules'), assistant: t('page.assistant'), preferences: t('page.preferences') } as Record<string, string>)[route.view] ??
-        t('page.notFound'),
-    ])
+  const area = route.view === 'app' ? areaOf(route.tab) : null
+  const counts = navApp ? tabCounts(navApp) : {}
+  const badge = (id: AreaId): ComponentChildren => {
+    if (id === 'today')
+      return counts.approvals ? (
+        <span class="due" title={tn('shell.due', counts.approvals)}>
+          {counts.approvals}
+        </span>
+      ) : null
+    const n = id === 'agents' ? counts.agents : id === 'workflows' ? counts.workflows : null
+    return n ? <span class="ct">{n}</span> : null
+  }
+  const admin = isAdmin(route.view)
 
   const signOut = () => whenLeaving(() => void signOutNow())
   const signOutNow = async () => {
@@ -247,139 +289,215 @@ export function Shell({ route }: { route: Route }) {
     c.me.kind === 'op'
       ? t('shell.operator')
       : c.me.kind === 'sso'
-        ? (c.me.email ?? t('shell.signedIn'))
+        ? (c.me.name || c.me.email || t('shell.signedIn'))
         : t('shell.admin', { prefix: (c.me.keyPrefix ?? '').slice(0, 6) }).trim()
   const readOnly = app?.role === 'viewer'
+  const switcher: MenuItem[] = [
+    ...c.apps.map((x) => ({ key: x.id, label: x.name, lead: <AppAvatar slug={x.slug} name={x.name} />, href: appHref(x.slug), checked: x.slug === navApp?.slug })),
+    ...(c.apps.length ? (['-'] as MenuItem[]) : []),
+    { label: t('shell.allApplications'), icon: 'apps', href: '#/apps' },
+    ...(c.canCreate ? [{ label: t('shell.newApp'), icon: 'plus' as IconName, href: '#/setup' }] : []),
+  ]
+  const account: MenuItem[] = [
+    { label: t('page.preferences'), icon: 'settings', href: '#/preferences' },
+    { label: t(dark ? 'shell.themeLight' : 'shell.themeDark'), icon: dark ? 'sun' : 'moon', onClick: () => toggleTheme() },
+    '-',
+    { label: t('shell.signOut'), icon: 'out', onClick: signOut },
+  ]
+  const key = route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : route.view
+
+  const sub =
+    area?.id === 'settings' && app ? (
+      <nav class="subnav" aria-label={t('area.settings')}>
+        {SETTINGS.map((g) => [
+          <h6 key={g.id}>{t(`set.${g.id}`)}</h6>,
+          ...g.tabs.map((k) => (
+            <a key={k} href={appHref(app.slug, k)} aria-current={route.view === 'app' && route.tab === k ? 'page' : undefined}>
+              {tabLabel(k)}
+              {counts[k] ? (
+                <span class="ct" title={k === 'perms' ? t('shell.overrides') : undefined}>
+                  {counts[k]}
+                </span>
+              ) : null}
+            </a>
+          )),
+        ])}
+      </nav>
+    ) : admin ? (
+      <nav class="subnav" aria-label={t('admin.title')}>
+        {adminPages(c.me).map((g) => [
+          <h6 key={g.id}>{t(`admin.${g.id}`)}</h6>,
+          ...g.views.map((v) => (
+            <a key={v} href={`#/${v}`} aria-current={route.view === v ? 'page' : undefined}>
+              {adminLabel(v)}
+            </a>
+          )),
+        ])}
+      </nav>
+    ) : null
 
   return (
-    <div class={`shell ${open ? 'open' : ''}`}>
-      <aside class="side" aria-label={t('shell.navigation')}>
-        <a class="brand" href="#/apps" title={t('shell.home')} aria-label={t('shell.homeLabel')}>
-          <BrandMark assistantActive={assistantOn} />
-          <b>Evokai</b>
-        </a>
-        <div style="position:relative" hidden={!appsOn}>
-          <button class="switch" ref={switcher} aria-haspopup="true" aria-expanded={pop} aria-controls="app-switch" onClick={() => setPop(!pop)}>
-            {app ? <AppAvatar slug={app.slug} name={app.name} /> : <span class="av all">E</span>}
-            <span>
-              {app ? app.name : t('shell.allApplications')}
-              <small>
-                {app
-                  ? t('shell.appSub', { agents: pl(app.counts.agents, 'n.agent'), voice: voiceLabel(app).toLowerCase() })
-                  : pl(c.apps.length, 'n.application')}
-              </small>
-            </span>
-            <span class="chev">
-              <Icon name="chev" style="width:12px;height:12px;rotate:90deg" />
-            </span>
-          </button>
-          <div id="app-switch" class={`pop ${pop ? 'on' : ''}`}>
-            <a href="#/apps">
-              <span class="av all">E</span>
-              {t('shell.allApplications')}
-            </a>
-            {c.apps.map((x) => (
-              <a key={x.id} href={appHref(x.slug)}>
-                <AppAvatar slug={x.slug} name={x.name} />
-                {x.name}
-              </a>
-            ))}
-          </div>
-        </div>
-        {app ? (
-          <div class="nl">
-            <h6>{app.name}</h6>
-            {tabs().map(([k, l]) =>
-              nav(
-                appHref(app.slug, k),
-                l,
-                k,
-                route.view === 'app' && route.tab === k,
-                k === 'perms' ? (
-                  counts.perms ? <span class="ov" title={t('shell.overrides')}>{counts.perms}</span> : null
-                ) : counts[k] != null ? (
-                  <span class="ct">{counts[k]}</span>
-                ) : null,
-              ),
-            )}
-          </div>
-        ) : null}
-        <div class="nl">
-          <h6>{t('shell.console')}</h6>
-          {appsOn ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps') : null}
-          {gatewayOn ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways') : null}
-          {gatewayOn && proxyReader(c.me) ? nav('#/proxy', t('page.proxy'), 'security', route.view === 'proxy') : null}
-          {appsOn ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
-          {appsOn ? nav('#/usage', t('page.usage'), 'usage', route.view === 'usage') : null}
-          {nav('#/health', t('page.health'), 'health', route.view === 'health')}
-          {appsOn ? nav('#/assistant', t('page.assistant'), 'agents', route.view === 'assistant') : null}
-          {c.me.deploymentOwner ? nav('#/access', t('page.access'), 'access', route.view === 'access') : null}
-          {c.me.deploymentOwner ? nav('#/policy', t('page.systemPolicy'), 'security', route.view === 'policy') : null}
-          {c.me.deploymentOwner ? nav('#/modules', t('page.modules'), 'perms', route.view === 'modules') : null}
-        </div>
-        <div class="foot">
-          <a
-            class="me"
-            href="#/preferences"
-            aria-current={route.view === 'preferences' ? 'page' : undefined}
-            title={t('shell.prefsTitle')}
-            aria-label={t('shell.prefsLabel', { who })}
-          >
-            <i>{c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
-            <span>
-              {who}
-              <small>{t('page.preferences')}</small>
-            </span>
+    <TipGroup>
+      <div class={`shell ${open ? 'open' : ''} ${rail ? 'rail' : ''}`}>
+        <aside class="side" aria-label={t('shell.navigation')}>
+          <a class="brand" href="#/apps" title={t('shell.home')} aria-label={t('shell.homeLabel')}>
+            <BrandMark assistantActive={assistantOn} />
+            <b>Evokai</b>
           </a>
-          <Btn kind="ic sm ghost" label={t('common.toggleTheme')} onClick={() => toggleTheme()}>
-            <Icon name={dark ? 'sun' : 'moon'} />
-          </Btn>
-          <Btn kind="sm ghost" onClick={signOut}>
-            {t('shell.signOut')}
-          </Btn>
-        </div>
-      </aside>
-      <div class={`content ${assistantOn ? 'withassistant' : ''}`}>
-        <div class="topbar">
-          <Btn kind="ic sm mbar" label={t('shell.menu')} onClick={() => setOpen(!open)}>
-            <Icon name="menu" />
-          </Btn>
-          <nav class="crumbs" aria-label={t('shell.breadcrumb')}>
-            {crumbs.map(([label, href], i) => [
-              i ? <Icon key={`c${i}`} name="chev" /> : null,
-              href && i < crumbs.length - 1 ? (
-                <a key={label} href={href}>
-                  {label}
-                </a>
-              ) : (
-                <b key={label}>{label}</b>
-              ),
-            ])}
-          </nav>
-          <button class="cmdk" onClick={() => setPal(true)}>
-            <Icon name="search" />
-            <span>{t('shell.goTo')}</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-          <GuidesMenu />
-        </div>
-        <main class={`enter ${app ? 'inapp' : ''} ${readOnly ? 'ro' : ''}`} key={route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : route.view}>
-          <TourInvite />
-          {readOnly ? (
-            <p class="hint rob" role="status">
-              {t('shell.readOnly', { app: app!.name })}
-            </p>
+          {appsOn ? (
+            <div class="switchbox">
+              <Menu
+                align="start"
+                width={228}
+                items={switcher}
+                trigger={
+                  <button class="switch" type="button">
+                    {navApp ? <AppAvatar slug={navApp.slug} name={navApp.name} /> : <span class="av all">E</span>}
+                    <span class="nm">{navApp ? navApp.name : t('shell.allApplications')}</span>
+                    <span class="chev">
+                      <Icon name="down" />
+                    </span>
+                  </button>
+                }
+              />
+            </div>
           ) : null}
-          {app && alerts.length ? <CostBanner app={app} alerts={alerts} /> : null}
-          <div class={fresh ? 'freshwrap' : ''}>{page(route, app, c.me)}</div>
-          <UnsavedBar />
-        </main>
+          <nav class="navs" aria-label={navApp?.name ?? t('shell.console')}>
+            {navApp
+              ? AREAS.map((a) => [
+                  nav(appHref(navApp.slug, a.tabs[0]), areaLabel(a.id), AREA_ICON[a.id], route.view === 'app' && area?.id === a.id, badge(a.id)),
+                  a.id === 'workflows'
+                    ? nav(`#/playground?app=${encodeURIComponent(navApp.slug)}`, t('page.playground'), 'play', route.view === 'playground')
+                    : null,
+                ])
+              : null}
+            <span class="grow" />
+            {appsOn && !navApp ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
+            {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
+            {gatewayOn ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy') : null}
+            {nav('#/health', t('admin.title'), 'admin', admin)}
+          </nav>
+          <div class="foot">
+            <Menu
+              align="start"
+              side="top"
+              items={account}
+              trigger={
+                <button class="me" type="button" title={t('shell.prefsTitle')}>
+                  <i>{c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
+                  <span>
+                    {who}
+                    <small>{app?.role ?? (c.me.deploymentOwner ? 'owner' : t('shell.account'))}</small>
+                  </span>
+                </button>
+              }
+            />
+          </div>
+        </aside>
+        <button class="veil" type="button" hidden={!open} aria-label={t('common.close')} onClick={() => setOpen(false)} />
+        <div class={`content ${assistantOn ? 'withassistant' : ''}`}>
+          <div class="topbar">
+            <Btn kind="ic sm ghost mbar" label={t('shell.menu')} onClick={() => setOpen(!open)}>
+              <Icon name="menu" />
+            </Btn>
+            <Tip label={`${t(rail ? 'shell.expand' : 'shell.collapse')} (Ctrl B)`}>
+              <button type="button" class="btn ic sm ghost railb" aria-label={t(rail ? 'shell.expand' : 'shell.collapse')} aria-expanded={!rail} onClick={flipRail}>
+                <Icon name="rail" />
+              </button>
+            </Tip>
+            <Crumbs route={route} app={app} gatewayPages={gatewayOn && proxyReader(c.me)} />
+            <span class="topslot" id="top-info" />
+            <span class="sp" />
+            <button class="cmdk" onClick={() => setPal(true)} aria-label={t('shell.goTo')}>
+              <Icon name="search" />
+              <span>{t('shell.goTo')}</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <GuidesMenu />
+            <span class="topslot" id="top-actions" />
+          </div>
+          <div class={sub ? 'withsub' : 'nosub'}>
+            {sub}
+            <main class={`enter ${ws === 'no' ? 'page' : 'ws'} ${readOnly ? 'ro' : ''}`} key={key}>
+              <TourInvite />
+              {readOnly ? (
+                <p class="hint rob" role="status">
+                  {t('shell.readOnly', { app: app!.name })}
+                </p>
+              ) : null}
+              {app && alerts.length ? <CostBanner app={app} alerts={alerts} /> : null}
+              {page(route, app, c.me)}
+              <UnsavedBar />
+            </main>
+          </div>
+        </div>
+        {pal ? <Palette apps={c.apps} me={c.me} current={navApp?.slug ?? null} onClose={() => setPal(false)} /> : null}
+        <LeaveDialog />
+        {appsOn ? <AssistantLauncher state={assistant} dark={dark} /> : null}
+        <TourOverlay />
       </div>
-      {pal ? <Palette apps={c.apps} me={c.me} current={app?.slug ?? null} onClose={() => setPal(false)} /> : null}
-      <LeaveDialog />
-      {appsOn ? <AssistantLauncher state={assistant} dark={dark} /> : null}
-      <TourOverlay />
-    </div>
+    </TipGroup>
+  )
+}
+
+/** Where the page is: its area with the area's other pages beside it, or the way back from one item to its list. */
+function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplication | null; gatewayPages: boolean }) {
+  const path: Array<[string, string?]> = []
+  let tabs: Array<{ label: string; href: string; on: boolean; n?: number }> = []
+  if (route.view === 'app') {
+    const area = areaOf(route.tab)
+    if (!app) path.push([t('page.notFound')])
+    else if (route.id) {
+      path.push([tabLabel(route.tab), appHref(app.slug, route.tab)])
+      path.push([
+        route.id === 'new'
+          ? t('common.new')
+          : route.tab === 'workflows' && route.id.startsWith('run:')
+            ? t('wf.runCrumb', { id: route.id.slice(4, 12) })
+            : route.id,
+      ])
+    } else if (area.id === 'settings') path.push([t('area.settings')])
+    else {
+      path.push([areaLabel(area.id)])
+      const counts = tabCounts(app)
+      if (area.tabs.length > 1) tabs = area.tabs.map((k) => ({ label: k === 'overview' ? t('td.tab') : tabLabel(k), href: appHref(app.slug, k), on: k === route.tab, n: k === 'overview' ? undefined : counts[k] }))
+    }
+  } else if (route.view === 'gateways' && route.gateway) path.push([t('page.gateways'), '#/gateways'], [route.gateway])
+  else if (route.view === 'gateways' || route.view === 'proxy') {
+    path.push([t('page.gateways')])
+    if (gatewayPages)
+      tabs = [
+        { label: t('page.gateways'), href: '#/gateways', on: route.view === 'gateways' },
+        { label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' },
+      ]
+  } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
+  else if (isAdmin(route.view)) path.push([t('admin.title')])
+  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences') } as Record<string, string>)[route.view] ?? t('page.notFound')])
+  return (
+    <>
+      <nav class="crumbs" aria-label={t('shell.breadcrumb')}>
+        {path.map(([label, href], i) => [
+          i ? <Icon key={`c${i}`} name="chev" /> : null,
+          href && i < path.length - 1 ? (
+            <a key={label} href={href}>
+              {label}
+            </a>
+          ) : (
+            <b key={label}>{label}</b>
+          ),
+        ])}
+      </nav>
+      {tabs.length ? (
+        <nav class="areatabs" aria-label={path[0]![0]}>
+          {tabs.map((x) => (
+            <a key={x.href} href={x.href} aria-current={x.on ? 'page' : undefined}>
+              {x.label}
+              {x.n != null ? <span class="n">{x.n}</span> : null}
+            </a>
+          ))}
+        </nav>
+      ) : null}
+    </>
   )
 }
 
