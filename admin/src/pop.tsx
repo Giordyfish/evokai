@@ -3,6 +3,7 @@
  * Base UI (keyboard, focus, dismissal, placement); the look is in styles.css (`.popup`, `.mi`).
  */
 import { Menu as M } from '@base-ui/react/menu'
+import { Popover as P } from '@base-ui/react/popover'
 import { Select as S } from '@base-ui/react/select'
 import { Tooltip as T } from '@base-ui/react/tooltip'
 import type { ComponentChildren, VNode } from 'preact'
@@ -108,3 +109,19 @@ export function Tip(p: { label: ComponentChildren; children: VNode; side?: 'top'
 }
 
 export const TipGroup = ({ children }: { children: ComponentChildren }) => <T.Provider delay={350}>{children}</T.Provider>
+
+/** A small panel opened by `trigger`: filters, a form of a few fields. */
+export function Pop(p: { trigger: VNode; label: string; children: ComponentChildren; width?: number; align?: 'start' | 'end' }) {
+  return (
+    <P.Root>
+      <P.Trigger render={p.trigger} />
+      <P.Portal>
+        <P.Positioner sideOffset={6} align={p.align ?? 'start'} className="popat">
+          <P.Popup className="popup form" aria-label={p.label} style={{ width: `${p.width ?? 300}px` }}>
+            {p.children}
+          </P.Popup>
+        </P.Positioner>
+      </P.Portal>
+    </P.Root>
+  )
+}

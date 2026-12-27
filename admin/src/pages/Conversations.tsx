@@ -1,23 +1,29 @@
 /**
  * Conversations: the review of what people asked and what the agents answered (only for conversations kept in Evokai).
- * Browse with thumbs and notes filters, read one conversation with each turn's trace, and leave a reviewer's note or
- * label (kept, written to the audit log by label and length, never by text). On the assistant's system application
- * each person reads only their own conversations; an owner opens another person's only by an inspection with a
- * written reason, which the author is shown.
+ * The list stays at the left; the conversation is read in the middle and each of its turns can be replayed step by
+ * step; the step, and the reviewers' notes and labels, are at the right (a note is kept, and written to the audit log
+ * by label and length, never by text). On the assistant's system application each person reads only their own
+ * conversations; an owner opens another person's only by an inspection with a written reason, which the author is shown.
  */
-import { useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, StoredMessage, TraceSummary } from '@client/core/types'
+import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, EvokaiEvent, ReviewNote, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
+import { Markdown } from '@ui/markdown'
 import { Sources } from '../cite'
 import { shownParts } from '../shown'
 import { adminJson, describe, EvokaiError, forApp } from '../api'
 import { ago, dateTime, ms } from '../format'
-import { Empty, toast } from '../magic'
+import { Empty, Motes, toast } from '../magic'
+import { Orb } from '../orb'
+import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
+import { Pick } from '../pop'
+import { replayKeys, seenAt, type Seen, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { labelText, LABELS } from '../traces'
-import { Btn, Field, Hero, Panel, Tag } from '../ui'
+import { Btn, Field, Icon, Panel, Tag } from '../ui'
 import { Loads } from './common'
-import { Visual } from './Playground'
+import { Filters, Visual } from './shared'
 import { OutcomeTag } from './Traces'
 import { num, t, tn } from '../i18n'
 
@@ -28,34 +34,28 @@ const queryOf = (q: URLSearchParams): AdminConversationQuery => ({
   noted: q.get('noted') === '1' || undefined,
 })
 
-export function Conversations({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
-  if (id) return <ConversationView app={app} id={id} focus={q.get('turn')} />
-  setTitle(t('tab.conversations'), app.name)
-  return (
-    <>
-      <Hero title={t('tab.conversations')} sub={t('cv.sub')} />
-      <ConversationList app={app} q={q} />
-    </>
-  )
+/** The address of a conversation (or of the list) with the filters kept, and the turn being read. */
+function hrefOf(app: ConsoleApplication, query: AdminConversationQuery, id?: string, turn?: string): string {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) if (v) p.set(k, v === true ? '1' : String(v))
+  if (turn) p.set('turn', turn)
+  return `${appHref(app.slug, 'conversations', id)}${p.size ? `?${p.toString()}` : ''}`
 }
 
-function ConversationList({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) {
+export function Conversations({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
+  setTitle(t('tab.conversations'), app.name)
   const api = forApp(app.id)
   const query = queryOf(q)
   const [more, setMore] = useState<AdminConversation[]>([])
   const [next, setNext] = useState<string | null>(null)
-  const set = (patch: Partial<AdminConversationQuery>) => {
-    const p = new URLSearchParams()
-    for (const [k, v] of Object.entries({ ...query, ...patch })) if (v) p.set(k, v === true ? '1' : String(v))
-    go(`${appHref(app.slug, 'conversations')}${p.size ? `?${p.toString()}` : ''}`)
-  }
+  const set = (patch: Partial<AdminConversationQuery>) => go(hrefOf(app, { ...query, ...patch }))
   const agents = useLoad(async () => (await api.admin.agents.list()).map((a) => a.name), [app.id])
   const load = useLoad(async () => {
     const page = await api.admin.conversations.list({ ...query, limit: 50 })
     setMore([])
     setNext(page.next ?? null)
     return page
-  }, [app.id, q.toString()])
+  }, [app.id, JSON.stringify(query)])
   const loadMore = async () => {
     if (!next) return
     try {
@@ -66,112 +66,109 @@ function ConversationList({ app, q }: { app: ConsoleApplication; q: URLSearchPar
       toast(t('cv.notLoaded'), describe(err), null)
     }
   }
+  const items = [...(load.data?.items ?? []), ...more]
+  // Another person's conversation with the assistant is never opened by itself.
+  const now = id ?? items.find((c) => c.title !== null)?.id ?? null
+  const move = (n: number) => {
+    const to = items[items.findIndex((c) => c.id === now) + n]
+    if (to) go(hrefOf(app, query, to.id))
+  }
+  useKeys({ j: () => move(1), k: () => move(-1) })
+  const active = [query.subject, query.noted].filter(Boolean).length
+  if (load.data?.storage === 'external')
+    return (
+      <Panes cls="solo">
+        <Pane kind="main" label={t('tab.conversations')}>
+          <Empty k="ember">
+            <b>{t('cv.external')}</b>
+            <br />
+            {t('cv.externalText')}
+          </Empty>
+        </Pane>
+      </Panes>
+    )
   return (
-    <div class="grid" style="gap:16px">
-      <Panel title={t('tr.filters')}>
-        <div class="grid g3" style="gap:0 14px">
-          <Field label={t('tr.agent')}>
-            <select class="in" value={query.agent ?? ''} onChange={(e) => set({ agent: e.currentTarget.value || undefined })}>
-              <option value="">{t('tr.any')}</option>
-              {(agents.data ?? []).map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
+    <Panes open={!!id}>
+      <Pane
+        kind="list"
+        label={t('tab.conversations')}
+        head={
+          <div class="fbar">
+            <Pick
+              label={t('tr.agent')}
+              value={query.agent ?? ''}
+              options={[{ value: '', label: t('cv.allAgents') }, ...(agents.data ?? []).map((a) => ({ value: a, label: a, lead: <Orb name={a} size={18} /> }))]}
+              onChange={(v) => set({ agent: v || undefined })}
+            />
+            <Pick
+              label={t('tr.feedback')}
+              value={query.feedback ?? ''}
+              options={[
+                { value: '', label: t('cv.allThumbs') },
+                { value: 'down', label: t('tr.fb.down') },
+                { value: 'up', label: t('tr.fb.up') },
+                { value: 'any', label: t('tr.fb.any') },
+              ]}
+              onChange={(v) => set({ feedback: (v || undefined) as AdminConversationQuery['feedback'] })}
+            />
+            <Filters active={active} onClear={() => set({ subject: undefined, noted: undefined })}>
+              <Field label={t('cv.subject')}>
+                <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
+              </Field>
+              <label class="affix">
+                <input type="checkbox" checked={!!query.noted} onChange={(e) => set({ noted: e.currentTarget.checked || undefined })} />
+                <span>{t('cv.onlyNoted')}</span>
+              </label>
+            </Filters>
+          </div>
+        }
+      >
+        <Loads load={load} what={t('what.conversations')} panel={false}>
+          {() => (
+            <>
+              {items.map((c) => (
+                <Row
+                  key={c.id}
+                  on={c.id === now}
+                  href={hrefOf(app, query, c.id)}
+                  lead={<Orb name={c.agent} size={28} />}
+                  top={c.agent}
+                  meta={
+                    <>
+                      {c.thumbsDown ? <span class="bad">{Icon({ name: 'thumbdown' })}</span> : null}
+                      {c.thumbsUp ? <span class="ok">{Icon({ name: 'thumbup' })}</span> : null}
+                      {c.notes ? Icon({ name: 'note' }) : null}
+                      <span title={dateTime(c.updatedAt)}>{ago(c.updatedAt)}</span>
+                    </>
+                  }
+                >
+                  {c.title ?? t('cv.othersConversation')}
+                </Row>
               ))}
-            </select>
-          </Field>
-          <Field label={t('tr.feedback')}>
-            <select class="in" value={query.feedback ?? ''} onChange={(e) => set({ feedback: (e.currentTarget.value || undefined) as AdminConversationQuery['feedback'] })}>
-              <option value="">{t('tr.any')}</option>
-              <option value="down">{t('tr.fb.down')}</option>
-              <option value="up">{t('tr.fb.up')}</option>
-              <option value="any">{t('tr.fb.any')}</option>
-            </select>
-          </Field>
-          <Field label={t('cv.subject')}>
-            <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
-          </Field>
-        </div>
-        <label class="affix">
-          <input type="checkbox" checked={!!query.noted} onChange={(e) => set({ noted: e.currentTarget.checked || undefined })} />
-          <span>{t('cv.onlyNoted')}</span>
-        </label>
-      </Panel>
-      <Loads load={load} what={t('what.conversations')}>
-        {(page) => {
-          if (page.storage === 'external')
-            return (
-              <Empty k="ember">
-                <b>{t('cv.external')}</b>
-                <br />
-                {t('cv.externalText')}
-              </Empty>
-            )
-          const items = [...page.items, ...more]
-          return (
-            <Panel cls="flat">
-              {items.length ? (
-                <div class="wx">
-                  <table class="tbl">
-                    <thead>
-                      <tr>
-                        <th>{t('cv.title')}</th>
-                        <th>{t('tr.agent')}</th>
-                        <th>{t('cv.subject')}</th>
-                        <th class="r">{t('cv.turns')}</th>
-                        <th>{t('tr.feedback')}</th>
-                        <th class="r">{t('cv.notes')}</th>
-                        <th>{t('cv.last')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((c) => (
-                        <tr key={c.id} data-go onClick={() => go(appHref(app.slug, 'conversations', c.id))}>
-                          <td>
-                            {c.title === null ? <span class="s">{t('cv.othersConversation')}</span> : <b>{c.title}</b>}
-                          </td>
-                          <td>
-                            {c.agent}
-                            <div class="s">
-                              <code>{c.agentVersion}</code>
-                            </div>
-                          </td>
-                          <td class="s mono" style="max-width:220px;overflow-wrap:anywhere">
-                            {c.subject}
-                          </td>
-                          <td class="num">{num(c.turns ?? 0)}</td>
-                          <td>
-                            <span style="display:flex;gap:4px">
-                              {c.thumbsUp ? <Tag tone="ok">{t('cv.up', { n: c.thumbsUp })}</Tag> : null}
-                              {c.thumbsDown ? <Tag tone="bad">{t('cv.down', { n: c.thumbsDown })}</Tag> : null}
-                            </span>
-                          </td>
-                          <td class="num">{c.notes ? num(c.notes) : ''}</td>
-                          <td class="s" title={dateTime(c.updatedAt)}>
-                            {ago(c.updatedAt)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {next ? (
-                    <div style="padding:12px;text-align:center">
-                      <Btn sm onClick={() => void loadMore()}>
-                        {t('audit.loadMore')}
-                      </Btn>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <Empty k="ember">
-                  <b>{t('cv.none')}</b>
-                </Empty>
-              )}
-            </Panel>
-          )
-        }}
-      </Loads>
-    </div>
+              {!items.length ? <p class="lgroup">{t('cv.none')}</p> : null}
+              {next ? (
+                <p style="padding:10px;text-align:center">
+                  <Btn sm onClick={() => void loadMore()}>
+                    {t('audit.loadMore')}
+                  </Btn>
+                </p>
+              ) : null}
+            </>
+          )}
+        </Loads>
+      </Pane>
+      {now ? (
+        <ConversationView key={now} app={app} id={now} focus={id ? q.get('turn') : null} href={(turn) => hrefOf(app, query, now, turn)} back={() => go(hrefOf(app, query))} />
+      ) : (
+        <Pane kind="main" label={t('cv.one')}>
+          {load.data ? (
+            <Empty k="ember">
+              <b>{t('cv.none')}</b>
+            </Empty>
+          ) : null}
+        </Pane>
+      )}
+    </Panes>
   )
 }
 
@@ -196,37 +193,15 @@ function NoteForm({ app, conversation, turnId, onAdded }: { app: ConsoleApplicat
     }
   }
   return (
-    <div>
-      <Field label={t('cv.label')}>
-        <select class="in" value={label} disabled={readOnly} onChange={(e) => setLabel(e.currentTarget.value)}>
-          <option value="">{t('cv.noLabel')}</option>
-          {LABELS.map((l) => (
-            <option key={l} value={l}>
-              {labelText(l)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label={t('cv.note')}>
-        <input class="in" value={note} disabled={readOnly} maxLength={4000} placeholder={t('cv.notePh')} onInput={(e) => setNote(e.currentTarget.value)} />
-      </Field>
+    <div class="noteform">
+      <Pick label={t('cv.label')} value={label} disabled={readOnly} options={[{ value: '', label: t('cv.noLabel') }, ...LABELS.map((l) => ({ value: l as string, label: labelText(l) }))]} onChange={setLabel} />
+      <textarea class="in" rows={2} value={note} disabled={readOnly} maxLength={4000} aria-label={t('cv.note')} placeholder={t('cv.notePh')} onInput={(e) => setNote(e.currentTarget.value)} />
       <div>
-        <Btn kind="pri" busy={busy ? t('cv.saving') : false} disabled={readOnly || (!label && !note.trim())} onClick={() => void save()}>
+        <Btn sm kind="pri" busy={busy ? t('cv.saving') : false} disabled={readOnly || (!label && !note.trim())} onClick={() => void save()}>
           {t('cv.add')}
         </Btn>
       </div>
     </div>
-  )
-}
-
-function TurnTrace({ app, trace }: { app: ConsoleApplication; trace: TraceSummary }) {
-  return (
-    <a href={appHref(app.slug, 'traces', trace.id)} style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:inherit" title={t('cv.openTrace')}>
-      <OutcomeTag x={trace} />
-      <span class="mono">{ms(trace.durationMs)}</span>
-      {trace.toolCalls ? <span class="s">{tn('cv.nTools', trace.toolCalls)}</span> : null}
-      {trace.guardEvents ? <Tag tone="gold">{tn('tr.nGuard', trace.guardEvents)}</Tag> : null}
-    </a>
   )
 }
 
@@ -246,30 +221,49 @@ function InspectForm({ app, id, onDone }: { app: ConsoleApplication; id: string;
     }
   }
   return (
-    <>
-      <Hero
-        title={t('cv.inspectTitle')}
-        sub={t('cv.inspectSub')}
-        actions={
-          <Btn kind="ghost" href={appHref(app.slug, 'conversations')}>
-            {t('tr.back')}
-          </Btn>
-        }
-      />
-      <Panel cls="disclaimer">
-        <p class="hint">{t('cv.inspectText')}</p>
-        <Field label={t('cv.inspectReason')}>
-          <textarea class="in" rows={3} maxLength={500} value={reason} placeholder={t('cv.inspectReasonPh')} onInput={(e) => setReason(e.currentTarget.value)} />
-        </Field>
-        <Btn kind="pri" disabled={!ok} busy={busy ? t('cv.inspecting') : false} onClick={() => void inspect()}>
-          {t('cv.inspect')}
-        </Btn>
-      </Panel>
-    </>
+    <Pane kind="main" label={t('cv.inspectTitle')}>
+      <div class="sheet">
+        <h2 style="margin-top:0">{t('cv.inspectTitle')}</h2>
+        <p class="lead">{t('cv.inspectSub')}</p>
+        <div style="margin-top:18px">
+          <Panel cls="disclaimer">
+            <p class="hint">{t('cv.inspectText')}</p>
+            <Field label={t('cv.inspectReason')}>
+              <textarea class="in" rows={3} maxLength={500} value={reason} placeholder={t('cv.inspectReasonPh')} onInput={(e) => setReason(e.currentTarget.value)} />
+            </Field>
+            <Btn kind="pri" disabled={!ok} busy={busy ? t('cv.inspecting') : false} onClick={() => void inspect()}>
+              {t('cv.inspect')}
+            </Btn>
+          </Panel>
+        </div>
+      </div>
+    </Pane>
   )
 }
 
-function ConversationView({ app, id, focus }: { app: ConsoleApplication; id: string; focus: string | null }) {
+interface Turn {
+  id: string
+  question: StoredMessage | null
+  answers: StoredMessage[]
+  trace: TraceSummary | undefined
+}
+
+/** The messages by turn: what the person wrote, then everything the agent showed in answer. */
+function turnsOf(c: AdminConversationDetail): Turn[] {
+  const traces = new Map((c.traces ?? []).map((x) => [x.id, x]))
+  const out: Turn[] = []
+  for (const m of c.messages) {
+    const last = out[out.length - 1]
+    const same = last && (m.turnId ? last.id === m.turnId : m.role === 'assistant')
+    // Between an agent's tools the service keeps the results as an empty message of the person: nothing was written.
+    if (m.role === 'user' && !m.text && !m.attachments?.length) continue
+    if (same && m.role === 'assistant') last.answers.push(m)
+    else out.push({ id: m.turnId ?? m.id, question: m.role === 'user' ? m : null, answers: m.role === 'user' ? [] : [m], trace: m.turnId ? traces.get(m.turnId) : undefined })
+  }
+  return out
+}
+
+function ConversationView({ app, id, focus, href, back }: { app: ConsoleApplication; id: string; focus: string | null; href: (turn?: string) => string; back: () => void }) {
   const api = forApp(app.id)
   const [inspected, setInspected] = useState<AdminConversationDetail | null>(null)
   const load = useLoad(async (): Promise<AdminConversationDetail | null> => {
@@ -281,202 +275,335 @@ function ConversationView({ app, id, focus }: { app: ConsoleApplication; id: str
       throw err
     }
   }, [app.id, id])
-  setTitle(t('cv.one'), app.name)
+  const c = load.data ?? inspected
+  if (c) return <Reading key={c.id} app={app} c={c} inspected={!!inspected} focus={focus} href={href} back={back} reload={load.reload} />
+  if (load.data === null) return <InspectForm app={app} id={id} onDone={setInspected} />
+  return (
+    <Pane kind="main" label={t('cv.one')}>
+      <Loads load={load} what={t('what.conversation')} panel={false}>
+        {() => null}
+      </Loads>
+    </Pane>
+  )
+}
+
+function Reading({ app, c, inspected, focus, href, back, reload }: { app: ConsoleApplication; c: AdminConversationDetail; inspected: boolean; focus: string | null; href: (turn?: string) => string; back: () => void; reload: () => Promise<void> }) {
+  const turns = useMemo(() => turnsOf(c), [c])
+  const notes = c.notes ?? []
+  const traced = turns.filter((x) => x.trace)
+  const [turnId, setTurnId] = useState(focus ?? traced[traced.length - 1]?.id ?? '')
+  useEffect(() => {
+    if (focus) setTurnId(focus)
+  }, [focus])
+  const at = turns.findIndex((x) => x.id === turnId)
+  const turn = turns[at] ?? null
+  const spans = useLoad(async (): Promise<TraceDetail | null> => (turn?.trace && !inspected ? forApp(app.id).admin.traces.get(turn.trace.id) : null), [app.id, turn?.id, inspected])
+  const trace = spans.data && spans.data.id === turn?.trace?.id ? spans.data : null
+  const steps = useMemo(() => stepsOf(trace), [trace])
+  const end = trace ? Math.max(1, trace.durationMs, ...steps.map((s) => s.span.start + s.span.ms)) : 1
+  const follow = useRef(false)
+  const clock = useClock(end, turnId, () => {
+    // The replay goes on with the next turn.
+    const next = turns.slice(at + 1).find((x) => x.trace)
+    if (next) setTurnId(next.id)
+    return !!next
+  })
+  const { step, pick } = useStep(steps, clock, turnId)
+  useKeys(trace ? replayKeys(clock) : {})
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (clock.playing) follow.current = true
+    if (follow.current) box.current?.querySelector('.turn.on')?.scrollIntoView({ block: 'end', behavior: clock.playing ? 'auto' : 'smooth' })
+    if (!clock.playing) follow.current = false
+  }, [clock.playing, step?.id, turnId])
   const remove = async (noteId: string) => {
     try {
-      await api.admin.conversations.deleteNote(id, noteId)
-      await load.reload()
+      await forApp(app.id).admin.conversations.deleteNote(c.id, noteId)
+      await reload()
     } catch (err) {
       toast(t('cv.notDeleted'), describe(err), null)
     }
   }
+  const tryAgain = turn?.question ? `#/playground?${new URLSearchParams({ app: app.slug, agent: c.agent, say: turn.question.text }).toString()}` : null
   return (
-    <Loads load={load} what={t('what.conversation')}>
-      {(loaded: AdminConversationDetail | null) => {
-        const c = loaded ?? inspected
-        if (!c) return <InspectForm app={app} id={id} onDone={setInspected} />
-        const traces = new Map((c.traces ?? []).map((x) => [x.id, x]))
-        const notes = c.notes ?? []
-        const shown = new Set<string>()
-        return (
-          <>
-            <Hero
-              title={c.title}
-              sub={inspected ? t('cv.inspectedSub', { subject: c.subject }) : t('cv.oneSub', { agent: c.agent, version: c.agentVersion, subject: c.subject })}
-              actions={
-                <>
-                  {inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}
-                  <Btn kind="ghost" href={appHref(app.slug, 'conversations')}>
-                    {t('tr.back')}
-                  </Btn>
-                </>
-              }
-            />
-            <div class="grid g-21">
-              <Panel title={t('cv.thread')}>
-                <div class="thread" style="min-height:0">
-                  {c.messages.map((m) => {
-                    const trace = m.turnId && !shown.has(m.turnId) && m.role === 'assistant' ? traces.get(m.turnId) : undefined
-                    if (trace) shown.add(trace.id)
-                    const turnNotes = trace ? notes.filter((n) => n.turnId === trace.id) : []
-                    return (
-                      <div key={m.id} style={{ display: 'contents' }}>
-                        <div class={`msg ${m.role === 'user' ? 'me' : 'ai'}`} style={{ whiteSpace: 'pre-wrap', outline: m.role === 'assistant' && m.turnId && m.turnId === focus ? '2px solid var(--vi)' : undefined }}>
-                          <Shown m={m} />
-                          {m.interrupted ? <div class="s">{t('cv.interrupted')}</div> : null}
-                        </div>
-                        {m.role === 'assistant' && (trace || m.feedback != null) ? (
-                          <div class="who" style="flex-wrap:wrap">
-                            {trace ? <TurnTrace app={app} trace={trace} /> : null}
-                            {trace ? (
-                              <a class="s" href={`${appHref(app.slug, 'conversations', c.id)}?turn=${encodeURIComponent(trace.id)}`}>
-                                {t('cv.noteThis')}
-                              </a>
-                            ) : null}
-                            {m.feedback != null ? <Tag tone={m.feedback > 0 ? 'ok' : 'bad'}>{m.feedback > 0 ? t('tr.fb.upShort') : t('tr.fb.downShort')}</Tag> : null}
-                            {turnNotes.map((n) => (
-                              <Tag key={n.id} tone="vi" title={n.note || undefined}>
-                                {n.label ? labelText(n.label) : t('cv.noteTag')}
-                              </Tag>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    )
-                  })}
-                </div>
-              </Panel>
-              {inspected ? null : (
-                <div class="grid" style="gap:16px">
-                  <Panel title={t('cv.review')}>
-                    <p class="hint" style="margin:0 0 12px">{t('cv.reviewHint')}</p>
-                    <NoteForm app={app} conversation={c.id} turnId={focus && traces.has(focus) ? focus : null} onAdded={load.reload} />
-                    {focus && traces.has(focus) ? <p class="hint">{t('cv.onTurn')}</p> : null}
-                  </Panel>
-                  <Panel title={t('cv.notes')} actions={<Tag>{num(notes.length)}</Tag>}>
-                    {notes.length ? (
-                      notes.map((n) => (
-                        <div key={n.id} class="opt">
-                          <div class="t">
-                            {n.label ? <Tag tone="vi">{labelText(n.label)}</Tag> : null} <b>{n.note}</b>
-                            <small>
-                              {n.author} · {ago(n.createdAt)}
-                              {n.turnId ? ` · ${t('cv.onATurn')}` : ''}
-                            </small>
-                          </div>
-                          {app.role !== 'viewer' ? (
-                            <Btn sm kind="ghost" onClick={() => void remove(n.id)}>
-                              {t('cv.delete')}
-                            </Btn>
-                          ) : null}
-                        </div>
-                      ))
-                    ) : (
-                      <p class="hint">{t('cv.noNotes')}</p>
-                    )}
-                  </Panel>
-                </div>
-              )}
-            </div>
-          </>
-        )
-      }}
-    </Loads>
+    <>
+      <Pane
+        kind="main"
+        label={c.title}
+        cls="replay"
+        foot={trace && steps.length ? <Timeline clock={clock} spans={steps} selected={step?.id ?? null} onSelect={pick} before={traced.length > 1 ? <span class="of">{t('cv.turnOf', { n: traced.findIndex((x) => x.id === turnId) + 1, total: traced.length })}</span> : null} /> : null}
+      >
+        <div class="sheet talk" ref={box}>
+          <Back onClick={back} label={t('td.back')} />
+          <div class="sheet-h">
+            <Orb name={c.agent} size={36} />
+            <span>
+              <b>{c.agent}</b>
+              {t('cv.with', { version: c.agentVersion.slice(0, 7), subject: c.subject })}
+            </span>
+            <span class="x">{inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}</span>
+          </div>
+          {turns.map((x, i) => {
+            const on = x.id === turnId
+            // While a turn is replayed the ones after it have not happened yet.
+            if (!clock.over && i > at && at >= 0) return null
+            return (
+              <TurnBlock
+                key={x.id}
+                app={app}
+                agent={c.agent}
+                turn={x}
+                on={on}
+                live={on && !clock.over ? { now: clock.now, trace } : null}
+                notes={notes.filter((n) => n.turnId === x.id)}
+                pick={() => {
+                  if (!x.trace || on) return
+                  history.replaceState(null, '', href(x.id))
+                  setTurnId(x.id)
+                }}
+                onTool={(k) => {
+                  const s = steps.filter((y) => y.span.kind === 'tool')[k]
+                  if (s) pick(s.span.id)
+                }}
+              />
+            )
+          })}
+        </div>
+      </Pane>
+      {inspected ? null : (
+        <Pane kind="side" label={t('cv.review')}>
+          <TopActions>
+            {tryAgain ? (
+              <Btn sm href={tryAgain}>
+                <Icon name="redo" />
+                {t('cv.tryAgain')}
+              </Btn>
+            ) : null}
+          </TopActions>
+          {turn?.trace ? <TurnFacts app={app} x={turn.trace} /> : null}
+          {step ? <StepPanel span={step} /> : null}
+          <Part title={t('cv.notes')} aside={notes.length ? num(notes.length) : null}>
+            <Notes notes={notes} can={app.role !== 'viewer'} remove={remove} />
+            <NoteForm app={app} conversation={c.id} turnId={turn?.trace ? turn.id : null} onAdded={reload} />
+            <p class="hint">{t(turn?.trace ? 'cv.onTurn' : 'cv.reviewHint')}</p>
+          </Part>
+        </Pane>
+      )}
+    </>
+  )
+}
+
+function TurnFacts({ app, x }: { app: ConsoleApplication; x: TraceSummary }) {
+  return (
+    <Part
+      title={t('tr.kind.turn')}
+      aside={
+        <a class="lnk" href={appHref(app.slug, 'traces', x.id)} title={t('cv.openTrace')}>
+          {t('tr.trace')}
+          <Icon name="chev" />
+        </a>
+      }
+    >
+      <dl class="facts">
+        <div>
+          <dt>{t('tr.outcome')}</dt>
+          <dd>
+            <OutcomeTag x={x} />
+          </dd>
+        </div>
+        <div>
+          <dt>{t('tr.duration')}</dt>
+          <dd>{ms(x.durationMs)}</dd>
+        </div>
+        <div>
+          <dt>{t('tr.firstToken')}</dt>
+          <dd>{ms(x.firstTokenMs)}</dd>
+        </div>
+        {x.guardEvents ? (
+          <div>
+            <dt>{t('rp.guard')}</dt>
+            <dd>
+              <Tag tone="gold">{tn('tr.nGuard', x.guardEvents)}</Tag>
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+    </Part>
+  )
+}
+
+function Notes({ notes, can, remove }: { notes: ReviewNote[]; can: boolean; remove: (id: string) => Promise<void> }) {
+  if (!notes.length) return null
+  return (
+    <ul class="notes">
+      {notes.map((n) => (
+        <li key={n.id}>
+          <p>
+            {n.label ? <Tag tone="vi">{labelText(n.label)}</Tag> : null} {n.note}
+          </p>
+          <small>
+            {n.author}, {ago(n.createdAt)}
+            {n.turnId ? `, ${t('cv.onATurn')}` : ''}
+            {can ? (
+              <button type="button" class="lnk" onClick={() => void remove(n.id)}>
+                {t('cv.delete')}
+              </button>
+            ) : null}
+          </small>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** A question and its answer. While it is replayed (`live`) it shows what the person saw at that moment. */
+function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: ConsoleApplication; agent: string; turn: Turn; on: boolean; live: { now: number; trace: TraceDetail | null } | null; notes: ReviewNote[]; pick: () => void; onTool: (k: number) => void }) {
+  const parts = turn.answers.flatMap((m) => shownParts(m))
+  const seen = live
+    ? seenAt(
+        parts.map((e) => ({ kind: e.type === 'text' ? 'text' : e.type === 'tool' ? 'tool' : 'other', length: e.type === 'text' ? e.delta.length : 0 })),
+        live.trace?.spans ?? [],
+        live.now,
+        false,
+      )
+    : null
+  const feedback = turn.answers.find((m) => m.feedback != null)?.feedback
+  return (
+    <div class={`turn ${on ? 'on' : ''}`} onClick={pick}>
+      {turn.question ? (
+        <p class="said">
+          {turn.question.text}
+          {turn.question.attachments?.map((a) => (
+            <small key={a.id}>{a.name}</small>
+          ))}
+        </p>
+      ) : null}
+      {turn.answers.length ? (
+        <div class="reply">
+          <Orb name={agent} size={28} state={live ? 'working' : 'idle'} />
+          <div>
+            <Parts parts={parts} seen={seen} onTool={on ? onTool : undefined} />
+            {turn.answers.some((m) => m.interrupted) ? <small class="s">{t('cv.interrupted')}</small> : null}
+            {!live && (feedback != null || notes.length) ? (
+              <p class="marks">
+                {feedback != null ? (
+                  <span class={feedback > 0 ? 'ok' : 'bad'}>
+                    <Icon name={feedback > 0 ? 'thumbup' : 'thumbdown'} />
+                    {t(feedback > 0 ? 'tr.fb.up' : 'tr.fb.down')}
+                  </span>
+                ) : null}
+                {notes.map((n) => (
+                  <Tag key={n.id} tone="vi" title={n.note || undefined}>
+                    {n.label ? labelText(n.label) : t('cv.noteTag')}
+                  </Tag>
+                ))}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
 /**
- * What the person was shown with a stored message, in the order it was shown: the text, the tools that ran, charts,
- * questions, confirmations and errors, then the sources it cited. A message stored before ordered parts shows its text,
- * then its events.
+ * What the person was shown, in the order it was shown: the text, the tools that ran, charts, questions, confirmations
+ * and errors, then the sources it cited. `seen` cuts it at a moment of the replay.
  */
-function Shown({ m }: { m: StoredMessage }) {
-  const parts = shownParts(m)
-  const cites: Citation[] = []
-  const out = parts.map((e, i) => {
+function Parts({ parts, seen, onTool }: { parts: EvokaiEvent[]; seen: Seen | null; onTool?: (k: number) => void }) {
+  const cites: Citation[] = parts.filter((e) => e.type === 'citation').map((e) => e as unknown as Citation)
+  const byIndex = new Map(cites.map((c) => [c.index, c]))
+  let texts = 0
+  let tools = 0
+  // Nothing after the first thing not shown yet.
+  let cut = false
+  const out: ComponentChildren[] = []
+  parts.forEach((e, i) => {
+    if (cut) return
     switch (e.type) {
-      case 'text':
-        return <span key={i}>{e.delta}</span>
+      case 'text': {
+        const n = seen ? (seen.chars[texts] ?? 0) : e.delta.length
+        texts++
+        if (n < e.delta.length) cut = true
+        if (n) out.push(<Markdown key={i} text={e.delta.slice(0, n)} cites={byIndex} />)
+        break
+      }
+      case 'tool': {
+        const k = tools++
+        const st = seen ? (seen.tools[k] ?? null) : 'end'
+        if (!st) {
+          cut = true
+          break
+        }
+        const failed = e.status === 'error' && st === 'end'
+        out.push(
+          <button key={i} type="button" class={`chip ${failed ? 'bad' : ''}`} title={t(`cv.tool.${e.status}`, { name: e.name })} disabled={!onTool} onClick={() => onTool?.(k)}>
+            {st === 'run' ? <Motes /> : <Icon name={failed ? 'x' : e.status === 'done' ? 'check' : 'pause'} />}
+            {e.name}
+            {e.args ? <code>{JSON.stringify(e.args)}</code> : null}
+          </button>,
+        )
+        break
+      }
       case 'reasoning':
-        return (
+        out.push(
           <details key={i} class="pgreason">
             <summary>{t('cv.reasoning')}</summary>
             <div>{e.delta}</div>
-          </details>
+          </details>,
         )
-      case 'tool':
-        return (
-          <div key={i}>
-            <Tag tone={e.status === 'error' ? 'bad' : undefined}>{t(`cv.tool.${e.status}`, { name: e.name })}</Tag>
-            {e.args ? <code class="toolargs">{JSON.stringify(e.args)}</code> : null}
-          </div>
-        )
+        break
       case 'client_tool': {
         const status = e.status ?? (e.wait ? 'start' : 'done')
-        return (
-          <div key={i}>
-            <Tag tone={status === 'error' ? 'bad' : undefined}>{t(`cv.clientTool.${status}`, { name: e.name })}</Tag>
-          </div>
+        out.push(
+          <span key={i} class={`chip ${status === 'error' ? 'bad' : ''}`} title={t(`cv.clientTool.${status}`, { name: e.name })}>
+            <Icon name={status === 'error' ? 'x' : status === 'done' ? 'check' : 'pause'} />
+            {e.name}
+          </span>,
         )
+        break
       }
       case 'chart':
-        return <Visual key={i} v={{ chart: e.chart }} />
+        out.push(<Visual key={i} v={{ chart: e.chart }} />)
+        break
       case 'diagram':
-        return <Visual key={i} v={{ diagram: e.diagram }} />
+        out.push(<Visual key={i} v={{ diagram: e.diagram }} />)
+        break
       case 'ask':
-        return (
-          <div key={i} class="s">
-            {t('cv.asked', { question: `${e.question} (${(e.options ?? []).join(', ')})` })}
-          </div>
-        )
+        out.push(<Aside key={i}>{t('cv.asked', { question: `${e.question} (${(e.options ?? []).join(', ')})` })}</Aside>)
+        break
       case 'confirm':
-        return (
-          <div key={i} class="s">
-            {t('cv.confirmAsked', { items: (e.items ?? []).join('; ') })}
-          </div>
-        )
+        out.push(<Aside key={i}>{t('cv.confirmAsked', { items: (e.items ?? []).join('; ') })}</Aside>)
+        break
       case 'confirmed':
-        return (
-          <div key={i} class="s">
-            {e.approve ? t('cv.confirmed') : t('cv.refused')}
-          </div>
-        )
+        out.push(<Aside key={i}>{e.approve ? t('cv.confirmed') : t('cv.refused')}</Aside>)
+        break
       case 'navigate':
-        return (
-          <div key={i} class="s">
-            {t('pg.navigate', { path: e.path })}
-          </div>
-        )
+        out.push(<Aside key={i}>{t('pg.navigate', { path: e.path })}</Aside>)
+        break
       case 'connect':
-        return (
-          <div key={i} class="s">
-            {t('cv.connectAsked', { title: e.title || e.provider })}
-          </div>
-        )
+        out.push(<Aside key={i}>{t('cv.connectAsked', { title: e.title || e.provider })}</Aside>)
+        break
       case 'handoff':
-        return (
-          <div key={i} class="s">
-            {t('cv.handedOff', { title: e.title || e.to })}
-          </div>
-        )
+        out.push(<Aside key={i}>{t('cv.handedOff', { title: e.title || e.to })}</Aside>)
+        break
       case 'error':
-        return (
-          <div key={i} class="s bad">
+        out.push(
+          <Aside key={i} bad>
             {e.message}
-          </div>
+          </Aside>,
         )
-      case 'citation':
-        cites.push(e as unknown as Citation)
-        return null
-      default:
-        return null
+        break
     }
   })
-  if (!out.some(Boolean)) return <span class="s">{t('cv.noText')}</span>
+  if (seen && cut) out.push(<Motes key="wait" />)
+  if (!out.length) return seen ? <Motes /> : <span class="s">{t('cv.noText')}</span>
   return (
     <>
       {out}
-      <Sources cites={cites} all />
+      {seen ? null : <Sources cites={cites} all />}
     </>
   )
 }
+
+const Aside = ({ children, bad }: { children: ComponentChildren; bad?: boolean }) => <p class={`aside ${bad ? 'bad' : ''}`}>{children}</p>

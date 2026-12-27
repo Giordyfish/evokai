@@ -61,6 +61,9 @@ export function adminPages(me: ConsoleMe): Array<{ id: 'server' | 'rules'; views
 const ADMIN: string[] = ['health', 'usage', 'access', 'policy', 'modules', 'assistant']
 export const isAdmin = (view: string): view is AdminView => ADMIN.includes(view)
 
+/** Pages that keep their list beside the item: opening another item does not load the page again. */
+export const LISTED: ReadonlySet<Tab> = new Set<Tab>(['conversations', 'traces', 'workflows'])
+
 /**
  * Whether a page is a workspace: panes that fill the window and scroll on their own, instead of one page that
  * scrolls. The sidebar folds to its icons on the densest ones unless the person chose otherwise.
@@ -70,9 +73,9 @@ export function workspace(r: Route): 'no' | 'yes' | 'dense' {
   if (r.view !== 'app') return 'no'
   if (r.tab === 'overview' || r.tab === 'approvals') return 'yes'
   if (r.tab === 'conversations') return 'dense'
-  if (r.tab === 'traces') return r.id ? 'dense' : 'no'
+  if (r.tab === 'traces') return r.id || r.q.get('view') !== 'versions' ? 'dense' : 'no'
   if (r.tab === 'agents') return r.id ? 'dense' : 'no'
-  if (r.tab === 'workflows') return r.id ? 'yes' : 'no'
+  if (r.tab === 'workflows') return 'dense'
   return 'no'
 }
 

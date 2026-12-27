@@ -48,7 +48,7 @@ import { States } from './pages/States'
 import { AppUsage, AllUsage } from './pages/Usage'
 import { moduleOf, moduleOn, proxyReader } from './moduleSwitch'
 import { appHref, go, type Route, type Tab, useConsole } from './state'
-import { adminLabel, adminPages, areaLabel, areaOf, AREAS, type AreaId, isAdmin, SETTINGS, tabCounts, tabLabel, workspace } from './nav'
+import { adminLabel, adminPages, areaLabel, areaOf, AREAS, type AreaId, isAdmin, LISTED, SETTINGS, tabCounts, tabLabel, workspace } from './nav'
 import { t, tn } from './i18n'
 import { toggleTheme, useDark } from './theme'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
@@ -89,7 +89,7 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
       case 'knowledge':
         return <Knowledge app={app} id={id} />
       case 'workflows':
-        return <Workflows app={app} id={id} />
+        return <Workflows app={app} id={id} q={route.q} />
       case 'approvals':
         return <Approvals app={app} />
       case 'keys':
@@ -304,7 +304,9 @@ export function Shell({ route }: { route: Route }) {
     '-',
     { label: t('shell.signOut'), icon: 'out', onClick: signOut },
   ]
-  const key = route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : route.view
+  // A page with its list beside the item keeps the list when another item is opened.
+  const listed = route.view === 'app' && LISTED.has(route.tab)
+  const key = route.view === 'app' ? `${route.app}/${route.tab}/${listed ? '' : route.id}` : route.view
 
   const sub =
     area?.id === 'settings' && app ? (
@@ -447,7 +449,7 @@ function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplic
   if (route.view === 'app') {
     const area = areaOf(route.tab)
     if (!app) path.push([t('page.notFound')])
-    else if (route.id) {
+    else if (route.id && !LISTED.has(route.tab)) {
       path.push([tabLabel(route.tab), appHref(app.slug, route.tab)])
       path.push([
         route.id === 'new'
