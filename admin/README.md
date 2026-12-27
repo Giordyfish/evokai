@@ -10,6 +10,21 @@ npm test
 npm run build      # to admin/dist, which the service serves
 ```
 
+## How it is organised
+
+`src/nav.ts` says where each page is listed: an application is seven areas (Today, Conversations, Agents, Workflows,
+Resources, Usage, Settings), each with its pages side by side, and the server has the applications, the gateways and
+the proxy, and its administration. The addresses do not follow the areas: a page that moves to another area keeps its
+own.
+
+- `src/shell.tsx` draws the sidebar and the top bar. A page puts its own title, switch and buttons in the top bar with
+  `TopInfo` and `TopActions` (`src/panes.tsx`).
+- `src/panes.tsx` draws the workspaces: a list, the item and its details side by side, each with its own scroll. On a
+  phone the list and the item take turns. J and K move along a list.
+- `src/talk.tsx` is the live conversation of the playground and of the agent's page, `src/replay.tsx` the timeline of a
+  turn, `src/graph.ts` the places of a workflow's steps.
+- `src/styles.css` holds the tokens and the shared pieces, `src/workspace.css` the workspaces.
+
 ## Languages
 
 The console speaks English and Italian. It follows the browser (any `it*` language is Italian, anything else

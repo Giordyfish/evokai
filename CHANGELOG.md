@@ -8,6 +8,38 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Chat component, small mode: the panel closed and the agent beside its orb, with a bubble that shows the answer being
+  written and takes its confirmations and questions, and one line to ask again. The page stays in view while the agent
+  works on it. It opens from the closed launcher, from the panel's minimize button or with `minimize()`; events
+  `evokai-small`. An answer that ends while the panel is closed leaves a dot on the launcher.
+- Chat component, shapes of the panel: `layout` is `float` (as before), `side` (as tall as the window; the page makes
+  room with `--evokai-chat-space`) or `wide`. The person changes it from the menu and this browser remembers it;
+  `layout-switch="off"` keeps yours.
+- Chat component, the page under the chat: `highlight(target, label)` marks a place on the page; with `page-tools` the
+  component answers two client tools, `read_page` and `show_on_page`, that an agent declares
+  ([the page tools](docs/client-tools.md#the-page-tools)); with `ask-selection` a text selected on the page goes in the
+  question as a quote. All three are off until you turn them on. An answer can be copied.
+- Chat component: `greeting`, and `--evokai-launcher-bottom` and `--evokai-launcher-side` to move the launcher.
+- Console: a replay of each turn. A conversation shows the timeline of its model calls, tools and guard checks, which
+  plays the answer as it was written, and what each step received and returned.
+- Console: an agent is tried beside its definition while it is edited, with its test cases at the foot of the page; an
+  answer can be saved as a test case. Workflows are drawn as a graph.
+- Console assistant: it works beside the page, reads the page the person is on, marks the place it speaks about, and
+  takes a question about a selected text.
+
+### Changed
+
+- Console: a new interface, in the light and dark theme, on a computer and on a phone. An application has seven areas
+  (Today, Conversations, Agents, Workflows, Resources, Usage, Settings) in place of one long list of pages, with a
+  list, the item and its details side by side. Today holds what waits for a decision and what needs fixing. The
+  server's own pages are under Administration, the gateways and the proxy under Gateways. Every address works as
+  before, and so do the roles and what each may do. What to do: nothing.
+- Chat component: the closed launcher raises two actions, talk and small mode, on hover and keyboard focus, and the
+  panel has the shapes in its menu. What to do: nothing; `layout-switch="off"` takes the shapes away. The component
+  weighs about 9 KB more (58.4 KB with gzip).
+
 ## [0.15.0] - 2026-12-24
 
 ### Added
