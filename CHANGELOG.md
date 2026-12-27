@@ -40,7 +40,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   before, and so do the roles and what each may do. What to do: nothing.
 - Chat component: the closed launcher raises two actions, talk and small mode, on hover and keyboard focus, and the
   panel has the shapes in its menu. What to do: nothing; `layout-switch="off"` takes the shapes away. The component
-  weighs about 9 KB more (58.4 KB with gzip).
+  weighs 6.5 KB more (58.4 KB with gzip).
 
 ## [0.15.0] - 2026-12-24
 
