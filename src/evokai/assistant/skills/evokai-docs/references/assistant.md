@@ -193,8 +193,13 @@ gets what the agent said so far and the turn goes on in the playground. `try_age
 **It sees the page and moves it.** `read_page` returns the page the person is looking at: its path, title and visible
 text (up to 6,000 characters), so the assistant talks about the figures and names the person sees, as the page writes
 them. The text reaches the model as data, spotlighted like any tool result. `show_on_page` scrolls the page to a text
-it shows and highlights it for a moment (a figure lights up with its name), or scrolls by a screen, to the top or to
+it it shows and highlights it for a moment (a figure lights up with its name), or scrolls by a screen, to the top or to
 the bottom.
+
+**It works beside you.** The panel floats over the page, sits beside it (the console makes room) or opens wide, from
+its menu. In small mode the panel is closed and the answer, with its confirmations, comes in a bubble beside the
+mascot, so the page stays in full view while the assistant works on it. Voice starts from the mascot, on hover. Selecting
+a text of the page offers to ask about it.
 
 **Its figures come from the tools.** Its agent sets `client_tools.chart_from_tools`: every value of a chart must be a
 number an admin tool returned in the same turn (rounded as the chart writes it). A chart written from memory is

@@ -1,19 +1,24 @@
 /**
  * Traces: every turn and server run with its spans (model calls, tools, guard decisions, speech), filtered by agent,
- * version, person, outcome, guard, thumbs, speed and errors; one trace as a waterfall; and the versions of an agent
- * side by side. Usage is a share of the cap, never an amount.
+ * version, person, outcome, guard, thumbs, speed and errors; the one being read replays on its line of time; and the
+ * versions of an agent side by side. Usage is a share of the cap, never an amount.
  */
-import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 
-import type { ConsoleApplication, TraceDetail, TraceQuery, TraceSpan, TraceSummary, VersionStats } from '@client/core/types'
+import type { ConsoleApplication, TraceDetail, TraceQuery, TraceSummary, VersionStats } from '@client/core/types'
+import { Markdown } from '@ui/markdown'
 import { describe, forApp } from '../api'
 import { ago, dateTime, modelName, ms, sharePct } from '../format'
 import { Empty, toast } from '../magic'
+import { Orb } from '../orb'
+import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
+import { Pick } from '../pop'
+import { replayKeys, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
 import { appHref, go, setTitle, useLoad } from '../state'
-import { contentText, delta, labelText, layout, METRICS, outcomeLabel, outcomeTone, paramsOf, queryOf, SLOW, spanColor } from '../traces'
-import { Btn, Field, Hero, KV, Panel, Seg, Tag } from '../ui'
+import { delta, labelText, METRICS, outcomeLabel, outcomeTone, paramsOf, queryOf, SLOW } from '../traces'
+import { Btn, Field, Hero, Icon, Panel, Seg, Tag } from '../ui'
 import { Loads } from './common'
+import { Filters } from './shared'
 import { num, t, tn, type TextKey } from '../i18n'
 
 const OUTCOMES = ['end_turn', 'confirm', 'ask', 'limit', 'guard', 'max_steps', 'max_tokens', 'cancelled', 'model', 'internal', 'failed'] as const
@@ -26,32 +31,40 @@ export function OutcomeTag({ x }: { x: Pick<TraceSummary, 'status' | 'reason' | 
   )
 }
 
-const href = (app: ConsoleApplication, q: TraceQuery & { view?: string; a?: string; b?: string }) => {
+const href = (app: ConsoleApplication, q: TraceQuery & { view?: string; a?: string; b?: string }, id?: string) => {
   const p = paramsOf(q).toString()
-  return `${appHref(app.slug, 'traces')}${p ? `?${p}` : ''}`
+  return `${appHref(app.slug, 'traces', id)}${p ? `?${p}` : ''}`
+}
+
+function Views({ app, q, view }: { app: ConsoleApplication; q: URLSearchParams; view: 'turns' | 'versions' }) {
+  return (
+    <TopActions>
+      <span data-tour="traces-views">
+        <Seg
+          options={['turns', 'versions'] as const}
+          value={view}
+          labels={{ turns: t('tr.viewTurns'), versions: t('tr.viewVersions') }}
+          onChange={(v) => go(v === 'versions' ? href(app, { view: 'versions', agent: q.get('agent') ?? undefined } as TraceQuery) : href(app, {}))}
+        />
+      </span>
+    </TopActions>
+  )
 }
 
 export function Traces({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
-  if (id) return <TraceView app={app} id={id} />
-  const view = q.get('view') === 'versions' ? 'versions' : 'turns'
   setTitle(t('tab.traces'), app.name)
+  if (!id && q.get('view') === 'versions')
+    return (
+      <>
+        <Views app={app} q={q} view="versions" />
+        <Hero title={t('tr.viewVersions')} sub={t('ver.hint')} />
+        <Versions app={app} q={q} />
+      </>
+    )
   return (
     <>
-      <Hero
-        title={t('tab.traces')}
-        sub={t('tr.sub')}
-        actions={
-          <span data-tour="traces-views">
-            <Seg
-              options={['turns', 'versions'] as const}
-              value={view}
-              labels={{ turns: t('tr.viewTurns'), versions: t('tr.viewVersions') }}
-              onChange={(v) => go(v === 'versions' ? href(app, { view: 'versions', agent: q.get('agent') ?? undefined } as TraceQuery) : href(app, {}))}
-            />
-          </span>
-        }
-      />
-      {view === 'versions' ? <Versions app={app} q={q} /> : <TraceList app={app} q={q} />}
+      <Views app={app} q={q} view="turns" />
+      <TraceList app={app} id={id} q={q} />
     </>
   )
 }
@@ -60,7 +73,7 @@ function useAgents(app: ConsoleApplication) {
   return useLoad(async () => (await forApp(app.id).admin.agents.list()).map((a) => a.name), [app.id])
 }
 
-function TraceList({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) {
+function TraceList({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
   const api = forApp(app.id)
   const query = queryOf(q)
   const agents = useAgents(app)
@@ -84,286 +97,221 @@ function TraceList({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) 
     }
   }
   const dateIn = (v: string | Date | undefined) => (typeof v === 'string' ? v.slice(0, 10) : '')
+  const items = [...(load.data?.items ?? []), ...more]
+  const now = id ?? items[0]?.id ?? null
+  const one = (x: string) => href(app, query, x)
+  const move = (n: number) => {
+    const to = items[items.findIndex((x) => x.id === now) + n]
+    if (to) go(one(to.id))
+  }
+  useKeys({ j: () => move(1), k: () => move(-1) })
+  const { agent, outcome, feedback, ...rest } = query
   return (
-    <div class="grid" style="gap:16px">
-      <Panel tour="traces-filters" title={t('tr.filters')} actions={Object.keys(query).length ? <Btn sm kind="ghost" onClick={() => go(href(app, {}))}>{t('tr.clear')}</Btn> : undefined}>
-        <div class="grid g3" style="gap:0 14px">
-          <Field label={t('tr.agent')}>
-            <select class="in" value={query.agent ?? ''} onChange={(e) => set({ agent: e.currentTarget.value || undefined, version: undefined })}>
-              <option value="">{t('tr.any')}</option>
-              {(agents.data ?? []).map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
+    <Panes open={!!id}>
+      <Pane
+        kind="list"
+        label={t('tab.traces')}
+        tour="traces-list"
+        head={
+          <div class="fbar" data-tour="traces-filters">
+            <Pick
+              label={t('tr.agent')}
+              value={agent ?? ''}
+              options={[{ value: '', label: t('cv.allAgents') }, ...(agents.data ?? []).map((a) => ({ value: a, label: a, lead: <Orb name={a} size={18} /> }))]}
+              onChange={(v) => set({ agent: v || undefined, version: undefined })}
+            />
+            <Pick
+              label={t('tr.outcome')}
+              value={outcome ?? ''}
+              options={[{ value: '', label: t('tr.allOutcomes') }, ...OUTCOMES.map((o) => ({ value: o as string, label: outcomeLabel({ status: o, reason: o === 'failed' ? null : o }) }))]}
+              onChange={(v) => set({ outcome: v || undefined })}
+            />
+            <Filters active={Object.keys(rest).length + (feedback ? 1 : 0)} onClear={() => go(href(app, { agent, outcome }))}>
+              <Field label={t('tr.version')}>
+                <input class="in mono" value={query.version ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ version: e.currentTarget.value.trim() || undefined })} />
+              </Field>
+              <Field label={t('tr.subject')} hint={t('tr.subjectHint')}>
+                <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
+              </Field>
+              <Field label={t('tr.kind')}>
+                <select class="in" value={query.kind ?? ''} onChange={(e) => set({ kind: (e.currentTarget.value || undefined) as TraceQuery['kind'] })}>
+                  <option value="">{t('tr.any')}</option>
+                  <option value="turn">{t('tr.kind.turn')}</option>
+                  <option value="run">{t('tr.kind.run')}</option>
+                  <option value="eval">{t('tr.kind.eval')}</option>
+                  <option value="workflow">{t('tr.kind.workflow')}</option>
+                </select>
+              </Field>
+              <Field label={t('tr.slow')}>
+                <select class="in" value={String(query.minMs ?? 0)} onChange={(e) => set({ minMs: Number(e.currentTarget.value) || undefined })}>
+                  {SLOW.map((v) => (
+                    <option key={v} value={v}>
+                      {v ? t('tr.slowOver', { s: num(v / 1000) }) : t('tr.any')}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t('tr.from')}>
+                <input class="in" type="date" value={dateIn(query.from)} onChange={(e) => set({ from: e.currentTarget.value || undefined })} />
+              </Field>
+              <Field label={t('tr.to')}>
+                <input class="in" type="date" value={dateIn(query.to)} onChange={(e) => set({ to: e.currentTarget.value || undefined })} />
+              </Field>
+              <Field label={t('tr.feedback')}>
+                <select class="in" value={query.feedback ?? ''} onChange={(e) => set({ feedback: (e.currentTarget.value || undefined) as TraceQuery['feedback'] })}>
+                  <option value="">{t('tr.any')}</option>
+                  <option value="down">{t('tr.fb.down')}</option>
+                  <option value="up">{t('tr.fb.up')}</option>
+                  <option value="any">{t('tr.fb.any')}</option>
+                </select>
+              </Field>
+              <div class="flags">
+                <label class="affix">
+                  <input type="checkbox" checked={!!query.guard} onChange={(e) => set({ guard: e.currentTarget.checked || undefined })} />
+                  <span>{t('tr.onlyGuard')}</span>
+                </label>
+                <label class="affix">
+                  <input type="checkbox" checked={!!query.errors} onChange={(e) => set({ errors: e.currentTarget.checked || undefined })} />
+                  <span>{t('tr.onlyErrors')}</span>
+                </label>
+              </div>
+            </Filters>
+          </div>
+        }
+      >
+        <Loads load={load} what={t('what.traces')} panel={false}>
+          {(page) => (
+            <>
+              {items.map((x) => (
+                <Row
+                  key={x.id}
+                  on={x.id === now}
+                  href={one(x.id)}
+                  lead={<Orb name={x.agent} size={28} />}
+                  top={`${x.agent}, ${t(`tr.kind.${x.kind}` as TextKey).toLowerCase()}`}
+                  meta={
+                    <>
+                      {x.guardEvents ? <span class="warn">{Icon({ name: 'security' })}</span> : null}
+                      {x.feedback != null ? <span class={x.feedback > 0 ? 'ok' : 'bad'}>{Icon({ name: x.feedback > 0 ? 'thumbup' : 'thumbdown' })}</span> : null}
+                      <span title={dateTime(x.startedAt)}>{ago(x.startedAt)}</span>
+                    </>
+                  }
+                >
+                  <span class="rw-k">
+                    <i class={`dot ${outcomeTone(x)}`} />
+                    <span>{outcomeLabel(x)}</span>
+                    <small>
+                      {ms(x.durationMs)}
+                      {x.toolCalls ? `, ${tn('cv.nTools', x.toolCalls)}` : ''}
+                    </small>
+                  </span>
+                </Row>
               ))}
-            </select>
-          </Field>
-          <Field label={t('tr.version')}>
-            <input class="in mono" value={query.version ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ version: e.currentTarget.value.trim() || undefined })} />
-          </Field>
-          <Field label={t('tr.subject')} hint={t('tr.subjectHint')}>
-            <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
-          </Field>
-          <Field label={t('tr.outcome')}>
-            <select class="in" value={query.outcome ?? ''} onChange={(e) => set({ outcome: e.currentTarget.value || undefined })}>
-              <option value="">{t('tr.any')}</option>
-              {OUTCOMES.map((o) => (
-                <option key={o} value={o}>
-                  {outcomeLabel({ status: o, reason: o === 'failed' ? null : o })}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={t('tr.kind')}>
-            <select class="in" value={query.kind ?? ''} onChange={(e) => set({ kind: (e.currentTarget.value || undefined) as TraceQuery['kind'] })}>
-              <option value="">{t('tr.any')}</option>
-              <option value="turn">{t('tr.kind.turn')}</option>
-              <option value="run">{t('tr.kind.run')}</option>
-              <option value="eval">{t('tr.kind.eval')}</option>
-              <option value="workflow">{t('tr.kind.workflow')}</option>
-            </select>
-          </Field>
-          <Field label={t('tr.slow')}>
-            <select class="in" value={String(query.minMs ?? 0)} onChange={(e) => set({ minMs: Number(e.currentTarget.value) || undefined })}>
-              {SLOW.map((v) => (
-                <option key={v} value={v}>
-                  {v ? t('tr.slowOver', { s: num(v / 1000) }) : t('tr.any')}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={t('tr.from')}>
-            <input class="in" type="date" value={dateIn(query.from)} onChange={(e) => set({ from: e.currentTarget.value || undefined })} />
-          </Field>
-          <Field label={t('tr.to')}>
-            <input class="in" type="date" value={dateIn(query.to)} onChange={(e) => set({ to: e.currentTarget.value || undefined })} />
-          </Field>
-          <Field label={t('tr.feedback')}>
-            <select class="in" value={query.feedback ?? ''} onChange={(e) => set({ feedback: (e.currentTarget.value || undefined) as TraceQuery['feedback'] })}>
-              <option value="">{t('tr.any')}</option>
-              <option value="down">{t('tr.fb.down')}</option>
-              <option value="up">{t('tr.fb.up')}</option>
-              <option value="any">{t('tr.fb.any')}</option>
-            </select>
-          </Field>
-        </div>
-        <div class="flags">
-          <label class="affix">
-            <input type="checkbox" checked={!!query.guard} onChange={(e) => set({ guard: e.currentTarget.checked || undefined })} />
-            <span>{t('tr.onlyGuard')}</span>
-          </label>
-          <label class="affix">
-            <input type="checkbox" checked={!!query.errors} onChange={(e) => set({ errors: e.currentTarget.checked || undefined })} />
-            <span>{t('tr.onlyErrors')}</span>
-          </label>
-        </div>
-      </Panel>
-      <Loads load={load} what={t('what.traces')}>
-        {(page) => {
-          const items = [...page.items, ...more]
-          return (
-            <Panel cls="flat" tour="traces-list">
-              {items.length ? (
-                <div class="wx">
-                  <table class="tbl">
-                    <thead>
-                      <tr>
-                        <th>{t('tr.when')}</th>
-                        <th>{t('tr.agent')}</th>
-                        <th>{t('tr.outcome')}</th>
-                        <th class="r">{t('tr.duration')}</th>
-                        <th class="r">{t('tr.firstToken')}</th>
-                        <th>{t('tr.model')}</th>
-                        <th class="r">{t('tr.tools')}</th>
-                        <th>{t('tr.signals')}</th>
-                        <th>{t('tr.person')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((x) => (
-                        <tr key={x.id} data-go onClick={() => go(appHref(app.slug, 'traces', x.id))}>
-                          <td class="s" title={dateTime(x.startedAt)}>
-                            {ago(x.startedAt)}
-                          </td>
-                          <td>
-                            <b>{x.agent}</b>
-                            <div class="s">
-                              <code>{x.version}</code> · {t(`tr.kind.${x.kind}` as TextKey)}
-                              {x.mode === 'voice' ? ` · ${t('tr.voice')}` : ''}
-                            </div>
-                          </td>
-                          <td>
-                            <OutcomeTag x={x} />
-                          </td>
-                          <td class="num">{ms(x.durationMs)}</td>
-                          <td class="num">{x.firstTokenMs == null ? '-' : ms(x.firstTokenMs)}</td>
-                          <td class="s" title={x.model ?? undefined}>
-                            {x.model ? modelName(x.model) : '-'}
-                            {x.fallback ? (
-                              <>
-                                {' '}
-                                <Tag tone="warn">{t('tr.fallback')}</Tag>
-                              </>
-                            ) : null}
-                          </td>
-                          <td class="num">
-                            {x.toolCalls}
-                            {x.toolErrors ? <div class="s">{t('tr.nErrors', { n: x.toolErrors })}</div> : null}
-                          </td>
-                          <td>
-                            <span style="display:flex;gap:4px;flex-wrap:wrap">
-                              {x.guardEvents ? <Tag tone="gold">{tn('tr.nGuard', x.guardEvents)}</Tag> : null}
-                              {x.feedback != null ? <Tag tone={x.feedback > 0 ? 'ok' : 'bad'}>{x.feedback > 0 ? t('tr.fb.upShort') : t('tr.fb.downShort')}</Tag> : null}
-                              {x.error ? <Tag tone="bad">{t('tr.error')}</Tag> : null}
-                            </span>
-                          </td>
-                          <td class="s mono" title={t('tr.subjectKeyTitle')}>
-                            {x.subjectKey}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {next ? (
-                    <div style="padding:12px;text-align:center">
-                      <Btn sm onClick={() => void loadMore()}>
-                        {t('audit.loadMore')}
-                      </Btn>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <Empty k="ember">
-                  <b>{t('tr.none')}</b>
-                  <br />
-                  {page.storage === 'external' ? t('tr.noneExternal') : t('tr.noneText')}
-                </Empty>
-              )}
-            </Panel>
-          )
-        }}
-      </Loads>
-    </div>
+              {!items.length ? <p class="lgroup">{page.storage === 'external' ? t('tr.noneExternal') : t('tr.none')}</p> : null}
+              {next ? (
+                <p style="padding:10px;text-align:center">
+                  <Btn sm onClick={() => void loadMore()}>
+                    {t('audit.loadMore')}
+                  </Btn>
+                </p>
+              ) : null}
+            </>
+          )}
+        </Loads>
+      </Pane>
+      {now ? (
+        <TraceView key={now} app={app} id={now} back={() => go(href(app, query))} />
+      ) : (
+        <Pane kind="main" label={t('tr.trace')}>
+          {load.data ? (
+            <Empty k="ember">
+              <b>{t('tr.none')}</b>
+              <br />
+              {load.data.storage === 'external' ? t('tr.noneExternal') : t('tr.noneText')}
+            </Empty>
+          ) : null}
+        </Pane>
+      )}
+    </Panes>
   )
 }
 
-// one trace
+/** One trace: its figures, what came in and went out, its steps on the line of time, the step being read. */
+function TraceView({ app, id, back }: { app: ConsoleApplication; id: string; back: () => void }) {
+  const load = useLoad(() => forApp(app.id).admin.traces.get(id), [app.id, id])
+  const x = load.data
+  if (!x)
+    return (
+      <Pane kind="main" label={t('tr.trace')}>
+        <Loads load={load} what={t('what.trace')} panel={false}>
+          {() => null}
+        </Loads>
+      </Pane>
+    )
+  return <OneTrace app={app} x={x} back={back} />
+}
 
-const AXIS = 4
+/** The last thing said in a kept content: the person's message, the agent's answer. */
+function lastText(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return lastText(v[v.length - 1])
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return lastText(o.text ?? o.content ?? o.parts ?? '')
+  }
+  return ''
+}
 
-function Waterfall({ spans, selected, onSelect }: { spans: TraceSpan[]; selected: string | null; onSelect: (id: string) => void }) {
-  const placed = layout(spans)
-  const total = Math.max(1, ...spans.map((s) => s.start + s.ms))
+function OneTrace({ app, x, back }: { app: ConsoleApplication; x: TraceDetail; back: () => void }) {
+  const steps = useMemo(() => stepsOf(x), [x])
+  const clock = useClock(Math.max(1, x.durationMs, ...steps.map((s) => s.span.start + s.span.ms)), x.id)
+  const { step, pick } = useStep(steps, clock, x.id)
+  useKeys(replayKeys(clock))
+  const root = x.spans.find((s) => !s.parent) ?? x.spans[0]
+  const input = lastText(root?.content?.input)
+  const output = lastText(root?.content?.output)
   return (
     <>
-      <div class="wf" style="display:grid;grid-template-columns:200px minmax(0,1fr);gap:8px;padding:0 0 6px">
-        <span />
-        <span class="s mono" style="display:flex;justify-content:space-between;margin-right:58px;font-size:11px;color:var(--mu)">
-          {Array.from({ length: AXIS + 1 }, (_, i) => (
-            <span key={i}>{ms((total * i) / AXIS)}</span>
-          ))}
-        </span>
-      </div>
-      <ol class="wf" role="list">
-        {placed.map(({ span: s, depth, left, width }) => (
-          <li
-            key={s.id}
-            style={{ gridTemplateColumns: '200px minmax(0,1fr)', cursor: 'pointer', background: selected === s.id ? 'var(--vis)' : undefined, borderRadius: 'var(--r-xs)' }}
-            onClick={() => onSelect(s.id)}
-            aria-current={selected === s.id ? 'true' : undefined}
-          >
-            <span class="ty" style={{ paddingLeft: `${depth * 14}px`, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: spanColor(s) }} title={s.name}>
-              {s.name}
+      <Pane kind="main" label={t('tr.trace')} cls="replay" foot={steps.length ? <Timeline clock={clock} spans={steps} selected={step?.id ?? null} onSelect={pick} /> : null}>
+        <div class="sheet">
+          <Back onClick={back} label={t('td.back')} />
+          <div class="sheet-h">
+            <Orb name={x.agent} size={36} state={clock.over ? 'idle' : 'working'} />
+            <span>
+              <b>{x.agent}</b>
+              {t(`tr.kind.${x.kind}` as TextKey)}, {x.version.slice(0, 7)}, {dateTime(x.startedAt)}
             </span>
-            <span class="lane">
-              <i style={{ left: `${left}%`, width: `${width}%`, background: spanColor(s), opacity: s.status === 'cancelled' ? 0.5 : 1 }} />
-              <span>{ms(s.ms)}</span>
+            <span class="x">
+              <OutcomeTag x={x} />
             </span>
-          </li>
-        ))}
-      </ol>
-    </>
-  )
-}
-
-function attrText(v: unknown): string {
-  if (typeof v === 'boolean') return v ? t('tr.yes') : t('tr.no')
-  if (typeof v === 'number') return num(v)
-  if (typeof v === 'string') return v
-  return JSON.stringify(v)
-}
-
-function SpanPanel({ span }: { span: TraceSpan }) {
-  const attrs = Object.entries(span.attrs ?? {})
-  const content = Object.entries(span.content ?? {})
-  return (
-    <Panel title={span.name} actions={<Tag tone={span.status === 'error' ? 'bad' : span.status === 'cancelled' ? '' : 'ok'}>{t(`tr.st.${span.status}` as TextKey)}</Tag>}>
-      <KV
-        rows={[
-          [t('tr.spanKind'), <code key="k">{span.kind}</code>],
-          [t('tr.startsAt'), ms(span.start)],
-          [t('tr.duration'), ms(span.ms)],
-          ...attrs.map(([k, v]) => [<code key={k}>{k}</code>, <span key={`${k}v`} class="mono" style="overflow-wrap:anywhere">{attrText(v)}</span>] as [ComponentChildren, ComponentChildren]),
-        ]}
-      />
-      {content.length ? (
-        content.map(([k, v]) => (
-          <div key={k} style="margin-top:12px">
-            <div class="hint">
-              <code>{k}</code>
-            </div>
-            <pre class="raw" style="max-height:280px">{Array.isArray(v) ? v.map(contentText).join('\n\n') : contentText(v)}</pre>
           </div>
-        ))
-      ) : (
-        <p class="hint">{t('tr.noContent')}</p>
-      )}
-    </Panel>
-  )
-}
-
-function TraceView({ app, id }: { app: ConsoleApplication; id: string }) {
-  const load = useLoad(() => forApp(app.id).admin.traces.get(id), [app.id, id])
-  const [selected, setSelected] = useState<string | null>(null)
-  setTitle(t('tr.trace'), app.name)
-  return (
-    <Loads load={load} what={t('what.trace')}>
-      {(x: TraceDetail) => {
-        const span = x.spans.find((s) => s.id === selected) ?? x.spans[0]
-        return (
-          <>
-            <Hero
-              title={
-                <>
-                  {x.agent} <small class="mono" style="font-size:18px;color:var(--mu)">{x.version}</small>
-                </>
-              }
-              sub={`${t(`tr.kind.${x.kind}` as TextKey)} · ${dateTime(x.startedAt)}`}
-              actions={
-                <>
-                  <Btn kind="ghost" href={appHref(app.slug, 'traces')}>
-                    {t('tr.back')}
-                  </Btn>
-                  {x.conversation?.readable ? (
-                    <Btn kind="pri" href={`${appHref(app.slug, 'conversations', x.conversation.id)}?turn=${encodeURIComponent(x.id)}`}>
-                      {t('tr.openConversation')}
-                    </Btn>
-                  ) : null}
-                </>
-              }
-            />
-            <div class="sum" style="margin-bottom:16px">
-              <div>
-                <dt>{t('tr.outcome')}</dt>
-                <dd>
-                  <OutcomeTag x={x} />
-                </dd>
-              </div>
+          {input || output ? (
+            <div class="turn on" style="margin-top:22px">
+              {input ? <p class="said">{input}</p> : null}
+              {output ? (
+                <div class="reply">
+                  <Orb name={x.agent} size={28} />
+                  <div>
+                    <Markdown text={output} />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <Part title={t('gen.facts')}>
+            <dl class="vals card">
               <div>
                 <dt>{t('tr.duration')}</dt>
                 <dd>
                   {ms(x.durationMs)}
                   <small>{t('tr.firstTokenIn', { t: x.firstTokenMs == null ? '-' : ms(x.firstTokenMs) })}</small>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('tr.model')}</dt>
+                <dd>
+                  {x.model ? modelName(x.model) : '-'}
+                  {x.fallback ? <small>{t('tr.fallback')}</small> : null}
                 </dd>
               </div>
               <div>
@@ -380,29 +328,45 @@ function TraceView({ app, id }: { app: ConsoleApplication; id: string }) {
                   <small>{t('tr.modelCalls', { n: x.modelCalls, tools: x.toolCalls })}</small>
                 </dd>
               </div>
-            </div>
-            <div class="grid g-21">
-              <Panel title={t('tr.waterfall')} actions={<Tag>{tn('tr.nSpans', x.spans.length)}</Tag>}>
-                <Waterfall spans={x.spans} selected={span?.id ?? null} onSelect={setSelected} />
-                <p class="hint">{x.content === 'none' ? t('tr.contentNone') : x.content === 'full' ? t('tr.contentFull') : t('tr.contentMasked')}</p>
-              </Panel>
-              <div class="grid" style="gap:16px">
-                {span ? <SpanPanel span={span} /> : null}
-                {x.notes.length ? (
-                  <Panel title={t('cv.notes')}>
-                    {x.notes.map((n) => (
-                      <p key={n.id} class="hint">
-                        {n.label ? <Tag tone="vi">{labelText(n.label)}</Tag> : null} {n.note} <span class="s">· {n.author}</span>
-                      </p>
-                    ))}
-                  </Panel>
-                ) : null}
+              <div>
+                <dt>{t('tr.person')}</dt>
+                <dd title={t('tr.subjectKeyTitle')}>
+                  <code>{x.subjectKey}</code>
+                </dd>
               </div>
+            </dl>
+          </Part>
+          {x.notes.length ? (
+            <Part title={t('cv.notes')}>
+              <ul class="notes">
+                {x.notes.map((n) => (
+                  <li key={n.id}>
+                    <p>
+                      {n.label ? <Tag tone="vi">{labelText(n.label)}</Tag> : null} {n.note}
+                    </p>
+                    <small>{n.author}</small>
+                  </li>
+                ))}
+              </ul>
+            </Part>
+          ) : null}
+          <p class="hint" style="margin-top:14px">
+            {x.content === 'none' ? t('tr.contentNone') : x.content === 'full' ? t('tr.contentFull') : t('tr.contentMasked')}
+          </p>
+          {x.conversation?.readable ? (
+            <div class="links" style="margin-top:12px">
+              <a class="lnk" href={`${appHref(app.slug, 'conversations', x.conversation.id)}?turn=${encodeURIComponent(x.id)}`}>
+                {t('tr.openConversation')}
+                <Icon name="chev" />
+              </a>
             </div>
-          </>
-        )
-      }}
-    </Loads>
+          ) : null}
+        </div>
+      </Pane>
+      <Pane kind="side" label={t('tr.waterfall')}>
+        {step ? <StepPanel span={step} /> : <p class="hint">{t('tr.contentNone')}</p>}
+      </Pane>
+    </>
   )
 }
 
@@ -438,7 +402,6 @@ function Versions({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) {
             </select>
           </Field>
         </div>
-        <p class="hint">{t('ver.hint')}</p>
       </Panel>
       <Loads load={load} what={t('what.versions')}>
         {(data) => {

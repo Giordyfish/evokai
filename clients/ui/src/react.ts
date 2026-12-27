@@ -59,6 +59,16 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   /** `compact`: only the step in progress shows, the earlier ones in a collapsed list (`steps`). */
   steps?: 'all' | 'compact'
   position?: 'bottom-right' | 'bottom-left'
+  /** The panel's first shape: over the page, beside it or wide (`layout`); the person may change it from the menu. */
+  layout?: 'float' | 'side' | 'wide'
+  /** `false`: the menu does not offer other shapes (`layout-switch="off"`). */
+  layoutSwitch?: boolean
+  /** A line above the suggestions of a new conversation. */
+  greeting?: string
+  /** A text selected in the page can be brought into the question (`ask-selection`). */
+  askSelection?: boolean
+  /** Answer the client tools `read_page` and `show_on_page`; a selector says which part of the page (`page-tools`). */
+  pageTools?: boolean | string
   /** The key that with Ctrl/⌘ toggles the panel (default `j`; `none`). */
   shortcut?: string
   onOpenChange?: (open: boolean) => void
@@ -91,6 +101,11 @@ function attrs(p: Props): Record<string, string | undefined> {
     regenerate: p.regenerate === false ? 'off' : undefined,
     'free-answer': str(p.freeAnswer),
     steps: str(p.steps),
+    layout: str(p.layout),
+    'layout-switch': p.layoutSwitch === false ? 'off' : undefined,
+    greeting: str(p.greeting),
+    'ask-selection': str(p.askSelection),
+    'page-tools': str(p.pageTools),
     unstyled: p.unstyled ? '' : undefined,
     for: str(p.for),
     theme: typeof p.theme === 'string' ? p.theme : undefined,

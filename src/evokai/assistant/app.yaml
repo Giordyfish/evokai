@@ -50,12 +50,13 @@ agents:
         enabled: true
         description: >-
           Take the person to a page of the Evokai console. Paths: /apps (every application), /apps/{slug}
-          (an application's overview), /apps/{slug}/{tab} with tab one of agents, evals, perms, mcp, connections,
-          channels, skills, prompts, knowledge, workflows, approvals, keys, limits, usage, traces,
-          conversations, security, privacy, providers, compliance, audit; /apps/{slug}/agents/{agent} (one
-          agent); /usage, /health, /access, /assistant, /preferences, /playground, /setup. {slug} is the
-          application's slug as the admin tools return it (e.g. vita), never its name or its id.
-        path_pattern: "^/(apps|setup|playground|usage|health|access|preferences|assistant)(/[A-Za-z0-9_.:-]+)*/?(\\?[A-Za-z0-9=&_.:-]*)?$"
+          (what waits for a decision in an application), /apps/{slug}/{tab} with tab one of approvals, conversations,
+          traces, agents, evals, workflows, knowledge, mcp, skills, prompts, usage, general, channels,
+          connections, keys, perms, limits, security, privacy, providers, compliance, audit;
+          /apps/{slug}/agents/{agent} (one agent); /usage, /health, /access, /policy, /modules, /assistant,
+          /gateways, /proxy, /preferences, /playground, /setup. {slug} is the application's slug as the admin
+          tools return it (e.g. bookshop), never its name or its id.
+        path_pattern: "^/(apps|setup|playground|usage|health|access|policy|modules|gateways|proxy|preferences|assistant)(/[A-Za-z0-9_.:-]+)*/?(\\?[A-Za-z0-9=&_.:-]*)?$"
       chart: true
       # Its figures are the console's: a chart it wrote from memory is refused.
       chart_from_tools: true

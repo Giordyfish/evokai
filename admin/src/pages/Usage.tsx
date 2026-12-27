@@ -6,7 +6,7 @@ import { useState } from 'preact/hooks'
 
 import type { ConsoleApplication, ConsoleUsageRow } from '@client/core/types'
 import { forApp } from '../api'
-import { bar, csv, day, download, modelName, monthShort, monthSoFar, ms, pct1, sharePct } from '../format'
+import { bar, csv, day, download, modelName, monthShort, monthSoFar, ms, pct1, pl, sharePct } from '../format'
 import { num, t } from '../i18n'
 import { Empty } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
@@ -376,22 +376,19 @@ export function AllUsage() {
             const top = [...d].sort((a, b) => (b.days.application.monthPct ?? 0) - (a.days.application.monthPct ?? 0))[0]
             return (
               <>
-                <div class="grid g2" style="margin-bottom:16px" data-tour="usage-all">
-                  {d.map(({ app, days }) => (
-                    <Panel key={app.id}>
-                      <div style="display:flex;align-items:center;gap:12px;cursor:pointer" onClick={() => go(appHref(app.slug, 'usage'))}>
-                        <AppAvatar slug={app.slug} name={app.name} />
-                        <div style="flex:1">
-                          <b>{app.name}</b>
-                          <Bar value={bar(days.application.monthPct)} style="margin-top:8px" />
-                        </div>
-                        <span class="mono">
-                          {days.application.monthPct != null
-                            ? t('usage.usedLeft', { used: sharePct(days.application.monthPct), left: sharePct(days.application.monthLeftPct) })
-                            : t('fmt.noCap')}
-                        </span>
-                      </div>
-                    </Panel>
+                <div class="approws" data-tour="usage-all">
+                  {d.map(({ app, days, summary }) => (
+                    <a key={app.id} href={appHref(app.slug, 'usage')}>
+                      <AppAvatar slug={app.slug} name={app.name} />
+                      <b>{app.name}</b>
+                      <Bar value={bar(days.application.monthPct)} />
+                      <span>
+                        {days.application.monthPct != null
+                          ? t('usage.usedLeft', { used: sharePct(days.application.monthPct), left: sharePct(days.application.monthLeftPct) })
+                          : t('fmt.noCap')}
+                      </span>
+                      <span>{pl(summary.turns, 'n.turn')}</span>
+                    </a>
                   ))}
                 </div>
                 <div class="grid g4" style="margin-bottom:16px">

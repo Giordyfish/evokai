@@ -1,11 +1,12 @@
 /**
- * The panel's four views and how its one orb travels between them, with no drawing: a sequencer that turns a change of
+ * The panel's five views and how its one orb travels between them, with no drawing: a sequencer that turns a change of
  * view into an ordered series of looks (what is on screen) and flights.
  *
  *   closed     the launcher orb, bottom right
  *   chat       the panel open on the conversation, the orb in the header
  *   voice      the panel open on voice mode, the orb in the middle
  *   minimized  voice goes on with the panel closed: the launcher orb speaks, with a bubble beside it
+ *   small      the written conversation goes on beside the launcher orb, in the same bubble, with its own message box
  *
  * There is only ever one orb on screen: it rests in one of three places (`launcher`, `head`, `center`) or is between
  * two (`flying`). It never travels across the page: it fades out where it was and fades in where it goes (a hop).
@@ -15,7 +16,7 @@
  * animation support) every change is instant.
  */
 
-export type View = 'closed' | 'chat' | 'voice' | 'minimized'
+export type View = 'closed' | 'chat' | 'voice' | 'minimized' | 'small'
 export type Rest = 'launcher' | 'head' | 'center'
 /** The panel's box: not there, laid out but invisible (to measure it), opening, open, closing. */
 export type Box = 'none' | 'pre' | 'in' | 'open' | 'out'
@@ -28,7 +29,7 @@ export interface Look {
   layer: 'chat' | 'voice'
   /** Where the orb is, or that it is between two places. */
   orb: Rest | 'flying'
-  /** The speech bubble beside the launcher (minimized). */
+  /** The bubble beside the launcher (minimized and small). */
   bubble: boolean
 }
 
@@ -45,13 +46,13 @@ const layerOf = (v: View): Look['layer'] => (v === 'voice' ? 'voice' : 'chat')
 
 /** The look of a view at rest. */
 export function settled(v: View): Look {
-  return { view: v, box: boxed(v) ? 'open' : 'none', layer: layerOf(v), orb: restOf(v), bubble: v === 'minimized' }
+  return { view: v, box: boxed(v) ? 'open' : 'none', layer: layerOf(v), orb: restOf(v), bubble: v === 'minimized' || v === 'small' }
 }
 
-/** The view the panel should show. `own` is true when the voice running was started or shown in this panel. */
-export function viewOf(open: boolean, voiceOn: boolean, own: boolean): View {
+/** The view the panel should show. `own` is true when the voice running was started or shown in this panel, `small` when the conversation goes on beside the orb. */
+export function viewOf(open: boolean, voiceOn: boolean, own: boolean, small = false): View {
   if (open) return voiceOn ? 'voice' : 'chat'
-  return voiceOn && own ? 'minimized' : 'closed'
+  return voiceOn && own ? 'minimized' : small ? 'small' : 'closed'
 }
 
 /** How long a hop lasts (ms): the orb fades out where it was, then fades in where it goes. */
@@ -127,7 +128,7 @@ export class Flow {
   private async step(from: View, to: View): Promise<void> {
     const io = this.io
     if (!io.motion() || restOf(from) === restOf(to)) {
-      // Instant, or the orb stays where it is (closed and minimized both rest in the launcher).
+      // Instant, or the orb stays where it is (closed, small and minimized all rest in the launcher).
       await this.set(settled(to))
       return
     }

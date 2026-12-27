@@ -74,7 +74,7 @@ describe('the mascot is the launcher', () => {
     expect(sessionApp([], 'sys')).toBeNull()
   })
   it('tells the assistant the page the person is on, path and title only', () => {
-    expect(pageContext('#/apps/vita/agents', 'Agents')).toEqual({ path: '/apps/vita/agents', title: 'Agents' })
+    expect(pageContext('#/apps/bookshop/agents', 'Agents')).toEqual({ path: '/apps/bookshop/agents', title: 'Agents' })
     expect(pageContext('', 'Applications')).toEqual({ path: '/', title: 'Applications' })
   })
   it('keeps the launcher and the travelling orb: the skin only sizes the places the mascot rests in', () => {

@@ -62,6 +62,21 @@ const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
       ]),
       { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
     )
+  // `?scene=steps`: the page read and pointed at, two steps, a cited answer.
+  if (url.endsWith('/v1/session/chat') && new URLSearchParams(location.search).get('scene') === 'steps')
+    return new Response(
+      sse([
+        { type: 'conversation', id: 'c1', turnStarted: true },
+        { type: 'tool', name: 'orders_search', status: 'start' },
+        { type: 'tool', name: 'orders_search', status: 'done' },
+        { type: 'tool', name: 'knowledge_search', status: 'start' },
+        { type: 'citation', index: 1, title: 'Returns policy', url: null, snippet: 'A damaged book is replaced or refunded within 30 days of delivery.', location: { page: 2, pageEnd: null, section: 'Damaged books' } },
+        { type: 'tool', name: 'knowledge_search', status: 'done' },
+        { type: 'text', delta: 'Order **1042** arrived damaged, so it can be refunded until 14 January [1]. The other two are on their way:\n\n- 1043 ships today\n- 1047 waits for stock' },
+        { type: 'done', conversationId: 'c1', reason: 'end_turn' },
+      ]),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    )
   if (url.endsWith('/v1/session/chat'))
     return new Response(
       sse([
@@ -78,6 +93,8 @@ const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
 const chat = document.getElementById('chat') as HTMLElementTagNameMap['evokai-chat']
 chat.fetcher = fetcher
 const params = new URLSearchParams(location.search)
+for (const a of ['layout', 'greeting', 'steps', 'ask-selection', 'conversations-url', 'position']) if (params.has(a)) chat.setAttribute(a, params.get(a) as string)
+chat.toolLabels = { orders_search: 'Searching the orders' }
 if (params.get('locale')) chat.setAttribute('locale', params.get('locale') as string)
 if (params.get('scheme')) chat.setAttribute('scheme', params.get('scheme') as string)
 

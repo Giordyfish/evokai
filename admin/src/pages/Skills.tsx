@@ -7,8 +7,10 @@ import { bytes, day } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, KV, Panel, Tag } from '../ui'
+import { Mark } from '../panes'
 import { Loads } from './common'
-import { NameMenu, RenameButton, useNaming } from './Naming'
+import { Shelf } from './shelf'
+import { RenameButton, useNaming } from './Naming'
 import { num, t } from '../i18n'
 
 /** SKILL.md: front matter (name, description) and the body. */
@@ -36,85 +38,31 @@ export function Skills({ app, id }: { app: ConsoleApplication; id: string | null
     const [skills, agents] = await Promise.all([api.admin.skills.list(), api.admin.agents.list()])
     return { skills, agents }
   }, [app.id])
-  const naming = useNaming()
-  const nameIt = (s: { id?: string; name: string; description: string }, all: string[], focus: 'name' | 'description') =>
-    naming.open({
-      target: { kind: 'skill', name: s.name, description: s.description, descriptionMax: 1024, descriptionRequired: true },
-      taken: all,
-      focus,
-      save: (patch) => api.admin.skills.patch(s.id ?? s.name, patch),
-      onDone: () => void list.reload(),
-    })
-  if (id) return <Detail key={id} app={app} id={id} agents={list.data?.agents ?? []} names={(list.data?.skills ?? []).map((x) => x.name)} />
-  const add = (
-    <Btn kind="pri" href={appHref(app.slug, 'skills', 'new')}>
-      {t('skills.add')}
-    </Btn>
-  )
   return (
-    <>
-      <Hero title={t('tab.skills')} sub={t('skills.sub')} actions={add} />
-      <Loads load={list} what={t('what.skills')}>
-        {({ skills, agents }) =>
-          skills.length ? (
-            <Panel cls="flat">
-              <div class="wx">
-                <table class="tbl">
-                  <thead>
-                    <tr>
-                      <th>{t('skills.skill')}</th>
-                      <th>{t('skills.description')}</th>
-                      <th>{t('skills.agents')}</th>
-                      <th class="r">{t('skills.files')}</th>
-                      <th class="r">{t('skills.size')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {skills.map((s) => {
-                      const by = usedBy(agents, s.name)
-                      return (
-                        <tr key={s.name} data-go onClick={() => go(appHref(app.slug, 'skills', s.name))}>
-                          <td>
-                            <code>{s.name}</code>
-                          </td>
-                          <td class="s" style="max-width:420px">
-                            {s.description}
-                          </td>
-                          <td>{by.length ? by.map((x) => <Tag key={x} tone="vi">{x}</Tag>) : <Tag>{t('skills.unused')}</Tag>}</td>
-                          <td class="num">{num(s.files ?? 0)}</td>
-                          <td class="num">{bytes(s.size)}</td>
-                          <td class="menu-cell">
-                            <NameMenu
-                              name={s.name}
-                              onRename={() => nameIt(s, skills.map((x) => x.name), 'name')}
-                              onDescribe={() => nameIt(s, skills.map((x) => x.name), 'description')}
-                            />
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-          ) : (
-            <Panel>
-              <Empty action={add}>
-                <b>{t('skills.empty')}</b>
-                <br />
-                {t('skills.emptyText')}
-              </Empty>
-            </Panel>
-          )
-        }
-      </Loads>
-      {naming.dialog}
-    </>
+    <Shelf
+      app={app}
+      tab="skills"
+      id={id}
+      load={list}
+      label={t('tab.skills')}
+      what={t('what.skills')}
+      add={t('skills.add')}
+      icon="skills"
+      empty={{ title: t('skills.empty'), text: t('skills.emptyText') }}
+      missing={(name) => t('skills.none', { name })}
+      items={({ skills, agents }) =>
+        skills.map((s) => {
+          const by = usedBy(agents, s.name)
+          return { name: s.name, id: s.id, lead: <Mark icon="skills" tone={by.length ? 'vi' : undefined} size={30} />, top: s.description, meta: by.length ? undefined : t('skills.unused') }
+        })
+      }
+    >
+      {({ skills, agents }, name) => <Detail key={name} app={app} id={name} agents={agents} names={skills.map((x) => x.name)} reloadList={list.reload} />}
+    </Shelf>
   )
 }
 
-function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: string; agents: AgentDef[]; names: string[] }) {
+function Detail({ app, id, agents, names, reloadList }: { app: ConsoleApplication; id: string; agents: AgentDef[]; names: string[]; reloadList: () => Promise<void> }) {
   const c = useConsole()
   const api = forApp(app.id)
   const isNew = id === 'new'
@@ -145,7 +93,7 @@ function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: strin
             sparkle(btn)
             done(btn)
             toast(t('skills.saved'), parsed.name)
-            await c.reloadApps()
+            await Promise.all([c.reloadApps(), reloadList()])
             if (isNew) go(appHref(app.slug, 'skills', parsed.name))
             else await load.reload()
           } catch (err) {
@@ -159,7 +107,7 @@ function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: strin
           try {
             await api.admin.skills.delete(id)
             toast(t('skills.removed'), id, null)
-            await c.reloadApps()
+            await Promise.all([c.reloadApps(), reloadList()])
             go(appHref(app.slug, 'skills'))
           } catch (err) {
             toast(t('skills.notRemoved'), describe(err), null)
@@ -174,6 +122,7 @@ function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: strin
             save: (patch) => api.admin.skills.patch(s.id ?? s.name, patch),
             onDone: (out) => {
               setText(null)
+              void reloadList()
               void c.reloadApps()
               if (out && out.name !== s.name) go(appHref(app.slug, 'skills', out.name))
               else void load.reload()
@@ -197,7 +146,7 @@ function Detail({ app, id, agents, names }: { app: ConsoleApplication; id: strin
             {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
             <div class="grid g-21">
               <Panel title="SKILL.md">
-                <textarea class="in" style="min-height:300px" spellcheck={false} value={value} onInput={(e) => setText(e.currentTarget.value)} />
+                <textarea aria-label="SKILL.md" class="in" style="min-height:300px" spellcheck={false} value={value} onInput={(e) => setText(e.currentTarget.value)} />
               </Panel>
               <Panel title={t('skills.details')}>
                 <KV

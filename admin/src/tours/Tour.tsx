@@ -69,8 +69,27 @@ export function TourOverlay() {
   // A new place: into view, then the spotlight follows it (the page may still move as its data arrives).
   useEffect(() => {
     if (!target) return setBox(null)
-    const tall = target.getBoundingClientRect().height > innerHeight * 0.6
-    target.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
+    const reach = (smooth: boolean) => {
+      const r = target.getBoundingClientRect()
+      target.scrollIntoView({ block: r.height > innerHeight * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: smooth ? 'smooth' : 'auto' })
+    }
+    // A place far down the page is reached at once: a long glide only makes the person wait.
+    const top = target.getBoundingClientRect().top
+    reach(!reducedMotion() && Math.abs(top) < innerHeight * 1.5)
+    // The page's data may arrive meanwhile and push the place away: for the first seconds, once it is still, back
+    // into view, unless the person scrolls.
+    let stills = 0
+    let lastTop = NaN
+    const watch = setInterval(() => {
+      const r = target.getBoundingClientRect()
+      stills = Math.abs(r.top - lastTop) < 1 ? stills + 1 : 0
+      lastTop = r.top
+      if (stills && (r.bottom < 60 || r.top > innerHeight - 60)) reach(false)
+    }, 150)
+    const leave = () => clearInterval(watch)
+    const end = setTimeout(leave, 5000)
+    addEventListener('wheel', leave, { passive: true })
+    addEventListener('touchmove', leave, { passive: true })
     let frame = 0
     let last: Box | null = null
     let lastEdge: number | null = null
@@ -89,7 +108,13 @@ export function TourOverlay() {
       frame = requestAnimationFrame(follow)
     }
     follow()
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      leave()
+      clearTimeout(end)
+      removeEventListener('wheel', leave)
+      removeEventListener('touchmove', leave)
+    }
   }, [target])
 
   // The card beside the spotlight once its size is known, in the room the assistant's panel leaves. While the next

@@ -513,7 +513,7 @@ function Caps(p: {
           <input id="cap-rate" class="in num" inputMode="decimal" value={p.rate} disabled={code === 'USD'} placeholder={code === 'USD' ? '1' : ''} onInput={(e) => p.setRate(e.currentTarget.value)} />
         </Field>
       </div>
-      <table class="tbl" style="margin-top:8px">
+      <table class="tbl stack caps-t" style="margin-top:8px">
         <thead>
           <tr>
             <th>{t('limits.capWho')}</th>

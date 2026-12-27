@@ -86,6 +86,8 @@ export interface Strings {
   toolCodeRun: string
   toolSkillRun: string
   toolSkillLoad: string
+  toolReadPage: string
+  toolShowOnPage: string
   /** Any other tool the application gives no label to: never its raw name. */
   toolGeneric: string
   /** The same step repeated one after another, shown once: `{n}` is how many times. */
@@ -149,6 +151,25 @@ export interface Strings {
   restoreHint: string
   /** The minimized bubble: its chart chip's action, and the group of buttons over the orb. */
   openChart: string
+  /** The small mode: writing beside the orb, without the panel (its actions, its message box). */
+  small: string
+  smallHint: string
+  closeSmall: string
+  askMore: string
+  /** Buttons above the launcher while the panel is closed. */
+  launcherActions: string
+  /** The panel's shape: beside the page, wide, back to floating; the edge that changes its width. */
+  layoutSide: string
+  layoutWide: string
+  layoutFloat: string
+  panelWidth: string
+  /** A text selected in the page, brought into the question (`ask-selection`), and its remove button. */
+  askSelection: string
+  removeQuote: string
+  copy: string
+  copied: string
+  /** The dot on the launcher: an answer arrived while the panel was closed. */
+  answerReady: string
   voiceActions: string
   /** Charts and diagrams. */
   chartOther: string
@@ -303,6 +324,8 @@ export const en: Strings = {
   toolCodeRun: 'Running code',
   toolSkillRun: 'Preparing the file',
   toolSkillLoad: 'Reading the instructions',
+  toolReadPage: 'Looking at the page',
+  toolShowOnPage: 'Showing the place on the page',
   toolGeneric: 'Using a tool',
   toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
@@ -350,6 +373,20 @@ export const en: Strings = {
   restore: 'Open again',
   restoreHint: 'Open the panel again',
   openChart: 'Open',
+  small: 'Write here, without opening',
+  smallHint: 'Shrink beside the orb',
+  closeSmall: 'Close the small view',
+  askMore: 'Ask something else…',
+  launcherActions: 'Actions for {title}',
+  layoutSide: 'Place beside the page',
+  layoutWide: 'Make it wide',
+  layoutFloat: 'Float over the page',
+  panelWidth: 'Panel width',
+  askSelection: 'Ask {title}',
+  removeQuote: 'Remove the quote',
+  copy: 'Copy the answer',
+  copied: 'Copied',
+  answerReady: 'The answer is ready',
   voiceActions: 'Voice mode',
   chartOther: 'Other',
   current: 'Current',
@@ -489,6 +526,8 @@ export const it: Strings = {
   toolCodeRun: 'Eseguo il codice',
   toolSkillRun: 'Preparo il file',
   toolSkillLoad: 'Leggo le istruzioni',
+  toolReadPage: 'Guardo la pagina',
+  toolShowOnPage: 'Mostro il punto sulla pagina',
   toolGeneric: 'Uso uno strumento',
   toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',
@@ -536,6 +575,20 @@ export const it: Strings = {
   restore: 'Riapri',
   restoreHint: 'Riapri il pannello',
   openChart: 'Apri',
+  small: 'Scrivi qui, senza aprire',
+  smallHint: 'Riduci accanto alla sfera',
+  closeSmall: 'Chiudi la versione piccola',
+  askMore: 'Chiedi altro…',
+  launcherActions: 'Azioni di {title}',
+  layoutSide: 'Affianca alla pagina',
+  layoutWide: 'Allarga',
+  layoutFloat: 'Stacca dalla pagina',
+  panelWidth: 'Larghezza del pannello',
+  askSelection: 'Chiedi a {title}',
+  removeQuote: 'Togli la citazione',
+  copy: 'Copia la risposta',
+  copied: 'Copiata',
+  answerReady: 'La risposta è pronta',
   voiceActions: 'Modalità vocale',
   chartOther: 'Altro',
   current: 'Attuale',

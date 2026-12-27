@@ -38,6 +38,18 @@ const I = {
       <circle cx="18.5" cy="18.5" r="2.6" fill="currentColor" stroke="none" />
     </>
   ),
+  side: <path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16" />,
+  float: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <rect x="12" y="10" width="6" height="7" rx="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  wide: <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />,
+  copy: <path d="M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  down: <path d="M6 9l6 6 6-6" />,
+  chat: <path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z" />,
   chart: <path d="M3 3v18h18M7 16v-3M12 16V8M17 16v-6" />,
   clip: <path d="M20 11l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17a2 2 0 0 1-3-3l7.5-7.5" />,
   // Files the agent made: a page with a folded corner and what is on it, slides on a stand, a picture.

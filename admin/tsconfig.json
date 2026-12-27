@@ -21,7 +21,10 @@
       "@ui/*": ["../clients/ui/src/*"],
       "@evokai/evokai-client/browser": ["../clients/typescript/src/browser/index.ts"],
       "preact": ["./node_modules/preact"],
-      "preact/*": ["./node_modules/preact/*"]
+      "preact/*": ["./node_modules/preact/*"],
+      "react": ["./node_modules/preact/compat"],
+      "react/jsx-runtime": ["./node_modules/preact/jsx-runtime"],
+      "react-dom": ["./node_modules/preact/compat"]
     }
   },
   "include": ["src", "test"]

@@ -3,7 +3,7 @@
  * Figures are counts and shares: pass rate, latency, tokens against the baseline, and the run's share of the
  * application's eval budget. Never an amount.
  */
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { useSaved, useUnsaved } from '../unsaved'
 
 import type { ConsoleApplication, EvalCase, EvalCaseResult, EvalCheck, EvalCheckResult, EvalRunDetail } from '@client/core/types'
@@ -16,7 +16,10 @@ import { appHref, go, setTitle, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
 import { RenameButton, useNaming } from './Naming'
 import { descriptionProblem } from '../naming'
+import { Orb } from '../orb'
+import { StepMark } from '../panes'
 import { Loads } from './common'
+import { Shelf } from './shelf'
 import { EffortChoice } from './EffortChoice'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
@@ -67,71 +70,44 @@ const pts = (v: number | null | undefined) => (v == null ? '-' : t('evals.pts', 
 
 export function Evals({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
   setTitle(id ? t('evals.of', { agent: id }) : t('tab.evals'), app.name)
-  return id ? <AgentEvals app={app} agent={id} q={q} /> : <EvalsHome app={app} />
-}
-
-function EvalsHome({ app }: { app: ConsoleApplication }) {
   const api = forApp(app.id)
   const load = useLoad(async () => {
     const agents = await api.admin.agents.list()
     const runs = await Promise.all(agents.map((g) => api.admin.evals.runs(g.name, { limit: 1 }).catch(() => null)))
-    const cases = await Promise.all(agents.map((g) => api.admin.evals.cases(g.name).catch(() => [] as EvalCase[])))
-    return agents.map((g, i) => ({ agent: g, last: runs[i]?.items[0] ?? null, cases: cases[i] ?? [] }))
+    return agents.map((agent, i) => ({ agent, last: runs[i]?.items[0] ?? null }))
   }, [app.id])
   return (
-    <>
-      <Hero title={t('tab.evals')} sub={t('evals.sub')} />
-      <Loads load={load} what={t('what.evals')}>
-        {(rows) =>
-          !rows.length ? (
-            <Panel>
-              <Empty>
-                <b>{t('evals.noAgents')}</b>
-                <br />
-                {t('evals.noAgentsText')}
-              </Empty>
-            </Panel>
-          ) : (
-            <Panel cls="flat">
-              <div class="wx">
-                <table class="tbl">
-                  <thead>
-                    <tr>
-                      <th>{t('evals.agent')}</th>
-                      <th class="r">{t('evals.cases')}</th>
-                      <th>{t('evals.lastRun')}</th>
-                      <th class="r">{t('evals.passRate')}</th>
-                      <th class="r">{t('evals.vsBaseline')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map(({ agent, last, cases }) => {
-                      const s = last ? last.summary[last.version] : undefined
-                      return (
-                        <tr key={agent.name} data-go onClick={() => go(appHref(app.slug, 'evals', agent.name))}>
-                          <td>
-                            <b>{agent.name}</b>
-                            <div class="s">{agent.title}</div>
-                          </td>
-                          <td class="num">{cases.filter((c) => c.enabled).length}</td>
-                          <td>{last ? <>{statusTag(last.status)} <span class="s">{ago(last.startedAt)}</span></> : <span class="s">{t('evals.neverRun')}</span>}</td>
-                          <td class="num">{pctText(s?.passRate)}</td>
-                          <td class="num">{last?.comparison ? pts(last.comparison.passRateDelta) : '-'}</td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-          )
-        }
-      </Loads>
-    </>
+    <Shelf
+      app={app}
+      tab="evals"
+      id={id}
+      load={load}
+      label={t('tab.evals')}
+      what={t('what.evals')}
+      icon="evals"
+      empty={{ title: t('evals.noAgents'), text: t('evals.noAgentsText') }}
+      missing={(name) => t('evals.noAgentNamed', { name })}
+      items={(rows) =>
+        rows.map(({ agent, last }) => {
+          const rate = last?.summary[last.version]?.passRate
+          return {
+            name: agent.name,
+            id: agent.id,
+            title: agent.title,
+            lead: <Orb name={agent.name} size={30} state={last?.status === 'running' ? 'working' : 'idle'} />,
+            top: last ? ago(last.startedAt) : t('evals.neverRun'),
+            meta: rate == null ? undefined : pctText(rate),
+            metaTone: rate != null && rate < 100 ? ('warn' as const) : undefined,
+          }
+        })
+      }
+    >
+      {(_, name) => <AgentEvals key={name} app={app} agent={name} q={q} onRun={load.reload} />}
+    </Shelf>
   )
 }
 
-function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string; q: URLSearchParams }) {
+function AgentEvals({ app, agent, q, onRun }: { app: ConsoleApplication; agent: string; q: URLSearchParams; onRun: () => Promise<void> }) {
   const api = forApp(app.id)
   const runId = q.get('run')
   /** This page's address with some of its query changed (an eval run and a red team run stay open side by side). */
@@ -150,13 +126,20 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
   const [starting, setStarting] = useState(false)
   const load = useLoad(async () => {
     const [cases, runs, versions] = await Promise.all([api.admin.evals.cases(agent), api.admin.evals.runs(agent), api.admin.agents.versions(agent)])
-    return { cases, runs, versions }
+    const last = runs.items[0]
+    return { cases, runs, versions, latest: last ? await api.admin.evals.run(last.id).catch(() => null) : null }
   }, [app.id, agent])
   const running = load.data?.runs.items.some((r) => r.status === 'running') ?? false
   // A run opened by its link (a save started it) that the list does not show yet: read the list again.
   useEffect(() => {
     if (runId && load.data && !load.data.runs.items.some((r) => r.id === runId)) void load.reload()
   }, [runId, load.data])
+  // The list says how each agent's last run went: read again when one starts or ends.
+  const before = useRef(running)
+  useEffect(() => {
+    if (before.current !== running) void onRun()
+    before.current = running
+  }, [running])
   useEffect(() => {
     if (!running) return
     const timer = setInterval(() => void load.reload(), 1500)
@@ -199,7 +182,7 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
         }
       />
       <Loads load={load} what={t('what.theEvals')}>
-        {({ cases, runs, versions }) => (
+        {({ cases, runs, versions, latest }) => (
           <div class="grid">
             <div class="grid g3">
               <Panel title={t('evals.compare')}>
@@ -262,22 +245,26 @@ function AgentEvals({ app, agent, q }: { app: ConsoleApplication; agent: string;
                 </Empty>
               ) : (
                 <ul class="evcases">
-                  {cases.map((c) => (
-                    <li key={c.name}>
-                      <button type="button" onClick={() => setEditing(c)}>
-                        <b>{c.name}</b>
-                        {!c.enabled ? <Tag>{t('evals.caseOff')}</Tag> : null}
-                        {c.description ? <span class="s">{c.description}</span> : null}
-                        <span class="s">
-                          {c.input}
-                          {turnsLabel(c) ? ` (${turnsLabel(c)})` : ''}
-                        </span>
-                        <span class="s">
-                          {(c.turns?.length ? c.turns.flatMap((x) => x.checks ?? []) : c.checks).map(checkText).join(', ') || t('evals.noChecks')}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                  {cases.map((c) => {
+                    const r = latest?.cases.find((x) => x.name === c.name)?.results[latest.version]
+                    const checks = c.turns?.length ? c.turns.flatMap((x) => x.checks ?? []) : c.checks
+                    return (
+                      <li key={c.name} class={c.enabled ? '' : 'off'}>
+                        <button type="button" onClick={() => setEditing(c)}>
+                          <StepMark state={!c.enabled ? 'skipped' : r ? (r.passed ? 'done' : 'failed') : latest?.status === 'running' ? 'running' : 'pending'} />
+                          <span>
+                            <b>{c.input}</b>
+                            <small>
+                              {[turnsLabel(c), checks.map(checkText).join(', ') || t('evals.noChecks')].filter(Boolean).join(', ')}
+                            </small>
+                            {r && !r.passed ? <small class="bad">{r.error ?? r.checks.filter((x) => x.outcome === 'failed').map((x) => x.detail || checkText(x.check)).join(', ')}</small> : null}
+                          </span>
+                          <code>{c.name}</code>
+                          {!c.enabled ? <Tag>{t('evals.caseOff')}</Tag> : null}
+                        </button>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </Panel>

@@ -8,6 +8,40 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
+### Added
+
+- Chat component, small mode: the panel closed and the agent beside its orb, with a bubble that shows the answer being
+  written and takes its confirmations and questions, and one line to ask again. The page stays in view while the agent
+  works on it. It opens from the closed launcher, from the panel's minimize button or with `minimize()`; events
+  `evokai-small`. An answer that ends while the panel is closed leaves a dot on the launcher.
+- Chat component, shapes of the panel: `layout` is `float` (as before), `side` (as tall as the window; the page makes
+  room with `--evokai-chat-space`) or `wide`. The person changes it from the menu and this browser remembers it;
+  `layout-switch="off"` keeps yours.
+- Chat component, the page under the chat: `highlight(target, label)` marks a place on the page; with `page-tools` the
+  component answers two client tools, `read_page` and `show_on_page`, that an agent declares
+  ([the page tools](docs/client-tools.md#the-page-tools)); with `ask-selection` a text selected on the page goes in the
+  question as a quote. All three are off until you turn them on. An answer can be copied.
+- Chat component: `greeting`, and `--evokai-launcher-bottom` and `--evokai-launcher-side` to move the launcher.
+- Console: a replay of each turn. A conversation shows the timeline of its model calls, tools and guard checks, which
+  plays the answer as it was written, and what each step received and returned.
+- Console: an agent is tried beside its definition while it is edited, with its test cases at the foot of the page; an
+  answer can be saved as a test case. Workflows are drawn as a graph.
+- Console assistant: it works beside the page, reads the page the person is on, marks the place it speaks about, and
+  takes a question about a selected text.
+
+### Changed
+
+- Console: a new interface, in the light and dark theme, on a computer and on a phone. An application has seven areas
+  (Today, Conversations, Agents, Workflows, Resources, Usage, Settings) in place of one long list of pages, with a
+  list, the item and its details side by side. Today holds what waits for a decision and what needs fixing. The
+  server's own pages are under Administration, the gateways and the proxy under Gateways. Every address works as
+  before, and so do the roles and what each may do. What to do: nothing.
+- Chat component: the closed launcher raises two actions, talk and small mode, on hover and keyboard focus, and the
+  panel has the shapes in its menu. What to do: nothing; `layout-switch="off"` takes the shapes away. The component
+  weighs 6.5 KB more (58.4 KB with gzip).
+
 ## [0.15.0] - 2026-12-24
 
 ### Added
@@ -463,7 +497,7 @@ Not on npm: `@evokai/evokai-ui` and the `evokai` alias (the publish stopped afte
 ### Changed
 
 - A turn answers sooner: fewer database waits before the first text and before `done`, and none of the writes the
-  person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between Vita's app and its
+  person does not wait for. Measured on Postgres with 23 ms per round trip (the distance between an application and its
   database), a warm second message, 0.9.1 then now: started 194 to 76 ms, first text 562 to 208 ms, `done` 875 to
   260 ms (round trips 8, 23, 36 to 5, 16, 19); a message with a tool call: started 337 to 76 ms, first text 1047 to
   287 ms, `done` 1360 to 339 ms. One chat message 47 to 29 round trips, `POST /v1/session-tokens` 11 to 6. Nothing
@@ -483,7 +517,7 @@ Not on npm: `@evokai/evokai-ui` and the `evokai` alias (the publish stopped afte
 - An MCP server's tool list is reused for five minutes (was one) for the same server, as configured, and the same
   forwarded credential (for a delegated connector, the same person). A failed call, a change to the application's
   servers or a change to the server's configuration lists again; the grants filter the list at every turn as before.
-  On Vita a list took 1.7 to 2 s on the first turn of almost every conversation.
+  On one application a list took 1.7 to 2 s on the first turn of almost every conversation.
 - At start the service imports the model providers' modules and opens database connections in the background (the
   first turn after a start took about a second more), and the connection to an Azure OpenAI endpoint stays open
   for two minutes between calls (it was closed after five seconds of idleness, so a person's next message paid a

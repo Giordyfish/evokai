@@ -73,7 +73,7 @@ export function UsageRing({ usage }: { usage: UsageShares }): VNode {
         onBlur={() => setOpen(false)}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" class="ring">
-          <circle cx="12" cy="12" r={r} fill="none" stroke="var(--ek-border)" stroke-width="2.4" />
+          <circle cx="12" cy="12" r={r} fill="none" stroke="color-mix(in oklab, var(--ek-text) 13%, transparent)" stroke-width="2.4" />
           <circle cx="12" cy="12" r={r} fill="none" stroke={color} stroke-width="2.4" stroke-linecap="round" stroke-dasharray={`${(shown / 100) * c} ${c}`} />
         </svg>
       </button>
