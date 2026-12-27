@@ -69,8 +69,8 @@ const LOOK = `
 .oslot.mid{width:clamp(96px,22vh,168px);height:clamp(96px,22vh,168px)}
 
 /* launcher, bubble and panel: one orb on screen, so the launcher hides while the panel is open */
-.dock{position:fixed;bottom:24px;right:24px;z-index:var(--ek-z)}
-:host([position=bottom-left]) .dock{right:auto;left:24px}
+.dock{position:fixed;bottom:var(--evokai-launcher-bottom,24px);right:var(--evokai-launcher-side,24px);z-index:var(--ek-z)}
+:host([position=bottom-left]) .dock{right:auto;left:var(--evokai-launcher-side,24px)}
 .launcher{position:relative;display:block;border-radius:999px;transition:transform .3s}
 .launcher[data-hidden]{visibility:hidden;pointer-events:none}
 .launcher:hover{transform:scale(1.05)}

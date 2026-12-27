@@ -10,7 +10,6 @@ main.ws>.unsaved{flex:none}
 .pn.list{width:340px;flex:none;border-right:1px solid var(--hair)}
 .pn.main{flex:1;background:var(--glass2)}
 .pn.side{width:318px;flex:none;border-left:1px solid var(--hair)}
-.pn.side{position:static;height:auto}
 .pn-b{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--hair3) transparent}
 .pn-h{flex:none;padding:14px 16px 8px}
 .pn-f{flex:none;padding:11px 32px;border-top:1px solid var(--hair);background:var(--glass)}
@@ -412,10 +411,10 @@ span.chip{cursor:default}
 :is(.sheet,main).page>.hero{padding-bottom:22px}
 :is(.sheet,main).page>.hero h1{font-size:28px}
 .sheet.page h2{margin:0}
-:is(.sheet,main).page .panel:not(.flat,.appc,.disclaimer){background:none;box-shadow:none;padding:22px 0 0;border-top:1px solid var(--hair);border-radius:0}
+:is(.sheet,main).page .panel:not(.flat,.disclaimer){background:none;box-shadow:none;padding:22px 0 0;border-top:1px solid var(--hair);border-radius:0}
 :is(.sheet,main).page .panel>h3{font-size:16px}
 :is(.sheet,main).page .panel.flat>h3{padding:16px 18px 2px}
-:is(.sheet,main).page .grid:not(.tight){gap:26px 32px}
+:is(.sheet,main).page .grid{gap:26px 32px}
 :is(.sheet,main).page .grid.g3{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
 :is(.sheet,main).page>:is(.grid,.panel,div)+:is(.grid,.panel){margin-top:28px}
 :is(.sheet,main).page>div[style]{margin-top:28px}
@@ -465,7 +464,18 @@ body:has(evokai-chat) :is(.pn.side .pn-b,.page){padding-bottom:112px}
 .caps-t select.in{min-width:132px}.caps-t td,.caps-t th{padding-inline:6px}
 @media (max-width:640px){
   .caps-t tr{grid-template-columns:1fr 1fr}.caps-t select.in{min-width:0}.caps-t tr{padding-inline:0}
-  .topbar>.topslot:has(.seg){order:9;flex-basis:100%;margin-bottom:8px}
   /* a chart keeps its size and is dragged sideways, so its labels can be read */
   :is(.sheet,main).page .panel:has(>.chart){overflow-x:auto}.fchart,.panel>.chart{min-width:620px}
+}
+/* a tour stands over the assistant too */
+body:has(.tour) evokai-chat{position:relative;z-index:70}
+@media (max-width:900px){
+  /* what a page puts in the top bar takes its own line, under the title */
+  .topbar>#top-info:has(.seg,.pick){order:9;flex:1 1 72%;margin-bottom:8px}
+  .topbar>#top-actions{order:10;margin:0 0 8px auto}
+  .topbar:has(#top-info :is(.seg,.pick)) #top-actions .btn:has(svg){font-size:0;gap:0;width:36px;padding:0;justify-content:center}
+  .pn.side{width:auto;border-left:0;border-top:1px solid var(--hair)}
+  .panes:not(.solo):not(.open):not(.studio) .pn.side{display:none}
+  /* the assistant's launcher stays off what is written or decided at the foot of the page */
+  body:has(main .say,main .pn-f .btn){--evokai-launcher-bottom:92px}
 }

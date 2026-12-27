@@ -69,8 +69,18 @@ export function TourOverlay() {
   // A new place: into view, then the spotlight follows it (the page may still move as its data arrives).
   useEffect(() => {
     if (!target) return setBox(null)
-    const tall = target.getBoundingClientRect().height > innerHeight * 0.6
-    target.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
+    const reach = (smooth: boolean) => {
+      const r = target.getBoundingClientRect()
+      target.scrollIntoView({ block: r.height > innerHeight * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: smooth ? 'smooth' : 'auto' })
+    }
+    // A place far down the page is reached at once: a long glide only makes the person wait.
+    const top = target.getBoundingClientRect().top
+    reach(!reducedMotion() && Math.abs(top) < innerHeight * 1.5)
+    // The page's data may arrive meanwhile and push the place away: once it is still, back into view.
+    const again = setTimeout(() => {
+      const r = target.getBoundingClientRect()
+      if (r.bottom < 60 || r.top > innerHeight - 60) reach(false)
+    }, 700)
     let frame = 0
     let last: Box | null = null
     let lastEdge: number | null = null
@@ -89,7 +99,10 @@ export function TourOverlay() {
       frame = requestAnimationFrame(follow)
     }
     follow()
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(again)
+    }
   }, [target])
 
   // The card beside the spotlight once its size is known, in the room the assistant's panel leaves. While the next

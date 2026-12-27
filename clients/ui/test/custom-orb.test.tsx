@@ -188,7 +188,7 @@ describe('the launcher on the left', () => {
   test('the bubble sits beside the launcher on its other side, whatever the launcher size', () => {
     expect(CSS).toContain('.vbubble{position:absolute;right:calc(100% + 16px)')
     expect(CSS).toContain(':host([position=bottom-left]) .vbubble{right:auto;left:calc(100% + 16px)')
-    expect(CSS).toContain(':host([position=bottom-left]) .dock{right:auto;left:24px}')
+    expect(CSS).toContain(':host([position=bottom-left]) .dock{right:auto;left:var(--evokai-launcher-side,24px)}')
     expect(CSS).toContain(':host([position=bottom-left]) .panel{right:auto;left:20px}')
   })
 })

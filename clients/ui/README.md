@@ -352,7 +352,8 @@ evokai-chat, evokai-voice {
 
 Colours: `surface`, `muted`, `text`, `subtle`, `border`, `brand`, `on-brand`, `accent`, `danger`, `veil` (the voice
 stage's backdrop) and `series-1` to `series-5` (charts), each as `--evokai-<name>`, `-light` or `-dark`; `aurora-1` to
-`aurora-3` colour the glow behind the header. Custom properties are inherited, so they can point at your own design
+`aurora-3` colour the glow behind the header. `--evokai-launcher-bottom` and `--evokai-launcher-side` (`24px`) move the
+launcher off what your page keeps in that corner. Custom properties are inherited, so they can point at your own design
 tokens (`--evokai-surface: var(--background)`) and follow your light and dark themes. The same as an object:
 
 ```ts
