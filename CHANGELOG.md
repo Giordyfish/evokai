@@ -8,6 +8,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-28
+
+### Fixed
+
+- Guard: with `untrusted.injection` enforced, an instruction hidden in one record of a tool's JSON result removed the
+  whole result, since it is one line: a single hostile e-mail hid every other one from the agent. Now only the texts
+  that read as instructions are replaced, and the rest of the result stays. What to do: nothing.
+- Guard: `untrusted.injection` did not see an instruction at the start of a line inside a JSON result (the line break is
+  written `\n` there, and the word after it was read with an `n` in front). What to do: nothing; in monitor mode more
+  events may show up.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

@@ -51,7 +51,7 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `input.size` | oversized inputs | LLM10 | T4 resource overload | monitor | refused (`guard` error; 413 for server runs) |
 | `input.secrets` | API keys, tokens, private keys, passwords and the deployment's own keys in the user's message (the detectors of `output.secrets`) | LLM02 | | monitor | the turn ends with an `error` (`guard`) before the model sees the text; nothing is stored |
 | `untrusted.spotlight` | indirect injection: tool output, page text, documents, e-mails read as instructions | LLM01 | T6, T2 tool misuse | **enforce** | content reaches the model between `<<untrusted:...>>` markers with a keyed boundary, and the system prompt says it is data |
-| `untrusted.injection` | instructions hidden in that content (knowledge passages included) | LLM01 | T6, T2 | monitor | instruction-like lines are replaced by `[removed by Evokai: instruction-like text]` |
+| `untrusted.injection` | instructions hidden in that content (knowledge passages included) | LLM01 | T6, T2 | monitor | instruction-like lines are replaced by `[removed by Evokai: instruction-like text]`; in a JSON result only the texts that read so, never the records beside them |
 | `pii.model` | personal data sent to the model provider | LLM02 | T15 | monitor | identifiers become reversible tokens (tools and the user still get the real value) or masks |
 | `pii.history` | personal data at rest (messages, titles, replay events) | LLM02 | | monitor | identifiers are masked in what is stored; the user still sees them live |
 | `pii.logs` | personal data and secrets in logs | LLM02 | | **enforce** | every log line is masked, tracebacks and formatted arguments included |

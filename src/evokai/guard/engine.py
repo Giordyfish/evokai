@@ -684,7 +684,7 @@ class TurnGuard:
         p = self.policy
         if not p.on("untrusted.injection") or not text:
             return text
-        verdict = injection.scan(text)
+        verdict = content.scan(text)
         if verdict.score < self._threshold():
             await self._add_classifier(verdict, text, "untrusted", "untrusted.injection", tool=tool)
         n = content.neutralize(
