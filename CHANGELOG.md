@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
 ### Added
 
 - Several instances now work as one when they share a Redis or Valkey (`EVOKAI_REDIS_URL`): a stop, a client tool's
