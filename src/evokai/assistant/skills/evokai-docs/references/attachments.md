@@ -1,6 +1,6 @@
 # Attachments
 
-A person can attach files to a chat message: a photo of a damaged parcel, a PDF invoice, a CSV export, a Word
+A person can attach files to a chat message: a photo of a damaged parcel, a PDF invoice, an Excel workbook, a Word
 document. The model reads them natively when it can (images, PDF), and otherwise reads the text Evokai extracts from
 them. Attachments are off until the application is granted them and the agent turns them on.
 
@@ -15,7 +15,7 @@ Two switches, both off by default:
   ```yaml
   attachments:
     enabled: true
-    types: [png, jpeg, webp, gif, pdf, docx, txt, md, csv]   # default: every kind below
+    types: [png, jpeg, webp, gif, pdf, docx, xlsx, txt, md, csv]   # default: every kind below
     max_file_mb: 10            # largest file (1 to 50)
     max_files: 5               # files in one message (1 to 10)
     max_conversation_mb: 50    # everything kept for one conversation (1 to 1000, Evokai storage)
@@ -40,6 +40,7 @@ It is `null` when nothing can be attached (no grant, the agent's switch off, or 
 | `png`, `jpeg`, `webp`, `gif` | as the image itself (at most 3.75 MB, the smallest limit among the providers) |
 | `pdf` | as the file itself when every model of the agent's chain reads PDF, the file is at most 4.5 MB and the message has no more than 5 such files; otherwise its text |
 | `docx`, `pptx` | their text (paragraphs, headings, tables, slides) |
+| `xlsx` | its cells, sheet by sheet (`.xlsm` too, its macros are never read) |
 | `txt`, `md`, `csv` | their text |
 
 The kind is read from the file's bytes. The name and the type the browser declares are never trusted (the name only
@@ -47,6 +48,16 @@ tells a Markdown or CSV text from plain text). SVG, HTML and XML are always refu
 a text with markup a browser would run anywhere in its first 8 KB, and anything else Evokai does not read (400
 `attachment_type`). A Word or PowerPoint file larger than 30 MB once unpacked is not read. A document's text is cut at 50,000 characters, with a note
 for the model.
+
+**Excel.** The model reads each sheet's name and size (hidden sheets are marked), then its rows as a table, every cell
+in its own column: dates as dates (`2026-11-03`), percentages with their sign, a formula as the value Excel last
+computed (the formula itself when the file was written by a program that computes nothing). A long sheet is cut at a
+whole row and says how many of its rows are shown; small sheets are whole. At most 50 sheets, 200 columns and 100 MB
+once unpacked. The old `.xls` and files with a password are refused.
+
+**The whole file for the code.** An agent that also has [code execution](code.md#attached-files-fromattachment) on a
+sandbox that takes binary files (Azure sessions) can run Python on the attached file as it is, so a total over 60,000
+rows is computed on all of them and not on the ones the model read.
 
 Before an image is stored or sent, its metadata goes: EXIF (with the GPS position and the camera), XMP, IPTC and
 comments. The pixels are not decoded or re-encoded, so nothing else changes; an EXIF orientation is lost with the rest.

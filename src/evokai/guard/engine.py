@@ -822,6 +822,15 @@ class TurnGuard:
         """
         return bool(text) and bool(self._find(text))
 
+    def shown_name(self, name: str) -> str:
+        """An attached file's name as the model reads it: identifiers protected, markup inert.
+
+        Returns:
+            The name.
+        """
+        inert = self.neutralise or (lambda t: t)
+        return self._model_pii()(inert(name or "file"), {})
+
     def protect_text(self, text: str) -> str:
         """Protect one text on its way to the model (page text, a run's input).
 

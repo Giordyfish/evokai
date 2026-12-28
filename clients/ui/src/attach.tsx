@@ -20,7 +20,7 @@ export function fileError(s: Strings, code: string): string | null {
   return /^(attachments?_|too_many_attachments)/.test(code) ? s.fileRefused : null
 }
 
-const ext = (kind: string) => (kind === 'jpeg' ? ['.jpg', '.jpeg'] : [`.${kind}`])
+const ext = (kind: string) => (kind === 'jpeg' ? ['.jpg', '.jpeg'] : kind === 'xlsx' ? ['.xlsx', '.xlsm'] : [`.${kind}`])
 const size = (n: number) => (n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1e3)} KB`)
 
 /** The file picker's `accept`: the media types and the extensions of the kinds the session takes. */

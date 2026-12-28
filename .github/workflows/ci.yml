@@ -169,7 +169,7 @@ jobs:
       - name: Every drawing at every width
         if: matrix.node == '22'
         working-directory: clients/ui
-        run: npx playwright install --with-deps chromium webkit && node e2e/drawings.mjs test-results/drawings chromium,webkit
+        run: npx playwright install --with-deps chromium webkit && node e2e/drawings.mjs test-results/drawings chromium,webkit && node e2e/highlight.mjs chromium,webkit
 
   console:
     name: Admin console
