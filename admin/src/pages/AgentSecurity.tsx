@@ -43,6 +43,12 @@ export function AgentSecurity(p: {
 }) {
   const policy = (p.draft.security ?? null) as SecurityPolicy | null
   const put = (security: SecurityPolicy | null) => p.set({ security: security as AgentDef['security'] })
+  /** The settings as text: the one source of what is saved for them, whoever edits it (the JSON box, a form). */
+  const edit = (text: string) => {
+    p.setText(text)
+    const parsed = parseSettings(text)
+    if (parsed) put(withSettings(policy, parsed))
+  }
   const up = inheritedOf(p.view)
   const sum = summarise(p.view.controls, up, policy)
   // Settings of the saved version that a lock leaves without effect (the service says which).
@@ -84,12 +90,7 @@ export function AgentSecurity(p: {
             readOnly={!p.canEdit}
             placeholder="{}"
             value={p.text}
-            onInput={(e) => {
-              const text = e.currentTarget.value
-              p.setText(text)
-              const parsed = parseSettings(text)
-              if (parsed) put(withSettings(policy, parsed))
-            }}
+            onInput={(e) => edit(e.currentTarget.value)}
           />
         </Field>
         <details>
