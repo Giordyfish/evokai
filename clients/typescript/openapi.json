@@ -6081,6 +6081,20 @@
               }
             ]
           },
+          "locked": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked"
+          },
           "mode": {
             "anyOf": [
               {
@@ -17357,7 +17371,7 @@
     },
     "/agent/v1/console/system-policy": {
       "get": {
-        "description": "The system policy (deployment owners) and what an application that sets nothing gets.\n\nReturns:\n    version, content (``security``: minimum modes and default settings;\n    ``data_protection``: the profile every application's processors must also meet),\n    effective (modes, settings, floors), enabled, controls.",
+        "description": "The system policy (deployment owners) and what an application that sets nothing gets.\n\nReturns:\n    version, content (``security``: minimum modes and default settings;\n    ``data_protection``: the profile every application's processors must also meet),\n    effective (modes, settings, floors, sources, locked), enabled, controls.",
         "operationId": "get_system_policy_agent_v1_console_system_policy_get",
         "responses": {
           "200": {

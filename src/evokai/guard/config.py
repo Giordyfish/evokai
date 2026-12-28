@@ -8,6 +8,10 @@ deployment's system policy (``evokai.policies``) then raises it to its minimum f
 when it sets one: the effective mode is the stricter of the two. Its settings are defaults, read
 before the application's.
 
+An agent's choice wins over its application's, also when it is looser. A control that the
+application or the system policy **locks** (``locked``) is the exception: the agent may only make
+it stricter, and the settings the control reads (``CONTROL_SETTINGS``) stay the application's.
+
 The defaults keep existing agents working: everything in monitor, except what cannot break an
 answer and closes a real hole: secrets never leave in an answer, the tool policy (allow, deny,
 forced confirmation) applies, egress allow-lists apply when one is set, and tool output, documents
@@ -16,12 +20,17 @@ and e-mails always reach the model marked as data.
 
 from __future__ import annotations
 
+import fnmatch
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Mode = Literal["off", "monitor", "enforce"]
+PolicySource = Literal["default", "system", "application", "agent"]
+"""Which scope decided the effective mode of a control."""
 ClassifierChoice = Literal[
     "none",
     "default",
@@ -226,6 +235,40 @@ CONTROLS: tuple[Control, ...] = (
 )
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
+EVERY_CONTROL = "*"
+"""In ``locked``: every control."""
+
+CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
+    # ``untrusted.input: untrusted`` replaces the checks of a person's message with those of
+    # untrusted content, so the locks of those checks hold it too.
+    "input.injection": ("injection", "untrusted"),
+    "input.moderation": ("moderation", "untrusted"),
+    "input.encoding": (),
+    "input.size": ("input",),
+    "input.secrets": (),
+    "untrusted.spotlight": ("untrusted",),
+    "untrusted.injection": ("untrusted", "injection"),
+    # The personal data settings are shared: one locked control holds them all.
+    "pii.model": ("pii",),
+    "pii.history": ("pii",),
+    "pii.logs": ("pii",),
+    "pii.browser": ("pii",),
+    "output.secrets": (),
+    "output.system_prompt": (),
+    "output.links": ("links",),
+    "scope": ("scope", "untrusted"),
+    "memory.write": ("pii",),
+    "tools.policy": ("tools.allow", "tools.deny", "tools.confirm"),
+    "tools.args": (),
+    "tools.rate": ("tools.rate_per_minute",),
+    "tools.egress": ("tools.egress_allow", "tools.egress_tools"),
+    "tools.loop": ("tools.loop_threshold",),
+    "turn.budget": ("tools.max_calls_per_turn", "tools.max_tokens_per_turn"),
+    "abuse.rate": ("abuse.requests_per_minute", "abuse.runs_per_minute"),
+    "abuse.concurrency": ("abuse.concurrent_turns",),
+    "abuse.length": ("abuse.max_turns_per_conversation",),
+}
+"""The settings each control reads (a group, or one setting of a group): what its lock holds."""
 
 
 class InjectionSettings(BaseModel):
@@ -411,6 +454,10 @@ class SecurityPolicy(BaseModel):
     """The mode of every control not set in ``modes``."""
     modes: dict[str, Mode] | None = None
     """Control id → mode."""
+    locked: list[str] | None = None
+    """Controls (``"*"`` for every one) that agents may only make stricter, their settings
+    included (``CONTROL_SETTINGS``). Read from the application's policy and the system policy, which
+    add up; it has no effect in an agent's own policy."""
     injection: InjectionSettings | None = None
     moderation: ModerationSettings | None = None
     input: InputSettings | None = None
@@ -436,6 +483,15 @@ class SecurityPolicy(BaseModel):
             if bad := [k for k in v if k not in CONTROL_IDS]:
                 raise ValueError(f"unknown security controls: {bad}")
         return v
+
+    @field_validator("locked")
+    @classmethod
+    def _locked(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        if bad := [k for k in v if k != EVERY_CONTROL and k not in CONTROL_IDS]:
+            raise ValueError(f"unknown security controls: {bad}")
+        return list(dict.fromkeys(v))
 
     def stored(self) -> dict[str, Any] | None:
         """The policy as stored (unset fields left out).
@@ -508,6 +564,13 @@ class Effective:
     modes: dict[str, Mode]
     floors: dict[str, Mode] = field(default_factory=dict)
     """The system policy's minimum per control (only the controls it raises above ``off``)."""
+    sources: dict[str, PolicySource] = field(default_factory=dict)
+    """Which scope decided the mode of each control."""
+    locked: tuple[str, ...] = ()
+    """The locked controls, ``"*"`` expanded, in the catalogue's order."""
+    ignored: tuple[str, ...] = ()
+    """What the agent's own policy sets to no effect, or not in full: controls it asks to be
+    looser than a lock or a system minimum allows, and settings (``pii.allow``) a lock holds."""
 
     def mode(self, control: str) -> Mode:
         """The mode of a control.
@@ -537,10 +600,16 @@ class Effective:
         """The effective policy, for the console.
 
         Returns:
-            modes and settings.
+            modes, settings, floors, sources and locked.
         """
-        settings = self.settings.model_dump(mode="json", exclude={"mode", "modes"})
-        return {"modes": dict(self.modes), "settings": settings, "floors": dict(self.floors)}
+        settings = self.settings.model_dump(mode="json", exclude={"mode", "modes", "locked"})
+        return {
+            "modes": dict(self.modes),
+            "settings": settings,
+            "floors": dict(self.floors),
+            "sources": dict(self.sources),
+            "locked": list(self.locked),
+        }
 
 
 def floors(system: dict[str, Any] | SecurityPolicy | None) -> dict[str, Mode]:
@@ -558,6 +627,119 @@ def floors(system: dict[str, Any] | SecurityPolicy | None) -> dict[str, Mode]:
         if m and m != "off":
             out[c.id] = m
     return out
+
+
+def locks(*policies: SecurityPolicy) -> tuple[str, ...]:
+    """The controls locked by any of some policies, ``"*"`` expanded.
+
+    Returns:
+        Control ids, in the catalogue's order.
+    """
+    named = {k for p in policies for k in p.locked or ()}
+    return tuple(c.id for c in CONTROLS if EVERY_CONTROL in named or c.id in named)
+
+
+def _covers_name(theirs: str, ours: str) -> bool:
+    """Whether every tool an agent's glob matches is matched by the application's.
+
+    Returns:
+        True when it surely is (an application's glob with more than ``*`` covers only itself).
+    """
+    if theirs == ours:
+        return True
+    return not re.search(r"[?\[]", ours) and "[" not in theirs and fnmatch.fnmatchcase(theirs, ours)
+
+
+def _covers_domain(theirs: str, ours: str) -> bool:
+    theirs, ours = theirs.lower(), ours.lower()
+    return theirs == ours or theirs.endswith("." + ours)
+
+
+def _joined(ours: Any, theirs: Any) -> Any:
+    return list(dict.fromkeys([*(ours or []), *theirs]))
+
+
+def _lowest(ours: Any, theirs: Any) -> Any:
+    return theirs if ours is None else min(ours, theirs)
+
+
+def _within(covers: Callable[[str, str], bool]) -> Callable[[Any, Any], Any]:
+    def narrow(ours: Any, theirs: Any) -> Any:
+        if ours is None:
+            return theirs
+        return [t for t in theirs if any(covers(t, o) for o in ours)]
+
+    return narrow
+
+
+_TIGHTEN: dict[str, Callable[[Any, Any], Any]] = {
+    # Deny and confirm lists add up.
+    "tools.deny": _joined,
+    "tools.confirm": _joined,
+    "scope.deny": _joined,
+    # An allow list may only get narrower.
+    "tools.allow": _within(_covers_name),
+    "tools.egress_allow": _within(_covers_domain),
+    "links.allow": _within(_covers_domain),
+    # A limit or a threshold may only get lower.
+    "injection.threshold": _lowest,
+    "moderation.threshold": _lowest,
+    "input.max_chars": _lowest,
+    "input.max_run_chars": _lowest,
+    "tools.loop_threshold": _lowest,
+    "tools.max_calls_per_turn": _lowest,
+    "tools.max_tokens_per_turn": _lowest,
+    "abuse.requests_per_minute": _lowest,
+    "abuse.runs_per_minute": _lowest,
+    "abuse.concurrent_turns": _lowest,
+    "abuse.max_turns_per_conversation": _lowest,
+}
+"""How an agent's value of a locked setting is still read, when it can only tighten: (the
+application's value, the agent's) to the value that applies. Any other locked setting stays the
+application's."""
+
+
+def _held(
+    ours: dict[str, Any], theirs: dict[str, Any], locked: tuple[str, ...]
+) -> tuple[dict[str, Any], list[str]]:
+    """An agent's settings without what the locks hold.
+
+    Args:
+        ours: The settings the agent inherits.
+        theirs: The agent's own settings.
+        locked: The locked controls.
+
+    Returns:
+        The settings that apply over the inherited ones, and the paths that do not count (in full).
+    """
+    held = {path for c in locked for path in CONTROL_SETTINGS[c]}
+    if not held:
+        return theirs, []
+    out: dict[str, Any] = {}
+    ignored: list[str] = []
+    for group, values in theirs.items():
+        kept: dict[str, Any] = {}
+        inherited = ours.get(group) or {}
+        for key, value in values.items():
+            path = f"{group}.{key}"
+            if group not in held and path not in held:
+                kept[key] = value
+                continue
+            before = inherited.get(key)
+            tighten = _TIGHTEN.get(path)
+            applied = tighten(before, value) if tighten else before
+            if tighten:
+                kept[key] = applied
+            loses = tighten is not _joined and applied != value
+            if loses:
+                ignored.append(path)
+        if kept:
+            out[group] = kept
+    return out, ignored
+
+
+def _asked(policy: SecurityPolicy, control: str) -> Mode | None:
+    return (policy.modes or {}).get(control) or policy.mode
 
 
 def resolve(
@@ -580,28 +762,37 @@ def resolve(
         The effective policy.
     """
     a, g, sp = parse(app), parse(agent), parse(system)
-    base = _merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), sp.model_dump(exclude_none=True))
-    merged = _merge(
-        _merge(base, a.model_dump(exclude_none=True)),
-        g.model_dump(exclude_none=True),
+    not_settings = {"mode", "modes", "locked"}
+    base = _merge(
+        DEFAULT_SETTINGS.model_dump(exclude_none=True),
+        sp.model_dump(exclude_none=True, exclude=not_settings),
     )
-    merged.pop("mode", None)
-    merged.pop("modes", None)
-    settings = SecurityPolicy.model_validate(merged)
+    inherited = _merge(base, a.model_dump(exclude_none=True, exclude=not_settings))
+    locked = locks(sp, a)
+    own, held = _held(inherited, g.model_dump(exclude_none=True, exclude=not_settings), locked)
+    settings = SecurityPolicy.model_validate(_merge(inherited, own))
     low = {} if disabled else floors(sp)
     modes: dict[str, Mode] = {}
+    sources: dict[str, PolicySource] = {}
+    ignored: list[str] = ["locked"] if g.locked else []
     for c in CONTROLS:
-        chain = (
-            (g.modes or {}).get(c.id),
-            g.mode,
-            (a.modes or {}).get(c.id),
-            a.mode,
-            c.default,
-        )
-        mode = "off" if disabled else next(m for m in chain if m is not None)
+        if disabled:
+            modes[c.id], sources[c.id] = "off", "default"
+            continue
+        mode: Mode = c.default
+        source: PolicySource = "default"
+        if chosen := _asked(a, c.id):
+            mode, source = chosen, "application"
+        asked = _asked(g, c.id)
+        if asked and (c.id not in locked or RANK[asked] >= RANK[mode]):
+            mode, source = asked, "agent"
         floor = low.get(c.id)
-        modes[c.id] = floor if floor and RANK[floor] > RANK[mode] else mode
-    return Effective(settings, modes, low)
+        if floor and RANK[floor] > RANK[mode]:
+            mode, source = floor, "system"
+        modes[c.id], sources[c.id] = mode, source
+        if asked and RANK[asked] < RANK[mode]:
+            ignored.append(c.id)
+    return Effective(settings, modes, low, sources, locked, (*ignored, *held))
 
 
 def catalogue() -> list[dict[str, Any]]:

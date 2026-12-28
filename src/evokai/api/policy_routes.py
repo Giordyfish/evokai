@@ -354,7 +354,7 @@ async def get_system_policy(svc: Svc) -> dict[str, Any]:
     Returns:
         version, content (``security``: minimum modes and default settings;
         ``data_protection``: the profile every application's processors must also meet),
-        effective (modes, settings, floors), enabled, controls.
+        effective (modes, settings, floors, sources, locked), enabled, controls.
     """
     await policies.load_system(svc.store)
     return _system_view(svc)
