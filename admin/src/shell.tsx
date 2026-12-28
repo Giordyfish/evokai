@@ -7,6 +7,7 @@ import { forApp, root } from './api'
 import { useAssistantState } from './assistant/active'
 import { assistantActive } from './assistant/choice'
 import { AssistantLauncher } from './assistant/Panel'
+import { followPanel, onPageScroll, scrollPage } from './beside'
 import { ALERTS_CHANGED, alertText, bannerAlert } from './costs'
 import { BrandMark } from './magic'
 import { Access } from './pages/Access'
@@ -226,9 +227,11 @@ export function Shell({ route }: { route: Route }) {
       // Private mode: the server pages show no application menu.
     }
   }, [app?.slug])
+  // Before the page's own effects: the column scrolls from the first render beside the panel.
+  useEffect(followPanel, [])
   useEffect(() => {
     setOpen(false)
-    scrollTo(0, 0)
+    scrollPage(0)
   }, [route.view, route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : ''])
   // With the applications module off, the home page is the gateways.
   useEffect(() => {
@@ -485,8 +488,7 @@ function PageParts({ of }: { of: string }) {
   useEffect(() => {
     const on = () => setAt(Math.max(0, parts.filter((x) => x.el.getBoundingClientRect().top < 160).length - 1))
     on()
-    addEventListener('scroll', on, { passive: true })
-    return () => removeEventListener('scroll', on)
+    return onPageScroll(on)
   }, [parts])
   if (parts.length < 4) return null
   return (

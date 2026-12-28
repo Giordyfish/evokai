@@ -8,6 +8,7 @@ import { useEffect, useState } from 'preact/hooks'
 
 import { describe, root } from '../api'
 import { useAssistantActive } from '../assistant/active'
+import { onPageScroll, pagePlace } from '../beside'
 import { ago, clock, dateTime, day, pct1, pl } from '../format'
 import { num, t, type TextKey } from '../i18n'
 import { RM, toast } from '../magic'
@@ -355,11 +356,10 @@ export function Preferences({ q }: { q: URLSearchParams }) {
         const el = document.getElementById(`pref-${k}`)
         if (el && el.getBoundingClientRect().top < innerHeight * 0.35) at = k
       }
-      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) at = SECTIONS[SECTIONS.length - 1]![0]
+      if (pagePlace().end) at = SECTIONS[SECTIONS.length - 1]![0]
       setCur(at)
     }
-    addEventListener('scroll', on, { passive: true })
-    return () => removeEventListener('scroll', on)
+    return onPageScroll(on)
   }, [])
   // The palette opens a section directly (`#/preferences?s=a11y`).
   const asked = q.get('s')
