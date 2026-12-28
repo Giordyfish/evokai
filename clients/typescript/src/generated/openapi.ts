@@ -4320,7 +4320,7 @@ export interface paths {
          *     Returns:
          *         version, content (``security``: minimum modes and default settings;
          *         ``data_protection``: the profile every application's processors must also meet),
-         *         effective (modes, settings, floors), enabled, controls.
+         *         effective (modes, settings, floors, sources, locked), enabled, controls.
          */
         get: operations["get_system_policy_agent_v1_console_system_policy_get"];
         /**
@@ -8249,6 +8249,8 @@ export interface components {
             injection?: components["schemas"]["InjectionSettings"] | null;
             input?: components["schemas"]["InputSettings"] | null;
             links?: components["schemas"]["LinkSettings"] | null;
+            /** Locked */
+            locked?: string[] | null;
             /** Mode */
             mode?: ("off" | "monitor" | "enforce") | null;
             moderation?: components["schemas"]["ModerationSettings"] | null;

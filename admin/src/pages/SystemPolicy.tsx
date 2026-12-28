@@ -19,7 +19,7 @@ import { has, t, type TextKey } from '../i18n'
 interface SystemView {
   version: number
   content: PolicyContent
-  effective: { modes: Record<string, SecurityMode>; settings: Record<string, unknown>; floors: Record<string, SecurityMode> }
+  effective: { modes: Record<string, SecurityMode>; settings: Record<string, unknown>; floors: Record<string, SecurityMode>; locked?: string[] }
   enabled: boolean
   controls: SecurityControl[]
 }

@@ -10,7 +10,9 @@ that can only make things stricter:
   (``off < monitor < enforce``); its ``mode`` is the minimum of every control it does not name;
 - its data protection profile holds **as well as** the application's: a processor must pass both;
 - its settings (personal data types, scope deny lists, limits...) are **defaults**, used where the
-  application or the agent sets nothing. They are not floors: an application may set its own.
+  application or the agent sets nothing. They are not floors: an application may set its own;
+- its ``locked`` controls add to each application's: agents may only make them stricter, their
+  settings included.
 
 Every save of a policy, through any path, writes an immutable **version** (number, content, who,
 when, note); the current version is what applies. A restore saves an old content as a new version.
@@ -520,7 +522,7 @@ def system_view(guard: Any) -> dict[str, Any]:
     """The system policy and what an application that sets nothing gets, for the console.
 
     Returns:
-        version, content, effective (modes, settings, floors).
+        version, content, effective (modes, settings, floors, sources, locked).
     """
     sp = system()
     content = PolicyContent(security=sp.security, data_protection=sp.data_protection)

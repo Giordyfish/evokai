@@ -33,25 +33,33 @@ async def security_view(svc: Services, app: m.Application) -> dict[str, Any]:
     """The application's policy as the console shows it.
 
     Returns:
-        enabled, policy (as set), effective (modes, settings and the system policy's minimums
-        in ``floors``), version (the policy's current version), controls (the catalogue), agents
-        (each agent's own policy and effective modes), eventTtlDays, defaultEventTtlDays,
+        enabled, policy (as set), effective (modes, settings, the system policy's minimums in
+        ``floors``, which scope decided each mode in ``sources``, the controls agents may only make
+        stricter in ``locked``), version (the policy's current version), controls (the catalogue),
+        agents (each agent's own policy, its effective ``modes`` and their ``sources``, the
+        ``inherited`` modes it would have without its own policy, and what of its policy a lock or
+        a system minimum leaves without effect in ``ignored``), eventTtlDays, defaultEventTtlDays,
         classifiers (each injection classifier and whether this deployment can use it) and
         defaultClassifier (what ``default`` means here, or None).
     """
+    effective = svc.guard.policy(app)
     agents = []
     for row in await svc.store.agents.active_all(app.id):
         own = row.definition.get("security")
+        applied = svc.guard.policy(app, _Agent(own))
         agents.append({
             "name": row.name,
             "security": own,
-            "modes": svc.guard.policy(app, _Agent(own)).modes,
+            "modes": applied.modes,
+            "inherited": effective.modes,
+            "sources": applied.sources,
+            "ignored": list(applied.ignored),
         })
     latest = await svc.store.policies.latest(app.id)
     return {
         "enabled": svc.guard.enabled,
         "policy": app.security or {},
-        "effective": svc.guard.policy(app).view(),
+        "effective": effective.view(),
         "version": latest.number if latest else 0,
         "controls": catalogue(),
         "agents": agents,

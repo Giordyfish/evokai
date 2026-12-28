@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Locked controls: `locked` in an application's security policy, or in the system policy, lists the controls that agents
+  may only make stricter, with the settings those controls read. Without it nothing changes: an agent's own policy wins,
+  also when it is looser.
+- `GET /v1/admin/security` says where each mode comes from (`sources`), which controls are locked, what an agent
+  inherits and what of its own policy has no effect (`ignored`).
+
 ### Fixed
 
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
