@@ -14,6 +14,7 @@ database and in the server-to-server endpoints an application calls with its ser
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,11 @@ from evokai.db import models as m
 from evokai.i18n import locale_of, message, pack
 
 if TYPE_CHECKING:
+    from evokai.core.shared import SharedState
     from evokai.db.repositories import Store, Who
+
+HOLD_TTL = 180.0
+"""Seconds a call's hold counts without being given back (its instance died)."""
 
 _KEYS = {
     "app_month": "limit.app",
@@ -136,6 +141,26 @@ class CapState:
         """
         return CapState(tuple(replace(u, spent_usd=u.spent_usd + usd) for u in self.uses))
 
+    def with_held(self, app_usd: float, subject_usd: float) -> CapState:
+        """The state counting what the calls still running may spend.
+
+        Args:
+            app_usd: Held by the application's other calls.
+            subject_usd: Held by the subject's other calls.
+
+        Returns:
+            A new state.
+        """
+        return CapState(
+            tuple(
+                replace(
+                    u,
+                    spent_usd=u.spent_usd + (subject_usd if u.cap.scope == "subject" else app_usd),
+                )
+                for u in self.uses
+            )
+        )
+
     def get(self, scope: str, period: str) -> CapUse | None:
         """The cap of a scope and period.
 
@@ -198,6 +223,49 @@ def windows_of(caps: list[Cap], now: datetime, app: Any) -> list[tuple[Cap, date
     """
     tz = zone_of(app)
     return [(c, *cap_window(c.period, c.resets, now, tz)) for c in caps]
+
+
+class Holds:
+    """What the model calls running now may still spend, on every instance.
+
+    Usage is recorded when a call has answered: without this, calls that run at the same time
+    would each see the caps as if they were alone, and go over them together.
+    """
+
+    def __init__(self, shared: SharedState, hash_key: str) -> None:
+        """Create it.
+
+        Args:
+            shared: The shared state.
+            hash_key: Hashes the subject in the keys.
+        """
+        self.shared = shared
+        self.hash_key = hash_key
+
+    def _keys(self, who: Who) -> tuple[str, str]:
+        from evokai.privacy import subject_key
+
+        subject = subject_key(self.hash_key, who.application_id, who.subject or "")[:40]
+        app = f"spend:{who.application_id}"
+        return app, f"{app}:{subject}"
+
+    async def take(self, who: Who, run_id: str, usd: float) -> tuple[float, float]:
+        """Hold what a run's next call may cost (its previous hold is replaced).
+
+        Returns:
+            What the other runs hold now, in USD: the application's, the subject's.
+        """
+        app, subject = self._keys(who)
+        micro = round(usd * 1e6)
+        held = await asyncio.gather(
+            self.shared.hold(app, run_id, micro, HOLD_TTL),
+            self.shared.hold(subject, run_id, micro, HOLD_TTL),
+        )
+        return held[0] / 1e6, held[1] / 1e6
+
+    async def give(self, who: Who, run_id: str) -> None:
+        """Give a run's hold back: its call's usage is recorded, or it did not run."""
+        await asyncio.gather(*(self.shared.drop(k, run_id) for k in self._keys(who)))
 
 
 async def cap_state(

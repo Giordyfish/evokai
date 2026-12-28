@@ -1964,6 +1964,19 @@ class EventRepository(_Repo):
             )
             return list((await s.execute(q)).scalars().all())
 
+    async def before_turn(self, session_id: str, turn_id: str) -> int | None:
+        """The last event number before a turn's first stored event.
+
+        Returns:
+            It, or None when the turn has no stored event yet.
+        """
+        async with self.db.read() as s:
+            q = sa.select(sa.func.min(m.Event.seq)).where(
+                m.Event.session_id == session_id, m.Event.turn_id == turn_id
+            )
+            first = (await s.execute(q)).scalar_one()
+        return None if first is None else int(first) - 1
+
     async def max_seq(self, session_id: str) -> int:
         """The last event number of a session.
 

@@ -19,7 +19,7 @@ import logging
 import socket
 import ssl
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -454,3 +454,17 @@ class Database:
     async def close(self) -> None:
         """Dispose of the pool."""
         await self.engine.dispose()
+
+
+async def once_more_on_conflict[T](create: Callable[[], Awaitable[T]]) -> T:
+    """Run an idempotent creation, and again if another instance created the same meanwhile.
+
+    Instances started together all set up what a first start needs: the later ones find it there.
+
+    Returns:
+        What it returned.
+    """
+    try:
+        return await create()
+    except exc.IntegrityError:
+        return await create()

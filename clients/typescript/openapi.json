@@ -1747,6 +1747,11 @@
               }
             ]
           },
+          "resumable": {
+            "default": false,
+            "title": "Resumable",
+            "type": "boolean"
+          },
           "rewrite": {
             "anyOf": [
               {
@@ -2844,6 +2849,24 @@
           }
         },
         "title": "EffortBody",
+        "type": "object"
+      },
+      "EventList": {
+        "description": "Events of a conversation, in order.",
+        "properties": {
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "EventList",
         "type": "object"
       },
       "EvokaiOptions": {
@@ -5183,6 +5206,11 @@
                 "type": "null"
               }
             ]
+          },
+          "resumable": {
+            "default": false,
+            "title": "Resumable",
+            "type": "boolean"
           }
         },
         "title": "RegenerateBody",
@@ -17351,7 +17379,7 @@
         ]
       },
       "put": {
-        "description": "Save the system policy as a new version (deployment owners).\n\nIts modes are minimums for every application's controls, its profile holds as well as each\napplication's, its settings are defaults. Its policy tests run first (409\n``policy_tests_failed`` unless ``force``). In force on this instance at once, on the others\nwithin ``REFRESH_SECONDS``.\n\nReturns:\n    The system policy, as ``GET`` shows it.",
+        "description": "Save the system policy as a new version (deployment owners).\n\nIts modes are minimums for every application's controls, its profile holds as well as each\napplication's, its settings are defaults. Its policy tests run first (409\n``policy_tests_failed`` unless ``force``). In force on this instance at once, and on the\nothers (within ``REFRESH_SECONDS`` without a shared Redis).\n\nReturns:\n    The system policy, as ``GET`` shows it.",
         "operationId": "put_system_policy_agent_v1_console_system_policy_put",
         "requestBody": {
           "content": {
@@ -18728,7 +18756,7 @@
     },
     "/agent/v1/session/chat": {
       "post": {
-        "description": "Run a turn.\n\nStreams its events (text/event-stream, the default; closing the stream cancels the turn), or,\nwith ``Accept: application/json``, waits for the end and returns the whole turn.\n\nReturns:\n    The event stream, or the turn as JSON.",
+        "description": "Run a turn.\n\nStreams its events (text/event-stream, the default; closing the stream cancels the turn\nunless it is ``resumable``), or,\nwith ``Accept: application/json``, waits for the end and returns the whole turn.\n\nReturns:\n    The event stream, or the turn as JSON.",
         "operationId": "chat_agent_v1_session_chat_post",
         "requestBody": {
           "content": {
@@ -18983,7 +19011,7 @@
     },
     "/agent/v1/session/events": {
       "get": {
-        "description": "Replay after a reconnect: every event with seq > after, in order.\n\nReturns:\n    Events.",
+        "description": "Replay after a reconnect: every event with seq > after, in order.\n\nWith ``Accept: text/event-stream`` the stream goes on with the events of the running turn as\nthey come, and ends with it: the way back to an answer whose connection broke (``resumable``).\n\nReturns:\n    Events.",
         "operationId": "events_agent_v1_session_events_get",
         "parameters": [
           {
@@ -19003,11 +19031,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Events Agent V1 Session Events Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/EventList"
                 }
-              }
+              },
+              "text/event-stream": {}
             },
             "description": "Successful Response"
           },
@@ -19455,7 +19482,7 @@
     },
     "/agent/v1/session/tool-results": {
       "post": {
-        "description": "Answer a custom client tool call the running turn waits for (once).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No call of this session waits under that id here (answered, timed out, or the\n        turn runs on another task) (``unknown_call``).\n    AppError: The result is larger than 32 KB (413 ``too_large``).",
+        "description": "Answer a custom client tool call the running turn waits for (once).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No call of this session waits under that id (answered, or timed out)\n        (``unknown_call``).\n    AppError: The result is larger than 32 KB (413 ``too_large``).",
         "operationId": "tool_result_agent_v1_session_tool_results_post",
         "requestBody": {
           "content": {

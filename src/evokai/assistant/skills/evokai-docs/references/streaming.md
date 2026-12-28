@@ -2,7 +2,7 @@
 
 Three things a chat can show or use while an agent works, besides its answer: a summary of the model's reasoning, the
 arguments of its tool calls as the model writes them (and a structured answer filling in), and TypeScript types of its
-tools. The first two are model output on their way to a browser: each piece passes the same output checks as the
+tools. And [answers that survive a reload](#answers-that-survive-a-reload). The first two are model output on their way to a browser: each piece passes the same output checks as the
 answer's text before it is sent, and both are off until an agent turns them on.
 
 ## The model's reasoning (`show_reasoning`)
@@ -112,3 +112,22 @@ An MCP server that forwards the person's credential lists its tools only with on
 the file names the server as not listed. The conversion covers what tool schemas use (types, `enum`, `const`,
 objects, arrays and tuples, `anyOf`, `oneOf`, `allOf`, local `$ref`); anything else is `unknown`, never narrower than
 the schema. Generate the file again when the tools change.
+
+## Answers that survive a reload
+
+A turn can go on when its connection breaks or its page reloads, and the client picks the answer up where it was, on
+any instance ([more than one](configuration.md#what-instances-tell-each-other)) or on the only one.
+
+- The client asks for it: `resumable: true` in `POST /v1/session/chat` (and `/regenerate`). Without it, closing the
+  stream cancels the turn, as always. `EvokaiSession`, and so the web component, asks for it in written conversations
+  (`resumable: false` in its options turns it off); a voice turn is never resumable.
+- `GET /v1/session/conversation` names the running turn (`runningTurnId`), and its `lastSeq` is then the number just
+  before the turn's first event: what the turn already wrote is in its events, not in `messages`.
+- `GET /v1/session/events?after=<seq>` with `Accept: text/event-stream` sends the events after that number, then the
+  running turn's as they come, and ends with the turn. With `Accept: application/json` it answers with the events there
+  are now.
+- A turn nobody reads stops after `EVOKAI_RESUMABLE_SECONDS` (120 by default; 0 turns this off). A person who presses
+  stop stops it at once: `POST /v1/session/turns/{id}/cancel`, which `EvokaiSession.stop()` and `abort()` send.
+- If the instance that runs the turn dies, the answer ends there: it is not started again. The client stops waiting and
+  the question can be asked once more.
+- No effect with external storage, where the application keeps the conversation: closing the stream cancels the turn.

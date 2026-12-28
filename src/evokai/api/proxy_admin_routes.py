@@ -31,6 +31,7 @@ from evokai.api.channel_routes import base_url
 from evokai.api.deps import services
 from evokai.api.gateway_admin_routes import Login, gateway_login
 from evokai.api.proxy_routes import forget
+from evokai.core import changes
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db.kinds import GATEWAY
 from evokai.gateway.proxy import catalogue, legal, sites, status
@@ -266,6 +267,7 @@ async def put_proxy_settings(
         value["sites"] = listed
     await svc.store.console_settings.put(SETTING, value, login.actor)
     forget()
+    changes.announce(svc, "proxy")
     await audit.record(
         request, login, "proxy.settings", target="proxy", before=before["value"], after=value
     )
@@ -283,6 +285,7 @@ async def delete_proxy_settings(request: Request, svc: Svc, login: Login) -> dic
     before = await _settings_view(svc)
     await svc.store.console_settings.delete(SETTING)
     forget()
+    changes.announce(svc, "proxy")
     await audit.record(
         request, login, "proxy.settings_reset", target="proxy", before=before["value"]
     )

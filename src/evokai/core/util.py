@@ -77,6 +77,14 @@ class TtlCache[K, V]:
         """Remove an entry if present."""
         self._items.pop(key, None)
 
+    def keys(self) -> list[K]:
+        """The keys held now, expired ones included.
+
+        Returns:
+            A copy.
+        """
+        return list(self._items)
+
     def clear(self) -> None:
         """Drop every entry."""
         self._items.clear()

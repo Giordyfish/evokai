@@ -61,6 +61,7 @@ from evokai.core import modules
 from evokai.core.config import Settings, get_settings
 from evokai.core.errors import AppError
 from evokai.core.util import utcnow
+from evokai.db.engine import once_more_on_conflict
 from evokai.guard import identifiers
 from evokai.mcp_admin.server import AdminMcp
 from evokai.observability.logging import logger
@@ -197,15 +198,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         if (settings.bootstrap_file or settings.bootstrap_apps) and not applications:
             logger.warning("bootstrap_skipped", extra={"reason": "applications module off"})
         if settings.bootstrap_file and applications:
-            app_id = await bootstrap(
-                svc.store,
-                svc.keyring,
-                settings.bootstrap_file,
-                {"srv": settings.bootstrap_server_key, "adm": settings.bootstrap_admin_key},
+            file = settings.bootstrap_file
+            keys = {"srv": settings.bootstrap_server_key, "adm": settings.bootstrap_admin_key}
+            app_id = await once_more_on_conflict(
+                lambda: bootstrap(svc.store, svc.keyring, file, keys)
             )
             logger.info("bootstrapped", extra={"application_id": app_id})
         if settings.bootstrap_apps and applications:
-            ids = await bootstrap_apps(svc.store, settings.bootstrap_apps)
+            apps = settings.bootstrap_apps
+            ids = await once_more_on_conflict(lambda: bootstrap_apps(svc.store, apps))
             logger.info("bootstrapped_from_env", extra={"applications": len(ids)})
         # Every application's own identifiers are masked in logs and traces from the start.
         with contextlib.suppress(Exception):
@@ -218,6 +219,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         # this one within policies.REFRESH_SECONDS.
         with contextlib.suppress(Exception):
             await policies.load_system(svc.store)
+        svc.bus.start()
         task = asyncio.create_task(_housekeeping(svc))
         refresh = asyncio.create_task(_refresh_system_policy(svc))
         # A local classifier model loads now, not on the first turn that needs it.

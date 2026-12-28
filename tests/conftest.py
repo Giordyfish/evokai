@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+import fakeredis
 import httpx
 import pytest
 import sqlalchemy as sa
@@ -34,6 +35,7 @@ from evokai import policies
 from evokai.agents.bootstrap import bootstrap
 from evokai.core.config import Settings
 from evokai.core.security import generate_key
+from evokai.core.shared import RedisState
 from evokai.llm.catalog import ModelCatalog
 from evokai.main import create_app
 from evokai.services import Services, build_services
@@ -334,6 +336,30 @@ class Env:
         running = self.svc.turns.running(conversation_id)
         if running is not None:
             await asyncio.wait_for(running.finished.wait(), 10)
+
+
+class SharedRedis:
+    """One Redis for the instances of a test: a fake one in memory, or ``EVOKAI_TEST_REDIS_URL``."""
+
+    def __init__(self) -> None:
+        self.url = os.environ.get("EVOKAI_TEST_REDIS_URL")
+        self.prefix = f"t_{uuid.uuid4().hex[:12]}:"
+        self.server = fakeredis.FakeServer()
+
+    def connect(self) -> RedisState:
+        """What one instance uses."""
+        if self.url:
+            return RedisState(self.url, prefix=self.prefix)
+        client = fakeredis.FakeAsyncRedis(server=self.server, decode_responses=True)
+        return RedisState("redis://test", prefix=self.prefix, client=client)
+
+    async def keys(self, start: str) -> list[str]:
+        """The keys that begin with ``start``."""
+        s = self.connect()
+        try:
+            return [k async for k in s.client.scan_iter(f"{self.prefix}{start}*")]
+        finally:
+            await s.close()
 
 
 def parse_sse(text: str) -> list[dict[str, Any]]:

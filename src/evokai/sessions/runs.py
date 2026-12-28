@@ -373,6 +373,7 @@ class AgentRunner:
             raise
         finally:
             await eng.mcp.end_run(run_id)
+            await eng.holds.give(who, run_id)
             await guard.flush()
             row = None
             try:
@@ -509,6 +510,7 @@ class AgentRunner:
             settings=eng.settings,
             run_id=run_id,
             health=eng.model_health,
+            rest=eng.model_rest,
             operation="request",
             max_tokens=settings.get("max_tokens"),
             op_tags={"runId": run_id},
@@ -588,7 +590,10 @@ class AgentRunner:
             caps = await cap_state(
                 eng.store, app, who, eng.now(), limits, subject=limits is not None
             )
-            hit = caps.hit(estimate_call_usd(candidates[0]))
+            estimate = estimate_call_usd(candidates[0])
+            if caps.uses:
+                caps = caps.with_held(*await eng.holds.take(who, run_id, estimate))
+            hit = caps.hit(estimate)
             if hit:
                 raise LimitReached(limit_message(app, hit))
 
@@ -601,6 +606,7 @@ class AgentRunner:
             # resume: a replayed call is recorded once.
             key = f"{usage_key}:model:{calls}" if usage_key else None
             await self._record(who, tags, agent, name, response, result, dedup_key=key)
+            await eng.holds.give(who, run_id)
             result.tool_calls += sum(
                 1
                 for p in response.parts

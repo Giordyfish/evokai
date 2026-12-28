@@ -9,6 +9,8 @@ import httpx
 
 from evokai.agents.registry import AgentRegistry
 from evokai.audio.speech.continuity import SpeechMemory
+from evokai.core import changes
+from evokai.core.bus import Bus
 from evokai.core.config import Settings
 from evokai.core.security import Keyring
 from evokai.core.shared import SharedState, build_shared
@@ -44,6 +46,8 @@ class Services:
     shared: SharedState = field(default_factory=lambda: build_shared(None))
     """State every instance shares: rate counters, running turns, sign-in codes (Redis when
     ``EVOKAI_REDIS_URL`` is set, else this process's memory)."""
+    bus: Any = None
+    """Messages between the instances (``evokai.core.bus.Bus``)."""
     voice: Any = None
     """The WebRTC voice server, created on the first voice offer when voice is enabled."""
     speech_streams: set[tuple[str, str, str]] = field(default_factory=set)
@@ -103,6 +107,8 @@ class Services:
         if self.gateway is not None:
             await self.gateway.close()
         await self.http.aclose()
+        if self.bus is not None:
+            await self.bus.close()
         await self.shared.close()
         await self.db.close()
 
@@ -153,7 +159,8 @@ def build_services(
         settings.model_allow, settings.aws_region, providers=provider_catalog
     )
     hub = ChannelHub(store)
-    turns = TurnRegistry()
+    bus = Bus(shared, keyring)
+    turns = TurnRegistry(bus)
     guard = Guard(store, settings, keyring, shared)
     configure_log_masking(settings.guard_enabled)
     engine = TurnEngine(
@@ -166,6 +173,8 @@ def build_services(
         settings=settings,
         keyring=keyring,
         guard=guard,
+        shared=shared,
+        bus=bus,
     )
     built = Services(
         settings=settings,
@@ -184,6 +193,7 @@ def build_services(
         engine=engine,
         guard=guard,
         shared=shared,
+        bus=bus,
     )
     from evokai.evals.runner import EvalService
 
@@ -223,4 +233,5 @@ def build_services(
     from evokai.gateway.service import GatewayService
 
     built.gateway = GatewayService(built)
+    changes.connect(built)
     return built

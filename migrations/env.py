@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection
 from evokai.core.config import Settings, get_settings
 from evokai.db.engine import Database
 from evokai.db.models import Base
+from evokai.db.setup import SETUP_LOCK
 
 target_metadata = Base.metadata
 
@@ -34,6 +35,8 @@ def _include(obj: object, name: str | None, kind: str, reflected: bool, compare_
 
 def _run(connection: Connection, schema: str | None) -> None:
     if schema and connection.dialect.name in {"postgresql", "mssql"}:
+        if connection.dialect.name == "postgresql":
+            connection.execute(SETUP_LOCK)
         connection.execute(
             sa.text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             if connection.dialect.name == "postgresql"
@@ -49,6 +52,9 @@ def _run(connection: Connection, schema: str | None) -> None:
         include_object=_include,
     )
     with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            # Before the current version is read: another instance may be migrating now.
+            connection.execute(SETUP_LOCK)
         context.run_migrations()
 
 

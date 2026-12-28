@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
@@ -207,6 +208,8 @@ class McpRegistry:
         self._servers: TtlCache[str, list[m.McpServerRecord]] = TtlCache(200, 30)
         self._clients: TtlCache[tuple[str, str], McpClient] = TtlCache(1_000, 300)
         self._tools: TtlCache[tuple[str, ...], list[McpTool]] = TtlCache(1_000, TOOLS_TTL)
+        self.announce: Callable[[str], None] | None = None
+        """Tells the other instances that an application's servers changed."""
         self._generation: dict[str, int] = {}
         """By application: bumped when its servers change (``forget``), so no list read before
         the change is used after it."""
@@ -503,7 +506,16 @@ class McpRegistry:
             log.warning("mcp_seen_failed", extra={"server": server.name, "error": type(e).__name__})
 
     def forget(self, application_id: str) -> None:
-        """Re-read an application's servers, and their tool lists, on next use (after a change)."""
+        """Re-read an application's servers, and their tool lists, on next use (after a change).
+
+        On every instance.
+        """
+        self.drop(application_id)
+        if self.announce is not None:
+            self.announce(application_id)
+
+    def drop(self, application_id: str) -> None:
+        """``forget``, on this instance only."""
         self._servers.pop(application_id)
         self._generation[application_id] = self._generation.get(application_id, 0) + 1
 

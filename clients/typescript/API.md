@@ -202,7 +202,8 @@ interface EvokaiSessionOptions {
   getPage?: () => PageContext | null | undefined    // { path, title, text } sent with each message
   getHistory?: () => HistoryMessage[] | null | undefined | Promise<…>   // external storage
   onMessages?: (messages: HistoryMessage[], done: DoneEvent) => void    // external storage
-  replay?: { attempts?: number; delayMs?: number }  // default 8 polls, 500 ms growing
+  replay?: { attempts?: number; delayMs?: number }  // default 8 attempts in a row that bring nothing, 500 ms growing
+  resumable?: boolean                               // default true: a written answer goes on through a reload or a broken connection and is picked up; false: closing the stream stops it
   streamIdleMs?: number                             // default 45000: a turn's stream silent this long (no event, no ping) is checked by one replay poll, closed only once the turn is over; 0: never
   voiceEngine?: 'browser' | 'server'                // when the token is a bare string
 }

@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from evokai.core import changes
 from evokai.core.errors import BadRequest, Conflict
 from evokai.guard.config import Effective, SecurityPolicy, resolve
 from evokai.protection import DataProtection
@@ -511,6 +512,7 @@ async def save_system(
     await gate(svc, SYSTEM, content.security, force=force)
     row = await svc.store.policies.add_version(SYSTEM, content.stored(), by, note)
     await load_system(svc.store)
+    changes.announce(svc, "policy")
     return row
 
 

@@ -29,7 +29,7 @@ At least one module is always on. `EVOKAI_MODULES` naming none (or an unknown mo
 
 - **Its routes answer 404** with `{"error": {"code": "module_disabled", "message": "...", "module": "gateway"}}`. The
   routes stay mounted and a dependency checks the switch on each request, so a switch made in the console applies at
-  once on that instance and within a few seconds on the others.
+  once on that instance, and on the others too with a shared Redis (within a few seconds without).
 - **Its console section is hidden**: the navigation leaves out its pages, and a link to one says the module is off.
 - **Its background jobs stop**: for the applications module, the knowledge ingestion resumes, workflow workers and
   scheduler, durable agent steps, mailbox polling, cost alerts and memory episodes. They start again when it is back on.

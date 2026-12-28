@@ -78,9 +78,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U evokai -d evokai_test"
           --health-interval 2s --health-timeout 3s --health-retries 30
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       UV_PYTHON: "3.14"
       EVOKAI_TEST_DATABASE_URL: postgresql://evokai:evokai-ci@localhost:5432/evokai_test
+      # The tests of several instances run on a real server too (on SQLite they use a fake one).
+      EVOKAI_TEST_REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

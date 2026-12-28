@@ -207,6 +207,11 @@ async def enabled(session: Any, settings: Settings | None = None) -> frozenset[s
     return value
 
 
+def forget(store: Any) -> None:
+    """Read the choice again at the next question (another instance changed it)."""
+    _cache.pop(store.db, None)
+
+
 async def is_enabled(session: Any, name: str, settings: Settings | None = None) -> bool:
     """Whether a module is on.
 
