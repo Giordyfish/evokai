@@ -6,7 +6,8 @@
 #   scripts/ci.sh service    service only (both databases when EVOKAI_TEST_DATABASE_URL is set)
 #   scripts/ci.sh service-checks     repo checks, ruff, the docs skill, ty and the OpenAPI check (no pytest)
 #   scripts/ci.sh service-sqlite     the service suite on SQLite only
-#   scripts/ci.sh service-postgres   the service suite on Postgres only (needs EVOKAI_TEST_DATABASE_URL)
+#   scripts/ci.sh service-postgres   the service suite on Postgres only (needs EVOKAI_TEST_DATABASE_URL; the tests of
+#                                    several instances use a real Redis or Valkey with EVOKAI_TEST_REDIS_URL)
 #   (service = service-checks + service-sqlite + service-postgres when the URL is set: CI runs them as separate jobs)
 #   scripts/ci.sh client     client only
 #   scripts/ci.sh python     the Python client only (clients/python, its own uv project)

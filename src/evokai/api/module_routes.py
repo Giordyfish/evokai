@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from evokai import audit, module_jobs
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator, services
-from evokai.core import modules
+from evokai.core import changes, modules
 from evokai.core.errors import BadRequest, Conflict
 from evokai.services import Services
 
@@ -92,4 +92,5 @@ async def put_modules(body: ModulesChoice, svc: Svc, request: Request) -> dict[s
             after={"enabled": sorted(on)},
         )
     await module_jobs.apply(svc, on)
+    changes.announce(svc, "modules")
     return await _view(svc)

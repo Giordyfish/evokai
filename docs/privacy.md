@@ -223,7 +223,9 @@ Who else may process personal data, depending on how the deployment is configure
   spans' `user.id` attribute) when a person is erased, or keep `tracing_content: none` when the exporter is a third
   party.
 - **Shared state**: with `EVOKAI_REDIS_URL`, the Redis or Valkey that holds rate counters and sign-in codes, under
-  keyed hashes only (no subject, address or code in clear), each with an expiry of minutes.
+  keyed hashes only (no subject, address or code in clear), each with an expiry of minutes. With several instances it
+  also carries the events of the answers being written, encrypted with the deployment's key: deleted when the turn
+  ends (an erasure stops the person's turns first), and after 5 minutes in any case.
 - **The identity provider** of console sign-in (SSO), for the console's users only.
 
 The application lists these in its own records of processing and its privacy notice; the GDPR pack

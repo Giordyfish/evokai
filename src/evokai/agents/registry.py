@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from evokai.agents.definitions import AgentDef
 from evokai.core.errors import NotFound
 from evokai.core.util import TtlCache
@@ -21,6 +23,8 @@ class AgentRegistry:
         self.store = store
         self._versions: TtlCache[tuple[str, str, str], AgentDef] = TtlCache(500, 3600)
         self._active: TtlCache[tuple[str, str], str] = TtlCache(500, 10)
+        self.announce: Callable[[str], None] | None = None
+        """Tells the other instances that an application's agents changed."""
 
     async def active(self, application_id: str, name: str) -> AgentDef:
         """The agent's active version (re-checked every few seconds).
@@ -53,9 +57,20 @@ class AgentRegistry:
         self._versions.set((application_id, row.name, row.version), agent)
         return agent
 
-    def invalidate(self, application_id: str, name: str) -> None:
-        """Forget which version is active (after an admin change)."""
-        self._active.pop((application_id, name))
+    def invalidate(self, application_id: str, name: str) -> None:  # ruff: ignore[unused-method-argument]
+        """Forget which version is active, on every instance (after an admin change)."""
+        self.drop(application_id)
+        if self.announce is not None:
+            self.announce(application_id)
+
+    def drop(self, application_id: str) -> None:
+        """Forget which versions of an application's agents are active, on this instance.
+
+        An agent is cached under each name it was asked by (its name, its id), so all of them go.
+        """
+        for key in self._active.keys():
+            if key[0] == application_id:
+                self._active.pop(key)
 
     async def pinned(self, application_id: str, name: str, version: str) -> AgentDef:
         """A specific version, or the active one if it no longer exists.

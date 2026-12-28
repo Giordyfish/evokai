@@ -308,8 +308,9 @@ What the session does for you:
   on the answer as `ChatMessage.citations`, also when a stored conversation is reloaded. Pass the user's `groups` when
   minting the token so documents with access groups are found. The admin calls are under `admin.knowledge`
   (`upload`, `addUrl`, `sync`, `search`...), see [knowledge](../../docs/knowledge.md).
-- **Replay**: if the stream drops mid-turn, it polls `GET /v1/session/events?after=<last seq>` until the turn's
-  `done`; events already applied are skipped.
+- **Answers that survive**: if the stream drops mid-turn, or the page reloads and calls `loadConversation()`, it follows
+  the turn from `GET /v1/session/events?after=<last seq>` until its `done`; events already applied are skipped. The
+  service goes on with a written answer meanwhile (`resumable`, on by default); `stop()` and `abort()` stop it.
 - **Phases and usage**: `session.on('phase')`, `session.phase`; `session.subscribeUsage(fn)`, percentages only.
 - **Tokens**: `getToken` is called at first use, on a 401 (once, then the request is retried), within 30 s of
   `expiresAt`, and on `switchConversation` / `newConversation`.

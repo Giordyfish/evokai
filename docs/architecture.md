@@ -310,11 +310,11 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | GET, PATCH, DELETE | `/v1/session/memories[/{id}]` | session | what the agents remember about the person: list, rewrite, delete |
 | POST | `/v1/session/memory-consent` | session | the person's answer (a no deletes what was remembered) |
 | GET | `/v1/session/conversation` | session | messages (with their `turnId` and [ordered parts](#what-a-reload-shows)), open confirmation, last seq, running turn |
-| POST | `/v1/session/chat` | session | a turn: `{text?, confirm?, rewrite?, page?, mode: text\|voice, history?, endOfSpeechAt?}` → SSE (or JSON); `rewrite` replaces the last question ([below](#rewriting-the-last-question)) |
-| POST | `/v1/session/regenerate` | session | regenerate the last answer: `{page?, mode?, history?}` → SSE (or JSON), 409 `not_regenerable` ([regenerating](#regenerating-the-last-answer)) |
+| POST | `/v1/session/chat` | session | a turn: `{text?, confirm?, rewrite?, page?, mode: text\|voice, history?, endOfSpeechAt?, resumable?}` → SSE (or JSON); `rewrite` replaces the last question ([below](#rewriting-the-last-question)) |
+| POST | `/v1/session/regenerate` | session | regenerate the last answer: `{page?, mode?, history?, resumable?}` → SSE (or JSON), 409 `not_regenerable` ([regenerating](#regenerating-the-last-answer)) |
 | POST | `/v1/session/tool-results` | session | answer a waiting custom client tool: `{callId, result \| error}` ([client tools](client-tools.md)) |
 | POST | `/v1/session/turns/{id}/cancel` | session | cancel a turn (barge-in) |
-| GET | `/v1/session/events?after=` | session | replay after a reconnect |
+| GET | `/v1/session/events?after=` | session | replay after a reconnect; with `Accept: text/event-stream` it goes on with the running turn ([answers that survive a reload](streaming.md#answers-that-survive-a-reload)) |
 | POST | `/v1/session/messages/{id}/feedback` | session | thumbs |
 | POST | `/v1/session/exit`, `/v1/session/bug-reports` | session | kiosk exit, bug report |
 | POST/PATCH | `/v1/session/voice/offer` | session | server voice: WebRTC offer / ICE candidates (only when enabled) |
@@ -442,7 +442,7 @@ A session declares its **voice engine** (token claim, else the application defau
 
 | Module | Responsibility |
 |---|---|
-| `core` | settings, errors, keys/tokens/encryption, the state shared by instances (memory or Redis), small utilities |
+| `core` | settings, errors, keys/tokens/encryption, the state shared by instances (memory or Redis) and the messages between them, small utilities |
 | `observability` | JSON logs with correlation id, provider-operation logs, traces of turns and runs (`tracing`), optional OpenTelemetry with the GenAI conventions |
 | `db` | async SQLAlchemy engine (TLS, schema), models, repositories, Postgres provisioning |
 | `identity` | key and session-token authentication, console logins, single sign-on (OIDC) and console roles |
@@ -516,8 +516,8 @@ The console is internal: it is not meant to be published on the internet (the ap
 
 ## Deployment
 
-One container (`evokai`), stateless apart from the database (and, with several instances, a Redis or Valkey for the
-limits they share, `EVOKAI_REDIS_URL`): Python 3.14, uid 1001, read-only
+One container (`evokai`), stateless apart from the database (and, with several instances, a Redis or Valkey for what
+they share, `EVOKAI_REDIS_URL`): Python 3.14, uid 1001, read-only
 root with a tmpfs `/tmp`, port 8787, health check on `{base}/health`. Configuration from the
 environment (12-factor) plus an application YAML (agents, MCP servers, skills). AWS credentials
 from the default chain (ECS task role). `scripts/ci.sh` runs the gates, `scripts/build-image.sh`

@@ -30,7 +30,7 @@ describe('EvokaiSession', () => {
     const call = m.calls[0]!
     expect(call.headers.authorization).toBe('Bearer tok')
     expect(call.headers.accept).toBe('text/event-stream')
-    expect(call.body).toEqual({ mode: 'text', text: 'Where is order 1042?', page: { path: '/x', title: 'X' } })
+    expect(call.body).toEqual({ mode: 'text', resumable: true, text: 'Where is order 1042?', page: { path: '/x', title: 'X' } })
     const st = s.state
     expect(st.busy).toBe(false)
     expect(st.usage?.dayPct).toBe(30)
@@ -243,6 +243,66 @@ describe('EvokaiSession', () => {
     expect(await s.stop()).toBe(true)
     expect(s.state.busy).toBe(false)
     expect(s.state.currentTurn).toBeNull()
+  })
+
+  test('a page reloaded during an answer follows it live, from its first event to its end', async () => {
+    const events = turn('t1', 11)
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () =>
+        json({ conversationId: 'c1', messages: [{ role: 'user', text: 'hi', messageId: 'm1' }], lastSeq: 10, runningTurnId: 't1' }),
+      // The stream breaks once: the client goes on from the last event it got.
+      'GET /agent/v1/session/events': [
+        () => sse([frame(events[0]!), ': ping\n\n', frame(events[1]!)], { fail: true }),
+        () => sse(events.slice(2).map(frame)),
+      ],
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 3, delayMs: 1 } })
+    await s.loadConversation()
+    expect(s.state.busy).toBe(true)
+    await vi.waitFor(() => expect(s.state.busy).toBe(false))
+    expect(s.state.messages.at(-1)).toMatchObject({ role: 'assistant', parts: [{ kind: 'text', text: 'Order 1042 is shipped.' }] })
+    const follows = m.calls.filter((c) => c.url.includes('/events'))
+    expect(follows.map((c) => new URL(c.url).searchParams.get('after'))).toEqual(['10', '12'])
+    expect(follows[0]!.headers.accept).toBe('text/event-stream')
+  })
+
+  test('a followed turn that never ends (its instance is gone) does not keep the page waiting', async () => {
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ conversationId: 'c1', messages: [], lastSeq: 3, runningTurnId: 't1' }),
+      'GET /agent/v1/session/events': () => sse([]),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, replay: { attempts: 2, delayMs: 1 } })
+    await s.loadConversation()
+    await vi.waitFor(() => expect(s.state.busy).toBe(false))
+    expect(s.state.lastDone).toBeNull()
+  })
+
+  test.each([
+    [{}, 'text', true, 1],
+    [{ resumable: false }, 'text', undefined, 0],
+    [{}, 'voice', undefined, 0],
+  ] as const)('options %o, %s: asks to resume (%s) and then tells the service when the page aborts', async (opts, mode, asked, cancels) => {
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': (call) => {
+        const enc = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode(frame({ type: 'conversation', id: 'c', turnStarted: true, turnId: 't2', seq: 3 })))
+            call.signal?.addEventListener('abort', () => ctrl.error(new DOMException('aborted', 'AbortError')))
+          },
+        })
+        return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'X-Turn-Id': 't2' } })
+      },
+      'POST /agent/v1/session/turns/t2/cancel': () => json({ ok: true, cancelled: true }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, ...opts })
+    const chat = s.chat({ text: 'hi', mode })
+    await vi.waitFor(() => expect(s.state.lastSeq).toBe(3))
+    s.abort()
+    expect(await chat).toBeNull()
+    expect(s.state.busy).toBe(false)
+    expect((m.calls[0]!.body as { resumable?: boolean }).resumable).toBe(asked)
+    await vi.waitFor(() => expect(m.calls.filter((c) => c.url.endsWith('/cancel'))).toHaveLength(cancels))
   })
 
   test('a stop of a turn followed by replay takes its done from the replay', async () => {

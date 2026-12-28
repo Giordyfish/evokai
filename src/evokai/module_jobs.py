@@ -24,10 +24,11 @@ if TYPE_CHECKING:
 async def _start_applications(svc: Services) -> None:
     from evokai.assistant.bootstrap import ensure_assistant
     from evokai.core.util import utcnow
+    from evokai.db.engine import once_more_on_conflict
 
     # The built-in console assistant: a locked system application, inactive until activated.
     try:
-        await ensure_assistant(svc.store, svc.keyring, svc.settings)
+        await once_more_on_conflict(lambda: ensure_assistant(svc.store, svc.keyring, svc.settings))
     except Exception as e:
         logger.warning("assistant_not_ensured", extra={"error_type": type(e).__name__})
     # Runs left going by a process that stopped will never end: they are marked interrupted.

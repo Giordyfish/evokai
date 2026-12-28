@@ -368,8 +368,8 @@ async def put_system_policy(
 
     Its modes are minimums for every application's controls, its profile holds as well as each
     application's, its settings are defaults. Its policy tests run first (409
-    ``policy_tests_failed`` unless ``force``). In force on this instance at once, on the others
-    within ``REFRESH_SECONDS``.
+    ``policy_tests_failed`` unless ``force``). In force on this instance at once, and on the
+    others (within ``REFRESH_SECONDS`` without a shared Redis).
 
     Returns:
         The system policy, as ``GET`` shows it.

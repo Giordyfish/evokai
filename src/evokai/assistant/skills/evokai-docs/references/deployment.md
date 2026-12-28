@@ -112,10 +112,15 @@ Azure Database for PostgreSQL, Azure Monitor, and the self-hosted alternative of
 Evokai keeps no state of its own outside the database, except what must be counted across requests. To run several
 tasks, give them a Redis or Valkey (`EVOKAI_REDIS_URL`, for example `redis://valkey:6379/1` on a Valkey the application already runs):
 abuse and tool rates, concurrent turns per person, session-token request rates, console sign-in codes, failed sign-ins
-and sign-outs are then shared ([shared limits](configuration.md#shared-limits-across-instances)). Without it every task
-counts alone. Keep a browser session on one task (sticky sessions, or one task per session's SSE stream): a turn is
-cancelled on the task that runs it. Redis failing never stops the service; each task falls back to its own memory and
-logs a warning.
+and sign-outs are then shared ([shared limits](configuration.md#shared-limits-across-instances)), and the tasks talk to
+each other ([what they tell each other](configuration.md#what-instances-tell-each-other)): a browser session may land
+on any task at every request, so no sticky sessions are needed. A server voice call (WebRTC) stays on the task that
+answered it. Without Redis every task counts alone and knows only its own turns: keep a browser session on one task
+(sticky sessions). Redis failing never stops the service; each task falls back to its own memory and logs a warning.
+
+Tasks may start together on an empty deployment: with `EVOKAI_STATE_DIR` on a shared volume the first one creates the
+keys and the others read them, and with `EVOKAI_AUTO_MIGRATE` they prepare and migrate a Postgres database one after
+the other.
 
 ## Commands
 

@@ -31,6 +31,7 @@ from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
 from evokai.memory.store import memory_view as view
 from evokai.services import Services
+from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
@@ -188,7 +189,14 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
     pending = await svc.store.pending.open(s.who, sess.id)
     # A turn that already sent done is over for readers: its messages are stored (it may still be
     # persisting its last events for a moment).
-    running = svc.turns.answering(sess.id)
+    running = await svc.turns.answering_id(sess.id)
+    last_seq = sess.last_seq
+    if running and await whole_turn(svc, sess.id, running):
+        # Its events are there from the first one: the client builds the answer from them, so what
+        # the turn already stored of it is left out, not shown twice.
+        before = await svc.store.events.before_turn(sess.id, running)
+        last_seq = last_seq if before is None else before
+        msgs = [x for x in msgs if x.role == "user" or x.turn_id != running]
     # The last question can be rewritten while nothing after it changed data and no turn runs.
     editable = None if running else rewritable_index(msgs)
     # The last answer can be regenerated under the same rule, unless a client tool acted.
@@ -222,8 +230,8 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
         }
         if pending
         else None,
-        "lastSeq": sess.last_seq,
-        "runningTurnId": running.turn_id if running else None,
+        "lastSeq": last_seq,
+        "runningTurnId": running,
     }
 
 
@@ -299,20 +307,43 @@ async def file_link(file_id: str, svc: Svc, s: Sess) -> dict[str, Any]:
     return made.view(row, path, expires, svc.settings.public_url)
 
 
-@router.get("/events")
-async def events(svc: Svc, s: Sess, after: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
+class EventList(BaseModel):
+    """Events of a conversation, in order."""
+
+    events: list[dict[str, Any]]
+
+
+@router.get(
+    "/events",
+    response_model=EventList,
+    responses={200: {"content": {"text/event-stream": {}, "application/json": {}}}},
+)
+async def events(
+    svc: Svc, s: Sess, request: Request, after: Annotated[int, Query(ge=0)] = 0
+) -> StreamingResponse | EventList:
     """Replay after a reconnect: every event with seq > after, in order.
+
+    With ``Accept: text/event-stream`` the stream goes on with the events of the running turn as
+    they come, and ends with it: the way back to an answer whose connection broke (``resumable``).
 
     Returns:
         Events.
     """
+    streaming = "text/event-stream" in request.headers.get("accept", "")
     sess = await svc.store.sessions.get(s.who, s.claims.conversation_id)
     if not sess:
-        return {"events": []}
+        return EventList(events=[])
     app = s.app or await svc.store.applications.get(s.claims.application_id)
     storage = sess.storage_mode or (app.storage_mode if app else "evokai")
-    channel = await svc.hub.get(sess.id, persist=storage == "evokai")
-    return {"events": await channel.replay(after)}
+    persist = storage == "evokai"
+    if not streaming:
+        return EventList(events=await events_after(svc, sess.id, after, persist=persist))
+
+    async def stream() -> AsyncIterator[str]:
+        async for e in follow(svc, sess.id, after, persist=persist):
+            yield ": ping\n\n" if e is None else sse(e)
+
+    return StreamingResponse(stream(), media_type=SSE, headers=SSE_HEADERS)
 
 
 @router.post("/turns/{turn_id}/cancel")
@@ -323,9 +354,7 @@ async def cancel_turn(turn_id: str, svc: Svc, s: Sess) -> dict[str, bool]:
         Whether a running turn was cancelled.
     """
     # A session token is bound to one conversation: it cancels that conversation's turns only.
-    cancelled = svc.turns.cancel(
-        turn_id, s.claims.subject, "cancelled", session_id=s.claims.conversation_id
-    )
+    cancelled = await svc.turns.cancel_anywhere(turn_id, s.claims.subject, s.claims.conversation_id)
     return {"ok": True, "cancelled": cancelled}
 
 
@@ -352,13 +381,13 @@ async def tool_result(body: ToolResultBody, svc: Svc, s: Sess) -> dict[str, bool
         ok.
 
     Raises:
-        NotFound: No call of this session waits under that id here (answered, timed out, or the
-            turn runs on another task) (``unknown_call``).
+        NotFound: No call of this session waits under that id (answered, or timed out)
+            (``unknown_call``).
         AppError: The result is larger than 32 KB (413 ``too_large``).
     """
     if body.error is None and len(json.dumps(body.result, default=str)) > MAX_RESULT_CHARS:
         raise AppError("The result is larger than 32 KB.", code="too_large", status=413)
-    answered = await svc.engine.client_calls.answer(
+    answered = await svc.engine.client_result(
         s.claims.conversation_id, body.callId, body.result, body.error
     )
     if not answered:
@@ -442,6 +471,11 @@ class ChatBody(BaseModel):
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first)."""
     endOfSpeechAt: float | None = None
+    resumable: bool = False
+    """The client can come back for this answer: if the connection breaks the turn goes on, and
+    ``GET /v1/session/events`` with ``Accept: text/event-stream`` follows it. It stops when nobody
+    reads it for ``EVOKAI_RESUMABLE_SECONDS``, or with ``POST /v1/session/turns/{id}/cancel``.
+    Without it, closing the stream cancels the turn. No effect with external storage."""
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=10)
     """Files for the model (``docs/attachments.md``): the ``attachments`` grant and the agent's
     ``attachments`` say which and how many; the text is still required."""
@@ -489,7 +523,8 @@ async def chat(
 ) -> StreamingResponse | ChatResult:
     """Run a turn.
 
-    Streams its events (text/event-stream, the default; closing the stream cancels the turn), or,
+    Streams its events (text/event-stream, the default; closing the stream cancels the turn
+    unless it is ``resumable``), or,
     with ``Accept: application/json``, waits for the end and returns the whole turn.
 
     Returns:
@@ -505,10 +540,13 @@ async def chat(
         end_of_speech_at=body.endOfSpeechAt,
         rewrite=body.rewrite.model_dump() if body.rewrite else None,
         files=[a.decoded() for a in body.attachments],
+        resumable=body.resumable,
     )
     return await _run_turn(svc, inp, request)
 
 
+SSE = "text/event-stream; charset=utf-8"
+SSE_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
 AFTER_DONE_SECONDS = 10.0
 """How long a turn's stream stays open after ``done`` while the turn stores what is left."""
 
@@ -534,6 +572,7 @@ async def _run_turn(
             queue.put_nowait(e)
 
     stop_listening = run.channel.listen(on_event)
+    run.handle.readers += 1
     task = asyncio.create_task(svc.engine.execute(run, inp))
 
     if as_json:
@@ -541,6 +580,7 @@ async def _run_turn(
             await task
         finally:
             stop_listening()
+            svc.hub.drop_if_idle(run.session.id)
         events: list[dict[str, Any]] = []
         while not queue.empty():
             events.append(queue.get_nowait())
@@ -558,6 +598,7 @@ async def _run_turn(
         )
 
     async def stream() -> AsyncIterator[str]:
+        sent = False
         try:
             while True:
                 try:
@@ -566,6 +607,7 @@ async def _run_turn(
                     yield ": ping\n\n"
                     continue
                 yield sse(e)
+                sent = True
                 if e["type"] == "done":
                     # ``done`` is on its way: the turn stores what is left (its trace, security
                     # events, usage, last events and row) and the response ends once it has, so
@@ -575,15 +617,21 @@ async def _run_turn(
                     return
         finally:
             stop_listening()
+            run.handle.readers -= 1
             if not task.done():
-                # The client went away (closed the panel, pressed stop): stop this turn only.
-                run.handle.cancel("disconnected")
+                # The client went away: this turn stops, now or (it can come back for the answer)
+                # once nobody has read it for a while. One that got no event does not know its turn.
+                if inp.resumable and sent:
+                    svc.turns.keep(run.handle, svc.settings.resumable_seconds)
+                else:
+                    run.handle.cancel("disconnected")
+                svc.turns.hold(task, lambda: svc.hub.drop_if_idle(run.session.id))
             svc.hub.drop_if_idle(run.session.id)
 
     return StreamingResponse(
         stream(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Turn-Id": run.turn_id},
+        media_type=SSE,
+        headers={**SSE_HEADERS, "X-Turn-Id": run.turn_id},
     )
 
 
@@ -596,6 +644,8 @@ class RegenerateBody(BaseModel):
     """External storage only: the conversation so far (oldest first), with the last question and
     the answer to replace."""
     endOfSpeechAt: float | None = None
+    resumable: bool = False
+    """As in ``POST /v1/session/chat``."""
 
 
 @router.post(
@@ -623,6 +673,7 @@ async def regenerate(
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,
         regenerate=True,
+        resumable=body.resumable,
     )
     return await _run_turn(svc, inp, request)
 
@@ -658,9 +709,7 @@ async def exit_session(body: ExitBody, svc: Svc, s: Sess) -> None:
     await svc.store.sessions.record_exit_attempt(sess.id, close=ok)
     if not ok:
         raise Forbidden("Codice errato.", code="wrong_code")
-    running = svc.turns.running(sess.id)
-    if running:
-        running.cancel("closed")
+    await svc.turns.stop([sess.id], "closed")
 
 
 class BugReportBody(BaseModel):

@@ -69,6 +69,7 @@ from evokai.audio.speech.replies import spoken_decision, spoken_option
 from evokai.audio.speech.speakable import SentenceSplitter, speakable
 from evokai.audio.speech.waiting import WaitTicker, legacy_fillers, wait_plan
 from evokai.core.aio import all_of, cancel, started, together
+from evokai.core.bus import Bus
 from evokai.core.config import Settings
 from evokai.core.errors import (
     BadRequest,
@@ -78,6 +79,7 @@ from evokai.core.errors import (
     NotFound,
     Unauthorized,
 )
+from evokai.core.shared import SharedState, build_shared
 from evokai.core.util import clip, new_id, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import DEFAULT_TITLE, Store, Who
@@ -118,7 +120,7 @@ from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retri
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
-from evokai.llm.health import ModelHealth
+from evokai.llm.health import ModelHealth, ModelRest
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.mcp.client import ToolResult
@@ -150,6 +152,7 @@ from evokai.sandbox.tool import tool_def as code_tool
 from evokai.sessions import rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
 from evokai.sessions.events import ChannelHub, SessionChannel
+from evokai.sessions.follow import TurnLog
 from evokai.sessions.history import (
     Stored,
     flatten_tools,
@@ -159,7 +162,7 @@ from evokai.sessions.history import (
     to_model_messages,
     window,
 )
-from evokai.sessions.limits import EVAL_LIMIT, cap_state, eval_cap_usd, limit_message
+from evokai.sessions.limits import EVAL_LIMIT, Holds, cap_state, eval_cap_usd, limit_message
 from evokai.sessions.live import CARD_KINDS, LiveStep
 from evokai.sessions.parts import PartLog
 from evokai.sessions.rewrite import Plan
@@ -231,6 +234,9 @@ class TurnInput:
     session stream; not AG-UI or the messaging channels)."""
     client_wait: bool = True
     """Offer the custom client tools that wait (not in a JSON turn: it cannot answer them)."""
+    resumable: bool = False
+    """The client can come back for the answer if its connection breaks: the turn goes on without
+    it for ``EVOKAI_RESUMABLE_SECONDS`` (``evokai.sessions.follow``)."""
     regenerate: bool = False
     """Regenerate the last answer: the last question (its stored or sent text) runs again as a
     rewrite (409 ``not_regenerable`` when it cannot)."""
@@ -291,6 +297,8 @@ class TurnRun:
     stored: asyncio.Future[Any] | None = None
     """The last of the messages being stored while the turn goes on (``TurnEngine._add`` with
     ``later``), each after the one before: awaited before the turn reads its messages again."""
+    holding: bool = False
+    """The turn holds part of the caps for a call that may still run (``limits.Holds``)."""
     writes: list[asyncio.Future[Any]] = field(default_factory=list)
     """The usage records of the turn's model calls, written while the turn goes on: awaited
     before the caps are read again and before ``done``."""
@@ -335,6 +343,8 @@ class TurnEngine:
         keyring: Any,
         now: Any = None,
         guard: Guard | None = None,
+        shared: SharedState | None = None,
+        bus: Bus | None = None,
     ) -> None:
         """Wire the engine.
 
@@ -349,8 +359,12 @@ class TurnEngine:
             keyring: To decrypt forwarded credentials.
             now: Clock (tests).
             guard: The security layer (one is built when not given).
+            shared: State shared by the instances (this process's memory by default).
+            bus: Messages between the instances.
         """
         self.keyring = keyring
+        self.shared = shared or build_shared(None)
+        self.bus = bus
         self.guard = guard or Guard(store, settings, keyring)
         self.store, self.hub, self.turns, self.agents, self.mcp, self.catalog, self.settings = (
             store,
@@ -370,13 +384,40 @@ class TurnEngine:
         """Isolated code execution (``evokai.sandbox.tool.CodeService``), set by the services."""
         self.model_health = ModelHealth()
         """The last model calls of this process (the console's health page)."""
+        self.model_rest = ModelRest(self.shared)
+        """The models left alone after capacity errors, on every instance."""
+        self.holds = Holds(self.shared, getattr(keyring, "hash_key", "") or "")
+        """What the model calls running now may still spend, on every instance."""
         self.compactor = Compactor(self)
         """Context compaction of conversations stored by Evokai (``evokai.engine.compaction``)."""
         self.client_calls = ClientCalls()
         """Custom client tool calls waiting for the client (``evokai.engine.client_calls``)."""
+        if bus is not None:
+            bus.on("client.result", self._client_result)
         self.run_listeners: list[Any] = []
         """Called when a server run ends (``evokai.workflows`` event triggers):
         ``(app, agent, run_id, status, output, subject)``."""
+
+    async def client_result(
+        self, session_id: str, call_id: str, result: Any, error: str | None
+    ) -> bool:
+        """Hand a client tool's result to the turn that waits for it, on any instance.
+
+        Returns:
+            False when no call of this session waits under that id.
+        """
+        if await self.client_calls.answer(session_id, call_id, result, error):
+            return True
+        owner = await self.turns.elsewhere(session_id)
+        if owner is None or self.bus is None:
+            return False
+        body = {"session": session_id, "call": call_id, "result": result, "error": error}
+        return bool(await self.bus.ask(owner.instance, "client.result", body, 10.0))
+
+    async def _client_result(self, body: dict[str, Any]) -> bool:
+        return await self.client_calls.answer(
+            body["session"], body["call"], body["result"], body["error"]
+        )
 
     # opening
 
@@ -499,11 +540,16 @@ class TurnEngine:
             # The turn's row, the title and the channel's last event number (first use in this
             # process) together.
             channel, handle, *_ = await together(
-                self.hub.get(sid, persist=keeps_content),
+                self.hub.get(sid, persist=keeps_content, last_seq=session.last_seq or 0),
                 self.turns.begin(turn_id, sid, c.subject),
                 self.store.turns.start(who, sid, inp.mode, turn_id),
                 *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
             )
+        if handle.took_over:
+            await channel.catch_up()  # the superseded turn's last events, stored elsewhere
+        inp.resumable = inp.resumable and keeps_content and self.settings.resumable_seconds > 0
+        if inp.resumable and self.bus is not None and self.bus.active:
+            channel.log = TurnLog(self.shared, self.keyring, turn_id)
         threads = self._threads(storage, who, session.id, thread_id, inp)
         await self.guard.started(guard)
         markup = markup_of((app.defaults or {}).get("markup"), agent.markup, session)
@@ -735,6 +781,9 @@ class TurnEngine:
         """
         running = self.turns.running(session_id)
         if running is None:
+            if await self.turns.elsewhere(session_id):
+                await asyncio.sleep(wait)
+                return await self.turns.elsewhere(session_id) is None
             return True
         timeout = max(wait, ANSWERED_WAIT) if running.answered else wait
         with contextlib.suppress(TimeoutError):
@@ -1011,6 +1060,8 @@ class TurnEngine:
                 w.stop()
             if said_waiting := sum(w.said for w in waits):
                 run.timings["waitPhrases"] = said_waiting  # how many, for the turn's record
+            if run.holding:
+                run.writes.append(started(self.holds.give(run.who, run.turn_id)))
             # Its last messages (a turn that stopped early) and the usage of its calls are stored
             # before ``done``: the next turn's caps count this one's spend, as before.
             writes, run.writes = run.writes, []
@@ -1066,8 +1117,14 @@ class TurnEngine:
                 )
             finally:
                 run.channel.persist_filter = None
-                await self.guard.finished(guard)
-                self.turns.end(run.handle)
+                try:
+                    if run.channel.log is not None:
+                        turn_log, run.channel.log = run.channel.log, None
+                        await turn_log.close()
+                    await self.guard.finished(guard)
+                    await self.turns.leave(run.handle)
+                finally:
+                    self.turns.end(run.handle)
                 telemetry.record(
                     "turn_latency", run.timings["totalMs"], mode=inp.mode, status=run.status
                 )
@@ -1382,6 +1439,7 @@ class TurnEngine:
             say=lambda sentence: say(speakable(sentence, run.rules)),
             label=lambda name, args: confirm_label(agent, name, args, run.app),
             health=self.model_health,
+            rest=self.model_rest,
             operation="stream",
             max_tokens=output_cap(run.app, settings.max_output_tokens, agent),
             op_tags={"turnId": run.turn_id},
@@ -1894,6 +1952,7 @@ class TurnEngine:
                 prompt_cache=target.prompt_cache,
                 before_call=parent.before_call,
                 health=self.model_health,
+                rest=self.model_rest,
                 operation=parent.operation,
                 max_tokens=output_cap(scope.app, self.settings.max_output_tokens, target),
                 op_tags={**parent.op_tags, "subagent": target.name},
@@ -2048,7 +2107,11 @@ class TurnEngine:
                 emit({"type": "error", "code": "limit", "limit": "eval", "message": EVAL_LIMIT})
                 raise StopRun("limit")
             return
-        hit = caps.hit(estimate_call_usd(candidates[0]))
+        estimate = estimate_call_usd(candidates[0])
+        if caps.uses:
+            caps = caps.with_held(*await self.holds.take(run.who, run.turn_id, estimate))
+            run.holding = True
+        hit = caps.hit(estimate)
         if hit:
             emit({
                 "type": "error",
@@ -2061,6 +2124,10 @@ class TurnEngine:
             # or the assistant just seems not to answer.
             say(speakable(limit_message(run.app, hit, session=run.session), run.rules))
             raise StopRun("limit")
+
+    async def _give_after(self, run: TurnRun, write: asyncio.Future[Any]) -> None:
+        await asyncio.wait([write])
+        await self.holds.give(run.who, run.turn_id)
 
     async def _on_response(
         self,
@@ -2086,6 +2153,10 @@ class TurnEngine:
             latency_ms=latency_ms,
             later=run.writes,
         )
+        if run.holding:
+            # Once its usage is stored the call counts there, and no longer as held.
+            run.holding = False
+            run.writes.append(started(self._give_after(run, run.writes[-1])))
         run.cost_micro_usd += cost
         rs.trace.cost_micro_usd += cost
         if rs.fallback:
@@ -3341,7 +3412,7 @@ class TurnEngine:
         who = run.who
         tries = 0
         for conversation in older:
-            if self.turns.running(conversation):
+            if self.turns.running(conversation) or await self.turns.elsewhere(conversation):
                 continue
             ids = [
                 sandbox_session_id(self.keyring, who.application_id, who.subject, conversation, p)

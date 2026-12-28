@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from evokai import audit
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import admin_app, operator, services
+from evokai.core import changes
 from evokai.core.errors import BadRequest, NotFound
 from evokai.db import models as m
 from evokai.identity import console, sso
@@ -204,6 +205,7 @@ async def put_sso_config(body: SsoConfigBody, request: Request, svc: Svc) -> dic
     actor = deployment_actor(request, svc)
     await svc.store.console_settings.put(sso.SETTING, value, actor.actor)
     sso.forget_metadata()
+    changes.announce(svc, "sso")
     await audit.record(
         request,
         actor,
@@ -225,6 +227,7 @@ async def delete_sso_config(request: Request, svc: Svc) -> dict[str, Any]:
     before, _ = await sso.configured(svc.store, svc.settings, svc.keyring)
     await svc.store.console_settings.delete(sso.SETTING)
     sso.forget_metadata()
+    changes.announce(svc, "sso")
     await audit.record(
         request,
         deployment_actor(request, svc),
