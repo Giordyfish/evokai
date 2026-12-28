@@ -259,7 +259,8 @@ application:
   an application may not lower is a [minimum mode](#the-system-policy)). `locked` in an agent's own policy, or a
   gateway's, does nothing.
 - A looser agent still saves and runs: the lock wins at every turn. `GET /v1/admin/security` lists what has no effect,
-  or not in full, in the agent's `ignored`.
+  or not in full, in the agent's `ignored`: a control by its id
+  (`pii.model`), a setting by its path (`settings.pii.allow`).
 
 | Locked control | Settings it holds |
 |---|---|

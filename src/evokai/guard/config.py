@@ -570,7 +570,8 @@ class Effective:
     """The locked controls, ``"*"`` expanded, in the catalogue's order."""
     ignored: tuple[str, ...] = ()
     """What the agent's own policy sets to no effect, or not in full: controls it asks to be
-    looser than a lock or a system minimum allows, and settings (``pii.allow``) a lock holds."""
+    looser than a lock or a system minimum allows, and settings (``settings.pii.allow``) a lock
+    holds."""
 
     def mode(self, control: str) -> Mode:
         """The mode of a control.
@@ -732,7 +733,7 @@ def _held(
                 kept[key] = applied
             loses = tighten is not _joined and applied != value
             if loses:
-                ignored.append(path)
+                ignored.append(f"settings.{path}")
         if kept:
             out[group] = kept
     return out, ignored
@@ -774,7 +775,7 @@ def resolve(
     low = {} if disabled else floors(sp)
     modes: dict[str, Mode] = {}
     sources: dict[str, PolicySource] = {}
-    ignored: list[str] = ["locked"] if g.locked else []
+    ignored: list[str] = ["settings.locked"] if g.locked else []
     for c in CONTROLS:
         if disabled:
             modes[c.id], sources[c.id] = "off", "default"

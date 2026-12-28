@@ -1422,7 +1422,7 @@ export interface SecurityView {
   controls: SecurityControl[]
   /**
    * Each agent's own policy and the modes that apply to it. `inherited`: the modes it would have without its own policy.
-   * `sources`: which scope decided each mode. `ignored`: the controls and the settings (`pii.allow`) of its own policy
+   * `sources`: which scope decided each mode. `ignored`: the controls and the settings (`settings.pii.allow`) of its own policy
    * that a lock or a system minimum leaves without effect, or not in full.
    */
   agents: Array<{

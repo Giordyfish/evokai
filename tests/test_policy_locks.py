@@ -66,7 +66,7 @@ def test_a_star_locks_every_control() -> None:
 
 def test_an_agents_own_lock_does_nothing() -> None:
     eff = resolve(None, {"locked": ["*"], "links": {"allow": ["a.example"]}})
-    assert eff.locked == () and eff.ignored == ("locked",)
+    assert eff.locked == () and eff.ignored == ("settings.locked",)
     assert _settings(eff)["links"]["allow"] == ["a.example"]
 
 
@@ -111,7 +111,11 @@ def test_one_locked_pii_control_holds_every_pii_setting(control: str) -> None:
     agent = {"pii": {"types": ["iban"], "allow": ["email"], "model_action": "mask"}}
     eff = resolve(app, agent)
     assert eff.settings.pii == resolve(app).settings.pii
-    assert set(eff.ignored) == {"pii.types", "pii.allow", "pii.model_action"}
+    assert set(eff.ignored) == {
+        "settings.pii.types",
+        "settings.pii.allow",
+        "settings.pii.model_action",
+    }
 
 
 def test_deny_and_confirm_lists_are_joined() -> None:
@@ -128,7 +132,7 @@ def test_deny_and_confirm_lists_are_joined() -> None:
     tools, scope = eff.settings.tools, eff.settings.scope
     assert tools and tools.deny == ["a", "c"] and tools.confirm == ["b", "d"]
     assert scope and scope.deny == ["sport", "weather"] and scope.refusal == "No."
-    assert eff.ignored == ("scope.refusal",)
+    assert eff.ignored == ("settings.scope.refusal",)
 
 
 def test_locked_allow_lists_only_get_narrower() -> None:
@@ -146,7 +150,7 @@ def test_locked_allow_lists_only_get_narrower() -> None:
     assert tools and tools.allow == ["crm_read_*", "stock_get"]
     assert tools.egress_allow == ["api.example.com"]
     assert links and links.allow == ["a.help.example"]
-    assert set(eff.ignored) == {"tools.allow", "links.allow"}
+    assert set(eff.ignored) == {"settings.tools.allow", "settings.links.allow"}
     # With no list to narrow, the agent's own is a restriction: it stays.
     own = resolve({"locked": ["tools.policy"]}, {"tools": {"allow": ["crm_*"]}})
     assert own.settings.tools and own.settings.tools.allow == ["crm_*"] and own.ignored == ()
@@ -169,13 +173,16 @@ def test_locked_limits_only_get_lower() -> None:
     assert abuse.concurrent_turns == 50  # abuse.concurrency is not locked
     assert eff.settings.injection and eff.settings.injection.threshold == 3
     assert tools and tools.max_tokens_per_turn == 1000
-    assert set(eff.ignored) == {"abuse.requests_per_minute", "injection.threshold"}
+    assert set(eff.ignored) == {
+        "settings.abuse.requests_per_minute",
+        "settings.injection.threshold",
+    }
 
 
 def test_an_agent_cannot_swap_the_locked_checks_of_its_input() -> None:
     eff = resolve({"locked": ["input.injection"]}, {"untrusted": {"input": "untrusted"}})
     assert eff.settings.untrusted and eff.settings.untrusted.input == "auto"
-    assert eff.ignored == ("untrusted.input",)
+    assert eff.ignored == ("settings.untrusted.input",)
 
 
 # The API
@@ -206,7 +213,7 @@ async def test_the_security_view_shows_locks_sources_and_what_is_ignored(env: En
     assert row["modes"]["input.injection"] == row["inherited"]["input.injection"] == "enforce"
     assert (row["modes"]["scope"], row["inherited"]["scope"]) == ("enforce", "monitor")
     assert (row["sources"]["input.injection"], row["sources"]["scope"]) == ("application", "agent")
-    assert row["ignored"] == ["input.injection", "pii.allow"]
+    assert row["ignored"] == ["input.injection", "settings.pii.allow"]
     # A looser agent still saves.
     body["title"] = "Another title"
     r = await env.client.put(f"{ADMIN}/agents/{name}", json=body, headers=headers)
