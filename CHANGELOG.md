@@ -20,6 +20,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   says when the agent is less strict than its application, and is saved with the agent's version.
 - Console: on an application's Security page each control, or all of them, can be locked so that agents only make it
   stricter.
+- `details` in the `confirm` event, in the open confirmation of a session, in `evokai.confirm` of the OpenAI-compatible
+  API and in the AG-UI interrupt: for each item, the fields its label shortens, in full. It is there only when something
+  is shortened; clients that do not read it go on as before.
 
 ### Changed
 
@@ -36,6 +39,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   of a call before it runs.
 - Console: the last sections of an agent's page (Voice, Versions) could be out of sight with nothing to show that they
   were there. The tabs now go on a second line, and on a narrow page they are a menu.
+- A long tool argument reduced the confirmation card to "Run <tool>" and hid what would change (#243). The label now
+  stays and only its long values are shortened, saying how many characters are left out; the chat, the Playground,
+  Approvals, Teams and Slack show the full text, and voice says there is more on the card. When no label can be used (a
+  missing field, no label at all) the card lists the call's arguments, with secrets hidden. Workflow approvals no longer cut
+  their lines at 500 characters, and an argument that reads a step still to run says so.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.
 

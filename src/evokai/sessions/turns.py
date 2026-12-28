@@ -175,7 +175,7 @@ from evokai.sessions.threads import (
 )
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
-from evokai.tools.labels import confirm_label
+from evokai.tools.labels import confirm_card, waiting_details
 
 log = logging.getLogger("evokai.turns")
 
@@ -1437,7 +1437,9 @@ class TurnEngine:
             run_id=run.turn_id,
             emit=emit,
             say=lambda sentence: say(speakable(sentence, run.rules)),
-            label=lambda name, args: confirm_label(agent, name, args, run.app),
+            label=lambda name, args: confirm_card(
+                agent, name, args, run.app, session=run.session, hide=guard.hide_secrets
+            ),
             health=self.model_health,
             rest=self.model_rest,
             operation="stream",
@@ -2537,10 +2539,11 @@ class TurnEngine:
             "actionId": action_id,
             "items": [w["label"] for w in rs.waiting],
             "why": [w.get("why") or {"key": REASON_WRITES} for w in rs.waiting],
+            **waiting_details(rs.waiting),
         }
         rs.events.append(confirm)
         emit(confirm)
-        items = "; ".join(w["label"] for w in rs.waiting)
+        items = "; ".join(w.get("spoken") or w["label"] for w in rs.waiting)
         say(
             speakable(
                 message(run.app, "turn.confirmPrompt", session=run.session, items=items), run.rules

@@ -199,8 +199,8 @@ async def test_a_streamed_text_ending_in_a_space_can_still_be_confirmed(env: Env
 
 
 async def test_two_conversations_of_one_subject_keep_their_own_actions(env: Env) -> None:
-    # Without labels both questions read "Run order_refund": the conversation tells them apart.
-    await _setup(env, agent={**CLERK, "confirm_labels": {}})
+    # A label without fields makes both questions read the same: the conversation tells them apart.
+    await _setup(env, agent={**CLERK, "confirm_labels": {"order_refund": "Refund a month"}})
     h = await _caller(env)
     a = [{"role": "user", "content": "Refund October"}]
     b = [{"role": "user", "content": "Refund September"}]

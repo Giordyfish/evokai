@@ -76,6 +76,28 @@ describe('<evokai-chat>', () => {
     expect(el.shadowRoot!.innerHTML).not.toMatch(/[€$]|usd|cost/i)
   })
 
+  test('a confirmation that shortens a text opens it whole, only on the item that has more', async () => {
+    const whole = 'Dear reader, ' + 'your parcel is on its way. '.repeat(100)
+    const { $, $$ } = await mounted([
+      [{ type: 'confirm', actionId: 'a1', items: ['Close order 1', 'Send to ada@example.com: Dear reader'], details: [[], [{ name: 'body', value: whole }]] }],
+    ])
+    $('.launcher')!.click()
+    await until(() => $('textarea'))
+    const box = $('textarea') as HTMLTextAreaElement
+    box.value = 'Write to Ada'
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    await tick()
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await until(() => $('.confirm'))
+    const items = $$('.confirm li')
+    expect(items[0]!.querySelector('details')).toBeNull()
+    const more = items[1]!.querySelector('details')!
+    expect(more.open).toBe(false)
+    expect(more.querySelector('summary')!.textContent).toBe('Show everything')
+    expect(more.querySelector('dt')!.textContent).toBe('body')
+    expect(more.querySelector('dd')!.textContent).toBe(whole)
+  })
+
   test('a turn renders Markdown, tool activity, a chart and a confirmation; deciding sends it', async () => {
     const { $, $$, evokai } = await mounted([
       [

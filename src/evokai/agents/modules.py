@@ -113,9 +113,10 @@ def _as_printed(value: Any) -> str:
     return str(value)
 
 
-LABELS = HandlebarsEnvironment(auto_escape=False, max_output_size=2000, strict=True)
+LABELS = HandlebarsEnvironment(auto_escape=False, max_output_size=1_000_000, strict=True)
 """Confirm labels: the same options, strict so a missing field makes a template incomplete
-(``evokai.tools.labels``), with ``count`` and ``map``."""
+(``evokai.tools.labels``), with ``count`` and ``map``. The label's own limit is not here:
+a label too long gets its values shortened, never dropped."""
 LABELS.register_helper("count", _label_count)
 LABELS.register_helper("map", _label_map)
 LABELS.unregister_helper("log")  # it would write the call's arguments to the log

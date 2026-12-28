@@ -380,7 +380,7 @@ function Parts({
       case 'connect':
         return <ConnectCard key={i} provider={part.provider} title={part.title} c={p.c} state={p.st} />
       case 'confirm':
-        return <ConfirmCard key={i} items={part.items} why={part.why} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
+        return <ConfirmCard key={i} items={part.items} why={part.why} details={part.details} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
       case 'error':
         return (
           <div key={i} class="err" part="error" role="alert">

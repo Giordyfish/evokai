@@ -128,7 +128,8 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.writes`, `confirm.why.policy`);
   `label` is the rule's label in the application's language (else English). The open confirmation of `GET
   /v1/session/conversation` has the same `why`; Teams and Slack confirmation cards add the reason to the
-  item.
+  item. A label whose long values are shortened comes with `details`, the same fields in full
+  ([Templates](templates.md#confirm-labels)): a confirmation never hides part of a call without saying so.
 - **Traces.** The tool span of a call a rule asked for has `askedBy: rule`, `askRule` (its id) and `askRuleLevel`,
   on the wait and on the call that runs once approved.
 - **Code Mode, subagents, server runs, workflows.** A tool a rule may ask for (whatever its arguments) is no longer

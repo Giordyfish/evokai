@@ -325,12 +325,23 @@ class ConfirmReason(WireModel):
     label: str | None = None
 
 
+class ConfirmField(WireModel):
+    """A field of a call in full, when the label of its confirmation shortens it."""
+
+    name: str
+    value: str = ""
+
+
 class PendingConfirmation(WireModel):
-    """A confirmation waiting for the user's decision (``why[i]`` says why ``items[i]`` waits)."""
+    """A confirmation waiting for the user's decision.
+
+    ``why[i]`` says why ``items[i]`` waits; ``details[i]`` holds the fields it shortens, in full.
+    """
 
     action_id: str
     items: list[str] = Field(default_factory=list)
     why: list[ConfirmReason] = Field(default_factory=list)
+    details: list[list[ConfirmField]] = Field(default_factory=list)
 
 
 class TextBlock(WireModel):

@@ -37,7 +37,7 @@ abuse limit) is an HTTP error before the stream starts, with Evokai's usual `{er
 | (start) | `RUN_STARTED`, then `STATE_SNAPSHOT` `{evokai: {conversationId, agent, turnId}}` |
 | `text` | `TEXT_MESSAGE_START` (role `assistant`), `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END` before a tool call or at the end |
 | `tool` start, done or error | `TOOL_CALL_START` and `TOOL_CALL_END` (no arguments are streamed), then `TOOL_CALL_RESULT` whose `content` is `{"status": "done"}` or `{"status": "error"}`: a tool's output never reaches the browser. A call that has not run (`args`, `waiting`, `skipped`, an agent with `show_tool_args`) sends nothing |
-| `confirm` | `CUSTOM evokai.confirm` `{actionId, items}`, and an interrupt at the end of the run |
+| `confirm` | `CUSTOM evokai.confirm` `{actionId, items, why, details?}`, and an interrupt at the end of the run |
 | `ask` | `CUSTOM evokai.ask` `{askId, question, options, multiple, other}`, and an interrupt at the end of the run |
 | `chart`, `diagram`, `file`, `navigate`, `say`, `speech`, `citation`, `reasoning` | `CUSTOM evokai.chart`, `evokai.diagram`, `evokai.file` (a file the agent made, with its link), `evokai.citation` (a knowledge base passage the answer cites), `evokai.reasoning` (an agent that [shows its reasoning](streaming.md))... with the same payload as the session chat |
 | `usage` | `CUSTOM evokai.usage` and `STATE_DELTA` `[{op: add, path: /evokai/usage, value}]`: shares of the caps (`dayPct`, `weekPct`, `monthPct`, `companyPct`, `monthOut`, `out`, `binding`, `resetsAt`, `caps`), never amounts |
@@ -73,7 +73,7 @@ A run that stops for the user ends with:
 ```
 
 - a **confirmation** is `reason: "confirmation"`; its `id` is the confirmation's action id and one interrupt covers
-  every change the turn proposed (`metadata.items` lists them, `metadata.why` says why each waits, as the `confirm`
+  every change the turn proposed (`metadata.items` lists them, `metadata.why` says why each waits, `metadata.details` holds the fields a label shortens, as the `confirm`
   event's `why`: a change, the policy or an [ask rule](security.md#ask-rules));
 - a **question** is `reason: "input_required"`, with the options as an `enum` of `answer` (an array when several can
   be picked; no enum when the user may write their own).

@@ -37,6 +37,7 @@ from evokai.services import Services
 from evokai.sessions.limits import app_shares, cap_state, caps_set, report_shares, windows_of
 from evokai.tools.custom import MAX_TOOLS as MAX_CLIENT_TOOLS
 from evokai.tools.custom import check_tools
+from evokai.tools.labels import waiting_details
 
 router = APIRouter(prefix="/v1", tags=["server"])
 Svc = Annotated[Services, Depends(services)]
@@ -494,7 +495,11 @@ async def conversation(
             for x in msgs
             if x.text or x.events
         ],
-        "pending": {"actionId": pending.id, "items": [c["label"] for c in pending.state["calls"]]}
+        "pending": {
+            "actionId": pending.id,
+            "items": [c["label"] for c in pending.state["calls"]],
+            **waiting_details(pending.state["calls"]),
+        }
         if pending
         else None,
     }

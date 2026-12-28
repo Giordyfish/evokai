@@ -47,8 +47,18 @@ confirm_values:
 - `{{map field "table"}}` passes the value through a table of `confirm_values`, item by item for a list; a value the
   table does not have is printed as it is.
 - A tool may have several templates: the **first one whose fields are all present and not empty** wins (an empty text
-  or list counts as missing), so put the most specific one first. Without a complete template the card names the tool,
-  in the application's language.
+  or list counts as missing), so put the most specific one first. Without a complete template the card names the
+  tool and lists the call's arguments, in the application's language.
+
+The card never hides what will change:
+
+- a label longer than 2,000 characters keeps its words and gets its **long values shortened**: the beginning and the
+  end stay, and in between it says how many characters are left out (`[... 1240 more characters ...]`, a long list
+  `and 37 more`). A value of up to 120 characters, such as a recipient, stays whole;
+- the fields left out go with the card in full (`details`), and the person opens them with **Show everything**;
+- when the card lists the arguments by itself, values go through the table their field uses in `confirm_values`, an
+  emptied field reads `empty`, and secrets are hidden;
+- in a voice conversation a long label is said in short, and the voice says that there is more on the card.
 
 When the agent is saved each template is checked: it must parse, call only `count`, `map` and the block helpers, and
 `map` must name a table of `confirm_values` in quotes; otherwise 400 `label_template`. A helper's name alone calls the

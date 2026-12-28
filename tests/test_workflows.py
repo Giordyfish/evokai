@@ -9,7 +9,7 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -144,6 +144,42 @@ MAIL = {
         "category": "{{ steps.classify.output.category }}",
     },
 }
+
+
+async def test_an_approval_shows_a_long_argument_whole(env: Env) -> None:
+    await _setup(env)
+    await _put(env, MAIL)
+    reply = "Dear customer, " + "your parcel is on its way. " * 100
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    env.script.add("function:writer", [reply])
+    await _start(env, "mail", input={"text": "Order arrived twice"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env, group="backoffice")
+    assert len(a["summary"]) == 1 and reply.strip() in a["summary"][0]
+
+
+async def test_an_approval_lists_the_arguments_when_no_label_is_complete(env: Env) -> None:
+    await _setup(env)
+    later = {"id": "after", "kind": "agent", "agent": "writer", "input": "x"}
+    steps: list[Any] = [*cast("list[Any]", MAIL["steps"])]
+    send = {
+        **steps[4],
+        "arguments": {
+            "reply": "{{ steps.draft.output }}",
+            "note": "{{ steps.after.output.text }}",
+            "key": "{{ step.key }}",
+        },
+        "label": "Send {subject}",
+    }
+    await _put(env, {**MAIL, "steps": [*steps[:4], later, send, steps[5]]})
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    env.script.add("function:writer", ["Fixed."])
+    await _start(env, "mail", input={"text": "Order arrived twice"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env, group="backoffice")
+    assert a["summary"] == [
+        "Run order_refund (reply: Fixed., note: not known yet, key: not known yet)"
+    ]
 
 
 async def test_a_run_routes_waits_for_a_person_and_calls_the_tool(env: Env) -> None:
