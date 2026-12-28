@@ -8,8 +8,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- `details` in the `confirm` event, in the open confirmation of a session, in `evokai.confirm` of the OpenAI-compatible
+  API and in the AG-UI interrupt: for each item, the fields its label shortens, in full. It is there only when something
+  is shortened; clients that do not read it go on as before.
+
 ### Fixed
 
+- A long tool argument reduced the confirmation card to "Run <tool>" and hid what would change (#243). The label now
+  stays and only its long values are shortened, saying how many characters are left out; the chat, the Playground,
+  Approvals, Teams and Slack show the full text, and voice says there is more on the card. When no label can be used (a
+  missing field, no label at all) the card lists the call's arguments, with secrets hidden. Workflow approvals no longer cut
+  their lines at 500 characters, and an argument that reads a step still to run says so.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.
 

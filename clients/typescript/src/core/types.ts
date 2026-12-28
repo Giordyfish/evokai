@@ -282,8 +282,13 @@ export interface ConfirmReason {
   level?: 'deployment' | 'application' | 'agent'
   label?: string
 }
-/** `why[i]` says why `items[i]` waits (absent from services before ask rules). */
-export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[] }
+/** A field of a call in full, when the label of its confirmation shortens it. */
+export interface ConfirmField { name: string; value: string }
+/**
+ * `why[i]` says why `items[i]` waits (absent from services before ask rules). `details[i]` holds the fields `items[i]`
+ * shortens, in full: show them on demand (absent when every label is whole).
+ */
+export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -527,7 +532,7 @@ export interface StoredMessage {
   attachments?: AttachmentRef[]
 }
 
-export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[] }
+export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 
 export interface SessionConversation {
   messages: StoredMessage[]

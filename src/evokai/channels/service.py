@@ -49,6 +49,7 @@ from evokai.i18n import message
 from evokai.identity.models import SessionPrincipal
 from evokai.sessions.runs import AgentRunner, Attachment
 from evokai.sessions.turns import TurnInput
+from evokai.tools.labels import clip_text
 
 log = logging.getLogger("evokai.channels")
 
@@ -122,6 +123,23 @@ def confirm_items(app: Any, confirm: dict[str, Any]) -> list[str]:
             reason = message(app, "channel.whyPolicy")
         out.append(f"{item} ({reason})" if reason else str(item))
     return out
+
+
+def confirm_full(app: m.Application, confirm: dict[str, Any], cap: int) -> list[str]:
+    """The fields a confirmation's items leave out, for a channel's card (``details``).
+
+    Args:
+        app: The application (its language).
+        confirm: The ``confirm`` event.
+        cap: The characters the channel takes in all.
+
+    Returns:
+        One text per field (none when every item is whole).
+    """
+    fields = [
+        f"{f.get('name')}: {f.get('value')}" for d in confirm.get("details") or [] for f in d or []
+    ]
+    return [clip_text(x, max(500, cap // len(fields)), app) for x in fields]
 
 
 class ChannelService:
@@ -680,7 +698,20 @@ class ChannelService:
                 ),
             ]
             action = str(o.confirm.get("actionId"))
+            full = confirm_full(app, o.confirm, 16_000)
+            show = [{"type": "TextBlock", "text": x, "wrap": True} for x in full]
             actions = [
+                *(
+                    [
+                        {
+                            "type": "Action.ShowCard",
+                            "title": message(app, "confirm.showAll"),
+                            "card": {"type": "AdaptiveCard", "body": show},
+                        }
+                    ]
+                    if show
+                    else []
+                ),
                 {
                     "type": "Action.Submit",
                     "title": message(app, "channel.approve"),
@@ -873,13 +904,23 @@ class ChannelService:
                 })
             out.append((text, blocks))
         if o.confirm:
-            items = "\n".join(f"• {x}" for x in confirm_items(app, o.confirm))
+            lines = [f"• {x}" for x in confirm_items(app, o.confirm)]
+            items = "\n".join(lines)
+            # Slack takes 3,000 characters a section: the items, then what they leave out.
+            full = "\n".join(confirm_full(app, o.confirm, 24_000))
             title = message(app, "channel.confirmTitle")
+            sections = [f"*{title}*"]
+            for line in (clip_text(x, 2_800, app) for x in lines):
+                if len(sections[-1]) + len(line) < 2_900:
+                    sections[-1] += f"\n{line}"
+                else:
+                    sections.append(line)
+            sections += [full[i : i + 2_900] for i in range(0, len(full), 2_900)]
             action = str(o.confirm.get("actionId"))
             out.append((
                 f"{title}\n{items}",
                 [
-                    {"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*\n{items}"}},
+                    *({"type": "section", "text": {"type": "mrkdwn", "text": x}} for x in sections),
                     {
                         "type": "actions",
                         "elements": [

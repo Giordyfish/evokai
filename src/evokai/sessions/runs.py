@@ -93,7 +93,7 @@ from evokai.sessions.limits import cap_state, limit_message
 from evokai.sessions.live import LiveStep
 from evokai.tools import custom
 from evokai.tools.client_tools import SKILL_LOAD
-from evokai.tools.labels import confirm_label
+from evokai.tools.labels import confirm_card
 
 log = logging.getLogger("evokai.runs")
 
@@ -545,7 +545,9 @@ class AgentRunner:
             specs = [s for s in specs if not guard.askable(s.name)]
         rs.tools = {s.name: s for s in specs}
         if confirm:
-            rs.label = lambda name, args: confirm_label(agent, name, args, app)
+            rs.label = lambda name, args: confirm_card(
+                agent, name, args, app, hide=guard.hide_secrets
+            )
             rs.locale = locale_of(app)
         if on_event is not None:
             rs.on_tool = lambda name, status: on_event({

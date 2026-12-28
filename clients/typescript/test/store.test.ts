@@ -72,6 +72,13 @@ describe('store reducers', () => {
     expect(s.messages[0]!.parts[0]).toMatchObject({ kind: 'confirm', state: 'approved' })
   })
 
+  test('a confirmation keeps the fields its labels shorten', () => {
+    const details = [[{ name: 'body', value: 'The whole text' }]]
+    const s = run(initialState(), ev({ type: 'confirm', actionId: 'a1', items: ['Send [... 9 more characters ...]'], details, turnId: 't', seq: 1 }))
+    expect(s.messages[0]!.parts[0]).toMatchObject({ kind: 'confirm', details })
+    expect(s.pendingConfirm).toMatchObject({ details })
+  })
+
   test('typing over an open confirmation closes it; typing answers an open question', () => {
     let s = run(
       initialState(),

@@ -12,7 +12,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
-from evokai.models import ConfirmReason, HistoryMessage, PendingConfirmation, WireModel
+from evokai.models import (
+    ConfirmField,
+    ConfirmReason,
+    HistoryMessage,
+    PendingConfirmation,
+    WireModel,
+)
 
 __all__ = [
     "AskEvent",
@@ -172,13 +178,15 @@ class ConfirmEvent(BaseEvent):
     """A call waits for the user's decision; the turn ends with ``done`` reason ``confirm``.
 
     ``why[i]`` says why ``items[i]`` waits: the tool changes data, the security policy, or an ask
-    rule (with its label).
+    rule (with its label). ``details[i]`` holds the fields ``items[i]`` shortens, in full (empty
+    when the label is whole).
     """
 
     type: Literal["confirm"] = "confirm"
     action_id: str
     items: list[str] = Field(default_factory=list)
     why: list[ConfirmReason] = Field(default_factory=list)
+    details: list[list[ConfirmField]] = Field(default_factory=list)
 
 
 class ConfirmedEvent(BaseEvent):

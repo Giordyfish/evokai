@@ -1196,6 +1196,14 @@ class TurnGuard:
         """
         return self.reader if self.reader is not None else self.channel == "browser"
 
+    def hide_secrets(self, text: str) -> str:
+        """A text without secrets, for a card that lists a call's arguments by itself.
+
+        Returns:
+            The text, its secrets replaced.
+        """
+        return secrets.redact(text, known=self.guard.known_secrets)
+
     def filter_final(self, value: Any) -> tuple[Any, output.OutputFilter]:
         """A finished answer that was not streamed, through the output filter a streamed one gets.
 

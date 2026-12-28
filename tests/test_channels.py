@@ -603,6 +603,21 @@ async def test_slack_confirmations_are_buttons_only_their_person_can_press(
     assert fx.slack_calls[-1][1]["text"] == "Done: classified."
 
 
+async def test_slack_takes_a_long_confirmation_in_sections_with_the_full_text(
+    env: Env, fx: Fakes
+) -> None:
+    await _channel(env, "slack", "team", SLACK)
+    period = "2026-10 " + "and the month before, " * 300
+    env.script.add("function:primary", [Tool("order_refund", {"period": period})])
+    await _slack(env, "events", _event("Classify October"))
+    post = [c for c in fx.slack_calls if c[0] == "chat.postMessage"][-1][1]
+    texts = [b["text"]["text"] for b in post["blocks"] if b["type"] == "section"]
+    assert all(len(t) <= 3_000 for t in texts)
+    assert "more characters" in texts[0]
+    assert period in "".join(texts)
+    assert any(b["type"] == "actions" for b in post["blocks"])
+
+
 async def test_a_channel_not_granted_does_not_run_the_agent(env: Env, fx: Fakes) -> None:
     await _channel(env, "slack", "team", SLACK)
     await env.client.patch(
