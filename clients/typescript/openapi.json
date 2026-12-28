@@ -7886,7 +7886,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.18.0"
+    "version": "0.18.1"
   },
   "openapi": "3.1.0",
   "paths": {
