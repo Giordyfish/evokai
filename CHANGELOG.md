@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-28
+
 ### Fixed
 
 - Console: with the assistant beside the page, the page's scrollbar showed on the far side of the chat, next to the
