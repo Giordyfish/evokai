@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import sys
@@ -109,7 +110,18 @@ async def _start(two: Two, tok: dict[str, Any], **body: Any) -> asyncio.Task[lis
     """A turn on instance A that waits inside its model."""
     two.a.script.gate = asyncio.Event()
     task = asyncio.create_task(two.a.chat(tok["token"], text="Hello", **body))
-    await asyncio.wait_for(two.a.script.waiting.wait(), 5)
+    waiting = asyncio.create_task(two.a.script.waiting.wait())
+    # The turn can only end first by going wrong: its answer then says why. The time is that of a
+    # busy CI machine, not what a turn takes.
+    await asyncio.wait({waiting, task}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+    if not waiting.done():
+        waiting.cancel()
+        if task.done():
+            raise AssertionError(f"the turn ended before its model was called: {task.result()}")
+        where = io.StringIO()
+        for running in asyncio.all_tasks():
+            running.print_stack(file=where)
+        raise AssertionError(f"the turn did not reach its model in 30 s:\n{where.getvalue()}")
     return task
 
 
