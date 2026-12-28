@@ -121,6 +121,28 @@ _LABELS = {
     "phone": "PHONE",
     "card": "CARD",
 }
+EXTRA_LABELS = {
+    "person_name": "NAME",
+    "address": "ADDRESS",
+    "birth_date": "BIRTH_DATE",
+    "identity_document": "DOCUMENT",
+    "health_card": "HEALTH_CARD",
+    "vehicle_plate": "PLATE",
+    "cadastral": "CADASTRAL",
+    "bank_account": "BANK_ACCOUNT",
+    "card_detail": "CARD_DETAIL",
+    "credential": "CREDENTIAL",
+    "device": "DEVICE",
+    "location": "LOCATION",
+    "username": "USERNAME",
+    "customer_code": "CUSTOMER_CODE",
+    "sensitive": "SENSITIVE",
+    "place": "PLACE",
+    "attribute": "ATTRIBUTE",
+    "organization": "ORGANIZATION",
+}
+"""The types of the ``light`` and ``strong`` levels of ``pii.model`` (:mod:`evokai.guard.extras`)
+and their labels. Nothing else looks for them."""
 PLACEHOLDER = re.compile(r"\[(" + "|".join(_LABELS.values()) + r")(?:_([0-9a-f]{6}))?\]")
 """A mask or a token of a built-in type in a text."""
 _TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]{1,39}_[0-9a-f]{6}\]")
@@ -321,7 +343,7 @@ def _declared_spans(
 
 
 def _labels(identifiers: Sequence[Identifier]) -> dict[str, str]:
-    return {**{i.name: i.label for i in identifiers}, **_LABELS}
+    return {**EXTRA_LABELS, **{i.name: i.label for i in identifiers}, **_LABELS}
 
 
 def _digit_spans(text: str) -> list[Span]:
@@ -403,6 +425,40 @@ def allowed(
     if not allow:
         return []
     return _split(text, types, known() if declared is None else declared, allow)[1]
+
+
+def split(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    declared: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    """What :func:`find` and :func:`allowed` return, in one pass.
+
+    Returns:
+        (spans to hide, allowed spans), each in text order.
+    """
+    if not allow:
+        return find(text, types, declared), []
+    return _split(text, types, declared, allow)
+
+
+def label_of(kind: str, declared: Sequence[Identifier]) -> str:
+    """The label of a type in masks.
+
+    Returns:
+        The label (``ID`` for an unknown type).
+    """
+    return _labels(declared).get(kind, "ID")
+
+
+def replace(text: str, spans: list[Span], sub: Any) -> str:
+    """Replace spans (in text order, without overlaps) with what ``sub`` gives for each.
+
+    Returns:
+        The text.
+    """
+    return _replace(text, spans, sub)
 
 
 _BLANK = "\x00"
@@ -578,6 +634,13 @@ class Vault:
         digest = hmac.new(self.key, f"{span.type}:{norm}".encode(), hashlib.sha256).hexdigest()
         label = _LABELS.get(span.type) or _labels(self._declared()).get(span.type, "ID")
         tok = f"[{label}_{digest[:6]}]"
+        for at in range(0, len(digest) - 5, 6):
+            # Six digits meet by chance among a few thousand values: a token another value of
+            # this vault already has is never reused, or its value would come back in its place.
+            tok = f"[{label}_{digest[at : at + 6]}]"
+            held = self.values.get(tok)
+            if held is None or re.sub(r"\s", "", held).upper() == norm:
+                break
         self.values[tok] = span.value
         return tok
 

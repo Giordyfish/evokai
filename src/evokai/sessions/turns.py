@@ -50,7 +50,7 @@ from pydantic_ai.usage import UsageLimits
 
 from evokai import attachments as files_
 from evokai.agents.definitions import AgentDef
-from evokai.agents.modules import protected, resolve_modules
+from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import (
     Instructions,
     PageContext,
@@ -701,6 +701,7 @@ class TurnEngine:
                 cleaned = files_.clip(await guard.untrusted(p.text, f"attachment:{p.name}"))
                 # A PDF goes as its text when the scan removed something, or when it holds
                 # personal data the policy protects towards the model (the file cannot be masked).
+                await guard.learn([(cleaned, None, None)])
                 protects = guard.policy.enforced("pii.model") and guard.has_pii(cleaned)
                 if not p.native or cleaned != p.text or protects:
                     p.native = False
@@ -1419,7 +1420,7 @@ class TurnEngine:
         instructions = await prep["instructions"]
         guard.instructions = instructions.text if instructions else agent.instructions
         modules = await prep["modules"]
-        modules = protected(modules, guard.protect_text)
+        modules = await guard.protected_modules(modules)
         guard.add_prompt_text(*(m.text for m in modules))  # the leak check covers them too
         if modules and guard.trace is not None:
             # Which modules at which versions; never their parameters.
@@ -1520,7 +1521,7 @@ class TurnEngine:
         files: dict[str, Any] = {}
         """Attachments the models read as they are, by id (filled once the history is known)."""
 
-        def view(messages: list[Any]) -> list[Any]:
+        def windowed(messages: list[Any]) -> list[Any]:
             fold = rs.extra.get("fold")
             if fold is not None:
                 # Compacted after a too-long error: the summary and what is stored after it, then
@@ -1529,8 +1530,13 @@ class TurnEngine:
                 stored = base + to_stored(messages[done:], rs.args, rs.ok, rs.renamed)
             else:
                 stored = to_stored(messages, rs.args, rs.ok, rs.renamed)
-            history = window(stored, settings.history_messages, settings.history_chars)
-            model_history = guard.for_model(history)
+            return window(stored, settings.history_messages, settings.history_chars)
+
+        async def learn(messages: list[Any]) -> None:
+            await guard.learn_history(windowed(messages))
+
+        def view(messages: list[Any]) -> list[Any]:
+            model_history = guard.for_model(windowed(messages))
             if not names:
                 # An agent without tools (after a handoff, say) gets earlier tool calls as text:
                 # providers refuse tool calls in a history sent without tools.
@@ -1542,6 +1548,7 @@ class TurnEngine:
             return keep_reasoning(messages, rebuilt) if names else rebuilt
 
         rs.view = view
+        rs.learn = learn if guard.extras is not None else None
         rs.before_call = lambda: self._before_call(run, inp, rs, candidates, emit, say)
         rs.on_response = lambda name, response, latency: self._on_response(
             run, inp, rs, name, response, latency, emit
@@ -3261,7 +3268,7 @@ class TurnEngine:
         if not recalled:
             return None
         block = memory_block([{"id": r.id, "fact": r.text, "kind": r.kind} for r in recalled])
-        return guard.mark(guard.protect_text(block), "memory")
+        return guard.mark(await guard.protect(block), "memory")
 
     def code_allowed(self, agent: AgentDef, grants: Grants) -> bool:
         """Whether an agent may run code at all (``code_run``, skill scripts with ``skill_run``).
@@ -3916,10 +3923,10 @@ class TurnEngine:
         if page.path:
             # The query carries what the user typed in a search box (a name, a tax code):
             # decoded, then protected like the page text, and kept short.
-            update["path"] = guard.protect_text(unquote_plus(page.path)[:300])
+            update["path"] = await guard.protect(unquote_plus(page.path)[:300])
         if page.text:
             update["text"] = guard.mark(
-                guard.protect_text(await guard.untrusted(page.text, "page")), "page"
+                await guard.protect(await guard.untrusted(page.text, "page")), "page"
             )
         return page.model_copy(update=update)
 

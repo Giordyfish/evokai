@@ -13,6 +13,7 @@ from evokai.assistant.privacy import lists_everyone, own_subject
 from evokai.core.errors import NotFound
 from evokai.db import models as m
 from evokai.guard import SecurityPolicy, catalogue
+from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.identity.models import AppPrincipal
 from evokai.protection import DataProtection
 from evokai.services import Services
@@ -36,8 +37,10 @@ async def security_view(svc: Services, app: m.Application) -> dict[str, Any]:
         enabled, policy (as set), effective (modes, settings and the system policy's minimums
         in ``floors``), version (the policy's current version), controls (the catalogue), agents
         (each agent's own policy and effective modes), eventTtlDays, defaultEventTtlDays,
-        classifiers (each injection classifier and whether this deployment can use it) and
-        defaultClassifier (what ``default`` means here, or None).
+        classifiers (each injection classifier and whether this deployment can use it),
+        defaultClassifier (what ``default`` means here, or None), piiModel (whether the local
+        personal data model of ``pii.model.level: strong`` can be used) and piiExtraTypes (the
+        types the levels of ``pii.model`` add).
     """
     agents = []
     for row in await svc.store.agents.active_all(app.id):
@@ -60,6 +63,10 @@ async def security_view(svc: Services, app: m.Application) -> dict[str, Any]:
         "classifiers": svc.guard.classifiers.view(),
         "defaultClassifier": svc.guard.classifiers.default_id(),
         "moderationClassifiers": svc.guard.classifiers.moderation_view(),
+        "piiModel": svc.guard.detector.status().view(),
+        "piiExtraTypes": [
+            {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY} for t in EXTRA_TYPES
+        ],
     }
 
 

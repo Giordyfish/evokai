@@ -43,6 +43,7 @@ from evokai.db.repositories import Store
 from evokai.grants import explicit_client_tools, from_yaml, grants_of
 from evokai.guard import identifiers
 from evokai.guard.ask import check_rules
+from evokai.guard.extras import EXTRA_TYPES, NONE
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.naming import clean_description
 from evokai.observability.tracing import CONTENT_MODES
@@ -530,6 +531,17 @@ def _check_pii_types(security: Any, declared: list[identifiers.IdentifierSpec], 
         if isinstance(names, list) and (bad := identifiers.unknown_types(names, declared)):
             raise ConfigError(
                 f"bootstrap: {where}: pii.{key}: unknown personal data types: {bad} "
+                "(declare them in application.identifiers)"
+            )
+    model = pii_settings.get("model") if isinstance(pii_settings, dict) else None
+    fields = model.get("fields") if isinstance(model, dict) else None
+    if isinstance(fields, dict):
+        named = [t for t in fields.values() if isinstance(t, str)]
+        if bad := identifiers.unknown_types(
+            [t for t in named if t not in (*EXTRA_TYPES, NONE)], declared
+        ):
+            raise ConfigError(
+                f"bootstrap: {where}: pii.model.fields: unknown personal data types: {bad} "
                 "(declare them in application.identifiers)"
             )
 

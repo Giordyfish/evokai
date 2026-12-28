@@ -51,7 +51,7 @@ from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 from pydantic_ai.usage import UsageLimits
 
 from evokai.agents.definitions import AgentDef, ClientToolDef
-from evokai.agents.modules import protected, resolve_modules
+from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
 from evokai.agents.skills import load as load_skill
 from evokai.core.errors import AppError, BadRequest, Forbidden
@@ -322,8 +322,8 @@ class AgentRunner:
         )
         await eng.guard.admit(guard)
         status, reason, result = "done", "end_turn", None
-        modules = protected(
-            await resolve_modules(eng.store, app.id, agent, prompt_options), guard.protect_text
+        modules = await guard.protected_modules(
+            await resolve_modules(eng.store, app.id, agent, prompt_options)
         )
         guard.add_prompt_text(*(m.text for m in modules))  # the leak check covers them too
         if modules:
@@ -817,7 +817,9 @@ class AgentRunner:
                 text_out = clip(await guard.tool_result(name, r.text), chars)
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", resultChars=len(text_out))
-                return ToolResult(r.ok, guard.mark(guard.protect_text(text_out), f"tool:{name}"))
+                return ToolResult(
+                    r.ok, guard.mark(await guard.protect(text_out, name), f"tool:{name}")
+                )
 
             return handle
 
@@ -913,7 +915,9 @@ class AgentRunner:
                 text_out = clip(await guard.tool_result(name, text), chars)
                 if span is not None:
                     span.set(**out.attrs)
-                return ToolResult(out.ok, guard.mark(guard.protect_text(text_out), f"tool:{name}"))
+                return ToolResult(
+                    out.ok, guard.mark(await guard.protect(text_out, name), f"tool:{name}")
+                )
 
             return handle
 
@@ -1113,7 +1117,9 @@ class AgentRunner:
                 n = cited[f.chunk.id] = len(cited) + 1
                 result.citations.append(eng.knowledge.citation(f, n))
             items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
-        return mark_sources(guard.protect_text(format_results(query, items)), guard.mark)
+        return mark_sources(
+            await guard.protect(format_results(query, items), KNOWLEDGE_TOOL), guard.mark
+        )
 
     @staticmethod
     def _check_size(
@@ -1164,9 +1170,9 @@ class AgentRunner:
 
         async def data(body: str, source: str, *, always: bool = False) -> str:
             if not (untrusted or always):
-                return guard.protect_text(body)
+                return await guard.protect(body)
             body = await guard.untrusted(body, source)
-            return guard.mark(guard.protect_text(body), source)
+            return guard.mark(await guard.protect(body), source)
 
         parts: list[str] = [
             f"{x.get('role', 'user')}: {await data(str(x.get('text') or ''), 'input')}"

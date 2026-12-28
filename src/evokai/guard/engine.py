@@ -19,7 +19,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from evokai.core.errors import AppError
 from evokai.core.shared import MemoryState, SharedState
@@ -30,11 +30,16 @@ from evokai.guard import tools as tp
 from evokai.guard.ask import AskMatch, AskRules
 from evokai.guard.classifiers import STRONG, Classifiers, Result, Source, error_class
 from evokai.guard.config import Effective, resolve
+from evokai.guard.detector import PiiDetector
+from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text, merge, readable
 from evokai.guard.logfilter import log_masking
 from evokai.guard.text import normalize, strip_invisible
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
 from evokai.observability import telemetry
+
+if TYPE_CHECKING:
+    from evokai.agents.modules import RenderedModule
 
 CLIENT_TOOL_PREFIX = "client_"
 """The model-facing prefix of custom client tools (``evokai.tools.custom.PREFIX``)."""
@@ -123,6 +128,21 @@ def _checked_digest(text: str) -> str:
     return hashlib.sha256(unicodedata.normalize("NFC", text).strip().encode()).hexdigest()
 
 
+YIELD_CHARS = 4_000
+"""A text longer than this gives the event loop back after it is read."""
+Protect = Callable[..., str]
+"""``protect(text, found, tool=None, key=None)``: a text as the model may receive it, what was
+found counted by type; ``tool`` is where it came from, ``key`` the argument it is the value of."""
+TextOf = tuple[str, str | None, str | None]
+"""(text, tool, argument name)."""
+PLACEHOLDER_NOTE = (
+    "Personal data is replaced with placeholders such as [NAME_3f9a1c]. The same placeholder is "
+    "the same value. Copy placeholders exactly as they are, in answers and in tool arguments: "
+    "the real values are put back afterwards, so the person reads them. Never say that data is "
+    "hidden or missing because of a placeholder, and never guess what is behind one."
+)
+
+
 @dataclass
 class TurnGuard:
     """The guard of one turn or run."""
@@ -142,6 +162,8 @@ class TurnGuard:
     None says so for the ``browser`` channel only; a server run answering an e-mail sets it, since
     the reply goes to a person too."""
     vault: pii.Vault | None = None
+    extras: Extras | None = None
+    """The ``light`` and ``strong`` levels of ``pii.model`` (None at ``basic``)."""
     declared: tuple[pii.Identifier, ...] = ()
     """The application's own identifiers (``application.identifiers``)."""
     instructions: str = ""
@@ -162,6 +184,7 @@ class TurnGuard:
     """What the turn's steps said so far, for the leak check (``output.Said``)."""
     _leak_noted: bool = False
     _pii: dict[str, dict[str, int]] = field(default_factory=dict)
+    _pii_unread_noted: bool = False
     _classifier_left: int | None = None
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
     protection: dict[str, Any] | None = None
@@ -749,6 +772,8 @@ class TurnGuard:
                 + ". For anything else, say briefly that it is outside what you can help with"
                 + (f" (for example: «{scope.refusal}»)." if scope.refusal else ".")
             )
+        if self.extras is not None and self.vault is not None:
+            notes.append(PLACEHOLDER_NOTE)
         return "\n\n".join(notes)
 
     # personal data towards the model and at rest
@@ -762,30 +787,47 @@ class TurnGuard:
         Returns:
             New ``Stored`` messages.
         """
+        found: dict[str, int] = {}
+        out = self._protected(messages, self._model_pii(), found)
+        self._pii_event("pii.model", found)
+        return out
+
+    def _protected(self, messages: list[Any], protect: Protect, found: dict[str, int]) -> list[Any]:
+        """Pass every text of the messages through ``protect``, tool output marked.
+
+        :meth:`learn_history` reads the same texts in the same place, so what is checked is
+        exactly what is sent.
+
+        Returns:
+            New ``Stored`` messages.
+        """
         from evokai.sessions.history import Stored
 
-        protect = self._model_pii()
         inert = self.neutralise or (lambda t: t)
-        found: dict[str, int] = {}
         out = []
         for msg in messages:
             blocks = []
             for b in msg.content:
                 if "toolResult" in b:
                     tr = dict(b["toolResult"])
+                    name = str(tr.get("name") or "")
                     if tr.get("name") == KNOWLEDGE_TOOL:
                         # Every passage is spotlighted under its own document.
-                        tr["text"] = mark_sources(protect(tr.get("text") or "", found), self.mark)
+                        tr["text"] = mark_sources(
+                            protect(tr.get("text") or "", found, name), self.mark
+                        )
                     else:
                         text = tr.get("text") or ""
-                        if str(tr.get("name") or "").startswith(CLIENT_TOOL_PREFIX):
+                        if name.startswith(CLIENT_TOOL_PREFIX):
                             text = inert(text)  # a client's result: the browser wrote it
-                        tr["text"] = self.mark(protect(text, found), f"tool:{tr.get('name', '')}")
+                        tr["text"] = self.mark(
+                            protect(text, found, name), f"tool:{tr.get('name', '')}"
+                        )
                     blocks.append({"toolResult": tr})
                 elif "toolUse" in b:
                     tu = dict(b["toolUse"])
-                    tu["input"] = pii.transform_any(
-                        tu.get("input") or {}, lambda t: protect(t, found)
+                    tu["input"] = _arguments(
+                        tu.get("input") or {}, protect, found, str(tu.get("name") or "")
                     )
                     blocks.append({"toolUse": tu})
                 elif "file" in b:
@@ -811,16 +853,165 @@ class TurnGuard:
                 else:
                     blocks.append(b)
             out.append(Stored(role=msg.role, content=blocks))
-        self._pii_event("pii.model", found)
         return out
 
-    def has_pii(self, text: str) -> bool:
-        """Whether a text holds identifiers the policy looks for (an attachment's text).
+    async def learn_history(self, messages: list[Any]) -> None:
+        """Read the history before a model call, so that :meth:`for_model` hides what it holds.
+
+        At ``basic`` this does nothing. Above it every text is read for values to hide wherever
+        they appear, and at ``strong`` the local model reads the free text (once per text: what
+        it found is remembered).
+        """
+        if self.extras is None:
+            return
+        texts: list[TextOf] = []
+
+        def collect(
+            text: str, _found: dict[str, int], tool: str | None = None, key: str | None = None
+        ) -> str:
+            texts.append((text, tool, key))
+            return text
+
+        self._protected(messages, collect, {})
+        await self.learn(texts)
+
+    async def learn(self, texts: Iterable[TextOf]) -> None:
+        """Read texts on their way to the model (see :meth:`learn_history`).
+
+        Args:
+            texts: (text, the tool it came from, the argument it is the value of).
+        """
+        extras = self.extras
+        if extras is None:
+            return
+        free: list[tuple[str, list[str], bool]] = []
+        for raw, tool, key in texts:
+            text = readable(raw)
+            if not text:
+                continue
+            extras.note(text, tool, key)
+            if len(text) > YIELD_CHARS:
+                await asyncio.sleep(0)  # a long history lets the other turns go on
+            if extras.level != "strong" or self.offline or text in extras.done:
+                continue
+            parts, whole = free_text(text)
+            if parts:
+                free.append((text, parts, whole))
+            else:
+                extras.done.add(text)
+        if free:
+            await self._read_free(extras, free)
+
+    async def _read_free(self, extras: Extras, free: list[tuple[str, list[str], bool]]) -> None:
+        """Have the local model read free text: (text, its parts, whether the part is all of it)."""
+        reading = await self.guard.detector.read([p for _t, parts, _w in free for p in parts])
+        found = iter(reading.found)
+        missed = 0
+        for text, parts, whole in free:
+            read = True
+            for part in parts:
+                hits = next(found)
+                if hits is None:
+                    read, missed = False, missed + 1
+                    continue
+                spans = [pii.Span(a, b, kind, part[a:b]) for a, b, kind in hits]
+                extras.model_found(spans, text if whole else None)
+            if read:
+                extras.done.add(text)
+                extras.unchecked.discard(text)
+            elif extras.closed:
+                extras.unchecked.add(text)
+        if reading.pieces:
+            telemetry.record("guard_pii_model_latency", reading.latency_ms)
+        if missed:
+            self._pii_unread(extras, reading.error or "unknown", missed)
+
+    def _pii_unread(self, extras: Extras, reason: str, texts: int) -> None:
+        """The local model did not read some texts: log and record it once per turn, no text."""
+        log.warning(
+            "guard_pii_model_failed",
+            extra={"error": error_class(reason), "reason": reason[:200], "texts": texts},
+        )
+        if self._pii_unread_noted:
+            return
+        self._pii_unread_noted = True
+        withheld = extras.closed and self.policy.enforced("pii.model")
+        self.record(
+            "pii.model",
+            "local_model_unavailable",
+            "removed" if withheld else "logged",
+            details={
+                "reason": reason,
+                "errorClass": error_class(reason),
+                "onError": "closed" if extras.closed else "open",
+            },
+            direction="model",
+        )
+
+    async def protect(self, text: str, tool: str | None = None) -> str:
+        """Read one text, then protect it (:meth:`learn`, :meth:`protect_text`).
 
         Returns:
-            True when one is found.
+            The text as the model may receive it.
         """
-        return bool(text) and bool(self._find(text))
+        await self.learn([(text, tool, None)])
+        return self.protect_text(text, tool)
+
+    async def masked_transcript(self, text: str) -> str | None:
+        """A conversation masked for good, for a memory a model writes.
+
+        Every known identifier is masked whatever the policy says; an enforced level of
+        ``pii.model`` masks what it finds too.
+
+        Returns:
+            The text, or None when it could not be checked and must not go out.
+        """
+        if self.extras is None or not self.policy.enforced("pii.model"):
+            return pii.mask(text)
+        await self.learn([(text, None, None)])
+        text = readable(text)
+        if text in self.extras.unchecked:
+            return None
+        return pii.mask(pii.replace(text, self._model_spans(text), self._masked))
+
+    async def protected_modules(self, modules: list[RenderedModule]) -> list[RenderedModule]:
+        """Prompt modules with the free-text values of their parameters read and protected.
+
+        Returns:
+            The modules.
+        """
+        from evokai.agents.modules import protected
+
+        if self.extras is not None:
+            values = [m.params.get(k) for m in modules for k in m.free]
+            await self.learn([(v, None, None) for v in values if isinstance(v, str)])
+        return protected(modules, self.protect_text)
+
+    def has_pii(self, text: str) -> bool:
+        """Whether a text holds personal data the policy hides from the model (an attachment's).
+
+        Returns:
+            True when some is found, or when the text could not be checked and must not go out.
+        """
+        if not text:
+            return False
+        if self.extras is None:
+            return bool(self._find(text))
+        text = readable(text)
+        return text in self.extras.unchecked or bool(self._model_spans(text))
+
+    def _model_spans(
+        self, text: str, tool: str | None = None, key: str | None = None
+    ) -> list[pii.Span]:
+        """What ``pii.model`` hides in a text at its level.
+
+        Returns:
+            Spans in text order, without overlaps.
+        """
+        if self.extras is None:
+            return self._find(text)
+        base, kept = pii.split(text, self._types(), self.declared, self._allow())
+        return merge(text, base, kept, self.extras.find(text, tool, key))
 
     def shown_name(self, name: str) -> str:
         """An attached file's name as the model reads it: identifiers protected, markup inert.
@@ -831,14 +1022,14 @@ class TurnGuard:
         inert = self.neutralise or (lambda t: t)
         return self._model_pii()(inert(name or "file"), {})
 
-    def protect_text(self, text: str) -> str:
+    def protect_text(self, text: str, tool: str | None = None) -> str:
         """Protect one text on its way to the model (page text, a run's input).
 
         Returns:
             The text with identifiers tokenised or masked, as the policy says.
         """
         found: dict[str, int] = {}
-        out = self._model_pii()(text, found)
+        out = self._model_pii()(text, found, tool)
         self._pii_event("pii.model", found, add=True)
         return out
 
@@ -866,17 +1057,26 @@ class TurnGuard:
         """
         return pii.mask(text, self._types(), self.declared, self._allow())
 
-    def _model_pii(self) -> Any:
+    def _model_pii(self) -> Protect:
         p = self.policy
         if not p.on("pii.model"):
-            return lambda t, _found: t
+            return lambda t, _found, _tool=None, _key=None: t
         enforce = p.enforced("pii.model")
         vault = self.vault
 
-        def protect(text: str, found: dict[str, int]) -> str:
+        def protect(
+            text: str, found: dict[str, int], tool: str | None = None, key: str | None = None
+        ) -> str:
             if not text:
                 return text
-            if enforce and vault is not None:
+            if self.extras is not None:
+                clear = readable(text)
+                if enforce and clear in self.extras.unchecked:
+                    return UNCHECKED
+                spans = self._model_spans(clear, tool, key)
+                if enforce and spans:
+                    text = pii.replace(clear, spans, vault.token if vault else self._masked)
+            elif enforce and vault is not None:
                 text, spans = vault.tokenize(text)
             else:
                 spans = self._find(text)
@@ -887,6 +1087,9 @@ class TurnGuard:
             return text
 
         return protect
+
+    def _masked(self, span: pii.Span) -> str:
+        return f"[{pii.label_of(span.type, self.declared)}]"
 
     def _pii_event(self, control: str, found: dict[str, int], *, add: bool = False) -> None:
         """Note identifiers seen in a direction; one event per direction is stored at the end.
@@ -1438,6 +1641,47 @@ class TurnGuard:
         return not enforce
 
 
+def _arguments(value: Any, protect: Protect, found: dict[str, int], tool: str) -> Any:
+    """A tool call's arguments with every text protected, each under its argument's name.
+
+    Returns:
+        The arguments.
+    """
+
+    def walk(v: Any, key: str | None) -> Any:
+        if isinstance(v, str):
+            return protect(v, found, tool, key)
+        if isinstance(v, list):
+            return [walk(x, key) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x, str(k)) for k, x in v.items()}
+        return v
+
+    return walk(value, None)
+
+
+def _extras(policy: Effective) -> Extras | None:
+    """The extra levels of ``pii.model`` a policy asks for.
+
+    Returns:
+        A fresh state for one turn, or None at ``basic`` and when the control is off.
+    """
+    s = policy.settings.pii
+    m = s.model if s else None
+    if s is None or m is None or not policy.on("pii.model") or m.level not in ("light", "strong"):
+        return None
+    extra = default_types(m.level) if m.types is None else frozenset(m.types)
+    return Extras(
+        level=m.level,
+        types=extra,
+        builtin=frozenset(s.types or pii.PII_TYPES),
+        allow=frozenset(s.allow or ()),
+        declared_fields=m.fields,
+        keep=m.keep or (),
+        closed=m.on_error == "closed",
+    )
+
+
 def _topic(word: str) -> re.Pattern[str]:
     """A denied topic: a regular expression when it looks like one, else a whole word or phrase.
 
@@ -1483,9 +1727,19 @@ class Guard:
         ]
         self.known_secrets: tuple[str, ...] = tuple(s for s in known if s and len(s) >= 12)
         self.classifiers = Classifiers(settings)
+        self.detector = PiiDetector.from_settings(settings)
+        """The local model of ``pii.model`` at ``strong``."""
         self.shared: SharedState = shared or MemoryState()
         self.clock: Callable[[], float] = time.time
         """The wall clock that rate windows are cut on, a minute each (tests pin it)."""
+
+    async def warm_up(self) -> None:
+        """Load the local models this deployment configures (never raises)."""
+        await self.classifiers.warm_up()
+        try:
+            await self.detector.warm_up()
+        except Exception as e:
+            log.warning("guard_pii_model_warm_up_failed", extra={"error": type(e).__name__})
 
     def policy(self, app: m.Application, agent: Any = None) -> Effective:
         """The effective policy of an agent of an application.
@@ -1556,6 +1810,7 @@ class Guard:
             boundary=self.keyed("boundary", app.id, scope_id)[:12],
             origins=list(app.allowed_origins or []),
             vault=vault,
+            extras=_extras(policy),
             declared=declared,
             instructions=instructions or getattr(agent, "instructions", "") or "",
             tags=list(tags or []),

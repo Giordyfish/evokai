@@ -304,6 +304,57 @@ class UntrustedSettings(BaseModel):
     as data and a person's chat messages as instructions."""
 
 
+class ModelPiiSettings(BaseModel):
+    """How much personal data ``pii.model`` hides from the model provider.
+
+    Only what goes to the model changes: what a person reads (``pii.browser``), what is stored
+    (``pii.history``) and what is logged keep the identifiers of ``pii.types``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    level: Literal["basic", "light", "strong"] | None = None
+    """``basic`` (the default): the identifiers with a checkable format (``pii.types``).
+    ``light``: also names, addresses, birth dates, documents and codes, by rules and by
+    ``fields``. ``strong``: also the local model of the deployment (``EVOKAI_PII_MODEL``) on free
+    text."""
+    types: list[str] | None = None
+    """Which types a level adds (default: every one but ``place``, ``attribute`` and
+    ``organization``, looked for only when named here)."""
+    fields: dict[str, str] | None = None
+    """Fields of tool results and arguments whose values are always hidden: a field name, or a
+    pattern (``*_name``), optionally of one tool (``crm_*:name``), to its type; ``none`` leaves
+    a field as written. The application's and the agent's are added together."""
+    keep: list[str] | None = None
+    """Words a level never hides (a company, a product, an authority), unless they are the value
+    of a field in ``fields``. Capitals do not count."""
+    on_error: Literal["open", "closed"] | None = None
+    """When the local model cannot read a text (missing, failed, out of time): ``open`` (the
+    default) sends it with the rules and the fields applied, ``closed`` withholds it."""
+
+    @field_validator("types")
+    @classmethod
+    def _types(cls, v: list[str] | None) -> list[str] | None:
+        from evokai.guard.extras import EXTRA_TYPES
+
+        if v is not None and (bad := [t for t in v if t not in EXTRA_TYPES]):
+            raise ValueError(f"unknown personal data types: {bad} (one of {list(EXTRA_TYPES)})")
+        return v
+
+    @field_validator("fields")
+    @classmethod
+    def _fields(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        from evokai.guard.extras import EXTRA_TYPES, NONE, field_key
+        from evokai.guard.identifiers import NAME
+        from evokai.guard.pii import PII_TYPES
+
+        for name, kind in (v or {}).items():
+            if not field_key(name.rpartition(":")[2]).strip("*?_"):
+                raise ValueError(f"fields: {name!r} is not a field name")
+            if kind not in (*EXTRA_TYPES, *PII_TYPES, NONE) and not NAME.fullmatch(kind):
+                raise ValueError(f"fields: {name}: unknown personal data type {kind!r}")
+        return v
+
+
 class PiiSettings(BaseModel):
     """Personal data."""
 
@@ -318,6 +369,8 @@ class PiiSettings(BaseModel):
     ``types``. Log lines are masked of every type regardless."""
     model_action: Literal["tokenize", "mask"] | None = None
     """What ``pii.model: enforce`` does: reversible tokens (tools get the real value) or masks."""
+    model: ModelPiiSettings | None = None
+    """How much ``pii.model`` hides (default: only ``types``)."""
 
     @field_validator("types", "allow")
     @classmethod
