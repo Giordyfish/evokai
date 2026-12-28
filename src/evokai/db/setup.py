@@ -36,6 +36,11 @@ def _owner(settings: Settings) -> Database:
     return Database(settings.model_copy(update={"database_schema": None}))
 
 
+SETUP_LOCK = sa.text("SELECT pg_advisory_xact_lock(4051710842)")
+"""Held (Postgres, until the transaction ends) by whoever prepares or migrates the database:
+instances started together do it one after the other, and the later ones find it done."""
+
+
 async def prepare(settings: Settings, *, role: bool = True) -> None:
     """Create or update the runtime role and create the schema.
 
@@ -51,6 +56,7 @@ async def prepare(settings: Settings, *, role: bool = True) -> None:
     db = _owner(settings)
     try:
         async with db.engine.begin() as c:
+            await c.execute(SETUP_LOCK)
             if not role:
                 await c.execute(sa.text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
                 return
@@ -80,6 +86,7 @@ async def vector_extension(db: Database) -> bool:
     """
     try:
         async with db.engine.begin() as c:
+            await c.execute(SETUP_LOCK)
             await c.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
         return True
     except DBAPIError as e:

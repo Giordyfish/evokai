@@ -1,4 +1,4 @@
-"""State every instance of the service must share: rate counters, concurrency, short-lived keys.
+"""State every instance of the service must share: counters, short-lived keys, logs and messages.
 
 One small interface, two implementations:
 
@@ -13,14 +13,20 @@ every 30 seconds. After a failure Redis is left alone for a few seconds, so a de
 add a timeout to every request.
 
 Keys are opaque strings chosen by the callers; callers hash anything personal (subjects, client
-addresses, codes) before it becomes part of a key.
+addresses, codes) before it becomes part of a key, and encrypt anything personal they put in a
+value (the logs of running answers, the messages between instances: ``evokai.core.bus``).
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import socket
 import time
 from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 log = logging.getLogger("evokai.shared")
@@ -28,6 +34,14 @@ log = logging.getLogger("evokai.shared")
 RETRY_AFTER = 5.0
 """Seconds Redis is left alone after a failure."""
 WARN_EVERY = 30.0
+ANSWER_WITHIN = 1.0
+"""Seconds an operation waits for Redis, everything included, before it goes on without."""
+HOLDS_KEPT = 3_600.0
+LOG_ENTRIES = 5_000
+"""The most entries a log keeps (the oldest go first)."""
+
+Listener = Callable[[str], None]
+"""Called with each message of a listened channel."""
 
 
 class SharedState:
@@ -103,6 +117,71 @@ class SharedState:
         """Delete a key if present."""
         raise NotImplementedError
 
+    async def hold(self, key: str, member: str, amount: int, ttl_seconds: float) -> int:
+        """Reserve an amount under a key until ``drop`` (or until it ages out: a crashed holder).
+
+        Args:
+            key: What the amount is taken from.
+            member: Who holds it (a second hold of the same member replaces the first).
+            amount: How much.
+            ttl_seconds: How long it counts without a ``drop``.
+
+        Returns:
+            What the other members hold now.
+        """
+        raise NotImplementedError
+
+    async def drop(self, key: str, member: str) -> None:
+        """Give a reserved amount back."""
+        raise NotImplementedError
+
+    async def append(self, key: str, number: int, value: str, ttl_seconds: float) -> None:
+        """Add an entry to a log.
+
+        Args:
+            key: The log.
+            number: The entry's number, higher than the last one's.
+            value: The entry.
+            ttl_seconds: When the whole log expires, counted again from each entry.
+        """
+        raise NotImplementedError
+
+    async def entries(self, key: str, after: int) -> list[str]:
+        """The entries of a log numbered after ``after``.
+
+        Returns:
+            Their values, in order.
+        """
+        raise NotImplementedError
+
+    async def publish(self, channel: str, message: str) -> int:
+        """Send a message to whoever listens to a channel now (it is not kept).
+
+        Returns:
+            How many listeners got it.
+        """
+        raise NotImplementedError
+
+    async def listen(
+        self, channels: Sequence[str], fn: Listener, ready: asyncio.Event | None = None
+    ) -> None:
+        """Call ``fn`` with every message of these channels, until cancelled.
+
+        Args:
+            channels: The channels.
+            fn: What to call.
+            ready: Set each time the subscription is in place.
+        """
+        raise NotImplementedError
+
+    async def listeners(self, channel: str) -> int:  # ruff: ignore[unused-method-argument]
+        """How many listen to a channel.
+
+        Returns:
+            Their number (0 when unknown).
+        """
+        return 0
+
     async def ping(self) -> bool:
         """Whether the store answers.
 
@@ -132,6 +211,7 @@ class MemoryState(SharedState):
         """
         self.max_items = max_items
         self._items: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        self._listening: dict[str, list[Listener]] = {}
 
     def _read(self, key: str) -> Any:
         hit = self._items.get(key)
@@ -195,9 +275,93 @@ class MemoryState(SharedState):
     async def delete(self, key: str) -> None:  # ruff: ignore[undocumented-public-method]
         self._items.pop(key, None)
 
+    async def hold(self, key: str, member: str, amount: int, ttl_seconds: float) -> int:  # ruff: ignore[undocumented-public-method]
+        now = time.monotonic()
+        held = {k: v for k, v in (self._read(key) or {}).items() if v[1] >= now}
+        others = sum(v[0] for k, v in held.items() if k != member)
+        held[member] = (amount, now + ttl_seconds)
+        self._write(key, held, max(e for _, e in held.values()))
+        return others
+
+    async def drop(self, key: str, member: str) -> None:  # ruff: ignore[undocumented-public-method]
+        held = self._read(key)
+        if held is not None:
+            held.pop(member, None)
+            if not held:
+                self._items.pop(key, None)
+
+    async def append(self, key: str, number: int, value: str, ttl_seconds: float) -> None:  # ruff: ignore[undocumented-public-method]
+        log_ = [*(self._read(key) or []), (number, value)][-LOG_ENTRIES:]
+        self._write(key, log_, time.monotonic() + ttl_seconds)
+
+    async def entries(self, key: str, after: int) -> list[str]:  # ruff: ignore[undocumented-public-method]
+        return [v for n, v in self._read(key) or [] if n > after]
+
+    async def publish(self, channel: str, message: str) -> int:  # ruff: ignore[undocumented-public-method]
+        fns = list(self._listening.get(channel, []))
+        for fn in fns:
+            fn(message)
+        return len(fns)
+
+    async def listen(  # ruff: ignore[undocumented-public-method]
+        self, channels: Sequence[str], fn: Listener, ready: asyncio.Event | None = None
+    ) -> None:
+        for c in channels:
+            self._listening.setdefault(c, []).append(fn)
+        if ready is not None:
+            ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            for c in channels:
+                self._listening[c].remove(fn)
+
+    async def listeners(self, channel: str) -> int:  # ruff: ignore[undocumented-public-method]
+        return len(self._listening.get(channel, []))
+
     def clear(self) -> None:
         """Forget everything (tests)."""
         self._items.clear()
+
+
+class _Names:
+    """Looks the Redis host up on a thread of its own.
+
+    The event loop resolves every name on very few threads (libuv: two at a time). A name server
+    that hangs on the Redis host (a container that stopped) would keep them, and the calls to the
+    models and to the database would wait behind it. Here the lookups of all connections are one,
+    and only this thread waits.
+    """
+
+    def __init__(self) -> None:
+        self._thread = ThreadPoolExecutor(1, thread_name_prefix="redis-name")
+        self._looking: asyncio.Future[Any] | None = None
+
+    async def check(self, host: str, port: int) -> None:
+        """Wait until the name resolves (the client's own lookup is then quick)."""
+        if self._looking is None or self._looking.done():
+            loop = asyncio.get_running_loop()
+            self._looking = loop.run_in_executor(self._thread, socket.getaddrinfo, host, port)
+            self._looking.add_done_callback(lambda f: f.cancelled() or f.exception())
+        await asyncio.shield(self._looking)
+
+    def close(self) -> None:
+        """Let the thread go."""
+        self._thread.shutdown(wait=False, cancel_futures=True)
+
+
+def _guard_names(pool: Any, names: _Names) -> None:
+    """Make every connection of a pool look its host up through ``names`` first."""
+    base = pool.connection_class
+    if not pool.connection_kwargs.get("host"):
+        return  # a Unix socket
+
+    class Guarded(base):
+        async def _connect(self) -> None:
+            await names.check(self.host, int(self.port))
+            await super()._connect()
+
+    pool.connection_class = Guarded
 
 
 class RedisState(SharedState):
@@ -213,8 +377,11 @@ class RedisState(SharedState):
             prefix: Put before every key, so several deployments can share a server.
             client: A ready ``redis.asyncio`` client (tests pass fakeredis).
         """
+        self._names: _Names | None = None
         if client is None:
             from redis import asyncio as aioredis
+            from redis.asyncio.retry import Retry
+            from redis.backoff import NoBackoff
 
             client = aioredis.from_url(
                 url,
@@ -222,7 +389,12 @@ class RedisState(SharedState):
                 socket_timeout=0.5,
                 socket_connect_timeout=0.5,
                 health_check_interval=30,
+                # The client's own ten attempts would hold a request for seconds when Redis is
+                # away (and fill the threads that resolve names, for the model calls too).
+                retry=Retry(NoBackoff(), 1),
             )
+            self._names = _Names()
+            _guard_names(client.connection_pool, self._names)
         self.client: Any = client
         self.prefix = prefix
         self.local = MemoryState()
@@ -237,9 +409,10 @@ class RedisState(SharedState):
     def _usable(self) -> bool:
         return time.monotonic() >= self._down_until
 
-    def _failed(self, op: str, e: BaseException) -> None:
+    def _failed(self, op: str, e: BaseException, *, down: bool = True) -> None:
         now = time.monotonic()
-        self._down_until = now + RETRY_AFTER
+        if down:
+            self._down_until = now + RETRY_AFTER
         self.last_error = type(e).__name__
         if now - self._warned_at >= WARN_EVERY:
             self._warned_at = now
@@ -255,8 +428,14 @@ class RedisState(SharedState):
             What the operation returned.
         """
         if self._usable():
+            if self._down_until:
+                # It did not answer a while ago: this operation tries it, the others do not wait.
+                self._down_until = time.monotonic() + RETRY_AFTER
             try:
-                return await remote()
+                async with asyncio.timeout(ANSWER_WITHIN):
+                    out = await remote()
+                self._down_until = 0.0
+                return out
             except Exception as e:
                 self._failed(op, e)
         return await local()
@@ -335,6 +514,99 @@ class RedisState(SharedState):
 
         await self._run("delete", remote, lambda: self.local.delete(key))
 
+    async def hold(self, key: str, member: str, amount: int, ttl_seconds: float) -> int:  # ruff: ignore[undocumented-public-method]
+        # Each member has its own deadline: the key's only clears it away when nobody uses it.
+        k, ms = self._k(key), int(max(ttl_seconds, HOLDS_KEPT) * 1000)
+
+        async def remote() -> int:
+            now = time.time()
+            async with self.client.pipeline(transaction=True) as p:
+                p.hset(k, member, f"{amount}:{now + ttl_seconds:.3f}")
+                p.pexpire(k, ms)
+                p.hgetall(k)
+                *_, held = await p.execute()
+            others, old = 0, []
+            for name, value in held.items():
+                n, _, until = str(value).partition(":")
+                if name == member:
+                    continue
+                if float(until or 0) < now:
+                    old.append(name)
+                else:
+                    others += int(n)
+            if old:
+                await self.client.hdel(k, *old)
+            return others
+
+        return await self._run(
+            "hold", remote, lambda: self.local.hold(key, member, amount, ttl_seconds)
+        )
+
+    async def drop(self, key: str, member: str) -> None:  # ruff: ignore[undocumented-public-method]
+        async def remote() -> None:
+            await self.client.hdel(self._k(key), member)
+
+        await self.local.drop(key, member)  # held here while Redis was away
+        await self._run("drop", remote, lambda: self.local.drop(key, member))
+
+    async def append(self, key: str, number: int, value: str, ttl_seconds: float) -> None:  # ruff: ignore[undocumented-public-method]
+        k, ms = self._k(key), max(1, int(ttl_seconds * 1000))
+
+        async def remote() -> None:
+            async with self.client.pipeline(transaction=True) as p:
+                p.xadd(k, {"v": value}, id=f"{number}-1", maxlen=LOG_ENTRIES, approximate=True)
+                p.pexpire(k, ms)
+                await p.execute()
+
+        # A log is for the other instances: while Redis is away nobody could read one kept here.
+        await self._run("append", remote, lambda: asyncio.sleep(0))
+
+    async def entries(self, key: str, after: int) -> list[str]:  # ruff: ignore[undocumented-public-method]
+        async def remote() -> list[str]:
+            rows = await self.client.xrange(self._k(key), min=f"{after + 1}-0", max="+")
+            return [str(fields["v"]) for _, fields in rows]
+
+        return await self._run("entries", remote, lambda: self.local.entries(key, after))
+
+    async def publish(self, channel: str, message: str) -> int:  # ruff: ignore[undocumented-public-method]
+        async def remote() -> int:
+            return int(await self.client.publish(self._k(channel), message))
+
+        return await self._run("publish", remote, lambda: self.local.publish(channel, message))
+
+    async def listen(  # ruff: ignore[undocumented-public-method]
+        self, channels: Sequence[str], fn: Listener, ready: asyncio.Event | None = None
+    ) -> None:
+        while True:
+            pubsub = self.client.pubsub(ignore_subscribe_messages=True)
+            try:
+                async with asyncio.timeout(ANSWER_WITHIN):
+                    await pubsub.subscribe(*(self._k(c) for c in channels))
+                self._down_until = 0.0  # Redis answers: no need to wait before using it again
+                if ready is not None:
+                    ready.set()
+                while True:
+                    got = await pubsub.get_message(timeout=1.0)
+                    if got and got.get("type") == "message":
+                        fn(str(got["data"]))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self._failed("listen", e, down=False)
+            finally:
+                with contextlib.suppress(Exception):
+                    await pubsub.unsubscribe()
+                with contextlib.suppress(Exception):
+                    await pubsub.aclose()
+            await asyncio.sleep(2)  # Redis is away: the subscription is made again
+
+    async def listeners(self, channel: str) -> int:  # ruff: ignore[undocumented-public-method]
+        async def remote() -> int:
+            rows = await self.client.pubsub_numsub(self._k(channel))
+            return int(rows[0][1]) if rows else 0
+
+        return await self._run("listeners", remote, lambda: self.local.listeners(channel))
+
     async def ping(self) -> bool:  # ruff: ignore[undocumented-public-method]
         try:
             ok = bool(await self.client.ping())
@@ -350,6 +622,8 @@ class RedisState(SharedState):
             await self.client.aclose()
         except Exception as e:
             log.debug("shared_state_close_failed", extra={"error": type(e).__name__})
+        if self._names is not None:
+            self._names.close()
 
 
 def build_shared(url: str | None, prefix: str = "evokai:") -> SharedState:

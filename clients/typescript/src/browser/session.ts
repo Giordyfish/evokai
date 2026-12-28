@@ -1,7 +1,7 @@
 /**
  * A browser session: one subject, one agent, one conversation, authorised by a short-lived session token that the
- * application's backend mints. Chats stream over fetch + SSE; a dropped stream is completed by replaying the events
- * after the last sequence number (`GET /v1/session/events?after=seq`).
+ * application's backend mints. Chats stream over fetch + SSE; a dropped stream is completed by following the events
+ * after the last sequence number (`GET /v1/session/events?after=seq`), and so is a turn still running after a reload.
  */
 import {
   defaultFetch,
@@ -100,6 +100,12 @@ export interface EvokaiSessionOptions {
    * 10 seconds while a turn works, so only a stuck path (a proxy holding the end of the response) stays silent so long.
    */
   streamIdleMs?: number
+  /**
+   * Written answers go on when the connection breaks or the page reloads, and are picked up where they were (default
+   * true; the service stops one that nobody reads for a while, `EVOKAI_RESUMABLE_SECONDS`). False: a closed stream
+   * always stops its answer. `stop()` and `abort()` stop it either way.
+   */
+  resumable?: boolean
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
   voiceEngine?: VoiceEngineKind
   /** Language of the client's own rules and texts (speech rules, voice, syllables); default `en`. */
@@ -163,6 +169,8 @@ export class EvokaiSession {
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
+  /** Turns `stop` takes care of. */
+  private readonly cancelled = new Set<string>()
   /** The freshest link of each made file this session asked for (`fileLink`). */
   private readonly links = new Map<string, MadeFile>()
   /** Local preview URLs of images just sent, revoked once no message shows them (`fileRef`). */
@@ -352,7 +360,13 @@ export class EvokaiSession {
   async loadConversation(): Promise<SessionConversation> {
     const c = await this.call<SessionConversation>('/v1/session/conversation')
     this.store.dispatch({ type: 'loaded', conversation: c })
-    if (c.runningTurnId) void this.resume(c.runningTurnId)
+    const running = c.runningTurnId
+    if (running) {
+      void this.resume(running).then((done) => {
+        // Nothing more came of it (the instance that ran it is gone): the page does not wait for ever.
+        if (!done && !this.cancelled.has(running)) this.store.dispatch({ type: 'stopped', turnId: running })
+      })
+    }
     return c
   }
 
@@ -360,6 +374,32 @@ export class EvokaiSession {
   async events(after = this.state.lastSeq): Promise<EvokaiEvent[]> {
     const r = await this.call<{ events: EvokaiEvent[] }>('/v1/session/events', { query: { after } })
     return r.events
+  }
+
+  /**
+   * The events with seq > after, then those of the running turn as they come, until it ends. A service that does not
+   * stream them answers with the ones it has.
+   */
+  private async *follow(after: number, signal: AbortSignal): AsyncGenerator<EvokaiEvent> {
+    const get = async (token: string) =>
+      this.fetchFn(`${joinUrl(this.baseUrl, '/v1/session/events')}?after=${after}`, {
+        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+        signal,
+      })
+    let res = await get(await this.getAccessToken())
+    if (res.status === 401 && this.opts.getToken) res = await get(await this.getAccessToken(true))
+    if (!res.ok) throw await errorFromResponse(res)
+    if (!res.body || !(res.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
+      yield* ((await res.json()) as { events: EvokaiEvent[] }).events
+      return
+    }
+    try {
+      for await (const msg of readSse(res.body, signal, { idleMs: this.opts.streamIdleMs ?? STREAM_IDLE_MS })) {
+        if (msg.data) yield JSON.parse(msg.data) as EvokaiEvent
+      }
+    } finally {
+      void res.body.cancel().catch(() => undefined)
+    }
   }
 
   // ── chatting ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -396,6 +436,8 @@ export class EvokaiSession {
     if (page) body.page = page
     if (history) body.history = history
     if (input.endOfSpeechAt) body.endOfSpeechAt = input.endOfSpeechAt
+    const resumable = body.mode === 'text' && this.opts.resumable !== false
+    if (resumable) body.resumable = true
     if (files.length) {
       body.attachments = await Promise.all(
         files.map(async (f, i) => ({ name: attachments[i]?.name ?? 'file', mediaType: f.type, data: await base64(f) })),
@@ -421,7 +463,7 @@ export class EvokaiSession {
         this.store.dispatch({ type: 'bind', local, turnId })
       }
       try {
-        // A silent stream is checked by replay, never closed while its turn runs: closing it would cancel the turn.
+        // A silent stream is checked by replay, never closed while its turn runs: closing it could cancel the turn.
         const onIdle = async () => {
           if (!turnId) return false
           done = await this.resume(turnId, { attempts: 1 })
@@ -461,9 +503,13 @@ export class EvokaiSession {
       input.signal?.removeEventListener('abort', onAbort)
       this.controllers.delete(ctrl)
       if (turnId) this.streamed.delete(turnId)
-      // Closed before its `done` (a stop): closing the stream cancels the turn, so it ends here too, else the page
-      // would wait for a `done` that no longer comes to it.
-      if (turnId && !done && ctrl.signal.aborted) this.store.dispatch({ type: 'stopped', turnId })
+      // Closed before its `done` (a stop), or broken and never completed: it ends here too, else the page would wait
+      // for a `done` that no longer comes to it.
+      if (turnId && !done) {
+        this.store.dispatch({ type: 'stopped', turnId })
+        // A resumable turn outlives its stream: it is told to stop (unless `stop` just did).
+        if (resumable && ctrl.signal.aborted && !this.cancelled.delete(turnId)) void this.cancel(turnId).catch(() => undefined)
+      }
       this.store.dispatch({ type: 'settled', local })
     }
   }
@@ -542,29 +588,36 @@ export class EvokaiSession {
   }
 
   /**
-   * Complete a turn from the replay endpoint: polls `events?after=lastSeq` until the turn's `done` arrives (or the
-   * attempts run out: `opts.attempts`, else the `replay` option's). Resolves with that `done`, or null.
+   * Complete a turn from the events endpoint: follows `events?after=lastSeq` as the turn goes on, until its `done`
+   * arrives (or `opts.attempts`, else the `replay` option's, in a row bring nothing). Resolves with that `done`, or
+   * null.
    */
   async resume(turnId?: string | null, opts: { attempts?: number } = {}): Promise<DoneEvent | null> {
     const target = turnId ?? this.state.currentTurn?.turnId ?? null
     const attempts = opts.attempts ?? this.opts.replay?.attempts ?? 8
     const delay = this.opts.replay?.delayMs ?? 500
     let found: DoneEvent | null = null
+    const ctrl = new AbortController()
+    this.controllers.add(ctrl)
     const run = async () => {
-      for (let i = 0; i < attempts && !found; i++) {
+      for (let i = 0; i < attempts && !found && !ctrl.signal.aborted; i++) {
         if (i > 0) await sleep(delay * i)
+        if (ctrl.signal.aborted) break
         // Its `done` already came another way (a stream, the voice channel): nothing left to replay.
         if (target && this.state.lastDone?.turnId === target) break
-        let events: EvokaiEvent[]
+        const from = this.state.lastSeq
         try {
-          events = await this.events(this.state.lastSeq)
+          for await (const e of opts.attempts === 1 ? await this.events(from) : this.follow(from, ctrl.signal)) {
+            this.ingest(e)
+            if (e.type === 'done' && (!target || e.turnId === target)) {
+              found = e
+              break
+            }
+          }
         } catch {
-          continue
+          // The connection broke (again): try again from the last event that arrived.
         }
-        for (const e of events) {
-          this.ingest(e)
-          if (e.type === 'done' && (!target || e.turnId === target)) found = e
-        }
+        if (this.state.lastSeq > from) i = 0
         if (!target && !this.state.currentTurn) break
       }
     }
@@ -572,6 +625,7 @@ export class EvokaiSession {
     while (this.replaying) await this.replaying
     this.replaying = run().finally(() => {
       this.replaying = null
+      this.controllers.delete(ctrl)
     })
     await this.replaying
     if (!found && target && this.state.lastDone?.turnId === target) found = this.state.lastDone
@@ -599,11 +653,13 @@ export class EvokaiSession {
     const replayed = id !== null && !this.streamed.has(id)
     let cancelled = false
     let reached = false
+    if (id) this.cancelled.add(id)
     try {
       if (id) cancelled = await this.cancel(id)
       reached = true
     } catch {
-      // Not reached: the streams closed below cancel their turns.
+      // Not reached: a turn streamed here is told once more when its stream closes below.
+      if (id && !replayed) this.cancelled.delete(id)
     }
     this.abort()
     if (id && replayed && this.state.currentTurn?.turnId === id) {
@@ -614,7 +670,7 @@ export class EvokaiSession {
     return cancelled
   }
 
-  /** Close the open streams (the service cancels their turns). */
+  /** Close the open streams and stop their turns. */
   abort(): void {
     for (const c of [...this.controllers]) c.abort()
   }

@@ -10,7 +10,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Any
 
@@ -82,6 +82,8 @@ class GatewayService:
             OPENAI: s.gateway_openai_url.rstrip("/"),
             CHATGPT: s.gateway_chatgpt_url.rstrip("/"),
         }
+        self.announce: Callable[[str], None] | None = None
+        """Tells the other instances that a gateway changed."""
         self._apps: TtlCache[str, m.Application] = TtlCache(max_items=500, ttl_seconds=APP_TTL)
         self._used: TtlCache[str, int] = TtlCache(max_items=10_000, ttl_seconds=USED_TTL)
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
@@ -176,7 +178,13 @@ class GatewayService:
         return hit
 
     def forget(self, gateway_id: str) -> None:
-        """Read a gateway again on its next request (after a change here)."""
+        """Read a gateway again on its next request, on every instance (after a change here)."""
+        self.drop(gateway_id)
+        if self.announce is not None:
+            self.announce(gateway_id)
+
+    def drop(self, gateway_id: str) -> None:
+        """``forget``, on this instance only."""
         self._apps.pop(gateway_id)
 
     # The door

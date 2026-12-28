@@ -78,6 +78,7 @@ async def serve(settings: Any) -> None:
         Refused: Why the proxy must not start.
     """
     from evokai import policies
+    from evokai.core import changes
     from evokai.gateway.proxy import legal, status
     from evokai.gateway.proxy.engine import Engine
     from evokai.gateway.proxy.service import ProxyService
@@ -121,6 +122,8 @@ async def serve(settings: Any) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT):
             with contextlib.suppress(NotImplementedError):
                 loop.add_signal_handler(sig, engine.stop)
+        svc.bus.on(changes.TOPIC, proxy.changed)
+        svc.bus.start()
         refresh = asyncio.create_task(proxy.run_refresh())
         run = asyncio.create_task(engine.run())
         await engine.started.wait()

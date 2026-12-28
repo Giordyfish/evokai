@@ -117,7 +117,7 @@ describe('regenerating the last answer', () => {
     expect(s.state.messages.map((x) => x.regenerable)).toEqual([undefined, undefined, undefined, true])
     const done = await s.regenerate()
     expect(done?.regenerable).toBe(true)
-    expect(m.calls[0]!.body).toEqual({ mode: 'text' })
+    expect(m.calls[0]!.body).toEqual({ mode: 'text', resumable: true })
     expect(shown(s.state)).toEqual(['One', 'First.', 'Two', 'Second, again.'])
     expect(s.state.messages.at(-1)?.regenerable).toBe(true)
   })
@@ -166,7 +166,7 @@ describe('EvokaiSession.rewrite', () => {
     await s.loadConversation()
     const done = await s.rewrite('One, again')
     expect(done?.rewritable).toBe(true)
-    expect(m.calls[1]!.body).toEqual({ mode: 'text', text: 'One, again', rewrite: { messageId: 'q1' } })
+    expect(m.calls[1]!.body).toEqual({ mode: 'text', resumable: true, text: 'One, again', rewrite: { messageId: 'q1' } })
     expect(s.state.messages.map((x) => [x.role, x.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('')])).toEqual([
       ['user', 'One, again'],
       ['assistant', 'Again.'],

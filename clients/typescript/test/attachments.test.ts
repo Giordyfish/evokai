@@ -15,6 +15,7 @@ describe('attachments', () => {
     await s.chat({ text: 'Look', files: [photo, note] })
     expect(m.calls[0]!.body).toEqual({
       mode: 'text',
+      resumable: true,
       text: 'Look',
       attachments: [
         { name: 'me.png', mediaType: 'image/png', data: 'iVBORw==' },

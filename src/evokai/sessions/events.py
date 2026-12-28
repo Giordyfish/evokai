@@ -15,9 +15,14 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy.exc import IntegrityError
 
 from evokai.db.repositories import Store
+
+if TYPE_CHECKING:
+    from evokai.sessions.follow import TurnLog
 
 log = logging.getLogger("evokai.events")
 
@@ -77,6 +82,9 @@ class SessionChannel:
         self._lock = asyncio.Lock()
         self.persist_filter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         """What the stored copy of an event becomes (the guard masks personal data in it)."""
+        self.log: TurnLog | None = None
+        """Where the events also go as they come, for a client that comes back on another
+        instance (``evokai.sessions.follow``)."""
         self.used = time.monotonic()
         """When the channel was last opened or published to (``ChannelHub`` forgets idle ones)."""
 
@@ -119,7 +127,11 @@ class SessionChannel:
         self._recent.append(e)
         if self.persist:
             kept = without_link(e)
-            self._pending.append(self.persist_filter(kept) if self.persist_filter else kept)
+            if self.persist_filter:
+                kept = self.persist_filter(kept)
+            self._pending.append(kept)
+            if self.log is not None:
+                self.log.add(kept)
         for fn in list(self._listeners):
             try:
                 fn(e)
@@ -127,13 +139,38 @@ class SessionChannel:
                 log.exception("listener_failed")
         return e
 
+    async def catch_up(self) -> None:
+        """Go on from the conversation's last stored number.
+
+        The conversation may have gone on in another process since this channel was opened: its
+        next event must not take a number that is already taken.
+        """
+        if self.persist:
+            self.seq = max(self.seq, await self.store.events.max_seq(self.session_id))
+
     async def flush(self) -> None:
-        """Persist the events published so far."""
+        """Persist the events published so far.
+
+        Raises:
+            IntegrityError: The database refused them, and not for numbers already taken.
+        """
         async with self._lock:
             rows, self._pending = self._pending, []
             if not rows:
                 return
-            await self.store.events.append(self.session_id, rows)
+            try:
+                await self.store.events.append(self.session_id, rows)
+            except IntegrityError:
+                # Another process stored events under these numbers a moment ago (its turn ended
+                # while this one was opening): these go after them.
+                shift = await self.store.events.max_seq(self.session_id) + 1 - rows[0]["seq"]
+                if shift <= 0:
+                    raise
+                self.seq += shift
+                for e in [*rows, *self._pending]:
+                    e["seq"] += shift
+                log.warning("events_renumbered", extra={"sessionId": self.session_id})
+                await self.store.events.append(self.session_id, rows)
 
     async def replay(self, after: int) -> list[dict[str, Any]]:
         """Events after a number, persisted first.
@@ -181,12 +218,16 @@ class ChannelHub:
             log.info("event_channels_forgotten", extra={"count": len(gone)})
         return len(gone)
 
-    async def get(self, session_id: str, *, persist: bool = True) -> SessionChannel:
+    async def get(
+        self, session_id: str, *, persist: bool = True, last_seq: int = 0
+    ) -> SessionChannel:
         """The channel of a session, opened on first use.
 
         Args:
             session_id: The session.
             persist: Whether its events are stored.
+            last_seq: The conversation's last stored number, as its row just read says: a channel
+                already open goes on from there when another process stored more.
 
         Returns:
             The channel.
@@ -199,8 +240,11 @@ class ChannelHub:
             last = await self.store.events.max_seq(session_id) if persist else 0
             ch = SessionChannel(self.store, session_id, last, persist=persist)
             self._channels[session_id] = ch
-        ch.persist = persist
-        ch.used = now
+            ch.persist = persist
+        else:
+            ch.persist = persist
+            ch.used = now
+            ch.seq = max(ch.seq, last_seq)
         return ch
 
     def forget(self, session_id: str) -> None:

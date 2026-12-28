@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,14 +46,64 @@ def new_operator_key() -> str:
     return OPERATOR_PREFIX + secrets.token_urlsafe(32)
 
 
-def _write(path: Path, data: dict[str, str]) -> None:
-    """Write the keys file readable by its owner only, atomically."""
-    tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _read(path: Path) -> object:
+    """The keys file's content ({} when there is none).
+
+    Another instance starting now may be writing it: a file that does not parse is read again for
+    a moment before it counts as malformed.
+
+    Returns:
+        The parsed JSON.
+
+    Raises:
+        ValueError: The file is malformed.
+    """
+    for wait in (0.1, 0.2, 0.4, 0.8, None):
+        if not path.is_file():
+            return {}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+    return {}
+
+
+def _write_new(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    tmp.replace(path)
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _write(path: Path, data: dict[str, str], *, first: bool) -> None:
+    """Write the keys file readable by its owner only, atomically.
+
+    Args:
+        path: The file.
+        data: The keys.
+        first: There was no file: it is created only if there still is none.
+
+    Raises:
+        FileExistsError: ``first``, and another instance created it meanwhile.
+    """
+    text = json.dumps(data, indent=2) + "\n"
+    tmp = path.with_name(f"{path.stem}.{secrets.token_hex(6)}.tmp")
+    _write_new(tmp, text)
+    try:
+        if not first:
+            tmp.replace(path)
+            return
+        try:
+            os.link(tmp, path)  # fails when the file exists, unlike a rename
+        except FileExistsError:
+            raise
+        except OSError:
+            _write_new(path, text)  # a volume without hard links (a network share)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def apply_state(settings: Settings, *, rotate_operator: bool = False) -> StateResult:
@@ -74,9 +125,8 @@ def apply_state(settings: Settings, *, rotate_operator: bool = False) -> StateRe
     path = folder / KEYS_FILE
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        data: dict[str, str] = (
-            json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        )
+        first = not path.is_file()
+        data = _read(path)
     except (OSError, ValueError) as e:
         raise ConfigError(f"state directory {folder}: {type(e).__name__}") from e
     if not isinstance(data, dict):
@@ -94,7 +144,10 @@ def apply_state(settings: Settings, *, rotate_operator: bool = False) -> StateRe
         changed = True
     if changed:
         try:
-            _write(path, data)
+            _write(path, data, first=first)
+        except FileExistsError:
+            # Another instance on the same volume started at the same moment: its keys are the ones.
+            return apply_state(settings, rotate_operator=rotate_operator)
         except OSError as e:
             raise ConfigError(f"state directory {folder} is not writable") from e
     update = {

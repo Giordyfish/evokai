@@ -307,7 +307,7 @@ Only the deployment's owners see and change it: the operator key, or a console l
 application's owner may not weaken or read rules meant for every application. Routes (deployment owners):
 `GET`/`PUT /v1/console/system-policy` (body `{security, data_protection, note, force}`), and the versions, diff,
 restore, copy and tests routes below under the same prefix. Console: **System policy** in the navigation. A save is in
-force on the instance that made it at once and on the others within 15 seconds (each reloads it). The system policy's
+force on the instance that made it at once, and on the others too with a shared Redis (within 15 seconds without). The system policy's
 profile cannot declare what browsers send (`browser`, 400 `system_browser`): that is each application's declaration.
 
 ### Policy versions

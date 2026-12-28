@@ -61,6 +61,8 @@ class Authenticator:
         self._alive: TtlCache[str, bool] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._gateway_keys: TtlCache[str, GatewayPerson] = TtlCache(max_items=2_000, ttl_seconds=30)
         self._revoked: TtlCache[str, float] = TtlCache(max_items=10_000, ttl_seconds=5)
+        self.announce: Callable[[], None] | None = None
+        """Tells the other instances at once that a key or a user changed."""
         self._epoch: str | None = None
         self._epoch_read = 0.0
         self.clock: Callable[[], float] = time.time
@@ -80,9 +82,17 @@ class Authenticator:
             self._gateway_keys.clear()
 
     async def _bump(self) -> None:
-        """Tell every instance to re-read keys and users."""
+        """Tell every instance to re-read keys and users: at once, or at its next check."""
         await self.shared.incr(EPOCH_KEY, 86_400 * 30)
         self._epoch_read = 0.0
+        if self.announce is not None:
+            self.announce()
+
+    def drop(self) -> None:
+        """Re-read keys and users on this instance (another one changed them)."""
+        self._keys.clear()
+        self._alive.clear()
+        self._gateway_keys.clear()
 
     async def application(self, presented: str, *, admin: bool = False) -> AppPrincipal:
         """Authenticate an application key.

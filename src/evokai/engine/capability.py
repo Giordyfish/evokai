@@ -116,6 +116,9 @@ class EvokaiCapability(AbstractCapability[RunState]):
         st.new_step()
         if st.before_call is not None:
             await st.before_call()
+        first = await next_model(st)
+        if first is not None and first[0] != st.models[0][0]:
+            request_context.model = first[1]  # the primary rests after refusing calls
         if st.view is not None:
             request_context.messages = with_added_parts(
                 st.view(list(ctx.messages)), list(ctx.messages)
@@ -161,6 +164,7 @@ class EvokaiCapability(AbstractCapability[RunState]):
         name = _name_of(st, request_context.model)
         index = st.attempts
         st.attempts += 1
+        st.tried.add(name)
         cached = cache_settings(
             request_context.model,
             name,
@@ -179,7 +183,7 @@ class EvokaiCapability(AbstractCapability[RunState]):
             model=bare(name),
             provider=provider_of(name),
             step=st.step,
-            fallback=True if index else None,
+            fallback=True if index or _is_fallback(st, name) else None,
             maxTokens=st.max_tokens,
             temperature=settings.get("temperature"),
         )
@@ -232,6 +236,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
         _op(st, name, a, outcome="error", error=error)
         if st.health is not None:
             st.health.record(bare(name), ok=False, error=error_class(error))
+        if st.rest is not None:
+            await st.rest.failed(bare(name), error)
         log.warning(
             "model_failed",
             extra={
@@ -253,10 +259,9 @@ class EvokaiCapability(AbstractCapability[RunState]):
                 st.extra["model_error"] = None
                 st.extra["reviewed"] = True
                 raise RetryModelRequest(model=request_context.model) from error
-        index = next((i for i, (n, _) in enumerate(st.models) if n == name), len(st.models))
-        if not st.shown and index + 1 < len(st.models) and is_capacity_error(error):
+        if not st.shown and is_capacity_error(error) and (following := await next_model(st)):
             st.extra["model_error"] = None
-            raise RetryModelRequest(model=st.models[index + 1][1]) from error
+            raise RetryModelRequest(model=following[1]) from error
         raise error
 
 
@@ -314,10 +319,29 @@ async def finish_attempt(
     if st.health is not None:
         st.health.record(bare(name), ok=True, latency_ms=latency)
     st.answered = name
-    if a.index:
+    if a.index or _is_fallback(st, name):
         st.fallback = True
     if st.on_response is not None:
         await st.on_response(name, response, latency)
+
+
+async def next_model(st: RunState) -> tuple[str, Any] | None:
+    """The model of the chain this step tries next: the first one not tried yet that is not resting.
+
+    Resting models (``evokai.llm.health.ModelRest``) come after the others, in the chain's order.
+
+    Returns:
+        Its name and model, or None when all were tried.
+    """
+    left = [(n, m) for n, m in st.models if n not in st.tried]
+    if len(left) < 2 or st.rest is None:
+        return left[0] if left else None
+    resting = await st.rest.resting([bare(n) for n, _ in left])
+    return next(((n, m) for n, m in left if bare(n) not in resting), left[0])
+
+
+def _is_fallback(st: RunState, name: str) -> bool:
+    return any(n == name for n, _ in st.models[1:]) and name != st.models[0][0]
 
 
 def _name_of(st: RunState, model: Any) -> str:

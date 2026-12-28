@@ -118,6 +118,10 @@ class RunState:
     """The confirmation label of a mutating call (turns only)."""
     health: Any = None
     """The process's model health (``evokai.llm.health.ModelHealth``)."""
+    rest: Any = None
+    """The models resting after capacity errors (``evokai.llm.health.ModelRest``)."""
+    tried: set[str] = field(default_factory=set)
+    """The models of the chain this step already tried."""
     operation: str = "stream"
     """The provider-operation name of a model call (``stream`` in turns, ``request`` in runs)."""
     max_tokens: int | None = None
@@ -183,6 +187,7 @@ class RunState:
         """Reset what belongs to one model step."""
         self.step += 1
         self.attempts = 0
+        self.tried = set()
         self.attempt = None
         self.shown = False
         self.text = ""

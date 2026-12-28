@@ -24,7 +24,7 @@ abuse), Low (defence in depth, hygiene).
 | S8 | Origin check | Requests without `Origin` are accepted (non-browser clients); the token is a bearer secret. A token stolen from a browser can be replayed from a script until it expires. | Low | Accepted, mitigated: tokens live 5 minutes by default (at most 15), are bound to one subject, agent and conversation, cannot be minted by a browser, and can now be revoked (S4) and rate-limited (S5). Binding tokens to a client key (DPoP) is a possible next step. |
 | S9 | Tokens | JWT validation: HS256 only (no `none`, no algorithm confusion), issuer checked, `exp`, `iat`, `jti`, `sub`, `aud` required; console cookies use another issuer so neither passes for the other. `aud` is the application id and is read rather than verified (the issuer and the key are what matter). | Info | No change. |
 | S10 | Token in URLs | Tokens are only sent in `Authorization`; SSE runs over `fetch` with a POST, the WebRTC offer too. No token appears in a URL, a log line or a `Referer`. | Info | No change. |
-| S11 | SSE | The stream sends a comment every 10 s, stops at `done`, cancels the turn when the client goes away and has `X-Accel-Buffering: no`. Events carry `turnId` and `seq`; replay returns only the token's conversation (at most 2,000 events per call). | Info | No change. |
+| S11 | SSE | The stream sends a comment every 10 s, stops at `done`, cancels the turn when the client goes away (a `resumable` one after `EVOKAI_RESUMABLE_SECONDS` with no reader) and has `X-Accel-Buffering: no`. Events carry `turnId` and `seq`; replay returns only the token's conversation (at most 2,000 events per call). | Info | No change. |
 | S12 | Error leakage | Errors are `{error, message}` with stable codes; unhandled exceptions answer `internal` without detail; validation errors list field paths only; model and tool failures reach the stream as generic messages. Log lines carry error classes, and now have personal data and secrets masked (`pii.logs`). | Info | No change. |
 | S13 | Kiosk exit | The exit code is hashed with scrypt and limited to 5 attempts per session. | Info | No change. |
 | S14 | Data in bug reports | Bug reports store free text and a client context (up to 20 kB) with no masking. | Low | Partly addressed: erased with the subject, rate-limited (S5); masking free text is out of scope (no reliable detector for names). |
@@ -36,7 +36,7 @@ abuse), Low (defence in depth, hygiene).
 - Prompt injection is mitigated, not solved: keep tools least-privilege (the user's own credential, read-only keys
   for server runs) and confirmations on every change; move `input.injection` and `untrusted.injection` to enforce
   once the security events show no false positives.
-- Per-instance counters (S5 and the security layer's limits) multiply with the number of tasks; a shared store
-  (Redis, the database) would make them global.
+- Per-instance counters (S5 and the security layer's limits) multiply with the number of tasks unless they share a Redis
+  (`EVOKAI_REDIS_URL`).
 - The deployment's proxy should also enforce TLS and its own rate limits; Evokai's are a second line.
 - Keep the console off the public internet even with SSO and roles.

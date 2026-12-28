@@ -55,8 +55,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_VOICE_ICE_SERVERS` | `[]` | STUN/TURN URLs for WebRTC |
 | `EVOKAI_OTEL_ENABLED` | `false` | OpenTelemetry: request spans, metrics and every turn's trace with the GenAI conventions (exporters read `OTEL_*`; [traces](#traces-and-opentelemetry)) |
 | `EVOKAI_OTEL_EXPORTER` | `otlp` | `azure-monitor`: traces and metrics to Application Insights (`APPLICATIONINSIGHTS_CONNECTION_STRING`, Entra ID with `APPLICATIONINSIGHTS_AUTHENTICATION_STRING`; the `azure` extra) instead of OTLP ([Azure](azure.md#monitoring)) |
-| `EVOKAI_REDIS_URL` | none | Redis or Valkey (`redis://host:6379/1`, `rediss://` for TLS) for the state every instance must share: rate windows, running turns, tool rates, sign-outs, console sign-in codes and failed sign-ins ([shared limits](#shared-limits-across-instances)). Unset: each instance keeps them in its own memory |
+| `EVOKAI_REDIS_URL` | none | Redis or Valkey (`redis://host:6379/1`, `rediss://` for TLS) for the state every instance must share: rate windows, running turns, tool rates, sign-outs, console sign-in codes and failed sign-ins ([shared limits](#shared-limits-across-instances)), and for the [messages between instances](#what-instances-tell-each-other). Unset: each instance keeps them in its own memory |
 | `EVOKAI_REDIS_PREFIX` | `evokai:` | Put before every key, so several deployments can share one Redis |
+| `EVOKAI_RESUMABLE_SECONDS` | `120` | How long an answer goes on with nobody reading it, when its client asked to be able to come back ([answers that survive a reload](streaming.md#answers-that-survive-a-reload)); 0 to 900, 0: closing the stream always stops the turn |
 | `EVOKAI_ADMIN_UI_ENABLED` | `true` | Serve the admin console at `{EVOKAI_BASE_PATH}/admin/` |
 | `EVOKAI_ADMIN_DIST_DIR` | `admin/dist` | Where the built console is (the image ships it at `/app/admin/dist`) |
 | `EVOKAI_CONSOLE_SESSION_TTL` | `1800` | Lifetime of a console login, seconds |
@@ -498,9 +499,35 @@ and whether it answers.
 If the application already runs Valkey (say `valkey/valkey:8.1-alpine` with `noeviction`), give Evokai its own database index, for
 example `EVOKAI_REDIS_URL=redis://valkey:6379/1`. Every Evokai key has an expiry, so `noeviction` is safe.
 
-Still per instance, by design: the short caches of the database (verified keys, agent versions, MCP tool lists, for
-seconds), the running turns themselves (cancelling a turn reaches it only on the instance that runs it, so a browser
-session should stick to one instance, as SSE already needs) and the server voice connections.
+## What instances tell each other
+
+With `EVOKAI_REDIS_URL` the instances also work together, whichever one a request lands on:
+
+- **Running turns.** Each running turn is written down (which instance runs it, never whose it is) for 45 seconds,
+  renewed while it runs. A stop, the result of a [client tool](client-tools.md), the next question of the same
+  conversation, the end of a session and an erasure reach the instance that runs the turn; when that instance is gone,
+  nobody waits for it.
+- **Answers in progress.** A turn whose client can come back also keeps the events it sent, so another instance can
+  go on with them ([answers that survive a reload](streaming.md#answers-that-survive-a-reload)): encrypted with the
+  deployment's key, deleted when the turn ends, and after 5 minutes if its instance died.
+- **Changes in the console.** Agent versions, MCP servers, gateways, keys, the system policy, modules, sign-in and proxy
+  settings are cached for some seconds by each instance. A change tells the others to drop their copy, so it holds
+  everywhere at once; if a message is lost the copies expire as they do without Redis (within 30 seconds, an MCP
+  server's tool list within 5 minutes).
+- **Models in trouble.** A model that refuses calls for lack of capacity rests: for the time its provider asks (60
+  seconds at most, 15 when it does not say) after a 429, for 15 seconds after two errors or timeouts within 30 seconds.
+  Meanwhile agents with other models in their chain start from the first one that is not resting, instead of each
+  waiting for the same refusal; when all of them rest, the chain is tried in its own order. An agent with one model is
+  not affected. A single instance does the same in its own memory.
+- **Spending caps.** While a model call runs, its estimated cost is held against the caps of the application and of the
+  person, so calls running at the same moment count each other instead of going over a cap together. The hold is given
+  back when the call's usage is recorded (after 3 minutes if its instance died).
+
+Messages go through Redis publish/subscribe, encrypted and authenticated with the deployment's key
+(`EVOKAI_ENCRYPTION_KEYS`: every instance needs the same), and are never stored. The Redis user needs the channels under
+`EVOKAI_REDIS_PREFIX` as well as its keys (`&evokai:*` in an ACL).
+
+Still per instance, by design: the server voice connections, and the health page's latest model calls.
 
 ## Traces and OpenTelemetry
 

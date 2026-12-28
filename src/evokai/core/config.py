@@ -442,6 +442,9 @@ class Settings(BaseSettings):
     redis_url: str | None = None
     """``EVOKAI_REDIS_URL``: Redis or Valkey (``redis://host:6379/0``, ``rediss://`` for TLS) for
     the state every instance must share. Unset: each instance keeps it in its own memory."""
+    resumable_seconds: float = Field(default=120, ge=0, le=900)
+    """``EVOKAI_RESUMABLE_SECONDS``: how long an answer goes on with nobody reading it, when its
+    client asked to be able to come back (``resumable``). 0: closing the stream always stops it."""
     redis_prefix: str = "evokai:"
     """Put before every key, so several deployments can share one Redis."""
 

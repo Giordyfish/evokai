@@ -4329,8 +4329,8 @@ export interface paths {
          *
          *     Its modes are minimums for every application's controls, its profile holds as well as each
          *     application's, its settings are defaults. Its policy tests run first (409
-         *     ``policy_tests_failed`` unless ``force``). In force on this instance at once, on the others
-         *     within ``REFRESH_SECONDS``.
+         *     ``policy_tests_failed`` unless ``force``). In force on this instance at once, and on the
+         *     others (within ``REFRESH_SECONDS`` without a shared Redis).
          *
          *     Returns:
          *         The system policy, as ``GET`` shows it.
@@ -5056,7 +5056,8 @@ export interface paths {
          * Chat
          * @description Run a turn.
          *
-         *     Streams its events (text/event-stream, the default; closing the stream cancels the turn), or,
+         *     Streams its events (text/event-stream, the default; closing the stream cancels the turn
+         *     unless it is ``resumable``), or,
          *     with ``Accept: application/json``, waits for the end and returns the whole turn.
          *
          *     Returns:
@@ -5210,6 +5211,9 @@ export interface paths {
         /**
          * Events
          * @description Replay after a reconnect: every event with seq > after, in order.
+         *
+         *     With ``Accept: text/event-stream`` the stream goes on with the events of the running turn as
+         *     they come, and ends with it: the way back to an answer whose connection broke (``resumable``).
          *
          *     Returns:
          *         Events.
@@ -5474,8 +5478,8 @@ export interface paths {
          *         ok.
          *
          *     Raises:
-         *         NotFound: No call of this session waits under that id here (answered, timed out, or the
-         *             turn runs on another task) (``unknown_call``).
+         *         NotFound: No call of this session waits under that id (answered, or timed out)
+         *             (``unknown_call``).
          *         AppError: The result is larger than 32 KB (413 ``too_large``).
          */
         post: operations["tool_result_agent_v1_session_tool_results_post"];
@@ -6451,6 +6455,11 @@ export interface components {
              */
             mode?: "text" | "voice";
             page?: components["schemas"]["PageContext"] | null;
+            /**
+             * Resumable
+             * @default false
+             */
+            resumable?: boolean;
             rewrite?: components["schemas"]["Rewrite"] | null;
             /** Text */
             text?: string | null;
@@ -6926,6 +6935,16 @@ export interface components {
              * @default 5
              */
             tolerance?: number;
+        };
+        /**
+         * EventList
+         * @description Events of a conversation, in order.
+         */
+        EventList: {
+            /** Events */
+            events: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * EvokaiOptions
@@ -7894,6 +7913,11 @@ export interface components {
              */
             mode?: "text" | "voice";
             page?: components["schemas"]["PageContext"] | null;
+            /**
+             * Resumable
+             * @default false
+             */
+            resumable?: boolean;
         };
         /**
          * Reset
@@ -16244,9 +16268,8 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["EventList"];
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */

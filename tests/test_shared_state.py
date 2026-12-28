@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
+import os
+import threading
 import time
 from typing import Any
 
@@ -16,11 +19,13 @@ from evokai.db import models as m
 from evokai.guard import Guard, GuardRefused
 from evokai.identity.auth import Authenticator
 from evokai.privacy import subject_key
-from tests.conftest import Env
+from tests.conftest import Env, SharedRedis
 
 
 def _redis(server: fakeredis.FakeServer | None = None) -> RedisState:
     """A Redis store; two made on the same server are two instances sharing one Redis."""
+    if server is None and os.environ.get("EVOKAI_TEST_REDIS_URL"):
+        return SharedRedis().connect()
     client = fakeredis.FakeAsyncRedis(
         server=server or fakeredis.FakeServer(), decode_responses=True
     )
@@ -57,6 +62,46 @@ async def test_keys_set_once_and_taken_once(store: SharedState) -> None:
     assert await store.get("gone") is None
     await store.delete("k")
     assert await store.get("k") is None
+
+
+async def test_holds_count_the_others_until_dropped_or_too_old(store: SharedState) -> None:
+    assert await store.hold("cap", "a", 5, 60) == 0
+    assert await store.hold("cap", "b", 7, 60) == 5
+    assert await store.hold("cap", "a", 1, 60) == 7
+    await store.drop("cap", "b")
+    assert await store.hold("cap", "c", 2, 0.05) == 1
+    time.sleep(0.08)
+    assert await store.hold("cap", "d", 1, 60) == 1  # c is gone without having dropped it
+
+
+async def test_a_log_is_read_from_a_number_on_and_expires(store: SharedState) -> None:
+    for n in (2, 5, 9):
+        await store.append("log", n, f"up to {n}", 60)
+    assert await store.entries("log", 0) == ["up to 2", "up to 5", "up to 9"]
+    assert await store.entries("log", 2) == ["up to 5", "up to 9"]
+    assert await store.entries("log", 9) == []
+    await store.append("log", 10, "last", 0.05)
+    time.sleep(0.08)
+    assert await store.entries("log", 0) == []
+
+
+async def test_a_message_reaches_who_listens_now(store: SharedState) -> None:
+    got: list[str] = []
+    ready = asyncio.Event()
+    assert await store.publish("news", "nobody") == 0
+    listening = asyncio.create_task(store.listen(["news", "mine"], got.append, ready))
+    await asyncio.wait_for(ready.wait(), 5)
+    assert await store.listeners("news") == 1
+    assert await store.publish("news", "one") == 1
+    assert await store.publish("mine", "two") == 1
+    for _ in range(200):
+        if len(got) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert got == ["one", "two"]
+    listening.cancel()
+    await asyncio.gather(listening, return_exceptions=True)
+    await store.close()
 
 
 async def test_redis_keys_carry_the_prefix() -> None:
@@ -226,3 +271,45 @@ async def test_a_login_code_issued_by_one_instance_works_on_another(env: Env) ->
             headers={"X-Evokai-Console": "1"},
         )
         assert again.status_code == 401
+
+
+async def test_a_redis_that_hangs_holds_one_operation_for_a_second_and_no_other() -> None:
+    class Hangs:
+        calls = 0
+
+        async def get(self, _key: str) -> str:
+            self.calls += 1
+            await asyncio.sleep(60)
+            return ""
+
+    client = Hangs()
+    s = RedisState("redis://test", client=client)
+    t0 = time.monotonic()
+    assert await s.get("a") is None
+    assert time.monotonic() - t0 < 2
+    t0 = time.monotonic()
+    assert await asyncio.gather(*(s.get("a") for _ in range(20))) == [None] * 20
+    assert time.monotonic() - t0 < 0.5
+    assert client.calls == 1
+    s._down_until = time.monotonic()  # later: one of them tries again, the others do not wait
+    await asyncio.gather(*(s.get("a") for _ in range(20)))
+    assert client.calls == 2
+
+
+async def test_a_name_server_that_hangs_on_redis_keeps_one_thread_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups: list[str] = []
+
+    def hangs(host: str, *_a: Any, **_k: Any) -> Any:
+        lookups.append(f"{threading.current_thread().name}:{host}")
+        time.sleep(1.5)
+        raise OSError("no answer")
+
+    monkeypatch.setattr("evokai.core.shared.socket.getaddrinfo", hangs)
+    s = RedisState("redis://gone.test:6379/0")
+    t0 = time.monotonic()
+    assert await asyncio.gather(*(s.get(f"k{n}") for n in range(20))) == [None] * 20
+    assert time.monotonic() - t0 < 1.4
+    assert lookups == ["redis-name_0:gone.test"]
+    await s.close()

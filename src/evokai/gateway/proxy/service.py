@@ -272,6 +272,11 @@ class ProxyService:
             sites=SiteList(sites.effective(s, stored)),
         )
 
+    async def changed(self, body: dict[str, Any]) -> None:
+        """Read the settings again when another instance changed them (``evokai.core.changes``)."""
+        if body["what"] in {"proxy", "gateway", "modules"}:
+            await self.refresh()
+
     async def run_refresh(self) -> None:
         """Keep the settings, the system policy and the bindings current (a background task)."""
         last_purge = 0.0

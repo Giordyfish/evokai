@@ -8,6 +8,41 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
+### Added
+
+- Several instances now work as one when they share a Redis or Valkey (`EVOKAI_REDIS_URL`): a stop, a client tool's
+  result, the next question, the end of a session and an erasure reach the instance that runs the turn, whichever one
+  the request lands on. What to do: sticky sessions are no longer needed with Redis; without it, keep them.
+- Answers that survive: a written answer goes on when the page reloads or the connection breaks, and the chat picks it
+  up where it was, from any instance. It stops when nobody reads it for `EVOKAI_RESUMABLE_SECONDS` (120 by default, 0
+  turns this off) or when the person presses stop. New: `resumable` in `POST /v1/session/chat` and `/regenerate`,
+  `GET /v1/session/events` with `Accept: text/event-stream`, the `resumable` option of `EvokaiSession` (on by default).
+  Clients that do not ask for it keep the old behaviour: closing the stream stops the turn.
+- A change made in the console (an agent's version, MCP servers, gateways, keys, the system policy, modules, sign-in and
+  proxy settings) holds on every instance at once with a shared Redis, instead of within seconds.
+- A model that refuses calls for lack of capacity rests for some seconds: agents with other models in their chain start
+  from the first one that is not resting, on every instance.
+
+### Changed
+
+- Spending caps count the calls that are still running, on every instance: people writing at the same moment no longer
+  go over a cap together. Near a cap, a question may be refused while other answers are being written.
+- With a shared Redis, its user also needs the publish/subscribe channels under `EVOKAI_REDIS_PREFIX`, and every
+  instance the same `EVOKAI_ENCRYPTION_KEYS`.
+
+### Fixed
+
+- A conversation that moved from one instance to another and back failed with a 500 when the answers were asked as JSON,
+  or after its events had been read again.
+- Instances started together for the first time could stop with an error: they created the keys file, or the database's
+  schema, at the same moment. Now the first one does it and the others go on from there.
+- With a Redis that stopped answering, a request could wait for several attempts, and a name server that hangs on its
+  host held the calls to the models too. An operation now waits one second at most, one request in five seconds tries
+  Redis again, and its name is looked up apart from everything else.
+- A chat whose connection broke for good stayed busy for ever: it now ends the answer and can be used again.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed
