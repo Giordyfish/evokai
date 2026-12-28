@@ -58,7 +58,7 @@ SHEET = "xl/worksheets/sheet1.xml"
 
 
 def read(data: bytes) -> Prepared:
-    return prepare("a.xlsx", data, kinds=KINDS, max_bytes=10_000_000)
+    return prepare("a.xlsx", data, kinds=set(KINDS), max_bytes=10_000_000)
 
 
 def test_cells_read_as_a_person_sees_them() -> None:
