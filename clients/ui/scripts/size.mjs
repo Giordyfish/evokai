@@ -9,7 +9,7 @@ const client = new URL('../../typescript/dist/browser/', import.meta.url)
 const CEILING_KB = 150
 const NOTICE_KB = 5
 // The last release, measured by this script: update it with the version.
-const RELEASED = { version: '0.17.0', kb: { 'index.js': 112.6, 'react.js': 113.2 } }
+const RELEASED = { version: '0.18.0', kb: { 'index.js': 113.5, 'react.js': 114.1 } }
 
 const gz = (url) => gzipSync(readFileSync(url)).length / 1024
 

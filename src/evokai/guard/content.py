@@ -14,8 +14,11 @@ classic way to leak data through an address).
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from evokai.guard import injection
@@ -55,7 +58,7 @@ class Neutralized:
     text: str
     verdict: injection.Verdict
     removed: int = 0
-    """Lines replaced because they read as instructions."""
+    """Lines (or JSON values) replaced because they read as instructions."""
 
 
 REMOVED = "[removed by Evokai: instruction-like text]"
@@ -63,10 +66,100 @@ UNCHECKED = "[withheld by Evokai: the injection classifier could not check this 
 """What replaces untrusted content the classifier could not check, when the policy fails closed."""
 
 
+def _texts(v: Any) -> Iterator[str]:
+    """The texts of a JSON value, keys included.
+
+    Yields:
+        Each.
+    """
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from _texts(x)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield str(k)
+            yield from _texts(x)
+
+
+def scan(text: str) -> injection.Verdict:
+    """Scan untrusted content for hidden instructions, JSON as the texts it holds.
+
+    In the JSON itself a line break is a backslash and an ``n``: the word after it would be read
+    with an ``n`` in front, and an instruction at the start of an e-mail's line would not be seen.
+
+    Returns:
+        The verdict.
+    """
+    if text.lstrip()[:1] in {"{", "["}:
+        try:
+            text = "\n".join(_texts(json.loads(text)))
+        except (ValueError, RecursionError):
+            pass
+    return injection.scan(text)
+
+
+def _clean(text: str) -> tuple[str, int]:
+    """A text without the lines that read as instructions.
+
+    Returns:
+        The text and how many lines were replaced.
+    """
+    out, removed = [], 0
+    for line in text.splitlines(keepends=True):
+        if injection.scan(line).score >= 2:
+            out.append(REMOVED + ("\n" if line.endswith("\n") else ""))
+            removed += 1
+        else:
+            out.append(line)
+    return "".join(out), removed
+
+
+def _clean_json(text: str, threshold: int) -> tuple[str, int]:
+    """A JSON object or list without the texts in it that read as instructions.
+
+    A tool's result is one long line: taken as a line, one hostile record would hide all the others.
+    Each text is judged on its own, and the whole again at the end (a key, or an instruction split
+    over several texts).
+
+    Returns:
+        The JSON and how many lines were replaced; ``("", 0)`` when the text is not JSON or what is
+        left still reads as an instruction.
+    """
+    if text.lstrip()[:1] not in {"{", "["}:
+        return "", 0
+    removed = 0
+
+    def walk(v: Any) -> Any:
+        nonlocal removed
+        if isinstance(v, str):
+            cleaned, n = _clean(v)
+            if not n and injection.scan(v).flagged(threshold):
+                cleaned, n = REMOVED, 1
+            removed += n
+            return cleaned
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+
+    try:
+        out = json.dumps(walk(json.loads(text)), ensure_ascii=False)
+    except (ValueError, RecursionError):
+        return "", 0
+    if not removed or scan(out).flagged(threshold):
+        return "", 0
+    return out, removed
+
+
 def neutralize(
     text: str, *, enforce: bool, threshold: int, verdict: injection.Verdict | None = None
 ) -> Neutralized:
     """Scan untrusted content for hidden instructions; in enforce mode replace those lines.
+
+    In JSON (a tool's result) only the texts that read as instructions go, the other values stay.
 
     Args:
         text: The content.
@@ -77,23 +170,19 @@ def neutralize(
     Returns:
         The content (changed only when enforcing and flagged) and the verdict.
     """
-    verdict = verdict or injection.scan(text)
+    verdict = verdict or scan(text)
     if not enforce or not verdict.flagged(threshold):
         return Neutralized(text, verdict)
     if verdict.unchecked:
         # The classifier could not check it and the policy fails closed: nothing of it is kept.
         return Neutralized(UNCHECKED, verdict, 1)
-    out, removed = [], 0
-    for line in text.splitlines(keepends=True):
-        if injection.scan(line).score >= 2:
-            out.append(REMOVED + ("\n" if line.endswith("\n") else ""))
-            removed += 1
-        else:
-            out.append(line)
+    out, removed = _clean_json(text, threshold)
+    if not removed:
+        out, removed = _clean(text)
     if not removed:
         # The instruction spans lines or hides in an encoding: drop the content as a whole.
         return Neutralized(REMOVED, verdict, 1)
-    return Neutralized("".join(out), verdict, removed)
+    return Neutralized(out, verdict, removed)
 
 
 _MD_LINK = re.compile(r"(!?)\[([^\]\n]{0,500})\]\(\s*<?([^)\s>]*)>?(?:\s+\"[^\"]*\")?\s*\)")
