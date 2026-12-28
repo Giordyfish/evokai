@@ -181,3 +181,9 @@ export function weekdayName(d: Weekday): string {
   // 1 January 2024 was a Monday.
   return new Date(Date.UTC(2024, 0, 1 + WEEKDAYS.indexOf(d), 12)).toLocaleString(intlTag(), { weekday: 'long', timeZone: 'UTC' })
 }
+
+/** The first names of a list and how many more there are: a card has room for a few. */
+export function few(names: string[], shown = 3): string {
+  const more = names.length - shown
+  return more > 1 ? `${names.slice(0, shown).join(', ')} +${more}` : names.join(', ')
+}

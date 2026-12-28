@@ -1,7 +1,7 @@
 /** The agents of an application: a conversation keeps the version it started with. */
 import type { ConsoleApplication } from '@client/core/types'
 import { forApp } from '../api'
-import { modelName } from '../format'
+import { few, modelName } from '../format'
 import { Empty } from '../magic'
 import { Orb } from '../orb'
 import { appHref, setTitle, useLoad } from '../state'
@@ -70,11 +70,11 @@ export function Agents({ app }: { app: ConsoleApplication }) {
                       </div>
                       <div>
                         <dt>MCP</dt>
-                        <dd>{(g.mcp_servers ?? []).join(', ') || t('common.none')}</dd>
+                        <dd>{few(g.mcp_servers ?? []) || t('common.none')}</dd>
                       </div>
                       <div>
                         <dt>Skills</dt>
-                        <dd>{g.skills == null ? t('agents.allSkills') : g.skills.join(', ') || t('common.none')}</dd>
+                        <dd>{g.skills == null ? t('agents.allSkills') : few(g.skills) || t('common.none')}</dd>
                       </div>
                       <div>
                         <dt>{t('agents.channels')}</dt>

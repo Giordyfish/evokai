@@ -8,6 +8,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
+  width and shows the first three skills (and MCP servers) with how many more there are.
+
 ## [0.19.0] - 2026-12-28
 
 ### Added
