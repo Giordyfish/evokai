@@ -25,6 +25,7 @@ from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.guard import pii, secrets
+from evokai.inheritance import defaults_of
 from evokai.knowledge.embeddings import pack, unpack
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.prices import call_cost_micro_usd, embedding_cost_micro_usd, estimate_call_usd
@@ -74,7 +75,7 @@ def ttl_days(app: m.Application) -> int | None:
     Returns:
         Days, or None to keep memories until they are deleted.
     """
-    value = (app.defaults or {}).get("memory_ttl_days")
+    value = defaults_of(app).get("memory_ttl_days")
     return int(value) if value else None
 
 

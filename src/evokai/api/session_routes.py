@@ -29,6 +29,7 @@ from evokai.grants import grants_of
 from evokai.guard.ask import REASON_WRITES
 from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
 from evokai.services import Services
 from evokai.sessions.follow import events_after, follow, whole_turn
@@ -83,7 +84,7 @@ async def _markup(svc: Services, app: Any, agent: str, conv: Any) -> dict[str, A
         own = (await svc.agents.active(app.id, agent)).markup
     except AppError:
         own = None
-    m = markup_of((app.defaults or {}).get("markup"), own, conv)
+    m = markup_of(defaults_of(app).get("markup"), own, conv)
     return m.view if m else None
 
 
@@ -154,8 +155,8 @@ def _language(app: Any, conv: Any) -> str:
         A language code, or an empty string.
     """
     tag = ((conv.prompt_options if conv is not None else None) or {}).get("locale") or (
-        (app.defaults if app is not None else None) or {}
-    ).get("locale")
+        defaults_of(app).get("locale")
+    )
     return str(tag or "").split("-")[0].lower()
 
 

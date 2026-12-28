@@ -56,12 +56,14 @@ from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
 from evokai.identity import roles
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
 from evokai.protection import DataProtection, protection, stored_profile
 from evokai.sandbox.skill_scripts import unavailable_reason
 from evokai.services import Services
+from evokai.settings_views import InheritedNotAllowed, check_application_change, model_problems
 from evokai.tools.typescript import ToolTypes, declarations
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -341,14 +343,54 @@ async def patch_application(
 
     Raises:
         NotFound: The application is gone.
-        BadRequest: A system application kept longer than 30 days (400 ``system_ttl``), or its
-            audit log kept less (400 ``system_audit_ttl``).
     """
     before = await get_application(svc, a)
-    fields = body.model_dump(exclude_unset=True)
     current = await svc.store.applications.get(a.application_id)
     if current is None:
         raise NotFound()
+    fields = application_fields(svc, current, body)
+    if fields:
+        await check_application_change(svc, current, fields)
+        await svc.store.applications.update(a.application_id, by=audit.actor_of(a)[0], **fields)
+        svc.agents.invalidate(a.application_id, "")
+    after = await get_application(svc, a)
+    changed = [k for k in after if before.get(k) != after.get(k)]
+    if "name" in changed:
+        await audit.record(
+            request,
+            a,
+            "application.rename",
+            target=after["slug"],
+            before={"name": before["name"]},
+            after={"name": after["name"]},
+        )
+    await audit.record(
+        request,
+        a,
+        "application.update",
+        target=", ".join(changed),
+        before={k: before.get(k) for k in changed},
+        after={k: after.get(k) for k in changed},
+    )
+    return {"ok": True}
+
+
+def application_fields(svc: Services, current: Any, body: AppPatch) -> dict[str, Any]:
+    """The columns a change of an application's settings writes, checked.
+
+    Args:
+        svc: The services.
+        current: The application as it is.
+        body: The settings that change.
+
+    Returns:
+        Column to value (``defaults`` whole).
+
+    Raises:
+        BadRequest: A value that cannot be set, a system application kept longer than 30 days
+            (400 ``system_ttl``), or its audit log kept less (400 ``system_audit_ttl``).
+    """
+    fields = body.model_dump(exclude_unset=True)
     _check_caps(body, fields, current)
     if "name" in fields:
         if body.name is None:
@@ -399,8 +441,7 @@ async def patch_application(
         fields["cost_alert_thresholds"] = sorted(set(fields["cost_alert_thresholds"]))
     in_defaults = DEFAULT_KEYS & set(fields)
     if in_defaults:
-        app = await svc.store.applications.get(a.application_id)
-        defaults = dict((app.defaults if app else None) or {})
+        defaults = dict(current.defaults or {})
         for key in in_defaults:
             value = fields.pop(key)
             if value is None:
@@ -408,28 +449,7 @@ async def patch_application(
             else:
                 defaults[key] = value
         fields["defaults"] = defaults
-    if fields:
-        await svc.store.applications.update(a.application_id, by=audit.actor_of(a)[0], **fields)
-    after = await get_application(svc, a)
-    changed = [k for k in after if before.get(k) != after.get(k)]
-    if "name" in changed:
-        await audit.record(
-            request,
-            a,
-            "application.rename",
-            target=after["slug"],
-            before={"name": before["name"]},
-            after={"name": after["name"]},
-        )
-    await audit.record(
-        request,
-        a,
-        "application.update",
-        target=", ".join(changed),
-        before={k: before.get(k) for k in changed},
-        after={k: after.get(k) for k in changed},
-    )
-    return {"ok": True}
+    return fields
 
 
 def _owner_for_admin_keys(a: AppPrincipal, kind: str) -> None:
@@ -709,6 +729,8 @@ async def put_agent(
         BadRequest: Name mismatch, or a model outside the deployment's allow-list.
         NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or
             channel the application is not granted (400 ``not_granted``, with ``problems``).
+        InheritedNotAllowed: It would follow a model the application may not use (400
+            ``inherited_not_allowed``, with ``problems``).
         NotFound: The application is gone.
         AppError: A model outside the application's data residency (400 ``residency``).
         Forbidden: A console operator changing the agent's security policy (owner only).
@@ -724,19 +746,29 @@ async def put_agent(
     description = await _sent_description(request)
     # What is saved now is Handlebars; a body that is exactly a stored legacy version is a restore.
     body = await syntax_to_save(svc.store, a.application_id, body)
-    for model in (body.model, *body.fallbacks, *body.models):
-        if not svc.catalog.allowed(model):
-            raise BadRequest(f"Model not allowed: {model}", code="model")
     app = await svc.store.applications.get(a.application_id)
     if app is None:
         raise NotFound()
-    problems = (await grants_of(svc.store, app)).problems(body, explicit_client_tools(body))
+    grants = await grants_of(svc.store, app)
+    # What it follows is checked as it applies; its own unused values are not.
+    applies = resolve_agent(body, of_application(app))
+    inherited = (applies.model, applies.fallbacks) != (body.model, body.fallbacks)
+    if inherited and (wrong := model_problems(svc, app, grants, applies)):
+        raise InheritedNotAllowed([f"{name}: {p}" for p in wrong])
+    named = (*(() if inherited else (body.model, *body.fallbacks)), *body.models)
+    for model in named:
+        if not svc.catalog.allowed(model):
+            raise BadRequest(f"Model not allowed: {model}", code="model")
+    alone = resolve_agent(body, EMPTY, system_level=EMPTY)
+    if inherited:
+        alone = alone.model_copy(update={"model": applies.model, "fallbacks": applies.fallbacks})
+    problems = grants.problems(alone, explicit_client_tools(body))
     if problems:
         raise NotGrantedInAgent(problems)
     _check_builtin_tools(app, body)
     outside = [
         x
-        for x in dict.fromkeys((body.model, *body.fallbacks, *body.models))
+        for x in dict.fromkeys(named)
         if not residency_allows(protection(app), x, svc.settings.aws_region)
     ]
     if outside:
@@ -1631,7 +1663,7 @@ async def preview_prompt(name: str, body: PreviewBody, svc: Svc, a: Admin) -> di
             raise NotFound("Unknown prompt.", code="unknown_prompt")
         text, parameters, data, syntax = row.text, row.parameters, row.data, row.template_syntax
     params = validate_params(parameters, body.params, partial=True) if parameters else {}
-    timezone = str((app.defaults or {}).get("timezone") or "UTC")
+    timezone = str(defaults_of(app).get("timezone") or "UTC")
     values = {"date": long_date(utcnow(), timezone), "app": app.name, "data": data or {}, **params}
     if syntax != "legacy":
         return {"text": render_text(text, syntax, values)}

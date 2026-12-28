@@ -2659,3 +2659,79 @@ export interface ChannelCheck {
   ok: boolean
   detail: string
 }
+
+/** Where the value that applies comes from, the most general first. */
+export type SettingSource = 'default' | 'deployment' | 'system' | 'application' | 'agent'
+/** `fixed`: lower levels cannot change it; `lower`: they can only lower it or switch it off. */
+export type SettingLock = 'fixed' | 'lower' | 'none'
+
+/** One setting that inherits, as a level (the system or an application) sees it. */
+export interface SettingItem {
+  /** An agent setting's id is its path in `AgentDef`; a permission's default is `grants.<kind>:<name>`. */
+  id: string
+  group: string
+  scope: 'agent' | 'application'
+  kind: 'bool' | 'int' | 'number' | 'enum' | 'text' | 'list' | 'map'
+  options?: string[]
+  min?: number
+  max?: number
+  unit?: string
+  /** A map's JSON Schema (of `config` for a capability). */
+  schema?: Record<string, unknown>
+  merge: 'replace' | 'merge'
+  lock: SettingLock
+  /** Evokai's value, or the deployment's (`EVOKAI_*`). */
+  default: unknown
+  /** What the system sets; null: nothing. */
+  system: unknown
+  /** What the application sets; null: nothing. */
+  application: unknown
+  /** What would apply here without this level's own value. */
+  inherited: unknown
+  effective: unknown
+  source: Exclude<SettingSource, 'agent'>
+  /** The level that locks it for the ones below: above this one, or this one. */
+  lockedBy: 'system' | 'application' | null
+}
+
+/** A setting of an agent. */
+export interface SettingValue {
+  /** The agent's own value; null when it inherits and says nothing. */
+  own: unknown
+  inherits: boolean
+  inherited: unknown
+  effective: unknown
+  source: SettingSource
+  lockedBy: 'system' | 'application' | null
+  /** Its own value does not count, or not in full, because of a lock. */
+  ignored: boolean
+}
+
+/** `GET /v1/admin/settings` and, with no agents, `GET /v1/console/system-settings`. */
+export interface SettingsView {
+  /** The version of the policy these are a part of. */
+  version: number
+  /** The settings this level locks. */
+  locked: string[]
+  items: SettingItem[]
+  agents: { name: string; inherit: string[]; items: Record<string, SettingValue> }[]
+}
+
+/** A change of what a level sets: null goes back to inheriting, `locked` is the whole list. */
+export interface SettingsChange {
+  values?: Record<string, unknown>
+  locked?: string[]
+  note?: string
+}
+
+/** One row of a preview: what a change would do before it is saved. */
+export interface SettingsPreviewRow {
+  scope: 'application' | 'agent'
+  /** The application's slug. */
+  application: string
+  name: string
+  /** A setting's id, `security.<control or setting>` or `data_protection.<path>`. */
+  id: string
+  before: unknown
+  after: unknown
+}

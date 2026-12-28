@@ -14,6 +14,8 @@ from functools import cache, lru_cache
 from importlib import resources
 from typing import TYPE_CHECKING, Any
 
+from evokai.inheritance import defaults_of
+
 if TYPE_CHECKING:
     from evokai.guard.pii import Identifier
 
@@ -97,7 +99,7 @@ def session_locale(app: Any, session: Any = None) -> str:
     own = options.get("locale")
     if isinstance(own, str) and is_language_tag(own):
         return own
-    return str(((app.defaults if app is not None else None) or {}).get("locale") or DEFAULT_LOCALE)
+    return str(defaults_of(app).get("locale") or DEFAULT_LOCALE)
 
 
 def language_name(tag: str) -> str:
@@ -138,7 +140,7 @@ def locale_of(app: Any, session: Any = None) -> str:
     options = getattr(session, "prompt_options", None) or {}
     if own := pack_language(options.get("locale")):
         return own
-    return str(((app.defaults if app is not None else None) or {}).get("locale") or DEFAULT_LOCALE)
+    return str(defaults_of(app).get("locale") or DEFAULT_LOCALE)
 
 
 def speech_redaction(app: Any) -> bool:
@@ -147,7 +149,7 @@ def speech_redaction(app: Any) -> bool:
     Returns:
         True unless the application set ``speech_redaction: false``.
     """
-    return ((app.defaults if app is not None else None) or {}).get("speech_redaction") is not False
+    return defaults_of(app).get("speech_redaction") is not False
 
 
 def message(app: Any, key: str, *, session: Any = None, **params: Any) -> str:

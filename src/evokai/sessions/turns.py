@@ -116,6 +116,7 @@ from evokai.i18n import (
     speech_rules,
 )
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import defaults_of
 from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retrieval_span
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
@@ -552,7 +553,7 @@ class TurnEngine:
             channel.log = TurnLog(self.shared, self.keyring, turn_id)
         threads = self._threads(storage, who, session.id, thread_id, inp)
         await self.guard.started(guard)
-        markup = markup_of((app.defaults or {}).get("markup"), agent.markup, session)
+        markup = markup_of(defaults_of(app).get("markup"), agent.markup, session)
         guard.neutralise = markup.neutralise if markup is not None else None
         return TurnRun(
             rewrite=plan,
@@ -1503,7 +1504,7 @@ class TurnEngine:
             page_text_chars=settings.page_text_chars,
             voice=inp.mode == "voice",
             instructions=instructions,
-            timezone=str((run.app.defaults or {}).get("timezone") or "UTC"),
+            timezone=str(defaults_of(run.app).get("timezone") or "UTC"),
             preloaded=preloaded,
             scripts_runnable=SKILL_RUN in names,
             modules=modules,
@@ -2004,7 +2005,7 @@ class TurnEngine:
                 page_text_chars=0,
                 voice=False,
                 instructions=instructions,
-                timezone=str((scope.app.defaults or {}).get("timezone") or "UTC"),
+                timezone=str(defaults_of(scope.app).get("timezone") or "UTC"),
                 preloaded=preloaded,
                 scripts_runnable=False,
                 modules=modules,

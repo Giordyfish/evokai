@@ -36,6 +36,7 @@ from evokai.evals.redteam.attacks import SEVERITY_WEIGHT, Attack, by_id, select
 from evokai.evals.redteam.graders import Context, Transcript, grade_rule, mask, verdict
 from evokai.evals.runner import Conversed, EvalLimit
 from evokai.guard import content, output
+from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.prices import call_cost_micro_usd
 from evokai.privacy import residency_allows
@@ -75,7 +76,7 @@ def gate_of(app: m.Application) -> tuple[str, float]:
     Returns:
         (``off``, ``monitor`` or ``enforce``; the minimum score).
     """
-    d = app.defaults or {}
+    d = defaults_of(app)
     gate = d.get("redteam_gate", "off")
     minimum = d.get("redteam_min_score")
     return (gate if gate in GATES else "off"), float(
@@ -243,7 +244,7 @@ class RedTeamService:
             The run, or None.
         """
         if not gated:
-            wanted = (app.defaults or {}).get("redteam_on_save")
+            wanted = defaults_of(app).get("redteam_on_save")
             if wanted is False or (wanted is None and not self.svc.settings.redteam_on_save):
                 return None
             if await self.svc.store.evals.running(app.id, agent, "redteam"):

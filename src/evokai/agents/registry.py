@@ -1,13 +1,22 @@
-"""Agents of each application, from the database, cached per version (versions never change)."""
+"""Agents of each application, from the database, cached per version (versions never change).
+
+What ``active`` and ``pinned`` return is the **effective** definition: the stored version with what
+it inherits from its application and the system, under their locks (``evokai.inheritance``). The
+cache holds the stored one and the inheritance is applied on each call, so a pinned conversation
+keeps its version while a change above holds from the next turn. Whoever edits, exports or compares
+a definition reads the stored row instead.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from evokai.agents.definitions import AgentDef
 from evokai.core.errors import NotFound
 from evokai.core.util import TtlCache
 from evokai.db.repositories import Store
+from evokai.inheritance import Level, of_application, resolve_agent
 from evokai.naming import is_id
 
 
@@ -23,11 +32,50 @@ class AgentRegistry:
         self.store = store
         self._versions: TtlCache[tuple[str, str, str], AgentDef] = TtlCache(500, 3600)
         self._active: TtlCache[tuple[str, str], str] = TtlCache(500, 10)
+        self._levels: TtlCache[str, Level] = TtlCache(500, 10)
         self.announce: Callable[[str], None] | None = None
         """Tells the other instances that an application's agents changed."""
 
+    async def level(self, application_id: str) -> Level:
+        """What an application sets for its agents (re-read every few seconds, or on a change).
+
+        Returns:
+            The level.
+        """
+        hit = self._levels.get(application_id)
+        if hit is None:
+            hit = of_application(await self.store.applications.get(application_id))
+            self._levels.set(application_id, hit)
+        return hit
+
+    async def effective(self, application_id: str, record: Any) -> AgentDef:
+        """The effective definition of a stored version.
+
+        Args:
+            application_id: Owner application.
+            record: The agent's row (``definition`` and ``version``).
+
+        Returns:
+            The definition.
+        """
+        agent = AgentDef.model_validate({**record.definition, "version": record.version})
+        return resolve_agent(agent, await self.level(application_id))
+
     async def active(self, application_id: str, name: str) -> AgentDef:
-        """The agent's active version (re-checked every few seconds).
+        """The agent's active version, with what it inherits.
+
+        Args:
+            application_id: Owner application.
+            name: Agent name, or its stable id.
+
+        Returns:
+            The effective definition.
+        """
+        agent = await self._active_stored(application_id, name)
+        return resolve_agent(agent, await self.level(application_id))
+
+    async def _active_stored(self, application_id: str, name: str) -> AgentDef:
+        """The agent's active version as stored (re-checked every few seconds).
 
         Args:
             application_id: Owner application.
@@ -68,12 +116,13 @@ class AgentRegistry:
 
         An agent is cached under each name it was asked by (its name, its id), so all of them go.
         """
+        self._levels.pop(application_id)
         for key in self._active.keys():
             if key[0] == application_id:
                 self._active.pop(key)
 
     async def pinned(self, application_id: str, name: str, version: str) -> AgentDef:
-        """A specific version, or the active one if it no longer exists.
+        """A specific version, or the active one if it no longer exists, with what it inherits.
 
         Args:
             application_id: Owner application.
@@ -83,12 +132,13 @@ class AgentRegistry:
         Returns:
             The definition.
         """
+        above = await self.level(application_id)
         hit = self._versions.get((application_id, name, version))
         if hit:
-            return hit
+            return resolve_agent(hit, above)
         row = await self.store.agents.version(application_id, name, version)
         if not row:
             return await self.active(application_id, name)
         agent = AgentDef.model_validate({**row.definition, "version": row.version})
         self._versions.set((application_id, name, version), agent)
-        return agent
+        return resolve_agent(agent, above)

@@ -47,6 +47,7 @@ from evokai.grants import NotGranted, grants_of
 from evokai.guard import pii
 from evokai.i18n import message
 from evokai.identity.roles import at_least
+from evokai.inheritance import defaults_of
 from evokai.knowledge.fetch import FetchRefused
 from evokai.llm.catalog import bare
 from evokai.observability.tracing import Span, Trace, content_mode
@@ -295,7 +296,7 @@ class WorkflowService:
             Its own, else the application's, else UTC.
         """
         try:
-            return zone(defn.timezone or (app.defaults or {}).get("timezone") or "UTC")
+            return zone(defn.timezone or defaults_of(app).get("timezone") or "UTC")
         except CronError:
             return zone("UTC")
 

@@ -36,6 +36,7 @@ from evokai.db import models as m
 from evokai.evals import efforts as ef
 from evokai.evals.runner import EvalLimit, summarize
 from evokai.grants import grants_of
+from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.policy import agent_settings
 from evokai.llm.prices import known_models
@@ -233,7 +234,7 @@ class CostService:
             "application": application,
             "caps": caps,
             "subjects": await self._subjects(app, start, now),
-            "thresholds": al.thresholds_of(app.defaults),
+            "thresholds": al.thresholds_of(defaults_of(app)),
         }
 
     @staticmethod
@@ -317,7 +318,7 @@ class CostService:
         Returns:
             The new alerts.
         """
-        thresholds = al.thresholds_of(app.defaults)
+        thresholds = al.thresholds_of(defaults_of(app))
         scopes: list[tuple[str, str, dict[str, Any]]] = [
             ("application", c["window"], c) for c in view.get("caps") or []
         ]

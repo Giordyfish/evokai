@@ -51,6 +51,7 @@ from evokai.grants import grants_of
 from evokai.guard import identifiers
 from evokai.i18n import locale_of, pack_language, speech_language, speech_redaction, speech_rules
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import defaults_of
 from evokai.observability import telemetry
 from evokai.services import Services
 from evokai.sessions.limits import cap_state, limit_message
@@ -108,7 +109,7 @@ def _filters(app: Any) -> bool:
     Returns:
         True unless the application set ``stt_filter: false``.
     """
-    return (app.defaults or {}).get("stt_filter") is not False
+    return defaults_of(app).get("stt_filter") is not False
 
 
 def _dropped(engine: str, where: str, count: int = 1) -> None:
@@ -246,9 +247,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
         rules = speech_rules(
             locale_of(app, sess), identifiers.of_app(app), redact=speech_redaction(app)
         )
-        markup = markup_of(
-            (app.defaults or {}).get("markup"), agent.markup if agent else None, sess
-        )
+        markup = markup_of(defaults_of(app).get("markup"), agent.markup if agent else None, sess)
         if markup is not None:
             f = markup.forms(body.text, rules)
             text, spoken, tagged, marks = f.text, f.spoken, f.tagged, f.marks

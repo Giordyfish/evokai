@@ -35,6 +35,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from evokai.i18n import known_locales, pack, session_locale
+from evokai.inheritance import defaults_of
 
 log = logging.getLogger("evokai.waiting")
 
@@ -178,7 +179,7 @@ def wait_plan(agent: Any, app: Any, settings: Any, session: Any = None) -> WaitP
         return None
     levels = [
         own_wait_phrases(agent) or {},
-        ((getattr(app, "defaults", None) or {}).get("wait_phrases")) or {},
+        (defaults_of(app).get("wait_phrases")) or {},
         deployment_wait_phrases(settings),
     ]
 

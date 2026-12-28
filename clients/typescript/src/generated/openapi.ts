@@ -495,6 +495,8 @@ export interface paths {
          *         BadRequest: Name mismatch, or a model outside the deployment's allow-list.
          *         NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or
          *             channel the application is not granted (400 ``not_granted``, with ``problems``).
+         *         InheritedNotAllowed: It would follow a model the application may not use (400
+         *             ``inherited_not_allowed``, with ``problems``).
          *         NotFound: The application is gone.
          *         AppError: A model outside the application's data residency (400 ``residency``).
          *         Forbidden: A console operator changing the agent's security policy (owner only).
@@ -679,8 +681,6 @@ export interface paths {
          *
          *     Raises:
          *         NotFound: The application is gone.
-         *         BadRequest: A system application kept longer than 30 days (400 ``system_ttl``), or its
-         *             audit log kept less (400 ``system_audit_ttl``).
          */
         patch: operations["patch_application_agent_v1_admin_application_patch"];
         trace?: never;
@@ -3072,6 +3072,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description Every setting that inherits: what applies to the application and to each agent, and why.
+         *
+         *     Returns:
+         *         version (of the application's policy), locked (what the application locks for its
+         *         agents), items (id, group, scope, kind, options, min, max, unit, schema, merge, lock,
+         *         default, system, application, inherited, effective, source, lockedBy) and agents (name,
+         *         inherit, items: own, inherits, inherited, effective, source, lockedBy, ignored per id).
+         */
+        get: operations["get_settings_agent_v1_admin_settings_get"];
+        /**
+         * Put Settings
+         * @description Change what the application sets, for itself and for the agents that follow it (owner).
+         *
+         *     Only the settings named change; null goes back to inheriting. What agents inherit and the
+         *     locks are a new version of the application's policy; the application's own settings are
+         *     written on it, as ``PATCH /v1/admin/application`` does. In force from the next turn.
+         *
+         *     Returns:
+         *         The settings, as ``GET`` shows them.
+         *
+         *     Raises:
+         *         Forbidden: The console assistant changing what it may not (403 ``assistant_field``).
+         */
+        put: operations["put_settings_agent_v1_admin_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/settings/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Follow Settings
+         * @description Make agents follow the application for some settings, or for all they can inherit.
+         *
+         *     Each one gets a new version, saved as ``PUT /v1/admin/agents/{name}`` does (its checks, evals
+         *     and red team gate); its own values stay in the definition, unused.
+         *
+         *     Returns:
+         *         items: name, version, created, published per agent.
+         *
+         *     Raises:
+         *         NotFound: An agent the application does not have.
+         */
+        post: operations["follow_settings_agent_v1_admin_settings_follow_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/settings/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Settings
+         * @description What a change would do, before it is saved: nothing is written.
+         *
+         *     ``security`` and ``data_protection`` (the whole new part) may be given too: their rows are
+         *     the effective policy of the application and of each agent (``security.<control>``,
+         *     ``security.<setting>``, ``data_protection.<path>``).
+         *
+         *     Returns:
+         *         changes: scope (application, agent), application, name, id, before, after.
+         */
+        post: operations["preview_settings_agent_v1_admin_settings_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/skills": {
         parameters: {
             query?: never;
@@ -4549,6 +4645,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/console/system-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get System Settings
+         * @description What the system sets for every application and agent (deployment owners).
+         *
+         *     Returns:
+         *         As ``GET /v1/admin/settings``, with no agents; the permissions' defaults are items too
+         *         (``grants.<kind>:<name>``).
+         */
+        get: operations["get_system_settings_agent_v1_console_system_settings_get"];
+        /**
+         * Put System Settings
+         * @description Change what the system sets (deployment owners): a new version of the system policy.
+         *
+         *     Only the settings named change; null goes back to Evokai's value or the deployment's. In
+         *     force on every instance from the next turn.
+         *
+         *     Returns:
+         *         The system's settings, as ``GET`` shows them.
+         */
+        put: operations["put_system_settings_agent_v1_console_system_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/console/system-settings/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview System Settings
+         * @description What a change of the system would do to every application and agent; nothing is written.
+         *
+         *     Returns:
+         *         changes, as ``POST /v1/admin/settings/preview``.
+         */
+        post: operations["preview_system_settings_agent_v1_console_system_settings_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/console/users": {
         parameters: {
             query?: never;
@@ -5911,6 +6064,8 @@ export interface components {
             fallbacks?: string[];
             /** Handoff To */
             handoff_to?: string[];
+            /** Inherit */
+            inherit?: string[];
             /**
              * Instructions
              * @default
@@ -7038,6 +7193,19 @@ export interface components {
             types?: ("xlsx" | "docx" | "pptx" | "pdf" | "csv" | "png")[];
         };
         /**
+         * Follow
+         * @description Which agents follow the application, for which settings.
+         */
+        Follow: {
+            /** Agents */
+            agents: string[] | "*";
+            /**
+             * Ids
+             * @default *
+             */
+            ids?: string[] | "*";
+        };
+        /**
          * GatewayChange
          * @description A change of a gateway (unset fields stay as they are).
          */
@@ -7812,6 +7980,22 @@ export interface components {
             version?: number | null;
         };
         /**
+         * PreviewSettings
+         * @description A change to look at before it is saved, with the policy's other parts when they change.
+         */
+        PreviewSettings: {
+            data_protection?: components["schemas"]["DataProtection"] | null;
+            /** Locked */
+            locked?: string[] | null;
+            /** Note */
+            note?: string | null;
+            security?: components["schemas"]["SecurityPolicy"] | null;
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * PromptBody
          * @description A prompt's text; saving a different text, schema, description or data makes a new version.
          */
@@ -8210,6 +8394,21 @@ export interface components {
             /** Note */
             note?: string | null;
             security?: components["schemas"]["SecurityPolicy"] | null;
+            settings?: components["schemas"]["SettingsPart"] | null;
+        };
+        /**
+         * SaveSettings
+         * @description A change to save.
+         */
+        SaveSettings: {
+            /** Locked */
+            locked?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * ScopeSettings
@@ -8290,6 +8489,18 @@ export interface components {
             conversationId?: string | null;
             /** Locale */
             locale?: string | null;
+        };
+        /**
+         * SettingsPart
+         * @description What the system or an application sets for the levels below it.
+         */
+        SettingsPart: {
+            /** Locked */
+            locked?: string[];
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * SkillBody
@@ -13280,6 +13491,133 @@ export interface operations {
             };
         };
     };
+    get_settings_agent_v1_admin_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_settings_agent_v1_admin_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_settings_agent_v1_admin_settings_follow_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Follow"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_settings_agent_v1_admin_settings_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_skills_agent_v1_admin_skills_get: {
         parameters: {
             query?: never;
@@ -15371,6 +15709,98 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SaveOptions"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_system_settings_agent_v1_console_system_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_system_settings_agent_v1_console_system_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_system_settings_agent_v1_console_system_settings_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewSettings"];
             };
         };
         responses: {

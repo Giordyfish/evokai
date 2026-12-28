@@ -21,8 +21,10 @@ from evokai.guard import catalogue
 from evokai.identity import console
 from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import SettingsPart, find
 from evokai.naming import check_name, clean_description
 from evokai.services import Services
+from evokai.settings_views import in_part
 
 router = APIRouter(tags=["policies"])
 Svc = Annotated[Services, Depends(services)]
@@ -139,6 +141,7 @@ def _app_content(app: Any) -> policies.PolicyContent:
     return policies.content_of({
         "security": app.security,
         "data_protection": app.data_protection,
+        "settings": app.settings,
     })
 
 
@@ -227,7 +230,13 @@ async def _may_copy(
                 "Only the deployment's owners see the system policy.", code="system_policy"
             )
         sp = policies.system()
-        content = policies.PolicyContent(security=sp.security, data_protection=sp.data_protection)
+        content = sp.content()
+        if content.settings is not None:
+            # An application's part holds what its agents inherit; its own settings already
+            # come from the system.
+            values = {k: v for k, v in content.settings.values.items() if in_part(find(k))}
+            locked = [k for k in content.settings.locked if find(k).scope == "agent"]
+            content.settings = SettingsPart.model_construct(values=values, locked=locked)
         return content, "the system policy"
     src = await svc.store.applications.by_slug(body.application or "", kind=None)
     visible = src is not None and (
@@ -376,16 +385,19 @@ async def put_system_policy(
     """
     before = await policies.load_system(svc.store)
     actor = deployment_actor(request, svc)
-    content = policies.PolicyContent(security=body.security, data_protection=body.data_protection)
+    content = policies.PolicyContent.model_construct(
+        security=body.security,
+        data_protection=body.data_protection,
+        # Left out, the settings stay (``PUT /v1/console/system-settings`` changes them).
+        settings=body.settings if "settings" in body.model_fields_set else before.settings,
+    )
     await policies.save_system(svc, content, by=actor.actor, note=body.note, force=body.force)
     await audit.record(
         request,
         actor,
         "system_policy.put",
         target="system",
-        before=policies.PolicyContent(
-            security=before.security, data_protection=before.data_protection
-        ).stored(),
+        before=before.content().stored(),
         after=content.stored(),
     )
     return _system_view(svc)
@@ -469,6 +481,12 @@ async def system_copy(body: SystemCopy, svc: Svc, request: Request) -> dict[str,
     content = _app_content(src)
     if content.data_protection is not None:
         content.data_protection = content.data_protection.model_copy(update={"browser": None})
+    # What the system sets for the applications themselves has no source in one: it stays.
+    now = (await policies.load_system(svc.store)).settings or SettingsPart()
+    copied = content.settings or SettingsPart()
+    values = {k: v for k, v in now.values.items() if not in_part(find(k))} | copied.values
+    kept = [k for k in now.locked if find(k).scope != "agent"]
+    content.settings = SettingsPart.model_construct(values=values, locked=[*kept, *copied.locked])
     actor = deployment_actor(request, svc)
     row = await policies.save_system(
         svc, content, by=actor.actor, note=body.note or f"Copied from {src.slug}", force=body.force

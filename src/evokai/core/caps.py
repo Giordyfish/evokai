@@ -31,6 +31,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from evokai.inheritance import caps_above, defaults_of, money_of
+
 log = logging.getLogger("evokai.caps")
 
 Period = Literal["day", "week", "month"]
@@ -193,7 +195,7 @@ def zone_of(app: Any) -> ZoneInfo:
     Returns:
         The zone.
     """
-    name = str(((getattr(app, "defaults", None) or {}).get("timezone")) or "UTC")
+    name = str((defaults_of(app).get("timezone")) or "UTC")
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
@@ -207,7 +209,7 @@ def currency_of(app: Any) -> str:
     Returns:
         An ISO code, USD by default.
     """
-    return str(getattr(app, "currency", None) or DEFAULT_CURRENCY)
+    return money_of(app)[0]
 
 
 def rate_of(app: Any) -> float | None:
@@ -216,9 +218,9 @@ def rate_of(app: Any) -> float | None:
     Returns:
         1 for USD, the application's ``exchange_rate`` otherwise (None when it is missing).
     """
-    if currency_of(app) == DEFAULT_CURRENCY:
+    currency, rate = money_of(app)
+    if currency == DEFAULT_CURRENCY:
         return 1.0
-    rate = getattr(app, "exchange_rate", None)
     return float(rate) if rate and rate > 0 else None
 
 
@@ -356,6 +358,7 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
     defaults = getattr(app, "defaults", None) or {}
     tok = token or {}
     out: dict[tuple[str, str], Cap] = {}
+    origin = "caps"
 
     def add_new(scope: str, raw: Any, source: str, inherit: bool = False) -> None:
         spec = raw if isinstance(raw, CapSpec) else CapSpec.model_validate(raw)
@@ -373,8 +376,13 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
         resets = 1 if period == "month" else None
         out[scope, period] = Cap(scope, period, usd, DEFAULT_CURRENCY, usd, resets, source)
 
+    if above := caps_above(app):
+        # The system's caps, in the system's currency: the application set none (or may not).
+        stored, defaults, app = above, {}, None
+        currency, rate = currency_of(None), rate_of(None)
+        origin = "system"
     for raw in stored.get("application") or []:
-        add_new("application", raw, "caps")
+        add_new("application", raw, origin)
     for (scope, period), name in LEGACY.items():
         if scope != "application" or (scope, period) in out:
             continue
@@ -383,7 +391,7 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
             add_usd(scope, period, value, "legacy")
     if subject:
         for raw in stored.get("subject") or []:
-            add_new("subject", raw, "caps")
+            add_new("subject", raw, origin)
         for (scope, period), name in LEGACY.items():
             if scope == "subject" and (scope, period) not in out and defaults.get(name) is not None:
                 add_usd(scope, period, defaults[name], "legacy")

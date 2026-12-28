@@ -34,6 +34,7 @@ from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.guard import pii, secrets
+from evokai.inheritance import defaults_of
 from evokai.observability import telemetry
 
 log = logging.getLogger("evokai.tracing")
@@ -64,7 +65,7 @@ def content_mode(app: Any, *, storage: str, pii_masked: bool) -> str:
     """
     if storage == "external":
         return "none"
-    mode = str((getattr(app, "defaults", None) or {}).get("tracing_content") or DEFAULT_CONTENT)
+    mode = str(defaults_of(app).get("tracing_content") or DEFAULT_CONTENT)
     if mode not in CONTENT_MODES:
         mode = DEFAULT_CONTENT
     if mode == "full" and pii_masked:

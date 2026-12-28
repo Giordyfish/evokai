@@ -408,11 +408,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "rekey":
         return _rekey(settings, check=args.check)
     if args.cmd == "purge":
+        from evokai import policies
         from evokai.services import build_services
 
         async def purge() -> tuple[int, int, int, int, int, int, int]:
             svc = build_services(settings)
             try:
+                await policies.load_system(svc.store)  # the times to live it sets
                 conversations = await svc.store.sessions.purge_expired(
                     end_sandboxes=svc.code.ender(svc.keyring)
                 )

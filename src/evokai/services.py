@@ -133,9 +133,11 @@ def build_services(
     Returns:
         The services.
     """
+    from evokai import inheritance
     from evokai.core import modules
 
     modules.configure(settings)
+    inheritance.set_deployment(settings)
     from evokai.connectors import base as connector_base
     from evokai.core import outbound
 

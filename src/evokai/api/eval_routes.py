@@ -21,6 +21,7 @@ from evokai.db import models as m
 from evokai.evals.checks import parse_checks
 from evokai.evals.runner import MAX_CASES, EvalLimit, shares, subject_of
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import defaults_of
 from evokai.naming import MAX_DESCRIPTION, clean_description
 from evokai.services import Services
 from evokai.sessions.limits import eval_cap_usd
@@ -395,7 +396,7 @@ async def list_runs(agent: str, svc: Svc, a: Admin, limit: int = 30) -> dict[str
         "budget": {
             "usedPct": 100.0 if cap <= 0 else round(spent / cap * 100, 2),
             "judge": bool((app.defaults or {}).get("eval_judge_model")),
-            "onSave": (app.defaults or {}).get("eval_on_save", True),
+            "onSave": defaults_of(app).get("eval_on_save", True),
             "subject": subject_of(agent),
         },
     }
