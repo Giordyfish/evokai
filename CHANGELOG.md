@@ -8,6 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- Console: with the assistant beside the page, the page's scrollbar showed on the far side of the chat, next to the
+  chat's own. The page now scrolls in its own column while the panel is there, and keeps its place when the panel opens,
+  closes or changes shape.
+- Console: with the assistant beside the page, the caps table of Limits, the rows of Usage and the top bar of the
+  Playground were cut off under the chat. They now follow the room the page has, not the window's width.
+- Console: with the text at 112% or 125% every page was taller than the window, so it scrolled with nothing below.
+
 ## [0.18.1] - 2026-12-28
 
 ### Fixed

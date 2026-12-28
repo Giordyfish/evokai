@@ -114,6 +114,9 @@ chat.addEventListener('statechange', (e) => figure.dataset.state = e.detail.stat
 main { margin-right: var(--evokai-chat-space, 0) }
 ```
 
+When the window scrolls, its scrollbar stays at the window's edge, past the chat. Let the page's own column scroll
+(`height: 100vh; overflow-y: auto`) and its scrollbar is at the page's edge.
+
 The person changes it from the header menu, and this browser remembers the choice (with `storage-key`);
 `layout-switch="off"` takes it out of the menu and keeps yours.
 
