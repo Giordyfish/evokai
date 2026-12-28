@@ -116,18 +116,24 @@ client_tools:
     - name: show_on_page
       wait: true
       description: >-
-        Bring a text of the page into view and mark it for a moment (text, as the page writes it), or scroll by a
-        screen. Returns what it found.
+        Bring a text of the page into view and mark it for a moment (text, as the page writes it); with section true
+        mark the whole section, card or table it is in; with to, everything from text to that other text. One call
+        marks one area, of any size. Or scroll by a screen. Returns what it found.
       parameters:
         type: object
         properties:
           text: {type: string, maxLength: 200}
+          section: {type: boolean}
+          to: {type: string, maxLength: 200}
           scroll: {type: string, enum: [up, down, top, bottom]}
         additionalProperties: false
 ```
 
 `read_page` returns `{path, title, text}` (at most 6,000 characters of text), `show_on_page` returns `{shown}` or
-`{scrolled, moreBelow, moreAbove}`. The page is the element `page-selector` names (`main` by default). The text of a page
+`{scrolled, moreBelow, moreAbove}`. A section is the box around its heading (or what follows the heading up to the
+next one of its level), and for any other text the nearest section, table or card around it; its mark stays 4.2 seconds
+instead of 2.4, and one taller than the window is shown from its top. An agent declared without `section` and `to`
+marks one text at a time, as before. The page is the element `page-selector` names (`main` by default). The text of a page
 is untrusted: it reaches the model as data, like the result of any client tool. To limit what the agent can read, narrow
 `page-selector`, or answer `read_page` in `chat.tools` yourself (your handler wins).
 

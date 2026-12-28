@@ -106,8 +106,10 @@ agents:
           wait: true
           description: >-
             Move the person's view on the console page: scroll to the element that shows a text and highlight it
-            for a moment (text, as the page writes it, e.g. a figure's name), or scroll by a screen (up, down) or
-            to the top or bottom. Returns what it found.
+            for a moment (text, as the page writes it, e.g. a figure's name). With section true the highlight goes
+            around the whole section, card or table the text is in; with to, around everything from text to that
+            other text. One call marks one area, of any size: for a section use section, never one call per row. Or
+            scroll by a screen (up, down) or to the top or bottom. Returns what it found.
           parameters:
             type: object
             properties:
@@ -115,6 +117,13 @@ agents:
                 type: string
                 maxLength: 200
                 description: A text the page shows (a heading, a figure's name, a row).
+              section:
+                type: boolean
+                description: Mark the whole section, card or table the text is in.
+              to:
+                type: string
+                maxLength: 200
+                description: The last text of the area to mark, which starts at text.
               scroll:
                 type: string
                 enum: [up, down, top, bottom]

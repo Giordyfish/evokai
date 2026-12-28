@@ -137,6 +137,7 @@ from evokai.sandbox.tool import NOTE as CODE_NOTE
 from evokai.sandbox.tool import (
     POOL_STILL_FULL,
     SandboxCall,
+    attachments_asked,
     give_back_call,
     run_code,
     sandbox_session_id,
@@ -2733,11 +2734,14 @@ class TurnEngine:
         deliver = self.files_policy(run) if self.code is not None else None
         kept_session = self.sandbox_session(run)
 
-        def sandbox_call(purpose: str = "code") -> SandboxCall:
+        attaches = self.attaches(run)
+
+        def sandbox_call(files: dict[str, bytes], purpose: str = "code") -> SandboxCall:
             session = self.sandbox_session(run, purpose)
             return SandboxCall(
                 session=session,
                 results=results,
+                attached=files,
                 # Figures typed into code are refused where the code makes documents.
                 figures=figures if deliver is not None else None,
                 deliver=deliver,
@@ -2759,7 +2763,8 @@ class TurnEngine:
                     return ToolResult(False, refused)
                 day = rs.extra.pop("sandboxDay", None)
                 emit({"type": "tool", "name": name, "status": "start", **_call(cid)})
-                result = await runner(args)
+                asked = attachments_asked(args) if attaches else []
+                result = await runner(args, await self.attached(run, asked, guard) if asked else {})
                 if day is not None and not result.ran:
                     await give_back_call(self.store, run.who, day)
                 if result.pool_full:
@@ -2788,7 +2793,9 @@ class TurnEngine:
             return handle
 
         if self.code_offered(agent, run.grants, guard) and CODE_TOOL not in app_names:
-            cd = code_tool(kept=kept_session is not None, files=deliver is not None)
+            cd = code_tool(
+                kept=kept_session is not None, files=deliver is not None, attached=attaches
+            )
             out.append(
                 ToolSpec(
                     name=CODE_TOOL,
@@ -2796,7 +2803,7 @@ class TurnEngine:
                     schema=cd["schema"],
                     run=sandboxed(
                         CODE_TOOL,
-                        lambda args: self.run_code(
+                        lambda args, files: self.run_code(
                             args,
                             guard,
                             who,
@@ -2805,14 +2812,14 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
-                            call=sandbox_call(),
+                            call=sandbox_call(files),
                         ),
                     ),
                     kind="code",
                 )
             )
         if scripts:
-            sd = skill_run_tool(scripts)
+            sd = skill_run_tool(scripts, attached=attaches)
             out.append(
                 ToolSpec(
                     name=SKILL_RUN,
@@ -2820,7 +2827,7 @@ class TurnEngine:
                     schema=sd["schema"],
                     run=sandboxed(
                         SKILL_RUN,
-                        lambda args: self.run_skill_script(
+                        lambda args, files: self.run_skill_script(
                             run.app.id,
                             args,
                             skills,
@@ -2831,7 +2838,7 @@ class TurnEngine:
                             session_id=run.session.id,
                             turn_id=run.turn_id,
                             evaluation=inp.evaluation,
-                            call=sandbox_call("skill"),
+                            call=sandbox_call(files, "skill"),
                         ),
                     ),
                     kind="skill_run",
@@ -3213,6 +3220,48 @@ class TurnEngine:
             and self.code_protected(guard)
             and guard.offered(CODE_TOOL)
         )
+
+    def attaches(self, run: TurnRun) -> bool:
+        """Whether the code may read the files the person attached (``fromAttachment``).
+
+        The agent takes attachments (and the application is granted them) and the sandbox takes
+        binary files (Azure sessions).
+
+        Returns:
+            True when both hold.
+        """
+        return bool(
+            self.code is not None
+            and getattr(self.code.interpreter, "takes_files", False)
+            and run.agent.attachments is not None
+            and run.agent.attachments.enabled
+            and run.grants.attachments()
+        )
+
+    async def attached(self, run: TurnRun, asked: list[str], guard: TurnGuard) -> dict[str, bytes]:
+        """The files of the conversation a sandbox call asks for by name.
+
+        This message's files first, then the earlier ones, the latest first: a name used twice is
+        the last file with it. The model may know a name with its personal data protected.
+
+        Returns:
+            The name asked for to the bytes (names nobody attached are left out).
+        """
+        new = {p.id: p.data for p in run.files}
+        known = [(p.id, p.name) for p in reversed(run.files)]
+        if run.storage == "evokai":
+            kept = await self.store.attachments.names(run.who, run.session.id)
+            known += [(i, n) for i, n in kept if i not in new]
+        ids: dict[str, str] = {}
+        for name in asked:
+            for file_id, own in known:
+                if name in {own, guard.shown_name(own)}:
+                    ids[name] = file_id
+                    break
+        missing = [i for i in ids.values() if i not in new]
+        if missing:
+            new |= await self.store.attachments.data_of(run.who, run.session.id, missing)
+        return {name: new[i] for name, i in ids.items() if i in new}
 
     def files_policy(self, run: TurnRun) -> Any:
         """What the person may get from the code sandbox in this turn (``code.files``).

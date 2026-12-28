@@ -25,13 +25,14 @@ from typing import TYPE_CHECKING, Any
 from evokai.agents.skills import Skill
 from evokai.sandbox.interpreter import Execution, Interpreter, PoolFull
 from evokai.sandbox.tool import (
-    FILES_SCHEMA,
+    ATTACHED_NOTE,
     POOL_FULL,
     TYPED,
     CodeOutcome,
     SandboxCall,
     compose,
     execute,
+    files_schema,
     parse_files,
     run_options,
     shown_by_tools,
@@ -48,11 +49,12 @@ ARGS_FILE = "args.json"
 SKILL_DIR = "skill"
 
 
-def tool_def(skills: list[Skill]) -> dict[str, Any]:
+def tool_def(skills: list[Skill], *, attached: bool = False) -> dict[str, Any]:
     """The tool's definition.
 
     Args:
         skills: The skills with scripts the agent may run.
+        attached: The person's attachments can be passed (``fromAttachment``).
 
     Returns:
         name, description, schema.
@@ -67,6 +69,7 @@ def tool_def(skills: list[Skill]) -> dict[str, Any]:
             "saves under output/. You cannot change the script's code. Pass data from a tool "
             "with files: [{name, fromTool}] (written under input/), never by copying its figures "
             "into args; the pages of a list go in one file with calls: [1, 2, ...]."
+            + (f" {ATTACHED_NOTE}" if attached else "")
         ),
         "schema": {
             "type": "object",
@@ -74,7 +77,7 @@ def tool_def(skills: list[Skill]) -> dict[str, Any]:
                 "name": {"type": "string", "enum": names, "description": "The skill"},
                 "script": {"type": "string", "description": "Path, like scripts/compute.py"},
                 "args": {"type": "object", "description": "The script's input, as JSON"},
-                "files": FILES_SCHEMA,
+                "files": files_schema(attached=attached),
             },
             "required": ["name", "script"],
         },
@@ -235,7 +238,7 @@ async def run_script(
         return CodeOutcome(ok=False, text=parsed, attrs={**base, "outcome": "error"})
     skill, script, args_json = parsed
     base |= {"skill": skill.name, "script": script}
-    own = parse_files(args.get("files"), call.results)
+    own = parse_files(args.get("files"), call.results, call.attached)
     if isinstance(own, str):
         return CodeOutcome(ok=False, text=own, attrs={**base, "outcome": "error"})
     if any(n in RESERVED or n.startswith("skill-") for n, _ in own):
@@ -286,6 +289,7 @@ async def run_script(
         "filesFromTools": sum(
             1 for f in args.get("files") or [] if isinstance(f, dict) and f.get("fromTool")
         ),
+        "filesAttached": sum(1 for _, data in own if isinstance(data, bytes)),
         "argsChars": len(args_json),
         "keptSession": "session" in opts,
         "newSession": ex.new_session,

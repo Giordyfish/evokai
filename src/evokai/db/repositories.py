@@ -1412,6 +1412,22 @@ class AttachmentRepository(_Repo):
             )
             return (await s.execute(q)).scalar_one_or_none()
 
+    async def names(self, w: Who, session_id: str) -> list[tuple[str, str]]:
+        """The files the person attached to a conversation, the latest first.
+
+        Returns:
+            (id, name) of each.
+        """
+        a = m.Attachment
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(a.id, a.name)
+                .where(*self._owned(w, session_id))
+                .order_by(a.created_at.desc(), a.id)
+            )
+            return [(i, n) for i, n in (await s.execute(q)).all()]
+
     async def data_of(self, w: Who, session_id: str, ids: list[str]) -> dict[str, bytes]:
         """The bytes of some attachments of this owner's conversation.
 

@@ -6,11 +6,17 @@
 
 /** How long the mark stays, in milliseconds. */
 export const MARK_MS = 2400
+/** How long the mark of a whole section stays: there is more to take in. */
+export const SECTION_MS = 4200
 export const PAGE_TEXT_MAX = 6000
 
 export interface ShowArgs {
   /** A text the page shows (a heading, a figure's name, a row). */
   text?: unknown
+  /** Mark the whole section the text is in (its heading, table and notes), not only the text. */
+  section?: unknown
+  /** Mark everything from `text` to this other text, in one mark. */
+  to?: unknown
   /** Or a scroll by a screen: `up`, `down`, `top`, `bottom`. */
   scroll?: unknown
 }
@@ -35,6 +41,8 @@ export interface MarkOptions {
   from?: { x: number; y: number } | null
   /** The largest z-index the mark may take. */
   z?: number
+  /** How long it stays, in milliseconds (`MARK_MS`). */
+  ms?: number
 }
 
 /** Spaces collapsed and blank lines dropped, cut at `max` characters. */
@@ -81,12 +89,77 @@ export function scrollerOf(el: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement
 }
 
-/** The box worth marking around a small match: a figure's name is marked with its value. */
+const HEADING = /^H[1-6]$/
+const SECTION = 'section,article,fieldset,figure,table,dialog,details,[role=region],[role=group],[role=table],[role=grid],[role=tabpanel],[role=dialog]'
+
+/** Whether a box is drawn as one: a border, a shadow or a background of its own (a card, a panel). */
+function drawn(el: HTMLElement): boolean {
+  const s = getComputedStyle(el)
+  const own = s.backgroundColor && s.backgroundColor !== 'transparent' && !/,\s*0\)$|\/\s*0\)$/.test(s.backgroundColor)
+  const around = el.parentElement ? getComputedStyle(el.parentElement).backgroundColor : ''
+  const edges = [s.borderTopWidth, s.borderBottomWidth, s.borderLeftWidth, s.borderRightWidth].every((w) => parseFloat(w) > 0)
+  return edges || (!!s.boxShadow && s.boxShadow !== 'none') || (!!own && s.backgroundColor !== around)
+}
+
+/** The box worth marking around a small match: a figure's name is marked with its value, never past their card. */
 export function boxOf(el: HTMLElement, root: HTMLElement): HTMLElement {
   const own = norm(el.innerText).length
   let at = el
-  while (at.parentElement && at.parentElement !== root && norm(at.parentElement.innerText).length <= Math.max(80, own * 3)) at = at.parentElement
+  while (at.parentElement && at.parentElement !== root && norm(at.parentElement.innerText).length <= Math.max(80, own * 3)) {
+    if (norm(at.innerText).length > own && (at.matches(SECTION) || drawn(at))) break
+    at = at.parentElement
+  }
   return at
+}
+
+/** Every element from one to another, as the children of what holds both. */
+function between(a: HTMLElement, b: HTMLElement): HTMLElement[] {
+  if (a.contains(b)) return [a]
+  if (b.contains(a)) return [b]
+  let holder = a.parentElement
+  while (holder && !holder.contains(b)) holder = holder.parentElement
+  const kids = [...(holder?.children ?? [])] as HTMLElement[]
+  const i = kids.findIndex((k) => k.contains(a))
+  const j = kids.findIndex((k) => k.contains(b))
+  return kids.slice(Math.min(i, j), Math.max(i, j) + 1).filter((k) => k.getClientRects().length > 0)
+}
+
+/**
+ * The section a text is in. A heading's section is the box around it that holds more than headings, or what follows it
+ * up to the next heading of its level when that box holds other sections too; any other text's is the nearest section,
+ * table or card around it.
+ */
+export function sectionOf(el: HTMLElement, root: HTMLElement): HTMLElement[] {
+  const head = el.closest<HTMLElement>('h1,h2,h3,h4,h5,h6,[role=heading],caption,legend,figcaption,summary')
+  const rank = (h: Element) => (HEADING.test(h.tagName) ? Number(h.tagName[1]) : Number(h.getAttribute('aria-level')) || 2)
+  if (!head || !root.contains(head)) {
+    for (let n: HTMLElement | null = el; n && n !== root; n = n.parentElement) {
+      const small = norm(n.innerText).length <= norm(el.innerText).length
+      if (!small && (n.matches(SECTION) || drawn(n)) && !n.matches('tr,td,th,button,a')) return [n]
+    }
+    return [boxOf(el, root)]
+  }
+  const parent = /^(CAPTION|LEGEND|FIGCAPTION|SUMMARY)$/.test(head.tagName) ? head.parentElement : null
+  if (parent) return [parent]
+  const own = norm(head.innerText).length
+  let at: HTMLElement = head
+  while (at.parentElement && at.parentElement !== root) {
+    const up: HTMLElement = at.parentElement
+    const peers = [...up.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')].filter((h) => h !== head && rank(h) <= rank(head))
+    if (peers.length) break
+    at = up
+    // The box of the section: it holds more than its title, and is a section or a card.
+    if (norm(at.innerText).length > own + 1 && (at.matches(SECTION) || drawn(at))) return [at]
+  }
+  if (norm(at.innerText).length > own + 1) return [at]
+  // A title beside its content: what follows, up to the next title of its level.
+  const out = [at]
+  for (let n = at.nextElementSibling as HTMLElement | null; n; n = n.nextElementSibling as HTMLElement | null) {
+    const heads = [...(n.matches('h1,h2,h3,h4,h5,h6,[role=heading]') ? [n] : []), ...n.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')]
+    if (heads.some((h) => rank(h) <= rank(head))) break
+    if (n.getClientRects().length > 0) out.push(n)
+  }
+  return out
 }
 
 /** How much of the top of the window a bar that stays in place covers (a sticky header hides what scrolls under it). */
@@ -113,16 +186,21 @@ export function mark(els: HTMLElement[], o: MarkOptions = {}): void {
   const r0 = first.getBoundingClientRect()
   const phone = innerWidth < 700
   const cover = covered()
-  const away = r0.top < Math.max(60, cover + 32) || r0.bottom > innerHeight - 40 || (phone && r0.top > innerHeight * 0.42)
+  const last = Math.max(...els.map((e) => e.getBoundingClientRect().bottom))
+  // What does not fit under its first line starts at the top of the window.
+  const tall = last - r0.top > innerHeight - cover - 120
+  const away = r0.top < Math.max(60, cover + 32) || (tall ? r0.top > cover + 80 : last > innerHeight - 40) || (phone && r0.top > innerHeight * 0.42)
   if (away) {
     // Room above for the bar that covers the top and for the name on the border.
     const own = first.style.scrollMarginTop
-    if (phone) first.style.scrollMarginTop = `${cover + 40}px`
-    first.scrollIntoView({ block: phone ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
+    const top = phone || tall || els.length > 1
+    if (top) first.style.scrollMarginTop = `${cover + 40}px`
+    first.scrollIntoView({ block: top ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
     first.style.scrollMarginTop = own
   }
 
   const color = o.color ?? '#8b5cf6'
+  const ms = o.ms ?? MARK_MS
   const z = String(o.z ?? 2147482999)
   const nodes: HTMLElement[] = []
   const timers: ReturnType<typeof setTimeout>[] = []
@@ -168,8 +246,8 @@ export function mark(els: HTMLElement[], o: MarkOptions = {}): void {
       requestAnimationFrame(follow)
     }
     follow()
-    if (!calm) el.animate?.([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.82 }, { opacity: 0 }], { duration: MARK_MS, fill: 'both' })
-    timers.push(setTimeout(end, MARK_MS))
+    if (!calm) el.animate?.([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.82 }, { opacity: 0 }], { duration: ms, fill: 'both' })
+    timers.push(setTimeout(end, ms))
   }
   const start = () => {
     if (over) return
@@ -204,18 +282,28 @@ export function readPage(root: HTMLElement | null): { path: string; title: strin
   return { path: location.pathname + location.search, title: document.title, text: cleanText(root?.innerText ?? '') }
 }
 
-/** The `show_on_page` client tool: move the view to a text and mark it, or scroll by a screen. */
+/**
+ * The `show_on_page` client tool: move the view to a text and mark it, or the whole section it is in (`section`), or
+ * everything from it to another text (`to`); or scroll by a screen.
+ */
 export function showOnPage(root: HTMLElement | null, args: ShowArgs, o: MarkOptions & { pane?: HTMLElement | null } = {}): Shown {
   if (!root) throw new Error('No page is open.')
   const text = typeof args.text === 'string' ? args.text.trim() : ''
   if (text) {
     // Elements of the page only (an SVG chart has no innerText), and only those on screen.
     const els = [...root.querySelectorAll('*')].filter((e): e is HTMLElement => e instanceof HTMLElement && e.getClientRects().length > 0)
-    const found = els[pickTarget(els.map((e) => e.innerText), text)]
-    if (!found) throw new Error(`The page does not show "${text}". Read the page (read_page) for what it shows.`)
-    const target = boxOf(found, root)
-    mark([target], o)
-    return { shown: cleanText(target.innerText, 200) }
+    const texts = els.map((e) => e.innerText)
+    const find = (t: string) => {
+      const el = els[pickTarget(texts, t)]
+      if (!el) throw new Error(`The page does not show "${t}". Read the page (read_page) for what it shows.`)
+      return el
+    }
+    const found = find(text)
+    const to = typeof args.to === 'string' ? args.to.trim() : ''
+    const whole = !!to || args.section === true
+    const targets = to ? between(boxOf(found, root), boxOf(find(to), root)) : whole ? sectionOf(found, root) : [boxOf(found, root)]
+    mark(targets, whole ? { ms: SECTION_MS, ...o } : o)
+    return { shown: cleanText(targets.map((t) => t.innerText).join('\n'), whole ? 400 : 200) }
   }
   const dir = args.scroll
   if (dir !== 'up' && dir !== 'down' && dir !== 'top' && dir !== 'bottom') throw new Error('Give text, or scroll: up, down, top or bottom.')
