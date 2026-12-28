@@ -99,6 +99,9 @@ class RunState:
     view: Callable[[list[Any]], list[Any]] | None = None
     """The history the model sees from the run's history (window, guard, system prompt); None
     sends the run's history as it is."""
+    learn: Callable[[list[Any]], Awaitable[None]] | None = None
+    """Awaited with the run's history right before ``view``: reads it for the personal data to
+    hide (``TurnGuard.learn_history``)."""
     before_call: Callable[[], Awaitable[None]] | None = None
     """Called before each model call (caps, budget); raises ``StopRun`` to end the run."""
     compact: Callable[[list[Any]], Awaitable[bool]] | None = None

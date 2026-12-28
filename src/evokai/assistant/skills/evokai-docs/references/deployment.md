@@ -136,7 +136,7 @@ the other.
 | `evokai openapi [--out F]` | The OpenAPI schema with the voice routes (input of the TypeScript client) |
 | `evokai connectors list\|check FILE\|serve FILE` | The ready connectors and their keys; check a connector's configuration and list its tools; or serve one as a standalone MCP server (`--port`, `--token-env`) |
 | `evokai purge` | Deletes conversations past their application's time to live (the service also does it hourly) |
-| `evokai selftest` | Builds the app, imports the voice stack if installed and loads and runs the Prompt Guard model when `EVOKAI_PROMPT_GUARD_MODEL` is set (used on read-only images) |
+| `evokai selftest` | Builds the app, imports the voice stack if installed and loads and runs the Prompt Guard model when `EVOKAI_PROMPT_GUARD_MODEL` is set, and the local personal data model when `EVOKAI_PII_MODEL` is (used on read-only images) |
 
 
 ## Gates and images
@@ -147,7 +147,7 @@ scripts/ci.sh                    # ruff, ty, pytest (SQLite; Postgres too with E
                                  # the UI components: lint, typecheck, test, build with the size budget,
                                  # then the console: typecheck, test, build
 scripts/build-image.sh <registry/repo> <tag> [--flavour lite|full] [--cache-ref <ref>] [--with-voice]
-                       [--with-prompt-guard <model folder>] [--no-push]
+                       [--with-prompt-guard <model folder>] [--with-pii-model <model folder>] [--no-push]
                                  # linux/arm64, smoke-tested read-only, pushed; prints the digest
 ```
 
@@ -231,6 +231,20 @@ checks that ONNX Runtime and PyTorch agree on sample texts. The build installs t
 smoke test loads and runs the model with no network. Nothing is downloaded during the build or at run time. The model
 folder is about 1.1 GB (about 340 MB with `--int8`); keep it out of the repository and the build context, it travels
 only through `--build-context`.
+
+### An image with the local personal data model
+
+The `strong` [level of `pii.model`](security.md#levels-of-piimodel) needs a model the default image does not have:
+
+```bash
+python scripts/fetch-pii-model.py models/pii      # 343 MB, a pinned revision, checked file by file
+scripts/build-image.sh <registry/repo> <tag> --with-pii-model models/pii
+# which is: docker buildx build --target runtime --build-arg PII_MODEL=1 --build-context pii-model=models/pii .
+```
+
+The build installs the `pii` extra (the same libraries as `prompt-guard`), copies the folder to `/opt/pii-model` and sets
+`EVOKAI_PII_MODEL`; the smoke test loads and runs it with no network. Give each instance about 0.8 GB of memory more.
+Without Docker: `pip install 'evokai[pii]'` and `EVOKAI_PII_MODEL=models/pii`.
 
 The image (with the console built in) runs as uid 1001 on a read-only root filesystem with a tmpfs `/tmp`, listens on 8787
 and has a health check on `{EVOKAI_BASE_PATH}/health`. Released images are published to

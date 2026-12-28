@@ -44,6 +44,7 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { SecuritySummary } from './AgentSecurity'
 import { Loads } from './common'
+import { PersonalDataPanel } from './PersonalData'
 import { controlText, modeTone, SecurityControls } from './SecurityControls'
 import { has, num, t, tn, type TextKey } from '../i18n'
 
@@ -281,6 +282,16 @@ export function Policy({
         />
       </Panel>
       {gateway ? null : <ClassifierPanel view={view} json={json} setJson={setJson} />}
+      {gateway ? null : (
+        <PersonalDataPanel
+          json={json}
+          setJson={setJson}
+          now={view.effective.settings}
+          mode={below.modes['pii.model']}
+          extraTypes={view.piiExtraTypes ?? []}
+          localModel={view.piiModel}
+        />
+      )}
       <div class="grid g2">
         <Panel title={t('sec.settings')}>
           <Field label={t('sec.policySettings')} hint={t('sec.policySettingsHint')}>
