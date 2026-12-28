@@ -47,7 +47,7 @@ const SECTION_FIELDS: Record<Sec, Array<keyof AgentDef>> = {
   out: ['output_schema'],
   ver: [],
 }
-const ATTACHMENT_KINDS = ['png', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'pptx', 'txt', 'md', 'csv'] as const
+const ATTACHMENT_KINDS = ['png', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md', 'csv'] as const
 type AttachmentKind = (typeof ATTACHMENT_KINDS)[number]
 const CLIENT_TOOLS: Array<[string, TextKey]> = [
   ['navigate', 'ag.ct.navigate'],

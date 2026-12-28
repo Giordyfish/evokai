@@ -501,6 +501,8 @@ class ContainerAppsInterpreter:
     """A caller may name a session that outlives the call (one per conversation)."""
     delivers_files = True
     """Binary files of ``output/`` (documents) can be read back for the person."""
+    takes_files = True
+    """Binary files can be put under ``input/`` (the person's attachments, as they are)."""
 
     def __init__(
         self, endpoint: str, *, http: Any = None, token: Any = None, workdir: str = WORKDIR

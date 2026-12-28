@@ -11,9 +11,11 @@ returned it, so figures reach the code without the model retyping them. In a con
 sandbox session is kept for the conversation (Azure sessions): later calls find the earlier
 calls' files. With ``code.files`` on, the documents the code saved under ``output/`` (Excel, Word,
 PowerPoint, PDF, CSV, PNG) become files of the conversation the person downloads
-(``evokai.sandbox.files``). Then a figure an application tool returned in this turn may not be
-typed into the code (four significant digits or more): it is refused and the model is told to
-pass the tool's result with ``fromTool``.
+(``evokai.sandbox.files``). A file the person attached to the conversation goes there whole with
+``{"name": "sales.xlsx", "fromAttachment": "<its name>"}`` (sandboxes that take binary files):
+the model reads only the start of a long one, the code reads every row. A figure an application tool
+returned in this turn may not be typed into the code (four significant digits or more): it is
+refused and the model is told to pass the tool's result with ``fromTool``.
 
 On the way back, the output passes the guard like any tool output: secrets are removed (as
 ``output.secrets`` says), instruction-like text is handled by ``untrusted.injection``, and personal
@@ -128,13 +130,50 @@ FILES_SCHEMA: dict[str, Any] = {
 }
 """The ``files`` argument of ``code_run`` and ``skill_run``."""
 
+ATTACHED_NOTE = (
+    "A file the person attached goes under input/ whole with files: [{name, fromAttachment}] "
+    "(fromAttachment: its name). Use it for totals, counts, filters or anything over every row of "
+    "an attached table: what you read of a long one is only its start."
+)
+"""Added to the tool's description when the turn can pass the person's files."""
 
-def tool_def(*, kept: bool = False, files: bool = False) -> dict[str, Any]:
+
+def files_schema(*, attached: bool = False) -> dict[str, Any]:
+    """The ``files`` argument, with the person's attachments when the turn can pass them.
+
+    Returns:
+        The JSON schema.
+    """
+    if not attached:
+        return FILES_SCHEMA
+    items = FILES_SCHEMA["items"]
+    source = {"type": "string", "description": "The name of a file the person attached"}
+    props = {**items["properties"], "fromAttachment": source}
+    return {**FILES_SCHEMA, "items": {**items, "properties": props}}
+
+
+def attachments_asked(args: dict[str, Any]) -> list[str]:
+    """The attached files a call asks for (``fromAttachment``).
+
+    Returns:
+        Their names, as the model wrote them.
+    """
+    raw = args.get("files")
+    asked = [
+        f.get("fromAttachment")
+        for f in (raw if isinstance(raw, list) else [])[:MAX_FILES]
+        if isinstance(f, dict)
+    ]
+    return list(dict.fromkeys(a for a in asked if isinstance(a, str) and a))
+
+
+def tool_def(*, kept: bool = False, files: bool = False, attached: bool = False) -> dict[str, Any]:
     """The tool's definition.
 
     Args:
         kept: The sandbox session is kept for the conversation.
         files: What the code saves under ``output/`` is given to the person.
+        attached: The person's attachments can be passed (``fromAttachment``).
 
     Returns:
         name, description, schema.
@@ -154,12 +193,13 @@ def tool_def(*, kept: bool = False, files: bool = False) -> dict[str, Any]:
             "you pass are under input/ (input/<name>); pass a tool's result with fromTool "
             "instead of copying its figures. pandas, numpy, matplotlib, openpyxl, python-docx, "
             f"python-pptx and reportlab are installed. {out}"
+            + (f" {ATTACHED_NOTE}" if attached else "")
         ),
         "schema": {
             "type": "object",
             "properties": {
                 "code": {"type": "string", "description": "The Python source to run"},
-                "files": FILES_SCHEMA,
+                "files": files_schema(attached=attached),
             },
             "required": ["code"],
         },
@@ -175,6 +215,8 @@ class SandboxCall:
     results: list[tuple[str, str]] = field(default_factory=list)
     """(tool, result text) of the application tools this turn called, in order, for
     ``fromTool``."""
+    attached: dict[str, bytes] = field(default_factory=dict)
+    """The person's files this call asks for, by the name it gave, for ``fromAttachment``."""
     figures: set[float] | None = None
     """The numbers those tools returned: a figure typed into code or arguments is refused (None:
     no check)."""
@@ -245,21 +287,24 @@ async def execute(
 
 
 def parse_files(
-    raw: Any, results: list[tuple[str, str]] | None = None
-) -> list[tuple[str, str]] | str:
+    raw: Any,
+    results: list[tuple[str, str]] | None = None,
+    attached: dict[str, bytes] | None = None,
+) -> list[tuple[str, str | bytes]] | str:
     """Check the ``files`` argument and fill the ones that come from a tool.
 
     Args:
         raw: The argument.
         results: (tool, result text) of this turn's application tool calls.
+        attached: The person's files, by the name the call gave.
 
     Returns:
-        (name, text) of each, or the problem to tell the model.
+        (name, text or bytes) of each, or the problem to tell the model.
     """
     raw = raw or []
     if not isinstance(raw, list) or len(raw) > MAX_FILES:
         return f"files must be a list of at most {MAX_FILES} files."
-    files: list[tuple[str, str]] = []
+    files: list[tuple[str, str | bytes]] = []
     total = 0
     for f in raw:
         if not isinstance(f, dict):
@@ -267,6 +312,18 @@ def parse_files(
         name, content, tool = f.get("name"), f.get("content"), f.get("fromTool")
         if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
             return "A file name has letters, digits, dots, - and _ only (like data.csv)."
+        if name in {n for n, _ in files}:
+            return f"Two files are named {name}."
+        source = f.get("fromAttachment")
+        if source is not None:
+            data = (attached or {}).get(source) if isinstance(source, str) else None
+            if data is None:
+                return (
+                    f"No attached file is named {source}: use the name as the conversation shows "
+                    "it, or ask the person to attach the file."
+                )
+            files.append((name, data))
+            continue
         if tool is not None:
             if f.get("calls") is not None and f.get("call") is not None:
                 return "Give call (one call of the tool) or calls (several), not both."
@@ -284,8 +341,6 @@ def parse_files(
                 )
         if not isinstance(content, str) or len(content) > MAX_FILE_CHARS:
             return f"A file's content is text of at most {MAX_FILE_CHARS} characters."
-        if name in {n for n, _ in files}:
-            return f"Two files are named {name}."
         total += len(content)
         files.append((name, content))
     if total > MAX_INPUT_CHARS:
@@ -408,8 +463,10 @@ def _joined(tool: Any, calls: Any, results: list[tuple[str, str]]) -> tuple[str 
 
 
 def parse_args(
-    args: dict[str, Any], results: list[tuple[str, str]] | None = None
-) -> tuple[str, list[tuple[str, str]]] | str:
+    args: dict[str, Any],
+    results: list[tuple[str, str]] | None = None,
+    attached: dict[str, bytes] | None = None,
+) -> tuple[str, list[tuple[str, str | bytes]]] | str:
     """Check a call's arguments.
 
     Returns:
@@ -420,7 +477,7 @@ def parse_args(
         return "Give the Python code to run."
     if len(code) > MAX_CODE_CHARS:
         return f"The code is too long (at most {MAX_CODE_CHARS} characters)."
-    files = parse_files(args.get("files"), results)
+    files = parse_files(args.get("files"), results, attached)
     if isinstance(files, str):
         return files
     return code, files
@@ -777,7 +834,7 @@ async def run_code(
         The outcome (a failure is an outcome, never raised).
     """
     call = call or SandboxCall()
-    parsed = parse_args(args, call.results)
+    parsed = parse_args(args, call.results, call.attached)
     base = {
         "sandbox": interpreter.kind,
         "region": interpreter.region,
@@ -822,6 +879,7 @@ async def run_code(
         "filesFromTools": sum(
             1 for f in args.get("files") or [] if isinstance(f, dict) and f.get("fromTool")
         ),
+        "filesAttached": sum(1 for _, data in files if isinstance(data, bytes)),
         "codeChars": len(code),
         "keptSession": "session" in opts,
         "newSession": ex.new_session,

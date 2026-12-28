@@ -171,6 +171,17 @@ quoted as they wrote it (followed by a unit or a word, or ending a clause when i
 the cells of a CSV are not text for a reader). Escapes (`\n` before a figure in JSON) do not hide a figure, and neither
 do underscores (`1_234_567.89`).
 
+## Attached files: `fromAttachment`
+
+An agent that takes [attachments](attachments.md) can give its code a file the person attached:
+`{"name": "sales.xlsx", "fromAttachment": "Sales 2026.xlsx"}` writes that file under `input/`, byte for byte. The
+model reads only the start of a long table; the code reads all of it. The name is the one the conversation shows, and
+of two files with the same name the latest is meant. Only files of the person's own conversation can be named, in the
+message or earlier (with external storage, only those of the message), and revoking the `attachments` grant stops it.
+It works for `code_run` and `skill_run` in browser turns, on a sandbox that takes binary files (Azure sessions);
+elsewhere the option is not offered. The file goes into the conversation's own sandbox session, which has no network,
+and what the code prints passes the guard like any tool output, identifiers included (`pii.model`).
+
 ## Files for the person
 
 An agent with `code.files` gives the person the documents the code saved under `output/`:

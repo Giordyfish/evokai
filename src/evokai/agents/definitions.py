@@ -234,10 +234,12 @@ class CodeDef(BaseModel):
     """Sandbox calls one person may make in a day (UTC), across the application's agents."""
 
 
-AttachmentKind = Literal["png", "jpeg", "webp", "gif", "pdf", "docx", "pptx", "txt", "md", "csv"]
+AttachmentKind = Literal[
+    "png", "jpeg", "webp", "gif", "pdf", "docx", "xlsx", "pptx", "txt", "md", "csv"
+]
 """Kinds of files a person may attach (``evokai.attachments.KINDS``)."""
 _ALL_ATTACHMENT_KINDS: list[AttachmentKind] = [
-    "png", "jpeg", "webp", "gif", "pdf", "docx", "pptx", "txt", "md", "csv"
+    "png", "jpeg", "webp", "gif", "pdf", "docx", "xlsx", "pptx", "txt", "md", "csv"
 ]  # fmt: skip
 
 

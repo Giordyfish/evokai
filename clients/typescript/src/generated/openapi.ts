@@ -6246,7 +6246,7 @@ export interface components {
              */
             max_files?: number;
             /** Types */
-            types?: ("png" | "jpeg" | "webp" | "gif" | "pdf" | "docx" | "pptx" | "txt" | "md" | "csv")[];
+            types?: ("png" | "jpeg" | "webp" | "gif" | "pdf" | "docx" | "xlsx" | "pptx" | "txt" | "md" | "csv")[];
         };
         /**
          * BrowserDeclaration

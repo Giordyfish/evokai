@@ -3,8 +3,8 @@
 The type of a file comes from its bytes only: the name and the type the browser declares are never
 trusted (the name only tells a Markdown or CSV text from plain text). Images are PNG, JPEG, WebP and
 GIF; documents are what the knowledge extractor reads (PDF, Word, PowerPoint, plain text, Markdown,
-CSV). SVG, HTML, XML and anything else are refused: markup can carry scripts, and a file served back
-to a browser must never be one it would run.
+CSV) and Excel workbooks (``evokai.knowledge.excel``). SVG, HTML, XML and anything else are refused:
+markup can carry scripts, and a file served back to a browser must never be one it would run.
 
 Images lose their metadata (EXIF with the GPS position and the camera, XMP, IPTC, comments) before
 they are stored or sent, at the container level: the pixels are not decoded or re-encoded, so
@@ -26,9 +26,10 @@ from typing import Any
 
 from evokai.core.errors import AppError
 from evokai.core.util import new_id
+from evokai.knowledge import excel
 from evokai.knowledge.extract import Unreadable, decode, extract
 
-KINDS = ("png", "jpeg", "webp", "gif", "pdf", "docx", "pptx", "txt", "md", "csv")
+KINDS = ("png", "jpeg", "webp", "gif", "pdf", "docx", "xlsx", "pptx", "txt", "md", "csv")
 """Every kind of file an agent may accept (``attachments.types``)."""
 IMAGES = frozenset({"png", "jpeg", "webp", "gif"})
 MEDIA_TYPES = {
@@ -38,6 +39,7 @@ MEDIA_TYPES = {
     "gif": "image/gif",
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "txt": "text/plain",
     "md": "text/markdown",
@@ -180,6 +182,8 @@ def _office(data: bytes) -> str | None:
         return "docx"
     if "ppt/presentation.xml" in names:
         return "pptx"
+    if "xl/workbook.xml" in names:
+        return "xlsx"
     return None
 
 
@@ -373,6 +377,21 @@ def _unpacked(data: bytes) -> int:
         return 0
 
 
+def _sheets(data: bytes) -> tuple[str | None, str | None, bool]:
+    """An Excel file's text: whole rows, each sheet with its size.
+
+    Returns:
+        The text, why it has none, and whether rows were left out.
+    """
+    try:
+        text, cut = excel.text(data, MAX_TEXT_CHARS - 5_000)
+        return text, None, cut
+    except Unreadable as e:
+        return None, str(e), False
+    except Exception:  # as in ``_text_of``
+        return None, "the file is damaged", False
+
+
 def _text_of(kind: str, name: str, data: bytes) -> tuple[str | None, str | None]:
     if kind in IMAGES:
         return None, None
@@ -417,8 +436,11 @@ def prepare(name: str, data: bytes, *, kinds: set[str], max_bytes: int) -> Prepa
     if kind not in kinds:
         raise AttachmentError("This agent does not accept this kind of file.")
     data = strip_metadata(kind, data)
-    text, unreadable = _text_of(kind, name, data)
     truncated = False
+    if kind == "xlsx":
+        text, unreadable, truncated = _sheets(data)
+    else:
+        text, unreadable = _text_of(kind, name, data)
     if text is not None:
         text = text.strip()
         if not text:

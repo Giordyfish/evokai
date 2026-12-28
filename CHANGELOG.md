@@ -8,6 +8,25 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
+### Added
+
+- Attachments: Excel workbooks (`xlsx`, also `.xlsm`, macros never read). The model reads each sheet's name, size and
+  rows, with dates, percentages and the values of the formulas as a person sees them; a long sheet is cut at a whole row
+  and says so. What to do: an agent without a list of `types` takes them at once; add `xlsx` to a list.
+- Code execution: `fromAttachment` puts a file the person attached under `input/`, byte for byte, so totals over a long
+  table are computed on every row (sandboxes that take binary files: Azure sessions). See
+  [docs/code.md](docs/code.md#attached-files-fromattachment).
+- Page tools: `show_on_page` marks a whole section, card or table with one mark (`section: true`), or everything from
+  one text to another (`to`). What to do: declare the two arguments in the agent's client tool
+  ([docs/client-tools.md](docs/client-tools.md)); the console's assistant has them.
+- Every kind of mark is checked on laid out pages in the engines of Chrome and Safari (`clients/ui/e2e/highlight.mjs`).
+
+### Fixed
+
+- Page tools: the mark of a short text no longer takes in the card beside it.
+
 ## [0.17.0] - 2026-12-28
 
 ### Added
