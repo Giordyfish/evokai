@@ -892,6 +892,7 @@ export const it: Messages = {
   'sec.enforceWith': 'enforce: {how}',
   'sec.defaultMode': 'predefinito {mode}',
   'sec.inherit': 'Eredita',
+  'inh.back': 'Torna a ereditare',
   'sec.settings': 'Impostazioni',
   'sec.policySettings': 'Impostazioni della policy (JSON)',
   'sec.policySettingsHint': 'Soglie, liste di consenso e di blocco, ambito, link, limiti contro gli abusi. I campi non impostati seguono i predefiniti; vedi docs/security.md.',

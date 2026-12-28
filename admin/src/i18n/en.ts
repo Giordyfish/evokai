@@ -894,6 +894,7 @@ export const en = {
   'sec.enforceWith': 'enforce: {how}',
   'sec.defaultMode': 'default {mode}',
   'sec.inherit': 'Inherit',
+  'inh.back': 'Inherit again',
   'sec.settings': 'Settings',
   'sec.policySettings': 'Policy settings (JSON)',
   'sec.policySettingsHint': 'Thresholds, allow and deny lists, scope, links, abuse limits. Unset fields follow the defaults; see docs/security.md.',
