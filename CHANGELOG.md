@@ -15,9 +15,27 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   also when it is looser.
 - `GET /v1/admin/security` says where each mode comes from (`sources`), which controls are locked, what an agent
   inherits and what of its own policy has no effect (`ignored`).
+- Console: an agent's page has a Security section. Every control shows the mode that applies, where it comes from (the
+  default, the system minimum, the application, the agent), the agent's own choice and the way back to inheriting. It
+  says when the agent is less strict than its application, and is saved with the agent's version.
+- Console: on an application's Security page each control, or all of them, can be locked so that agents only make it
+  stricter.
+
+### Changed
+
+- Console: the Agents panel of an application's Security page lists what really differs for each agent and links to the
+  agent's Security section, instead of a JSON box.
+- Console: the capabilities that add a check (`input_guardrail`, `tool_guardrail`, `prompt_injection_defender`,
+  `detect_loops`, `tool_budgets`) are in the agent's Security section, with names that say what they do.
+- Console: capabilities that do nothing (`output_guardrail`, `stream_guardrail`, `deny_unanswered`, `model_router`) are no
+  longer offered. Agents that list one stay valid and show it with a note. `GET /v1/admin/grants` marks them `inert`.
 
 ### Fixed
 
+- The description of `tool_guardrail` said that it also checks tool results. It checks the arguments and the addresses
+  of a call before it runs.
+- Console: the last sections of an agent's page (Voice, Versions) could be out of sight with nothing to show that they
+  were there. The tabs now go on a second line, and on a narrow page they are a menu.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.
 

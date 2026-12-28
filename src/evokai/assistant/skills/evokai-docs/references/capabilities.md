@@ -160,7 +160,7 @@ Evokai provides cannot be set by an agent.
 | `ask_user` | Its question is shown like `ui_ask`: an `ask` event (spoken in voice), and the turn ends with reason `ask`. The person's choice is their next message («Answer to your question ...»), which resumes the conversation; nobody waits inside a turn. A call with several questions shows them one at a time: each answer is the person's next message and shows the next question without a model call; after the last one the model gets every question with its answer. The questions still to ask wait with the conversation (`evokai_capability_records`, a day; an hour with external storage, like a pending confirmation). Two to five options per question. In a server run, or for an application not granted the client tool `ask`, the model is told to choose and say which choice it made. |
 | `input_guardrail` | Evokai's guard on input (size, hidden text, injection, scope). A prompt the turn or run already checked, exactly as it reaches the model, is not checked twice; a prompt that only contains a checked message (a subagent task, for one) is checked on its own. |
 | `output_guardrail` | Kept for agents that list it; adds nothing. Every answer already passes the output filter (secrets, links, personal data, a repeated system prompt): a turn's and a streamed run's as they are written, any other run's whole before it is returned. |
-| `tool_guardrail` | The guard's argument (`tools.args`) and egress (`tools.egress`) checks on every tool call, whatever brought the tool. |
+| `tool_guardrail` | The guard's argument (`tools.args`) and egress (`tools.egress`) checks on every tool call before it runs, whatever brought the tool. It does not read results. Like `input_guardrail` it follows the modes of the [security policy](security.md#configuration): in monitor it only records. |
 | `system_reminders` | `reminders: [{content, interval, first_after, max_fires, scope, skip_unchanged}]`, texts written by an admin. |
 | `tool_budgets` | `per_tool`, `total`, `refuse_repeats`; the total never above the turn's tool-call cap. A refused call answers the model and is a `turn.budget` security event (`tool_budget_per_tool`, `tool_budget_total`, `tool_budget_repeat`). |
 | `detect_loops` | A loop is a `tools.loop` security event. `action: nudge` (default) tells the model; `action: stop` ends a turn as `max_steps` with the usual message, and fails a server run. In a turn only thinking and tool arguments are checked as they stream: text the person already read is never taken back. |
@@ -178,6 +178,12 @@ reason in the log). `deny_unanswered` would deny every call waiting for confirma
 person and in a server run is returned to its caller; `stream_guardrail` needs a guard function, and a turn's answer
 already passes Evokai's output filter as it streams; `model_router` would name models outside the application's
 allow-lists and switch the run's model past Evokai's own choice (fallbacks, caps).
+
+The console does not offer these three, nor `output_guardrail`: turning them on changes nothing (`inert` in
+`GET /v1/admin/grants`). An agent that already lists one stays valid, and its page shows it with a note. The capabilities
+that add a check (`input_guardrail`, `tool_guardrail`, `prompt_injection_defender`, `detect_loops`, `tool_budgets`) are in
+the **Security** section of the agent's page; the others are in **Knowledge**. Only the first two follow the policy's
+modes: the other three act by their own settings.
 
 ## Stores
 
@@ -301,8 +307,8 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `tool_call_judge` | Ask a second model whether a tool call may run, and block it before its body does. |  |  |  |  |
 | `trajectory_judge` | Review a live run with a second model on a cadence, and steer it mid-run. |  |  |  |  |
 | `input_guardrail` | Validate the user prompt before it reaches the model. |  |  |  |  |
-| `output_guardrail` | Validate the agent output as it is produced. |  |  |  |  |
-| `tool_guardrail` | Validate tool arguments before execution and tool results after it. |  |  |  |  |
+| `output_guardrail` | Adds nothing: every answer already passes the output filter. |  |  |  |  |
+| `tool_guardrail` | Check the arguments and the addresses of every tool call before it runs, whatever brought the tool. |  |  |  |  |
 | `stream_guardrail` | Screen each streamed text, thinking and tool-call part before the caller receives it. |  |  |  | never built yet: a guard function (a turn's answer already passes Evokai's output filter as it streams) |
 | `deny_unanswered` | Deny approval-required calls and unanswered questions that nobody attended. |  |  |  | never built: a call waiting for confirmation waits for the person, or for the caller of a server run |
 | `prompt_injection_defender` | Classify tool results for indirect prompt injection and withhold the risky ones. | prompt-injection-defender |  |  |  |

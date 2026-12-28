@@ -333,10 +333,16 @@ control or setting), `GET /v1/admin/security/events` (filters `control` (a prefi
 (counts by rule, control, action, severity). An agent's own policy is the `security` field of its definition
 (`PUT /v1/admin/agents/{name}`); a definition without it keeps its version.
 
-Console: the **Security** page of an application: every control with its OWASP ids, the mode that applies (and the
-system policy's minimum, when it sets one) and the application's choice; the settings as JSON; each agent's overrides
-(editable, saved as a new agent version); the policy's versions and tests and a copy from another policy; the events
-with filters, their counts by rule and a CSV export.
+Console: the **Security** page of an application lists the controls by what they protect. Each one shows its OWASP ids,
+the mode that applies, where it comes from (the default, the system policy's minimum, a choice made here) and the way
+back to inheriting; what is not saved yet shows its effect at once. A lock on a control, or on all of them, lets the
+agents only be stricter. Below: the settings as JSON; the agents that really differ from the application, each with a
+link to its own section; the policy's versions and tests and a copy from another policy; the events with filters, their
+counts by rule and a CSV export.
+
+An agent's own policy is the **Security** section of its page: the same controls, with what comes from the application
+and what is chosen for this agent. It says when the agent is less strict than its application, and a choice that a lock
+or a system minimum does not allow is disabled with the reason. It is saved with the agent, as a new version.
 
 ### The system policy
 
