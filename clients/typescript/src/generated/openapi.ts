@@ -7429,6 +7429,27 @@ export interface components {
             text: string;
         };
         /**
+         * ModelPiiSettings
+         * @description How much personal data ``pii.model`` hides from the model provider.
+         *
+         *     Only what goes to the model changes: what a person reads (``pii.browser``), what is stored
+         *     (``pii.history``) and what is logged keep the identifiers of ``pii.types``.
+         */
+        ModelPiiSettings: {
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            } | null;
+            /** Keep */
+            keep?: string[] | null;
+            /** Level */
+            level?: ("basic" | "light" | "strong") | null;
+            /** On Error */
+            on_error?: ("open" | "closed") | null;
+            /** Types */
+            types?: string[] | null;
+        };
+        /**
          * ModerationSettings
          * @description Harmful content in the person's message (control ``input.moderation``).
          *
@@ -7680,6 +7701,7 @@ export interface components {
         PiiSettings: {
             /** Allow */
             allow?: string[] | null;
+            model?: components["schemas"]["ModelPiiSettings"] | null;
             /** Model Action */
             model_action?: ("tokenize" | "mask") | null;
             /** Types */

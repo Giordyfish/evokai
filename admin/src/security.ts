@@ -1,5 +1,5 @@
 /** The security policy as the console edits it: modes chosen per control, the rest as JSON settings. */
-import type { SecurityMode, SecurityPolicy } from '@client/core/types'
+import type { SecurityMode, SecurityPiiType, SecurityPolicy } from '@client/core/types'
 
 export const MODES: readonly SecurityMode[] = ['off', 'monitor', 'enforce'] as const
 /** No choice here: the scope above (or the defaults) decides. */
@@ -104,4 +104,74 @@ export function withGatewayAction(json: string, choice: GatewayAction | typeof U
   if (Object.keys(gw).length) out.gateway = gw
   else delete out.gateway
   return JSON.stringify(out, null, 2)
+}
+
+/** How much personal data `pii.model` hides from the model provider (`pii.model.level`). */
+export const PII_LEVELS = ['basic', 'light', 'strong'] as const
+export type PiiLevel = (typeof PII_LEVELS)[number]
+/** In `pii.model.fields`: the field is left as written. */
+export const FIELD_AS_WRITTEN = 'none'
+
+/** The `pii.model` settings as set at one scope: what is null is not set there. */
+export interface PiiModelSettings {
+  level: PiiLevel | null
+  types: string[] | null
+  fields: Record<string, string>
+  keep: string[]
+  onError: OnError | null
+}
+
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/** The `pii.model` part of a policy's settings. */
+export function piiModelOf(settings: Record<string, unknown>): PiiModelSettings {
+  const m = record(record(settings.pii).model)
+  return {
+    level: (PII_LEVELS as readonly unknown[]).includes(m.level) ? (m.level as PiiLevel) : null,
+    types: Array.isArray(m.types) ? texts(m.types) : null,
+    fields: Object.fromEntries(Object.entries(record(m.fields)).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    keep: texts(m.keep),
+    onError: (ON_ERROR as readonly unknown[]).includes(m.on_error) ? (m.on_error as OnError) : null,
+  }
+}
+
+/** The `pii.model` part of the settings JSON, or null when the JSON is not valid. */
+export function piiModelIn(json: string): PiiModelSettings | null {
+  let parsed: unknown
+  try {
+    parsed = json.trim() ? JSON.parse(json) : {}
+  } catch {
+    return null
+  }
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? piiModelOf(parsed as Record<string, unknown>) : null
+}
+
+/** The settings JSON with parts of `pii.model` changed (null or empty: not set here); null when the JSON is not valid. */
+export function withPiiModel(json: string, patch: Partial<PiiModelSettings>): string | null {
+  if (piiModelIn(json) === null) return null
+  const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
+  const pii = { ...record(settings.pii) }
+  const model = { ...record(pii.model) }
+  const put = (key: string, value: unknown, unset: boolean) => {
+    if (unset) delete model[key]
+    else model[key] = value
+  }
+  if (patch.level !== undefined) put('level', patch.level, patch.level === null)
+  if (patch.types !== undefined) put('types', patch.types, patch.types === null)
+  if (patch.fields !== undefined) put('fields', patch.fields, !Object.keys(patch.fields).length)
+  if (patch.keep !== undefined) put('keep', patch.keep, !patch.keep.length)
+  if (patch.onError !== undefined) put('on_error', patch.onError, patch.onError === null)
+  const out = { ...settings }
+  if (Object.keys(model).length) pii.model = model
+  else delete pii.model
+  if (Object.keys(pii).length) out.pii = pii
+  else delete out.pii
+  return JSON.stringify(out, null, 2)
+}
+
+/** The types a level looks for when none is named. */
+export function defaultPiiTypes(extra: SecurityPiiType[], level: PiiLevel): string[] {
+  if (level === 'basic') return []
+  return extra.filter((x) => !x.optIn && (level === 'strong' || !x.strongOnly)).map((x) => x.id)
 }

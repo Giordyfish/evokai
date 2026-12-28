@@ -8,8 +8,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Personal data: `security.pii.model` hides more than identifiers from the model provider. `level: light` adds names,
+  addresses, birth dates, documents and codes by rules and by the fields you declare (`fields: {customer: person_name}`);
+  `level: strong` adds a local model on free text (`EVOKAI_PII_MODEL`, `scripts/fetch-pii-model.py`,
+  `scripts/build-image.sh --with-pii-model`), so nothing leaves the deployment. Off by default: without a level nothing
+  changes. In the console: Security, "Personal data towards the model".
+
 ### Fixed
 
+- Two different values can no longer share a placeholder when a conversation holds thousands of them.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.
 

@@ -1420,6 +1420,18 @@ export interface SecurityView {
   defaultClassifier: SecurityClassifierId | null
   /** The moderation classifiers (`input.moderation`) and whether this deployment can use each. */
   moderationClassifiers?: Array<{ id: ModerationClassifierId; available: boolean; reason: string | null }>
+  /** Whether this deployment has the local model of `pii.model.level: strong`, and why not. */
+  piiModel?: { id: string; available: boolean; reason: string | null }
+  /** The types the levels of `pii.model` add to the identifiers. */
+  piiExtraTypes?: SecurityPiiType[]
+}
+/** A type of personal data a level of `pii.model` can hide from the model provider. */
+export interface SecurityPiiType {
+  id: string
+  /** Looked for only when `pii.model.types` names it. */
+  optIn: boolean
+  /** Found only by the local model (`strong`). */
+  strongOnly: boolean
 }
 export type SecurityClassifierId =
   | 'bedrock_guardrails'

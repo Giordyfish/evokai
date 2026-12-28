@@ -44,6 +44,7 @@ import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
+import { PersonalDataPanel } from './PersonalData'
 import { has, num, t, tn, type TextKey } from '../i18n'
 
 /** A control's label or enforce text in the console's language; the service's English for a control it does not know yet. */
@@ -386,6 +387,16 @@ export function Policy({
         </div>
       </Panel>
       {gateway ? null : <ClassifierPanel view={view} json={json} setJson={setJson} />}
+      {gateway ? null : (
+        <PersonalDataPanel
+          json={json}
+          setJson={setJson}
+          now={view.effective.settings}
+          mode={[modes['pii.model'], base].find((m): m is SecurityMode => !!m && m !== INHERIT) ?? view.effective.modes['pii.model']}
+          extraTypes={view.piiExtraTypes ?? []}
+          localModel={view.piiModel}
+        />
+      )}
       <div class="grid g2">
         <Panel title={t('sec.settings')}>
           <Field label={t('sec.policySettings')} hint={t('sec.policySettingsHint')}>

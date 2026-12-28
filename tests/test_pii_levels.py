@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -464,6 +466,7 @@ async def test_an_episode_is_written_from_a_masked_conversation(env: Env) -> Non
 
 
 async def test_the_security_view_says_whether_the_local_model_can_be_used(env: Env) -> None:
+    env.svc.guard.detector = PiiDetector(None)
     headers = {"Authorization": f"Bearer {env.admin_key}"}
     view = (await env.client.get("/agent/v1/admin/security", headers=headers)).json()
     assert view["piiModel"]["available"] is False
@@ -518,3 +521,18 @@ def test_the_time_to_read_a_text_does_not_run_away(seed: str) -> None:
     for text in (seed + " " * 50_000 + "!", seed + "a" * 50_000, seed * 5_000):
         hide(text, extras(types=frozenset(EXTRA_TYPES)))
     assert time.perf_counter() - t0 < 5
+
+
+@pytest.mark.skipif(
+    not os.environ.get("EVOKAI_PII_MODEL")
+    or not Path(os.environ.get("EVOKAI_PII_MODEL", "")).is_dir(),
+    reason="live local model: set EVOKAI_PII_MODEL to a folder of scripts/fetch-pii-model.py",
+)
+async def test_live_local_model() -> None:
+    d = PiiDetector(os.environ["EVOKAI_PII_MODEL"], timeout=60)
+    texts = ["Hi, Margaret Ellison called about the late parcel.", "How many books did we sell?"]
+    got = await d.read(texts)
+    assert got.error is None and got.found[1] == []
+    people = [texts[0][a:b] for a, b, k in got.found[0] or [] if k == "person_name"]
+    assert people and people[0].startswith("Margaret")
+    d.close()

@@ -86,6 +86,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PROMPT_GUARD_MODEL` | none (`/opt/prompt-guard` in an image built with `PROMPT_GUARD=1`) | The Llama Prompt Guard 2 model for `prompt_guard`: a folder made by `scripts/export-prompt-guard.py` (ONNX), or the official files or repo id with `transformers`, `torch` and `HF_TOKEN` |
 | `EVOKAI_PROMPT_GUARD_THREADS` | `2` | CPU threads of one Prompt Guard inference |
 | `EVOKAI_PROMPT_GUARD_TIMEOUT_MS` | `3000` | After this no further 512-token window of a text starts; the windows scored count |
+| `EVOKAI_PII_MODEL` | none (`/opt/pii-model` in an image built with `PII_MODEL=1`) | The local personal data model of [`pii.model.level: strong`](security.md#levels-of-piimodel): a folder made by `scripts/fetch-pii-model.py` |
+| `EVOKAI_PII_THREADS` | `2` | CPU threads of one inference of that model |
+| `EVOKAI_PII_TIMEOUT_MS` | `10000` | How long it may read the texts of one model call; what it did not reach follows `pii.model.on_error`. Raise it when people send long documents |
 | `EVOKAI_EMBEDDING_ALLOW` | `["bedrock:amazon.titan-embed-text-v2:0","test:*"]` | Embedding models knowledge bases may use (the data residency applies on top) ([knowledge](knowledge.md)) |
 | `EVOKAI_EMBEDDING_MODEL` | `bedrock:amazon.titan-embed-text-v2:0` | The embedding model of a new knowledge base |
 | `EVOKAI_DOCUMENT_READER` | `none` | Who reads a scanned PDF with text recognition: `azure` (Document Intelligence) or `docling` (a docling-serve of your own), when the application's profile allows it ([knowledge](knowledge.md#formats)) |
