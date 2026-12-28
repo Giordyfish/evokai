@@ -165,6 +165,11 @@ jobs:
             clients/typescript/package-lock.json
             clients/ui/package-lock.json
       - run: scripts/ci.sh ui
+      # Charts, diagrams, tables and cards read at every width, in the engines of Chrome and Safari.
+      - name: Every drawing at every width
+        if: matrix.node == '22'
+        working-directory: clients/ui
+        run: npx playwright install --with-deps chromium webkit && node e2e/drawings.mjs test-results/drawings chromium,webkit
 
   console:
     name: Admin console

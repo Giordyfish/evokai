@@ -8,6 +8,36 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
+### Added
+
+- Chat component: the value under the pointer, the finger or the arrow keys on a line, area or column chart; the passage
+  of a source over its number in the answer, on hover and keyboard focus. A step that failed and then worked says that it
+  was tried again (`data-status="retried"`).
+- Every chart, diagram, table and card of the chat is checked at 39 widths and three text sizes, in the engines of
+  Chrome and Safari: no text over another, cut or outside (`clients/ui/e2e/drawings.mjs`).
+
+### Changed
+
+- Chat component, charts: each text is measured and placed where it fits, or left out, so a chart reads at every width.
+  The latest value is in large type over the plot with its change since the first; columns with long names are drawn as
+  rows; figures are grouped from the thousands on in every language (1.440). What to do: nothing.
+- Chat component, steps: with `steps="compact"` they are a thread with an icon and a time each, open while the agent
+  works and then one line («3 steps in 8 s»). Client tools are part of it. The three dots of an answer that has not
+  started are now «Thinking» with the seconds. What to do: check your own styles for the parts `thinking` and `tool`.
+- Chat component, sources: closed under the answer, one line with their numbers. Questions and confirmations are
+  redrawn; an answered question keeps only what was chosen. What to do: nothing.
+- Chat component, menu: «Shrink to a window» (was «Float over the page») and «Shrink to the icon», which takes the place
+  of the header's minimize button; voice mode keeps its own. What to do: if you style or press the part
+  `minimize-button` outside voice mode, use `small-menu-item`.
+- Chat component, size: the build checks the whole chat, components and client, against 150 KB with gzip (113 KB today,
+  4.4 KB more than 0.16.0).
+
+### Fixed
+
+- Chat component: the assistant's name no longer shows as a browser tooltip over the whole panel.
+
 ## [0.16.0] - 2026-12-27
 
 ### Added

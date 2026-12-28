@@ -50,6 +50,13 @@ const I = {
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   down: <path d="M6 9l6 6 6-6" />,
   chat: <path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z" />,
+  search: <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5L16 16" />,
+  code: <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" />,
+  page: <path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 9h18M7 13h7M7 16.5h4" />,
+  point: <path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3M12 9.5v5M9.5 12h5" />,
+  spark: <path d="M12 3l2 6.5 6.5 2.5-6.5 2.5L12 21l-2-6.5L3.5 12 10 9.5z" />,
+  go: <path d="M5 12h14M13 6l6 6-6 6" />,
+  mini: <path d="M5 19h14" />,
   chart: <path d="M3 3v18h18M7 16v-3M12 16V8M17 16v-6" />,
   clip: <path d="M20 11l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17a2 2 0 0 1-3-3l7.5-7.5" />,
   // Files the agent made: a page with a folded corner and what is on it, slides on a stand, a picture.

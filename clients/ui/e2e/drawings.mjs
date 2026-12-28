@@ -1,0 +1,49 @@
+// Every drawing of the chat (demo/cases.ts) at every width from a small phone to a wide panel, at three text
+// sizes: no text over another, cut or outside. This is what keeps a chart readable whatever the data.
+//
+//   node e2e/drawings.mjs [screenshots folder] [chromium,webkit]      (the CI runs both engines)
+import { mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import * as engines from 'playwright'
+import { createServer } from 'vite'
+import { audit } from './audit.mjs'
+
+const out = process.argv[2] ?? 'test-results/drawings'
+mkdirSync(out, { recursive: true })
+const server = await createServer({ configFile: fileURLToPath(new URL('../demo/vite.config.ts', import.meta.url)), server: { port: 5177, strictPort: false }, logLevel: 'error' })
+await server.listen()
+const widths = Array.from({ length: 39 }, (_, i) => 240 + i * 18)
+const seen = new Map()
+let texts = 0
+await Promise.all(
+  (process.argv[3] ?? 'chromium').split(',').map(async (name) => {
+    const browser = await engines[name].launch()
+    const p = await browser.newPage({ viewport: { width: 1000, height: 900 }, reducedMotion: 'reduce' })
+    p.on('pageerror', (e) => seen.set(`${name}: ${e}`, ''))
+    await p.goto(`${server.resolvedUrls.local[0]}drawings.html`)
+    await p.waitForFunction(() => window.draw)
+    await p.evaluate(`window.audit = ${audit}`)
+    for (const font of [16, 20, 24])
+      for (const w of widths) {
+        const r = await p.evaluate(
+          async ([w, font]) => {
+            window.draw(w, font)
+            for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r))
+            const at = document.getElementById('at').shadowRoot.querySelector('.msg')
+            return [...at.children].map((el) => ({ ...window.audit(el), what: el.querySelector('.vt,.q,.ct')?.textContent ?? el.className }))
+          },
+          [w, font],
+        )
+        for (const x of r) {
+          texts += x.texts
+          for (const y of x.wrong) seen.set(`${name} ${x.what}: ${y}`, [...(seen.get(`${name} ${x.what}: ${y}`) || []), `${w}/${font}`])
+        }
+        if (font === 16 && [240, 330, 402, 708].includes(w)) await p.screenshot({ path: `${out}/${name}-${w}.png`, fullPage: true })
+      }
+    await browser.close()
+  }),
+)
+await server.close()
+for (const [k, v] of seen) console.log(`BAD  ${k}  (${v.length} times, ${v.slice(0, 4).join(' ')})`)
+console.log(`${texts} texts measured, ${seen.size} problems`)
+process.exit(seen.size ? 1 : 0)
