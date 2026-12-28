@@ -54,10 +54,11 @@ export function CapabilityRows(p: {
           </p>
         ) : null}
         {on && !x.inert ? (
-          <Field label={t('ag.capSettings', { name: said?.name ?? x.name })} hint={t('ag.capSettingsHint')}>
+          <Field label={t('ag.capSettings', { name: x.name })} hint={t('ag.capSettingsHint')}>
             <textarea
               class="in mono"
               rows={3}
+              style="min-height:84px"
               readOnly={p.disabled}
               value={JSON.stringify(use?.config ?? {}, null, 2)}
               onChange={(e) => {

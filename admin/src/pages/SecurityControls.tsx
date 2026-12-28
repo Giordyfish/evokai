@@ -59,7 +59,7 @@ export function SecurityControls(p: {
         key={c.id}
         name={label}
         code={c.id}
-        help={[t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) }), c.owasp.join(', ')].filter(Boolean).join(' · ')}
+        help={[c.owasp.join(', '), t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })].filter(Boolean).join(' · ')}
         source={origin(r, name)}
         own={r.own !== null}
         above={r.source === 'own' && r.mode !== r.inherited ? t('asec.above', { mode: name(r.inherited) }) : null}

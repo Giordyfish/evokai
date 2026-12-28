@@ -554,27 +554,29 @@ export function Events({ app }: { app: PolicyOwner }) {
           <div class="grid g2" style="margin-top:16px" data-tour="sec-events">
             <Panel title={t('sec.byRule')} actions={<Tag>{tn('sec.nEvents', summary.total)}</Tag>}>
               {top.length ? (
-                <table class="tbl">
-                  <tbody>
-                    {top.map((r) => (
-                      <tr key={`${r.control}/${r.rule}`} data-go onClick={() => setQ({ ...q, control: r.control, rule: r.rule })}>
-                        <td>
-                          <b>{r.rule}</b>
-                          <div class="s">
-                            <code>{r.control}</code>
-                          </div>
-                        </td>
-                        <td style="width:40%">
-                          <Bar value={(r.count / max) * 100} />
-                        </td>
-                        <td class="num">
-                          {r.count}
-                          {r.acted ? <div class="s">{t('sec.actedOn', { n: r.acted })}</div> : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div class="wx">
+                  <table class="tbl">
+                    <tbody>
+                      {top.map((r) => (
+                        <tr key={`${r.control}/${r.rule}`} data-go onClick={() => setQ({ ...q, control: r.control, rule: r.rule })}>
+                          <td>
+                            <b>{r.rule}</b>
+                            <div class="s">
+                              <code>{r.control}</code>
+                            </div>
+                          </td>
+                          <td style="width:40%">
+                            <Bar value={(r.count / max) * 100} />
+                          </td>
+                          <td class="num">
+                            {r.count}
+                            {r.acted ? <div class="s">{t('sec.actedOn', { n: r.acted })}</div> : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : (
                 <Empty k="ember">
                   <b>{t('sec.nothing')}</b>
