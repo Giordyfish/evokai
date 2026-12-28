@@ -96,19 +96,13 @@ def test_the_kill_switch_wins_over_locks() -> None:
 
 def test_every_control_says_which_settings_it_reads() -> None:
     assert set(CONTROL_SETTINGS) == CONTROL_IDS
-    for paths in CONTROL_SETTINGS.values():
-        for path in paths:
-            model: Any = SecurityPolicy
-            for key in path.split("."):
-                field = model.model_fields[key]
-                model = next(
-                    (
-                        a
-                        for a in getattr(field.annotation, "__args__", ())
-                        if hasattr(a, "model_fields")
-                    ),
-                    None,
-                )
+    known = SecurityPolicy.model_json_schema()
+    for path in {p for paths in CONTROL_SETTINGS.values() for p in paths}:
+        group, _, name = path.partition(".")
+        assert group in known["properties"], path
+        if name:
+            model = {"tools": "ToolSettings", "abuse": "AbuseSettings"}[group]
+            assert name in known["$defs"][model]["properties"], path
 
 
 @pytest.mark.parametrize("control", ["pii.model", "pii.history", "pii.logs", "pii.browser"])
