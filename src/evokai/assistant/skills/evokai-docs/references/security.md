@@ -232,6 +232,55 @@ first one set, from the most specific scope: the agent's mode for that control, 
 mode for that control, the application's `mode`, the default. So `mode: monitor` on an application turns its
 enforced defaults to monitor too; set a control in `modes` to keep it enforced.
 
+An agent inherits its application's policy and changes only what it sets. What it sets **wins, also when it is looser**:
+with `input.injection: enforce` on the application and `off` on the agent, the control is off for that agent. Settings
+follow the same order, field by field, and **a list replaces the inherited one**, it does not add to it: an agent with
+its own `links.allow` no longer has the application's domains.
+
+### Locked controls
+
+`locked` lists the controls that agents may only make stricter (`"*"` for every one):
+
+```yaml
+application:
+  security:
+    modes: {input.injection: enforce, pii.model: enforce}
+    locked: [input.injection, pii.model]
+```
+
+- **Mode.** The stricter of the application's and the agent's. An agent may still raise a locked control.
+- **Settings.** A lock also holds the settings its control reads, or an agent could empty it with `pii.allow` or a high
+  threshold. The agent's values are not read, except where they can only tighten: `tools.deny`, `tools.confirm` and
+  `scope.deny` add to the application's lists; `tools.allow`, `tools.egress_allow` and `links.allow` keep only the
+  entries the application's list covers (all of them when it sets none; when nothing is covered, nothing is allowed);
+  a threshold or a limit applies when it is lower.
+- The four `pii.*` controls and `memory.write` read the same settings: locking one holds them all.
+- The system policy may have `locked` too: its locks add to each application's and bind agents, not applications (what
+  an application may not lower is a [minimum mode](#the-system-policy)). `locked` in an agent's own policy, or a
+  gateway's, does nothing.
+- A looser agent still saves and runs: the lock wins at every turn. `GET /v1/admin/security` lists what has no effect,
+  or not in full, in the agent's `ignored`.
+
+| Locked control | Settings it holds |
+|---|---|
+| `input.injection` | `injection`, `untrusted` |
+| `input.moderation` | `moderation`, `untrusted` |
+| `input.size` | `input` |
+| `untrusted.spotlight` | `untrusted` |
+| `untrusted.injection` | `untrusted`, `injection` |
+| `pii.*`, `memory.write` | `pii` |
+| `output.links` | `links` |
+| `scope` | `scope`, `untrusted` |
+| `tools.policy` | `tools.allow`, `tools.deny`, `tools.confirm` |
+| `tools.rate` | `tools.rate_per_minute` |
+| `tools.egress` | `tools.egress_allow`, `tools.egress_tools` |
+| `tools.loop` | `tools.loop_threshold` |
+| `turn.budget` | `tools.max_calls_per_turn`, `tools.max_tokens_per_turn` |
+| `abuse.rate`, `abuse.concurrency`, `abuse.length` | their limits in `abuse` |
+| the others | none: only the mode |
+
+### Where a policy is written
+
 In the application YAML (or `security` in `EVOKAI_BOOTSTRAP_APPS`; when the key is present the file is the source of
 truth at every start):
 
@@ -275,7 +324,9 @@ agents:
 ```
 
 Admin API (admin key or a console login): `GET /v1/admin/security` (the policy, what applies, the controls with their
-OWASP ids, each agent's own policy), `PUT /v1/admin/security` (replace the application's policy; 400 on an unknown
+OWASP ids, each agent's own policy; `effective.sources` and each agent's `sources` say which scope decided a mode:
+`default`, `system`, `application` or `agent`; `effective.locked` the locked controls; each agent's `inherited` the
+modes it would have without its own policy, `ignored` what a lock or a system minimum leaves without effect), `PUT /v1/admin/security` (replace the application's policy; 400 on an unknown
 control or setting), `GET /v1/admin/security/events` (filters `control` (a prefix ending in `.` works), `rule`,
 `action`, `severity`, `agent`, `subject`, `from`, `to`; pages with `before`), `GET /v1/admin/security/summary`
 (counts by rule, control, action, severity). An agent's own policy is the `security` field of its definition
@@ -301,6 +352,7 @@ and `data_protection`). It can only make things stricter:
 - **Default settings** (personal data types, scope deny lists, limits, the classifier...). They are read before the
   application's and the agent's: **defaults, not floors**. An application that sets its own `scope.deny` replaces the
   system's list, it does not add to it. What must hold everywhere is a minimum mode, not a setting.
+- **Locked controls** ([above](#locked-controls)), added to each application's: no agent may loosen them.
 
 Only the deployment's owners see and change it: the operator key, or a console login that owns every application
 (single sign-on role `owner` on `*`). That is the role that already creates applications and manages sign-in; an

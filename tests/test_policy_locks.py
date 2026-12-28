@@ -237,3 +237,10 @@ async def test_the_system_policy_locks_every_applications_agents(env: Env) -> No
     assert r.json()["effective"]["locked"] == ["scope"]
     view = (await env.client.get(f"{ADMIN}/security", headers=_adm(env))).json()
     assert view["effective"]["locked"] == ["scope"] and "locked" not in (view["policy"] or {})
+
+
+def test_a_lock_changes_nothing_where_there_is_no_agent() -> None:
+    # A gateway, or a turn of an agent without its own policy.
+    policy = {"modes": {"pii.model": "enforce"}, "gateway": {"action": "mask"}}
+    plain, locked = resolve(policy), resolve({**policy, "locked": ["*"]})
+    assert (locked.modes, locked.settings) == (plain.modes, plain.settings)
