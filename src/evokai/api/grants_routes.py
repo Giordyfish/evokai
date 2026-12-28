@@ -59,7 +59,8 @@ def capability_items(
     Returns:
         One item per capability: ``group``, ``offered`` (by the deployment), ``installed``,
         ``credentials`` (the provider whose keys the application sets), ``missingCredentials``,
-        ``host``, ``wiring`` and the agents that turn it on.
+        ``host``, ``wiring``, ``inert`` (turning it on changes nothing) and the agents that
+        turn it on.
     """
     from evokai import capabilities as caps
     from evokai.capabilities.catalog import ENTRIES
@@ -86,6 +87,7 @@ def capability_items(
                 missingCredentials=caps.missing_credentials(e.id, stored=stored),
                 host=e.host,
                 wiring=e.wiring or None,
+                inert=e.inert or None,
                 usedBy=sorted(
                     a.name
                     for a in agents

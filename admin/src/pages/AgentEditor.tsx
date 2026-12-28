@@ -7,34 +7,36 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { DiscardBtn, useUnsaved } from '../unsaved'
 
-import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SkillInfo } from '@client/core/types'
+import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SecurityPolicy, SecurityView, SkillInfo } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { type Fit, fitBadge, fitReasons } from '../fit'
 import { agentInherits, WaitPhrasesForm } from '../waitPhrases'
 import { ago, day, modelName } from '../format'
-import { capabilityItems, capabilityUsable, channelGranted, builtinGranted, clientGranted, codeGranted, grantedModels, attachmentsGranted, openaiConfirmGranted, knowledgeGranted, modelLevel, normalizeModel, serverGranted, skillGranted, toolGranted } from '../grants'
+import { channelGranted, builtinGranted, clientGranted, codeGranted, grantedModels, attachmentsGranted, openaiConfirmGranted, knowledgeGranted, isSafety, modelLevel, normalizeModel, serverGranted, skillGranted, toolGranted } from '../grants'
 import { done, sparkle, toast } from '../magic'
 import { Orb } from '../orb'
 import { Pane, Panes, Part, TopActions, TopInfo } from '../panes'
 import { Menu, type MenuItem, Pick, Tip } from '../pop'
-import { appHref, go, setTitle, useConsole, useLoad } from '../state'
+import { appHref, go, parseRoute, setTitle, useConsole, useLoad } from '../state'
 import { rulesOf, toRow, type RuleRow } from '../askRules'
 import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
 import { Btn, DevNote, Field, Icon, Panel, StatusTag, Switch, Tag } from '../ui'
+import { AgentSecurity, SecuritySummary } from './AgentSecurity'
+import { CapabilityRows } from './CapabilityRows'
 import { Loads } from './common'
 import { useNaming } from './Naming'
 import { CasesBar, Instructions, Try } from './studio'
 import { MAX_DESCRIPTION, descriptionProblem } from '../naming'
 import { RulesEditor } from './AskRules'
 import { ParamsForm } from './ModuleParams'
-import { capDescription } from '../capabilityText'
+import { inheritedOf, parseSettings, policyText, sameJson, summarise } from '../agentSecurity'
 import { hasLegacyLabels, isLegacy, withSyntax } from '../templates'
 import { t, tn, type TextKey } from '../i18n'
 
 const BUILTIN_KINDS = ['web_search', 'web_fetch', 'code_execution', 'image_generation', 'file_search', 'mcp_server', 'memory']
 const STORING_KINDS = ['file_search', 'memory']
 
-type Sec = 'ins' | 'ch' | 'mod' | 'model' | 'tools' | 'skills' | 'kb' | 'voice' | 'out' | 'ver'
+type Sec = 'sec' | 'ins' | 'ch' | 'mod' | 'model' | 'tools' | 'skills' | 'kb' | 'voice' | 'out' | 'ver'
 const SECTION_FIELDS: Record<Sec, Array<keyof AgentDef>> = {
   ins: ['name', 'title', 'instructions'],
   ch: ['channels', 'a2a'],
@@ -43,6 +45,7 @@ const SECTION_FIELDS: Record<Sec, Array<keyof AgentDef>> = {
   tools: ['mcp_servers', 'client_tools', 'ask_rules', 'attachments', 'show_tool_args'],
   skills: ['skills', 'preload_skills'],
   kb: ['knowledge', 'code', 'capabilities', 'subagents'],
+  sec: ['security', 'capabilities'],
   voice: ['voice'],
   out: ['output_schema'],
   ver: [],
@@ -70,7 +73,7 @@ const blank = (): AgentDef => ({
   max_tool_calls_per_turn: 6,
 })
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const same = sameJson
 
 /** What changed between two definitions, in words. */
 function changes(prev: AgentDef | undefined, next: AgentDef): string {
@@ -90,6 +93,8 @@ interface Data {
   prompts: PromptVersion[]
   /** The application, for what an agent inherits (its output cap). */
   application: Application
+  /** The application's security policy and what it gives its agents. */
+  security: SecurityView
   /** The agent as listed: its stable id, description and who saved its active version (none when new). */
   item: AgentItem | undefined
   /** The names of the application's agents (a rename must pick a free one). */
@@ -101,7 +106,7 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
   setTitle(isNew ? t('ag.new') : name, t('tab.agents'), app.name)
   const api = forApp(app.id)
   const load = useLoad<Data>(async () => {
-    const [versions, grants, servers, skills, keys, bases, prompts, application, agents] = await Promise.all([
+    const [versions, grants, servers, skills, keys, bases, prompts, application, agents, security] = await Promise.all([
       isNew ? Promise.resolve([] as AgentVersion[]) : api.admin.agents.versions(name),
       api.admin.grants.get(),
       api.admin.mcpServers.list(),
@@ -111,10 +116,11 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
       api.admin.prompts.list(),
       api.admin.application.get(),
       api.admin.agents.list(),
+      api.admin.security.get(),
     ])
     const item = isNew ? undefined : agents.find((a) => a.name === name || a.id === name)
     const names = agents.map((a) => a.name)
-    return { versions, grants, servers, skills, bases, prompts, application, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
+    return { versions, grants, servers, skills, bases, prompts, application, security, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
   }, [app.id, name])
   return (
     <Loads load={load} what={isNew ? t('what.newAgent') : name}>
@@ -173,15 +179,16 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   const savedDescription = data.item?.description ?? ''
   const [description, setDescription] = useState(savedDescription)
   const naming = useNaming()
-  const [sec, setSec] = useState<Sec>('ins')
+  const [sec, setSec] = useState<Sec>(() => (parseRoute().q.get('sec') as Sec | null) ?? 'ins')
   const [saving, setSaving] = useState(false)
   const [problems, setProblems] = useState<string | null>(null)
   const [schemaText, setSchemaText] = useState(draft.output_schema ? JSON.stringify(draft.output_schema, null, 2) : '')
   const [settingsText, setSettingsText] = useState(JSON.stringify(draft.model_settings ?? {}, null, 2))
+  const [securityText, setSecurityText] = useState(() => policyText(draft.security))
   const [askRows, setAskRows] = useState<RuleRow[]>((draft.ask_rules ?? []).map(toRow))
   const [toolRows, setToolRows] = useState<ClientToolRow[]>(((draft.client_tools?.custom ?? []) as ClientTool[]).map(toolRow))
   /** The text editors as they opened, to tell an unsaved change from what is saved. */
-  const [opened] = useState(() => ({ schemaText, settingsText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows) }))
+  const [opened] = useState(() => ({ schemaText, settingsText, securityText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows) }))
   const toolIssues = toolProblems(toolRows)
   /** The tools rules can name (as last listed), and whether each changes data. */
   const ruleTools = data.servers.flatMap((s) =>
@@ -189,6 +196,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   )
   const g = data.grants
   const perm = appHref(app.slug, 'perms')
+  const can = app.role !== 'viewer'
   const set = (patch: Partial<AgentDef>) => setDraft({ ...draft, ...patch })
   const server = (draft.channels ?? ['browser']).includes('server')
   const browser = (draft.channels ?? ['browser']).includes('browser')
@@ -205,21 +213,25 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   }
   const vnum = data.versions.length
   const liveIndex = live ? data.versions.length - data.versions.indexOf(live) : 0
+  /** The capabilities a section shows: the safety ones in Security, the others in Knowledge. */
+  const capsOf = (d: AgentDef, safety: boolean) => Object.fromEntries(Object.entries(d.capabilities ?? {}).filter(([k]) => isSafety(k) === safety))
   const dirty = (s: Sec) =>
-    SECTION_FIELDS[s].some((k) => !same(draft[k], base[k])) || (s === 'ins' && description.trim() !== savedDescription.trim())
+    SECTION_FIELDS[s].some((k) => (k === 'capabilities' ? !same(capsOf(draft, s === 'sec'), capsOf(base, s === 'sec')) : !same(draft[k], base[k]))) || (s === 'ins' && description.trim() !== savedDescription.trim())
   const secs: Array<[Sec, string]> = (
-    ['ins', 'model', 'tools', 'kb', 'skills', 'mod', 'ch', ...(browser ? ['voice'] : []), ...(server ? ['out'] : []), ...(isNew ? [] : ['ver'])] as Sec[]
+    ['ins', 'model', 'tools', 'kb', 'skills', 'mod', 'ch', 'sec', ...(browser ? ['voice'] : []), ...(server ? ['out'] : []), ...(isNew ? [] : ['ver'])] as Sec[]
   ).map((k) => [k, t(`ag.sec.${k}`)])
   const unsaved = secs.filter(([k]) => dirty(k)).length
   const textsChanged =
     schemaText !== opened.schemaText ||
     settingsText !== opened.settingsText ||
+    securityText !== opened.securityText ||
     JSON.stringify(askRows) !== opened.askRows ||
     JSON.stringify(toolRows) !== opened.toolRows
   const discard = () => {
     setDraft(base)
     setSchemaText(opened.schemaText)
     setSettingsText(opened.settingsText)
+    setSecurityText(opened.securityText)
     setAskRows(JSON.parse(opened.askRows) as RuleRow[])
     setToolRows(JSON.parse(opened.toolRows) as ClientToolRow[])
     setProblems(null)
@@ -277,6 +289,11 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     if (described) {
       setProblems(described)
       setSec('ins')
+      return false
+    }
+    if (parseSettings(securityText) === null) {
+      setProblems(t('sec.settingsInvalid'))
+      setSec('sec')
       return false
     }
     setSaving(true)
@@ -1062,76 +1079,22 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
         <p class="hint" style="margin:0 0 14px">
           {t('ag.capsNote')}
         </p>
-        {(() => {
-          const items = capabilityItems(g).filter((x) => x.value === true)
-          if (!items.length) return <p class="hint">{t('ag.capsNone')}</p>
-          const uses = draft.capabilities ?? {}
-          return items.map((x) => {
-            const ok = capabilityUsable(x)
-            const use = uses[x.name]
-            const on = !!use?.enabled
-            return (
-              <div key={x.name}>
-                {row(
-                  <code>{x.name}</code>,
-                  capDescription(x),
-                  ok ? (
-                    <Switch
-                      on={on}
-                      aria={x.name}
-                      onChange={(v) => set({ capabilities: { ...uses, [x.name]: { enabled: v, config: use?.config ?? {} } } })}
-                    />
-                  ) : (
-                    locked
-                  ),
-                  !ok,
-                )}
-                {on && use?.config?.acts_as === 'application' ? (
-                  <p style="margin:4px 0 8px">
-                    <Tag tone="warn" dot>
-                      {t('ag.capActsAsApplication')}
-                    </Tag>
-                  </p>
-                ) : null}
-                {on ? (
-                  <Field label={t('ag.capSettings', { name: x.name })} hint={t('ag.capSettingsHint')}>
-                    <textarea
-                      class="in mono"
-                      rows={3}
-                      value={JSON.stringify(use?.config ?? {}, null, 2)}
-                      onChange={(e) => {
-                        try {
-                          const config = JSON.parse(e.currentTarget.value || '{}') as Record<string, unknown>
-                          set({ capabilities: { ...uses, [x.name]: { enabled: true, config } } })
-                        } catch {
-                          toast(t('ag.capSettingsBad'), x.name, null)
-                        }
-                      }}
-                    />
-                  </Field>
-                ) : null}
-                {on && x.name === 'subagents' ? (
-                  <Field label={t('ag.subagents')} hint={t('ag.subagentsHint')}>
-                    <input
-                      class="in mono"
-                      value={(draft.subagents ?? []).join(', ')}
-                      onChange={(e) =>
-                        set({
-                          subagents: e.currentTarget.value
-                            .split(',')
-                            .map((v) => v.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                    />
-                  </Field>
-                ) : null}
-              </div>
-            )
-          })
-        })()}
+        <CapabilityRows view={g} draft={draft} set={set} safety={false} locked={locked} none={t('ag.capsNone')} />
       </Panel>
       </>
+    ),
+    sec: (
+      <AgentSecurity
+        slug={app.slug}
+        view={data.security}
+        grants={g}
+        draft={draft}
+        set={set}
+        text={securityText}
+        setText={setSecurityText}
+        canEdit={can}
+        locked={locked}
+      />
     ),
     voice: (
       <Panel title={t('ag.sec.voice')}>
@@ -1260,7 +1223,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       {ok || on ? <Switch on={on} disabled={!can} aria={key} onChange={onChange} /> : locked}
     </div>
   )
-  const can = app.role !== 'viewer'
   const modelId = (n: string) => (n.startsWith('bedrock:') ? n.slice(8) : n)
   const primaries = granted.filter((x) => x.level === 'any').map((x) => modelId(x.name))
   const models = draft.model && !primaries.some((x) => normalizeModel(x) === normalizeModel(draft.model)) ? [draft.model, ...primaries] : primaries
@@ -1311,7 +1273,14 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           label={isNew ? t('ag.new') : base.name}
           cls="docpane"
           head={
-            <nav class="sectabs" aria-label={t('ag.sections')} data-tour="agent-sections">
+            <div class="secpick" data-tour="agent-sections">
+            <Pick
+              label={t('ag.sections')}
+              value={sec}
+              options={secs.map(([k, l]) => ({ value: k, label: l, note: dirty(k) ? t('ag.unsavedTitle') : undefined }))}
+              onChange={setSec}
+            />
+            <nav class="sectabs" aria-label={t('ag.sections')}>
               {secs.map(([k, l]) => (
                 <button key={k} type="button" aria-current={k === sec ? 'true' : undefined} onClick={() => setSec(k)}>
                   {l}
@@ -1319,6 +1288,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
                 </button>
               ))}
             </nav>
+            </div>
           }
         >
           {problems ? (
@@ -1382,6 +1352,9 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             {MESSAGING.filter((x) => channelGranted(g, x) || (draft.channels ?? []).includes(x)).map((x) =>
               quick(x, t(`ag.channel.${x}` as TextKey), null, (draft.channels ?? []).includes(x), channelGranted(g, x), (v) => toggleChannel(x, v)),
             )}
+          </Part>
+          <Part title={t('ag.sec.sec')} aside={go2('sec', t('st.more'))}>
+            <SecuritySummary sum={summarise(data.security.controls, inheritedOf(data.security), draft.security as SecurityPolicy | null)} />
           </Part>
           {live ? (
             <Part title={t('ag.versions')} aside={go2('ver', t('st.more'))}>

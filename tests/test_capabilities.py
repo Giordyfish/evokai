@@ -627,6 +627,12 @@ async def test_the_grant_view_names_the_lite_image(env: Env, monkeypatch: Any) -
     assert item["installed"] is False and item["notInstalled"] == "lite"
 
 
+def test_a_capability_that_does_nothing_is_marked() -> None:
+    inert = {e.id for e in ENTRIES if e.inert}
+    never = {e.id for e in ENTRIES if e.wiring.startswith("never built")}
+    assert never and inert == never | {"output_guardrail"}
+
+
 def test_the_console_says_every_capability_in_english_and_italian() -> None:
     # The service sends the catalog's English; the console's dictionaries hold each text in both
     # languages, keyed by the id, so a new capability without its Italian shows up here.

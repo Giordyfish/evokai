@@ -1,5 +1,5 @@
 import type { GrantView } from '@client/core/types'
-import { clientGranted, grantedModels, modelLevel, normalizeModel, toolGranted } from '../src/grants'
+import { capabilityOffered, capabilityRows, clientGranted, grantedModels, modelLevel, normalizeModel, toolGranted } from '../src/grants'
 
 const item = (kind: string, name: string, value: unknown, extra: object = {}) => ({ kind, name, value, default: true, override: value, ...extra })
 
@@ -33,4 +33,28 @@ test('tools follow their server; unknown items follow the default', () => {
   expect(toolGranted(view, 'bookshop', 'order_get')).toBe(true)
   expect(clientGranted(view, 'memory')).toBe(false)
   expect(clientGranted(view, 'chart')).toBe(true)
+})
+
+test('capabilities: the safety ones apart, one that does nothing only where it is on', () => {
+  const caps = {
+    groups: [
+      {
+        id: 'capabilities',
+        items: [
+          item('capability', 'code_mode', true),
+          item('capability', 'tool_guardrail', true),
+          item('capability', 'output_guardrail', true, { inert: true, override: null }),
+          item('capability', 'planning', false),
+        ],
+      },
+    ],
+  } as unknown as GrantView
+  const names = (uses: Record<string, { enabled?: boolean }>, safety: boolean) => capabilityRows(caps, uses, safety).map((x) => x.name)
+  expect(names({}, false)).toEqual(['code_mode'])
+  expect(names({}, true)).toEqual(['tool_guardrail'])
+  expect(names({ output_guardrail: { enabled: true } }, false)).toEqual(['code_mode', 'output_guardrail'])
+  const offered = (extra: object) => capabilityOffered(item('capability', 'output_guardrail', true, { inert: true, override: null, ...extra }) as never)
+  expect(offered({})).toBe(false)
+  expect(offered({ usedBy: ['support'] })).toBe(true)
+  expect(offered({ override: true })).toBe(true)
 })

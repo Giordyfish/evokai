@@ -79,4 +79,14 @@ export function capabilityItems(view: GrantView): GrantItem[] {
 }
 export const capabilityUsable = (x: GrantItem): boolean =>
   x.value === true && x.offered === true && x.installed === true && x.host !== 'local'
+/** The capabilities that guard a run: shown with the agent's security, not among what it can do. */
+export const SAFETY_CAPABILITIES: readonly string[] = ['input_guardrail', 'tool_guardrail', 'prompt_injection_defender', 'detect_loops', 'tool_budgets']
+export const isSafety = (name: string): boolean => SAFETY_CAPABILITIES.includes(name)
+/** The rows of an agent's capabilities, its safety ones or the others. One that does nothing is listed only while the
+ * agent has it on, so that it can be turned off. */
+export function capabilityRows(view: GrantView, uses: Record<string, { enabled?: boolean }>, safety: boolean): GrantItem[] {
+  return capabilityItems(view).filter((x) => isSafety(x.name) === safety && (x.inert ? !!uses[x.name]?.enabled : x.value === true))
+}
+/** Permissions offers a capability that does nothing only where it is already in use, to take it back. */
+export const capabilityOffered = (x: GrantItem): boolean => !x.inert || x.override === true || !!x.usedBy?.length
 export const channelGranted = (view: GrantView, name: string): boolean => flag(group(view, 'channels').find((x) => x.name === name))

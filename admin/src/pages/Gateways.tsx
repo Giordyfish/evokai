@@ -571,7 +571,7 @@ function GatewayPolicy({ g, owner, reload }: { g: Gateway; owner: PolicyOwner; r
     <>
       <GatewaySettings g={g} reload={reload} options={others.data?.providers ?? PROVIDERS} />
       <Loads load={load} what={t('what.securityPolicy')}>
-        {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} onReload={load.reload} />}
+        {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} />}
       </Loads>
       <div class="grid g2" style="margin-top:16px">
         <PolicyHistory api={policy} canEdit={isOwner} onChanged={load.reload} stamp={load.data?.version} />

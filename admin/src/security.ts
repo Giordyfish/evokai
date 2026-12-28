@@ -6,18 +6,19 @@ export const MODES: readonly SecurityMode[] = ['off', 'monitor', 'enforce'] as c
 export const INHERIT = 'default'
 export type Choice = SecurityMode | typeof INHERIT
 
-/** The policy without the modes (the settings edited as JSON). */
+/** The policy without the modes and the locks (the settings edited as JSON). */
 export function settingsOf(policy: SecurityPolicy): Record<string, unknown> {
-  const { mode: _m, modes: _ms, ...rest } = policy as Record<string, unknown>
+  const { mode: _m, modes: _ms, locked: _l, ...rest } = policy as Record<string, unknown>
   return rest
 }
 
-/** The policy to save: the chosen modes plus the settings, empty parts left out. */
-export function policyFrom(base: Choice, modes: Record<string, Choice>, settings: Record<string, unknown>): SecurityPolicy {
+/** The policy to save: the chosen modes and locks plus the settings, empty parts left out. */
+export function policyFrom(base: Choice, modes: Record<string, Choice>, settings: Record<string, unknown>, locked: readonly string[] = []): SecurityPolicy {
   const set = Object.fromEntries(Object.entries(modes).filter(([, v]) => v !== INHERIT)) as Record<string, SecurityMode>
   const out: Record<string, unknown> = { ...settings }
   if (base !== INHERIT) out.mode = base
   if (Object.keys(set).length) out.modes = set
+  if (locked.length) out.locked = [...locked]
   return out as SecurityPolicy
 }
 

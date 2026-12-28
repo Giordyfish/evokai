@@ -1220,6 +1220,8 @@ export interface GrantItem {
   missingCredentials?: string[]
   host?: 'local' | 'workspace' | 'remote' | null
   wiring?: string | null
+  /** Capabilities: turning it on changes nothing (Evokai already does it, or it is never built). */
+  inert?: boolean
   children?: GrantItem[]
 }
 export interface GrantGroup {
@@ -1397,6 +1399,8 @@ export interface SecurityControl {
   /** What enforce does. */
   enforce: string
 }
+/** The scope that decided the mode of a control. */
+export type SecuritySource = 'default' | 'system' | 'application' | 'agent'
 export interface SecurityView {
   /** False when the deployment turned the security layer off (`EVOKAI_GUARD_ENABLED=false`). */
   enabled: boolean
@@ -1404,14 +1408,33 @@ export interface SecurityView {
   policy: SecurityPolicy
   /**
    * What applies to the application (before agent overrides). `floors`: the deployment's system policy's minimum mode
-   * per control (only the controls it raises); the modes already include them.
+   * per control (only the controls it raises); the modes already include them. `sources`: which scope decided each
+   * mode. `locked`: the controls agents may only make stricter, their settings included (the application's locks and the
+   * system policy's together, `*` expanded).
    */
-  effective: { modes: Record<string, SecurityMode>; settings: Record<string, unknown>; floors?: Record<string, SecurityMode> }
+  effective: {
+    modes: Record<string, SecurityMode>
+    settings: Record<string, unknown>
+    floors?: Record<string, SecurityMode>
+    sources?: Record<string, Exclude<SecuritySource, 'agent'>>
+    locked?: string[]
+  }
   /** The number of the application's current policy version (security and data protection together). */
   version?: number
   controls: SecurityControl[]
-  /** Each agent's own policy and the modes that apply to it. */
-  agents: Array<{ name: string; security: SecurityPolicy | null; modes: Record<string, SecurityMode> }>
+  /**
+   * Each agent's own policy and the modes that apply to it. `inherited`: the modes it would have without its own policy.
+   * `sources`: which scope decided each mode. `ignored`: the controls and the settings (`settings.pii.allow`) of its own policy
+   * that a lock or a system minimum leaves without effect, or not in full.
+   */
+  agents: Array<{
+    name: string
+    security: SecurityPolicy | null
+    modes: Record<string, SecurityMode>
+    inherited?: Record<string, SecurityMode>
+    sources?: Record<string, SecuritySource>
+    ignored?: string[]
+  }>
   eventTtlDays: number | null
   defaultEventTtlDays: number | null
   /** The prompt-injection classifiers and whether this deployment can use each (with the reason when not). */

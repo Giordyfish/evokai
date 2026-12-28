@@ -11,6 +11,12 @@ test('the settings are the policy without its modes', () => {
   expect(settingsOf({ mode: 'enforce', modes: { scope: 'off' }, links: { allow: ['example.org'] } })).toEqual({ links: { allow: ['example.org'] } })
 })
 
+test('the locks are kept apart from the settings', () => {
+  const policy = { locked: ['scope'], links: { allow: [] } } as unknown as Parameters<typeof settingsOf>[0]
+  expect(settingsOf(policy)).toEqual({ links: { allow: [] } })
+  expect(policyFrom('default', {}, {}, ['scope'])).toEqual({ locked: ['scope'] })
+})
+
 test('the classifier is read from the settings, the old boolean included', () => {
   expect(classifierIn('{}')).toEqual({ choice: UNSET, maxChars: null, onError: UNSET })
   expect(classifierIn('{"injection": {"classifier": true}}')).toEqual({ choice: 'default', maxChars: null, onError: UNSET })

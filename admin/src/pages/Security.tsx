@@ -18,18 +18,17 @@ import type {
 } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { GATEWAY_CONTROLS } from '../gateway'
+import { aboveAgent, aboveApplication, type Inherited, locksOf, sameJson, summarise, systemLocks } from '../agentSecurity'
 import { appPolicy, type PolicyTestResult, testFailures } from '../policy'
 import { CopyPolicy, PolicyHistory, PolicyTests, TestFailures } from './PolicyTools'
 import {
   CLASSIFIER_CHOICES,
-  type Choice,
   type ClassifierChoice,
   classifierIn,
   GATEWAY_ACTIONS,
   type GatewayAction,
   gatewayActionIn,
   INHERIT,
-  MODES,
   ON_ERROR,
   type OnError,
   policyFrom,
@@ -43,19 +42,14 @@ import { DEFAULT_MIN_SCORE, GATE_MODES, type GateMode } from '../redteam'
 import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { SecuritySummary } from './AgentSecurity'
 import { Loads } from './common'
+import { controlText, modeTone, SecurityControls } from './SecurityControls'
 import { has, num, t, tn, type TextKey } from '../i18n'
-
-/** A control's label or enforce text in the console's language; the service's English for a control it does not know yet. */
-const controlText = (kind: 'ctl' | 'ctlx', id: string, fallback: string): string => {
-  const key = `${kind}.${id}`
-  return has(key) ? t(key) : fallback
-}
 
 /** A classifier choice as people read it (terms of art such as Bedrock Guardrails stay as they are). */
 const classifierName = (c: string): string => (has(`sec.clf.n.${c}`) ? t(`sec.clf.n.${c}` as TextKey) : c)
 
-const modeTone = (m: SecurityMode): Tone => (m === 'enforce' ? 'ok' : m === 'monitor' ? 'gold' : '')
 const actionTone = (a: string): Tone => (a === 'blocked' ? 'bad' : a === 'logged' ? '' : 'vi')
 const sevTone = (s: string): Tone => (s === 'high' ? 'bad' : s === 'medium' ? 'warn' : '')
 const ACTIONS = ['blocked', 'redacted', 'removed', 'tokenized', 'logged'] as const
@@ -80,7 +74,7 @@ export function Security({ app }: { app: ConsoleApplication }) {
   return (
     <>
       <Loads load={load} what={t('what.securityPolicy')}>
-        {(view) => <Policy key={JSON.stringify(view.policy)} app={app} view={view} onSaved={(v) => load.set(v)} onReload={load.reload} />}
+        {(view) => <Policy key={JSON.stringify(view.policy)} app={app} view={view} onSaved={(v) => load.set(v)} />}
       </Loads>
       <div class="grid g2" style="margin-top:16px">
         <PolicyHistory api={policy} canEdit={owner} onChanged={load.reload} stamp={load.data?.version} />
@@ -179,59 +173,8 @@ function GateForm({ app, a, reload }: { app: ConsoleApplication; a: Application;
   )
 }
 
-/** An agent's own policy, edited as JSON; saving stores a new version of the agent. */
 /** Whose policy a page edits: an application, or a gateway (stored as an application row, `src/gateway.ts`). */
 export type PolicyOwner = Pick<ConsoleApplication, 'id' | 'slug' | 'name' | 'role'>
-
-function AgentPolicy(p: { app: PolicyOwner; name: string; policy: SecurityPolicy | null; onSaved: () => Promise<void> }) {
-  const [open, setOpen] = useState(false)
-  const [text, setText] = useState(JSON.stringify(p.policy ?? {}, null, 2))
-  const [busy, setBusy] = useState(false)
-  if (!open)
-    return (
-      <Btn sm kind="ghost" onClick={() => setOpen(true)}>
-        {t('sec.editPolicy')}
-      </Btn>
-    )
-  const save = async () => {
-    let policy: SecurityPolicy | null
-    try {
-      const parsed = text.trim() ? (JSON.parse(text) as SecurityPolicy) : {}
-      policy = Object.keys(parsed).length ? parsed : null
-    } catch {
-      toast(t('sec.notSaved'), t('sec.policyInvalid'), null)
-      return
-    }
-    setBusy(true)
-    try {
-      const api = forApp(p.app.id)
-      const def = (await api.admin.agents.list()).find((a) => a.name === p.name)
-      if (!def) throw new Error(t('sec.agentGone', { name: p.name }))
-      const { version: _v, ...rest } = def
-      const r = await api.admin.agents.put({ ...rest, security: policy })
-      toast(t(r.created ? 'sec.agentSaved' : 'sec.nothingNew'), r.created ? t('sec.newConvos') : p.name)
-      setOpen(false)
-      await p.onSaved()
-    } catch (err) {
-      toast(t('sec.notSaved'), describe(err), null)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div style="margin-top:8px">
-      <textarea class="in" style="min-height:120px" value={text} spellcheck={false} onInput={(e) => setText(e.currentTarget.value)} />
-      <div style="display:flex;gap:8px;margin-top:6px">
-        <Btn sm kind="pri" busy={busy ? t('common.saving') : false} onClick={() => void save()}>
-          {t('sec.saveName', { name: p.name })}
-        </Btn>
-        <Btn sm kind="ghost" onClick={() => setOpen(false)}>
-          {t('common.cancel')}
-        </Btn>
-      </div>
-    </div>
-  )
-}
 
 /**
  * The policy's controls and settings, saved as a new version. On a gateway only the controls a gateway runs are listed
@@ -241,30 +184,26 @@ export function Policy({
   app,
   view,
   onSaved,
-  onReload,
   gateway = false,
 }: {
   app: PolicyOwner
   view: SecurityView
   onSaved: (v: SecurityView) => void
-  onReload: () => Promise<void>
   gateway?: boolean
 }) {
   const controls = gateway ? view.controls.filter((c) => (GATEWAY_CONTROLS as readonly string[]).includes(c.id)) : view.controls
-  const [base, setBase] = useState<Choice>(view.policy.mode ?? INHERIT)
-  const [modes, setModes] = useState<Record<string, Choice>>({ ...(view.policy.modes ?? {}) })
+  /** The modes and the locks as edited; the settings are the JSON below, the one source of what is saved for them. */
+  const saved = policyFrom(view.policy.mode ?? INHERIT, view.policy.modes ?? {}, {}, locksOf(view.policy))
+  const [chosen, setChosen] = useState<SecurityPolicy | null>(saved)
   const [json, setJson] = useState(JSON.stringify(settingsOf(view.policy), null, 2))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [failures, setFailures] = useState<PolicyTestResult[] | null>(null)
-  const floors = view.effective.floors ?? {}
   const savedJson = JSON.stringify(settingsOf(view.policy), null, 2)
-  const savedModes = JSON.stringify(view.policy.modes ?? {})
-  const changed = base !== (view.policy.mode ?? INHERIT) || JSON.stringify(modes) !== savedModes || json !== savedJson
+  const changed = !sameJson(chosen ?? {}, saved) || json !== savedJson
   const discard = () => {
-    setBase(view.policy.mode ?? INHERIT)
-    setModes({ ...(view.policy.modes ?? {}) })
+    setChosen(saved)
     setJson(savedJson)
     setError(null)
     setFailures(null)
@@ -287,7 +226,7 @@ export function Policy({
       if (note.trim()) q.set('note', note.trim())
       if (force) q.set('force', 'true')
       const query = q.toString()
-      const v = await adminJson<SecurityView>(app.id, 'PUT', `/v1/admin/security${query ? `?${query}` : ''}`, policyFrom(base, modes, settings))
+      const v = await adminJson<SecurityView>(app.id, 'PUT', `/v1/admin/security${query ? `?${query}` : ''}`, policyFrom(chosen?.mode ?? INHERIT, chosen?.modes ?? {}, settings, locksOf(chosen)))
       sparkle(btn)
       done(btn)
       setFailures(null)
@@ -304,6 +243,9 @@ export function Policy({
     }
   }
   useUnsaved(changed, { label: gateway ? t('gw.tab.policy') : t('tab.security'), save: () => save(null), discard })
+
+  /** What the agents would get from the choices on this page, saved or not. */
+  const below = aboveAgent(controls, view.effective.floors, chosen, systemLocks(view))
 
   return (
     <>
@@ -326,64 +268,17 @@ export function Policy({
         </p>
       ) : null}
       {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
-      <Panel
-        tour="sec-controls"
-        title={t('sec.controls')}
-        actions={
-          <span style="display:flex;gap:8px;align-items:center">
-            <span class="hint" style="margin:0">{t('sec.everyControl')}</span>
-            <Seg options={[INHERIT, ...MODES] as const} value={base} onChange={setBase} labels={{ [INHERIT]: t('sec.defaults') }} />
-          </span>
-        }
-        cls="flat"
-      >
-        <div class="wx">
-          <table class="tbl stack">
-            <thead>
-              <tr>
-                <th>{t('sec.control')}</th>
-                <th>OWASP</th>
-                <th>{t('sec.now')}</th>
-                <th>{gateway ? t('gw.thisGateway') : t('sec.application')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {controls.map((c) => {
-                const now = view.effective.modes[c.id] ?? c.default
-                return (
-                  <tr key={c.id}>
-                    <td>
-                      <b>{controlText('ctl', c.id, c.label)}</b>
-                      <div class="s">
-                        <code>{c.id}</code> · {t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })}
-                      </div>
-                    </td>
-                    <td>
-                      {c.owasp.map((o) => (
-                        <Tag key={o}>{o}</Tag>
-                      ))}
-                    </td>
-                    <td>
-                      <Tag tone={modeTone(now)} dot>
-                        {now}
-                      </Tag>
-                      {now !== c.default ? <div class="s">{t('sec.defaultMode', { mode: c.default })}</div> : null}
-                      {floors[c.id] ? <div class="s">{t('pol.min', { mode: floors[c.id]! })}</div> : null}
-                    </td>
-                    <td style="white-space:nowrap">
-                      <Seg
-                        options={[INHERIT, ...MODES] as const}
-                        value={modes[c.id] ?? INHERIT}
-                        labels={{ [INHERIT]: t('sec.inherit') }}
-                        onChange={(v) => setModes({ ...modes, [c.id]: v })}
-                      />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+      <Panel tour="sec-controls" title={t('sec.controls')}>
+        <p class="hint">{t(gateway ? 'asec.gatewayHint' : 'asec.appHint')}</p>
+        <SecurityControls
+          controls={controls}
+          up={aboveApplication(controls, view.effective.floors)}
+          policy={chosen}
+          onChange={setChosen}
+          level="application"
+          readOnly={app.role === 'viewer'}
+          locks={gateway ? undefined : { above: systemLocks(view) }}
+        />
       </Panel>
       {gateway ? null : <ClassifierPanel view={view} json={json} setJson={setJson} />}
       <div class="grid g2">
@@ -404,31 +299,10 @@ export function Policy({
         ) : (
         <Panel title={t('sec.agents')}>
           {view.agents.length ? (
-            <ul class="plain">
-              {view.agents.map((a) => {
-                const own = Object.entries(a.security?.modes ?? {})
-                return (
-                  <li key={a.name} style="margin-bottom:10px">
-                    <a href={appHref(app.slug, 'agents', a.name)}>
-                      <b>{a.name}</b>
-                    </a>{' '}
-                    {a.security?.mode ? <Tag tone={modeTone(a.security.mode)}>{t('sec.allMode', { mode: a.security.mode })}</Tag> : null}
-                    {a.security ? <AgentClassifier policy={a.security} /> : null}
-                    {own.length ? (
-                      own.map(([k, v]) => (
-                        <Tag key={k} tone={modeTone(v)}>
-                          {k}: {v}
-                        </Tag>
-                      ))
-                    ) : !a.security?.mode ? (
-                      <span class="hint" style="margin:0">
-                        {t('sec.followsApp')}
-                      </span>
-                    ) : null}{' '}
-                    <AgentPolicy app={app} name={a.name} policy={a.security} onSaved={onReload} />
-                  </li>
-                )
-              })}
+            <ul class="plain agdiffs">
+              {view.agents.map((a) => (
+                <AgentRow key={a.name} slug={app.slug} view={view} agent={a} up={below} />
+              ))}
             </ul>
           ) : (
             <p class="hint">{t('sec.noAgents')}</p>
@@ -443,6 +317,39 @@ export function Policy({
         )}
       </div>
     </>
+  )
+}
+
+/** The differences shown for an agent before «and n more». */
+const FEW_DIFFERENCES = 4
+
+/** One agent against its application: what really differs, in words, with the way to the agent's own section. */
+function AgentRow({ slug, view, agent, up }: { slug: string; view: SecurityView; agent: SecurityView['agents'][number]; up: Inherited }) {
+  const sum = summarise(view.controls, up, agent.security)
+  const name = (id: string) => controlText('ctl', id, view.controls.find((c) => c.id === id)?.label ?? id)
+  const rest = sum.differences.length - FEW_DIFFERENCES
+  return (
+    <li>
+      <p class="agd-h">
+        <a href={`${appHref(slug, 'agents', agent.name)}?sec=sec`}>
+          <b>{agent.name}</b>
+        </a>
+        <SecuritySummary sum={sum} />
+        {agent.security ? <AgentClassifier policy={agent.security} /> : null}
+      </p>
+      {sum.differences.length ? (
+        <ul class="agd">
+          {sum.differences.slice(0, FEW_DIFFERENCES).map((d) => (
+            <li key={d.id}>
+              {name(d.id)}: <Tag tone={d.looser ? 'warn' : modeTone(d.mode)}>{d.mode}</Tag> <small>{t('asec.appHas', { mode: d.inherited })}</small>
+            </li>
+          ))}
+          {rest > 0 ? <li>{tn('asec.nMore', rest)}</li> : null}
+        </ul>
+      ) : null}
+      {sum.settings.length ? <p class="hint">{t('asec.ownSettings', { settings: sum.settings.join(', ') })}</p> : null}
+      {sum.held.length ? <p class="hint">{t('asec.heldList', { controls: sum.held.map(name).join(', ') })}</p> : null}
+    </li>
   )
 }
 
