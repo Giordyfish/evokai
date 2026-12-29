@@ -563,10 +563,11 @@ body:has(.tour) evokai-chat{position:relative;z-index:70}
 /* a workflow without its text: options, triggers, examples (pages/ModuleParams.tsx, WorkflowTriggers.tsx, WorkflowNew.tsx) */
 .span2{grid-column:1/-1;min-width:0}
 .sheet.wf-opts{max-width:808px;width:100%;padding-top:20px}
-.prows{margin-bottom:26px}
+.prows{margin-bottom:26px}.fld+.prows{margin-top:26px}
 .prows>h3,.exam-h{font:600 15px var(--ui);margin:0 0 4px}
 .prows>.hint{margin:0 0 12px;max-width:68ch}
 .card.pad.prow{position:relative;margin-bottom:10px;padding-right:54px}
+.prow .fld{margin-bottom:12px}.card.pad.prow{padding-bottom:6px}
 .prow .fld .hint{overflow-wrap:anywhere}
 .prow>.btn.prow-x{position:absolute;top:10px;right:10px}
 .prow textarea.in{font-family:var(--ui);min-height:36px;field-sizing:content;resize:vertical}

@@ -452,8 +452,8 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved, shown }: { 
       toast(r.created ? t('wf.savedVersion', { version: r.version }) : t('wf.unchanged'), nm)
       await c.reloadApps()
       setSavedText(text)
+      onSaved()
       if (!w) go(workflowHref(app.slug, nm))
-      else onSaved()
       return true
     } catch (err) {
       toast(t('wf.notSaved'), describe(err), null)
