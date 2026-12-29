@@ -37,6 +37,8 @@ export interface Item {
   effective: unknown
   source: Source
   lockedBy?: Level | null
+  /** Other fields of this level that decide the same thing and do not count, because of a lock. */
+  held?: string[]
 }
 
 export interface SettingsView {
@@ -44,6 +46,8 @@ export interface SettingsView {
   items: Item[]
   /** The locks this level puts on the lower ones. */
   locked: string[]
+  /** The application's agents, with what a lock holds of each (an application's view). */
+  agents?: { name: string; items: Record<string, { held?: string[] }> }[]
   /** The models to choose from (the system's view). */
   models?: string[]
 }

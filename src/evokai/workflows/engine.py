@@ -45,7 +45,7 @@ from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFou
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
 from evokai.grants import NotGranted, grants_of
-from evokai.guard import pii, secrets
+from evokai.guard import credentials, pii, secrets
 from evokai.i18n import message
 from evokai.identity.roles import at_least
 from evokai.inheritance import defaults_of
@@ -1371,12 +1371,22 @@ class WorkflowService:
         args = known(arguments)
         return args if isinstance(args, dict) else {"arguments": args}
 
+    def _hide_secrets(self, text: str) -> str:
+        return secrets.redact(text, known=self.svc.guard.known_secrets)
+
     def _summary(
         self, app: m.Application, defn: WorkflowDef, sdef: ApprovalStep, ctx: dict[str, Any]
     ) -> list[str]:
         if sdef.summary is not None:
+            hide = self._hide_secrets
             items = sdef.summary if isinstance(sdef.summary, list) else [sdef.summary]
-            return [clip_text(ex.render_text(x, ctx), SUMMARY_MAX, app) for x in items]
+            return [
+                clip_text(credentials.hide(ex.render_text(x, ctx), hide), SUMMARY_MAX, app)
+                for x in items
+            ]
+        guard = self.svc.guard.turn(
+            app, None, subject=None, session_id=None, turn_id=None, channel="server"
+        )
         out = []
         for t in defn.all_steps():
             if not isinstance(t, ToolStep) or t.approval != sdef.id:
@@ -1388,7 +1398,8 @@ class WorkflowService:
                 t.label_values,
                 render=render_label,
                 app=app,
-                hide=lambda x: secrets.redact(x, known=self.svc.guard.known_secrets),
+                hide=guard.hide_secrets,
+                mask=guard.card_mask,
                 limit=SUMMARY_MAX,
             )
             out.append(card["label"])
@@ -1416,7 +1427,7 @@ class WorkflowService:
             if row is None:
                 question = clip_text(ex.render_text(sdef.question, ctx), 900, app)
                 summary = self._summary(app, defn, sdef, ctx)
-                details = ex.render(sdef.details, ctx)
+                details = credentials.hide(ex.render(sdef.details, ctx), self._hide_secrets)
                 expires = now + timedelta(seconds=sdef.timeout_seconds or 7 * 86_400)
                 edit = await self._edit(app, defn, sdef, ctx)
                 row = a(

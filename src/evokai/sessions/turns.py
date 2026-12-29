@@ -1440,7 +1440,13 @@ class TurnEngine:
             emit=emit,
             say=lambda sentence: say(speakable(sentence, run.rules)),
             label=lambda name, args: confirm_card(
-                agent, name, args, run.app, session=run.session, hide=guard.hide_secrets
+                agent,
+                name,
+                args,
+                run.app,
+                session=run.session,
+                hide=guard.hide_secrets,
+                mask=guard.card_mask,
             ),
             health=self.model_health,
             rest=self.model_rest,

@@ -137,7 +137,7 @@ async def grant_view(svc: Services, app: m.Application) -> dict[str, Any]:
             grants,
             g.MODEL,
             n,
-            grants.model(n) if not any(c in n for c in "*?[") else grants.override(g.MODEL, n),
+            grants.model(n),
             pattern=any(c in n for c in "*?["),
             allowed=svc.catalog.allowed(n)
             and _app_allows(app, n)

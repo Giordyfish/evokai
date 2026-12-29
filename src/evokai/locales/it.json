@@ -33,6 +33,8 @@
     "confirm.empty": "vuoto",
     "confirm.spokenMore": "e altro, che trovi sulla scheda",
     "confirm.showAll": "Mostra tutto",
+    "confirm.hidden": "nascosto",
+    "confirm.masked": "I dati personali sono mascherati",
     "confirm.unknown": "non ancora noto",
     "chart.other": "Altro",
     "channel.confirmTitle": "Prima di procedere ti chiedo conferma:",

@@ -51,7 +51,7 @@ from evokai.grants import grants_of
 from evokai.guard import identifiers
 from evokai.i18n import locale_of, pack_language, speech_language, speech_redaction, speech_rules
 from evokai.identity.models import SessionPrincipal
-from evokai.inheritance import defaults_of
+from evokai.inheritance import defaults_of, voice_of
 from evokai.observability import telemetry
 from evokai.services import Services
 from evokai.sessions.limits import cap_state, limit_message
@@ -264,7 +264,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
 
     from evokai.audio.voice.providers import CONTEXT_CHARS, FOLLOW_REFS, tts_caps, voice_model
 
-    voice = s.claims.voice or (agent.voice.voice_id if agent else "") or None
+    voice = voice_of(app, agent, s.claims.voice)
     record = await svc.store.voices.get(engine, voice) if voice else None
     settings = record.settings if record else None
     caps = tts_caps(engine, voice_model(engine, settings))

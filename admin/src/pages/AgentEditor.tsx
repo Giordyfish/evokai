@@ -254,6 +254,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     },
     up: { system: systemUp(c.me, 'agents'), application: appHref(app.slug, 'defaults') },
     readOnly: !can,
+    held: (id) => data.settings.agents?.find((a) => a.name === base.name)?.items[id]?.held,
     blocked: (id) => (allowed(id) ? null : rich('agi.notGranted', { perms: <a href={perm}>{t('ag.permissions')}</a> })),
   }
   const server = (draft.channels ?? ['browser']).includes('server')

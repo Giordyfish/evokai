@@ -16,8 +16,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   definition says so (`inherit`: setting ids, or `"*"`), and a level can lock a setting. Nothing changes for what exists:
   a definition without `inherit` keeps its version and its values. New: `GET` and `PUT /v1/admin/settings`, `/preview`
   and `/follow`, the same under `/v1/console/system-settings`, `settings` in the versioned policies and in the config
-  file (`application`, `system`), four tools for the assistant and the admin MCP server. See `docs/inheritance.md`. What
-  to do: run the migrations.
+  file (`application`, `system`), four tools for the assistant and the admin MCP server. A lock holds
+  every place that decides the same thing: under a locked model or voice, a session token that asks for another one is
+  refused (403 `model_locked`, `voice_locked`). See `docs/inheritance.md`. What to do: run the migrations.
+- `inherit` takes exceptions: `["*", "!model"]` follows the application in everything but the model, the settings a later
+  release adds included.
+- A guide, [Set something once](docs/settings.md), and a guided tour of the console, **Settings**; the **Security** tour
+  has two new steps, on personal data and on an agent's own security.
 - Locked controls: `locked` in an application's security policy, or in the system policy, lists the controls that agents
   may only make stricter, with the settings those controls read. Without it nothing changes: an agent's own policy wins,
   also when it is looser.
@@ -63,11 +68,19 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   of a call before it runs.
 - Console: the last sections of an agent's page (Voice, Versions) could be out of sight with nothing to show that they
   were there. The tabs now go on a second line, and on a narrow page they are a menu.
+- Console: a guided tour could point at the wrong place when the page redrew itself.
+- Console: the cards of the Applications page went out of a 320 px wide screen.
+- A security policy in the config file with an invalid field is refused with the name of the field.
 - A long tool argument reduced the confirmation card to "Run <tool>" and hid what would change (#243). The label now
   stays and only its long values are shortened, saying how many characters are left out; the chat, the Playground,
   Approvals, Teams and Slack show the full text, and voice says there is more on the card. When no label can be used (a
-  missing field, no label at all) the card lists the call's arguments, with secrets hidden. Workflow approvals no longer cut
-  their lines at 500 characters, and an argument that reads a step still to run says so.
+  missing field, no label at all) the card lists the call's arguments, an emptied field (null included) as `empty`.
+  Workflow approvals no longer cut their lines at 500 characters, and an argument that reads a step still to run says so.
+- A confirmation card never shows a credential: besides keys with a known shape, the value of a field named as one
+  (`password`, `apiKey`, `otp`...) reads `[SECRET]`, at any depth. With `pii.browser` on enforce, a card that lists the
+  arguments masks identifiers and says so; the voice says neither.
+- Confirmation cards on Slack and Teams show values as plain text (a value could pass for a link or a mention), number
+  the calls when there are several, and stay within Slack's limit of blocks.
 - Two different values can no longer share a placeholder when a conversation holds thousands of them.
 - A placeholder at the start of a streamed answer could be shown to the person in place of its value.
 - A placeholder the model uses as the name of a tool's argument gets its value back too.
