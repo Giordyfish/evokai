@@ -27,7 +27,7 @@ dependencies = [
     # requirements and the extras below stay unversioned and follow it: Dependabot then has a single line to
     # move and cannot leave the two packages at different versions.
     "pydantic-ai-slim[bedrock,mistral,openai]",
-    "pydantic-ai-harness[codemode]==0.80.0",
+    "pydantic-ai-harness[codemode]==1.0.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
