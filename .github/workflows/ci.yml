@@ -1,5 +1,7 @@
-# The same gates as scripts/ci.sh, one job per part. The release workflow reuses a successful push run of this workflow
-# on the tagged tree, or calls it.
+# The same gates as scripts/ci.sh, one job per part. They run once on the same code: a run that passed records the git
+# tree it tested, and a later run on that very tree (the merge into develop, the release pull request, the merge into
+# main) reuses it. One different byte is another tree, and everything runs. The release workflow reuses a successful
+# push run on the tagged tree, or calls this one. "Run workflow" by hand always runs everything.
 name: CI
 
 on:
@@ -35,21 +37,55 @@ jobs:
           case "$HEAD_REF" in develop|hotfix/*) ;; *) echo "::error::main takes pull requests from develop or hotfix/... only, not $HEAD_REF"; exit 1 ;; esac
           [ "$HEAD_REPO" = "$BASE_REPO" ] || { echo "::error::main takes pull requests from this repository's branches only"; exit 1; }
 
-  # The service suite on SQLite, on the oldest and the newest supported Python (the language differs between them).
-  # The checks that do not depend on the Python version (the em dash check, the secret scan of the tree, ruff, the
-  # docs skill, ty, pinned to 3.12 in pyproject.toml, and the OpenAPI check) run once, in the 3.12 job.
-  service:
-    name: service (Python ${{ matrix.python }})
+  # Has this exact tree passed already? Read from git and from the runs of this repository, never from a fork's or
+  # Dependabot's (they run code nobody has read yet). In doubt the answer is no, and everything runs.
+  tested:
+    name: Same code already tested
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {python: "3.12", checks: true}
-          - {python: "3.14", checks: false}
+    timeout-minutes: 5
+    permissions:
+      actions: read    # the runs and what they recorded
+      contents: read
+    outputs:
+      same: ${{ steps.t.outputs.same }}
+      tree: ${{ steps.t.outputs.tree }}
+    steps:
+      - id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set +e
+          # On a pull request this commit is the merge with its base: what the jobs below check out.
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=""
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]] || tree=""
+          same=false
+          if [ -n "$tree" ] && [ "$EVENT" != workflow_dispatch ]; then
+            for run in $(gh api "repos/$REPO/actions/artifacts?name=ci-tree-$tree&per_page=20" \
+                --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); do
+              url=$(gh api "repos/$REPO/actions/runs/$run" | jq -r --arg repo "$REPO" 'select(
+                .conclusion == "success" and .path == ".github/workflows/ci.yml"
+                and .head_repository.full_name == $repo and (.event == "push" or .event == "pull_request")
+                and .actor.login != "dependabot[bot]" and (.head_branch | startswith("dependabot/") | not)) | .html_url')
+              if [ -n "$url" ]; then echo "Tree $tree passed in $url"; same=true; break; fi
+            done
+          fi
+          echo "Tree ${tree:-unknown}, already tested: $same"
+          { echo "same=$same"; echo "tree=$tree"; } >> "$GITHUB_OUTPUT"
+          exit 0
+
+  # What does not depend on the Python version: the em dash check, the secret scan of the tree, ruff, the docs skill,
+  # ty (pinned to 3.12 in pyproject.toml) and the OpenAPI check.
+  checks:
+    name: service checks
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
-      UV_PYTHON: ${{ matrix.python }}
+      UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,15 +94,75 @@ jobs:
         with:
           version: "0.13.8"
           enable-cache: true
-      - if: matrix.checks
-        run: scripts/ci.sh service-checks
-      - run: scripts/ci.sh service-sqlite
+      - run: scripts/ci.sh service-checks
+
+  # The service suite on SQLite, on the oldest and the newest supported Python (the language differs between them), in
+  # parts that run side by side.
+  suite:
+    name: suite (Python ${{ matrix.python }}, ${{ matrix.part }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+        part: ["1/3", "2/3", "3/3"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: true
+      - run: scripts/ci.sh service-sqlite "$PART"
+
+  # One result for the parts, with the name the branches require. Always reported: a job that is skipped counts as passed.
+  service:
+    name: service (Python ${{ matrix.python }})
+    needs: [tested, checks, suite]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - env: &parts
+          SAME: ${{ needs.tested.outputs.same }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: &joined |
+          echo "already tested: $SAME; results: $RESULTS"
+          [ "$SAME" = true ] && exit 0
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   # The same suite on Postgres, once, on the newest supported Python (the one the image ships).
   service-postgres:
     name: service (Postgres, Python 3.14)
+    needs: [tested, suite-postgres]
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    steps:
+      - env: *parts
+        run: *joined
+
+  suite-postgres:
+    name: suite (Postgres, ${{ matrix.part }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/3", "2/3", "3/3"]
     services:
       postgres:
         image: postgres:17-alpine
@@ -86,6 +182,7 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       UV_PYTHON: "3.14"
+      PART: ${{ matrix.part }}
       EVOKAI_TEST_DATABASE_URL: postgresql://evokai:evokai-ci@localhost:5432/evokai_test
       # The tests of several instances run on a real server too (on SQLite they use a fake one).
       EVOKAI_TEST_REDIS_URL: redis://localhost:6379/0
@@ -112,10 +209,13 @@ jobs:
             sleep 1
           done
           echo "::error::Postgres did not take fsync = off"; exit 1
-      - run: scripts/ci.sh service-postgres
+      - run: scripts/ci.sh service-postgres "$PART"
 
+  # A matrix that is skipped reports none of its names, and the branches require them: here the steps are skipped.
   python-client:
     name: Python client (Python ${{ matrix.python }})
+    needs: tested
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -125,17 +225,22 @@ jobs:
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.tested.outputs.same != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: needs.tested.outputs.same != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.8"
           enable-cache: true
-      - run: scripts/ci.sh python
+      - if: needs.tested.outputs.same != 'true'
+        run: scripts/ci.sh python
 
   client:
     name: TypeScript client (Node ${{ matrix.node }})
+    needs: tested
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -143,18 +248,23 @@ jobs:
         node: ["22", "26"]   # the oldest and the newest supported
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.tested.outputs.same != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: needs.tested.outputs.same != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: clients/typescript/package-lock.json
-      - run: scripts/ci.sh client
+      - if: needs.tested.outputs.same != 'true'
+        run: scripts/ci.sh client
 
   ui:
     name: UI components (Node ${{ matrix.node }})
+    needs: tested
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -162,25 +272,30 @@ jobs:
         node: ["22", "26"]   # the oldest and the newest supported
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.tested.outputs.same != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: needs.tested.outputs.same != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: |
             clients/typescript/package-lock.json
             clients/ui/package-lock.json
-      - run: scripts/ci.sh ui
+      - if: needs.tested.outputs.same != 'true'
+        run: scripts/ci.sh ui
       # Charts, diagrams, tables and cards read at every width, in the engines of Chrome and Safari.
       - name: Every drawing at every width
-        if: matrix.node == '22'
+        if: ${{ matrix.node == '22' && needs.tested.outputs.same != 'true' }}
         working-directory: clients/ui
         run: npx playwright install --with-deps chromium webkit && node e2e/drawings.mjs test-results/drawings chromium,webkit && node e2e/highlight.mjs chromium,webkit
 
   console:
     name: Admin console
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -196,6 +311,8 @@ jobs:
 
   worker:
     name: Capability worker
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -210,6 +327,8 @@ jobs:
 
   quickstart:
     name: Quick start (Docker)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -231,3 +350,21 @@ jobs:
         with:
           version: "0.13.8"
       - run: uvx zizmor@1 --offline --min-severity medium .github/workflows
+
+  # What a later run on the same tree looks for. Only after everything passed.
+  record:
+    name: Record the tested tree
+    needs: [tested, service, service-postgres, python-client, client, ui, console, worker, quickstart, workflows]
+    if: ${{ success() && needs.tested.outputs.same != 'true' && needs.tested.outputs.tree != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TREE: ${{ needs.tested.outputs.tree }}
+    steps:
+      - run: echo "$TREE" > tree
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-tree-${{ needs.tested.outputs.tree }}
+          path: tree
+          retention-days: 30
+          overwrite: true

@@ -8,6 +8,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- Evokai Desktop: the Mac's installer joins a release when it is ready, and nobody else waits for it. Until then a Mac says
+  it is up to date, and the terminal command says that the file is not ready yet.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added

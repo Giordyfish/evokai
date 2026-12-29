@@ -30,9 +30,11 @@ main() {
   if [ "$system" = linux ]; then file="evokai-desktop-linux-$processor.AppImage"; else file="evokai-desktop-darwin-$processor.app.tar.gz"; fi
   say "Downloading $file"
   get "$from/SHA256SUMS" "$tmp/SHA256SUMS"
-  get "$from/$file" "$tmp/$file"
   expected=$(awk -v f="$file" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
+  # The Mac's file is built apart and may come some hours after the others.
+  [ -n "$expected" ] || [ "$system" != darwin ] || fail "the Mac's file of this version is not ready yet: try again later, or choose an earlier one with EVOKAI_VERSION"
   [ -n "$expected" ] || fail "the release does not list $file"
+  get "$from/$file" "$tmp/$file"
   if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$file"); else got=$(shasum -a 256 "$tmp/$file"); fi
   [ "${got%% *}" = "$expected" ] || fail "the file downloaded is not the one of the release: nothing was installed"
   install_$system "$tmp/$file"
