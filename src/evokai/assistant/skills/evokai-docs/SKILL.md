@@ -30,6 +30,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/costs.md`: Cost governance
 - `references/data-protection.md`: Providers and data protection
 - `references/deployment.md`: Running and deploying Evokai
+- `references/desktop.md`: Evokai Desktop
 - `references/evals.md`: Evals
 - `references/features.md`: Features
 - `references/gateway-proxy-setup.md`: Proxy: setting up the PCs

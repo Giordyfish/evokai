@@ -39,6 +39,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the person is [erased](#gateway-people) (a revoked key keeps its label for the audit log) | the label, the e-mail |
 | Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
 | Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
+| Computers with Evokai Desktop: version, system, when it was last seen, whether the protection is paused, the tools connected | `evokai_desktop_computers` | a person joins with [Evokai Desktop](desktop.md#in-a-company) | until they leave, their key is revoked and the person erased, or the gateway is deleted | the person's key; no name of the computer |
 
 With **external storage** (`storage_mode: external`) the application keeps the conversation: Evokai stores no
 message, event, title or memory, only turns, traces without content, usage, security events and a pending confirmation
@@ -111,7 +112,7 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
   model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, and the
   proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
   credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
-  found by its e-mail.
+  found by its e-mail. Also their own rules and their computers with Evokai Desktop.
 - **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
   totals stay right; the gateway's security events lose the person; the proxy's identity bindings of their e-mail

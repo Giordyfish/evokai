@@ -113,6 +113,7 @@ nav:
   - Security & compliance:
       - Security of agents: security.md
       - Gateways for coding tools: gateway.md
+      - Evokai Desktop: desktop.md
       - The proxy: gateway-proxy.md
       - "Proxy: setting up the PCs": gateway-proxy-setup.md
       - Red team: redteam.md

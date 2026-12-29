@@ -1213,7 +1213,7 @@ function Network({ g, s }: { g: Gateway; s: ProxySetup }) {
 // Notice
 
 /** The template's paragraphs, in the console's language, filled with this gateway. */
-function noticeText(g: Gateway, days: number | null, viaProxy: boolean): string {
+function noticeText(g: Gateway, days: number | null, viaProxy: boolean, onComputers: boolean): string {
   const tools = g.providers.map((p) => toolOf(p)).join(', ')
   const keep = days ? t('gw.n.keepDays', { n: days }) : t('gw.n.keepForever')
   return [
@@ -1222,6 +1222,7 @@ function noticeText(g: Gateway, days: number | null, viaProxy: boolean): string 
     t('gw.n.recorded'),
     t('gw.n.notRecorded'),
     ...(viaProxy ? [t('gw.n.proxy')] : []),
+    ...(onComputers ? [t('gw.n.desktop')] : []),
     t('gw.n.checks'),
     keep,
     t('gw.n.purpose'),
@@ -1235,10 +1236,12 @@ function noticeText(g: Gateway, days: number | null, viaProxy: boolean): string 
 function Notice({ g }: { g: Gateway }) {
   const load = useLoad(() => forApp(g.id).admin.security.get(), [g.id])
   const net = useLoad(() => proxy.setup(), [])
+  const people = useLoad(() => gateways.people(g.id), [g.id])
+  const onComputers = !!g.desktop?.company || !!people.data?.items.some((k) => k.computers?.length)
   return (
     <Loads load={load} what={t('what.securityPolicy')}>
       {(view) => {
-        const text = noticeText(g, view.eventTtlDays ?? view.defaultEventTtlDays ?? null, !!net.data?.configured)
+        const text = noticeText(g, view.eventTtlDays ?? view.defaultEventTtlDays ?? null, !!net.data?.configured, onComputers)
         return (
           <div data-tour="gw-notice">
             <p class="hint">{t('gw.noticeSub')}</p>

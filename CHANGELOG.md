@@ -10,6 +10,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- [Evokai Desktop](docs/desktop.md): Evokai for one person on one computer (Linux, Windows, macOS), with a window, an icon
+  beside the clock and automatic updates. It connects Claude Code and Codex by itself, hides personal data and passwords
+  before a request leaves the computer and puts them back in the answers; on request it does the same for the Claude and
+  ChatGPT apps and sites, and stops them for GitHub Copilot. Quit it and the tools are as they were.
+- A computer with Evokai Desktop can join a gateway with a code: the gateway's rules hold there, the requests go straight
+  to the provider, and the server receives counts, never a text. The gateway decides the pause, the chats and the
+  program's version.
+- Rules by tool and by person on a gateway, over its policy: the level of the personal data, the passwords, the tools
+  allowed, a person's own token caps.
+- Console, Gateways: **AI use**, every tool, person, gateway and agent on one page (`GET /v1/admin/ai-use`).
 - New versions: the service reads the list of published releases every few hours, and Administration, Health tells the
   deployment's owners when a newer one exists, with its notes, its page and the choice to skip it. The request says
   nothing about the install. `EVOKAI_UPDATE_CHECK=false`, or the switch on that page, turns it off.

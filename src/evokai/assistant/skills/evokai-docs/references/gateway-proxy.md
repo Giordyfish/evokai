@@ -292,6 +292,10 @@ person's e-mail in its context); anyone else's still are.
 | `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | refuses (no suggestion) | best effort, not measured |
 | `mask` | any other `POST`, `PUT`, `PATCH` on an intercepted host (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | unchanged: always `[bloccato]`, for good | tested with fixtures |
 
+On a person's own computer, [Evokai Desktop](desktop.md#claude-chatgpt-and-github-copilot) uses these same adapters and
+also masks `claude.chat` and `openai.chatgpt`: it is there when the conversation is read again, so the values can come
+back.
+
 **Why Codex is rewritten.** The real model answers the instruction, so Codex shows the refusal as its own reply and
 the conversation goes on server side (`previous_response_id`) without the blocked text: the server keeps the rewritten
 input, never the original. It was verified with the Codex CLI (a prompt, and a file read by a tool), as was the
