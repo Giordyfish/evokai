@@ -19,6 +19,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   file (`application`, `system`), four tools for the assistant and the admin MCP server. A lock holds
   every place that decides the same thing: under a locked model or voice, a session token that asks for another one is
   refused (403 `model_locked`, `voice_locked`). See `docs/inheritance.md`. What to do: run the migrations.
+- `inherit` takes exceptions: `["*", "!model"]` follows the application in everything but the model, the settings a later
+  release adds included.
+- A guide, [Set something once](docs/settings.md), and a guided tour of the console, **Settings**; the **Security** tour
+  has two new steps, on personal data and on an agent's own security.
 - Locked controls: `locked` in an application's security policy, or in the system policy, lists the controls that agents
   may only make stricter, with the settings those controls read. Without it nothing changes: an agent's own policy wins,
   also when it is looser.
@@ -64,6 +68,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   of a call before it runs.
 - Console: the last sections of an agent's page (Voice, Versions) could be out of sight with nothing to show that they
   were there. The tabs now go on a second line, and on a narrow page they are a menu.
+- Console: a guided tour could point at the wrong place when the page redrew itself.
+- Console: the cards of the Applications page went out of a 320 px wide screen.
+- A security policy in the config file with an invalid field is refused with the name of the field.
 - A long tool argument reduced the confirmation card to "Run <tool>" and hid what would change (#243). The label now
   stays and only its long values are shortened, saying how many characters are left out; the chat, the Playground,
   Approvals, Teams and Slack show the full text, and voice says there is more on the card. When no label can be used (a
