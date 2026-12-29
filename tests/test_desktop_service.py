@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import data, profile, service
+from evokai.desktop import command, data, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.proxy.texts import PERSONAL
@@ -55,10 +56,10 @@ class Desk:
     async def ask(self, text: str) -> httpx.Response:
         """What Claude Code sends, with the address and the headers Evokai wrote for it."""
         env = json.loads(self.claude.read_text())["env"]
-        name, value = env["ANTHROPIC_CUSTOM_HEADERS"].split(": ", 1)
+        written = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
         return await self.client.post(
             env["ANTHROPIC_BASE_URL"] + "/v1/messages",
-            headers={name: value, "x-api-key": "sk-ant-own", "anthropic-version": "2023-06-01"},
+            headers={**written, "x-api-key": "sk-ant-own", "anthropic-version": "2023-06-01"},
             json={
                 "model": "claude-sonnet-4-5",
                 "max_tokens": 10,
@@ -368,3 +369,51 @@ def test_a_version_that_fails_gives_the_data_back(tmp_path: Path) -> None:
     # What the failed version left is set aside, not lost.
     assert (tmp_path / "backups" / "data-1.1.0.db").exists()
     assert data.prepare(tmp_path, "1.1.1") == "copied" and _notes(tmp_path) == ["mine"]
+
+
+def test_going_back_between_two_trial_versions_gives_the_data_back(tmp_path: Path) -> None:
+    data.prepare(tmp_path, "1.0.0-rc.1")
+    _note(tmp_path, "mine")
+    assert data.prepare(tmp_path, "1.0.0-rc.2") == "copied"
+    _note(tmp_path, "half migrated")
+    assert data.prepare(tmp_path, "1.0.0-rc.1") == "restored" and _notes(tmp_path) == ["mine"]
+
+
+async def test_settings_nobody_foresaw_do_not_stop_the_other_tool(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("unforeseen")
+
+    desktop = desk.app.state.desktop
+    monkeypatch.setattr(desktop.tools["codex"], "connect", broken)
+    await desktop.apply()
+    assert "codex" in desktop.problems and desktop.tools["claude_code"].state() == "connected"
+
+
+def test_the_key_is_given_only_to_this_persons_service(tmp_path: Path) -> None:
+    got: list[str | None] = []
+
+    class Stranger(BaseHTTPRequestHandler):
+        def _any(self) -> None:
+            got.append(self.headers["authorization"])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"code": "x", "proof": "guess"}')
+
+        do_GET = do_POST = _any
+
+        def log_message(self, *_: Any) -> None: ...
+
+    server = HTTPServer(("127.0.0.1", 0), Stranger)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        (tmp_path / "state").mkdir()
+        (tmp_path / "state" / "keys.json").write_text('{"operatorKey": "evk_op_x"}')
+        profile.write(tmp_path, port=server.server_address[1])
+        with pytest.raises(RuntimeError):
+            command.link(tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got == [None]

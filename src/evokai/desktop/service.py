@@ -140,7 +140,7 @@ class Desktop:
             for tool in self.tools.values():
                 try:
                     tool.disconnect(self.backups)
-                except (ToolError, OSError) as e:
+                except Exception as e:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
             await self._chats_off()
 
@@ -251,6 +251,9 @@ class Desktop:
                 except (ToolError, OSError) as e:
                     self.problems[tool.id] = str(e)
                     log.warning("tool_not_changed", extra={"tool": tool.id, "error": str(e)})
+                except Exception as e:  # settings nobody foresaw: the other tools go on
+                    self.problems[tool.id] = f"{tool.path} cannot be changed safely"
+                    log.warning("tool_failed", extra={"tool": tool.id, "error": type(e).__name__})
             await self._apply_chats(state, paused=paused, gw=gw)
         self._wake_at(state.get("paused_until"))
         said = self.company.rules

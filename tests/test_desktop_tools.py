@@ -58,7 +58,19 @@ def test_a_tool_without_settings_gets_a_file_only_its_owner_reads(claude: Claude
 
 @pytest.mark.parametrize(
     "env",
-    [{"ANTHROPIC_BASE_URL": "https://gw.acme.example"}, {"CLAUDE_CODE_USE_BEDROCK": "1"}],
+    [
+        {"ANTHROPIC_BASE_URL": "https://gw.acme.example"},
+        {"CLAUDE_CODE_USE_BEDROCK": "1"},
+        # An Evokai server of the person's own on this computer.
+        {
+            "ANTHROPIC_BASE_URL": "http://localhost:8787/agent/gw/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "x-evokai-key: evk_gw_mine",
+        },
+        {
+            "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787/agent/gw/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "x-evokai-key: evk_gw_mine",
+        },
+    ],
 )
 def test_an_address_the_person_chose_is_never_replaced(
     claude: ClaudeCode, env: dict[str, str]
@@ -170,6 +182,40 @@ def test_another_codex_provider_is_never_replaced(codex: Codex) -> None:
     before = 'model_provider = "azure"\n[model_providers.azure]\nname = "A"\n'
     codex.path.write_text(before)
     assert codex.state() == "other"
+    with pytest.raises(ToolError):
+        codex.connect(DOOR)
+    assert codex.path.read_text() == before
+
+
+def test_a_tool_sent_elsewhere_since_is_not_called_connected(
+    claude: ClaudeCode, codex: Codex
+) -> None:
+    claude.connect(DOOR)
+    data = json.loads(claude.path.read_text())
+    data["env"]["CLAUDE_CODE_USE_BEDROCK"] = "1"
+    claude.path.write_text(json.dumps(data))
+    assert claude.state() == "other"
+    assert claude.disconnect()  # Evokai's lines go all the same
+    assert json.loads(claude.path.read_text())["env"] == {"CLAUDE_CODE_USE_BEDROCK": "1"}
+    codex.path.write_text('model = "gpt-5"\n[profiles.work]\nmodel_provider = "azure"\n')
+    codex.connect(DOOR)
+    assert codex.state() == "connected"
+    codex.path.write_text('profile = "work"\n' + codex.path.read_text())
+    assert codex.state() == "other"
+
+
+def test_a_codex_file_with_a_mark_at_its_start(codex: Codex) -> None:
+    before = b'\xef\xbb\xbfmodel = "gpt-5"\n'
+    codex.path.write_bytes(before)
+    codex.connect(DOOR)
+    assert codex.state() == "connected" and codex.path.read_bytes().startswith(before[:3])
+    codex.connect(DOOR)
+    assert codex.disconnect() and codex.path.read_bytes() == before
+
+
+def test_codex_providers_on_one_line_are_left_alone(codex: Codex) -> None:
+    before = 'model_providers = { mine = { name = "Mine", base_url = "https://a.example" } }\n'
+    codex.path.write_text(before)
     with pytest.raises(ToolError):
         codex.connect(DOOR)
     assert codex.path.read_text() == before

@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import time
@@ -30,7 +32,6 @@ from evokai.observability.logging import LogSettings
 from evokai.version import __version__
 
 LOCK = "running.lock"
-KEYS = Path("state") / "keys.json"
 
 
 def add_parser(sub: Any) -> None:
@@ -91,9 +92,13 @@ def link(home: Path) -> str:
     port = profile.read(home).get("port")
     base = f"http://{profile.HOST}:{port}/agent"
     try:
-        key = json.loads((home / KEYS).read_text(encoding="utf-8"))["operatorKey"]
+        key = profile.operator_key(home)
+        asked = secrets.token_hex(16)
+        said = str(_call(f"{base}/v1/desktop/proof?asked={asked}").get("proof"))
+        if not hmac.compare_digest(said.encode(), profile.proof(key, asked, int(port)).encode()):
+            raise RuntimeError("Another program answers on Evokai Desktop's port.")
         code = _call(f"{base}/v1/console/login-code", key=key, post=True)["code"]
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError, KeyError, TypeError) as e:
         raise RuntimeError("Evokai Desktop is not running.") from e
     return f"{base}/admin/#/login?code={code}"
 

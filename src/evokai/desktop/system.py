@@ -96,6 +96,10 @@ class Gnome:
     def _get(self, key: str) -> str:
         return _must("gsettings", "get", self.SCHEMA, key).strip().strip("'")
 
+    @staticmethod
+    def _mine(now: dict[str, Any]) -> bool:
+        return now["mode"] == "auto" and ours(now["url"])
+
     def current(self) -> dict[str, Any]:
         """What is set now.
 
@@ -111,7 +115,7 @@ class Gnome:
             NotPossible: One is (``other_proxy``).
         """
         now = self.current()
-        if now["mode"] != "none" and not ours(now["url"]):
+        if now["mode"] != "none" and not self._mine(now):
             raise NotPossible("other_proxy")
 
     def set(self, url: str) -> None:
@@ -122,8 +126,10 @@ class Gnome:
 
     def clear(self) -> None:
         """Take Evokai's address away."""
-        if ours(self.current()["url"]):
+        now = self.current()
+        if self._mine(now):
             _must("gsettings", "set", self.SCHEMA, "mode", "none")
+        if ours(now["url"]):  # with another mode, chosen since, only the address goes
             _must("gsettings", "reset", self.SCHEMA, "autoconfig-url")
 
 
@@ -143,6 +149,10 @@ class Kde:
             raise NotPossible("desktop")
         self.read, self.write = f"kreadconfig{found}", f"kwriteconfig{found}"
 
+    @staticmethod
+    def _mine(now: dict[str, Any]) -> bool:
+        return now["mode"] == "2" and ours(now["url"])
+
     def current(self) -> dict[str, Any]:
         """What is set now.
 
@@ -161,7 +171,7 @@ class Kde:
             NotPossible: One is (``other_proxy``).
         """
         now = self.current()
-        if now["mode"] != "0" and not ours(now["url"]):
+        if now["mode"] != "0" and not self._mine(now):
             raise NotPossible("other_proxy")
 
     def set(self, url: str) -> None:
@@ -173,8 +183,10 @@ class Kde:
 
     def clear(self) -> None:
         """Take Evokai's address away."""
-        if ours(self.current()["url"]):
+        now = self.current()
+        if self._mine(now):
             _must(self.write, *self.GROUP, "ProxyType", "0")
+        if ours(now["url"]):
             _must(self.write, *self.GROUP, "Proxy Config Script", "")
             self._tell()
 

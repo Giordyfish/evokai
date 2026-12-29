@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -12,7 +13,7 @@ import pytest
 from evokai import policies
 from evokai.desktop import company, profile
 from evokai.desktop.company import CannotJoin, address, checked, join_code, read_code
-from evokai.gateway.desktops import Delivery, rules_for
+from evokai.gateway.desktops import Delivery, State, rules_for
 from evokai.identity.models import GatewayPerson
 from tests.conftest import Env
 from tests.test_desktop_service import MAIL, Desk, desk  # ruff: ignore[unused-import] (a fixture)
@@ -283,3 +284,80 @@ async def test_a_sample_follows_the_tools_rules(desk: Desk, acme: Server) -> Non
         "counts": {"email": 1},
         "stopped": True,
     }
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [{"contact": None}, {"settings": []}, {"models": "all"}, {"company": ""}, {"desktop": 1}],
+)
+async def test_an_answer_that_is_not_whole_changes_nothing(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,
+    broken: dict[str, Any],
+) -> None:
+    whole = acme.said
+    acme.said = {k: v for k, v in {**whole, **broken}.items() if v is not None}
+    refused = await post(desk, "/company", {"code": join_code(URL, KEY)}, 400)
+    assert refused["error"] == "company_answer"
+    follows = desk.app.state.desktop.company
+    assert follows.rules is None
+    acme.said = whole
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    acme.said = {**whole, **broken, "contact": broken.get("contact", "IT")}
+    await pulse(desk)  # the last rules hold
+    assert follows.rules == whole and follows.reached is False
+
+
+async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    await desk.put("/hide", {"level": "basic", "secrets": True, "keep": ["Mario"]})
+    asked = 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += request.url.path.endswith("/rules")
+        await asyncio.sleep(0.3 if asked == 2 else 0)
+        return await acme.answer(request)
+
+    desk.app.state.desktop.company.client = httpx.AsyncClient(transport=httpx.MockTransport(slow))
+    body = {"code": join_code(URL, KEY)}
+    both = await asyncio.gather(
+        *(
+            desk.client.post("/agent/v1/desktop/company", headers=desk.operator, json=body)
+            for _ in range(2)
+        )
+    )
+    assert sorted(r.status_code for r in both) == [200, 409]
+    hide = (await leave(desk))["hide"]
+    assert (hide["level"], hide["keep"]) == ("basic", ["Mario"])
+
+
+@pytest.mark.parametrize("kind", ["odd", "slow", "huge"])
+async def test_no_server_can_keep_a_person(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,  # ruff: ignore[unused-function-argument] (its answers let the computer join)
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    follows = desk.app.state.desktop.company
+    monkeypatch.setattr(company, "ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(company, "ANSWER_BYTES", 1000)
+
+    async def hostile(_: httpx.Request) -> httpx.Response:
+        if kind == "slow":
+            await asyncio.sleep(30)
+        return (
+            httpx.Response(401, json=[]) if kind == "odd" else httpx.Response(200, text="x" * 5000)
+        )
+
+    follows.client = httpx.AsyncClient(transport=httpx.MockTransport(hostile))
+    await pulse(desk)
+    assert follows.rules is not None and follows.reached is False
+    assert (await leave(desk))["company"] is None and follows.rules is None
+
+
+def test_a_computer_names_only_tools_there_are() -> None:
+    said = State(computer="a" * 32, tools=["codex", "mine", "codex", "claude"])
+    assert said.tools == ["codex", "claude"]
+    with pytest.raises(ValueError):
+        State(computer="a" * 32, tools=["x" * 1000])

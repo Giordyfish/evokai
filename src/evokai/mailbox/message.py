@@ -69,6 +69,31 @@ def _date(msg: EmailMessage) -> str:
         return ""
 
 
+def one_line(value: str) -> str:
+    """A header's value without the line breaks a sender can hide in an encoded one.
+
+    Returns:
+        The value, on one line.
+    """
+    return re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", value or "").strip()
+
+
+def body_text(msg: EmailMessage) -> str:
+    """The whole text of a message.
+
+    Returns:
+        The plain text, or the HTML's.
+    """
+    # Imported here: the connectors read their mail with this module.
+    from evokai.connectors.text import html_text
+
+    part = msg.get_body(preferencelist=("plain", "html"))
+    if part is None:
+        return ""
+    text = str(part.get_content())
+    return html_text(text) if part.get_content_type() == "text/html" else text
+
+
 def parse(data: bytes, max_chars: int) -> Inbound:
     """Read a raw message.
 
@@ -78,20 +103,12 @@ def parse(data: bytes, max_chars: int) -> Inbound:
     Raises:
         ValueError: Not a message (no sender).
     """
-    # Imported here: the connectors read their mail with this module.
-    from evokai.connectors.text import html_text
-
     msg = email.message_from_bytes(data, policy=email.policy.default)
     assert isinstance(msg, EmailMessage)  # ruff: ignore[assert] (policy.default builds one)
     name, addr = email.utils.parseaddr(str(msg.get("From", "")))
     if not addr or "@" not in addr:
         raise ValueError("the message has no sender")
-    part = msg.get_body(preferencelist=("plain", "html"))
-    text = ""
-    if part is not None:
-        text = str(part.get_content())
-        if part.get_content_type() == "text/html":
-            text = html_text(text)
+    text = body_text(msg)
     attachments = []
     for a in msg.iter_attachments():
         try:
@@ -241,8 +258,8 @@ def thread_reply(
     out = EmailMessage()
     domain = address.partition("@")[2] or "evokai.invalid"
     out["From"] = email.utils.formataddr((display_name or "", address))
-    out["To"] = to or email.utils.formataddr((m.sender_name, m.sender))
-    subject = m.subject or ""
+    out["To"] = to or email.utils.formataddr((one_line(m.sender_name), m.sender))
+    subject = one_line(m.subject)
     out["Subject"] = subject if subject.lower().startswith("re:") else f"Re: {subject}".strip()
     out["Message-ID"] = message_id or f"<{uuid.uuid4().hex}@{domain}>"
     out["Date"] = email.utils.formatdate(localtime=False)

@@ -17,12 +17,13 @@ routes are not in the OpenAPI document: their contract is the provider's API (``
 
 from __future__ import annotations
 
+import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from starlette.responses import Response
 
-from evokai.core.errors import Unauthorized
+from evokai.core.errors import AppError, Unauthorized
 from evokai.db import models as m
 from evokai.gateway import desktops
 from evokai.gateway.checks import ANTHROPIC
@@ -112,9 +113,15 @@ async def desktop_activity(
 
     Returns:
         new (records kept).
+
+    Raises:
+        AppError: More deliveries in a minute than a computer has any reason to send.
     """
     svc = request.app.state.services
     _, person = who
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
     await svc.store.desktops.seen(person, body.state)
     return {"new": await svc.store.desktops.take(person, body)}
 

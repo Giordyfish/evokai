@@ -1,8 +1,9 @@
 # Evokai Desktop: the service packed for each system, then the window around it, as installers (docs/desktop.md).
-#   - on a pull request that touches it: every installer is built and tried, nothing is signed or kept for long;
-#   - from the release workflow: the same build with the update signature, handed to the job that publishes.
+#   - on a pull request that touches it: every installer is built and tried, and kept for a few days;
+#   - from the release workflow: the same build, handed to the job that signs the updates.
 # Each installer is built on its own system. None carries a paid certificate: what an update must match is Evokai's own
-# key (the public half is in desktop/src-tauri/tauri.conf.json, the private one a secret of the release environment).
+# key (the public half is in desktop/src-tauri/tauri.conf.json). The private one is never here, where the code of hundreds
+# of packages runs while they are built: this build signs with a key made on the spot and thrown away.
 name: Desktop
 
 on:
@@ -13,16 +14,6 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
   workflow_call:
-    inputs:
-      release:
-        description: Sign the updates
-        type: boolean
-        default: false
-    secrets:
-      DESKTOP_UPDATE_KEY:
-        required: false
-      DESKTOP_UPDATE_KEY_PASSWORD:
-        required: false
 
 permissions:
   contents: read
@@ -36,7 +27,6 @@ jobs:
     name: Installer (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    environment: ${{ inputs.release && 'desktop' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,21 +72,14 @@ jobs:
       - name: Build the installers
         env:
           BUNDLES: ${{ matrix.bundles }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.release && secrets.DESKTOP_UPDATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.release && secrets.DESKTOP_UPDATE_KEY_PASSWORD || '' }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
-          RELEASE: ${{ inputs.release }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: thrown-away
         run: |
-          if [ "$RELEASE" = true ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::a release needs DESKTOP_UPDATE_KEY in the desktop environment"; exit 1
-          fi
-          args=()
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-            args=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
-          fi
           cd desktop && npm ci --no-audit --no-fund
-          npx tauri build --ci --bundles "$BUNDLES" "${args[@]}" -- --locked
+          npx tauri signer generate --ci -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w "$RUNNER_TEMP/key" >/dev/null
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/key")
+          export TAURI_SIGNING_PRIVATE_KEY
+          npx tauri build --ci --bundles "$BUNDLES" -- --locked
       - name: Try the installed program
         run: uv run --no-project desktop/try_program.py
       - name: Gather the installers

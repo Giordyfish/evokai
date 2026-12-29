@@ -11,17 +11,18 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import sqlalchemy as sa
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from evokai import policies
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.gateway import rules
 from evokai.gateway.proxy.texts import Texts
+from evokai.gateway.tools import TOOLS
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 
@@ -33,6 +34,8 @@ MAX_COMPUTERS = 20
 """Computers of one person: past them the one not seen for longest is forgotten."""
 OLDEST = timedelta(days=90)
 """A computer that was off for longer does not bring its older records."""
+PER_MINUTE = 120
+"""Deliveries of a person's computers in a minute: ninety days of records come in many."""
 PULSE_SECONDS = 300
 """How often a computer asks for the rules."""
 
@@ -88,7 +91,17 @@ class State(BaseModel):
     system: Literal["linux", "windows", "macos", ""] = ""
     paused: bool = False
     chats: bool = False
-    tools: list[str] = Field(default_factory=list, max_length=20)
+    tools: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=20)
+
+    @field_validator("tools")
+    @classmethod
+    def _known(cls, value: list[str]) -> list[str]:
+        """Only the tools there are.
+
+        Returns:
+            Them, once each.
+        """
+        return [t for t in TOOLS if t in value]
 
 
 class Delivery(BaseModel):

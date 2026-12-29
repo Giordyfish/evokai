@@ -12,6 +12,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from packaging.version import InvalidVersion, Version
+
 from evokai.desktop import profile
 from evokai.version import __version__
 
@@ -79,8 +81,7 @@ def settled(home: Path) -> None:
 
 
 def _newer(a: str, b: str) -> bool:
-    def key(v: str) -> tuple[tuple[int, ...], bool]:
-        numbers, _, pre = v.partition("-")
-        return tuple(int(x) if x.isdigit() else 0 for x in numbers.split(".")), not pre
-
-    return key(a) > key(b)
+    try:
+        return Version(a) > Version(b)
+    except InvalidVersion:
+        return False

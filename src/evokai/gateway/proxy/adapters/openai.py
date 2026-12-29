@@ -48,7 +48,12 @@ CHATGPT = "chatgpt.com"
 API = "api.openai.com"
 CODEX_PATH = "/backend-api/codex/responses"
 API_PATH = "/v1/responses"
-CONVERSATION_PATHS = frozenset({"/backend-api/conversation", "/backend-api/f/conversation"})
+CONVERSATION_PATHS = frozenset({
+    "/backend-api/conversation",
+    "/backend-api/f/conversation",
+    "/backend-anon/conversation",  # without an account
+    "/backend-anon/f/conversation",
+})
 _ENDS = {
     "response.completed": "forwarded",
     "response.incomplete": "forwarded",

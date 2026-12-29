@@ -42,7 +42,7 @@ from evokai.connectors.text import html_text
 from evokai.core import outbound
 from evokai.mailbox.imap import capabilities, fetch_new, fetch_raw, folder_arg, quoted, select
 from evokai.mailbox.ledger import Entry
-from evokai.mailbox.message import OWN_HEADER, Inbound, parse, thread_reply
+from evokai.mailbox.message import OWN_HEADER, Inbound, one_line, parse, thread_reply
 from evokai.mailbox.smtp import NotSent, SmtpOutbound, smtp_send
 from evokai.mcp.client import McpTool
 
@@ -477,7 +477,7 @@ class ImapConnector(MailboxConnector):
         out = EmailMessage()
         out["From"] = email.utils.formataddr((self.cfg.display_name or "", address))
         out["To"] = to
-        out["Subject"] = f"Fwd: {m.subject}".strip()
+        out["Subject"] = f"Fwd: {one_line(m.subject)}".strip()
         out["Message-ID"] = email.utils.make_msgid(domain=address.partition("@")[2])
         out["Date"] = email.utils.formatdate(localtime=False)
         out[OWN_HEADER] = "mailbox"
@@ -518,11 +518,13 @@ class ImapConnector(MailboxConnector):
             f"this message may already have been forwarded to {to}: the connection was lost while "
             "it was being sent. Ask that office, and forward it by hand if it is missing"
         )
-        if entry is not None or not await self.ledger.claim(key, "sending"):
+        if entry is not None:
+            raise ValueError(may_have_left)
+        msg = self._forwarded(loaded, to, note)  # what cannot be written is not on its way
+        if not await self.ledger.claim(key, "sending"):
             raise ValueError(may_have_left)
         try:
             await outbound.check_host(smtp.host, smtp.port, f"IMAP connector {self.name}")
-            msg = self._forwarded(loaded, to, note)
             await asyncio.to_thread(self.smtp, smtp, msg)
         except NotSent as e:
             await self.ledger.drop(key, "sending")

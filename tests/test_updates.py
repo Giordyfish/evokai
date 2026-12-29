@@ -508,7 +508,8 @@ class Engine:
         ]
 
     def container(self, id_: str) -> dict[str, Any] | None:
-        return copy.deepcopy(self.boxes.get(id_))
+        named = next((b for b in self.boxes.values() if b.get("Name", "").lstrip("/") == id_), None)
+        return copy.deepcopy(self.boxes.get(id_, named))
 
     def image(self, ref: str) -> dict[str, Any] | None:
         id_ = self.tags.get(ref, ref)
@@ -736,6 +737,18 @@ def test_an_updater_killed_after_the_new_version_started_goes_on(tmp_path: Path,
     assert again.state["outcome"] == "installed"
     assert list(engine.boxes) == ["new"]
     assert engine.rows == ["migrated"]
+
+
+def test_a_new_version_compose_made_again_meanwhile_keeps_its_database(tmp_path: Path) -> None:
+    engine = Engine()
+    engine.stop_at = "start new"
+    with pytest.raises(Stopped):
+        _updater(tmp_path, engine).run(_ask())
+    # ``docker compose up`` makes the container again, without the updater's label.
+    engine.boxes["new"]["Config"]["Labels"].pop(updater.UPDATE)
+    again = _updater(tmp_path, engine)
+    again.recover()
+    assert again.state["outcome"] == "installed" and engine.rows == ["migrated"]
 
 
 @pytest.mark.parametrize("at", ["remove new", "restore", "rename", "start old"])

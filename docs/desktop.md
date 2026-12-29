@@ -65,12 +65,13 @@ Evokai. The program sets both and puts both back. Reopen the apps afterwards.
 
 What to know:
 
-- pictures and files are not read;
+- pictures, files and voice are not read;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
 - Claude's Cowork and GitHub Copilot cannot be masked: a message with something to hide is stopped there;
 - it is a preview: tried with the formats these apps use, not with every plan, app and version;
-- these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message in a
-  format Evokai does not know is stopped, not let through;
+- these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
+  format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what
+  concerns your account, such as an invitation or a payment, goes as you wrote it;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). There the Copilot in an
   editor is read only when the editor follows the system's proxy.
@@ -139,8 +140,15 @@ What to know:
 | Ports | 18787 for the console and the tools, 18788 for the chats, on this computer only (`127.0.0.1`) |
 | Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address. A copy of each file is kept in `backups` |
 
-To remove it: the system's own way (Windows Settings, `apt remove`, the Bin on macOS after *Quit*), or
-`sh install.sh --remove`. Your data stays until you delete its folder.
+To remove it: Windows Settings, or `sh install.sh --remove` for what the terminal command installed. With a `.deb`, an
+`.rpm` or a `.dmg`, quit Evokai and run `evokai-desktop --restore` first (on macOS
+`"/Applications/Evokai Desktop.app/Contents/MacOS/evokai-desktop" --restore`): it checks that the AI tools are as they
+were and that the chats' certificate is no longer trusted, which a package cannot do for you. Your data stays until you
+delete its folder.
+
+Evokai Desktop is for a computer whose accounts trust each other. Other accounts cannot read its files or its keys, but
+on Linux and macOS *Open in the browser* passes a sign-in address, good once and for a minute, that another account
+could see at that moment; the program's own window does not.
 
 The console opens only from the program: the address by itself asks for a login that the program does for you.
 `evokai desktop` does the same from a source tree, without the window.

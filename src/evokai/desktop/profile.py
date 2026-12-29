@@ -9,6 +9,7 @@ developer sets for a server must not change the program on their computer.
 from __future__ import annotations
 
 import contextlib
+import hmac
 import json
 import locale
 import os
@@ -71,6 +72,25 @@ def write(home: Path, **values: Any) -> None:
         f.flush()
         os.fsync(f.fileno())
     tmp.replace(home / FILE)
+
+
+def operator_key(home: Path) -> str:
+    """The service's own key, made at the first start.
+
+    Returns:
+        The key.
+    """
+    keys = json.loads((home / "state" / "keys.json").read_text(encoding="utf-8"))
+    return str(keys["operatorKey"])
+
+
+def proof(key: str, asked: str, port: int) -> str:
+    """What only this person's service can answer on its port, without showing its key.
+
+    Returns:
+        A digest of the question.
+    """
+    return hmac.new(key.encode(), f"evokai-desktop:{port}:{asked}".encode(), "sha256").hexdigest()
 
 
 @cache

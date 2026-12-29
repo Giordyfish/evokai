@@ -550,7 +550,11 @@ class Updater:
 
     def _new(self) -> str | None:
         found = self.docker.containers({UPDATE: self.state["id"]})
-        return found[0]["Id"] if found else None
+        if found:
+            return found[0]["Id"]
+        # Compose, run meanwhile, made the container again without the label: it has the name.
+        now = self.docker.container(self.state["name"]) if self.state.get("started") else None
+        return now["Id"] if now and now["Id"] != self.state["container"] else None
 
     def _wait(self) -> None:
         """Until the new container answers twice as the new version.

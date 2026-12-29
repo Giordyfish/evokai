@@ -38,7 +38,7 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, masking, rules, scan
+from evokai.gateway import checks, levels, masking, rules, scan
 from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -743,7 +743,7 @@ class ProxyService:
         if checked.block is not None:
             block = checked.block
             if found.parts:
-                found.offending = self._offending(who.gw, found, provider, who.person) or None
+                found.offending = await self._offending(who.gw, found, provider, who.person) or None
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
@@ -896,7 +896,7 @@ class ProxyService:
         """
         return rules.policy(self.svc.guard, gw, person, tool_of(provider, surface))
 
-    def _offending(
+    async def _offending(
         self, gw: m.Application, found: Inspection, provider: str, person: GatewayPerson
     ) -> set[int]:
         """The parts that a check refuses on their own (no events: those were recorded).
@@ -906,10 +906,24 @@ class ProxyService:
         """
         policy = self._policy(gw, person, provider, found.surface)
         known, own = self.svc.guard.known_secrets, person.own()
+        parts = list(found.parts or ())
+        level = levels.open_(policy, own)
+        if level is not None:
+            await level.learn(parts, self.svc.guard.detector)
+            if level.unchecked:
+                return set()  # not read: every part goes
         return {
             i
-            for i, part in enumerate(found.parts or ())
-            if checks.text_checks(policy, part, provider=provider, known=known, own=own) is not None
+            for i, part in enumerate(parts)
+            if checks.text_checks(
+                policy,
+                part,
+                provider=provider,
+                known=known,
+                own=own,
+                personal=level.counts([part]) if level is not None else None,
+            )
+            is not None
         }
 
     async def _mask(
@@ -1178,7 +1192,7 @@ class ProxyService:
             )
         block = checked.block
         if found.parts:
-            found.offending = self._offending(who.gw, found, provider, who.person) or None
+            found.offending = await self._offending(who.gw, found, provider, who.person) or None
         self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})

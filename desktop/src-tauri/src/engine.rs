@@ -90,6 +90,8 @@ pub fn restore(folder: &Path, home: &Path) {
 }
 
 pub struct Engine {
+    folder: PathBuf,
+    home: PathBuf,
     child: Child,
     input: Option<ChildStdin>,
 }
@@ -116,7 +118,7 @@ pub fn start(folder: &Path, home: &Path) -> Result<(Engine, Receiver<Value>), St
             }
         }
     });
-    Ok((Engine { child, input }, receive))
+    Ok((Engine { folder: folder.to_owned(), home: home.to_owned(), child, input }, receive))
 }
 
 /// Wait for the first answer of a service.
@@ -144,7 +146,7 @@ impl Engine {
         }
     }
 
-    /// Stop it: it puts the tools back first. One that does not leave in time is killed.
+    /// Stop it: it puts the tools back first. One that does not leave in time is killed, and the tools are put back for it.
     pub fn stop(&mut self) {
         self.input = None; // the end of its input is how it knows
         let until = Instant::now() + GOODBYE;
@@ -156,6 +158,7 @@ impl Engine {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        restore(&self.folder, &self.home);
     }
 }
 

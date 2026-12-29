@@ -24,6 +24,9 @@ from starlette.responses import JSONResponse, Response
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
 from evokai.gateway import chat_formats, masking
+from evokai.gateway.proxy.adapters import Inspection
+from evokai.gateway.proxy.service import ProxyService
+from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
 from tests.test_desktop_service import Desk, desk  # ruff: ignore[unused-import] (a fixture)
@@ -170,7 +173,27 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
     assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 2
 
 
-async def test_only_conversations_are_read(pc: Pc) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/backend-api/f/conversation",
+        "/backend-anon/f/conversation",
+        "/backend-anon/conversation",
+        "/backend-api/wham/tasks",
+        "/backend-api/gizmos",
+        "/backend-api/a-page-of-tomorrow",
+    ],
+)
+async def test_nothing_typed_leaves_from_a_page_nobody_listed(pc: Pc, path: str) -> None:
+    body = {"text": f"Write to {MAIL}"}
+    if path.endswith("conversation"):
+        body = fx.chatgpt_conversation(f"Write to {MAIL}")
+    async with pc.app() as app:
+        await app.post(f"https://chatgpt.com{path}", json=body)
+        assert MAIL.encode() not in pc.up.seen[-1].body and b"EMAIL_" in pc.up.seen[-1].body
+
+
+async def test_what_concerns_the_account_goes_as_it_is(pc: Pc) -> None:
     """An invitation or an account's address keeps the real value."""
     async with pc.app() as app:
         body = {"email": MAIL}
@@ -332,6 +355,13 @@ def test_only_evokais_own_address_is_taken_away(monkeypatch: pytest.MonkeyPatch)
     gnome.set(mine)
     assert state == {"mode": "auto", "autoconfig-url": mine}
     gnome.set(mine + "c")  # its own address, changed
+    state["mode"] = "manual"  # a VPN, or the person, since
+    with pytest.raises(system.NotPossible):
+        gnome.set(mine)
+    gnome.clear()
+    assert state == {"mode": "manual", "autoconfig-url": ""}
+    state |= {"mode": "none"}
+    gnome.set(mine)
     gnome.clear()
     assert state == {"mode": "none", "autoconfig-url": ""}
 
@@ -359,3 +389,14 @@ def test_the_certificate_goes_in_the_browsers_stores(
     store.remove(certificate.root)
     with contextlib.suppress(system.NotPossible):
         assert system.NAME not in names(firefox)
+
+
+async def test_every_part_with_a_name_is_taken_out_of_a_refused_request(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    """A part only the level recognises goes with the one everybody sees."""
+    svc = desk.app.state.services
+    desktop = desk.app.state.desktop
+    gw = await desktop._gateway()
+    parts = ["Hello", f"Write to {MAIL}", "My name is Henry Marsh, born on 12/03/1980"]
+    found = Inspection(text="\n".join(parts), parts=parts, surface="codex")
+    person = GatewayPerson(gw.id, await desktop._key_id(), "me")
+    assert await ProxyService(svc)._offending(gw, found, "openai", person) == {1, 2}

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import copy
 import json
 import logging
@@ -24,6 +25,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import sqlalchemy as sa
+from pydantic import BaseModel, Field
 
 from evokai import policies
 from evokai.core.errors import BadRequest, Conflict
@@ -46,6 +48,9 @@ MARK = "evokai-join:"
 BY = "company"
 KEPT = ("security", "data_protection", "gateway", "allowed_models")
 """What of the person's own gateway is put aside while the company decides."""
+ANSWER_SECONDS = 30
+ANSWER_BYTES = 4_000_000
+"""What a server's answer may take and weigh: whoever holds the address decides neither."""
 SYSTEM = {"linux": "linux", "win32": "windows", "darwin": "macos"}
 
 
@@ -135,6 +140,38 @@ def lowered(said: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+class Answer(BaseModel):
+    """What a server says to a computer that follows it (``desktops.rules_for``)."""
+
+    class Part(BaseModel):
+        """A policy of the server."""
+
+        security: dict[str, Any] | None
+        data_protection: dict[str, Any] | None
+
+    class Settings(BaseModel):
+        """A gateway's settings a computer applies."""
+
+        providers: list[str] = []
+        blocked_tools: list[str] = []
+        tool_rules: dict[str, Rules] = {}
+        tokens_per_day: int = 0
+        tokens_per_month: int = 0
+        contact: str = ""
+        proxy_messages: dict[str, Any] = {}
+
+    company: str = Field(min_length=1, max_length=200)
+    group: str = Field(max_length=200)
+    person: str = Field(max_length=320)
+    contact: str = Field(max_length=500)
+    desktop: DesktopRules
+    system: Part
+    gateway: Part
+    settings: Settings
+    models: list[str]
+    own: PersonRules | None
+
+
 def checked(said: Any) -> dict[str, Any]:
     """The rules a server sent, if this version can apply them.
 
@@ -145,21 +182,15 @@ def checked(said: Any) -> dict[str, Any]:
         CannotJoin: They are not rules, or of a version this one does not know.
     """
     try:
-        for level in ("system", "gateway"):
-            SecurityPolicy.model_validate(said[level]["security"] or {})
-            if said[level]["data_protection"]:
-                DataProtection.from_stored(said[level]["data_protection"])
-        PersonRules.model_validate(said["own"] or {})
-        DesktopRules.model_validate(said["desktop"])
-        for rule in (said["settings"].get("tool_rules") or {}).values():
-            Rules.model_validate(rule)
-        known = bool(str(said["company"])) and isinstance(said["models"], list)
+        answer = Answer.model_validate(said)
+        for part in (answer.system, answer.gateway):
+            SecurityPolicy.model_validate(part.security or {})
+            if part.data_protection:
+                DataProtection.from_stored(part.data_protection)
     except (KeyError, TypeError, AttributeError, ValueError) as e:
         raise CannotJoin(
             "This server's rules need another version of Evokai.", code="company_answer"
         ) from e
-    if not known:
-        raise CannotJoin("This server's answer is not rules.", code="company_answer")
     return said
 
 
@@ -241,13 +272,26 @@ class Company:
     async def _call(self, method: str, url: str, key: str, path: str, **more: Any) -> Any:
         if self.client is None:
             self.client = httpx.AsyncClient(timeout=20, follow_redirects=False)
-        r = await self.client.request(
-            method, f"{url}/gw/desktop{path}", headers={KEY_HEADER: key}, **more
-        )
-        if r.status_code == 401 and r.json().get("error") == "key":
-            raise Revoked
+        body = bytearray()
+        address = f"{url}/gw/desktop{path}"
+        try:
+            async with (
+                asyncio.timeout(ANSWER_SECONDS),
+                self.client.stream(method, address, headers={KEY_HEADER: key}, **more) as r,
+            ):
+                async for piece in r.aiter_bytes():
+                    body += piece
+                    if len(body) > ANSWER_BYTES:
+                        raise ValueError("an answer too long")
+        except TimeoutError as e:
+            raise httpx.ReadTimeout("the server is too slow") from e
+        if r.status_code == 401:
+            with contextlib.suppress(ValueError):
+                said = json.loads(body)
+                if isinstance(said, dict) and said.get("error") == "key":
+                    raise Revoked
         r.raise_for_status()
-        return r.json()
+        return json.loads(body)
 
     async def look(self, url: str, key: str) -> tuple[str, dict[str, Any]]:
         """Ask a server for a person's rules, before anything changes here.
@@ -285,7 +329,11 @@ class Company:
         """Take up what was left at the last quit, and follow the server again."""
         self.state = await self.svc.store.console_settings.get(SETTING) or {}
         if self.rules is not None:
-            await self._apply()
+            try:
+                await self._apply()
+            except Exception:  # what was applied last is still in the database
+                log.exception("company_not_applied")
+                self.reached = False
             self._follow()
 
     async def stop(self) -> None:
@@ -311,9 +359,11 @@ class Company:
         if self.rules is not None:
             raise Conflict("This computer already follows a company.", code="company_joined")
         at, said = await self.look(url, key)
-        gw = await self.desk._gateway()
         now = utcnow().isoformat()
         async with self._lock:
+            if self.rules is not None:  # another click, while the server answered
+                raise Conflict("This computer already follows a company.", code="company_joined")
+            gw = await self.desk._gateway()
             profile.write(
                 self.desk.home,
                 company={"url": at, "key": key, "computer": secrets.token_hex(16)},
@@ -340,16 +390,15 @@ class Company:
         computer = self._computer()
         if self._task is not None:
             self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
         try:
-            # What happened until now is still the company's to count; nothing after.
+            # What happened until now is still the company's to count; nothing after. Whatever the
+            # server does, the person leaves within ten seconds.
             async with asyncio.timeout(10):
                 await self._send(url, key)
-        except (Revoked, httpx.HTTPError, ValueError, TimeoutError) as e:
-            log.info("company_last_not_sent", extra={"error": type(e).__name__})
-        try:
-            await self._call("DELETE", url, key, "", params={"computer": computer})
-        except (Revoked, httpx.HTTPError, ValueError) as e:
+                await self._call("DELETE", url, key, "", params={"computer": computer})
+        except Exception as e:
             log.info("company_not_told", extra={"error": type(e).__name__})
         await self._own_again()
 

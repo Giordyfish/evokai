@@ -30,7 +30,7 @@ from pydantic import Field, field_validator, model_validator
 
 from evokai.connectors.base import Connector, ConnectorConfig, tool
 from evokai.mailbox.ledger import Entry, Ledger
-from evokai.mailbox.message import Inbound, authenticated
+from evokai.mailbox.message import Inbound, authenticated, body_text
 from evokai.mcp.client import McpTool
 
 ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,250}[A-Za-z0-9])")
@@ -184,6 +184,20 @@ class Loaded:
 
     message: Inbound
     raw: bytes = field(repr=False, default=b"")
+
+
+def _written(m: Inbound) -> str:
+    """Everything a sender could have written an address in: the whole text and every header.
+
+    Returns:
+        It, lower case.
+    """
+    parts = [m.subject, m.sender_name, m.text, *m.to, *(name for name, _, _ in m.attachments)]
+    if m.raw is not None:
+        parts += [str(v) for v in m.raw.values()]
+        if m.truncated:
+            parts.append(body_text(m.raw))
+    return "\n".join(parts).lower()
 
 
 class MailboxConnector(Connector):
@@ -371,7 +385,7 @@ class MailboxConnector(Connector):
             raise PermissionError("a message is never sent back to its sender")
         if address in self.own:
             raise PermissionError("the message is already in this mailbox")
-        if not listed and address in " ".join([m.subject, m.text, *m.to]).lower():
+        if not listed and address in _written(m):
             raise PermissionError(
                 f"{address} is written in the message: list it by itself in forward_to to allow it"
             )

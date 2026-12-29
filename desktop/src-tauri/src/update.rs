@@ -22,18 +22,38 @@ fn set(app: &AppHandle, state: Value) {
     tell(app);
 }
 
+#[derive(Debug, PartialEq)]
+enum Wanted {
+    Nothing,
+    Newest,
+    This(String),
+}
+
+/// What a company's choice means: `latest`, `hold` (stay as they are), or a version.
+fn wanted(version: Option<&str>) -> Result<Wanted, String> {
+    match version {
+        None | Some("hold") => Ok(Wanted::Nothing),
+        Some("latest") => Ok(Wanted::Newest),
+        Some(v) if v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || c == '.') => {
+            Ok(Wanted::This(format!("{RELEASES}/v{v}/evokai-desktop.json")))
+        }
+        Some(_) => Err("the server named a version that is not one".into()),
+    }
+}
+
 async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     let policy = app.state::<Program>().lock().policy.clone();
     let mut builder = app.updater_builder().timeout(Duration::from_secs(30));
     if let Some(policy) = policy {
         // The company's version, by its own address; without one the company does not manage versions yet.
-        let Some(version) = policy.version else { return Ok(None) };
-        if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) {
-            return Err("the server named a version that is not one".into());
+        match wanted(policy.version.as_deref())? {
+            Wanted::Nothing => return Ok(None),
+            Wanted::Newest => {}
+            Wanted::This(address) => {
+                let address = address.parse().map_err(|_| "bad address")?;
+                builder = builder.endpoints(vec![address]).map_err(|e| e.to_string())?;
+            }
         }
-        let address = format!("{RELEASES}/v{version}/evokai-desktop.json");
-        let address = address.parse().map_err(|_| "bad address")?;
-        builder = builder.endpoints(vec![address]).map_err(|e| e.to_string())?;
     }
     let found = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
     let failed = app.state::<Program>().lock().remembered.failed.clone();
@@ -156,5 +176,20 @@ pub async fn watch(app: AppHandle) {
         while Instant::now() < next {
             wait(60).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_companys_choice_of_version() {
+        assert_eq!(wanted(None), Ok(Wanted::Nothing));
+        assert_eq!(wanted(Some("hold")), Ok(Wanted::Nothing));
+        assert_eq!(wanted(Some("latest")), Ok(Wanted::Newest));
+        let this = format!("{RELEASES}/v0.21.0/evokai-desktop.json");
+        assert_eq!(wanted(Some("0.21.0")), Ok(Wanted::This(this)));
+        assert!(wanted(Some("../x")).is_err() && wanted(Some("")).is_err());
     }
 }

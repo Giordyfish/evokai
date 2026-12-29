@@ -10,8 +10,9 @@ a company, listening on this computer only. What differs here:
   earlier message may return in a later answer, or when the conversation is opened again. The
   values stay in memory while Evokai runs (``MAX_VALUES``), never on disk. After a restart, older
   conversations show the placeholders.
-- **Only conversations are read.** Any other request (an account's settings, an invitation) goes on
-  as it is: a placeholder in an address would break it.
+- **Everything written is read**, whatever the page, so a new page of an app does not let data out.
+  Only what concerns the account (an invitation, a payment) goes on as it is: a placeholder in an
+  address would break it.
 - **A tool let through is not read at all**: its hosts leave the PAC, and pass unopened meanwhile.
 """
 
@@ -77,7 +78,7 @@ CHAT_FORMATS = (chat_formats.CLAUDE_CHAT, chat_formats.CHATGPT)
 _CONVERSATIONS = {
     "claude.ai": re.compile(r"^/api/organizations/[^/]+/(?:chat_conversations|projects)(?:/|$)"),
     "chatgpt.com": re.compile(
-        r"^/backend-api/(?:f/)?(?:conversations?|user_system_messages|memories)(?:/|$)"
+        r"^/backend-(?:api|anon)/(?:f/)?(?:conversations?|user_system_messages|memories)(?:/|$)"
     ),
 }
 """Where a chat app writes and reads again what the person typed."""
@@ -91,6 +92,14 @@ def conversation(host: str, path: str) -> bool:
     """
     found = _CONVERSATIONS.get(host)
     return found is not None and found.match(path) is not None
+
+
+_ACCOUNT = re.compile(
+    r"(?i)/(?:accounts?|members?|users?|invites?|invitations?|referrals?|billing|payments?|checkout"
+    r"|subscriptions?|customers?|sentinel)(?:/|$)"
+)
+"""Writes that go on as they are: an address in an invitation or an invoice must stay an address,
+and ``sentinel`` carries the site's own proof that a browser is there. Any other text is masked."""
 
 
 _CHECK = {
@@ -208,14 +217,14 @@ class OnePerson(ProxyService):
     # What is hidden
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
-        """The adapter of a request; other writes only where conversations are.
+        """The adapter of a request; what concerns the account goes on as it is.
 
         Returns:
             The adapter, or None (the request goes on as it is).
         """
         found = super().adapter(method, host, path)
         if found is not None and found.mask and not conversation(host, path):
-            return None
+            return None if _ACCOUNT.search(path) else found
         return found
 
     def masks(self, adapter: Adapter, req: Request) -> str:

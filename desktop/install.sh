@@ -54,6 +54,12 @@ leave() {
   fail "Evokai is still running: quit it from its icon and try again"
 }
 
+# Before the program goes: the AI tools as they were, also after a crash, and the certificate of the chats not trusted.
+put_back() {
+  leave "$1"
+  "$1" --restore >/dev/null 2>&1 || say "The AI tools could not be checked: if one does not answer, see docs/desktop.md."
+}
+
 install_linux() {
   data=${XDG_DATA_HOME:-$HOME/.local/share}
   app="$HOME/.local/bin/evokai-desktop"
@@ -82,7 +88,7 @@ EOF
 
 remove_linux() {
   data=${XDG_DATA_HOME:-$HOME/.local/share}
-  [ ! -x "$HOME/.local/bin/evokai-desktop" ] || leave "$HOME/.local/bin/evokai-desktop"
+  [ ! -x "$HOME/.local/bin/evokai-desktop" ] || put_back "$HOME/.local/bin/evokai-desktop"
   rm -f "$HOME/.local/bin/evokai-desktop" "$data/applications/evokai-desktop.desktop" \
     "$data/icons/hicolor/256x256/apps/evokai-desktop.png" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/Evokai Desktop.desktop"
   say "Removed. Your data is still in $data/evokai-desktop: delete that folder to remove it too."
@@ -100,7 +106,7 @@ install_darwin() {
 }
 
 remove_darwin() {
-  [ ! -x "$HOME/Applications/$inside" ] || leave "$HOME/Applications/$inside"
+  [ ! -x "$HOME/Applications/$inside" ] || put_back "$HOME/Applications/$inside"
   rm -rf "$HOME/Applications/Evokai Desktop.app"
   rm -f "$HOME/Library/LaunchAgents/Evokai Desktop.plist"
   say "Removed. Your data is still in $HOME/Library/Application Support/Evokai Desktop: delete that folder to remove it too."

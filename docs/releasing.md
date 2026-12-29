@@ -12,7 +12,7 @@ publishes:
 | `@evokai/evokai-client` and `@evokai/evokai-ui` | [npm](https://www.npmjs.com/org/evokai) | `npm publish --provenance` with the `NPM_TOKEN` secret |
 | The aliases `evokai` on PyPI (installs `evokai-client`) and `evokai` on npm (re-exports `@evokai/evokai-client`) | PyPI and npm | as above ([clients/aliases](../clients/aliases)) |
 
-| Evokai Desktop: installers for Linux, Windows and macOS, the list of updates and the checksums | a draft [GitHub release](https://github.com/Giordyfish/evokai/releases) | `desktop.yml`: each built and tried on its own system, the updates signed with Evokai's own key |
+| Evokai Desktop: installers for Linux, Windows and macOS, the list of updates and the checksums | a draft [GitHub release](https://github.com/Giordyfish/evokai/releases) | `desktop.yml`: each built and tried on its own system; then a job of its own, the only one with the key, signs the updates |
 
 The service itself is distributed as the image, not on PyPI: its migrations (`migrations/`, `alembic.ini`) and the
 built console (`admin/dist`) live outside the Python package, so a wheel of it would not run on its own. The capability
@@ -94,6 +94,9 @@ An installed program accepts an update only when it is signed with Evokai's own 
 `DESKTOP_UPDATE_KEY_PASSWORD` of the environment `desktop`, restricted to tags matching `v*`. Keep a copy of both outside
 GitHub: **a lost key means that no installed program can ever be updated again**, only installed anew by hand, and a
 stolen one lets its holder publish updates to whoever they can redirect.
+
+The builds never see it: they sign with a key made on the spot, and the job `desktop-sign` signs what they made. It
+stops the release when the signature is not of the key the programs know.
 
 To make a new pair (only for a program with another public key): `npx tauri signer generate -w desktop-updater.key`.
 

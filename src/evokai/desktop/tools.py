@@ -28,11 +28,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from evokai.gateway.relay import DESKTOP_HEADER, KEY_HEADER
+
 State = Literal["connected", "disconnected", "other", "unreadable", "absent"]
 """``connected`` to this Evokai, ``disconnected``, set to an address of the person's (``other``),
 a file that does not parse, or a tool that is not on this computer (``absent``)."""
 
-KEY_HEADER = "x-evokai-key"
 _URL = "ANTHROPIC_BASE_URL"
 _HEADERS = "ANTHROPIC_CUSTOM_HEADERS"
 _ELSEWHERE = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
@@ -93,16 +94,24 @@ def _read(path: Path) -> str:
         raise ToolError(f"{path} cannot be read ({type(e).__name__})") from e
 
 
-_ADDRESS = re.compile(r"http://(?:127\.0\.0\.1|localhost):\d+/\S*gw/(?:anthropic|openai/v1)")
+_ADDRESS = re.compile(r"http://127\.0\.0\.1:\d+/\S*gw/anthropic")
 
 
-def _local(url: str) -> bool:
-    """Whether an address is an Evokai gateway on this computer.
+def _ours(env: Mapping[str, Any]) -> bool:
+    """Whether Evokai Desktop wrote the address in Claude Code's settings.
+
+    An Evokai server of the person's own on this computer has the same kind of address: the mark
+    beside the key tells them apart.
 
     Returns:
-        True for one Evokai Desktop writes.
+        True when it did.
     """
-    return bool(_ADDRESS.fullmatch(url))
+    marked = any(_header(x) == DESKTOP_HEADER for x in str(env.get(_HEADERS) or "").splitlines())
+    return marked and bool(_ADDRESS.fullmatch(str(env.get(_URL) or "")))
+
+
+def _header(line: str) -> str:
+    return line.split(":", 1)[0].strip().lower()
 
 
 _ORIGINAL = "claude-settings-before-evokai.json"
@@ -137,7 +146,7 @@ class ClaudeCode:
         if not text.strip():
             return text, {}
         try:
-            data = json.loads(text.removeprefix("\ufeff"))
+            data = json.loads(text.removeprefix(_BOM))
         except ValueError as e:
             raise ToolError(f"{self.path} is not valid JSON") from e
         if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
@@ -155,10 +164,12 @@ class ClaudeCode:
         except ToolError:
             return "unreadable"
         env = data.get("env") or {}
-        url = str(env.get(_URL) or "")
-        if url:
-            return "connected" if _local(url) else "other"
         if any(str(env.get(k) or "") not in ("", "0", "false") for k in _ELSEWHERE):
+            return "other"
+        if _ours(env):
+            return "connected"
+        headers = str(env.get(_HEADERS) or "").splitlines()
+        if env.get(_URL) or any(_header(x) == KEY_HEADER for x in headers):
             return "other"
         return "disconnected" if self.installed() else "absent"
 
@@ -182,7 +193,8 @@ class ClaudeCode:
             raise ToolError("Claude Code already uses another address")
         env = dict(data.get("env") or {})
         env[_URL] = f"{door.base}/gw/anthropic"
-        env[_HEADERS] = "\n".join([*_others(env.get(_HEADERS)), f"{KEY_HEADER}: {door.key}"])
+        mine = (f"{KEY_HEADER}: {door.key}", f"{DESKTOP_HEADER}: 1")
+        env[_HEADERS] = "\n".join([*_others(env.get(_HEADERS)), *mine])
         if data.get("env") != env:
             if backups is not None and _URL not in (data.get("env") or {}):
                 backups.mkdir(parents=True, exist_ok=True)
@@ -197,7 +209,7 @@ class ClaudeCode:
         """
         before, data = self._load()
         env = dict(data.get("env") or {})
-        if not _local(str(env.get(_URL) or "")):
+        if not _ours(env):
             return False
         del env[_URL]
         if rest := _others(env.get(_HEADERS)):
@@ -224,7 +236,7 @@ class ClaudeCode:
             return None
         with contextlib.suppress(ToolError, ValueError):
             text = _read(backups / _ORIGINAL)
-            was = json.loads(text.removeprefix("\ufeff")) if text.strip() else None
+            was = json.loads(text.removeprefix(_BOM)) if text.strip() else None
             if was == data or (isinstance(was, dict) and was == {**data, "env": {}}):
                 return text
         return None
@@ -237,9 +249,10 @@ def _others(headers: Any) -> list[str]:
         The lines.
     """
     lines = str(headers or "").splitlines()
-    return [x for x in lines if x.strip() and x.split(":", 1)[0].strip().lower() != KEY_HEADER]
+    return [x for x in lines if x.strip() and _header(x) not in (KEY_HEADER, DESKTOP_HEADER)]
 
 
+_BOM = "\ufeff"
 _TOP = 'model_provider = "evokai"  # evokai desktop'
 _BEGIN = "# evokai desktop: begin (added by Evokai, removed when it stops)"
 _END = "# evokai desktop: end"
@@ -275,7 +288,7 @@ class Codex:
     def _load(self) -> tuple[str, dict[str, Any]]:
         text = _read(self.path)
         try:
-            return text, tomllib.loads(text.removeprefix("\ufeff"))
+            return text, tomllib.loads(text.removeprefix(_BOM))
         except tomllib.TOMLDecodeError as e:
             raise ToolError(f"{self.path} is not valid TOML") from e
 
@@ -289,6 +302,9 @@ class Codex:
             text, data = self._load()
         except ToolError:
             return "unreadable"
+        profile = (data.get("profiles") or {}).get(str(data.get("profile") or ""))
+        if isinstance(profile, dict) and profile.get("model_provider", "evokai") != "evokai":
+            return "other"  # the profile in use has a provider of its own
         if _BEGIN in text and data.get("model_provider") == "evokai":
             return "connected"
         if str(data.get("model_provider") or "openai") != "openai":
@@ -305,6 +321,8 @@ class Codex:
         if self.state() == "other":
             raise ToolError("Codex already uses another model provider")
         text = _without(before)
+        mark = _BOM if text.startswith(_BOM) else ""
+        text = text.removeprefix(_BOM)
         clean = tomllib.loads(text)
         if "evokai" in (clean.get("model_providers") or {}):
             raise ToolError("Codex already has a model provider called evokai")
@@ -329,7 +347,10 @@ class Codex:
         after = newline.join([*lines, *block, ""])
         # What is written must read as the person's settings and the provider, nothing else.
         want = {**clean, "model_provider": "evokai"}
-        got = tomllib.loads(after)
+        try:
+            got = tomllib.loads(after)
+        except tomllib.TOMLDecodeError as e:  # the providers written on one line, for instance
+            raise ToolError(f"{self.path} cannot be changed safely") from e
         providers = got.get("model_providers", {})
         providers.pop("evokai", None)
         if not providers:
@@ -338,8 +359,8 @@ class Codex:
             want.pop("model_providers", None)
         if got != want or _without(after) != text:
             raise ToolError(f"{self.path} cannot be changed safely")
-        if after != before:
-            _write(self.path, after, backups)
+        if mark + after != before:
+            _write(self.path, mark + after, backups)
 
     def disconnect(self, backups: Path | None = None) -> bool:
         """Take the gateway out of the tool's settings.
@@ -363,6 +384,8 @@ def _without(text: str) -> str:
     Returns:
         The text.
     """
+    if text.startswith(_BOM):
+        return _BOM + _without(text.removeprefix(_BOM))
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(newline)
     if _BEGIN in lines:

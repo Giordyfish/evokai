@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from evokai.api.deps import operator
+from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.version import __version__
@@ -37,6 +38,21 @@ async def status() -> dict[str, Any]:
         desktop, version.
     """
     return {"desktop": True, "version": __version__}
+
+
+@public.get("/proof", include_in_schema=False)
+async def proof(
+    desk: Desk, asked: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")]
+) -> dict[str, str]:
+    """That the service of this person answers here, before their program sends it a key.
+
+    On a shared computer another program could wait on the port while Evokai is closed.
+
+    Returns:
+        proof (``profile.proof``).
+    """
+    key = profile.operator_key(desk.home)
+    return {"proof": profile.proof(key, asked, desk.svc.settings.port)}
 
 
 @public.get("/proxy.pac", include_in_schema=False)

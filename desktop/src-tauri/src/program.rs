@@ -227,6 +227,9 @@ fn run(app: &AppHandle, folder: &Path, version: &str) -> Result<(), String> {
         Ok(ready) => ready,
         Err(why) => {
             stop_engine(app);
+            if why != "running" {
+                engine::restore(folder, &home); // not of another program that is at work
+            }
             return Err(why);
         }
     };
