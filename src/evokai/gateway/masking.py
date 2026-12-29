@@ -1151,15 +1151,6 @@ class SocketRestore:
         return json.dumps(events[-1], ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def notice_items(counts: dict[str, int]) -> str:
-    """The kinds and counts of a notice (``2 email, 1 aws_access_key``).
-
-    Returns:
-        The text.
-    """
-    return ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
-
-
 def notice_line(text: str) -> str:
     """The notice as it opens an answer: one line after the mark, then a blank line.
 

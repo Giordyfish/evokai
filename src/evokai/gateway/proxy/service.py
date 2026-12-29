@@ -723,11 +723,13 @@ class ProxyService:
             text=found.text,
             check_model=found.check_model,
             mask=bool(adapter.masks),
+            surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
+        masked = await self._masked(adapter, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = found.surface
@@ -770,8 +772,7 @@ class ProxyService:
             )
             return decision
         restore = None
-        if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-            masked = await self.gws.masked(adapter.masks, found.data, checked)
+        if masked is not None:
             if masked.body is not None:
                 decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
             if found.record and not found.count:
@@ -790,6 +791,26 @@ class ProxyService:
                 restore,
             )
         return decision
+
+    async def _masked(
+        self, adapter: Any, found: Any, checked: checks.Checked
+    ) -> masking.Masked | None:
+        """Mask a checked request whose adapter can carry it masked.
+
+        A text the policy holds until it is read (``on_error: closed``) refuses the request.
+
+        Returns:
+            The masked request, or None when nothing is masked.
+        """
+        if checked.block or checked.mask is None or not adapter.masks:
+            return None
+        if not isinstance(found.data, dict):
+            return None
+        masked = await self.gws.masked(adapter.masks, found.data, checked)
+        if masked.unchecked:
+            checked.block = checks.UNCHECKED
+            return None
+        return masked
 
     @staticmethod
     def session_used(
@@ -1083,11 +1104,13 @@ class ProxyService:
             text=found.text,
             check_model=found.check_model,
             mask=bool(adapter.masks),
+            surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
+        masked = await self._masked(adapter, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = adapter.event_surface or found.surface
@@ -1095,8 +1118,7 @@ class ProxyService:
         size = len(content)
         if checked.block is None:
             replace = restore = None
-            if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-                masked = await self.gws.masked(adapter.masks, found.data, checked)
+            if masked is not None:
                 replace = masked.body
                 notice = None
                 if found.record:

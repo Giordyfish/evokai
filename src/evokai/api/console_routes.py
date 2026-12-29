@@ -277,6 +277,7 @@ async def me(request: Request, svc: Svc) -> dict[str, Any]:
         "voiceEnabled": svc.settings.voice_enabled,
         "modules": sorted(await modules.enabled(svc)),
         "modulesPinned": modules.pinned(svc.settings) is not None,
+        "desktop": svc.settings.desktop,
     }
 
 

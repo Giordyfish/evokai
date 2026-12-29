@@ -4352,7 +4352,8 @@ export interface paths {
          * @description Whether the console offers single sign-on (for the sign-in page; no login needed).
          *
          *     Returns:
-         *         enabled and the button's label.
+         *         enabled, the button's label, and whether this is Evokai Desktop (nothing to type there:
+         *         the program signs its person in).
          */
         get: operations["sso_info_agent_v1_console_sso_get"];
         put?: never;
@@ -7215,6 +7216,8 @@ export interface components {
         GatewayChange: {
             /** Allowed Models */
             allowed_models?: string[] | null;
+            /** Blocked Tools */
+            blocked_tools?: ("claude_code" | "codex" | "claude" | "chatgpt" | "copilot")[] | null;
             /** Data Protection */
             data_protection?: {
                 [key: string]: unknown;

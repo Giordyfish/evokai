@@ -61,10 +61,15 @@ async def sso_info(svc: Svc) -> dict[str, Any]:
     """Whether the console offers single sign-on (for the sign-in page; no login needed).
 
     Returns:
-        enabled and the button's label.
+        enabled, the button's label, and whether this is Evokai Desktop (nothing to type there:
+        the program signs its person in).
     """
     cfg, _ = await sso.configured(svc.store, svc.settings, svc.keyring)
-    return {"enabled": cfg is not None, "label": cfg.label if cfg else None}
+    return {
+        "enabled": cfg is not None,
+        "label": cfg.label if cfg else None,
+        "desktop": svc.settings.desktop,
+    }
 
 
 @router.get("/v1/console/sso/start", include_in_schema=False)

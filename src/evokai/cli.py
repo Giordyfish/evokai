@@ -330,12 +330,16 @@ def main(argv: list[str] | None = None) -> int:
     purge_mod.add_argument("--dry-run", action="store_true", help="count only, delete nothing")
     purge_mod.add_argument("--export", help="write the rows to this JSON file before deleting")
 
+    from evokai.desktop import command as desktop_command
     from evokai.gateway.proxy import run as proxy_run
 
     proxy_run.add_parser(sub)
+    desktop_command.add_parser(sub)
     spec = sub.add_parser("openapi", help="print the OpenAPI schema (voice routes included)")
     spec.add_argument("--out", help="write to this file instead of stdout")
     args = parser.parse_args(argv)
+    if args.cmd == "desktop":  # before the settings: a server's environment is not its own
+        return desktop_command.run(args)
     settings = get_settings()
 
     if args.cmd == "init":

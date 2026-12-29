@@ -1,0 +1,532 @@
+"""What a person chooses on Evokai Desktop, applied to the gateway and to their tools.
+
+The rules live where a server keeps them: in the policy and the settings of a gateway, here the
+only one, with one person. This service creates it, keeps the tools' settings in step with the
+person's choices, pauses, and fetches the local model when ``strong`` is chosen. The console's
+Protection and Activity pages read and write through it (``evokai.api.desktop_routes``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import getpass
+import json
+import logging
+import secrets as random
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+from evokai import policies
+from evokai.core import modules
+from evokai.core.errors import BadRequest, Conflict
+from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
+from evokai.db import models as m
+from evokai.db.repositories import GATEWAY
+from evokai.desktop import profile
+from evokai.desktop.tools import Door, ToolError, tools
+from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan
+from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
+from evokai.gateway.masking import mask
+from evokai.gateway.tools import NAMES, tool_of
+from evokai.guard import SecurityPolicy, pii_files
+from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
+
+log = logging.getLogger("evokai.desktop")
+
+SLUG = "desktop"
+SETTING = "desktop"
+Choice = Literal["protect", "pass", "block"]
+Hide = Literal["off", "basic", "light", "strong"]
+MAX_PAUSE_MINUTES = 24 * 60
+ACTIVITY_EVENTS = 20_000
+"""Events read for a summary (a person's own computer makes far fewer in a month)."""
+BY = "desktop"
+COUNTS = ("requests", "hidden", "blocked")
+
+
+@dataclass
+class Fetching:
+    """The download of the local model."""
+
+    done: int = 0
+    error: str = ""
+    stop: bool = False
+    task: asyncio.Task[None] | None = None
+
+    @property
+    def running(self) -> bool:
+        """Whether it is downloading now."""
+        return self.task is not None and not self.task.done()
+
+
+@dataclass
+class Desktop:
+    """The person's choices on this computer."""
+
+    svc: Any
+    home: Path
+    base: str
+    """This service's address with its path, as the tools reach it."""
+    tools: dict[str, Any] = field(default_factory=tools)
+    problems: dict[str, str] = field(default_factory=dict)
+    """Tools that could not be connected or put back: why."""
+    fetching: Fetching = field(default_factory=Fetching)
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _resume: asyncio.Task[None] | None = None
+    _key: str = ""
+
+    @property
+    def model(self) -> Path:
+        """The folder of the local model."""
+        return self.home / "models" / "pii"
+
+    @property
+    def backups(self) -> Path:
+        """Where copies of the tools' settings go before a change."""
+        return self.home / "backups"
+
+    # Start and stop
+
+    async def prepare(self) -> None:
+        """On a first start only the gateway is on: agents are one click away (Modules)."""
+        if await modules.stored(self.svc) is None:
+            await modules.save(self.svc.store, [modules.GATEWAY], BY)
+
+    async def start(self) -> None:
+        """Create what a first start needs, then connect the tools as chosen."""
+        gw = await self._gateway()
+        await self._person(gw)
+        if await self._wants_strong():
+            self._strong()
+        state = await self._state()
+        until = state.get("paused_until")
+        if until is not None and until != 0 and until <= time.time():
+            await self._save(paused_until=None)
+        await self.apply()
+
+    async def stop(self) -> None:
+        """Put the tools back as they were; what cannot be put back is logged."""
+        if self._resume is not None:
+            self._resume.cancel()
+        self.fetching.stop = True
+        async with self._lock:
+            for tool in self.tools.values():
+                try:
+                    tool.disconnect(self.backups)
+                except (ToolError, OSError) as e:
+                    log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
+
+    async def _gateway(self) -> m.Application:
+        gw = await self.svc.store.applications.one(SLUG, GATEWAY)
+        if gw is not None:
+            if (gw.defaults or {}).get("locale") != profile.language():
+                locale = {**(gw.defaults or {}), "locale": profile.language()}
+                gw = await self.svc.store.applications.update(gw.id, by=BY, defaults=locale)
+                self.svc.gateway.forget(gw.id)
+            return gw
+        policy = initial_policy()
+        policy |= {
+            "modes": {"input.secrets": "enforce", "pii.model": "enforce"},
+            "gateway": {"action": "mask"},
+            "pii": {"model": {"level": "light"}},
+        }
+        return await self.svc.store.applications.create(
+            SLUG,
+            "Evokai Desktop",
+            by=BY,
+            kind=GATEWAY,
+            gateway={"providers": sorted(PROVIDERS), "personal": True},
+            defaults={"locale": profile.language()},
+            security=policy,
+        )
+
+    async def _person(self, gw: m.Application) -> None:
+        """The person's gateway key: the one this install remembers, else a new one."""
+        apps = self.svc.store.applications
+        key = str(profile.read(self.home).get("key") or "")
+        parsed = parse_gateway_key(key) if key else None
+        if parsed is not None:
+            row = await apps.key_by_prefix(parsed[0])
+            if row is not None and row.application_id == gw.id:
+                self._key = key
+                return
+        try:
+            name = getpass.getuser()
+        except (OSError, KeyError, ImportError):  # no account name (a container)
+            name = "me"
+        new = generate_gateway_key()
+        await apps.add_key(gw.id, GATEWAY_KIND, new.prefix, new.secret_hash, name[:120])
+        profile.write(self.home, key=new.value)
+        self._key = new.value
+
+    # The person's choices
+
+    async def _state(self) -> dict[str, Any]:
+        return await self.svc.store.console_settings.get(SETTING) or {}
+
+    async def _save(self, **values: Any) -> dict[str, Any]:
+        state = {**await self._state(), **values}
+        await self.svc.store.console_settings.put(SETTING, state, BY)
+        return state
+
+    @staticmethod
+    def _choice(state: dict[str, Any], tool: str) -> Choice:
+        value = (state.get("tools") or {}).get(tool)
+        return value if value in ("protect", "pass", "block") else "protect"
+
+    async def apply(self) -> None:
+        """Make the tools' settings and the gateway follow the choices."""
+        async with self._lock:
+            state = await self._state()
+            paused = state.get("paused_until") is not None
+            gw = await self._gateway()
+            blocked = [t for t in self.tools if self._choice(state, t) == "block"]
+            settings = dict(gw.gateway or {})
+            others = [t for t in settings.get("blocked_tools") or [] if t not in self.tools]
+            if set(settings.get("blocked_tools") or []) != {*others, *blocked}:
+                settings["blocked_tools"] = sorted({*others, *blocked})
+                await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
+                self.svc.gateway.forget(gw.id)
+            (self.svc.gateway.paused.add if paused else self.svc.gateway.paused.discard)(gw.id)
+            door = Door(self.base, self._key)
+            for tool in self.tools.values():
+                self.problems.pop(tool.id, None)
+                try:
+                    if paused or self._choice(state, tool.id) == "pass":
+                        tool.disconnect(self.backups)
+                    elif tool.state() in ("connected", "disconnected"):
+                        tool.connect(door, self.backups)
+                except (ToolError, OSError) as e:
+                    self.problems[tool.id] = str(e)
+                    log.warning("tool_not_changed", extra={"tool": tool.id, "error": str(e)})
+        self._wake_at(state.get("paused_until"))
+
+    def _wake_at(self, until: float | None) -> None:
+        if self._resume is not None:
+            self._resume.cancel()
+            self._resume = None
+        if not until:
+            return
+
+        async def later() -> None:
+            await asyncio.sleep(max(0.0, until - time.time()))
+            self._resume = None  # apply() must not cancel the task it runs in
+            await self._save(paused_until=None)
+            await self.apply()
+
+        self._resume = asyncio.create_task(later())
+
+    async def choose(self, tool: str, choice: Choice) -> None:
+        """Protect a tool, let it through, or block it.
+
+        Raises:
+            BadRequest: Not a tool of this computer.
+        """
+        if tool not in self.tools:
+            raise BadRequest("Unknown tool.", code="unknown_tool")
+        state = await self._state()
+        await self._save(tools={**(state.get("tools") or {}), tool: choice})
+        await self.apply()
+
+    async def pause(self, minutes: int | None) -> None:
+        """Stop protecting: for some minutes, or until the person resumes (None)."""
+        until = 0 if minutes is None else time.time() + minutes * 60
+        await self._save(paused_until=until)
+        await self.apply()
+
+    async def resume(self) -> None:
+        """Protect again."""
+        await self._save(paused_until=None)
+        await self.apply()
+
+    # What is hidden
+
+    async def hide(
+        self,
+        level: Hide,
+        *,
+        secrets: bool,
+        types: list[str] | None,
+        keep: list[str],
+    ) -> None:
+        """Choose what the tools' requests hide from the AI provider.
+
+        ``strong`` starts the download of the local model when it is missing; until it is there
+        the ``light`` level applies.
+
+        Raises:
+            BadRequest: A type that does not exist.
+        """
+        gw = await self._gateway()
+        current = SecurityPolicy.model_validate(gw.security or {}).stored() or {}
+        model: dict[str, Any] = {"level": "basic" if level == "off" else level}
+        if level == "strong" and not pii_files.present(self.model):
+            model["level"] = "light"
+        if types is not None:
+            model["types"] = types
+        if keep:
+            model["keep"] = keep
+        kept = {
+            k: v
+            for k, v in ((current.get("pii") or {}).get("model") or {}).items()
+            if k in ("fields", "on_error")
+        }
+        policy = {
+            **current,
+            "modes": {
+                **(current.get("modes") or {}),
+                "input.secrets": "enforce" if secrets else "off",
+                "pii.model": "off" if level == "off" else "enforce",
+            },
+            "gateway": {"action": "mask"},
+            "pii": {**(current.get("pii") or {}), "model": {**kept, **model}},
+        }
+        try:
+            security = SecurityPolicy.model_validate(policy)
+        except ValueError as e:
+            raise BadRequest("Unknown type of data.", code="unknown_type") from e
+        content = policies.PolicyContent(security=security, data_protection=None)
+        await policies.save_application(
+            self.svc, gw, content, by=BY, force=True, parts=("security",)
+        )
+        self.svc.gateway.forget(gw.id)
+        await self._save(strong=level == "strong")
+        if level == "strong":
+            self._strong()
+        else:
+            self.fetching.stop = True
+            self.svc.guard.detector.point_at(None)
+
+    async def sample(self, text: str) -> dict[str, Any]:
+        """What the AI would read of a text, with the choices of now. Nothing is kept or sent.
+
+        Returns:
+            text, counts (per type).
+        """
+        gw = await self._gateway()
+        policy = self.svc.guard.policy(gw)
+        plan = mask_plan(policy, key=random.token_bytes(32), known=(), own=())
+        level = open_(policy, (), memo=Memo())
+        if plan is None:
+            return {"text": text, "counts": {}}
+        body = {"messages": [{"role": "user", "content": text}]}
+        if level is not None:
+            await level.learn([text], self.svc.guard.detector)
+        done = await mask("anthropic", body, plan, level, self.svc.guard.detector)
+        if done.body is None:
+            return {"text": text, "counts": {}}
+        return {"text": json.loads(done.body)["messages"][0]["content"], "counts": done.counts}
+
+    async def _wants_strong(self) -> bool:
+        return bool((await self._state()).get("strong"))
+
+    def _strong(self) -> None:
+        """Use the local model, after downloading it when it is missing."""
+        if pii_files.present(self.model):
+            self.svc.guard.detector.point_at(str(self.model))
+            return
+        if self.fetching.running:
+            self.fetching.stop = False
+            return
+        run = self.fetching = Fetching()
+
+        def progress(done: int) -> bool:
+            run.done = done
+            return not run.stop
+
+        async def fetch() -> None:
+            try:
+                await asyncio.to_thread(pii_files.fetch, self.model, progress)
+            except pii_files.FetchError as e:
+                run.error = "" if run.stop else str(e)
+                log.warning("model_not_downloaded", extra={"error": str(e)[:200]})
+                return
+            if await self._wants_strong():
+                await self._finish_strong()
+
+        run.task = asyncio.create_task(fetch())
+
+    async def _finish_strong(self) -> None:
+        """The model arrived: raise the level the person asked for."""
+        self.svc.guard.detector.point_at(str(self.model))
+        now = await self.hidden()
+        await self.hide("strong", secrets=now["secrets"], types=now["types"], keep=now["keep"])
+
+    async def hidden(self) -> dict[str, Any]:
+        """What is hidden now.
+
+        Returns:
+            level (what the person asked for), active (what applies until the model is there),
+            secrets, types, keep, model (state of the download).
+        """
+        gw = await self._gateway()
+        policy = SecurityPolicy.model_validate(gw.security or {})
+        modes = policy.modes or {}
+        model = policy.pii.model if policy.pii else None
+        active = (model.level if model else None) or "basic"
+        if modes.get("pii.model") == "off":
+            active = "off"
+        strong = await self._wants_strong()
+        f = self.fetching
+        return {
+            "level": "strong" if strong else active,
+            "active": active,
+            "secrets": modes.get("input.secrets") == "enforce",
+            "types": model.types if model else None,
+            "keep": list((model.keep if model else None) or []),
+            "available": [
+                {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}
+                for t in EXTRA_TYPES
+                if t not in NOT_ON_A_GATEWAY
+            ],
+            "model": {
+                "ready": pii_files.present(self.model),
+                "downloading": f.running and not f.stop,
+                "done": f.done,
+                "size": pii_files.SIZE,
+                "error": f.error,
+            },
+        }
+
+    async def view(self) -> dict[str, Any]:
+        """What the Protection page shows.
+
+        Returns:
+            paused, pausedUntil, tools (id, name, choice, state, problem), hide.
+        """
+        state = await self._state()
+        until = state.get("paused_until")
+        return {
+            "paused": until is not None,
+            "pausedUntil": until or None,
+            "tools": [
+                {
+                    "id": t.id,
+                    "name": NAMES[t.id],
+                    "choice": self._choice(state, t.id),
+                    "state": t.state(),
+                    "file": str(t.path),
+                    "problem": self.problems.get(t.id, ""),
+                }
+                for t in self.tools.values()
+            ],
+            "hide": await self.hidden(),
+        }
+
+    # Activity
+
+    async def activity(self, days: int, limit: int = 100) -> dict[str, Any]:
+        """What passed, what was hidden and what was blocked; never a text.
+
+        Returns:
+            days, totals (requests, hidden, blocked), byDay, byTool, hidden (per type), recent.
+        """
+        gw = await self._gateway()
+        zone = datetime.now().astimezone().tzinfo
+        today = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        first = today - timedelta(days=days - 1)
+        rows = await self.svc.store.gateway.since(gw.id, first)
+        events = await self.svc.store.security_events.query(
+            gw.id, limit=ACTIVITY_EVENTS, start=first
+        )
+        by_day = {
+            (first + timedelta(days=i)).date().isoformat(): dict.fromkeys(COUNTS, 0)
+            for i in range(days)
+        }
+        by_tool: dict[str, dict[str, int]] = {}
+        kinds: dict[str, int] = {}
+        recent: list[dict[str, Any]] = []
+
+        def day(at: datetime) -> dict[str, int]:
+            local = _aware(at).astimezone(zone).date().isoformat()
+            return by_day.setdefault(local, dict.fromkeys(COUNTS, 0))
+
+        def tool(name: str) -> dict[str, int]:
+            return by_tool.setdefault(name, dict.fromkeys(COUNTS, 0))
+
+        for r in rows:
+            name = tool_of(r.provider, r.surface)
+            for row in (day(r.created_at), tool(name)):
+                row["requests"] += 1
+                row["blocked"] += r.outcome == "blocked"
+            if r.outcome == "blocked":
+                recent.append({
+                    "at": _aware(r.created_at).isoformat(),
+                    "tool": name,
+                    "name": NAMES.get(name, name),
+                    "kind": "blocked",
+                    "control": r.control,
+                    "types": {},
+                })
+        for e in events:
+            if e.action not in ("tokenized", "redacted"):
+                continue
+            details = e.details or {}
+            types = details.get("types")
+            if not isinstance(types, dict):
+                types = {"secret": int(details.get("count") or 1)}
+            n = sum(int(v) for v in types.values())
+            name = tool_of(str(details.get("provider") or ""), details.get("surface"))
+            day(e.created_at)["hidden"] += n
+            tool(name)["hidden"] += n
+            for k, v in types.items():
+                kinds[k] = kinds.get(k, 0) + int(v)
+            recent.append({
+                "at": _aware(e.created_at).isoformat(),
+                "tool": name,
+                "name": NAMES.get(name, name),
+                "kind": "hidden",
+                "control": e.control,
+                "types": types,
+            })
+        recent.sort(key=lambda x: x["at"], reverse=True)
+        totals = {k: sum(d[k] for d in by_day.values()) for k in COUNTS}
+        return {
+            "days": days,
+            "totals": totals,
+            "byDay": [{"day": k, **v} for k, v in sorted(by_day.items())],
+            "byTool": [
+                {"tool": k, "name": NAMES.get(k, k), **v}
+                for k, v in sorted(by_tool.items(), key=lambda kv: -kv[1]["requests"])
+            ],
+            "hidden": [
+                {"type": k, "count": v} for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])
+            ],
+            "recent": recent[:limit],
+        }
+
+    async def clear_activity(self) -> int:
+        """Delete every record of activity on this computer.
+
+        Returns:
+            How many were deleted.
+        """
+        gw = await self._gateway()
+        return await self.svc.store.gateway.clear(gw.id)
+
+
+def _aware(at: datetime) -> datetime:
+    """A stored time with its zone (SQLite gives UTC without one).
+
+    Returns:
+        The time in UTC.
+    """
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at
+
+
+def of(app: Any) -> Desktop:
+    """The Desktop service of an app.
+
+    Returns:
+        The service.
+
+    Raises:
+        Conflict: The service is not running as Evokai Desktop.
+    """
+    desktop = getattr(app.state, "desktop", None)
+    if desktop is None:
+        raise Conflict("This is not Evokai Desktop.", code="not_desktop")
+    return desktop

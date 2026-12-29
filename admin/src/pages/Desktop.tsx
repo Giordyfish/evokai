@@ -1,0 +1,545 @@
+/**
+ * Evokai Desktop's own pages: Protection (which AI tools of this computer Evokai looks after, and what it hides from
+ * their providers) and Activity (counts of what passed, was hidden and was blocked). Each choice is saved as it is
+ * made, like a setting of the computer: there is nothing to confirm at the bottom of the page.
+ */
+import NumberFlow from '@number-flow/react'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
+
+import type { DesktopActivity, DesktopChoice, DesktopLevel, DesktopProtection } from '@client/core/types'
+import { consoleJson, describe } from '../api'
+import { ago, bytes, clock, day as dayText } from '../format'
+import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
+import { Empty, toast } from '../magic'
+import { Menu } from '../pop'
+import { setTitle, useConsole, useLoad } from '../state'
+import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { Loads } from './common'
+import { KeptWords, typeName as personalName } from './PersonalData'
+
+const PATH = '/v1/desktop'
+const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
+const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
+type Tool = DesktopProtection['tools'][number]
+type Hide = DesktopProtection['hide']
+
+const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${id}` as TextKey) : personalName(id))
+const levelName = (l: DesktopLevel): string => (l === 'off' ? t('dk.level.off') : t(`sec.pii.level.${l}`))
+
+export function DesktopProtectionPage() {
+  setTitle(t('page.protection'))
+  const load = useLoad(() => consoleJson<DesktopProtection>('GET', `${PATH}/protection`), [])
+  return (
+    <Loads load={load} what={t('what.protection')}>
+      {(v) => <Protection v={v} set={load.set} />}
+    </Loads>
+  )
+}
+
+function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtection) => void }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const alive = useRef(true)
+  useEffect(() => () => void (alive.current = false), [])
+
+  const put = async (path: string, body: unknown, what: string): Promise<void> => {
+    setBusy(what)
+    setError(null)
+    try {
+      const next = await consoleJson<DesktopProtection>('PUT', PATH + path, body)
+      if (!alive.current) return
+      set(next)
+    } catch (e) {
+      if (alive.current) setError(describe(e))
+    } finally {
+      if (alive.current) setBusy(null)
+    }
+  }
+  // The pause ends, the model arrives, a tool is installed: the page follows by itself.
+  const waiting = v.hide.model.downloading || v.pausedUntil !== null
+  useEffect(() => {
+    const look = () => {
+      if (document.hidden || busy) return
+      void consoleJson<DesktopProtection>('GET', `${PATH}/protection`).then(
+        (x) => alive.current && set(x),
+        () => undefined,
+      )
+    }
+    const id = setInterval(look, waiting ? 2_000 : 15_000)
+    return () => clearInterval(id)
+  }, [waiting, busy])
+
+  const active = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect').length
+  const title = v.paused ? t('dk.paused') : active ? t('dk.on') : t('dk.idle')
+  const sub = v.paused ? (v.pausedUntil ? t('dk.pausedUntil', { time: clock(v.pausedUntil * 1000) }) : t('dk.pausedOpen')) : active ? t('dk.onSub') : t('dk.idleSub')
+  const pause = (minutes: number | null) => void put('/pause', { paused: true, minutes }, 'pause')
+  return (
+    <>
+      <Hero
+        title={title}
+        sub={sub}
+        avatar={
+          <span class={`dkmark ${v.paused ? 'paused' : active ? 'on' : ''}`} aria-hidden="true">
+            <Icon name={v.paused ? 'pause' : 'security'} />
+          </span>
+        }
+        actions={
+          v.paused ? (
+            <Btn kind="pri" disabled={busy === 'pause'} onClick={() => void put('/pause', { paused: false }, 'pause')}>
+              {t('dk.resume')}
+            </Btn>
+          ) : (
+            <Menu
+              align="end"
+              items={[
+                { label: t('dk.pause.15'), onClick: () => pause(15) },
+                { label: t('dk.pause.60'), onClick: () => pause(60) },
+                { label: t('dk.pause.open'), onClick: () => pause(null) },
+              ]}
+              trigger={
+                <button class="btn" type="button" disabled={busy === 'pause'}>
+                  {t('dk.pause')}
+                  <Icon name="down" />
+                </button>
+              }
+            />
+          )
+        }
+      />
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div class="grid">
+        <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
+          <ul class="dktools">
+            {v.tools.map((x) => (
+              <ToolRow key={x.id} tool={x} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
+            ))}
+          </ul>
+          <p class="hint">{t('dk.toolsHint')}</p>
+        </Panel>
+        <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
+        <TryIt level={v.hide} />
+      </div>
+    </>
+  )
+}
+
+function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
+  if (x.problem) return { text: t('dk.st.problem', { why: x.problem }), tone: 'bad' }
+  if (x.state === 'other') return { text: t('dk.st.other', { file: x.file }), tone: 'warn' }
+  if (x.state === 'unreadable') return { text: t('dk.st.unreadable', { file: x.file }), tone: 'warn' }
+  if (x.state === 'absent') return { text: t('dk.st.absent'), tone: '' }
+  if (paused) return { text: t('dk.st.paused'), tone: '' }
+  return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
+}
+
+function ToolRow({ tool, paused, busy, onChoice }: { tool: Tool; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
+  const line = toolLine(tool, paused)
+  const fixed = tool.state === 'other' || tool.state === 'unreadable'
+  return (
+    <li class={tool.state === 'absent' ? 'off' : ''}>
+      <div>
+        <b>{tool.name}</b>
+        <span class={`dkline ${line.tone}`}>{line.text}</span>
+      </div>
+      {fixed ? null : (
+        <Seg
+          options={CHOICES}
+          value={tool.choice}
+          disabled={busy}
+          soft={tool.state === 'absent' || paused}
+          label={t('dk.choice', { name: tool.name })}
+          labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
+          onChange={onChoice}
+        />
+      )}
+    </li>
+  )
+}
+
+function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
+  const [types, setTypes] = useState(false)
+  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep }
+  const save = (patch: Partial<typeof now>) => void put({ ...now, ...patch })
+  const m = hide.model
+  const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
+  const chosen = new Set(hide.types ?? hide.available.filter((x) => !x.optIn).map((x) => x.id))
+  const toggle = (id: string) => {
+    const next = new Set(chosen)
+    if (!next.delete(id)) next.add(id)
+    save({ types: hide.available.map((x) => x.id).filter((x) => next.has(x)) })
+  }
+  const deep = hide.level === 'light' || hide.level === 'strong'
+  return (
+    <Panel title={t('dk.hide')}>
+      <Field label={t('dk.level')} hint={t(`dk.level.d.${hide.level}`)}>
+        <Seg options={LEVELS} value={hide.level} disabled={busy} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(level) => save({ level })} />
+      </Field>
+      {hide.level === 'strong' && !m.ready ? (
+        <div class="dkmodel" role="status">
+          {m.downloading ? (
+            <>
+              <Bar value={(m.done / m.size) * 100} />
+              <p class="hint">{t('dk.model.getting', { done: bytes(m.done), size: bytes(m.size) })}</p>
+            </>
+          ) : (
+            <p class="callout warn">
+              <span>{t('dk.model.failed', { why: m.error || '?' })}</span>
+              <span class="x">
+                <Btn sm onClick={() => save({ level: 'strong' })}>
+                  {t('dk.model.retry')}
+                </Btn>
+              </span>
+            </p>
+          )}
+        </div>
+      ) : hide.level !== 'strong' && !m.ready ? (
+        <p class="hint">
+          {levelName('strong')}: {t('dk.model.get', { size: bytes(m.size) })}
+        </p>
+      ) : null}
+      <div class="dkswitch">
+        <Switch on={hide.secrets} disabled={busy} aria={t('dk.secrets')} onChange={(secrets) => save({ secrets })} />
+        <div>
+          <b>{t('dk.secrets')}</b>
+          <p class="hint">{t('dk.secretsHint')}</p>
+        </div>
+      </div>
+      {deep ? (
+        <>
+          <button type="button" class="btn sm ghost dkmore" aria-expanded={types} onClick={() => setTypes(!types)}>
+            {t('dk.types')}
+            <Icon name="down" />
+          </button>
+          {types ? (
+            <fieldset class="bare dktypes" disabled={busy} aria-label={t('dk.types')}>
+              {shown.map((x) => (
+                <label key={x.id}>
+                  <input type="checkbox" checked={chosen.has(x.id)} onChange={() => toggle(x.id)} />
+                  <span>{typeName(x.id)}</span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+          <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
+        </>
+      ) : null}
+    </Panel>
+  )
+}
+
+/** The placeholders of a masked text, marked. */
+function Marked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\[[A-Z][A-Z0-9_]*_[0-9a-f]{6,}\])/).map((x, i) =>
+        i % 2 ? (
+          <mark key={i}>{x}</mark>
+        ) : (
+          x
+        ),
+      )}
+    </>
+  )
+}
+
+function TryIt({ level }: { level: Hide }) {
+  const [text, setText] = useState(() => t('dk.trySample'))
+  const [out, setOut] = useState<{ text: string; counts: Record<string, number> } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const id = useId()
+  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${level.keep.join()}`
+  useEffect(() => {
+    let last = true
+    const wait = setTimeout(() => {
+      if (!text.trim()) return setOut(null)
+      consoleJson<{ text: string; counts: Record<string, number> }>('POST', `${PATH}/sample`, { text }).then(
+        (r) => {
+          if (!last) return
+          setOut(r)
+          setError(null)
+        },
+        (e) => last && setError(describe(e)),
+      )
+    }, 250)
+    return () => {
+      last = false
+      clearTimeout(wait)
+    }
+  }, [text, at])
+  return (
+    <Panel title={t('dk.try')}>
+      <p class="hint" style="margin:-6px 0 12px">
+        {t('dk.tryHint')}
+      </p>
+      <div class="dktry">
+        <Field label={t('dk.tryText')} id={id}>
+          <textarea id={id} class="in" rows={5} maxLength={5000} value={text} onInput={(e) => setText(e.currentTarget.value)} />
+        </Field>
+        <div class="fld">
+          <span class="lbl">{t('dk.tryOut')}</span>
+          <output for={id} class="dkout">
+            {error ?? (out ? <Marked text={out.text} /> : '')}
+          </output>
+          <p class="hint">
+            {out
+              ? Object.keys(out.counts).length
+                ? Object.entries(out.counts)
+                    .map(([k, n]) => `${typeName(k)}: ${num(n)}`)
+                    .join(' · ')
+                : t('dk.tryNone')
+              : ''}
+          </p>
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
+// ── Activity ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const PERIODS = ['1', '7', '30', '90'] as const
+
+export function DesktopActivityPage() {
+  setTitle(t('page.activity'))
+  const [days, setDays] = useState<(typeof PERIODS)[number]>('7')
+  const load = useLoad(() => consoleJson<DesktopActivity>('GET', `${PATH}/activity?days=${days}`), [days])
+  useEffect(() => {
+    const id = setInterval(() => !document.hidden && void consoleJson<DesktopActivity>('GET', `${PATH}/activity?days=${days}`).then(load.set, () => undefined), 10_000)
+    return () => clearInterval(id)
+  }, [days])
+  return (
+    <>
+      <Hero
+        title={t('page.activity')}
+        sub={t('dk.act.sub')}
+        actions={
+          <Seg options={PERIODS} value={days} label={t('dk.act.period')} labels={{ '1': t('dk.act.d1'), '7': t('dk.act.d7'), '30': t('dk.act.d30'), '90': t('dk.act.d90') }} onChange={setDays} />
+        }
+      />
+      <Loads load={load} what={t('what.activity')}>
+        {(a) => <Activity a={a} reload={load.reload} />}
+      </Loads>
+    </>
+  )
+}
+
+const why = (control: string | null): string => (control && has(`dk.why.${control}`) ? t(`dk.why.${control}` as TextKey) : t('dk.why.other'))
+
+function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<void> }) {
+  if (!a.totals.requests && !a.totals.hidden)
+    return (
+      <Panel>
+        <Empty>
+          <b>{t('dk.act.empty')}</b>
+          <br />
+          {t('dk.act.emptySub')}
+        </Empty>
+      </Panel>
+    )
+  const most = Math.max(1, ...a.hidden.map((x) => x.count))
+  return (
+    <div class="grid">
+      <Panel>
+        <dl class="dktotals">
+          {(['requests', 'hidden', 'blocked'] as const).map((k) => (
+            <div key={k}>
+              <dt>{t(`dk.act.${k}`)}</dt>
+              <dd>
+                <NumberFlow value={a.totals[k]} locales={intlTag()} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {a.byDay.length > 1 ? <DayBars rows={a.byDay} /> : null}
+      </Panel>
+      <div class="dktwo">
+        <Panel title={t('dk.act.kinds')}>
+          {a.hidden.length ? (
+            <ul class="dkkinds">
+              {a.hidden.map((x) => (
+                <li key={x.type}>
+                  <span>{typeName(x.type)}</span>
+                  <b>{num(x.count)}</b>
+                  <Bar value={(x.count / most) * 100} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="hint">{t('dk.act.noKinds')}</p>
+          )}
+        </Panel>
+        <Panel title={t('dk.act.tools')}>
+          <div class="wx">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>{t('dk.act.tool')}</th>
+                  <th class="r">{t('dk.act.requests')}</th>
+                  <th class="r">{t('dk.act.hidden')}</th>
+                  <th class="r">{t('dk.act.blocked')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {a.byTool.map((x) => (
+                  <tr key={x.tool}>
+                    <td>{x.name}</td>
+                    <td class="r">{num(x.requests)}</td>
+                    <td class="r">{num(x.hidden)}</td>
+                    <td class="r">{num(x.blocked)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      </div>
+      <Panel title={t('dk.act.recent')} actions={<Clear reload={reload} />}>
+        {a.recent.length ? (
+          <div class="wx">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>{t('dk.act.when')}</th>
+                  <th>{t('dk.act.tool')}</th>
+                  <th>{t('dk.act.what')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {a.recent.map((x, i) => (
+                  <tr key={`${x.at}${i}`}>
+                    <td title={clock(x.at)}>{ago(x.at)}</td>
+                    <td>{x.name}</td>
+                    <td>
+                      {x.kind === 'blocked' ? (
+                        <Tag tone="bad" dot>
+                          {t('dk.act.rowBlocked', { why: why(x.control) })}
+                        </Tag>
+                      ) : (
+                        t('dk.act.rowHidden', {
+                          what: Object.entries(x.types)
+                            .map(([k, n]) => `${typeName(k)} (${num(n)})`)
+                            .join(', '),
+                        })
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p class="hint">{t('dk.act.noKinds')}</p>
+        )}
+      </Panel>
+    </div>
+  )
+}
+
+/** Values hidden, a bar per day; the day and its number on hover and focus. */
+function DayBars({ rows }: { rows: DesktopActivity['byDay'] }) {
+  const [on, setOn] = useState<number | null>(null)
+  const top = Math.max(1, ...rows.map((r) => r.hidden))
+  const label = (r: DesktopActivity['byDay'][number]) => `${dayText(`${r.day}T12:00:00`)}: ${tn('dk.act.onDay', r.hidden)}`
+  const picked = on === null ? null : rows[on]
+  const step = Math.ceil(rows.length / 8)
+  return (
+    <figure class="dkbars">
+      <figcaption>
+        <span>{t('dk.act.byDay')}</span>
+        <span aria-live="polite">{picked ? label(picked) : ''}</span>
+      </figcaption>
+      <ol onMouseLeave={() => setOn(null)} style={`--n:${rows.length}`}>
+        {rows.map((r, i) => (
+          <li key={r.day} class={on === i ? 'on' : ''} onMouseEnter={() => setOn(i)}>
+            <button type="button" aria-label={label(r)} onFocus={() => setOn(i)} onBlur={() => setOn(null)}>
+              <i style={{ height: `${(r.hidden / top) * 100}%` }} />
+            </button>
+            <small aria-hidden="true">{(rows.length - 1 - i) % step ? '' : dayText(`${r.day}T12:00:00`)}</small>
+          </li>
+        ))}
+      </ol>
+    </figure>
+  )
+}
+
+function Clear({ reload }: { reload: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const clear = async () => {
+    setBusy(true)
+    try {
+      await consoleJson('DELETE', `${PATH}/activity`)
+      setAsking(false)
+      toast(t('dk.act.cleared'), undefined, null)
+      await reload()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Btn sm kind="ghost" onClick={() => setAsking(true)}>
+        {t('dk.act.clear')}
+      </Btn>
+      {asking ? (
+        <Modal label={t('dk.act.clear')} onClose={() => setAsking(false)}>
+          <h2>{t('dk.act.clear')}</h2>
+          <p>{t('dk.act.clearAsk')}</p>
+          {error ? (
+            <p class="hint bad" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div class="mfoot">
+            <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
+            <Btn kind="danger" disabled={busy} onClick={() => void clear()}>
+              {t('dk.act.clear')}
+            </Btn>
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+// ── Agents ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** In place of the applications while they are off: what they add, and the button that turns them on. */
+export function DesktopAgentsOff() {
+  setTitle(t('page.myAgents'))
+  const c = useConsole()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const turnOn = async () => {
+    setBusy(true)
+    try {
+      await consoleJson('PUT', '/v1/console/modules', { enabled: ['applications', 'gateway'], confirm: true })
+      await c.reloadMe()
+      await c.reloadApps()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Empty
+      action={
+        <Btn kind="pri" disabled={busy} onClick={() => void turnOn()}>
+          {t('dk.agents.on')}
+        </Btn>
+      }
+    >
+      <b>{t('dk.agents.title')}</b>
+      <br />
+      {error ?? t('dk.agents.body')}
+    </Empty>
+  )
+}

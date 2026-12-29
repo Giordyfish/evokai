@@ -985,6 +985,52 @@ export interface ConsoleMe {
   modules?: EvokaiModule[]
   /** Whether `EVOKAI_MODULES` sets them (the console shows them read-only). */
   modulesPinned?: boolean
+  /** Evokai Desktop: the service of one person's computer (the Protection and Activity pages). */
+  desktop?: boolean
+}
+/** What Evokai Desktop does with an AI tool: hide data, let it through, refuse it. */
+export type DesktopChoice = 'protect' | 'pass' | 'block'
+/** How much Evokai Desktop hides from the AI providers. */
+export type DesktopLevel = 'off' | 'basic' | 'light' | 'strong'
+/** Evokai Desktop's Protection page (`GET /v1/desktop/protection`). */
+export interface DesktopProtection {
+  paused: boolean
+  /** When it resumes by itself (seconds since 1970), or null. */
+  pausedUntil: number | null
+  tools: Array<{
+    id: string
+    name: string
+    choice: DesktopChoice
+    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, or it is not installed. */
+    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'absent'
+    /** The settings file Evokai changes. */
+    file: string
+    problem: string
+  }>
+  hide: {
+    level: DesktopLevel
+    /** The level at work: `light` until the model of `strong` is downloaded. */
+    active: DesktopLevel
+    secrets: boolean
+    types: string[] | null
+    keep: string[]
+    available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
+    model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
+  }
+}
+/** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
+export interface DesktopActivity {
+  days: number
+  totals: DesktopCounts
+  byDay: Array<DesktopCounts & { day: string }>
+  byTool: Array<DesktopCounts & { tool: string; name: string }>
+  hidden: Array<{ type: string; count: number }>
+  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked'; control: string | null; types: Record<string, number> }>
+}
+export interface DesktopCounts {
+  requests: number
+  hidden: number
+  blocked: number
 }
 /** A module of Evokai: the applications (agents and everything around them) or the gateways of coding tools. */
 export type EvokaiModule = 'applications' | 'gateway'
@@ -1860,7 +1906,12 @@ export interface EraseResult {
 
 // ── console sign-in and the audit log ──────────────────────────────────────────────────────────────────────────
 
-export interface SsoInfo { enabled: boolean; label: string | null }
+export interface SsoInfo {
+  enabled: boolean
+  label: string | null
+  /** Evokai Desktop: the program signs its person in, there is nothing to type. */
+  desktop?: boolean
+}
 /** The console's OpenID Connect provider; `client_secret` is write-only (left out: the stored one stays). */
 export type SsoConfig = Schemas['SsoConfigBody']
 export interface SsoConfigView {

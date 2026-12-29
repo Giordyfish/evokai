@@ -23,7 +23,7 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks, levels, masking
+from evokai.gateway import checks, levels, masking, tools
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -89,6 +89,9 @@ class GatewayService:
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
             max_items=1_000, ttl_seconds=APP_TTL
         )
+        self.paused: set[str] = set()
+        """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
+        a tool that was already open keeps its address)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
         """A masking notice per person whose answer had no text to carry it."""
 
@@ -356,8 +359,9 @@ class GatewayService:
             and masked.counts
             and await self.svc.shared.set_once(once, "1", EVENT_ONCE_SECONDS)
         ):
-            items = masking.notice_items(masked.counts)
-            notice = masking.notice_line(Texts(gw).get("masked", items=items))
+            texts = Texts(gw)
+            items = texts.items(masked.counts)
+            notice = masking.notice_line(texts.get("masked", items=items))
         elif owed := self._owed.get(person.key_id):
             notice = owed
         if notice:
@@ -442,6 +446,7 @@ class GatewayService:
         text: str | None = None,
         check_model: bool = True,
         mask: bool = True,
+        surface: str | None = None,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -462,12 +467,16 @@ class GatewayService:
             check_model: False for a surface that names no model (Cowork's events).
             mask: Whether the surface can have the request masked (``gateway.action: mask``);
                 False: the masked controls refuse as in ``refuse``.
+            surface: Where the request comes from through the proxy.
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
         """
         out = checks.Checked(fingerprint=model[:120])
+        if gw.id in self.paused:
+            return out
         settings = gw.gateway or {}
+        tool = tools.tool_of(provider, surface)
         name = PROVIDER_NAMES.get(provider, provider)
 
         def refuse(control: str, rule: str, block: Block, **details: Any) -> checks.Checked:
@@ -493,6 +502,20 @@ class GatewayService:
                     "invalid_request",
                     f"Evokai gateway: {name} is not enabled on this gateway.",
                 ),
+            )
+        if tool in (settings.get("blocked_tools") or []):
+            return refuse(
+                "gateway.tool",
+                "tool_blocked",
+                Block(
+                    "gateway.tool",
+                    400,
+                    "invalid_request",
+                    texts.refusal("gateway.tool")
+                    if (texts := Texts(gw)).personal
+                    else f"Evokai gateway: {tools.NAMES[tool]} is not allowed here.",
+                ),
+                tool=tool,
             )
         if check_model and not checks.model_allowed(model, gw.allowed_models):
             allowed = ", ".join(str(x) for x in gw.allowed_models or [])

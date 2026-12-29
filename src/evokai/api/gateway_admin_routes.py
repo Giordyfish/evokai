@@ -29,6 +29,7 @@ from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway.checks import initial_policy
+from evokai.gateway.tools import ToolId, tool_of
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
 from evokai.identity.auth import bearer
@@ -118,8 +119,8 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
     """A gateway as the API shows it.
 
     Returns:
-        id, slug, name, status, providers, allowedModels, tokensPerDay, tokensPerMonth,
-        createdAt, and the caller's role and the count of active people when known.
+        id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
+        tokensPerMonth, createdAt, and the caller's role and the count of active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -129,6 +130,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "description": gw.description or "",
         "status": gw.status,
         "providers": list(g.get("providers") or []),
+        "blockedTools": list(g.get("blocked_tools") or []),
         "allowedModels": list(gw.allowed_models or []),
         "tokensPerDay": g.get("tokens_per_day"),
         "tokensPerMonth": g.get("tokens_per_month"),
@@ -244,6 +246,8 @@ class GatewayChange(BaseModel):
     status: Literal["active", "disabled"] | None = None
     """``disabled``: every person's requests are refused (401) until it is active again."""
     providers: list[Provider] | None = Field(default=None, min_length=1)
+    blocked_tools: list[ToolId] | None = None
+    """Tools refused even though their provider is enabled (``chatgpt``, not ``codex``)."""
     allowed_models: list[str] | None = Field(default=None, max_length=50)
     tokens_per_day: int | None = Field(default=None, ge=0)
     """Input and output tokens per person per day (UTC); 0 removes the cap."""
@@ -283,6 +287,8 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         fields["allowed_models"] = body.allowed_models
     if body.providers is not None:
         settings["providers"] = sorted(set(body.providers))
+    if body.blocked_tools is not None:
+        settings["blocked_tools"] = sorted(set(body.blocked_tools))
     for name in ("tokens_per_day", "tokens_per_month"):
         value = getattr(body, name)
         if value is not None:
@@ -510,6 +516,7 @@ async def gateway_usage(
             "at": r.created_at.isoformat(),
             "person": r.person,
             "provider": r.provider,
+            "tool": tool_of(r.provider, r.surface),
             "model": r.model,
             "outcome": r.outcome,
             "control": r.control,

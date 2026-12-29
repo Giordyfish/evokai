@@ -115,6 +115,38 @@ class GatewayRepository:
             )
             return list((await s.execute(q)).scalars().all())
 
+    async def since(
+        self, gateway_id: str, start: datetime, limit: int = 100_000
+    ) -> list[m.GatewayRequest]:
+        """A gateway's requests since a moment.
+
+        Returns:
+            Rows, newest first.
+        """
+        r = m.GatewayRequest
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(r)
+                .where(r.application_id == gateway_id, r.created_at >= start)
+                .order_by(r.created_at.desc())
+                .limit(limit)
+            )
+            return list((await s.execute(q)).scalars().all())
+
+    async def clear(self, gateway_id: str) -> int:
+        """Delete every request and security event of a gateway.
+
+        Returns:
+            How many rows were deleted.
+        """
+        async with self.db.session() as s:
+            n = 0
+            for table in (m.GatewayRequest, m.SecurityEvent):
+                q = sa.delete(table).where(table.application_id == gateway_id)
+                n += _rowcount(await s.execute(q))
+            return n
+
     async def purge(self, ttl_days: int | None, now: datetime | None = None) -> int:
         """Delete records past their gateway's time to live.
 

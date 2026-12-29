@@ -239,6 +239,13 @@ class Settings(BaseSettings):
     ``gateway``. Set, it pins them (the console shows them read-only); unset, the deployment owner
     switches them in the console (both on until then). At least one must be on."""
 
+    # Evokai Desktop (evokai.desktop): the service on one person's computer
+    desktop: bool = False
+    """Set by ``evokai desktop``: one person, loopback only, the console's Protection and Activity
+    pages, Claude Code and Codex connected to this gateway while it runs."""
+    desktop_dir: str | None = None
+    """The person's folder (``evokai desktop`` sets it; ``EVOKAI_DESKTOP_DIR`` moves it)."""
+
     # Admin console (the SPA in admin/, served at {base}/admin)
     admin_ui_enabled: bool = True
     admin_dist_dir: str | None = None

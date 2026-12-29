@@ -3117,6 +3117,27 @@
             ],
             "title": "Allowed Models"
           },
+          "blocked_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Tools"
+          },
           "data_protection": {
             "anyOf": [
               {
@@ -17682,7 +17703,7 @@
     },
     "/agent/v1/console/sso": {
       "get": {
-        "description": "Whether the console offers single sign-on (for the sign-in page; no login needed).\n\nReturns:\n    enabled and the button's label.",
+        "description": "Whether the console offers single sign-on (for the sign-in page; no login needed).\n\nReturns:\n    enabled, the button's label, and whether this is Evokai Desktop (nothing to type there:\n    the program signs its person in).",
         "operationId": "sso_info_agent_v1_console_sso_get",
         "responses": {
           "200": {

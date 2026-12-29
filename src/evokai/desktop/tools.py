@@ -1,0 +1,402 @@
+"""Connect Claude Code and Codex to the local gateway, and put their settings back.
+
+Both tools read their provider's address from a file in the person's home. Connecting adds the
+gateway's address and the person's key there; disconnecting removes exactly that. The rules:
+
+- **A setting the person made is never replaced.** A tool already pointed at another address is
+  left alone and reported (``other``).
+- **What does not parse is not touched** (``unreadable``).
+- **Everything else in the file stays**: the order of the keys, the comments of a TOML file, the
+  file's permissions, a link to a file kept elsewhere.
+- **Putting back needs no memory**: what Evokai added is recognisable in the file itself, so it
+  can be removed after a crash, or by ``evokai desktop restore`` with nothing running.
+- The file is written in one step, after a copy of the original beside Evokai's own data.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+State = Literal["connected", "disconnected", "other", "unreadable", "absent"]
+"""``connected`` to this Evokai, ``disconnected``, set to an address of the person's (``other``),
+a file that does not parse, or a tool that is not on this computer (``absent``)."""
+
+KEY_HEADER = "x-evokai-key"
+_URL = "ANTHROPIC_BASE_URL"
+_HEADERS = "ANTHROPIC_CUSTOM_HEADERS"
+_ELSEWHERE = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+"""Claude Code talks to another provider with these: its base URL is not used."""
+
+
+class ToolError(RuntimeError):
+    """A tool's settings cannot be changed; the message says why."""
+
+
+@dataclass(frozen=True)
+class Door:
+    """The local gateway a tool is pointed at."""
+
+    base: str
+    """The service's address with its path (``http://127.0.0.1:18787/agent``)."""
+    key: str
+    """The person's gateway key."""
+
+
+def _write(path: Path, text: str, backups: Path | None) -> None:
+    """Replace a file in one step, keeping its permissions, after a copy of the original.
+
+    A link is followed: the file it points to changes, the link stays.
+    """
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = 0o600
+    if path.exists():
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if backups is not None:
+            backups.mkdir(parents=True, exist_ok=True)
+            copy = backups / f"{path.parent.name.lstrip('.')}-{path.name}"
+            shutil.copy2(path, copy)
+            copy.chmod(0o600)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.chmod(mode)
+        tmp.replace(path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def _read(path: Path) -> str:
+    try:
+        with path.open(encoding="utf-8", newline="") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as e:
+        raise ToolError(f"{path} cannot be read ({type(e).__name__})") from e
+
+
+_ADDRESS = re.compile(r"http://(?:127\.0\.0\.1|localhost):\d+/\S*gw/(?:anthropic|openai/v1)")
+
+
+def _local(url: str) -> bool:
+    """Whether an address is an Evokai gateway on this computer.
+
+    Returns:
+        True for one Evokai Desktop writes.
+    """
+    return bool(_ADDRESS.fullmatch(url))
+
+
+_ORIGINAL = "claude-settings-before-evokai.json"
+
+
+class ClaudeCode:
+    """Claude Code: ``env`` in ``~/.claude/settings.json``."""
+
+    id = "claude_code"
+    provider = "anthropic"
+
+    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+        """Find its settings.
+
+        Args:
+            env: The environment (``CLAUDE_CONFIG_DIR`` moves the folder).
+        """
+        env = os.environ if env is None else env
+        self.folder = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        self.path = self.folder / "settings.json"
+
+    def installed(self) -> bool:
+        """Whether the tool is on this computer.
+
+        Returns:
+            True when its folder or its command exists.
+        """
+        return self.folder.is_dir() or shutil.which("claude") is not None
+
+    def _load(self) -> tuple[str, dict[str, Any]]:
+        text = _read(self.path)
+        if not text.strip():
+            return text, {}
+        try:
+            data = json.loads(text.removeprefix("\ufeff"))
+        except ValueError as e:
+            raise ToolError(f"{self.path} is not valid JSON") from e
+        if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
+            raise ToolError(f"{self.path} has an unexpected shape")
+        return text, data
+
+    def state(self) -> State:
+        """Where the tool points.
+
+        Returns:
+            The state.
+        """
+        try:
+            _, data = self._load()
+        except ToolError:
+            return "unreadable"
+        env = data.get("env") or {}
+        url = str(env.get(_URL) or "")
+        if url:
+            return "connected" if _local(url) else "other"
+        if any(str(env.get(k) or "") not in ("", "0", "false") for k in _ELSEWHERE):
+            return "other"
+        return "disconnected" if self.installed() else "absent"
+
+    def _save(self, before: str, data: dict[str, Any], backups: Path | None) -> None:
+        indent = re.search(r"\n([ \t]+)\"", before)
+        space: str | int = indent[1] if indent else 2
+        text = json.dumps(data, indent=space, ensure_ascii=False)
+        newline = "\r\n" if "\r\n" in before else "\n"
+        if not before or before.endswith("\n"):
+            text += "\n"
+        _write(self.path, text.replace("\n", newline), backups)
+
+    def connect(self, door: Door, backups: Path | None = None) -> None:
+        """Point the tool at the gateway.
+
+        Raises:
+            ToolError: It points elsewhere, or its settings cannot be read.
+        """
+        before, data = self._load()
+        if self.state() == "other":
+            raise ToolError("Claude Code already uses another address")
+        env = dict(data.get("env") or {})
+        env[_URL] = f"{door.base}/gw/anthropic"
+        env[_HEADERS] = "\n".join([*_others(env.get(_HEADERS)), f"{KEY_HEADER}: {door.key}"])
+        if data.get("env") != env:
+            if backups is not None and _URL not in (data.get("env") or {}):
+                backups.mkdir(parents=True, exist_ok=True)
+                _write(backups / _ORIGINAL, before, None)
+            self._save(before, {**data, "env": env}, backups)
+
+    def disconnect(self, backups: Path | None = None) -> bool:
+        """Take the gateway out of the tool's settings.
+
+        Returns:
+            Whether something was removed.
+        """
+        before, data = self._load()
+        env = dict(data.get("env") or {})
+        if not _local(str(env.get(_URL) or "")):
+            return False
+        del env[_URL]
+        if rest := _others(env.get(_HEADERS)):
+            env[_HEADERS] = "\n".join(rest)
+        else:
+            env.pop(_HEADERS, None)
+        data = {**data, "env": env}
+        if not env:
+            del data["env"]
+        if (original := self._original(backups, data)) is not None:
+            _write(self.path, original, backups)
+        else:
+            self._save(before, data, backups)
+        return True
+
+    @staticmethod
+    def _original(backups: Path | None, data: dict[str, Any]) -> str | None:
+        """The file as it was before Evokai, when it says the same as ``data``.
+
+        Returns:
+            Its text, spacing included, or None (the person changed something since).
+        """
+        if backups is None:
+            return None
+        with contextlib.suppress(ToolError, ValueError):
+            text = _read(backups / _ORIGINAL)
+            was = json.loads(text.removeprefix("\ufeff")) if text.strip() else None
+            if was == data or (isinstance(was, dict) and was == {**data, "env": {}}):
+                return text
+        return None
+
+
+def _others(headers: Any) -> list[str]:
+    """The person's own custom headers (one per line), without the gateway's.
+
+    Returns:
+        The lines.
+    """
+    lines = str(headers or "").splitlines()
+    return [x for x in lines if x.strip() and x.split(":", 1)[0].strip().lower() != KEY_HEADER]
+
+
+_TOP = 'model_provider = "evokai"  # evokai desktop'
+_BEGIN = "# evokai desktop: begin (added by Evokai, removed when it stops)"
+_END = "# evokai desktop: end"
+_WAS = "# evokai desktop, was: "
+_TOP_KEY = re.compile(r"^[ \t]*model_provider[ \t]*=")
+_TABLE = re.compile(r"^[ \t]*\[")
+
+
+class Codex:
+    """Codex: a model provider in ``~/.codex/config.toml`` that keeps the person's login."""
+
+    id = "codex"
+    provider = "openai"
+
+    def __init__(self, env: Mapping[str, str] | None = None) -> None:
+        """Find its settings.
+
+        Args:
+            env: The environment (``CODEX_HOME`` moves the folder).
+        """
+        env = os.environ if env is None else env
+        self.folder = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+        self.path = self.folder / "config.toml"
+
+    def installed(self) -> bool:
+        """Whether the tool is on this computer.
+
+        Returns:
+            True when its folder or its command exists.
+        """
+        return self.folder.is_dir() or shutil.which("codex") is not None
+
+    def _load(self) -> tuple[str, dict[str, Any]]:
+        text = _read(self.path)
+        try:
+            return text, tomllib.loads(text.removeprefix("\ufeff"))
+        except tomllib.TOMLDecodeError as e:
+            raise ToolError(f"{self.path} is not valid TOML") from e
+
+    def state(self) -> State:
+        """Where the tool points.
+
+        Returns:
+            The state.
+        """
+        try:
+            text, data = self._load()
+        except ToolError:
+            return "unreadable"
+        if _BEGIN in text and data.get("model_provider") == "evokai":
+            return "connected"
+        if str(data.get("model_provider") or "openai") != "openai":
+            return "other"
+        return "disconnected" if self.installed() else "absent"
+
+    def connect(self, door: Door, backups: Path | None = None) -> None:
+        """Add the gateway as the tool's model provider.
+
+        Raises:
+            ToolError: Another provider is chosen, or its settings cannot be read or changed.
+        """
+        before, _ = self._load()
+        if self.state() == "other":
+            raise ToolError("Codex already uses another model provider")
+        text = _without(before)
+        clean = tomllib.loads(text)
+        if "evokai" in (clean.get("model_providers") or {}):
+            raise ToolError("Codex already has a model provider called evokai")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        lines = text.split(newline)
+        top = next((i for i, x in enumerate(lines) if _TABLE.match(x)), len(lines))
+        mine = next((i for i in range(top) if _TOP_KEY.match(lines[i])), None)
+        if mine is None:
+            lines.insert(0, _TOP)
+        else:
+            lines[mine : mine + 1] = [_TOP, _WAS + lines[mine]]
+        block = [
+            _BEGIN,
+            "[model_providers.evokai]",
+            'name = "Evokai"',
+            f"base_url = {json.dumps(door.base + '/gw/openai/v1')}",
+            'wire_api = "responses"',
+            "requires_openai_auth = true",
+            f"http_headers = {{ {json.dumps(KEY_HEADER)} = {json.dumps(door.key)} }}",
+            _END,
+        ]
+        after = newline.join([*lines, *block, ""])
+        # What is written must read as the person's settings and the provider, nothing else.
+        want = {**clean, "model_provider": "evokai"}
+        got = tomllib.loads(after)
+        providers = got.get("model_providers", {})
+        providers.pop("evokai", None)
+        if not providers:
+            got.pop("model_providers", None)
+        if not want.get("model_providers"):
+            want.pop("model_providers", None)
+        if got != want or _without(after) != text:
+            raise ToolError(f"{self.path} cannot be changed safely")
+        if after != before:
+            _write(self.path, after, backups)
+
+    def disconnect(self, backups: Path | None = None) -> bool:
+        """Take the gateway out of the tool's settings.
+
+        Returns:
+            Whether something was removed.
+        """
+        before = _read(self.path)
+        after = _without(before)
+        if after == before:
+            return False
+        _write(self.path, after, backups)
+        return True
+
+
+def _without(text: str) -> str:
+    """A Codex configuration without what Evokai added, byte for byte as it was.
+
+    Returns:
+        The text.
+    """
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(newline)
+    if _BEGIN in lines:
+        a = lines.index(_BEGIN)
+        # Codex writes this file too, and may put a table of the person's between the lines of the
+        # block: only the lines Evokai wrote go.
+        inside, rest = True, []
+        for x in lines[a + 1 :]:
+            if inside and _OURS.match(x):
+                inside = x != _END
+                continue
+            rest.append(x)
+            if _TABLE.match(x):
+                inside = _END in lines[a:] and x == "[model_providers.evokai]"
+        rest = [x for x in rest if x != _END]
+        head = lines[:a]
+        if rest != [""] and head[-1:] == [""]:
+            head = head[:-1]
+        lines = head + (rest[1:] if rest == [""] else rest)
+    return newline.join(x.removeprefix(_WAS) for x in lines if x != _TOP)
+
+
+_OURS = re.compile(
+    r"\[model_providers\.evokai\]$|name = \"Evokai\"$|base_url = |wire_api = "
+    r"|requires_openai_auth = |http_headers = |# evokai desktop: end$"
+)
+"""The lines of the block Evokai adds."""
+
+
+Tool = ClaudeCode | Codex
+
+
+def tools(env: Mapping[str, str] | None = None) -> dict[str, Tool]:
+    """The coding tools Evokai Desktop connects.
+
+    Returns:
+        By id.
+    """
+    return {t.id: t for t in (ClaudeCode(env), Codex(env))}

@@ -248,3 +248,31 @@ def origin_cache(store: Any) -> OriginsFn:
         return hit
 
     return origins
+
+
+class OwnHost:
+    """Answer only requests addressed to this computer by name (Evokai Desktop).
+
+    The service listens on the loopback address alone, but a web page can point its own domain
+    there (DNS rebinding) and have the person's browser call it: such a request names that domain
+    in ``Host``. It is refused whatever it asks.
+    """
+
+    def __init__(self, app: ASGIApp, *, port: int) -> None:
+        """Wrap the application."""
+        self.app = app
+        self.hosts = {f"{h}:{port}".encode() for h in ("127.0.0.1", "localhost")}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass a request for this computer; refuse any other."""
+        if scope["type"] in ("http", "websocket"):
+            named = [v.lower() for k, v in scope.get("headers", []) if k == b"host"]
+            if len(named) != 1 or named[0] not in self.hosts:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                headers = [(b"content-type", b"text/plain"), (b"cache-control", b"no-store")]
+                await send({"type": "http.response.start", "status": 421, "headers": headers})
+                await send({"type": "http.response.body", "body": b"Not this computer."})
+                return
+        await self.app(scope, receive, send)

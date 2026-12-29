@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -190,6 +191,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.services = svc
+        if settings.desktop:
+            from evokai.desktop.service import Desktop
+
+            app.state.desktop = Desktop(
+                svc, Path(settings.desktop_dir or "."), str(settings.public_url)
+            )
+            await app.state.desktop.prepare()
         on = await modules.enabled(svc)
         if not on:
             raise RuntimeError(modules.NONE_ON)
@@ -228,10 +236,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         # The model providers' modules, their HTTP client and the database connections the first
         # turn would otherwise wait for.
         ahead = asyncio.create_task(warmup.warm_up(svc))
+        if settings.desktop:
+            await app.state.desktop.start()
         try:
             async with app.state.admin_mcp.lifespan():
                 yield
         finally:
+            if settings.desktop:
+                await app.state.desktop.stop()
             task.cancel()
             refresh.cancel()
             warm.cancel()
@@ -257,6 +269,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         takes_files=lambda authorization: session_routes.takes_attachments(svc, authorization),
         transcribe_bytes=settings.transcribe_max_bytes,
     )
+    if settings.desktop:
+        from evokai.api.hardening import OwnHost
+
+        app.add_middleware(OwnHost, port=settings.port)
     app.add_middleware(CorrelationMiddleware)
 
     openai_prefix = f"{settings.base_path.rstrip('/')}/v1/openai/"
@@ -391,6 +407,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         search_routes.router,
     ):
         root.include_router(r)
+    if settings.desktop:
+        from evokai.api import desktop_routes
+
+        root.include_router(desktop_routes.public)
+        root.include_router(desktop_routes.router)
     if settings.voice_enabled:
         from evokai.api import speech_routes, voice_routes
 
