@@ -17,8 +17,8 @@ from evokai.core import modules
 from evokai.core.errors import Conflict, Forbidden, NotFound
 from evokai.data_door import apps, sharing
 from evokai.data_door.calls import Human
-from evokai.data_door.pages import visible
 from evokai.data_door.server import DataDoor
+from evokai.data_door.shown import label, value
 from evokai.data_door.store import PENDING, REFUSED
 from evokai.db import models as m
 from evokai.db.repositories import APPLICATION
@@ -74,9 +74,9 @@ async def data_view(svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
             {
                 "id": c.id,
                 "person": names.get(c.key_id, ""),
-                "app": NAMES.get(apps.HOSTS.get(c.host, ""), visible(c.name)),
+                "app": NAMES.get(apps.HOSTS.get(c.host, ""), label(c.name)),
                 "known": c.host in apps.HOSTS,
-                "host": visible(c.host),
+                "host": label(c.host),
                 "createdAt": c.created_at.isoformat(),
                 "usedAt": c.used_at.isoformat() if c.used_at else None,
             }
@@ -200,9 +200,13 @@ async def data_requests(svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
     Returns:
         items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may
         (whether the caller decides it), about (what its server says of the tool),
-        arguments (name, value) or null.
+        host (where the app signed in from; empty with the person's key), known (whether Evokai
+        recognises the app; else its name is the one it gave itself), arguments (name, value: its
+        parts, each a text or how many empty lines or spaces are not drawn, and size for a long
+        one) or null.
     """
     calls = _door(request).calls
+    hosts = {c.id: c.host for c in await svc.store.door.connections(gateway_id=a.gateway.id)}
     items = []
     for r in await svc.store.door.requests(gateway_id=a.gateway.id):
         call = calls.opened(r)
@@ -210,18 +214,20 @@ async def data_requests(svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
         items.append({
             "id": r.id,
             "person": r.person,
-            "app": visible(r.app),
-            "server": visible(r.server),
-            "tool": visible(r.tool),
+            "app": label(r.app),
+            "host": label(hosts.get(r.connection_id or "", "")),
+            "known": hosts.get(r.connection_id or "", "") in apps.HOSTS,
+            "server": label(r.server),
+            "tool": label(r.tool),
             "confirm": r.confirm,
             "state": "expired" if r.state == PENDING and call is None else r.state,
             "createdAt": r.created_at.isoformat(),
             "expiresAt": r.expires_at.isoformat(),
             "decidedBy": r.decided_by,
             "may": may,
-            "about": visible(call.about) if may and call is not None else "",
+            "about": label(call.about) if may and call is not None else "",
             "arguments": [
-                {"name": visible(k), "value": visible(v)} for k, v in call.arguments.items()
+                {"name": label(k), **value(v).stored()} for k, v in call.arguments.items()
             ]
             if may and call is not None
             else None,

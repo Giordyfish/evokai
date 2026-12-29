@@ -959,7 +959,10 @@ it:
   no longer own them.
 - A tool that may change data waits for a confirmation the server enforces: the AI holds neither the session nor the
   signed form that gives it, the values are fixed when the call is asked, and it runs once.
+- What a server says later of its tools can add a confirmation, never remove one, and the page that asks for it shows
+  every value in full, with codes for the characters that do not show.
 - An answer goes through the gateway's policy before it leaves, because it reaches an AI provider.
+- An app Evokai cannot recognise gets the strictest rules of any tool, and nothing where any AI tool is blocked.
 - Tokens are short, bound to one address and kept as hashes; revoking the person's key ends every connection.
 - What stays possible: with key sign-in alone, a tool that runs commands on the person's computer could read the key and
   confirm by itself. Use single sign-on, or a manager's confirmation, where that matters.

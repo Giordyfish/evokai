@@ -12552,7 +12552,7 @@
     },
     "/agent/v1/admin/gateways/{gateway_id}/data/requests": {
       "get": {
-        "description": "The calls that wait for a yes, and the latest ones decided.\n\nOperators see the values of the calls a manager decides; those a person decides show who and\nwhich tool alone. In Evokai Desktop the person decides both here.\n\nReturns:\n    items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may\n    (whether the caller decides it), about (what its server says of the tool),\n    arguments (name, value) or null.",
+        "description": "The calls that wait for a yes, and the latest ones decided.\n\nOperators see the values of the calls a manager decides; those a person decides show who and\nwhich tool alone. In Evokai Desktop the person decides both here.\n\nReturns:\n    items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may\n    (whether the caller decides it), about (what its server says of the tool),\n    host (where the app signed in from; empty with the person's key), known (whether Evokai\n    recognises the app; else its name is the one it gave itself), arguments (name, value: its\n    parts, each a text or how many empty lines or spaces are not drawn, and size for a long\n    one) or null.",
         "operationId": "data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get",
         "parameters": [
           {

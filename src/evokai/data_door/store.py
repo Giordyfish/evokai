@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
@@ -20,6 +22,8 @@ NEVER_USED = timedelta(days=1)
 STUCK = timedelta(minutes=15)
 """A call still running after this died with its process: whether it ran is not known."""
 
+REQUEST_ID = re.compile(r"[0-9a-f-]{32,36}")
+"""What the id of a call that waits looks like."""
 PENDING, RUNNING, DONE = "pending", "running", "done"
 FAILED, REFUSED, EXPIRED = "failed", "refused", "expired"
 
@@ -218,25 +222,48 @@ class DataDoorRepository:
 
         Returns:
             The row that waits (the older one for the same call), or None past the limit.
+
+        Raises:
+            IntegrityError: The row could not be written, and no other one waits in its place.
         """
-        r, now = m.DataRequest, utcnow()
-        async with self.db.session() as s:
-            q = sa.select(r).where(r.key_id == row.key_id, r.state == PENDING, r.expires_at > now)
-            waiting = list((await s.execute(q)).scalars())
-            for old in waiting:
-                if old.digest == row.digest:
-                    return old
-            if len(waiting) >= limit:
-                return None
-            s.add(row)
+        r, k, now = m.DataRequest, m.ApiKey, utcnow()
+        mine = sa.and_(r.key_id == row.key_id, r.state == PENDING)
+        try:
+            async with self.db.session() as s:
+                # A write first: from here on SQLite lets nobody else write. What expired and was
+                # not cleaned up yet would hold the place of the same call asked again.
+                await s.execute(
+                    sa
+                    .update(r)
+                    .where(mine, r.expires_at <= now)
+                    .values(state=EXPIRED, arguments_encrypted=None)
+                )
+                # One call of a person at a time, so that they are counted one after the other.
+                await s.execute(sa.select(k.id).where(k.id == row.key_id).with_for_update())
+                waiting = list((await s.execute(sa.select(r).where(mine))).scalars())
+                for old in waiting:
+                    if old.digest == row.digest:
+                        return old
+                if len(waiting) >= limit:
+                    return None
+                s.add(row)
+        except IntegrityError:  # the same call, written meanwhile: the index keeps one
+            async with self.db.session() as s:
+                q = sa.select(r).where(mine, r.digest == row.digest)
+                same = (await s.execute(q)).scalars().first()
+            if same is None:
+                raise
+            return same
         return row
 
     async def request(self, request_id: str) -> m.DataRequest | None:
         """A call that waits, or waited.
 
         Returns:
-            The row or None.
+            The row or None (also for what is no id of a call).
         """
+        if not REQUEST_ID.fullmatch(request_id):
+            return None
         async with self.db.session() as s:
             return await s.get(m.DataRequest, request_id)
 

@@ -577,7 +577,9 @@ async def test_a_manager_confirms_in_the_console(shop: Shop) -> None:
         "evokai_console", await console(shop.env, {"team": "operator"}, "op"), path="/agent"
     )
     item = (await c.get(at, headers=CONSOLE)).json()["items"][0]
-    assert item["may"] is True and item["arguments"] == [{"name": "order", "value": "9"}]
+    assert item["may"] is True and item["arguments"] == [
+        {"name": "order", "value": [{"text": "9"}], "size": None}
+    ]
     assert (await c.post(f"{at}/{rid}/confirm")).status_code == 403  # without the console header
     assert shop.calls == []
     r = await c.post(f"{at}/{rid}/confirm", headers=CONSOLE)

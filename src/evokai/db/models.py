@@ -672,6 +672,14 @@ class DataRequest(Base):
     __table_args__ = (
         sa.Index("ix_evokai_data_requests_gateway", "application_id", "state"),
         sa.Index("ix_evokai_data_requests_key", "key_id", "state"),
+        sa.Index(
+            "ux_evokai_data_requests_waiting",
+            "key_id",
+            "digest",
+            unique=True,
+            sqlite_where=sa.text("state = 'pending'"),
+            postgresql_where=sa.text("state = 'pending'"),
+        ),
     )
 
 

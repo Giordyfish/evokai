@@ -29,6 +29,8 @@ PROVIDER_OF = {
 DATA = "data"
 """The ``provider`` of a call of a tool the gateway shares (``evokai.data_door``): no model saw it
 through the gateway, so it is no request of an AI tool and never counts as one."""
+DOOR = "door"
+"""Marks, in a security event's details, that it is of a call of a shared tool."""
 _DOORS = {"anthropic": "claude_code", "openai": "codex", "github": "copilot"}
 _SURFACES = {
     "claude_code": "claude_code",

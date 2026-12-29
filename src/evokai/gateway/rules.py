@@ -14,7 +14,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evokai.gateway.tools import ToolId
+from evokai.gateway.tools import TOOLS, ToolId
 from evokai.guard.config import Effective
 
 Hide = Literal["off", "basic", "light", "strong"]
@@ -138,6 +138,15 @@ def blocked(settings: dict[str, Any], person: Any, tool: str) -> bool:
     return tool in (settings.get("blocked_tools") or [])
 
 
+def any_blocked(settings: dict[str, Any], person: Any) -> bool:
+    """Whether there is a tool a person may not use.
+
+    Returns:
+        True when one is blocked for them.
+    """
+    return any(blocked(settings, person, tool) for tool in TOOLS)
+
+
 def cap(settings: dict[str, Any], person: Any, field: str) -> int:
     """A person's token cap.
 
@@ -163,16 +172,14 @@ def policy(
         gw: The gateway.
         person: Who asks, when known.
         tool: The tool they use, when known.
-        sure: False when the tool only says which one it is: then its rules can hide more than the
-            gateway's, never less.
+        sure: False when the tool only says which one it is, or does not say: then it gets the
+            strictest rules of any tool, whatever it says, and never less than the gateway's.
 
     Returns:
         The policy.
     """
     settings = getattr(gw, "gateway", None) or {}
-    said = of_tool(settings, tool)
-    if not sure:
-        said = _stricter(said, shown(guard.policy(gw)))
+    said = of_tool(settings, tool) if sure else _strictest(settings, shown(guard.policy(gw)))
     over: dict[str, Any] = {}
     for part in (
         said.security(),
@@ -188,15 +195,17 @@ def policy(
     return guard.policy(gw, SimpleNamespace(security=over))
 
 
-def _stricter(said: Rules, base: dict[str, Any]) -> Rules:
-    """The part of a tool's rules that hides more than the gateway does.
+def _strictest(settings: dict[str, Any], base: dict[str, Any]) -> Rules:
+    """What hides most among the rules of every tool, where it hides more than the gateway does.
 
     Returns:
         The rules.
     """
     order = get_args(Hide)
-    more = said.level is not None and order.index(said.level) > order.index(base["level"])
-    return Rules(level=said.level if more else None, secrets=said.secrets or None)
+    every = [of_tool(settings, tool) for tool in TOOLS]
+    level = max((r.level for r in every if r.level is not None), key=order.index, default=None)
+    more = level is not None and order.index(level) > order.index(base["level"])
+    return Rules(level=level if more else None, secrets=any(r.secrets for r in every) or None)
 
 
 def shown(p: Effective) -> dict[str, Any]:

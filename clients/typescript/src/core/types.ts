@@ -1764,7 +1764,19 @@ export interface DataRequest {
   may: boolean
   /** What its server says the tool does (`''` when the caller does not decide). */
   about: string
-  arguments: Array<{ name: string; value: string }> | null
+  /** Where the app signed in from; `''` when it uses the person's key. */
+  host: string
+  /** Whether Evokai recognises the app; else its name is the one it gave itself. */
+  known: boolean
+  /**
+   * What would be sent, to draw as it is: every character that does not show is a code already, a string is written as
+   * JSON, and a long run of empty lines or spaces is a count. `size`: of a long value.
+   */
+  arguments: Array<{
+    name: string
+    value: Array<{ text: string } | { empty: number; of: 'lines' | 'spaces' }>
+    size: { chars: number; lines: number } | null
+  }> | null
 }
 /** How the programs of a computer with Evokai Desktop reach what it shares (`GET /v1/desktop/data`). */
 export interface DesktopData {

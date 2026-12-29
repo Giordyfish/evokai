@@ -80,6 +80,16 @@ def upgrade() -> None:
         "ix_evokai_data_requests_gateway", "evokai_data_requests", ["application_id", "state"]
     )
     op.create_index("ix_evokai_data_requests_key", "evokai_data_requests", ["key_id", "state"])
+    # The same call of a person waits once, however many times it is asked at the same moment.
+    waiting = sa.text("state = 'pending'")
+    op.create_index(
+        "ux_evokai_data_requests_waiting",
+        "evokai_data_requests",
+        ["key_id", "digest"],
+        unique=True,
+        sqlite_where=waiting,
+        postgresql_where=waiting,
+    )
 
 
 def downgrade() -> None:

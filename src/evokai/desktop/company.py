@@ -41,7 +41,7 @@ from evokai.gateway.rules import (
     policy,
     shown,
 )
-from evokai.gateway.tools import DATA, TOOLS
+from evokai.gateway.tools import DATA, DOOR, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
@@ -481,10 +481,12 @@ class Company:
             **protecting,
         }
         while True:
-            # The calls of what this computer shares with its own apps are not the company's.
+            # What this computer shares with its own apps is the person's own: neither its calls nor
+            # what the rules found in them go to the company.
             asked = m.GatewayRequest.provider != DATA
             rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
-            events = await self._after(m.SecurityEvent, gw.id, self.state["events"])
+            noted = m.SecurityEvent.details[DOOR].as_boolean().is_(None)
+            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted)
             await self._call(
                 "POST",
                 url,

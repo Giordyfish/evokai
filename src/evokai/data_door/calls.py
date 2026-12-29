@@ -29,7 +29,7 @@ from evokai.data_door.sharing import Offer
 from evokai.data_door.store import DONE, FAILED, PENDING, REFUSED, RUNNING
 from evokai.db import models as m
 from evokai.gateway import checks, levels, masking, rules
-from evokai.gateway.tools import DATA
+from evokai.gateway.tools import DATA, DOOR
 from evokai.guard import tools as guard_tools
 from evokai.guard.content import SPOTLIGHT_NOTE, spotlight
 from evokai.identity.models import GatewayPerson
@@ -55,6 +55,18 @@ class Caller:
     app: AiApp
     connection_id: str | None = None
     """None: the app sent the person's key."""
+
+
+@dataclass(frozen=True)
+class Closed:
+    """Why an app gets nothing."""
+
+    control: str
+    """As the record names it."""
+    why: str
+    """``provider``, ``tool``, ``unsure`` or ``protection`` (``allow.closed.*`` on the pages)."""
+    text: str
+    """For the app."""
 
 
 @dataclass(frozen=True)
@@ -133,26 +145,34 @@ class DataCalls:
 
     # Before a call
 
-    def closed(self, caller: Caller) -> tuple[str, str] | None:
+    def closed(self, caller: Caller) -> Closed | None:
         """Why this app gets nothing on this gateway.
 
+        An app Evokai cannot recognise might be one that is blocked, whatever it says: it gets
+        nothing where any app is.
+
         Returns:
-            The control and the reason, or None.
+            The reason, or None.
         """
         settings = caller.gateway.gateway or {}
         app = caller.app
         if app.provider and app.provider not in (settings.get("providers") or []):
-            return "gateway.provider", f"{app.name} is not enabled on this gateway"
+            text = f"{app.name} is not enabled on this gateway"
+            return Closed("gateway.provider", "provider", text)
         if app.provider and rules.blocked(settings, caller.person, app.id):
-            return "gateway.tool", f"{app.name} is not allowed for you on this gateway"
+            text = f"{app.name} is not allowed for you on this gateway"
+            return Closed("gateway.tool", "tool", text)
+        if not app.sure and rules.any_blocked(settings, caller.person):
+            return Closed("gateway.tool", "unsure", UNSURE)
         if not protection.profile_of(caller.gateway).empty:
             # The profile says where data may go: an app whose provider is not known fails it.
             verdict = protection.model_verdict(
                 caller.gateway, f"{app.provider or 'unknown'}:*", self.svc.settings.aws_region
             )
             if not verdict.allowed:
-                return (
+                return Closed(
                     "gateway.protection",
+                    "protection",
                     "the data protection profile of this gateway does not let data reach this app",
                 )
         return None
@@ -190,9 +210,8 @@ class DataCalls:
         """
         t0 = time.perf_counter()
         if (closed := self.closed(caller)) is not None:
-            control, why = closed
-            await self._blocked(caller, name, control, t0)
-            return Answer(f"Evokai: {why}.", False)
+            await self._blocked(caller, name, closed.control, t0)
+            return Answer(f"Evokai: {closed.text}.", False)
         if (many := await self._too_many(caller)) is not None:
             await self._blocked(caller, name, "data.rate", t0)
             return Answer(f"Evokai: {many}", False)
@@ -236,7 +255,9 @@ class DataCalls:
             log.warning("shared_tool_failed", extra={"error_type": type(e).__name__})
             await self._record(caller, offer.name, "failed", 502, t0, sent=size)
             return Answer("Evokai: the tool did not answer.", False)
-        text, control = await self._allowed(caller, offer, result.text, limits.result_chars)
+        # Half a character (a lone surrogate) cannot be written: it would end the whole answer.
+        got = result.text.encode("utf-8", "replace").decode()
+        text, control = await self._allowed(caller, offer, got, limits.result_chars)
         await self._record(
             caller,
             offer.name,
@@ -245,7 +266,7 @@ class DataCalls:
             t0,
             control=control,
             sent=size,
-            got=len(result.text.encode()),
+            got=len(got.encode()),
         )
         return Answer(text, result.ok and control is None)
 
@@ -295,23 +316,16 @@ class DataCalls:
                     personal=personal,
                 )
             if block is None and plan is not None:
-                body = {"messages": [{"role": "user", "content": text}]}
-                done = await masking.mask(
-                    checks.ANTHROPIC,
-                    body,
-                    plan,
-                    level if policy.enforced("pii.model") else None,
-                    guard.detector,
+                text, done = await masking.mask_text(
+                    text, plan, level if policy.enforced("pii.model") else None, guard.detector
                 )
                 if done.unchecked:
                     block = checks.UNCHECKED
-                elif done.body is not None:
-                    text = json.loads(done.body)["messages"][0]["content"]
-                    if done.counts:
-                        note = MASKED_NOTE
+                elif done.counts:
+                    note = MASKED_NOTE
             for event in events:
                 event["tool"] = offer.name[:120]
-                event["details"]["surface"] = app.id
+                event["details"] |= {"surface": app.id, DOOR: True}
             if events:
                 try:
                     await guard.store_events(events)
@@ -553,6 +567,11 @@ class DataCalls:
             log.warning("data_call_not_recorded", extra={"error_type": type(e).__name__})
 
 
+UNSURE = (
+    "this gateway does not allow every AI app, and Evokai cannot check which one you are. Tell the "
+    "person to use an app Evokai recognises by its sign-in (Claude or ChatGPT on the web), or to "
+    "ask who manages their group to allow the apps it blocks"
+)
 MASKED_NOTE = (
     "\n[Evokai: the company's rules replaced some values with placeholders such as "
     "[EMAIL_1a2b3c4d]. Say so to the person if they need the real value, and never pass a "

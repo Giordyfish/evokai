@@ -31,10 +31,14 @@ EN = {
     "allow.none": "Nothing is available to you now. What the group shares later will be.",
     "allow.yes": "Allow",
     "allow.no": "Do not allow",
-    "allow.closed": "{app} cannot be used in this group.",
-    "allow.closed.gateway.provider": "The group has not enabled {app}.",
-    "allow.closed.gateway.tool": "{app} is not allowed for you in this group.",
-    "allow.closed.gateway.protection": (
+    "allow.closed.provider": "The group has not enabled {app}.",
+    "allow.closed.tool": "{app} is not allowed for you in this group.",
+    "allow.closed.unsure": (
+        "This group does not allow every AI app, and Evokai cannot check which one this is. Use "
+        "Claude or ChatGPT on the web, which it recognises, or ask who manages the group to allow "
+        "the apps it blocks."
+    ),
+    "allow.closed.protection": (
         "The group's data protection rules do not let its data reach {app}."
     ),
     "home.lead": "What your AI apps can do with the company's data, and what waits for you.",
@@ -51,7 +55,16 @@ EN = {
     "confirm.lead": "{app} asks to run {tool} on {server}, as you. Nothing has happened yet.",
     "confirm.about": "What it does, in the words of its server: {text}",
     "confirm.app": "An app that uses your key",
+    "confirm.unsure": (
+        "The app signed in from {host}. The name is the one it gave itself: Evokai cannot check it."
+    ),
+    "confirm.unsure.key": (
+        "The app uses your Evokai key. The name is the one it gave itself: Evokai cannot check it."
+    ),
     "confirm.arguments": "Exactly what will be sent",
+    "value.size": "Characters: {chars}. Lines: {lines}.",
+    "value.lines": "{n} empty lines",
+    "value.spaces": "{n} spaces",
     "confirm.empty": "No values.",
     "confirm.until": "It expires at {at} (UTC). It runs once.",
     "confirm.yes": "Confirm",
@@ -114,10 +127,14 @@ IT = {
     "allow.none": "Ora non hai niente a disposizione. Avrai ciò che il gruppo condividerà.",
     "allow.yes": "Permetti",
     "allow.no": "Non permettere",
-    "allow.closed": "{app} non si può usare in questo gruppo.",
-    "allow.closed.gateway.provider": "Il gruppo non ha abilitato {app}.",
-    "allow.closed.gateway.tool": "In questo gruppo {app} non è permessa a te.",
-    "allow.closed.gateway.protection": (
+    "allow.closed.provider": "Il gruppo non ha abilitato {app}.",
+    "allow.closed.tool": "In questo gruppo {app} non è permessa a te.",
+    "allow.closed.unsure": (
+        "Questo gruppo non permette tutte le app di IA, ed Evokai non può controllare quale sia "
+        "questa. Usa Claude o ChatGPT sul web, che riconosce, o chiedi a chi gestisce il gruppo di "
+        "permettere le app che blocca."
+    ),
+    "allow.closed.protection": (
         "Le regole di protezione dei dati del gruppo non fanno arrivare i suoi dati a {app}."
     ),
     "home.lead": "Cosa possono fare le tue app di IA con i dati aziendali, e cosa aspetta te.",
@@ -135,7 +152,18 @@ IT = {
     "successo niente.",
     "confirm.about": "Cosa fa, con le parole del suo server: {text}",
     "confirm.app": "Un'app che usa la tua chiave",
+    "confirm.unsure": (
+        "L'app ha fatto l'accesso da {host}. Il nome è quello che si è data: Evokai non può "
+        "controllarlo."
+    ),
+    "confirm.unsure.key": (
+        "L'app usa la tua chiave Evokai. Il nome è quello che si è data: Evokai non può "
+        "controllarlo."
+    ),
     "confirm.arguments": "Esattamente cosa verrà inviato",
+    "value.size": "Caratteri: {chars}. Righe: {lines}.",
+    "value.lines": "{n} righe vuote",
+    "value.spaces": "{n} spazi",
     "confirm.empty": "Nessun valore.",
     "confirm.until": "Scade alle {at} (UTC). Viene eseguita una volta sola.",
     "confirm.yes": "Conferma",

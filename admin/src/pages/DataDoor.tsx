@@ -144,13 +144,30 @@ function Request({ g, r, onDone }: { g: Gateway; r: DataRequest; onDone: () => P
       <p class="hint">
         {who(r)}. {t('dd.until', { time: clock(r.expiresAt) })}
       </p>
+      {r.known ? null : (
+        <p class="callout warn">
+          <span>{r.host ? t('dd.selfNamed', { host: r.host }) : t('dd.selfNamedKey')}</span>
+        </p>
+      )}
       {r.about ? <p class="hint">{t('dd.about', { text: r.about })}</p> : null}
       {r.arguments?.length ? (
         <dl>
           {r.arguments.map((a) => (
             <div key={a.name}>
               <dt>{a.name}</dt>
-              <dd>{a.value}</dd>
+              {a.size ? <dd class="ddsize">{t('dd.valueSize', { chars: num(a.size.chars), lines: num(a.size.lines) })}</dd> : null}
+              <dd>
+                {a.value.map((p) =>
+                  'text' in p ? (
+                    p.text
+                  ) : (
+                    <>
+                      <mark>{t(p.of === 'lines' ? 'dd.emptyLines' : 'dd.spaces', { n: num(p.empty) })}</mark>
+                      {p.of === 'lines' ? '\n' : null}
+                    </>
+                  ),
+                )}
+              </dd>
             </div>
           ))}
         </dl>

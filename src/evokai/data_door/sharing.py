@@ -18,7 +18,7 @@ import hashlib
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from evokai.agents.definitions import AgentDef
 from evokai.connectors.catalog import KINDS
 from evokai.connectors.delegated import DelegatedConnector
-from evokai.core import modules
+from evokai.core import modules, schemas
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db import models as m
 from evokai.db.repositories import APPLICATION
@@ -56,8 +56,10 @@ class SharedTool(BaseModel):
     changes: bool = False
     """It changes data, whatever its server says of it."""
     confirm: Confirm | None = None
-    """Who confirms a call. Unset: the person when the tool changes data, or may; nobody when its
-    server says it only reads. ``none``: nobody, whatever it does."""
+    """Who confirms a call. ``none``: nobody, whatever it does. Unset is settled when it is saved
+    (:func:`_settled`): what stays unset was a tool that only read, by its server's word, on that
+    day. It runs at once, and asks the person if its server ever says that it changes data. So what
+    a server says later can make a tool ask, never stop it from asking."""
 
     def asks(self, live: McpTool) -> str | None:
         """Who must confirm a call of the tool.
@@ -266,6 +268,34 @@ async def _exists(svc: Any, source: Source) -> None:
         raise BadRequest("Unknown knowledge base.", code="data_knowledge")
 
 
+async def _settled(svc: Any, app: m.Application, source: Source) -> dict[str, SharedTool]:
+    """The choices on a server's tools, with what its server says of them today written down.
+
+    A tool the server does not list now, or a server that does not answer, may change data.
+
+    Returns:
+        The tools, as they are kept.
+    """
+    if source.server is None or not source.tools:
+        return {}
+    servers = await svc.store.mcp_servers.all(app.id)
+    server = next(s for s in servers if s.id == source.server)
+    reads: dict[str, bool] = {}
+    try:
+        for tool in (await listed(svc, app, server))["items"]:
+            reads[tool["name"]] = not tool["mutating"]
+    except Exception as e:
+        log.warning("shared_source_not_read", extra={"error": type(e).__name__})
+    out = {}
+    for name, tool in source.tools.items():
+        read = reads.get(name, False) and not tool.changes
+        out[name] = SharedTool(
+            changes=tool.changes or reads.get(name) is False,
+            confirm=tool.confirm or (None if read else "person"),
+        )
+    return out
+
+
 async def saved(
     svc: Any, login: ConsoleLogin, settings: dict[str, Any], wanted: Sharing
 ) -> dict[str, Any]:
@@ -292,7 +322,9 @@ async def saved(
     for source in wanted.sources:
         old = before.get(source.key)
         less = old is not None and all(
-            name in old.tools and tool.rank >= old.tools[name].rank
+            name in old.tools
+            and tool.rank >= old.tools[name].rank
+            and tool.changes >= old.tools[name].changes
             for name, tool in source.tools.items()
         )
         if old is not None and less:
@@ -302,7 +334,8 @@ async def saved(
         if app is None or login.role_for(app) != "owner":
             raise Forbidden("Only an owner of the application shares its data.", code="data_owner")
         await _exists(svc, source)
-        out.append(StoredSource(**source.model_dump(), by=sharer(login)))
+        kept = source.model_copy(update={"tools": await _settled(svc, app, source)})
+        out.append(StoredSource(**kept.model_dump(), by=sharer(login)))
     return {
         "sources": [s.model_dump(mode="json", exclude_none=True) for s in out],
         "limits": wanted.limits.model_dump(),
@@ -460,14 +493,45 @@ async def _offers_of(svc: Any, source: StoredSource) -> list[Offer]:
         return []
     box = await _toolbox(svc, app, server.name)
     out = []
-    for live in box.tools:
-        own = box.routes[live.name][1]  # the server's own name, without the application's prefix
+    for listed_tool in box.tools:
+        own = box.routes[listed_tool.name][1]  # the server's own name, without the prefix
         chosen = source.tools.get(own)
         if chosen is None:
+            continue
+        await asyncio.sleep(0)  # many slow schemas must not hold everybody else
+        live = _usable(listed_tool)
+        if live is None:
             continue
         name = _name(server.name, own, f"{server.id}:{own}")
         out.append(Offer(name, own, server.name, app, source, live, chosen.asks(live)))
     return out
+
+
+def _usable(live: McpTool) -> McpTool | None:
+    """A tool as it can be given to an app: what its server wrote is not taken at its word.
+
+    An app drops the whole list for one tool it cannot read, and would follow a schema's references
+    to other addresses.
+
+    Returns:
+        The tool, or None: it is left out, and cannot be called.
+    """
+    schema = live.input_schema
+    why = ""
+    try:
+        schemas.check_remote(schema)
+    except schemas.SchemaError as e:
+        why = str(e)
+    if not why and schema.get("type", "object") != "object":
+        why = "the schema is not of an object"
+    if why:
+        log.warning("shared_tool_left_out", extra={"server": live.server, "reason": why})
+        return None
+    return replace(
+        live,
+        description=live.description.encode("utf-8", "replace").decode(),
+        input_schema={"type": "object", "properties": {}, **schema},
+    )
 
 
 async def offers(svc: Any, gw: m.Application) -> list[Offer]:

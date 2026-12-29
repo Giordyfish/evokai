@@ -80,8 +80,10 @@ REGISTRATIONS = 30
 """Registrations from one address in ten minutes."""
 REGISTRATIONS_ALL = 300
 """Registrations from everywhere in ten minutes."""
-DOCUMENTS = 120
-"""Client documents fetched in a minute."""
+DOCUMENTS = 20
+"""Client documents fetched in a minute for one address."""
+DOCUMENTS_ALL = 300
+"""Client documents fetched in a minute for everybody."""
 NOT_APPS = frozenset({
     "about",
     "blob",
@@ -196,13 +198,17 @@ class Provider:
         return keyring.mac(f"evokai-data-client:{client_id}", key=keyring.hash_key)
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
-        """An app by its id: one that registered, or the address of its own document.
+        """An app that brings a code or a token of its own (the library's handlers ask).
+
+        One known by its document is not looked up again: it is a public client, and what it brings
+        was given to that very id by a person who saw the document. So an app that is connected
+        keeps working while its site, or the limit on documents, does not.
 
         Returns:
             The app, or None.
         """
         if self.documents.is_cimd_client_id(client_id):
-            return await self._documented(client_id)
+            return _public(client_id) if len(client_id) <= 500 else None
         row = await self.svc.store.door.client(client_id) if len(client_id) <= 36 else None
         if row is None:
             return None
@@ -211,12 +217,30 @@ class Provider:
             info.client_secret = self._secret(row.id)
         return info
 
-    async def _documented(self, client_id: str) -> OAuthClientInformationFull | None:
+    async def asking(self, client_id: str, here: str) -> OAuthClientInformationFull | None:
+        """An app that asks a person to be let in: one that registered, or its document as it is.
+
+        Args:
+            client_id: Its id, or the address of its document.
+            here: The address the browser came from.
+
+        Returns:
+            The app, or None.
+        """
+        if self.documents.is_cimd_client_id(client_id):
+            return await self._documented(client_id, here)
+        return await self.get_client(client_id)
+
+    async def _documented(self, client_id: str, here: str) -> OAuthClientInformationFull | None:
         if len(client_id) > 500 or self._bad.get(client_id):
             return None
         if (hit := self._known.get(client_id)) is not None:
             return hit
-        if not await self.svc.auth.count("data:documents", DOCUMENTS, 60):
+        # One address first: it must not use up what everybody shares.
+        count = self.svc.auth.count
+        if not await count(f"data:documents:{here}", DOCUMENTS, 60) or not await count(
+            "data:documents", DOCUMENTS_ALL, 60
+        ):
             return None
         try:
             doc = await self.documents.fetch(client_id)
@@ -228,14 +252,8 @@ class Provider:
             self._bad.set(client_id, True)
             return None
         # A public client, whatever the document prefers: PKCE and its own address protect it.
-        info = OAuthClientInformationFull.model_validate({
-            "client_id": client_id,
-            "client_name": _name(doc.client_name) or urlsplit(client_id).hostname,
-            "redirect_uris": doc.redirect_uris,
-            "token_endpoint_auth_method": PUBLIC,
-            "grant_types": list(GRANTS),
-            "scope": SCOPE,
-        })
+        name = _name(doc.client_name) or urlsplit(client_id).hostname
+        info = _public(client_id, client_name=name, redirect_uris=doc.redirect_uris)
         self._known.set(client_id, info)
         return info
 
@@ -451,6 +469,22 @@ class Provider:
         """A code or a refresh token came twice: somebody has a copy, so nobody keeps it."""
         log.warning("data_token_reused", extra={"kind": what})
         await self.svc.store.door.remove(connection_id)
+
+
+def _public(client_id: str, **known: Any) -> OAuthClientInformationFull:
+    """An app without a secret.
+
+    Returns:
+        What the library's handlers want of it.
+    """
+    return OAuthClientInformationFull.model_validate({
+        "redirect_uris": None,
+        **known,
+        "client_id": client_id,
+        "token_endpoint_auth_method": PUBLIC,
+        "grant_types": list(GRANTS),
+        "scope": SCOPE,
+    })
 
 
 def _name(name: str | None) -> str:

@@ -11,6 +11,7 @@ Off with ``EVOKAI_DATA_DOOR=false`` or the gateway module, and 404 until a gatew
 from __future__ import annotations
 
 import logging
+import traceback
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -71,23 +72,12 @@ class _Shared(Middleware):
         context: MiddlewareContext[Any],  # ruff: ignore[unused-method-argument]
         call_next: CallNext[Any, Sequence[Tool]],  # ruff: ignore[unused-method-argument]
     ) -> Sequence[Tool]:
-        offers = await self.door.calls.tools(_caller())
-        out = [
-            Tool(
-                name=o.name,
-                description=(
-                    f"{o.live.description or o.title}"[: sharing.MAX_DESCRIPTION]
-                    + (_ASKS.get(o.confirm or "", ""))
-                ),
-                parameters=o.live.input_schema or {"type": "object", "properties": {}},
-                annotations=ToolAnnotations(
-                    title=o.title,
-                    read_only_hint=not o.changes,
-                    destructive_hint=o.changes,
-                ),
-            )
-            for o in offers
-        ]
+        try:
+            offers = await self.door.calls.tools(_caller())
+        except Exception as e:
+            log.error("data_tools_failed", extra={"error_type": type(e).__name__, "at": _at(e)})
+            raise RuntimeError(FAILED_LIST) from None
+        out = [tool for o in offers if (tool := _tool(o)) is not None]
         if any(o.confirm for o in offers):
             out.append(
                 Tool(
@@ -104,14 +94,20 @@ class _Shared(Middleware):
         context: MiddlewareContext[Any],
         call_next: CallNext[Any, Any],  # ruff: ignore[unused-method-argument]
     ) -> ToolResult:
-        caller = _caller()
-        name = str(context.message.name)
-        arguments = dict(context.message.arguments or {})
-        if name == sharing.CHECK_REQUEST:
-            answer = await self.door.calls.check(caller, str(arguments.get("id") or "")[:36])
-        else:
-            where = self.door.confirm_at(get_http_request())
-            answer = await self.door.calls.call(caller, name, arguments, where=where)
+        try:
+            caller = _caller()
+            name = str(context.message.name)
+            arguments = dict(context.message.arguments or {})
+            if name == sharing.CHECK_REQUEST:
+                answer = await self.door.calls.check(caller, str(arguments.get("id") or ""))
+            else:
+                where = self.door.confirm_at(get_http_request())
+                answer = await self.door.calls.call(caller, name, arguments, where=where)
+        except Exception as e:
+            # What went wrong can name what is inside (an address, a query, a value): the app gets
+            # a fixed text, our log the kind of error and where it was.
+            log.error("data_call_failed", extra={"error_type": type(e).__name__, "at": _at(e)})
+            answer = Answer(FAILED_CALL, False)
         return _result(answer)
 
 
@@ -119,6 +115,51 @@ _ASKS = {
     "person": " (It waits for the person's confirmation in Evokai before it runs.)",
     "manager": " (It waits for a manager's confirmation in Evokai before it runs.)",
 }
+
+
+FAILED_CALL = (
+    "Evokai: something went wrong on this server, and it is not known whether the tool ran. Check "
+    "before you try again."
+)
+FAILED_LIST = "Evokai: the tools cannot be listed now. Try again in a moment."
+
+
+def _at(e: BaseException) -> str:
+    """Where an error came from, without what it says.
+
+    Returns:
+        The file, line and function of its last step.
+    """
+    steps = traceback.extract_tb(e.__traceback__)
+    return f"{steps[-1].filename}:{steps[-1].lineno} {steps[-1].name}" if steps else ""
+
+
+def _tool(o: sharing.Offer) -> Tool | None:
+    """A shared tool as the apps get it.
+
+    Returns:
+        The tool, or None when it cannot be written: one bad tool must not cost all the others.
+    """
+    try:
+        tool = Tool(
+            name=o.name,
+            description=(
+                f"{o.live.description or o.title}"[: sharing.MAX_DESCRIPTION]
+                + (_ASKS.get(o.confirm or "", ""))
+            ),
+            parameters=o.live.input_schema,
+            annotations=ToolAnnotations(
+                title=o.title,
+                read_only_hint=not o.changes,
+                destructive_hint=o.changes,
+            ),
+        )
+        tool.to_mcp_tool().model_dump_json()
+    except Exception as e:
+        extra = {"server": o.server, "error_type": type(e).__name__}
+        log.warning("shared_tool_left_out", extra=extra)
+        return None
+    return tool
 
 
 def _result(answer: Answer) -> ToolResult:
@@ -146,7 +187,8 @@ class DataDoor:
         self.settings = settings
         self.base = settings.base_path.rstrip("/")
         self.path = f"{self.base}/mcp/data"
-        self.server = FastMCP("evokai", instructions=INSTRUCTIONS)
+        # The schemas go out as their servers wrote them, not rewritten: they are checked already.
+        self.server = FastMCP("evokai", instructions=INSTRUCTIONS, dereference_schemas=False)
         self.server.add_middleware(_Shared(self))
         self.http = self.server.http_app(
             path=self.path, stateless_http=True, json_response=True, host_origin_protection=False

@@ -11,11 +11,9 @@ alone never allows or confirms anything.
 from __future__ import annotations
 
 import html
-import json
 import re
 import secrets
 import time
-import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,7 +34,8 @@ from evokai.data_door import apps
 from evokai.data_door.calls import Caller, Human, person_of
 from evokai.data_door.oauth import SCOPE, redirect_host, registered, same_address
 from evokai.data_door.sharing import Offer
-from evokai.data_door.store import DONE, PENDING, REFUSED
+from evokai.data_door.shown import Shown, label, value
+from evokai.data_door.store import DONE, PENDING, REFUSED, REQUEST_ID
 from evokai.data_door.texts import language, say
 from evokai.db import models as m
 from evokai.identity import sso
@@ -54,7 +53,6 @@ MAX_FAILURES = 10
 """Wrong keys from one address in five minutes."""
 FAILURE_SECONDS = 300
 _CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
-_REQUEST_ID = re.compile(r"[0-9a-f-]{32,36}")
 
 CSS = """
 :root{color-scheme:light dark;--bg:#f5f3fa;--card:#fff;--hair:#e3dfee;--tx:#1b1530;--mu:#5f587a;
@@ -79,7 +77,10 @@ li:first-child{border-top:0}
 li.row{display:flex;gap:12px;align-items:center;justify-content:space-between}
 li small,label small{display:block;color:var(--mu);font-size:13px;font-weight:400}
 pre{margin:4px 0 0;padding:8px 10px;background:var(--soft);border-radius:7px;white-space:pre-wrap;
-overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;max-height:320px;overflow:auto}
+overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;
+direction:ltr;unicode-bidi:isolate}
+pre i{font:600 13px system-ui,sans-serif;color:var(--warn);background:var(--warnt);
+border-radius:5px;padding:1px 6px}
 label{display:block;font-weight:600;margin:16px 0 6px}
 input[type=password]{width:100%;font:inherit;color:inherit;background:var(--soft);padding:10px 12px;
 border:1px solid var(--mu);border-radius:9px;margin-top:6px}
@@ -111,6 +112,7 @@ class Session:
     """A person signed in to these pages."""
 
     id: str
+    until: int
     person: GatewayPerson
     gateway: m.Application
 
@@ -136,23 +138,6 @@ class Ask:
         host = redirect_host(self.redirect_uri)
         said = m.DataConnection(host=host, name=self.name)
         return apps.of_connection(said, self.name)
-
-
-def visible(value: Any) -> str:
-    """A value as a person must see it before they say yes: nothing hidden in it.
-
-    Control and formatting characters (which can reorder or hide text) are written as codes.
-
-    Returns:
-        The text.
-    """
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-    return "".join(
-        c
-        if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
-        else f"\\u{ord(c):04x}"
-        for c in text
-    )
 
 
 def _e(text: str) -> str:
@@ -237,7 +222,7 @@ class Pages:
             return home
         ours = parts.path in {home, f"{self.base}/oauth/authorize"} or (
             parts.path.startswith(f"{home}/confirm/")
-            and _REQUEST_ID.fullmatch(parts.path.removeprefix(f"{home}/confirm/"))
+            and REQUEST_ID.fullmatch(parts.path.removeprefix(f"{home}/confirm/"))
         )
         return wanted if ours else home
 
@@ -256,12 +241,14 @@ class Pages:
             )
         except jwt.PyJWTError:
             return None
+        if await self.svc.shared.get(_ended_at(str(p["jti"]))) is not None:
+            return None  # signed out: a copy of the cookie is worth nothing
         email, key_id = str(p.get("eml") or ""), str(p.get("kid") or "")
         found = await self._person(key_id) if key_id else None
         # A sign-in with the work account lasts while that e-mail is the key's.
         if found is None or (email and _email(found[0]) != email):
             return None
-        return Session(str(p["jti"]), *found)
+        return Session(str(p["jti"]), int(p["exp"]), *found)
 
     async def _person(self, key_id: str) -> tuple[GatewayPerson, m.Application] | None:
         key = await self.svc.store.applications.key(key_id)
@@ -429,6 +416,10 @@ class Pages:
             The sign-in page.
         """
         await self._form(request)
+        who = await self.session(request)
+        if who is not None:
+            left = max(1, who.until - int(time.time())) + 60
+            await self.svc.shared.set(_ended_at(who.id), "1", left)
         response = RedirectResponse(f"{self.base}/data/sign-in", 303)
         response.delete_cookie(COOKIE, path=self._path(), httponly=True, samesite="lax")
         return response
@@ -448,7 +439,8 @@ class Pages:
         q = dict(pairs)
         if len({k for k, _ in pairs if k != "resource"}) != sum(k != "resource" for k, _ in pairs):
             raise Refused("request")
-        client = await self.door.provider.get_client(q.get("client_id", ""))
+        here = request.client.host if request.client else "?"
+        client = await self.door.provider.asking(q.get("client_id", ""), here)
         if client is None:
             raise Refused("client")
         given = q.get("redirect_uri")
@@ -483,13 +475,13 @@ class Pages:
             return who
         lang = language(request.headers.get("accept-language", ""))
         app = ask.app
-        name = app.name if app.sure else visible(ask.name)
+        name = app.name if app.sure else label(ask.name)
         caller = Caller(who.gateway, who.person, app)
         closed = self.door.calls.closed(caller)
         host = redirect_host(ask.redirect_uri)
         body = f"<h1>{_t(lang, 'allow.title', app=name)}</h1>"
         if closed is not None:
-            body += f'<p class="err">{_t(lang, f"allow.closed.{closed[0]}", app=name)}</p>'
+            body += f'<p class="err">{_t(lang, f"allow.closed.{closed.why}", app=name)}</p>'
         else:
             offers = await self.door.calls.tools(caller)
             body += f"<p>{_t(lang, 'allow.lead', app=name)}</p>"
@@ -498,7 +490,7 @@ class Pages:
             body += _listed(lang, "allow.changes", [o for o in offers if o not in reads])
             if not offers:
                 body += f'<p class="mu">{_t(lang, "allow.none")}</p>'
-        body += f'<h2></h2><p class="mu">{_t(lang, "allow.back", host=visible(host))}</p>'
+        body += f'<h2></h2><p class="mu">{_t(lang, "allow.back", host=label(host))}</p>'
         if not app.sure:
             local = is_loopback_host(host) or host.endswith(":")
             body += f'<p class="note">{_t(lang, "allow.local" if local else "allow.unknown")}</p>'
@@ -568,8 +560,8 @@ class Pages:
             if r.confirm == "person" and self.door.calls.opened(r) is not None
         ]
         rows = "".join(
-            f'<li class="row"><span>{_e(visible(r.tool))}<small>{_e(visible(r.server))}, '
-            f"{_e(visible(r.app) or say(lang, 'confirm.app'))}</small></span>"
+            f'<li class="row"><span>{_e(label(r.tool))}<small>{_e(label(r.server))}, '
+            f"{_e(label(r.app) or say(lang, 'confirm.app'))}</small></span>"
             f'<a class="btn" href="{_e(self.base)}/data/confirm/{_e(r.id)}">'
             f"{_t(lang, 'home.open')}</a></li>"
             for r in waiting
@@ -584,8 +576,8 @@ class Pages:
                 said += f", {_t(lang, 'home.app.used', at=_when(c.used_at))}"
             button = f'<button name="id" value="{_e(c.id)}">{_t(lang, "home.remove")}</button>'
             rows += (
-                f'<li class="row"><span>{_e(visible(c.name or c.host))}'
-                f"<small>{_e(visible(c.host))}, {said}</small></span>"
+                f'<li class="row"><span>{_e(label(c.name or c.host))}'
+                f"<small>{_e(label(c.host))}, {said}</small></span>"
                 f"{self._send('/data/remove', who.id, 'remove', button)}</li>"
             )
         body += f"<h2>{_t(lang, 'home.apps')}</h2>"
@@ -617,8 +609,7 @@ class Pages:
     # A call that waits
 
     async def _waiting(self, request: Request, who: Session) -> m.DataRequest:
-        wanted = str(request.path_params["id"])
-        row = await self.svc.store.door.request(wanted) if _REQUEST_ID.fullmatch(wanted) else None
+        row = await self.svc.store.door.request(str(request.path_params["id"]))
         # A call of somebody else, or one a manager decides in the console, is not here.
         if row is None or row.key_id != who.person.key_id or row.confirm != "person":
             raise NotFound()
@@ -638,21 +629,25 @@ class Pages:
         call = self.door.calls.opened(row)
         if row.state != PENDING or call is None:
             return self._ended(lang, who, row.state)
-        app = visible(row.app) or say(lang, "confirm.app")
+        app = label(row.app) or say(lang, "confirm.app")
         values = "".join(
-            f"<li>{_e(visible(name))}<pre>{_e(visible(value))}</pre></li>"
-            for name, value in call.arguments.items()
+            f"<li>{_e(label(name))}{_drawn(lang, value(given))}</li>"
+            for name, given in call.arguments.items()
         )
-        lead = _t(
-            lang, "confirm.lead", app=app, tool=visible(call.tool), server=visible(call.server)
-        )
+        lead = _t(lang, "confirm.lead", app=app, tool=label(call.tool), server=label(call.server))
         listed = (
             f"<ul>{values}</ul>" if values else f'<p class="mu">{_t(lang, "confirm.empty")}</p>'
         )
         until = _t(lang, "confirm.until", at=row.expires_at.strftime("%H:%M"))
-        about = _t(lang, "confirm.about", text=visible(call.about)) if call.about else ""
+        about = _t(lang, "confirm.about", text=label(call.about)) if call.about else ""
+        who_asks = ""
+        if not call.app.sure:
+            from_ = await self.svc.store.door.connection(call.connection or "")
+            key = "confirm.unsure" if from_ is not None else "confirm.unsure.key"
+            said = _t(lang, key, host=label(from_.host if from_ is not None else ""))
+            who_asks = f'<p class="note">{said}</p>'
         body = (
-            f"<h1>{_t(lang, 'confirm.title')}</h1><p>{lead}</p>"
+            f"<h1>{_t(lang, 'confirm.title')}</h1><p>{lead}</p>{who_asks}"
             + (f'<p class="mu">{about}</p>' if about else "")
             + f"<h2>{_t(lang, 'confirm.arguments')}</h2>{listed}"
             f'<h2></h2><p class="mu">{until}</p>'
@@ -872,6 +867,40 @@ def _alert(lang: str, key: str) -> str:
     return f'<p class="err" role="alert">{_t(lang, key)}</p>'
 
 
+def _number(lang: str, n: int) -> str:
+    return f"{n:,}".replace(",", ".") if lang == "it" else f"{n:,}"
+
+
+def _drawn(lang: str, given: Shown) -> str:
+    """A value of a call, all of it.
+
+    Returns:
+        Its HTML.
+    """
+    text = ""
+    for part in given.parts:
+        if isinstance(part, str):
+            text += _e(part)
+            continue
+        n, of = part
+        mark = _t(lang, f"value.{of}", n=_number(lang, n))
+        text += f"<i>{mark}</i>\n" if of == "lines" else f"<i>{mark}</i>"
+    size = ""
+    if given.size is not None:
+        chars, lines = (_number(lang, n) for n in given.size)
+        size = f"<small>{_t(lang, 'value.size', chars=chars, lines=lines)}</small>"
+    return f"{size}<pre>{text}</pre>"
+
+
+def _ended_at(session_id: str) -> str:
+    """Where it is kept that a sign-in ended before its cookie does.
+
+    Returns:
+        The key in the shared state.
+    """
+    return f"data:out:{session_id}"
+
+
 def _listed(lang: str, title: str, offers: list[Offer]) -> str:
     if not offers:
         return ""
@@ -880,8 +909,8 @@ def _listed(lang: str, title: str, offers: list[Offer]) -> str:
         asks = ""
         if title == "allow.changes" or o.confirm:
             asks = f", {_t(lang, f'allow.asks.{o.confirm or "none"}')}"
-        rows += f"<li>{_e(visible(o.title))}<small>{_e(visible(o.server))}{asks}</small>"
-        rows += f"<small>{_e(visible(o.about))}</small></li>" if o.about else "</li>"
+        rows += f"<li>{_e(label(o.title))}<small>{_e(label(o.server))}{asks}</small>"
+        rows += f"<small>{_e(label(o.about))}</small></li>" if o.about else "</li>"
     return f"<h2>{_t(lang, title)}</h2><ul>{rows}</ul>"
 
 

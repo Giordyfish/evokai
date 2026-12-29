@@ -1878,7 +1878,10 @@ export interface paths {
          *     Returns:
          *         items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may
          *         (whether the caller decides it), about (what its server says of the tool),
-         *         arguments (name, value) or null.
+         *         host (where the app signed in from; empty with the person's key), known (whether Evokai
+         *         recognises the app; else its name is the one it gave itself), arguments (name, value: its
+         *         parts, each a text or how many empty lines or spaces are not drawn, and size for a long
+         *         one) or null.
          */
         get: operations["data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get"];
         put?: never;

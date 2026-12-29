@@ -8,19 +8,22 @@ from typing import Any
 
 import httpx
 import pytest
+import sqlalchemy as sa
 
 from evokai.core import modules, outbound
+from evokai.db import models as m
 from evokai.desktop import service
 from evokai.desktop.window import Window
 from evokai.gateway.rules import SHARED
-from evokai.gateway.tools import DATA
+from evokai.gateway.tools import DATA, DOOR
 from evokai.mcp.client import McpClient
 from tests.conftest import FakeMcp
-from tests.test_data_door import READ, REFUND, request_id
+from tests.test_data_door import AWS, READ, REFUND, request_id
 from tests.test_desktop_company import KEY, URL, Server, acme, join_code, leave, post, pulse
 from tests.test_desktop_service import Desk, desk
 
 __all__ = ["acme", "desk"]
+VALUE = {"name": "order", "value": [{"text": "7"}], "size": None}
 
 
 async def share(desk: Desk) -> tuple[FakeMcp, dict[str, Any]]:
@@ -72,7 +75,7 @@ async def test_a_program_of_this_computer_asks_and_the_person_confirms_in_evokai
     assert r.status_code == 403
     signed = await login(desk)
     item = (await desk.client.get(at, headers=signed)).json()["items"][0]
-    assert item["may"] and item["arguments"] == [{"name": "order", "value": "7"}]
+    assert item["may"] and item["arguments"] == [VALUE]
     r = await desk.client.post(f"{at}/{rid}/confirm", headers=signed)
     assert r.json() == {"state": "done"}
     assert [name for name, _ in mcp.calls] == ["orders_month", "order_refund"]
@@ -102,7 +105,7 @@ async def test_a_company_neither_gets_nor_changes_what_this_computer_shares(
     desk: Desk,
     acme: Server,
 ) -> None:
-    _, door = await share(desk)
+    mcp, door = await share(desk)
     svc = desk.app.state.services
 
     async def shared() -> list[Any]:
@@ -114,9 +117,28 @@ async def test_a_company_neither_gets_nor_changes_what_this_computer_shares(
     await post(desk, "/company", {"code": join_code(URL, KEY)})
     assert await shared() == before
     client = McpClient("data", door["address"], desk.client, {"x-evokai-key": door["key"]})
-    assert (await client.call_tool(READ, {})).ok
+    mcp.extra = {"key": AWS}
+    assert AWS not in (await client.call_tool(READ, {})).text
+    async with svc.db.session() as s:
+        noted = list((await s.execute(sa.select(m.SecurityEvent))).scalars())
+        assert noted and all(e.details[DOOR] is True for e in noted)
+        # One of a request to an AI provider: that one is the company's.
+        s.add(
+            m.SecurityEvent(
+                application_id=door["gateway"],
+                control="input.secrets",
+                rule="aws_access_key",
+                action="tokenized",
+                mode="enforce",
+                severity="high",
+                details={"provider": "anthropic", "count": 1},
+            )
+        )
     await pulse(desk)
     sent = [row["provider"] for body in acme.got for row in body["rows"]]
     assert DATA not in sent
+    events = [e for body in acme.got for e in body["events"]]
+    assert [e["rule"] for e in events] == ["aws_access_key"]
+    assert events[0]["id"] not in {e.id.replace("-", "") for e in noted}
     await leave(desk)
     assert await shared() == before

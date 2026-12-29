@@ -29,7 +29,15 @@ tools one by one:
 
 A tool that changes data asks the person unless an owner chooses otherwise. What a server says of its own tools
 (`readOnlyHint`) is a hint: a tool its server does not describe counts as one that changes data, and an owner can ask
-for a confirmation on any tool. A knowledge base becomes one search tool, which only reads.
+for a confirmation on any tool. Who confirms is settled when the choices are saved, from what the server says at that
+moment; a server that does not answer then has tools that change data. Later the hint can only add a confirmation: a
+tool that only read and now says it changes data asks the person, one that asked and now says it only reads still asks.
+To let it run at once an owner of the application chooses it again. A knowledge base becomes one search tool, which
+only reads.
+
+A tool whose description cannot be used is left out, and the others stay: an input schema that is not valid, is not of
+an object, is longer than 200 KB or refers to another document (`$ref` to an address). References inside the schema
+work. Evokai never fetches what a schema names.
 
 What the application itself does not allow stays closed: a tool its [grants](security.md) leave out is not shared, and
 a tool that changes data is left out when the application may not ask for confirmations.
@@ -108,7 +116,12 @@ the exact values, the person and the app, and the AI receives a request id and t
 
 - The address alone confirms nothing. The page wants a signed-in person, and the button sends a signed form
   that only that page of that person carries.
-- The page shows the tool, the server and every value, with hidden characters written as codes.
+- The page shows the tool, the server and every value in full, without a box to scroll. Characters that do not show
+  are written as codes, texts are in quotes as in JSON (`"7"` is a text, `7` a number), a long value says how many
+  characters and lines it has, and a long run of empty lines or spaces becomes its count. The console shows a manager
+  the same.
+- When Evokai cannot recognise the app, the page says that the name is the one the app gave itself, and where it
+  signed in from.
 - The values cannot change afterwards. The request runs once, and expires after 15 minutes.
 - When the confirmation comes, everything is checked again: the person's key, the gateway, what is shared.
 - A call that waits for the person can be confirmed only by them. One that waits for a manager can be confirmed only
@@ -119,9 +132,21 @@ the exact values, the person and the app, and the AI receives a request id and t
 
 An answer goes to an AI provider, so the gateway's policy for that person and that app holds for it, as it does for a
 request: with `mask` secrets and personal data become placeholders; with `refuse` the answer is withheld and the AI is
-told why. The person's own rules and the rules for one tool apply too. An app that only says its name (its
-`User-Agent`) gets a tool's rules when they are stricter, never when they are looser; claude.ai and chatgpt.com are
-known by the address the sign-in goes back to. A tool the gateway blocks gets nothing.
+told why. All of an answer is read as text, also one that says it is a file (`data:...;base64,`). The person's own
+rules and the rules for one tool apply too.
+
+Evokai recognises an app only by the address its sign-in goes back to: `claude.ai`, `claude.com` and `chatgpt.com`.
+Such an app has the rules written for it. Every other one, with a key or with a sign-in, can only say its name (its
+`User-Agent`, or the name it registered), and Evokai does not rely on it:
+
+- it gets the strictest combination of the rules of all the tools, and never less than the gateway's;
+- it gets nothing when the gateway blocks **any** AI tool for that person, since it could be the blocked one. The app
+  and the sign-in page say so. This includes Claude Code and Codex, which use the key, and every program in Evokai
+  Desktop. To let them in, allow the blocked tool, in the gateway or in that person's rules, or have people use Claude
+  or ChatGPT on the web.
+
+A gateway that only leaves a provider off does not block a tool: an app that names a tool of that provider gets
+nothing, one that names none gets in. Block the tool to close it for both.
 
 Answers are marked as data, not instructions, and cut at the size limit. That lowers the risk that a text in a
 document leads the AI to do something; it does not remove it. Confirmations are what stops a change.
@@ -146,6 +171,12 @@ tokens last 15 minutes and are valid only for this address. Refresh tokens chang
 ends the connection; a connection not used for 30 days ends. The database has hashes only. Revoking a person's key ends
 all their connections at the next request.
 
+The document of an app that has one is fetched only when it asks a person to let it in, at most 20 a minute for one
+address and 300 for everyone. A connected app needs it no more.
+
+**Sign out** on a person's page ends that sign-in at once, also for a copy of its cookie. With more than one instance
+this needs the shared state (`EVOKAI_REDIS_URL`), like the limits.
+
 Set `EVOKAI_PUBLIC_URL`: the addresses in the documents and the audience of the tokens come from it. A reverse proxy
 must forward, with the path unchanged:
 
@@ -162,14 +193,15 @@ The last two rows are at the root of the host, outside the base path. The same d
 the `WWW-Authenticate` header points there, but not every app follows it: forward the root ones too. If something else
 answers at the root, it must answer 404 on those paths, not a page.
 
-The sign-in page counts failures by client address. Behind a proxy make sure Evokai sees the real one
-([deployment](deployment.md)).
+Failed sign-ins, registrations and app documents are counted by client address. Behind a proxy make sure Evokai sees
+the real one ([deployment](deployment.md)).
 
 ## In Evokai Desktop
 
 The page **Data** does the same for one person on one computer. The servers and knowledge bases are those of the
 person's own agents, the confirmations appear in Evokai's window with a notification, and the page has the commands for
 Claude Code and Codex with the key already in them. Claude and ChatGPT on the web cannot reach a computer: there is no
-browser sign-in there, and only programs that run on that computer can connect. An AI tool that runs commands on the
+browser sign-in there, and only programs that run on that computer can connect. On a computer that joined a company
+neither these calls nor what the rules found in them are sent to it. An AI tool that runs commands on the
 computer acts with the person's rights, and could open Evokai and confirm: do not leave it alone with tools that
 change important data.
