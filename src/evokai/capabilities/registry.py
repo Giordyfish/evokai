@@ -173,7 +173,6 @@ def offered(capability: str, deployment: list[str]) -> bool:
     return "*" in deployment or capability in deployment
 
 
-@cache
 def _has_class(value: Any) -> bool:
     """Whether an argument's default names Python classes (exceptions to handle): no JSON value.
 
@@ -185,6 +184,7 @@ def _has_class(value: Any) -> bool:
     return isinstance(value, type)
 
 
+@cache
 def schema(capability: str) -> dict[str, Any]:
     """The JSON Schema of its settings: the constructor's arguments that are plain values.
 

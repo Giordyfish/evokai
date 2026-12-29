@@ -5107,7 +5107,8 @@ export interface paths {
          *     Raises:
          *         NotFound: Unknown agent, conversation or application.
          *         Conflict: The conversation is closed, or kept in another storage mode.
-         *         Forbidden: The agent runs on the server only.
+         *         Forbidden: The agent runs on the server only, or the model or the voice asked for is not
+         *             the locked one (403 ``model_locked``, ``voice_locked``).
          *         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
          *             or browser sessions, are not granted to the application (403 ``*_not_granted``).
          *         BadRequest: A malformed locale, or a prompt module choice that is refused

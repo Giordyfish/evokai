@@ -489,8 +489,10 @@ async def system_copy(body: SystemCopy, svc: Svc, request: Request) -> dict[str,
     now = (await policies.load_system(svc.store)).settings or SettingsPart()
     copied = content.settings or SettingsPart()
     values = {k: v for k, v in now.values.items() if not in_part(find(k))} | copied.values
-    kept = [k for k in now.locked if find(k).scope != "agent"]
-    content.settings = SettingsPart.model_construct(values=values, locked=[*kept, *copied.locked])
+    # A lock goes with its value: the application's stays there with the value it keeps there.
+    kept = [k for k in now.locked if not in_part(find(k))]
+    locked = sorted({*kept, *(k for k in copied.locked if in_part(find(k)))})
+    content.settings = SettingsPart.model_construct(values=values, locked=locked)
     actor = deployment_actor(request, svc)
     row = await policies.save_system(
         svc, content, by=actor.actor, note=body.note or f"Copied from {src.slug}", force=body.force

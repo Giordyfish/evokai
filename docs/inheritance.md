@@ -14,7 +14,8 @@ From the most general to the most specific:
 | Application | the application's owners | `settings` of the application's policy for what agents inherit; the application itself for its own settings |
 | Agent | who edits the agent | the agent's definition |
 
-The value of the most specific level that sets one applies. A session token keeps the overrides it always had, on top.
+The value of the most specific level that sets one applies. A session token keeps the choices it always had,
+on top, except where a lock holds them ([Locks](#locks)).
 
 With nothing set on the system or the application, everything behaves as without inheritance.
 
@@ -46,6 +47,31 @@ A lock holds the value that applies at its level, its own or an inherited one. `
 locked. A value that a lock overrides stays saved and is reported as `ignored`. A lock also binds agents that follow
 nothing. An application locks only what agents inherit. Security controls have locks of their own: see
 [Security](security.md).
+
+Caps need a value before they can be locked, as the model does. A lock on `currency` holds `exchange_rate` too.
+
+### What a lock holds besides its own field
+
+Some settings can be decided in a second place. The lock holds that one as well, and the view lists an agent's fields
+that do not count in `held`:
+
+| Locked | Also held |
+| --- | --- |
+| `model` | the agent's `models` do not apply, and a session token that asks for another model is refused (403 `model_locked`). `fallbacks` has a lock of its own: lock it too to decide every model that may answer |
+| `max_output_tokens` | `max_tokens` in `model_settings`, in any provider's spelling and at any depth: a lower one applies, a higher one is lowered |
+| `temperature` | `temperature` in `model_settings`, which is left out |
+| `model_settings` | the agent's own `temperature`, when the locked options have one |
+| `batch_tool_calls` on | `parallel_tool_calls: false` in `model_settings` |
+| `voice.wait_phrases` | the older `voice.fillers` |
+| `voice.voice_id` | the voice of a session token (403 `voice_locked`) |
+| `caps` | the caps of a session token: they apply only when lower |
+
+A token given before the lock keeps working, with the locked model and voice.
+
+Not held, because they decide something else: the language of a session (a lock on `locale` holds the application's), the
+model that a capability uses for its own calls (lock `capabilities.<id>`), a provider's own code execution or memory tool
+(lock `grants.builtin:<name>`), the attachments of an e-mail channel (its own settings), the summary that compaction
+writes, and the models and options that an evaluation compares.
 
 ## What decides before
 
@@ -115,7 +141,7 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `locale` | text | `en` | fixed |
 | `timezone` | text | `UTC` | fixed |
 | `currency` | text | `USD` | fixed |
-| `exchange_rate` | number | `1.0` | fixed |
+| `exchange_rate` | number | `1.0` | none |
 | `conversation_ttl_days` | int 1 to 3650 (days) | none | lower |
 | `audit_ttl_days` | int 1 to 3650 (days) | `EVOKAI_AUDIT_TTL_DAYS` | fixed |
 | `security_event_ttl_days` | int 1 to 3650 (days) | `EVOKAI_SECURITY_EVENT_TTL_DAYS` | fixed |
@@ -139,7 +165,8 @@ Notes:
 - `currency` and `exchange_rate` are inherited together. An application in US dollars that never chose a currency follows
   the system.
 - `caps` of the system apply, whole and in the system's currency, to an application that chose no cap.
-- `grants.<kind>:<name>` is the default of a [permission](configuration.md#capability-grants): the system sets it, an
+- `grants.<kind>:<name>` is the default of a [permission](configuration.md#capability-grants): the system sets it, by exact name
+  or, for models and custom client tools, by pattern; an
   application's own permissions override it. A model's level is `off`, `fallback` or `any`.
 - A new application takes the privacy defaults (retention, memory) only for what the system does not set.
 - The gateways follow `security_event_ttl_days` and `audit_ttl_days`.
@@ -165,7 +192,7 @@ Notes:
 
 | Route | Role | What it does |
 | --- | --- | --- |
-| `GET /v1/admin/settings` | viewer | `version`, `locked`, `items` (every setting with the value of each level, `inherited`, `effective`, `source`, `lockedBy`) and `agents` (per setting: `own`, `inherits`, `inherited`, `effective`, `source`, `lockedBy`, `ignored`) |
+| `GET /v1/admin/settings` | viewer | `version`, `locked`, `items` (every setting with the value of each level, `inherited`, `effective`, `source`, `lockedBy`, `held`) and `agents` (per setting: `own`, `inherits`, `inherited`, `effective`, `source`, `lockedBy`, `ignored`, `held`) |
 | `PUT /v1/admin/settings` | owner | `{values: {id: value}, locked: [ids], note}`: only the settings named change, `null` goes back to inheriting, `locked` is the whole list (left out, it stays) |
 | `POST /v1/admin/settings/preview` | viewer | the same body, and optionally `security` and `data_protection`: `changes`, each `{scope, application, name, id, before, after}`; nothing is saved |
 | `POST /v1/admin/settings/follow` | operator | `{agents: [names] or "*", ids: [ids] or "*"}`: a new version of each agent that follows them |

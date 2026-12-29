@@ -16,8 +16,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   definition says so (`inherit`: setting ids, or `"*"`), and a level can lock a setting. Nothing changes for what exists:
   a definition without `inherit` keeps its version and its values. New: `GET` and `PUT /v1/admin/settings`, `/preview`
   and `/follow`, the same under `/v1/console/system-settings`, `settings` in the versioned policies and in the config
-  file (`application`, `system`), four tools for the assistant and the admin MCP server. See `docs/inheritance.md`. What
-  to do: run the migrations.
+  file (`application`, `system`), four tools for the assistant and the admin MCP server. A lock holds
+  every place that decides the same thing: under a locked model or voice, a session token that asks for another one is
+  refused (403 `model_locked`, `voice_locked`). See `docs/inheritance.md`. What to do: run the migrations.
 - Locked controls: `locked` in an application's security policy, or in the system policy, lists the controls that agents
   may only make stricter, with the settings those controls read. Without it nothing changes: an agent's own policy wins,
   also when it is looser.

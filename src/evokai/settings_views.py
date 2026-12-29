@@ -183,6 +183,9 @@ def item_view(s: Setting, app: Any = None) -> dict[str, Any]:
         if app is not None
         else at_system(s)
     )
+    held = inheritance.held_elsewhere(
+        s, {"model_settings": _own_options(app)}, above if app is not None else here
+    )
     out: dict[str, Any] = {
         "id": s.id,
         "group": s.group,
@@ -204,8 +207,19 @@ def item_view(s: Setting, app: Any = None) -> dict[str, Any]:
         "max": s.max,
         "unit": s.unit,
         "schema": _schema(s.id),
+        "held": held or None,
     }
     return out | {k: v for k, v in more.items() if v is not None}
+
+
+def _own_options(app: Any) -> Any:
+    """The ``model_settings`` a level itself sets.
+
+    Returns:
+        The application's (the system's with none), or None.
+    """
+    s = find("model_settings")
+    return inheritance.system().values.get(s.id) if app is None else own_value(app, s)
 
 
 def agent_value(agent: AgentDef, s: Setting, inherited: Resolved) -> dict[str, Any]:
@@ -213,11 +227,13 @@ def agent_value(agent: AgentDef, s: Setting, inherited: Resolved) -> dict[str, A
 
     Returns:
         ``own`` (null when the definition says nothing), ``inherits``, ``inherited``,
-        ``effective``, ``source``, ``lockedBy`` and ``ignored`` (its own value does not count, or
-        not in full, because of a lock).
+        ``effective``, ``source``, ``lockedBy``, ``ignored`` (its own value does not count, or
+        not in full, because of a lock) and, when there are any, ``held``: its other fields that
+        decide the same thing and do not count either.
     """
     own, inherits = own_of(agent, s), follows(agent, s)
     r = for_agent(agent, s, inherited)
+    held = inheritance.agent_held(agent, s, inherited)
     return {
         "own": None if inherits and own == s.default else own,
         "inherits": inherits,
@@ -225,9 +241,9 @@ def agent_value(agent: AgentDef, s: Setting, inherited: Resolved) -> dict[str, A
         "effective": r.value,
         "source": r.source,
         "lockedBy": inherited.locked_by,
-        "ignored": bool(
-            inherited.locked_by and not inherits and own != s.default and r.value != own
-        ),
+        "ignored": bool(held)
+        or bool(inherited.locked_by and not inherits and own != s.default and r.value != own),
+        **({"held": held} if held else {}),
     }
 
 
@@ -412,7 +428,7 @@ class _App:
 
 
 def check_lock_values(app: Level, sys_level: Level) -> None:
-    """A model can be locked only where a level sets it: there is no value of Evokai's to hold.
+    """A model or caps can be locked only where a level sets them: Evokai has no value to hold.
 
     Raises:
         BadRequest: 400 ``lock_without_value``.
@@ -420,6 +436,8 @@ def check_lock_values(app: Level, sys_level: Level) -> None:
     model = find("model")
     if "model" in sys_level.locked and at_system(model, system_level=sys_level).value is None:
         raise BadRequest("Set the model before locking it.", code="lock_without_value")
+    if "caps" in sys_level.locked and not sys_level.values.get("caps"):
+        raise BadRequest("Set the caps before locking them.", code="lock_without_value")
     r = at_application(model, app, system_level=sys_level)
     if "model" in app.locked and r.value is None:
         raise BadRequest("Set the model before locking it.", code="lock_without_value")

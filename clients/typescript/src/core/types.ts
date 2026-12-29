@@ -2713,6 +2713,8 @@ export interface SettingItem {
   source: Exclude<SettingSource, 'agent'>
   /** The level that locks it for the ones below: above this one, or this one. */
   lockedBy: 'system' | 'application' | null
+  /** What else this level sets that decides the same thing and does not count, because of a lock. */
+  held?: string[]
 }
 
 /** A setting of an agent. */
@@ -2726,6 +2728,8 @@ export interface SettingValue {
   lockedBy: 'system' | 'application' | null
   /** Its own value does not count, or not in full, because of a lock. */
   ignored: boolean
+  /** Its other fields that decide the same thing and do not count (`models`, `model_settings.max_tokens`...). */
+  held?: string[]
 }
 
 /** `GET /v1/admin/settings` and, with no agents, `GET /v1/console/system-settings`. */

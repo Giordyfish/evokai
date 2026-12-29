@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from evokai.inheritance import caps_above, defaults_of, money_of
+from evokai.inheritance import caps_above, caps_locked, defaults_of, money_of
 
 log = logging.getLogger("evokai.caps")
 
@@ -359,6 +359,8 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
     tok = token or {}
     out: dict[tuple[str, str], Cap] = {}
     origin = "caps"
+    fixed = caps_locked()
+    """Locked caps: a token's cap of the same period only counts when it is lower."""
 
     def add_new(scope: str, raw: Any, source: str, inherit: bool = False) -> None:
         spec = raw if isinstance(raw, CapSpec) else CapSpec.model_validate(raw)
@@ -367,6 +369,8 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
         if inherit and known is not None and spec.resets is None:
             resets = known.resets
         usd = to_usd(spec.amount, currency, rate)
+        if source == "token" and fixed and known is not None and known.usd <= usd:
+            return
         out[scope, spec.period] = Cap(
             scope, spec.period, spec.amount, currency, usd, resets, source
         )
@@ -374,6 +378,9 @@ def caps_of(app: Any, token: dict[str, Any] | None = None, *, subject: bool = Tr
     def add_usd(scope: str, period: str, value: Any, source: str) -> None:
         usd = float(value)
         resets = 1 if period == "month" else None
+        known = out.get((scope, period))
+        if source == "token" and fixed and known is not None and known.usd <= usd:
+            return
         out[scope, period] = Cap(scope, period, usd, DEFAULT_CURRENCY, usd, resets, source)
 
     if above := caps_above(app):

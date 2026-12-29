@@ -172,7 +172,8 @@ _DECLARED: tuple[Setting, ...] = (
     _app("locale", "region", "text", default="en"),
     _app("timezone", "region", "text", default="UTC"),
     _app("currency", "region", "text", default="USD", column=True),
-    _app("exchange_rate", "region", "number", default=1.0, column=True),
+    # It goes with the currency: the currency's lock holds both.
+    _app("exchange_rate", "region", "number", "none", default=1.0, column=True),
     _app(
         "conversation_ttl_days",
         "retention",
@@ -516,6 +517,9 @@ class Resolved:
     value: Any
     source: Source
     locked_by: Literal["system", "application"] | None = None
+    limits: Mapping[str, Any] = field(default_factory=dict)
+    """Of ``model_settings`` only: what the locks of other settings leave of its keys, for every
+    level below too (``_limits``)."""
 
     @property
     def is_set(self) -> bool:
@@ -592,6 +596,110 @@ def over(s: Setting, inherited: Resolved, own: Any, source: Source) -> Resolved:
     return Resolved(merged(s, inherited.value, own), source)
 
 
+# Settings another one also decides
+#
+# A model call's options are one map (``model_settings``), and two of them are settings of their
+# own: a lock on one holds the other spelling as well, or it would hold nothing.
+
+_TOKEN_KEYS = frozenset({
+    "maxtokens",
+    "maxoutputtokens",
+    "maxcompletiontokens",
+    "maxnewtokens",
+    "maxtokenstosample",
+    "maxgenlen",
+})
+"""The output cap as providers spell it (lower case, no separators), at any depth of the options
+sent as they are (``bedrock_additional_model_requests_fields``)."""
+
+_IN_MODEL_SETTINGS = {
+    "max_output_tokens": "max_tokens",
+    "temperature": "temperature",
+    "batch_tool_calls": "parallel_tool_calls",
+}
+"""Setting id to the key of ``model_settings`` that decides the same thing."""
+
+
+def _limits(app: Level | None, sys_level: Level) -> dict[str, Any]:
+    """What the locks of the output cap, the temperature and the batches leave of the options.
+
+    Args:
+        app: What the application sets, or None at the system's level.
+        sys_level: What the system sets.
+
+    Returns:
+        Setting id to its locked value, for the ones that are locked.
+    """
+    locked = sys_level.locked | (app.locked if app is not None else frozenset())
+    return {
+        id_: _at(settings()[id_], app, sys_level).value
+        for id_ in _IN_MODEL_SETTINGS
+        if id_ in locked
+    }
+
+
+def _limited(options: Any, limits: Mapping[str, Any], *, top: bool = True) -> Any:
+    """``model_settings`` under the locks of the settings its keys also decide.
+
+    Returns:
+        The options: an output cap no higher than the locked one, no temperature of their own,
+        parallel calls not switched off under locked batches.
+    """
+    if not limits:
+        return options
+    if isinstance(options, list):
+        return [_limited(x, limits, top=False) for x in options]
+    if not isinstance(options, Mapping):
+        return options
+    out: dict[str, Any] = {}
+    cap = limits.get("max_output_tokens")
+    for key, value in options.items():
+        name = str(key).lower().replace("_", "").replace("-", "")
+        if name in _TOKEN_KEYS and cap is not None:
+            number = isinstance(value, (int, float)) and not isinstance(value, bool)
+            out[key] = min(value, cap) if number else cap
+        elif name == "temperature" and "temperature" in limits:
+            continue
+        elif (
+            top
+            and key == "parallel_tool_calls"
+            and value is False
+            and limits.get("batch_tool_calls") is True
+        ):
+            continue
+        else:
+            out[key] = _limited(value, limits, top=False)
+    return out
+
+
+def held_elsewhere(s: Setting, values: Mapping[str, Any], r: Resolved) -> list[str]:
+    """What else of a level decides a locked setting, and so does not count.
+
+    Args:
+        s: The setting.
+        values: The level's own ``model_settings``, ``models`` and ``voice.fillers``, the ones it
+            has.
+        r: What the levels above leave it.
+
+    Returns:
+        Paths of a definition, for the view.
+    """
+    if not r.locked_by:
+        return []
+    if key := _IN_MODEL_SETTINGS.get(s.id):
+        own = values.get("model_settings") or {}
+        if _limited(own, {s.id: r.value}) == own:
+            return []
+        return [f"model_settings.{key}"]
+    if s.id == "model" and values.get("models") and r.value is not None:
+        return ["models"]
+    if s.id == "voice.wait_phrases" and any(
+        str(x).strip() for x in (values.get("voice.fillers") or {}).values()
+    ):
+        return ["voice.fillers"]
+    return []
+
+
 def set_deployment(config: Any) -> None:
     """The deployment's settings (``evokai.core.config``), where some settings start from."""
     global _deployment
@@ -620,9 +728,7 @@ def at_system(s: Setting, *, system_level: Level | None = None) -> Resolved:
     Returns:
         Its value, source and lock.
     """
-    lv = _system if system_level is None else system_level
-    r = over(s, start(s), lv.values.get(s.id), "system")
-    return replace(r, locked_by="system") if s.id in lv.locked else r
+    return _at(s, None, _system if system_level is None else system_level)
 
 
 def at_application(s: Setting, app: Level, *, system_level: Level | None = None) -> Resolved:
@@ -636,10 +742,52 @@ def at_application(s: Setting, app: Level, *, system_level: Level | None = None)
     Returns:
         Its value, source and lock.
     """
-    r = over(s, at_system(s, system_level=system_level), app.values.get(s.id), "application")
-    if s.id in app.locked and not r.locked_by:
-        return replace(r, locked_by="application")
+    return _at(s, app, _system if system_level is None else system_level)
+
+
+def _at(s: Setting, app: Level | None, sys_level: Level) -> Resolved:
+    above = start(s) if app is None else _at(s, None, sys_level)
+    source: Literal["system", "application"] = "system" if app is None else "application"
+    lv = sys_level if app is None else app
+    r = over(s, above, lv.values.get(s.id), source)
+    if not r.locked_by:
+        if s.id in lv.locked or (s.id == "exchange_rate" and "currency" in lv.locked):
+            r = replace(r, locked_by=source)
+        elif s.id == "temperature" and "model_settings" in lv.locked:
+            # The locked options have a temperature: the one of the levels below may not replace it.
+            options = _at(settings()["model_settings"], app, sys_level).value or {}
+            if "temperature" in options:
+                value = r.value if r.is_set else options["temperature"]
+                r = Resolved(value, r.source if r.is_set else source, source)
+    if s.id == "model_settings":
+        limits = _limits(app, sys_level)
+        r = replace(r, value=_limited(r.value, limits), limits=limits)
     return r
+
+
+def voice_of(app: Any, agent: AgentDef | None, asked: str | None) -> str | None:
+    """The voice of a session: its token's, unless the agent's is locked; else the agent's.
+
+    Args:
+        app: The application.
+        agent: The effective definition.
+        asked: The voice the session token names.
+
+    Returns:
+        The voice, or None for the engine's own.
+    """
+    own = (agent.voice.voice_id if agent is not None else "") or None
+    return own if locked_by(app, "voice.voice_id") else asked or own
+
+
+def locked_by(app: Any, id_: str) -> str | None:
+    """Which level locks a setting for an application's agents.
+
+    Returns:
+        ``system``, ``application`` or None (also for a model that no level sets).
+    """
+    r = at_application(settings()[id_], of_application(app))
+    return None if id_ == "model" and r.value is None else r.locked_by
 
 
 def own_value(app: Any, s: Setting) -> Any:
@@ -711,7 +859,9 @@ def defaults_of(app: Any) -> dict[str, Any]:
         if s.id not in _system.values and s.id not in _system.locked:
             continue
         r = at_application(settings()[s.id], Level({s.id: own_value(app, s)}))
-        if r.value is not None:
+        if r.value is None:
+            out.pop(s.stored_as or s.id, None)
+        else:
             out[s.stored_as or s.id] = r.value
     return out
 
@@ -725,7 +875,7 @@ def money_of(app: Any) -> tuple[str, float | None]:
     currency = settings()["currency"]
     own = own_value(app, currency)
     r = at_application(currency, Level({"currency": own}))
-    if r.source == "application" or (r.source == "default" and own):
+    if r.source == "application":
         return str(own), getattr(app, "exchange_rate", None)
     if r.source == "system":
         return str(r.value), _system.values.get("exchange_rate")
@@ -743,6 +893,15 @@ def caps_above(app: Any) -> dict[str, Any] | None:
         return None
     own = own_value(app, settings()["caps"])
     return dict(caps) if own is None or "caps" in _system.locked else None
+
+
+def caps_locked() -> bool:
+    """Whether the system locks the caps.
+
+    Returns:
+        True when nothing below it may raise them.
+    """
+    return "caps" in _system.locked
 
 
 def _own_caps(app: Any) -> dict[str, Any] | None:
@@ -846,6 +1005,20 @@ def without(inherit: list[str], *ids: str) -> list[str]:
     return [x for x in inherit if x not in ids]
 
 
+def agent_held(agent: AgentDef, s: Setting, inherited: Resolved) -> list[str]:
+    """The other fields of a definition that decide a locked setting, and so do not count.
+
+    Returns:
+        Their paths (``model_settings.max_tokens``, ``models``, ``voice.fillers``...).
+    """
+    own = {
+        "model_settings": agent.model_settings,
+        "models": agent.models,
+        "voice.fillers": agent.voice.fillers,
+    }
+    return held_elsewhere(s, own, inherited)
+
+
 def for_agent(agent: AgentDef, s: Setting, inherited: Resolved) -> Resolved:
     """What applies to an agent for a setting.
 
@@ -857,6 +1030,11 @@ def for_agent(agent: AgentDef, s: Setting, inherited: Resolved) -> Resolved:
     Returns:
         The value, its source and the lock.
     """
+    r = _for_agent(agent, s, inherited)
+    return replace(r, value=_limited(r.value, inherited.limits)) if inherited.limits else r
+
+
+def _for_agent(agent: AgentDef, s: Setting, inherited: Resolved) -> Resolved:
     own = own_of(agent, s)
     if follows(agent, s):
         if s.merge == "merge" and own:
@@ -922,6 +1100,10 @@ def resolve_agent(agent: AgentDef, app: Level, *, system_level: Level | None = N
             continue
         inherited = at_application(s, app, system_level=sys_level)
         own = own_of(agent, s)
+        if inherited.locked_by and s.id == "model" and inherited.value is not None:
+            out = out.model_copy(update={"models": []})  # nothing else for a token to choose
+        if inherited.locked_by and s.id == "voice.wait_phrases" and out.voice.fillers:
+            out = _put(out, ("voice", "fillers"), {}, blank())
         value = for_agent(agent, s, inherited).value
         if s.by_itself:
             # Their readers go on to the application's value when the agent has none: only a
