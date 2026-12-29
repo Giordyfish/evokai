@@ -68,7 +68,7 @@ export function PersonalDataPanel({
   const onErrorLabels = { [UNSET]: t('sec.inherit'), open: t('sec.pii.onError.open'), closed: t('sec.pii.onError.closed') } as Record<OnError | typeof UNSET, string>
 
   return (
-    <Panel title={title} actions={tag}>
+    <Panel tour="sec-pii" title={title} actions={tag}>
       <p class="hint" style="margin-bottom:14px">
         {t('sec.pii.sub')}
       </p>

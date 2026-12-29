@@ -1,6 +1,7 @@
 # Settings that inherit
 
-Reference of the settings that one level can set for the levels below it.
+Reference of the settings that one level can set for the levels below it. How to use them, step by step:
+[Set something once](settings.md).
 
 ## Levels
 

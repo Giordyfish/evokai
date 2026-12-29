@@ -137,6 +137,7 @@ export function Differences({ ctx, name, href, security, back }: { ctx: AgentCtx
     <>
       {dialog}
       <Panel
+        tour="agent-own"
         title={t('agi.title')}
         actions={
           everything || ctx.readOnly ? null : (

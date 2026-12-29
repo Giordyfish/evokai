@@ -133,7 +133,7 @@ export function Board(p: PageProps & Loaded) {
     <>
       {p.intro}
       {above}
-      <div class="setbar">
+      <div class="setbar" data-tour="set-bar">
         <input class="in" type="search" value={query} placeholder={t('inh.search')} aria-label={t('inh.search')} onInput={(e) => setQuery(e.currentTarget.value)} />
         <Seg options={['all', 'here'] as const} value={only} label={t('inh.show')} labels={{ all: t('inh.showAll'), here: t('inh.showHere', { n: count }) }} onChange={setOnly} />
       </div>
@@ -160,7 +160,7 @@ export function Board(p: PageProps & Loaded) {
 function Group(p: { id: string; rows: Row[]; open: boolean; keep: (r: Row) => boolean; draw: (r: Row) => ComponentChildren }) {
   const help = groupHelp(p.id)
   return (
-    <Panel title={groupName(p.id)}>
+    <Panel title={groupName(p.id)} tour="set-group">
       {help ? <p class="hint setg">{help}</p> : null}
       <FewFirst rows={p.rows} idOf={(r) => r.item.id} keep={p.keep} open={p.open} draw={p.draw} />
     </Panel>

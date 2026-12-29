@@ -86,6 +86,7 @@ nav:
       - Features: features.md
       - Architecture: architecture.md
   - Guides:
+      - Set something once: settings.md
       - Capabilities: capabilities.md
       - Templates: templates.md
       - Prompt modules: prompt-modules.md

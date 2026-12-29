@@ -228,6 +228,8 @@ version below `redteam_min_score`. See [red team](redteam.md). Its first run fou
 
 ## Configuration
 
+In the console, step by step: [Set something once](settings.md#security).
+
 A policy has a base `mode`, per-control `modes` and settings; every field is optional. The mode of a control is the
 first one set, from the most specific scope: the agent's mode for that control, the agent's `mode`, the application's
 mode for that control, the application's `mode`, the default. So `mode: monitor` on an application turns its

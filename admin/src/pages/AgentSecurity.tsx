@@ -64,6 +64,7 @@ export function AgentSecurity(p: {
   return (
     <>
       <Panel
+        tour="agent-security"
         title={t('ag.sec.sec')}
         actions={
           chosen && p.canEdit ? (

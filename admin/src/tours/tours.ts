@@ -50,10 +50,21 @@ export const TOURS: Tour[] = [
     ],
   },
   {
+    id: 'settings',
+    steps: [
+      { id: 'system', route: '/policy', target: 'set-group', needs: ['owner'] },
+      { id: 'find', route: '/policy', target: 'set-bar', needs: ['owner'] },
+      { id: 'app', route: '/apps/{app}/defaults', target: 'set-group' },
+      { id: 'agent', route: '/apps/{app}/agents/new?sec=own', target: 'agent-own', placement: 'right' },
+    ],
+  },
+  {
     id: 'security',
     steps: [
       { id: 'system', route: '/policy?s=security', target: 'sys-controls', needs: ['owner'] },
       { id: 'modes', route: '/apps/{app}/security', target: 'sec-controls' },
+      { id: 'personal-data', route: '/apps/{app}/security', target: 'sec-pii' },
+      { id: 'agent', route: '/apps/{app}/agents/new?sec=sec', target: 'agent-security', placement: 'right' },
       { id: 'versions', route: '/apps/{app}/security', target: 'policy-history' },
       { id: 'tests', route: '/apps/{app}/security', target: 'policy-tests' },
       { id: 'events', route: '/apps/{app}/security', target: 'sec-events' },

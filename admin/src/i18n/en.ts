@@ -3,7 +3,7 @@
  *
  * `{name}` placeholders are filled by `t(key, { name })`; a `{ one, other }` pair is a counted message for `tn`.
  * Terms of art stay in English in both languages (see admin/README.md): skills, agent ids, MCP, playground, prompt,
- * system prompt, token, SSO, OIDC, API key, evals, guard. The modes of a control (`mode.*`) are in words in both.
+ * system prompt, token, SSO, OIDC, API key, evals, guard, setting values such as `monitor` and `enforce`.
  */
 export type Plural = { one: string; other: string }
 
@@ -902,7 +902,7 @@ export const en = {
   'asec.nDiff': { one: '{n} difference from the application', other: '{n} differences from the application' },
   'asec.nLooser': { one: '{n} less strict', other: '{n} less strict' },
   'asec.nMore': { one: 'and {n} more', other: 'and {n} more' },
-  'asec.counts': '{enforce} in enforce, {monitor} in monitor, {off} off',
+  'asec.counts': '{enforce} on Enforce, {monitor} on Monitor, {off} off',
   'asec.backAll': 'Inherit every control',
   'asec.caps': 'Extra checks',
   'asec.capsHint': 'Capabilities that add a check to the controls above. The application must be granted them in Permissions.',
@@ -914,9 +914,9 @@ export const en = {
   'asec.ownSettings': 'Its own settings: {settings}',
   'asec.heldList': 'Choices that do not apply, for a lock or a minimum: {controls}',
   'safe.input_guardrail': 'Check every request to the model',
-  'safex.input_guardrail': 'also checks requests nobody typed, such as the task given to a subagent. It follows the modes above: in monitor it only records.',
+  'safex.input_guardrail': 'also checks requests nobody typed, such as the task given to a subagent. It follows the modes above: on Monitor it only records.',
   'safe.tool_guardrail': 'Check every tool call',
-  'safex.tool_guardrail': 'checks the arguments and the addresses of every call before it runs, whatever brought the tool. It does not read results. It follows the modes above: in monitor it only records.',
+  'safex.tool_guardrail': 'checks the arguments and the addresses of every call before it runs, whatever brought the tool. It does not read results. It follows the modes above: on Monitor it only records.',
   'safe.prompt_injection_defender': 'Second check on tool results',
   'safex.prompt_injection_defender': 'a classifier reads tool results and withholds the risky ones. It has its own settings and does not follow the modes above.',
   'safe.detect_loops': 'Notice when the agent goes round in circles',
@@ -951,7 +951,7 @@ export const en = {
   'sec.a.redacted': 'Redacted',
   'sec.a.removed': 'Removed',
   'sec.a.tokenized': 'Tokenized',
-  'sec.a.logged': 'Logged (monitor)',
+  'sec.a.logged': 'Logged (Monitor)',
   'sec.severity': 'Severity',
   'sec.s.high': 'High',
   'sec.s.medium': 'Medium',
@@ -3175,6 +3175,20 @@ export const en = {
   "tour.first-steps.playground-send.body": "Write here: the live version of the agent answers, and any confirmation it asks for appears in the thread.",
   "tour.first-steps.playground-events.title": "What happened",
   "tour.first-steps.playground-events.body": "Every event of the turn on a timeline: model calls, tools, the guard. Raw shows them as they arrived.",
+  "tour.settings.title": "Settings",
+  "tour.settings.sub": "Decide once, for the system, an application or an agent",
+  "tour.settings.system.title": "For every application",
+  "tour.settings.system.body": "What you choose here applies wherever nobody chose otherwise. A lock stops applications and agents from changing it.",
+  "tour.settings.find.title": "Finding a setting",
+  "tour.settings.find.body": "Search in your own words. \"Changed here\" shows only what was decided at this level.",
+  "tour.settings.app.title": "For an application's agents",
+  "tour.settings.app.body": "Each row says the value, where it comes from and how to inherit again. Before you save, you see which agents change.",
+  "tour.settings.agent.title": "An agent's own choices",
+  "tour.settings.agent.body": "A new agent follows its application in everything. Only what it decides itself is listed here, with the way back.",
+  "tour.security.personal-data.title": "Personal data towards the model",
+  "tour.security.personal-data.body": "Choose how much to hide from the model provider. People and tools see the real values. No level finds everything.",
+  "tour.security.agent.title": "An agent's security",
+  "tour.security.agent.body": "An agent follows its application. It may choose otherwise for a control that is not locked: the row warns when it is less strict.",
   "tour.security.title": "Security",
   "tour.security.sub": "System policy, modes, versions, tests and events",
   "tour.security.system.title": "The system policy",
