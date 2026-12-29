@@ -1,4 +1,4 @@
-"""Nothing in the packed service needs a newer macOS than the oldest supported (``desktop/macos.py``)."""
+"""The packed service runs on the oldest macOS supported (``desktop/macos.py``)."""
 
 from __future__ import annotations
 
