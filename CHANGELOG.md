@@ -10,6 +10,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- Settings that inherit: the system and an application can set the model and its settings, client tools, attachments,
+  code, voice, memory, capabilities and more for the agents below them, and the system can set time zone, retention,
+  memory, red team, caps and the defaults of the permissions for the applications. An agent follows them when its
+  definition says so (`inherit`: setting ids, or `"*"`), and a level can lock a setting. Nothing changes for what exists:
+  a definition without `inherit` keeps its version and its values. New: `GET` and `PUT /v1/admin/settings`, `/preview`
+  and `/follow`, the same under `/v1/console/system-settings`, `settings` in the versioned policies and in the config
+  file (`application`, `system`), four tools for the assistant and the admin MCP server. See `docs/inheritance.md`. What
+  to do: run the migrations.
 - Locked controls: `locked` in an application's security policy, or in the system policy, lists the controls that agents
   may only make stricter, with the settings those controls read. Without it nothing changes: an agent's own policy wins,
   also when it is looser.

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from evokai.inheritance import defaults_of
+
 FORBIDDEN_SETTINGS = frozenset({
     "openai_previous_response_id",
     "openai_conversation_id",
@@ -47,6 +49,34 @@ ALLOWED_SETTINGS = frozenset({
 """Per-agent options: sampling, reasoning effort, priority/flex processing."""
 
 ENFORCED: dict[str, Any] = {"openai_store": False}
+
+
+def settings_schema() -> dict[str, Any]:
+    """The JSON Schema of an agent's ``model_settings``: the options of ``ALLOWED_SETTINGS``.
+
+    Returns:
+        A JSON Schema of an object.
+    """
+    number, whole, text = {"type": "number"}, {"type": "integer"}, {"type": "string"}
+    effort = {"type": "string", "enum": ["none", "minimal", "low", "medium", "high", "xhigh"]}
+    types: dict[str, dict[str, Any]] = {
+        "temperature": {**number, "minimum": 0, "maximum": 2},
+        "top_p": {**number, "minimum": 0, "maximum": 1},
+        "max_tokens": {**whole, "minimum": 1},
+        "seed": whole,
+        "parallel_tool_calls": {"type": "boolean"},
+        "timeout": {**number, "minimum": 0},
+        "openai_reasoning_effort": effort,
+        "openai_reasoning_summary": {"type": "string", "enum": ["auto", "concise", "detailed"]},
+        "openai_service_tier": text,
+        "anthropic_effort": {"type": "string", "enum": ["low", "medium", "high", "max"]},
+        "thinking": {"type": ["boolean", "string"]},
+    }
+    return {
+        "type": "object",
+        "properties": {k: types.get(k, {"type": "object"}) for k in sorted(ALLOWED_SETTINGS)},
+        "additionalProperties": False,
+    }
 
 
 def check_agent_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -92,7 +122,7 @@ def output_cap(app: Any, default: int, agent: Any = None) -> int:
     """
     for value in (
         getattr(agent, "max_output_tokens", None),
-        (getattr(app, "defaults", None) or {}).get("max_output_tokens"),
+        defaults_of(app).get("max_output_tokens"),
     ):
         if (cap := _whole(value)) is not None:
             return cap

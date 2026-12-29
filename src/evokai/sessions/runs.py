@@ -65,6 +65,7 @@ from evokai.grants import NotGranted, grants_of
 from evokai.guard import TurnGuard
 from evokai.guard.output import SentenceGate
 from evokai.i18n import locale_of, message, session_locale
+from evokai.inheritance import defaults_of
 from evokai.knowledge.tool import (
     CITE_NOTE,
     format_results,
@@ -565,7 +566,7 @@ class AgentRunner:
             page_text_chars=0,
             voice=False,
             instructions=instructions,
-            timezone=str((app.defaults or {}).get("timezone") or "UTC"),
+            timezone=str(defaults_of(app).get("timezone") or "UTC"),
             preloaded=preloaded,
             scripts_runnable=bool(script_skills),
             modules=modules,

@@ -538,7 +538,7 @@ async def report(svc: Any, app: Any) -> dict[str, Any]:
     rule = profile_of(app).rule
     out: list[dict[str, Any]] = []
 
-    agents = await svc.store.agents.active_all(app.id)
+    agents = await svc.agents.effective_all(app.id)
     used: set[str] = set()
     for a in agents:
         d = a.definition

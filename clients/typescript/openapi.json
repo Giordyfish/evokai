@@ -203,6 +203,14 @@
             "title": "Handoff To",
             "type": "array"
           },
+          "inherit": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Inherit",
+            "type": "array"
+          },
           "instructions": {
             "default": "",
             "title": "Instructions",
@@ -3048,6 +3056,48 @@
         "title": "FilesDef",
         "type": "object"
       },
+      "Follow": {
+        "additionalProperties": false,
+        "description": "Which agents follow the application, for which settings.",
+        "properties": {
+          "agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              }
+            ],
+            "title": "Agents"
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "*",
+                "type": "string"
+              }
+            ],
+            "default": "*",
+            "title": "Ids"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "title": "Follow",
+        "type": "object"
+      },
       "GatewayChange": {
         "additionalProperties": false,
         "description": "A change of a gateway (unset fields stay as they are).",
@@ -5030,6 +5080,65 @@
         "title": "PreviewBody",
         "type": "object"
       },
+      "PreviewSettings": {
+        "additionalProperties": false,
+        "description": "A change to look at before it is saved, with the policy's other parts when they change.",
+        "properties": {
+          "data_protection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataProtection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "values": {
+            "additionalProperties": true,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "PreviewSettings",
+        "type": "object"
+      },
       "PromptBody": {
         "description": "A prompt's text; saving a different text, schema, description or data makes a new version.",
         "properties": {
@@ -6007,9 +6116,58 @@
                 "type": "null"
               }
             ]
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingsPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "SavePolicy",
+        "type": "object"
+      },
+      "SaveSettings": {
+        "additionalProperties": false,
+        "description": "A change to save.",
+        "properties": {
+          "locked": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "values": {
+            "additionalProperties": true,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "SaveSettings",
         "type": "object"
       },
       "ScopeSettings": {
@@ -6353,6 +6511,26 @@
           }
         },
         "title": "SessionBody",
+        "type": "object"
+      },
+      "SettingsPart": {
+        "additionalProperties": false,
+        "description": "What the system or an application sets for the levels below it.",
+        "properties": {
+          "locked": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Locked",
+            "type": "array"
+          },
+          "values": {
+            "additionalProperties": true,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "SettingsPart",
         "type": "object"
       },
       "SkillBody": {
@@ -9156,7 +9334,7 @@
         ]
       },
       "put": {
-        "description": "Create or update an agent; a changed definition becomes a new active version.\n\nReturns:\n    version and whether it is new.\n\nRaises:\n    BadRequest: Name mismatch, or a model outside the deployment's allow-list.\n    NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or\n        channel the application is not granted (400 ``not_granted``, with ``problems``).\n    NotFound: The application is gone.\n    AppError: A model outside the application's data residency (400 ``residency``).\n    Forbidden: A console operator changing the agent's security policy (owner only).\n    Conflict: The red team gate blocked this version (409 ``redteam_blocked``).\n    BadRequest: A prompt module that does not exist or whose parameters do not fit\n        (``unknown_module``, ``module_params``).",
+        "description": "Create or update an agent; a changed definition becomes a new active version.\n\nReturns:\n    version and whether it is new.\n\nRaises:\n    BadRequest: Name mismatch, or a model outside the deployment's allow-list.\n    NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or\n        channel the application is not granted (400 ``not_granted``, with ``problems``).\n    InheritedNotAllowed: It would follow a model the application may not use (400\n        ``inherited_not_allowed``, with ``problems``).\n    NotFound: The application is gone.\n    AppError: A model outside the application's data residency (400 ``residency``).\n    Forbidden: A console operator changing the agent's security policy (owner only).\n    Conflict: The red team gate blocked this version (409 ``redteam_blocked``).\n    BadRequest: A prompt module that does not exist or whose parameters do not fit\n        (``unknown_module``, ``module_params``).",
         "operationId": "put_agent_agent_v1_admin_agents__name__put",
         "parameters": [
           {
@@ -9472,7 +9650,7 @@
         ]
       },
       "patch": {
-        "description": "Change caps, origins, models, storage mode or the default voice engine (owner).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: The application is gone.\n    BadRequest: A system application kept longer than 30 days (400 ``system_ttl``), or its\n        audit log kept less (400 ``system_audit_ttl``).",
+        "description": "Change caps, origins, models, storage mode or the default voice engine (owner).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: The application is gone.",
         "operationId": "patch_application_agent_v1_admin_application_patch",
         "requestBody": {
           "content": {
@@ -14659,6 +14837,160 @@
         ]
       }
     },
+    "/agent/v1/admin/settings": {
+      "get": {
+        "description": "Every setting that inherits: what applies to the application and to each agent, and why.\n\nReturns:\n    version (of the application's policy), locked (what the application locks for its\n    agents), items (id, group, scope, kind, options, min, max, unit, schema, merge, lock,\n    default, system, application, inherited, effective, source, lockedBy) and agents (name,\n    inherit, items: own, inherits, inherited, effective, source, lockedBy, ignored per id).",
+        "operationId": "get_settings_agent_v1_admin_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Settings Agent V1 Admin Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "Change what the application sets, for itself and for the agents that follow it (owner).\n\nOnly the settings named change; null goes back to inheriting. What agents inherit and the\nlocks are a new version of the application's policy; the application's own settings are\nwritten on it, as ``PATCH /v1/admin/application`` does. In force from the next turn.\n\nReturns:\n    The settings, as ``GET`` shows them.\n\nRaises:\n    Forbidden: The console assistant changing what it may not (403 ``assistant_field``).",
+        "operationId": "put_settings_agent_v1_admin_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Settings Agent V1 Admin Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/agent/v1/admin/settings/follow": {
+      "post": {
+        "description": "Make agents follow the application for some settings, or for all they can inherit.\n\nEach one gets a new version, saved as ``PUT /v1/admin/agents/{name}`` does (its checks, evals\nand red team gate); its own values stay in the definition, unused.\n\nReturns:\n    items: name, version, created, published per agent.\n\nRaises:\n    NotFound: An agent the application does not have.",
+        "operationId": "follow_settings_agent_v1_admin_settings_follow_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Follow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Follow Settings Agent V1 Admin Settings Follow Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/agent/v1/admin/settings/preview": {
+      "post": {
+        "description": "What a change would do, before it is saved: nothing is written.\n\n``security`` and ``data_protection`` (the whole new part) may be given too: their rows are\nthe effective policy of the application and of each agent (``security.<control>``,\n``security.<setting>``, ``data_protection.<path>``).\n\nReturns:\n    changes: scope (application, agent), application, name, id, before, after.",
+        "operationId": "preview_settings_agent_v1_admin_settings_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Settings Agent V1 Admin Settings Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/agent/v1/admin/skills": {
       "get": {
         "description": "Skills.\n\nReturns:\n    items (name, description, size, files, scripts, updatedAt).",
@@ -17944,6 +18276,116 @@
         "summary": "System Restore",
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/agent/v1/console/system-settings": {
+      "get": {
+        "description": "What the system sets for every application and agent (deployment owners).\n\nReturns:\n    As ``GET /v1/admin/settings``, with no agents; the permissions' defaults are items too\n    (``grants.<kind>:<name>``).",
+        "operationId": "get_system_settings_agent_v1_console_system_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get System Settings Agent V1 Console System Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get System Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "Change what the system sets (deployment owners): a new version of the system policy.\n\nOnly the settings named change; null goes back to Evokai's value or the deployment's. In\nforce on every instance from the next turn.\n\nReturns:\n    The system's settings, as ``GET`` shows them.",
+        "operationId": "put_system_settings_agent_v1_console_system_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put System Settings Agent V1 Console System Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put System Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/agent/v1/console/system-settings/preview": {
+      "post": {
+        "description": "What a change of the system would do to every application and agent; nothing is written.\n\nReturns:\n    changes, as ``POST /v1/admin/settings/preview``.",
+        "operationId": "preview_system_settings_agent_v1_console_system_settings_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview System Settings Agent V1 Console System Settings Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview System Settings",
+        "tags": [
+          "settings"
         ]
       }
     },

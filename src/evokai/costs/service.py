@@ -36,6 +36,7 @@ from evokai.db import models as m
 from evokai.evals import efforts as ef
 from evokai.evals.runner import EvalLimit, summarize
 from evokai.grants import grants_of
+from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.policy import agent_settings
 from evokai.llm.prices import known_models
@@ -233,7 +234,7 @@ class CostService:
             "application": application,
             "caps": caps,
             "subjects": await self._subjects(app, start, now),
-            "thresholds": al.thresholds_of(app.defaults),
+            "thresholds": al.thresholds_of(defaults_of(app)),
         }
 
     @staticmethod
@@ -317,7 +318,7 @@ class CostService:
         Returns:
             The new alerts.
         """
-        thresholds = al.thresholds_of(app.defaults)
+        thresholds = al.thresholds_of(defaults_of(app))
         scopes: list[tuple[str, str, dict[str, Any]]] = [
             ("application", c["window"], c) for c in view.get("caps") or []
         ]
@@ -500,7 +501,7 @@ class CostService:
             ).all()
         avg = {str(a): float(v or 0) for a, v in rows}
         for record in await svc.store.agents.active_all(app.id):
-            agent = AgentDef.model_validate({**record.definition, "version": record.version})
+            agent = await svc.agents.effective(app.id, record)
             resolved = await svc.engine._instructions(app.id, agent)
             instructions = resolved.text if resolved else agent.instructions
             preloaded, on_demand = split_skills(
@@ -566,7 +567,7 @@ class CostService:
         record = await self.svc.store.agents.active(app.id, agent_name)
         if record is None:
             raise LookupError(agent_name)
-        agent = AgentDef.model_validate({**record.definition, "version": record.version})
+        agent = await self.svc.agents.effective(app.id, record)
         models = await self.candidates(app, agent)
         cases = [c for c in await self.svc.store.evals.cases(app.id, agent_name) if c.enabled][
             :MAX_CASES

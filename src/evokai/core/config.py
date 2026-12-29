@@ -46,6 +46,9 @@ class BootstrapApp(BaseModel):
     """The data protection profile, as ``data_protection:`` in an application YAML."""
     security: dict[str, Any] | None = None
     """The security policy, as the ``security:`` section of an application YAML."""
+    settings: dict[str, Any] | None = None
+    """What its agents inherit (``values`` and ``locked``), as ``settings:`` in an application
+    YAML."""
     voiceEngine: str | None = None
     tracingContent: Literal["none", "masked", "full"] | None = None
     """What content traces keep (``tracing: {content: ...}`` in an application YAML)."""

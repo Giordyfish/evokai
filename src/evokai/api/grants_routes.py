@@ -99,8 +99,7 @@ def capability_items(
 
 
 def _flag(grants: Grants, kind: str, name: str) -> bool:
-    ov = grants.override(kind, name)
-    return bool(grants.default(kind, name) if ov is None else ov)
+    return bool(grants.value(kind, name))
 
 
 def _app_allows(app: m.Application, model: str) -> bool:
@@ -118,7 +117,7 @@ async def grant_view(svc: Services, app: m.Application) -> dict[str, Any]:
     """
     rows = await svc.store.grants.all(app.id)
     grants = Grants.of(rows, app.storage_mode)
-    agents = await svc.store.agents.active_all(app.id)
+    agents = await svc.agents.effective_all(app.id)
     servers = await svc.store.mcp_servers.all(app.id)
     skills = await svc.store.skills.all(app.id)
     voices = await svc.store.voices.all()

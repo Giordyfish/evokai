@@ -11,6 +11,7 @@ from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
 from evokai.db.kinds import gateways_only
+from evokai.inheritance import column_of
 
 
 def _rowcount(result: object) -> int:
@@ -136,7 +137,7 @@ class GatewayRepository:
                 )
             ).all()
             for gateway_id, ttl in gateways:
-                days = ttl or ttl_days
+                days = column_of("security_event_ttl_days", ttl) or ttl_days
                 if not days:
                     continue
                 q = sa.delete(m.GatewayRequest).where(

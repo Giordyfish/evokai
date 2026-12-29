@@ -24,6 +24,7 @@ the agents.
 | [Features](features.md) | Everything Evokai does, in one table |
 | [Architecture](architecture.md) | Concepts, the protocol, voice, limits, storage and the hard rules |
 | [Configuration](configuration.md) | Environment variables, application YAML, bootstrap, keys, time to live |
+| [Settings that inherit](inheritance.md) | What the system and an application set for the levels below: levels, order, locks, every setting |
 | [Deployment](deployment.md) | Running it, Docker, database setup, CI gates, images, SBOMs and signing |
 | [Security](security.md) | Threat model and the security layer's controls, mapped to the OWASP LLM Top 10 |
 | [Data protection](data-protection.md) | Residency, jurisdiction and retention rules for every processor |
