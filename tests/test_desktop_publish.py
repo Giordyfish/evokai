@@ -87,3 +87,10 @@ def test_a_missing_system_another_key_or_another_version_stops_it(tmp_path: Path
     build(tmp_path / "c", "mac")
     with pytest.raises(SystemExit, match=r"not of 1\.2\.4"):
         publish.add("1.2.4", tmp_path / "c")
+
+
+def test_the_notes_link_the_guides_by_their_whole_address(tmp_path: Path) -> None:
+    publish.notes("0.21.0", tmp_path / "notes.md")
+    text = (tmp_path / "notes.md").read_text(encoding="utf-8")
+    assert f"({publish.GUIDES}/v0.21.0/docs/desktop.md)" in text and "](docs/" not in text
+    assert "## [" not in text
