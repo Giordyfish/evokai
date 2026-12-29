@@ -352,6 +352,8 @@ class Codex:
         if after == before:
             return False
         _write(self.path, after, backups)
+        if not after.strip() and not self.path.is_symlink():
+            self.path.unlink(missing_ok=True)  # Evokai made it
         return True
 
 

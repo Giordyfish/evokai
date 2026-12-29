@@ -12,6 +12,7 @@ import { ALERTS_CHANGED, alertText, bannerAlert } from './costs'
 import { BrandMark } from './magic'
 import { Access } from './pages/Access'
 import { SystemPolicy } from './pages/SystemPolicy'
+import { AiUsePage } from './pages/AiUse'
 import { Gateways } from './pages/Gateways'
 import { Proxy } from './pages/Proxy'
 import { Agents } from './pages/Agents'
@@ -122,6 +123,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
   }
   if (route.view === 'gateways') return <Gateways gateway={route.gateway} tab={route.tab} />
   switch (route.view) {
+    case 'ai-use':
+      return <AiUsePage />
     case 'apps':
       return <Apps />
     case 'setup':
@@ -399,7 +402,7 @@ export function Shell({ route }: { route: Route }) {
             {navApp ? <span class="grow" /> : null}
             {appsOn && !navApp && !c.me.desktop ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
-            {gatewayOn && !c.me.desktop ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy') : null}
+            {gatewayOn && !c.me.desktop ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') : null}
             {nav('#/health', t(c.me.desktop ? 'area.settings' : 'admin.title'), 'admin', admin)}
           </nav>
           <div class="foot">
@@ -543,13 +546,13 @@ function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplic
       if (area.tabs.length > 1) tabs = area.tabs.map((k) => ({ label: k === 'overview' ? t('td.tab') : tabLabel(k), href: appHref(app.slug, k), on: k === route.tab, n: k === 'overview' ? undefined : counts[k] }))
     }
   } else if (route.view === 'gateways' && route.gateway) path.push([t('page.gateways'), '#/gateways'], [route.gateway])
-  else if (route.view === 'gateways' || route.view === 'proxy') {
+  else if (route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') {
     path.push([t('page.gateways')])
-    if (gatewayPages)
-      tabs = [
-        { label: t('page.gateways'), href: '#/gateways', on: route.view === 'gateways' },
-        { label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' },
-      ]
+    tabs = [
+      { label: t('page.gateways'), href: '#/gateways', on: route.view === 'gateways' },
+      { label: t('page.aiUse'), href: '#/ai-use', on: route.view === 'ai-use' },
+      ...(gatewayPages ? [{ label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' }] : []),
+    ]
   } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
   else if (isAdmin(route.view)) path.push([t('admin.title')])
   else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])

@@ -176,9 +176,9 @@ async def test_proxy_bindings_of_strangers_need_a_deployment_owner(env: Env) -> 
 def test_every_table_the_gateway_erase_touches_is_exported() -> None:
     """Export and erase stay paired: a table erase_person changes is in the export too."""
     source = inspect.getsource(gateway_privacy.erase_person)
-    names = re.search(r"(\w+(?:, \w+)*) = (m\.\w+(?:, m\.\w+)*)\n", source)
+    names = re.search(r"(\w+(?:, \w+)*) = \(?\s*(m\.\w+(?:,\s+m\.\w+)*)", source)
     assert names is not None
-    aliases = dict(zip(names.group(1).split(", "), names.group(2).split(", "), strict=True))
+    aliases = dict(zip(names.group(1).split(", "), re.split(r",\s+", names.group(2)), strict=True))
     touched = {
         aliases[a].removeprefix("m.")
         for a in re.findall(r"sa\s*\.(?:update|delete)\((\w+)\)", source)
@@ -188,6 +188,7 @@ def test_every_table_the_gateway_erase_touches_is_exported() -> None:
         "GatewayRequest": "requests",
         "SecurityEvent": "securityEvents",
         "ProxyIdentity": "proxyIdentities",
+        "DesktopComputer": "computers",
     }
     assert touched == set(exported), touched
     out = inspect.getsource(gateway_privacy.export_person)

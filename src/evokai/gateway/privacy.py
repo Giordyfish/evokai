@@ -152,8 +152,8 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
     """Everything the gateway keeps about the person.
 
     Returns:
-        gateway, people (their keys, never the secret), requests, securityEvents, proxyIdentities
-        (never the credential's digest).
+        gateway, people (their keys, never the secret), requests, securityEvents, computers
+        (with Evokai Desktop), proxyIdentities (never the credential's digest).
     """
     async with db.session() as s:
         r, e, i = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity
@@ -172,6 +172,9 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
             .scalars()
             .all()
         )
+        c = m.DesktopComputer
+        q = sa.select(c).where(c.key_id.in_(p.key_ids)).order_by(c.created_at)
+        computers = (await s.execute(q)).scalars().all() if p.key_ids else []
     return {
         "gateway": gateway.slug,
         "people": [
@@ -183,6 +186,7 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
                 "createdAt": _iso(k.created_at),
                 "lastUsedAt": _iso(k.last_used_at),
                 "revokedAt": _iso(k.revoked_at),
+                "rules": k.rules or {},
             }
             for k in p.keys
         ],
@@ -220,6 +224,16 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
             }
             for x in events
         ],
+        "computers": [
+            {
+                "version": x.version,
+                "system": x.system,
+                "state": x.state or {},
+                "joinedAt": _iso(x.created_at),
+                "lastSeen": _iso(x.seen_at),
+            }
+            for x in computers
+        ],
         "proxyIdentities": [
             {
                 "provider": x.provider,
@@ -244,7 +258,13 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
     """
     pseudonym = f"erased:{new_id()[:8]}"
     async with db.session() as s:
-        r, e, i, k = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity, m.ApiKey
+        r, e, i, k, c = (
+            m.GatewayRequest,
+            m.SecurityEvent,
+            m.ProxyIdentity,
+            m.ApiKey,
+            m.DesktopComputer,
+        )
         people = 0
         if p.key_ids:
             mine = sa.and_(k.application_id == gateway.id, k.id.in_(p.key_ids))
@@ -253,6 +273,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             )
             res = await s.execute(sa.update(k).where(mine).values(label=ERASED_LABEL, email=None))
             people = int(getattr(res, "rowcount", 0) or 0)
+            await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))
         res = await s.execute(
             sa
             .update(r)

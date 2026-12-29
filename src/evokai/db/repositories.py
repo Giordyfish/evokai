@@ -336,6 +336,11 @@ class ApplicationRepository(_Repo):
                 sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(label=label, email=email)
             )
 
+    async def rule_key(self, key_id: str, rules: dict[str, Any] | None) -> None:
+        """Change what holds for one gateway person (``evokai.gateway.rules``)."""
+        async with self.db.session() as s:
+            await s.execute(sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(rules=rules))
+
     async def describe_key(self, key_id: str, description: str) -> None:
         """Change a key's description."""
         async with self.db.session() as s:
@@ -3647,6 +3652,9 @@ class Store:
         from evokai.gateway.store import GatewayRepository
 
         self.gateway = GatewayRepository(db)
+        from evokai.gateway.desktops import Desktops
+
+        self.desktops = Desktops(db)
 
 
 def _aware(value: datetime) -> datetime:

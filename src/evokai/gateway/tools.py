@@ -48,4 +48,6 @@ def tool_of(provider: str, surface: str | None = None) -> str:
     """
     if not surface:
         return _DOORS.get(provider, provider)
-    return _SURFACES.get(surface) or ("claude" if provider == "anthropic" else _DOORS[provider])
+    return _SURFACES.get(surface) or (
+        "claude" if provider == "anthropic" else _DOORS.get(provider, provider)
+    )

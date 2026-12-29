@@ -319,7 +319,13 @@ async def test_the_program_page_asks_the_window(desk: Desk) -> None:
     r = await desk.client.post("/agent/v1/desktop/program/check", headers=desk.operator)
     assert r.status_code == 200 and said[-1] == {"event": "ask", "do": "check"}
     await desk.put("/pause", {"paused": True})
-    assert said[-1] == {"event": "state", "paused": True, "until": None, "protected": []}
+    assert said[-1] == {
+        "event": "state",
+        "paused": True,
+        "until": None,
+        "protected": [],
+        "locked": False,
+    }
     service.of(desk.app).hear({"do": "resume"})
     for _ in range(100):
         await asyncio.sleep(0.02)

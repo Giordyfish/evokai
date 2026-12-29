@@ -23,7 +23,7 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks, levels, masking, tools
+from evokai.gateway import checks, levels, masking, rules, tools
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -503,7 +503,7 @@ class GatewayService:
                     f"Evokai gateway: {name} is not enabled on this gateway.",
                 ),
             )
-        if tool in (settings.get("blocked_tools") or []):
+        if rules.blocked(settings, person, tool):
             return refuse(
                 "gateway.tool",
                 "tool_blocked",
@@ -545,7 +545,7 @@ class GatewayService:
                 ),
                 reasons=[r.view() for r in verdict.reasons],
             )
-        policy = self.svc.guard.policy(gw)
+        policy = rules.policy(self.svc.guard, gw, person, tool)
         if mask:
             out.mask = checks.mask_plan(
                 policy,
@@ -679,16 +679,16 @@ class GatewayService:
                 now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
             ),
         ):
-            cap = settings.get(field)
+            cap = rules.cap(settings, person, field)
             if not cap:
                 continue
-            if await self._used_since(person.key_id, field, since) >= int(cap):
+            if await self._used_since(person.key_id, field, since) >= cap:
                 return field, Block(
                     "gateway.cap",
                     429,
                     "rate_limit",
                     f"Evokai gateway: you have used your {label} token cap on this gateway "
-                    f"({int(cap):,} tokens). Ask your administrator if you need more.",
+                    f"({cap:,} tokens). Ask your administrator if you need more.",
                     retry_after=3600,
                 )
         return None

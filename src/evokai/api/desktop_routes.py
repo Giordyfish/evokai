@@ -8,11 +8,13 @@ Evokai Desktop, so the sign-in page can tell the person where to open it from.
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from evokai.api.deps import operator
+from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.version import __version__
 
@@ -129,6 +131,8 @@ class Sample(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     text: str = Field(max_length=5_000)
+    tool: str = Field(default="", max_length=40)
+    """The tool it would be written in: its own rules hold, when a company gives it some."""
 
 
 @router.post("/sample")
@@ -136,9 +140,9 @@ async def sample(body: Sample, desk: Desk) -> dict[str, Any]:
     """What an AI would read of a text, with the choices of now (nothing is kept or sent).
 
     Returns:
-        text, counts.
+        text, counts; ``stopped`` when the message would be refused.
     """
-    return await desk.sample(body.text)
+    return await desk.sample(body.text, body.tool)
 
 
 class Pause(BaseModel):
@@ -182,6 +186,62 @@ async def clear_activity(desk: Desk) -> dict[str, int]:
         deleted.
     """
     return {"deleted": await desk.clear_activity()}
+
+
+class Invitation(BaseModel):
+    """How a person joins their company: its code, or the server's address and their key."""
+
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(default="", max_length=4_000)
+    address: str = Field(default="", max_length=500)
+    key: str = Field(default="", max_length=200)
+
+    def link(self) -> tuple[str, str]:
+        """The server and the key.
+
+        Returns:
+            (address, key).
+        """
+        return read_code(self.code) if self.code.strip() else (self.address, self.key.strip())
+
+
+@router.post("/company/look")
+async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
+    """Who a code is from and what they would decide, before joining (nothing changes).
+
+    Returns:
+        company, group, person, server, desktop (pause, chats, version).
+    """
+    at, said = await desk.company.look(*body.link())
+    return {
+        **{k: said[k] for k in ("company", "group", "person", "desktop")},
+        "server": urlsplit(at).hostname,
+    }
+
+
+@router.post("/company")
+async def join_company(body: Invitation, desk: Desk) -> dict[str, Any]:
+    """Follow a company's rules; the person's own choices are put aside until they leave.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.company.join(*body.link())
+    return await desk.view()
+
+
+@router.delete("/company")
+async def leave_company(desk: Desk) -> dict[str, Any]:
+    """Leave the company: the person's own choices come back.
+
+    Returns:
+        The Protection page's data.
+    """
+    if desk.company.rules is None:
+        await desk.company.seen_end()
+    else:
+        await desk.company.leave()
+    return await desk.view()
 
 
 @router.get("/program")

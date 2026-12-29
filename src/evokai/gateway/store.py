@@ -98,6 +98,113 @@ class GatewayRepository:
                 "outcomes": {o: int(n) for o, n in outcomes},
             }
 
+    async def overview(self, gateway_ids: list[str], since: datetime) -> list[dict[str, Any]]:
+        """Every gateway's requests, by gateway, person, provider and surface.
+
+        Returns:
+            gateway, key, person, provider, surface, requests, tokens, blocked, last.
+        """
+        if not gateway_ids:
+            return []
+        r = m.GatewayRequest
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(
+                    r.application_id,
+                    r.key_id,
+                    r.provider,
+                    r.surface,
+                    sa.func.max(r.person).label("person"),
+                    sa.func.count().label("requests"),
+                    sa.func.coalesce(sa.func.sum(r.input_tokens + r.output_tokens), 0).label(
+                        "tokens"
+                    ),
+                    sa.func.sum(sa.case((r.outcome == "blocked", 1), else_=0)).label("blocked"),
+                    sa.func.max(r.created_at).label("last"),
+                )
+                .where(r.application_id.in_(gateway_ids), r.created_at >= since)
+                .group_by(r.application_id, r.key_id, r.provider, r.surface)
+            )
+            return [
+                {
+                    "gateway": x.application_id,
+                    "key": x.key_id,
+                    "person": x.person,
+                    "provider": x.provider,
+                    "surface": x.surface,
+                    "requests": int(x.requests),
+                    "tokens": int(x.tokens),
+                    "blocked": int(x.blocked or 0),
+                    "last": x.last,
+                }
+                for x in await s.execute(q)
+            ]
+
+    async def hidden(
+        self, gateway_ids: list[str], since: datetime, limit: int = 50_000
+    ) -> list[tuple[str, str | None, dict[str, Any]]]:
+        """What the rules hid through the gateways, for the counts by kind.
+
+        Returns:
+            (gateway, person, the event's details), the newest ``limit``.
+        """
+        if not gateway_ids:
+            return []
+        e = m.SecurityEvent
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(e.application_id, e.subject, e.details)
+                .where(
+                    e.application_id.in_(gateway_ids),
+                    e.created_at >= since,
+                    e.action.in_(("tokenized", "redacted")),
+                )
+                .order_by(e.created_at.desc())
+                .limit(limit)
+            )
+            return [(x[0], x[1], x[2] or {}) for x in await s.execute(q)]
+
+    async def agents(self, application_ids: list[str], since: datetime) -> list[dict[str, Any]]:
+        """The agents' model calls of some applications, by agent.
+
+        Returns:
+            application, agent, requests, tokens, people, last.
+        """
+        if not application_ids:
+            return []
+        u = m.UsageRecord
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(
+                    u.application_id,
+                    u.agent_name,
+                    sa.func.count().label("requests"),
+                    sa.func.coalesce(sa.func.sum(u.input_tokens + u.output_tokens), 0).label(
+                        "tokens"
+                    ),
+                    sa.func.count(sa.distinct(u.subject)).label("people"),
+                    sa.func.max(u.created_at).label("last"),
+                )
+                .where(
+                    u.application_id.in_(application_ids), u.created_at >= since, u.kind == "llm"
+                )
+                .group_by(u.application_id, u.agent_name)
+            )
+            return [
+                {
+                    "application": x.application_id,
+                    "agent": x.agent_name,
+                    "requests": int(x.requests),
+                    "tokens": int(x.tokens),
+                    "people": int(x.people),
+                    "last": x.last,
+                }
+                for x in await s.execute(q)
+            ]
+
     async def recent(self, gateway_id: str, limit: int = 50) -> list[m.GatewayRequest]:
         """A gateway's latest requests.
 

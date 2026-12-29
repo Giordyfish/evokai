@@ -1,0 +1,285 @@
+"""A computer that joins a company: its rules hold, its server gets counts, and it can leave."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+import pytest
+
+from evokai import policies
+from evokai.desktop import company, profile
+from evokai.desktop.company import CannotJoin, address, checked, join_code, read_code
+from evokai.gateway.desktops import Delivery, rules_for
+from evokai.identity.models import GatewayPerson
+from tests.conftest import Env
+from tests.test_desktop_service import MAIL, Desk, desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_gateway import Gate, Upstream, _gateway
+
+URL = "https://ai.acme.example/agent"
+KEY = "evk_gw_0123456789ab_acme"
+SECRET = "AKIA" + "IOSFODNN7EXAMPLE"
+
+
+def rules(**more: Any) -> dict[str, Any]:
+    """What a company's server answers: secrets refused, names left alone."""
+    said = {
+        "company": "Acme",
+        "group": "Studio",
+        "person": "Ada",
+        "contact": "IT",
+        "locale": "en",
+        "every": 300,
+        "desktop": {"company": "Acme", "pause": False, "chats": "choice", "version": "hold"},
+        "system": {"security": None, "data_protection": None},
+        "gateway": {
+            "security": {
+                "modes": {"input.secrets": "enforce", "pii.model": "off"},
+                "gateway": {"action": "refuse"},
+            },
+            "data_protection": None,
+        },
+        "settings": {"providers": ["anthropic", "openai"]},
+        "models": [],
+        "own": {},
+    }
+    return {**said, **more}
+
+
+@dataclass
+class Server:
+    """A company's server."""
+
+    said: dict[str, Any] = field(default_factory=rules)
+    got: list[dict[str, Any]] = field(default_factory=list)
+    status: int = 200
+    left: int = 0
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        if self.status == 0:
+            raise httpx.ConnectError("no network")
+        if request.headers["x-evokai-key"] != KEY or self.status == 401:
+            return httpx.Response(401, json={"error": "key", "message": "Invalid gateway key."})
+        if request.url.path == "/agent/gw/desktop/rules":
+            return httpx.Response(200, json=self.said)
+        if request.url.path == "/agent/gw/desktop/activity":
+            body = json.loads(await request.aread())
+            Delivery.model_validate(body)
+            self.got.append(body)
+            return httpx.Response(200, json={"new": len(body["rows"])})
+        if request.method == "DELETE":
+            self.left += 1
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404, json={"error": "not_found", "message": "Not found"})
+
+
+@pytest.fixture
+def acme(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Server:  # ruff: ignore[redefined-while-unused] (the fixture)
+    server = Server()
+    monkeypatch.setattr(company.Company, "_follow", lambda _: None)  # pulses when a test says
+    desk.app.state.desktop.company.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(server.answer)
+    )
+    return server
+
+
+async def post(desk: Desk, path: str, body: dict[str, Any], status: int = 200) -> dict[str, Any]:  # ruff: ignore[redefined-while-unused]
+    r = await desk.client.post(f"/agent/v1/desktop{path}", headers=desk.operator, json=body)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+async def leave(desk: Desk) -> dict[str, Any]:  # ruff: ignore[redefined-while-unused]
+    r = await desk.client.delete("/agent/v1/desktop/company", headers=desk.operator)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def pulse(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    await desk.app.state.desktop.company.pulse()
+
+
+async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    await desk.put("/tools/codex", {"choice": "pass"})
+    await desk.ask(f"write to {MAIL}")
+    assert MAIL.encode() not in desk.sent[-1].content
+    code = join_code(URL, KEY)
+    seen = await post(desk, "/company/look", {"code": code})
+    assert (seen["company"], seen["group"], seen["server"]) == ("Acme", "Studio", "ai.acme.example")
+    assert (await desk.get("/protection"))["company"] is None
+
+    view = await post(desk, "/company", {"code": code})
+    assert view["company"]["name"] == "Acme"
+    assert view["company"]["hides"]["claude_code"] == {
+        "level": "off",
+        "secrets": True,
+        "action": "refuse",
+    }
+    # What the person let through is protected: here they may not pause.
+    assert desk.tool(view, "codex")["choice"] == "protect"
+    await desk.ask(f"write to {MAIL}")
+    assert MAIL.encode() in desk.sent[-1].content
+    refused = await desk.ask(f"the key is {SECRET}")
+    assert refused.status_code == 451
+    assert "administrator" in refused.text or "IT" in refused.text or "gateway" in refused.text
+    for path, body in (
+        ("/pause", {"paused": True}),
+        ("/tools/codex", {"choice": "pass"}),
+        ("/hide", {"level": "off", "secrets": False}),
+    ):
+        assert (await desk.put(path, body, 409))["error"] == "company_decides"
+
+    view = await leave(desk)
+    assert acme.left == 1
+    assert view["company"] is None
+    assert desk.tool(view, "codex")["choice"] == "pass"
+    assert view["hide"]["level"] == "light"
+    await desk.ask(f"write to {MAIL}")
+    assert MAIL.encode() not in desk.sent[-1].content
+    assert profile.read(desk.home)["company"] is None
+
+
+async def test_only_what_happened_after_joining_is_sent_and_never_a_text(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,
+) -> None:
+    await desk.ask("before joining")
+    await desk.app.state.services.gateway.idle()
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    acme.got.clear()
+    await desk.ask(f"the key is {SECRET}")
+    await desk.ask("something private")
+    await pulse(desk)
+    (first,) = acme.got
+    assert [r["outcome"] for r in first["rows"]] == ["blocked", "forwarded"]
+    assert first["events"][0]["control"] == "input.secrets"
+    assert first["state"]["tools"] == ["claude_code", "codex"]
+    said = json.dumps(acme.got)
+    assert "private" not in said and SECRET not in said
+    await pulse(desk)
+    # The last one goes again (the server keeps it once), nothing before it.
+    assert [r["id"] for r in acme.got[-1]["rows"]] == [first["rows"][-1]["id"]]
+
+
+async def test_a_change_there_holds_here_and_no_answer_changes_nothing(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,
+) -> None:
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    acme.said = rules(own={"level": "basic"}, settings={"providers": ["anthropic"]})
+    acme.said["gateway"]["security"]["gateway"]["action"] = "mask"
+    await pulse(desk)
+    await desk.ask(f"write to {MAIL}")
+    assert MAIL.encode() not in desk.sent[-1].content
+    acme.status = 0
+    await pulse(desk)
+    view = await desk.get("/protection")
+    assert view["company"]["reached"] is False
+    await desk.ask(f"write to {MAIL}")
+    assert MAIL.encode() not in desk.sent[-1].content
+    acme.status, acme.said = 200, {"company": "Acme", "rules": "of another version"}
+    await pulse(desk)
+    assert (await desk.get("/protection"))["company"]["hides"]["claude_code"]["level"] == "basic"
+
+
+async def test_a_revoked_key_gives_the_computer_back(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    acme.status = 401
+    await pulse(desk)
+    view = await desk.get("/protection")
+    assert view["company"] == {"ended": "Acme"}
+    assert view["hide"]["level"] == "light"
+    assert (await leave(desk))["company"] is None
+
+
+async def test_the_companys_minimums_are_its_system_policy(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    acme.said = rules(
+        system={"security": {"modes": {"pii.model": "enforce"}}, "data_protection": None}
+    )
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    assert policies.system().security is not None
+    refused = await desk.ask(f"write to {MAIL}")
+    assert refused.status_code == 451
+    await leave(desk)
+    assert policies.system().security is None
+
+
+async def test_strong_waits_for_the_model(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    acme.said = rules(own={"level": "strong"})
+    view = await post(desk, "/company", {"code": join_code(URL, KEY)})
+    assert view["company"]["hides"]["claude_code"]["level"] == "strong"
+    gw = await desk.app.state.desktop._gateway()
+    row = await desk.app.state.services.store.applications.key(
+        await desk.app.state.desktop._key_id()
+    )
+    assert row.rules == {"level": "light"}
+    assert gw.gateway["personal"] is False
+
+
+@pytest.mark.usefixtures("acme")
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ({"code": "hello"}, "company_code"),
+        ({"address": "http://ai.acme.example", "key": KEY}, "company_address"),
+        ({"address": "https://user:pw@ai.acme.example", "key": KEY}, "company_address"),
+        ({"address": URL, "key": "evk_gw_other"}, "company_key"),
+        ({"address": "https://ai.acme.example/other", "key": KEY}, "company_answer"),
+    ],
+)
+async def test_why_a_computer_cannot_join(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    body: dict[str, str],
+    why: str,
+) -> None:
+    assert (await post(desk, "/company", body, 400))["error"] == why
+    assert (await desk.get("/protection"))["company"] is None
+
+
+@pytest.mark.usefixtures("acme")
+async def test_a_person_may_type_the_address_without_its_path(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    view = await post(desk, "/company", {"address": "ai.acme.example", "key": KEY})
+    assert view["company"]["server"] == "ai.acme.example"
+    assert profile.read(desk.home)["company"]["url"] == URL
+
+
+def test_the_code_and_the_address() -> None:
+    assert read_code(join_code(URL, KEY)) == (URL, KEY)
+    assert address("http://127.0.0.1:8787/agent/") == "http://127.0.0.1:8787/agent"
+    with pytest.raises(CannotJoin):
+        address("https://")
+
+
+async def test_a_real_servers_rules_are_understood(env: Env) -> None:
+    gate: Gate = await _gateway(env, Upstream())
+    gw = await env.svc.store.applications.get(gate.id)
+    assert gw is not None
+    said = rules_for(env.svc, gw, GatewayPerson(gate.id, gate.key_id, "Ada"))
+    assert checked(json.loads(json.dumps(said)))["group"] == "Development"
+    assert company.lowered(said) == said
+
+
+async def test_the_last_counts_leave_before_the_computer(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    acme.got.clear()
+    await desk.ask(f"the key is {SECRET}")
+    await leave(desk)
+    assert [r["outcome"] for r in acme.got[-1]["rows"]] == ["blocked"]
+    sent = len(acme.got)
+    await desk.ask("after leaving")
+    await pulse(desk)
+    assert len(acme.got) == sent
+
+
+async def test_a_sample_follows_the_tools_rules(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    acme.said["settings"]["tool_rules"] = {"codex": {"level": "basic"}}
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    text = {"text": f"write to {MAIL}"}
+    assert (await post(desk, "/sample", {**text, "tool": "claude_code"}))["text"] == text["text"]
+    assert await post(desk, "/sample", {**text, "tool": "codex"}) == {
+        "text": "",
+        "counts": {"email": 1},
+        "stopped": True,
+    }

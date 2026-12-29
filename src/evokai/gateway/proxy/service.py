@@ -38,7 +38,7 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, masking, scan
+from evokai.gateway import checks, masking, rules, scan
 from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -76,6 +76,7 @@ from evokai.gateway.proxy.sites import SiteList
 from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
+from evokai.gateway.tools import tool_of
 from evokai.identity.models import GatewayPerson
 from evokai.observability import telemetry
 
@@ -219,7 +220,7 @@ class ProxyService:
         self.providers: list[str] = []
         """The catalogue providers served now (enabled on a gateway, with adapters)."""
         self.hosts: tuple[catalogue.Host, ...] = ()
-        self._people: TtlCache[str, tuple[str, str, str, str | None] | None] = TtlCache(
+        self._people: TtlCache[str, tuple[Any, ...] | None] = TtlCache(
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
@@ -468,7 +469,7 @@ class ProxyService:
         if hit is None and email not in self._people._items:
             rows = await self.svc.store.applications.gateway_keys_by_email(email)
             row = rows[0] if len(rows) == 1 else None
-            hit = (row.application_id, row.id, row.label, row.email) if row else None
+            hit = (row.application_id, row.id, row.label, row.email, row.rules) if row else None
             self._people.set(email, hit)
         if hit is None:
             return None
@@ -476,7 +477,11 @@ class ProxyService:
         if gw is None:
             return None
         return gw, GatewayPerson(
-            application_id=gw.id, key_id=hit[1], label=hit[2], email=hit[3] or email
+            application_id=gw.id,
+            key_id=hit[1],
+            label=hit[2],
+            email=hit[3] or email,
+            rules=hit[4],
         )
 
     async def _unidentified(self, b: Binding | None, key: Key | None) -> Who:
@@ -687,7 +692,7 @@ class ProxyService:
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
-            decision.verdict = await self._mask(req, found, who)
+            decision.verdict = await self._mask(req, found, who, provider)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
             rule = "no_person" if binding and binding.email else "no_binding"
@@ -738,15 +743,13 @@ class ProxyService:
         if checked.block is not None:
             block = checked.block
             if found.parts:
-                found.offending = (
-                    self._offending(who.gw, found.parts, provider, who.person.own()) or None
-                )
+                found.offending = self._offending(who.gw, found, provider, who.person) or None
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
                 not kind
                 and block.control in checks.MASKED_CONTROLS
-                and checks.masks(self.svc.guard.policy(who.gw))
+                and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
             ):
                 refusal += " " + texts.get("mask_unsupported")
             verdict = adapter.refuse(req, found, texts, refusal)
@@ -883,23 +886,35 @@ class ProxyService:
             return await self._unidentified(binding, key)
         return Who(found[0], found[1], identified=True, binding=binding)
 
+    def _policy(
+        self, gw: m.Application, person: GatewayPerson | None, provider: str, surface: str | None
+    ) -> Any:
+        """The policy of a request, with its tool's and its person's rules.
+
+        Returns:
+            The policy.
+        """
+        return rules.policy(self.svc.guard, gw, person, tool_of(provider, surface))
+
     def _offending(
-        self, gw: m.Application, parts: list[str], provider: str, own: tuple[str, ...] = ()
+        self, gw: m.Application, found: Inspection, provider: str, person: GatewayPerson
     ) -> set[int]:
         """The parts that a check refuses on their own (no events: those were recorded).
 
         Returns:
             Their indices.
         """
-        policy = self.svc.guard.policy(gw)
-        known = self.svc.guard.known_secrets
+        policy = self._policy(gw, person, provider, found.surface)
+        known, own = self.svc.guard.known_secrets, person.own()
         return {
             i
-            for i, part in enumerate(parts)
+            for i, part in enumerate(found.parts or ())
             if checks.text_checks(policy, part, provider=provider, known=known, own=own) is not None
         }
 
-    async def _mask(self, req: Request, found: Inspection, who: Who) -> Verdict | None:
+    async def _mask(
+        self, req: Request, found: Inspection, who: Who, provider: str
+    ) -> Verdict | None:
         """Mask what the policy enforces in a write, record what it only monitors.
 
         A write of an account no gateway owns is masked under the system policy's floors, and
@@ -910,7 +925,7 @@ class ProxyService:
         """
         gw = who.gw or self.floor
         own = who.person.own() if who.person else ()
-        policy = self.svc.guard.policy(gw)
+        policy = self._policy(gw, who.person, provider, found.surface)
         known = self.svc.guard.known_secrets
         s = policy.settings
         types = None
@@ -1163,9 +1178,7 @@ class ProxyService:
             )
         block = checked.block
         if found.parts:
-            found.offending = (
-                self._offending(who.gw, found.parts, provider, who.person.own()) or None
-            )
+            found.offending = self._offending(who.gw, found, provider, who.person) or None
         self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})

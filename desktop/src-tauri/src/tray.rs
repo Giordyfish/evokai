@@ -29,7 +29,7 @@ fn icon(paused: bool) -> Option<Image<'static>> {
     Some(Image::new_owned(rgba, image.width(), image.height()))
 }
 
-fn status(app: &AppHandle) -> (String, bool, bool) {
+fn status(app: &AppHandle) -> (String, bool, bool, bool) {
     let program = app.state::<Program>();
     let inner = program.lock();
     let line = if !inner.ready {
@@ -48,11 +48,11 @@ fn status(app: &AppHandle) -> (String, bool, bool) {
     } else {
         t("Your data is protected", "I tuoi dati sono protetti").to_owned()
     };
-    (line, inner.ready, inner.paused)
+    (line, inner.ready, inner.paused, inner.locked)
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let (line, ready, paused) = status(app);
+    let (line, ready, paused, locked) = status(app);
     let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
     let rule = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
@@ -70,7 +70,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         menu.append(&Submenu::with_items(
             app,
             t("Pause protection", "Metti in pausa la protezione"),
-            ready,
+            ready && !locked,
             &[
                 &item("pause-15", t("For 15 minutes", "Per 15 minuti"), true)?,
                 &item("pause-60", t("For one hour", "Per un'ora"), true)?,
@@ -141,7 +141,7 @@ pub fn refresh(app: &AppHandle) {
         if let Ok(menu) = menu(&handle) {
             let _ = tray.set_menu(Some(menu));
         }
-        let (line, _, paused) = status(&handle);
+        let (line, _, paused, _) = status(&handle);
         let _ = tray.set_icon(icon(paused));
         let _ = tray.set_tooltip(Some(format!("Evokai: {line}")));
     });

@@ -28,8 +28,10 @@ from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
 from evokai.gateway import privacy as gateway_privacy
+from evokai.gateway import rules
+from evokai.gateway import rules as rules_
 from evokai.gateway.checks import initial_policy
-from evokai.gateway.tools import ToolId, tool_of
+from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
 from evokai.identity.auth import bearer
@@ -120,7 +122,8 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
 
     Returns:
         id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
-        tokensPerMonth, createdAt, and the caller's role and the count of active people when known.
+        tokensPerMonth, toolRules, desktop, createdAt, and the caller's role and the count of
+        active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -134,6 +137,8 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "allowedModels": list(gw.allowed_models or []),
         "tokensPerDay": g.get("tokens_per_day"),
         "tokensPerMonth": g.get("tokens_per_month"),
+        "toolRules": g.get("tool_rules") or {},
+        "desktop": rules.of_desktops(g).model_dump(),
         "createdAt": gw.created_at.isoformat(),
     }
     if role is not None:
@@ -253,6 +258,10 @@ class GatewayChange(BaseModel):
     """Input and output tokens per person per day (UTC); 0 removes the cap."""
     tokens_per_month: int | None = Field(default=None, ge=0)
     """Input and output tokens per person per calendar month (UTC); 0 removes the cap."""
+    tool_rules: dict[ToolId, rules.Rules] | None = None
+    """What holds for one tool, over the gateway's policy (``evokai.gateway.rules``)."""
+    desktop: rules.DesktopRules | None = None
+    """What the gateway decides for the computers with Evokai Desktop that join it."""
     security: SecurityPolicy | None = None
     """A new security policy (a new version of the gateway's policy, after its tests)."""
     data_protection: dict[str, Any] | None = None
@@ -289,6 +298,12 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         settings["providers"] = sorted(set(body.providers))
     if body.blocked_tools is not None:
         settings["blocked_tools"] = sorted(set(body.blocked_tools))
+    if body.tool_rules is not None:
+        settings["tool_rules"] = {
+            tool: kept for tool, r in sorted(body.tool_rules.items()) if (kept := r.stored())
+        }
+    if body.desktop is not None:
+        settings["desktop"] = body.desktop.model_dump()
     for name in ("tokens_per_day", "tokens_per_month"):
         value = getattr(body, name)
         if value is not None:
@@ -352,8 +367,11 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
     """The people of a gateway: one personal key each (never its secret).
 
     Returns:
-        items: id, label, email, prefix, createdAt, lastUsedAt, revoked.
+        items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
+        them alone), hides (what their requests hide, tool by tool), computers (with Evokai
+        Desktop).
     """
+    computers = await svc.store.desktops.of(a.gateway.id)
     return {
         "items": [
             {
@@ -364,6 +382,15 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
                 "createdAt": k.created_at.isoformat(),
                 "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
                 "revoked": k.revoked_at is not None,
+                "rules": rules.of_person(k.rules).stored(),
+                "hides": {
+                    tool: {
+                        **rules.shown(rules.policy(svc.guard, a.gateway, k, tool)),
+                        "blocked": rules.blocked(a.gateway.gateway or {}, k, tool),
+                    }
+                    for tool in TOOLS
+                },
+                "computers": computers.get(k.id, []) if k.revoked_at is None else [],
             }
             for k in await _people(svc, a.gateway.id)
         ]
@@ -423,21 +450,28 @@ class PersonChange(BaseModel):
         default=None, max_length=254, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$"
     )
     """Their work e-mail; an empty string removes it."""
+    rules: rules_.PersonRules | None = None
+    """What holds for them alone, whole (``{}``: nothing, the gateway's rules)."""
 
 
 @one.patch("/people/{key_id}")
 async def change_person(
     key_id: str, body: PersonChange, svc: Svc, a: Gw, request: Request
 ) -> dict[str, Any]:
-    """Change a person's name or work e-mail (operators); their key stays the same.
+    """Change a person's name, work e-mail or rules; their key stays the same.
+
+    Operators change the name and the e-mail, owners the rules (a part of the policy).
 
     Returns:
-        id, label, email.
+        id, label, email, rules.
 
     Raises:
         NotFound: Unknown or revoked key.
         Conflict: The e-mail already has another live key, on this gateway or another.
+        Forbidden: An operator changing the rules.
     """
+    if body.rules is not None and a.role != "owner":
+        raise Forbidden("Only the gateway's owners change its rules.", code="role")
     row = await svc.store.applications.key(key_id)
     if (
         row is None
@@ -458,6 +492,10 @@ async def change_person(
                 code="email_taken",
             )
     await svc.store.applications.update_key(row.id, label=label, email=email)
+    before, after = rules.of_person(row.rules).stored(), None
+    if body.rules is not None:
+        after = body.rules.stored()
+        await svc.store.applications.rule_key(row.id, after or None)
     await svc.auth.forget_cached_keys()
     await audit.record(
         request,
@@ -465,10 +503,23 @@ async def change_person(
         "gateway.key_update",
         application_id=a.gateway.id,
         target=f"evk_gw_{row.prefix}",
-        before={"label": row.label, "email": row.email},
-        after={"label": label, "email": email},
+        before={
+            "label": row.label,
+            "email": row.email,
+            **({"rules": before} if after is not None else {}),
+        },
+        after={
+            "label": label,
+            "email": email,
+            **({"rules": after} if after is not None else {}),
+        },
     )
-    return {"id": row.id, "label": label, "email": email}
+    return {
+        "id": row.id,
+        "label": label,
+        "email": email,
+        "rules": before if after is None else after,
+    }
 
 
 @one.delete("/people/{key_id}")

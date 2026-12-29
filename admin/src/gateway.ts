@@ -3,7 +3,7 @@
  * their tool, and the employee notice. A gateway's policy is edited with the application policy routes, the gateway
  * named in `X-Evokai-Application` (see `src/pages/Gateways.tsx`).
  */
-import type { Gateway, GatewayPerson, GatewayProvider, GatewayUsage, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
+import type { Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, GatewayUsage, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
@@ -40,7 +40,7 @@ export const gateways = {
   people: (id: string) => consoleJson<{ items: GatewayPerson[] }>('GET', `${one(id)}/people`),
   addPerson: (id: string, label: string, email?: string) =>
     consoleJson<{ id: string; label: string; email: string | null; key: string }>('POST', `${one(id)}/people`, email ? { label, email } : { label }),
-  changePerson: (id: string, keyId: string, body: { label?: string; email?: string }) =>
+  changePerson: (id: string, keyId: string, body: { label?: string; email?: string; rules?: GatewayPersonRules }) =>
     consoleJson<{ id: string; label: string; email: string | null }>('PATCH', `${one(id)}/people/${encodeURIComponent(keyId)}`, body),
   revoke: (id: string, keyId: string) => consoleJson<{ ok: boolean }>('DELETE', `${one(id)}/people/${encodeURIComponent(keyId)}`),
   usage: (id: string, days = 30) => consoleJson<GatewayUsage>('GET', `${one(id)}/usage?days=${days}`),
@@ -86,6 +86,12 @@ export function claudeUser(key = KEY_PLACEHOLDER): string {
     null,
     2,
   )
+}
+
+/** What a person pastes in Evokai Desktop to follow this gateway's rules: this server's address and their key. */
+export function joinCode(key: string): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({ u: baseUrl, k: key }))
+  return `evokai-join:${btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 }
 
 /** The same from a shell, for a first try. */

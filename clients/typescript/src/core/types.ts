@@ -1026,6 +1026,45 @@ export interface DesktopProtection {
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
+  /** The company whose rules hold here; `ended`: the name of one that has just let this computer go. */
+  company: DesktopCompany | { ended: string } | null
+}
+/** What a tool's requests hide, and whether they go with placeholders (`mask`) or are refused. */
+export interface GatewayHides {
+  level: DesktopLevel
+  secrets: boolean
+  action: 'mask' | 'refuse'
+}
+/** What a gateway decides for the computers with Evokai Desktop that join it. */
+export interface GatewayDesktop {
+  /** The company's name, as people read it on their computer. */
+  company: string
+  /** People may pause the protection, or let a tool through. */
+  pause: boolean
+  chats: 'choice' | 'on' | 'off'
+  /** `latest`, `hold`, or a version. */
+  version: string
+}
+/** The company this computer follows. */
+export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
+  name: string
+  group: string
+  person: string
+  contact: string
+  server: string
+  since: string
+  /** When its server last answered. */
+  seen: string
+  reached: boolean
+  hides: Record<string, GatewayHides>
+}
+/** Who a code is from, before joining (`POST /v1/desktop/company/look`). */
+export interface DesktopLook {
+  company: string
+  group: string
+  person: string
+  server: string
+  desktop: GatewayDesktop
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {
@@ -1595,6 +1634,22 @@ export interface Gateway {
   /** People with an active key. */
   people?: number
   dataProtection?: Record<string, unknown> | null
+  /** Tools refused though their provider is on. */
+  blockedTools?: string[]
+  /** What holds for one tool, over the gateway's policy. */
+  toolRules?: Record<string, GatewayRules>
+  desktop?: GatewayDesktop
+}
+/** What a tool or a person changes; what is left out stays as the gateway says. */
+export interface GatewayRules {
+  level?: DesktopLevel
+  secrets?: boolean
+}
+export interface GatewayPersonRules extends GatewayRules {
+  tools?: Record<string, 'allow' | 'block'>
+  /** 0: no cap. */
+  tokens_per_day?: number
+  tokens_per_month?: number
 }
 /** A person of a gateway: their personal key (`evk_gw_...`), never its secret. */
 export interface GatewayPerson {
@@ -1606,6 +1661,27 @@ export interface GatewayPerson {
   createdAt: string
   lastUsedAt: string | null
   revoked: boolean
+  rules?: GatewayPersonRules
+  /** What their requests hide, tool by tool. */
+  hides?: Record<string, GatewayHides & { blocked: boolean }>
+  /** Their computers with Evokai Desktop, the last seen first. */
+  computers?: Array<{ version: string; system: string; seenAt: string; paused?: boolean; chats?: boolean; tools?: string[] }>
+}
+/** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
+export interface AiUse {
+  days: number
+  tools: Array<AiUseCounts & { tool: string; name: string }>
+  people: Array<AiUseCounts & { person: string; group: string; slug: string; tools: string[] }>
+  groups: Array<AiUseCounts & { name: string; slug: string }>
+  agents: Array<{ agent: string; application: string; slug: string; requests: number; tokens: number; people: number; last: string | null }>
+  hidden: Array<{ type: string; count: number }>
+}
+export interface AiUseCounts {
+  requests: number
+  tokens: number
+  hidden: number
+  blocked: number
+  last?: string
 }
 /** Requests and tokens of a person or a model through a gateway (never an amount). */
 export interface GatewayTokens {

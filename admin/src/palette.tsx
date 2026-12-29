@@ -42,7 +42,7 @@ function pages(apps: ConsoleApplication[], me: ConsoleMe): Row[] {
     ...(moduleOn(me, 'applications')
       ? [page(t('page.applications'), '#/apps'), page(t('page.playground'), '#/playground'), page(t('page.usage'), '#/usage')]
       : []),
-    ...(moduleOn(me, 'gateway') ? [page(t('page.gateways'), '#/gateways')] : []),
+    ...(moduleOn(me, 'gateway') ? [page(t('page.gateways'), '#/gateways'), page(t('page.aiUse'), '#/ai-use')] : []),
     ...(moduleOn(me, 'gateway') && proxyReader(me) ? [page(t('page.proxy'), '#/proxy')] : []),
     page(t('page.health'), '#/health'),
     ...(me.deploymentOwner ? [page(t('page.modules'), '#/modules')] : []),

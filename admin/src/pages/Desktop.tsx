@@ -4,9 +4,10 @@
  * made, like a setting of the computer: there is nothing to confirm at the bottom of the page.
  */
 import NumberFlow from '@number-flow/react'
+import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopLevel, DesktopProgram, DesktopProtection } from '@client/core/types'
+import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection } from '@client/core/types'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, day as dayText } from '../format'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
@@ -15,15 +16,17 @@ import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
+import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
+const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
 type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
 
-const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${id}` as TextKey) : personalName(id))
+export const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${id}` as TextKey) : personalName(id))
 const levelName = (l: DesktopLevel): string => (l === 'off' ? t('dk.level.off') : t(`sec.pii.level.${l}`))
 
 export function DesktopProtectionPage() {
@@ -69,9 +72,18 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
     return () => clearInterval(id)
   }, [waiting, busy])
 
-  const active = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect').length
-  const title = v.paused ? t('dk.paused') : active ? t('dk.on') : t('dk.idle')
-  const sub = v.paused ? (v.pausedUntil ? t('dk.pausedUntil', { time: clock(v.pausedUntil * 1000) }) : t('dk.pausedOpen')) : active ? t('dk.onSub') : t('dk.idleSub')
+  const c = deciding(v.company)
+  const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect')
+  // Connected is not protected: with nothing to hide (the person's choice, or the company's) the page says so.
+  const hiding = (id: string): boolean => {
+    const h = c ? c.hides[id] : v.hide
+    return !!h && (h.level !== 'off' || h.secrets)
+  }
+  const active = connected.filter((x) => hiding(x.id)).length
+  const bare = connected.length > 0 && !active
+  const title = v.paused ? t('dk.paused') : bare ? t('dk.bare') : !active ? t('dk.idle') : active < connected.length ? t('dk.part') : t('dk.on')
+  const sub = v.paused ? (v.pausedUntil ? t('dk.pausedUntil', { time: clock(v.pausedUntil * 1000) }) : t('dk.pausedOpen')) : bare ? (c ? t('dk.co.bareSub', { company: c.name }) : t('dk.bareSub')) : active ? (c ? t('dk.co.onSub', { company: c.name }) : t('dk.onSub')) : t('dk.idleSub')
+  const mayPause = !c || c.pause
   const pause = (minutes: number | null) => void put('/pause', { paused: true, minutes }, 'pause')
   return (
     <>
@@ -84,7 +96,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           </span>
         }
         actions={
-          v.paused ? (
+          !mayPause ? undefined : v.paused ? (
             <Btn kind="pri" disabled={busy === 'pause'} onClick={() => void put('/pause', { paused: false }, 'pause')}>
               {t('dk.resume')}
             </Btn>
@@ -111,33 +123,47 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           <span>{error}</span>
         </p>
       ) : null}
+      {c ? (
+        <p class="callout" role="note">
+          <span>{t('dk.co.decides', { company: c.name })}</span>
+          <span class="x">
+            <a class="btn sm" href="#/program">
+              {t('dk.co.more')}
+            </a>
+          </span>
+        </p>
+      ) : null}
       <div class="grid">
         <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
           <ul class="dktools">
             {v.tools.map((x) => (
-              <ToolRow key={x.id} tool={x} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
+              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
             ))}
           </ul>
           <p class="hint">{t('dk.toolsHint')}</p>
         </Panel>
-        <ChatsPanel chats={v.chats} paused={v.paused} busy={busy} put={put} />
-        <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
-        <TryIt level={v.hide} />
+        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
+        {c ? (
+          <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
+        ) : (
+          <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
+        )}
+        <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
   )
 }
 
-function ChatsPanel({ chats, paused, busy, put }: { chats: DesktopProtection['chats']; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
   const [asking, setAsking] = useState(false)
   const turn = (on: boolean) => void put('/chats', { on }, 'chats')
   return (
     <Panel title={t('dk.chats')} actions={chats.running && !paused ? <Tag tone="ok" dot>{t('dk.chats.on')}</Tag> : null}>
       <div class="dkswitch">
-        <Switch on={chats.on} disabled={busy === 'chats'} aria={t('dk.chats.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
+        <Switch on={chats.on} disabled={busy === 'chats' || !!by} aria={t('dk.chats.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
         <div>
           <b>{t('dk.chats.switch')}</b>
-          <p class="hint">{t('dk.chats.hint')}</p>
+          <p class="hint">{by ? t('dk.co.chats', { company: by }) : t('dk.chats.hint')}</p>
         </div>
       </div>
       {busy === 'chats' ? (
@@ -162,7 +188,7 @@ function ChatsPanel({ chats, paused, busy, put }: { chats: DesktopProtection['ch
                   <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
                 </div>
                 <Seg
-                  options={CHOICES}
+                  options={choices}
                   value={x.choice}
                   disabled={busy === x.id}
                   soft={paused}
@@ -209,8 +235,10 @@ function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
   return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
 }
 
-function ToolRow({ tool, paused, busy, onChoice }: { tool: Tool; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
-  const line = toolLine(tool, paused)
+function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
+  const usual = toolLine(tool, paused)
+  const protects = tool.state === 'connected' && tool.choice === 'protect' && !paused && !tool.problem
+  const line = !protects ? usual : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
   const fixed = tool.state === 'other' || tool.state === 'unreadable'
   return (
     <li class={tool.state === 'absent' ? 'off' : ''}>
@@ -220,7 +248,7 @@ function ToolRow({ tool, paused, busy, onChoice }: { tool: Tool; paused: boolean
       </div>
       {fixed ? null : (
         <Seg
-          options={CHOICES}
+          options={choices}
           value={tool.choice}
           disabled={busy}
           soft={tool.state === 'absent' || paused}
@@ -319,17 +347,24 @@ function Marked({ text }: { text: string }) {
   )
 }
 
-function TryIt({ level }: { level: Hide }) {
+interface Sampled {
+  text: string
+  counts: Record<string, number>
+  /** The company's rules refuse the message. */
+  stopped?: boolean
+}
+
+function TryIt({ level, tool, rules }: { level: Hide; tool?: string; rules?: DesktopCompany['hides'] }) {
   const [text, setText] = useState(() => t('dk.trySample'))
-  const [out, setOut] = useState<{ text: string; counts: Record<string, number> } | null>(null)
+  const [out, setOut] = useState<Sampled | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${level.keep.join()}`
+  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${level.keep.join()}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
   useEffect(() => {
     let last = true
     const wait = setTimeout(() => {
       if (!text.trim()) return setOut(null)
-      consoleJson<{ text: string; counts: Record<string, number> }>('POST', `${PATH}/sample`, { text }).then(
+      consoleJson<Sampled>('POST', `${PATH}/sample`, { text, tool }).then(
         (r) => {
           if (!last) return
           setOut(r)
@@ -355,7 +390,7 @@ function TryIt({ level }: { level: Hide }) {
         <div class="fld">
           <span class="lbl">{t('dk.tryOut')}</span>
           <output for={id} class="dkout">
-            {error ?? (out ? <Marked text={out.text} /> : '')}
+            {error ?? (out?.stopped ? t('dk.co.stopped') : out ? <Marked text={out.text} /> : '')}
           </output>
           <p class="hint">
             {out
@@ -592,11 +627,12 @@ export function DesktopProgramPage() {
     const id = setInterval(() => !document.hidden && void consoleJson<DesktopProgram>('GET', `${PATH}/program`).then(load.set, () => undefined), busy ? 700 : 10_000)
     return () => clearInterval(id)
   }, [busy])
+  const protection = useLoad(() => consoleJson<DesktopProtection>('GET', `${PATH}/protection`), [])
   return (
     <>
       <Hero title={t('page.program')} sub={t('dk.pg.sub')} />
       <Loads load={load} what={t('what.program')}>
-        {(p) => <Program p={p} set={load.set} />}
+        {(p) => <Program p={p} set={load.set} company={protection.data ? <CompanyPanel company={protection.data.company} set={protection.set} /> : null} />}
       </Loads>
     </>
   )
@@ -614,7 +650,7 @@ function updateLine(p: DesktopProgram): string {
   return t('dk.up.none')
 }
 
-function Program({ p, set }: { p: DesktopProgram; set: (p: DesktopProgram) => void }) {
+function Program({ p, set, company }: { p: DesktopProgram; set: (p: DesktopProgram) => void; company: ComponentChildren }) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const send = async (method: 'PUT' | 'POST', path: string, body?: unknown) => {
@@ -686,6 +722,7 @@ function Program({ p, set }: { p: DesktopProgram; set: (p: DesktopProgram) => vo
           </div>
         </Panel>
       ) : null}
+      {company}
       <Panel title={t('dk.pg.data')}>
         <p>{t('dk.pg.dataHint')}</p>
         <p class="hint">

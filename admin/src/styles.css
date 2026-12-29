@@ -888,6 +888,16 @@ tr.gone td code{text-decoration:line-through}
 .dkwhy{display:block;margin-top:6px;overflow-wrap:anywhere}
 .dkprog{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .dkprog>div{flex:1 1 280px;min-width:0}.dkprog p{margin:2px 0 0}
+.gwrver,.gwrcaps,.gwrcode{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.gwrver .in{max-width:120px}.gwrcaps .in{flex:1 1 160px}
+.gwrcode{margin:0 0 12px}.gwrcode code{flex:1 1 280px;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.gwrtools{list-style:none;margin:0;padding:0}
+.gwrtools li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--hair)}
+.gwrtools li:first-child{border-top:0}
+.gwrlead{margin-bottom:14px}
+.gwrdlg{max-height:calc(100dvh - 32px);overflow:auto}
+.dkacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.dkbul{margin:4px 0 14px;padding-left:20px;display:grid;gap:6px;max-width:72ch}
 .dkmodel{margin:-4px 0 14px;max-width:560px}
 .dkmore{margin:0 0 12px -8px}
 .dkmore svg{width:16px;height:16px;transition:transform .16s}

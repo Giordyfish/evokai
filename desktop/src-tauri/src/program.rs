@@ -35,6 +35,8 @@ pub struct Inner {
     pub update: Value,
     pub used: Option<u64>,
     pub policy: Option<Policy>,
+    /// The company does not let the person pause.
+    pub locked: bool,
     /// Quitting or installing: the service's end is not a crash.
     pub leaving: bool,
 }
@@ -57,6 +59,7 @@ impl Program {
             update: json!({"state": "none"}),
             used: None,
             policy: None,
+            locked: false,
             leaving: false,
         }))
     }
@@ -256,6 +259,7 @@ fn hear(app: &AppHandle, m: &Value) {
                 let program = app.state::<Program>();
                 let mut inner = program.lock();
                 inner.paused = m["paused"] == true;
+                inner.locked = m["locked"] == true;
                 inner.until = m["until"].as_f64();
                 inner.protected = m["protected"].as_array().map_or(0, Vec::len);
             }

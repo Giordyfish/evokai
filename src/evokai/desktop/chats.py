@@ -28,6 +28,7 @@ import socket
 import sys
 import threading
 from collections.abc import Coroutine
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -198,7 +199,11 @@ class OnePerson(ProxyService):
     async def _who(self, binding: Any, key: Any) -> Who:
         del binding, key
         gw = await self.gws.gateway(self.person.application_id)
-        return Who(gw, self.person if gw else None, identified=gw is not None)
+        if gw is None:
+            return Who(None, None, identified=False)
+        row = await self.svc.store.applications.key(self.person.key_id)
+        person = replace(self.person, rules=row.rules if row else None)  # a company's, if any
+        return Who(gw, person, identified=True)
 
     # What is hidden
 
@@ -280,7 +285,9 @@ class OnePerson(ProxyService):
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
 
-    async def _mask(self, req: Request, found: Inspection, who: Who) -> Verdict | None:
+    async def _mask(
+        self, req: Request, found: Inspection, who: Who, provider: str
+    ) -> Verdict | None:
         """A title, a project's text: the known values and what the policy finds.
 
         Returns:
@@ -288,7 +295,7 @@ class OnePerson(ProxyService):
         """
         if who.gw is None:
             return None
-        policy = self.svc.guard.policy(who.gw)
+        policy = self._policy(who.gw, who.person, provider, found.surface)
         plan = checks.mask_plan(
             policy,
             key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", who.gw.id, self.person.key_id)),

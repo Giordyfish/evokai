@@ -115,6 +115,9 @@ class ApiKey(Base):
     email: Mapped[str | None] = mapped_column(sa.String(254))
     """A gateway person's e-mail, lower case (``gateway`` keys only): the gateway proxy maps the
     account it sees to the person by it. One live key per e-mail across every gateway."""
+    rules: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What holds for a gateway person and not for their whole gateway
+    (``evokai.gateway.rules.PersonRules``); None: nothing."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)
@@ -544,6 +547,29 @@ class GatewayRequest(Base):
         sa.Index("ix_evokai_gateway_requests_time", "application_id", "created_at"),
         sa.Index("ix_evokai_gateway_requests_key", "key_id", "created_at"),
     )
+
+
+class DesktopComputer(Base):
+    """A computer whose Evokai Desktop follows a gateway's rules (``evokai.gateway.desktops``).
+
+    It has no name: the computer sends its version, its system and whether it is protecting.
+    """
+
+    __tablename__ = "evokai_desktop_computers"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    """Made by the computer when it joined."""
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    version: Mapped[str] = mapped_column(sa.String(40), default="")
+    system: Mapped[str] = mapped_column(sa.String(16), default="")
+    """``linux``, ``windows`` or ``macos``."""
+    state: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """What it says of itself: ``paused``, ``chats``, ``tools`` (the protected ones)."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    seen_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_desktop_computers_key", "key_id"),)
 
 
 class ProxyIdentity(Base):

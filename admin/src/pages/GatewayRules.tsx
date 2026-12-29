@@ -1,0 +1,353 @@
+/**
+ * What holds for one tool or one person of a gateway, over the gateway's policy, and what the gateway decides for the
+ * computers with Evokai Desktop. The nearest rule wins (person, tool, gateway); the system policy's minimums and what
+ * is locked hold whatever is chosen here.
+ */
+import { useState } from 'preact/hooks'
+
+import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, GatewayRules } from '@client/core/types'
+import { describe } from '../api'
+import { ago } from '../format'
+import { gateways } from '../gateway'
+import { t, tn } from '../i18n'
+import { sparkle, toast } from '../magic'
+import { Pick } from '../pop'
+import { differs, useUnsaved } from '../unsaved'
+import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
+
+export const TOOLS: ReadonlyArray<{ id: string; name: string; provider: string }> = [
+  { id: 'claude_code', name: 'Claude Code', provider: 'anthropic' },
+  { id: 'claude', name: 'Claude', provider: 'anthropic' },
+  { id: 'codex', name: 'Codex', provider: 'openai' },
+  { id: 'chatgpt', name: 'ChatGPT', provider: 'openai' },
+  { id: 'copilot', name: 'GitHub Copilot', provider: 'github' },
+]
+const LEVELS = ['off', 'basic', 'light', 'strong'] as const
+const levelName = (l: (typeof LEVELS)[number]): string => (l === 'off' ? t('gwr.notHidden') : t(`sec.pii.level.${l}`))
+
+/** Drops what is not set, so that nothing chosen is `{}`. */
+const tidy = <T extends object>(r: T): T => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as T
+
+function LevelPick({ label, value, same, disabled, onChange }: { label: string; value: GatewayRules['level']; same: string; disabled?: boolean; onChange: (v: GatewayRules['level']) => void }) {
+  return (
+    <Pick
+      label={label}
+      value={value ?? 'same'}
+      disabled={disabled}
+      options={[{ value: 'same', label: same }, ...LEVELS.map((l) => ({ value: l, label: levelName(l) }))]}
+      onChange={(v) => onChange(v === 'same' ? undefined : (v as GatewayRules['level']))}
+    />
+  )
+}
+
+function SecretsPick({ label, value, same, disabled, onChange }: { label: string; value: boolean | undefined; same: string; disabled?: boolean; onChange: (v: boolean | undefined) => void }) {
+  return (
+    <Pick
+      label={label}
+      value={value === undefined ? 'same' : value ? 'on' : 'off'}
+      disabled={disabled}
+      options={[
+        { value: 'same', label: same },
+        { value: 'on', label: t('gwr.checked') },
+        { value: 'off', label: t('gwr.notChecked') },
+      ]}
+      onChange={(v) => onChange(v === 'same' ? undefined : v === 'on')}
+    />
+  )
+}
+
+/** The gateway's rules tool by tool. */
+export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  const isOwner = g.role === 'owner'
+  const saved = { rules: g.toolRules ?? {}, blocked: g.blockedTools ?? [] }
+  const [rules, setRules] = useState<Record<string, GatewayRules>>(saved.rules)
+  const [blocked, setBlocked] = useState<string[]>(saved.blocked)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const clean = Object.fromEntries(Object.entries(rules).filter(([, r]) => Object.keys(tidy(r)).length))
+  const changed = isOwner && differs({ rules: clean, blocked: [...blocked].sort() }, { rules: saved.rules, blocked: [...saved.blocked].sort() })
+  const set = (id: string, patch: GatewayRules) => setRules({ ...rules, [id]: tidy({ ...rules[id], ...patch }) })
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      await gateways.patch(g.id, { tool_rules: clean, blocked_tools: blocked })
+      sparkle(btn)
+      toast(t('gwr.toolsSaved'), g.name)
+      await reload()
+      return true
+    } catch (err) {
+      setError(describe(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  useUnsaved(changed, {
+    label: t('gwr.tools'),
+    save: () => save(),
+    discard: () => {
+      setRules(saved.rules)
+      setBlocked(saved.blocked)
+    },
+  })
+  return (
+    <Panel
+      title={t('gwr.tools')}
+      changed={changed}
+      style="margin-bottom:16px"
+      actions={
+        isOwner ? (
+          <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!changed} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+        ) : null
+      }
+    >
+      <p class="hint">{t('gwr.toolsSub')}</p>
+      <div class="wx">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>{t('gwr.tool')}</th>
+              <th>{t('gwr.personal')}</th>
+              <th>{t('gwr.secrets')}</th>
+              <th class="r">{t('gwr.allowed')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {TOOLS.filter((x) => (g.providers as string[]).includes(x.provider)).map((x) => {
+              const off = blocked.includes(x.id)
+              return (
+                <tr key={x.id}>
+                  <td>
+                    <b>{x.name}</b>
+                  </td>
+                  <td>
+                    <LevelPick label={t('gwr.personalOf', { name: x.name })} value={rules[x.id]?.level} same={t('gwr.asGateway')} disabled={!isOwner || off} onChange={(level) => set(x.id, { level })} />
+                  </td>
+                  <td>
+                    <SecretsPick label={t('gwr.secretsOf', { name: x.name })} value={rules[x.id]?.secrets} same={t('gwr.asGateway')} disabled={!isOwner || off} onChange={(secrets) => set(x.id, { secrets })} />
+                  </td>
+                  <td class="r">
+                    <Switch on={!off} disabled={!isOwner} aria={t('gwr.allowedOf', { name: x.name })} onChange={(on) => setBlocked(on ? blocked.filter((b) => b !== x.id) : [...blocked, x.id])} />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">{t('gwr.minimums')}</p>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </Panel>
+  )
+}
+
+/** What the gateway decides for the computers that join it. */
+export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  const isOwner = g.role === 'owner'
+  const saved: GatewayDesktop = g.desktop ?? { company: '', pause: true, chats: 'choice', version: 'latest' }
+  const [d, setD] = useState(saved)
+  const [own, setOwn] = useState(/^\d/.test(saved.version) ? saved.version : '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const changed = isOwner && differs(d, saved)
+  const kind = d.version === 'latest' || d.version === 'hold' ? d.version : 'this'
+  const bad = kind === 'this' && !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(d.version)
+  const save = async (e?: Event): Promise<boolean> => {
+    if (bad) return false
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      await gateways.patch(g.id, { desktop: d })
+      sparkle(btn)
+      toast(t('gwr.desktopSaved'), t('gwr.desktopSavedSub'))
+      await reload()
+      return true
+    } catch (err) {
+      setError(describe(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  useUnsaved(changed, { label: t('gwr.desktop'), save: () => save(), discard: () => setD(saved) })
+  return (
+    <Panel
+      title={t('gwr.desktop')}
+      changed={changed}
+      style="margin-bottom:16px"
+      actions={
+        isOwner ? (
+          <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!changed || bad} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+        ) : null
+      }
+    >
+      <p class="hint gwrlead">{t('gwr.desktopSub')}</p>
+      <div class="grid g2">
+        <Field label={t('gwr.company')} hint={t('gwr.companyHint')} id="gwr-company">
+          <input id="gwr-company" class="in" maxLength={80} value={d.company} disabled={!isOwner} onInput={(e) => setD({ ...d, company: e.currentTarget.value })} />
+        </Field>
+        <Field label={t('gwr.pause')} hint={t('gwr.pauseHint')}>
+          <Switch on={d.pause} disabled={!isOwner} label={t(d.pause ? 'gwr.pauseOn' : 'gwr.pauseOff')} onChange={(pause) => setD({ ...d, pause })} />
+        </Field>
+        <Field label={t('gwr.chats')} hint={t('gwr.chatsHint')}>
+          <Seg options={['choice', 'on', 'off'] as const} value={d.chats} disabled={!isOwner} label={t('gwr.chats')} labels={{ choice: t('gwr.chats.choice'), on: t('gwr.chats.on'), off: t('gwr.chats.off') }} onChange={(chats) => setD({ ...d, chats })} />
+        </Field>
+        <Field label={t('gwr.version')} hint={t(`gwr.version.d.${kind}`)} error={bad ? t('gwr.versionBad') : null}>
+          <div class="gwrver">
+            <Seg
+              options={['latest', 'hold', 'this'] as const}
+              value={kind}
+              disabled={!isOwner}
+              label={t('gwr.version')}
+              labels={{ latest: t('gwr.version.latest'), hold: t('gwr.version.hold'), this: t('gwr.version.this') }}
+              onChange={(v) => setD({ ...d, version: v === 'this' ? own : v })}
+            />
+            {kind === 'this' ? (
+              <input
+                class="in mono"
+                value={d.version}
+                placeholder="1.2.3"
+                aria-label={t('gwr.version.this')}
+                disabled={!isOwner}
+                onInput={(e) => {
+                  setOwn(e.currentTarget.value.trim())
+                  setD({ ...d, version: e.currentTarget.value.trim() })
+                }}
+              />
+            ) : null}
+          </div>
+        </Field>
+      </div>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </Panel>
+  )
+}
+
+/** A person's computers, in the People table: the version, and when it was last seen. */
+export function Computers({ k }: { k: GatewayPerson }) {
+  const [first, ...more] = k.computers ?? []
+  if (!first) return <span class="s">-</span>
+  const system = { linux: 'Linux', windows: 'Windows', macos: 'macOS' }[first.system] ?? ''
+  return (
+    <>
+      <span>
+        {system} {first.version} {first.paused ? <Tag tone="warn">{t('gwr.paused')}</Tag> : null}
+      </span>
+      <div class="s">
+        {ago(first.seenAt)}
+        {more.length ? ` ${tn('gwr.more', more.length)}` : ''}
+      </div>
+    </>
+  )
+}
+
+const caps = ['tokens_per_day', 'tokens_per_month'] as const
+
+/** What holds for one person alone. */
+export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: GatewayPerson; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [r, setR] = useState<GatewayPersonRules>(k.rules ?? {})
+  const [text, setText] = useState(() => Object.fromEntries(caps.map((c) => [c, k.rules?.[c] === undefined ? '' : String(k.rules[c])])) as Record<(typeof caps)[number], string>)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const tool = (id: string, v: string) => {
+    const next = { ...r.tools }
+    if (v === 'same') delete next[id]
+    else next[id] = v as 'allow' | 'block'
+    setR({ ...r, tools: next })
+  }
+  const save = async () => {
+    const numbers: Partial<GatewayPersonRules> = {}
+    for (const c of caps) {
+      const raw = text[c].replace(/[\s.,]/g, '')
+      if (raw && !/^\d+$/.test(raw)) return setError(t('gw.capInvalid'))
+      numbers[c] = raw ? Number(raw) : undefined
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const rules = tidy({ ...r, ...numbers, tools: r.tools && Object.keys(r.tools).length ? r.tools : undefined })
+      await gateways.changePerson(g.id, k.id, { rules })
+      toast(t('gwr.personSaved'), k.label, null)
+      onClose()
+      await onSaved()
+    } catch (err) {
+      setError(describe(err))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal label={t('gwr.personTitle', { name: k.label })} onClose={onClose} cls="dlg gwrdlg">
+      <h2>{t('gwr.personTitle', { name: k.label })}</h2>
+      <p class="hint">{t('gwr.personSub')}</p>
+      <Field label={t('gwr.personal')}>
+        <LevelPick label={t('gwr.personal')} value={r.level} same={t('gwr.asGateway')} onChange={(level) => setR(tidy({ ...r, level }))} />
+      </Field>
+      <Field label={t('gwr.secrets')}>
+        <SecretsPick label={t('gwr.secrets')} value={r.secrets} same={t('gwr.asGateway')} onChange={(secrets) => setR(tidy({ ...r, secrets }))} />
+      </Field>
+      <Field label={t('gwr.toolsMay')}>
+        <ul class="gwrtools">
+          {TOOLS.filter((x) => (g.providers as string[]).includes(x.provider)).map((x) => (
+            <li key={x.id}>
+              <span>{x.name}</span>
+              <Pick
+                label={x.name}
+                value={r.tools?.[x.id] ?? 'same'}
+                options={[
+                  { value: 'same', label: t('gwr.asGateway') },
+                  { value: 'allow', label: t('gwr.allow') },
+                  { value: 'block', label: t('gwr.block') },
+                ]}
+                onChange={(v) => tool(x.id, v)}
+              />
+            </li>
+          ))}
+        </ul>
+      </Field>
+      <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
+        <div class="gwrcaps">
+          {caps.map((c) => (
+            <input
+              key={c}
+              class="in"
+              inputMode="numeric"
+              value={text[c]}
+              placeholder={t(c === 'tokens_per_day' ? 'gw.perDay' : 'gw.perMonth')}
+              aria-label={t(c === 'tokens_per_day' ? 'gw.perDay' : 'gw.perMonth')}
+              onInput={(e) => setText({ ...text, [c]: e.currentTarget.value })}
+            />
+          ))}
+        </div>
+      </Field>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div class="acts">
+        <Btn onClick={onClose}>{t('common.cancel')}</Btn>
+        <Btn kind="pri" busy={busy ? t('common.saving') : false} onClick={() => void save()}>
+          {t('common.save')}
+        </Btn>
+      </div>
+    </Modal>
+  )
+}
+
+/** Whether a person has rules of their own, as the People table shows it. */
+export const ownRules = (k: GatewayPerson): boolean => Object.keys(k.rules ?? {}).length > 0

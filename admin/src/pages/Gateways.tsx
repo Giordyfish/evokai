@@ -28,6 +28,7 @@ import {
   gwHref,
   type GwTab,
   isEmail,
+  joinCode,
   linuxShell,
   macProfile,
   netValues,
@@ -46,6 +47,7 @@ import { go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Seg, Switch, Tabs, Tag } from '../ui'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
+import { Computers, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
 import { Desc, RenameButton, useNaming } from './Naming'
@@ -322,6 +324,7 @@ function People({ g }: { g: Gateway }) {
   const [shown, setShown] = useState<{ key: string; label: string } | null>(null)
   const [arming, setArming] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [ruling, setRuling] = useState<GatewayPerson | null>(null)
   const canEdit = g.role === 'owner' || g.role === 'operator'
   const add = async (e: Event) => {
     const btn = e.currentTarget as Element
@@ -398,6 +401,13 @@ function People({ g }: { g: Gateway }) {
           <div class="keyrow">
             <div class="k shim">{shown.key}</div>
           </div>
+          <p class="hint">{t('gwr.codeSub')}</p>
+          <div class="gwrcode">
+            <code>{joinCode(shown.key)}</code>
+            <Btn sm onClick={async () => toast((await copy(joinCode(shown.key))) ? t('gwr.codeCopied') : t('common.copyByHand'), t('apps.notShownAgain'), null)}>
+              {t('gwr.codeCopy')}
+            </Btn>
+          </div>
           <p class="hint">{t('gw.keySnippet')}</p>
           <pre class="mono" style="white-space:pre-wrap;font-size:12px">
             {claudeUser(shown.key)}
@@ -422,6 +432,7 @@ function People({ g }: { g: Gateway }) {
           </div>
         </Panel>
       ) : null}
+      {ruling ? <PersonRulesDialog g={g} k={ruling} onClose={() => setRuling(null)} onSaved={load.reload} /> : null}
       <Loads load={load} what={t('what.gatewayPeople')}>
         {({ items }) =>
           items.length ? (
@@ -433,8 +444,8 @@ function People({ g }: { g: Gateway }) {
                       <th>{t('gw.person')}</th>
                       <th>{t('gw.email')}</th>
                       <th>{t('keys.key')}</th>
-                      <th>{t('keys.created')}</th>
                       <th>{t('keys.lastUsed')}</th>
+                      <th>{t('gwr.desktop')}</th>
                       <th>{t('keys.state')}</th>
                       <th />
                     </tr>
@@ -447,13 +458,21 @@ function People({ g }: { g: Gateway }) {
                       <tr key={k.id}>
                         <td>
                           <b>{k.label}</b>
+                          {ownRules(k) ? (
+                            <div>
+                              <Tag tone="gold">{t('gwr.own')}</Tag>
+                            </div>
+                          ) : null}
                         </td>
                         <td class="s">{k.email ? <code>{k.email}</code> : <span class="s">{t('gw.noEmail')}</span>}</td>
                         <td>
                           <code>{k.prefix}_••••</code>
+                          <div class="s">{t('gwr.createdOn', { date: day(k.createdAt) })}</div>
                         </td>
-                        <td class="s">{day(k.createdAt)}</td>
                         <td class="s">{ago(k.lastUsedAt)}</td>
+                        <td>
+                          <Computers k={k} />
+                        </td>
                         <td>
                           {k.revoked ? (
                             <Tag tone="bad" dot>
@@ -471,6 +490,11 @@ function People({ g }: { g: Gateway }) {
                               <Btn sm kind="ghost" onClick={() => setEditing(k.id)}>
                                 {t('gw.editPerson')}
                               </Btn>
+                              {g.role === 'owner' ? (
+                                <Btn sm kind="ghost" onClick={() => setRuling(k)}>
+                                  {t('gwr.rules')}
+                                </Btn>
+                              ) : null}
                               <Btn sm kind="ghost danger" onClick={() => void revoke(k.id, k.label)}>
                                 {arming === k.id ? t('keys.confirmRevoke') : t('keys.revoke')}
                               </Btn>
@@ -572,6 +596,8 @@ function GatewayPolicy({ g, owner, reload }: { g: Gateway; owner: PolicyOwner; r
   return (
     <>
       <GatewaySettings g={g} reload={reload} options={others.data?.providers ?? PROVIDERS} />
+      <ToolRules key={JSON.stringify([g.toolRules, g.blockedTools, g.providers])} g={g} reload={reload} />
+      <DesktopSettings key={JSON.stringify(g.desktop)} g={g} reload={reload} />
       <Loads load={load} what={t('what.securityPolicy')}>
         {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} />}
       </Loads>
