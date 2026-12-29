@@ -236,6 +236,44 @@ export function addStep(d: WorkflowDefinition, after: string, kind: NewKind, has
   return { definition: { ...d, steps }, id }
 }
 
+export const EVERY = ['hour', 'day', 'week', 'month', 'custom'] as const
+/** A schedule as a person picks it. `weekday` counts from Monday (0). */
+export interface Schedule {
+  every: (typeof EVERY)[number]
+  /** `07:30`; of an hourly one only the minutes count. */
+  time: string
+  weekday: number
+  day: number
+  cron: string
+}
+
+/** A cron line as the fields of a form; one they cannot say is `custom`. */
+export function readCron(cron: string): Schedule {
+  const [m = '', h = '', dom = '', mon = '', dow = '', more] = cron.trim().split(/\s+/)
+  const n = (v: string) => (/^\d+$/.test(v) ? Number(v) : null)
+  const two = (v: number) => String(v).padStart(2, '0')
+  const minute = n(m)
+  const hour = n(h)
+  const out: Schedule = { every: 'custom', time: `${two(hour ?? 8)}:${two(minute ?? 0)}`, weekday: ((n(dow) ?? 1) + 6) % 7, day: n(dom) ?? 1, cron }
+  if (more !== undefined || mon !== '*' || minute === null) return out
+  if (h === '*') return dom === '*' && dow === '*' ? { ...out, every: 'hour' } : out
+  if (hour === null) return out
+  if (dom === '*' && dow === '*') return { ...out, every: 'day' }
+  if (dom === '*' && n(dow) !== null) return { ...out, every: 'week' }
+  if (dow === '*' && n(dom) !== null) return { ...out, every: 'month' }
+  return out
+}
+
+/** The cron line of a form's fields. */
+export function writeCron(s: Schedule): string {
+  if (s.every === 'custom') return s.cron
+  const [h = 8, m = 0] = s.time.split(':').map(Number)
+  if (s.every === 'hour') return `${m} * * * *`
+  if (s.every === 'day') return `${m} ${h} * * *`
+  if (s.every === 'week') return `${m} ${h} * * ${(s.weekday + 1) % 7}`
+  return `${m} ${h} ${s.day} * *`
+}
+
 /** A cron line in words when it is a plain one (every day, a weekday, a day of the month, at an hour); else as it is. */
 export function cronText(cron: string | null | undefined): string {
   const [m, h, dom, mon, dow, more] = (cron ?? '').trim().split(/\s+/)

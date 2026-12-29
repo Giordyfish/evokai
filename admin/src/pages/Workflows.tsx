@@ -23,17 +23,20 @@ import type {
 import { describe, forApp } from '../api'
 import { ago, copy, dateTime, modelName, ms, sharePct } from '../format'
 import { addStep, cronText, draw, dropStep, END, NEW_KINDS, type NewKind, NODE_H, NODE_W, patchStep, START, stepIn } from '../graph'
+import { mailboxText, skippedText } from '../mailbox'
 import { done, Empty, Motes, sparkle, toast } from '../magic'
 import { Orb } from '../orb'
 import { Back, Mark, Pane, Panes, Part, Row, StepMark, TopActions, TopInfo, useKeys } from '../panes'
 import { Menu, type MenuItem, Pick } from '../pop'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
-import { Btn, Field, Icon, type IconName, Modal, Panel, Seg, Tag } from '../ui'
-import { canCancel, canRetry, ordered, problemLines, RETRIED, RUN_STATUSES, RUN_TONE, type RunFilter, runHref, stepDetail, TEMPLATE, toYaml, viewOf, workflowHref } from '../workflows'
+import { Btn, Field, Icon, type IconName, Modal, Panel, Seg, Switch, Tag } from '../ui'
+import { blank, canCancel, canRetry, hasOptions, ordered, problemLines, problemText, RETRIED, RUN_STATUSES, RUN_TONE, type RunFilter, runHref, stepDetail, toYaml, viewOf, workflowHref } from '../workflows'
 import { Loads } from './common'
 import { ParamsForm } from './ModuleParams'
 import { Desc, useNaming } from './Naming'
-import { t, type TextKey } from '../i18n'
+import { NewWorkflow } from './WorkflowNew'
+import { Triggers } from './WorkflowTriggers'
+import { num, t, type TextKey } from '../i18n'
 
 const runStatus = (s: string): string => t(`wf.status.${s}` as TextKey)
 const stepStatus = (s: string): string => t(`wf.stepStatus.${s}` as TextKey)
@@ -44,10 +47,13 @@ const KIND_ICON: Record<string, IconName> = { agent: 'agents', tool: 'mcp', appr
 /** How a workflow starts, in words. */
 function startText(triggers: WorkflowSummary['triggers']): string {
   const parts = triggers.map((x) =>
-    x.kind === 'schedule' ? cronText(x.cron) : x.kind === 'webhook' ? t('wf.onHook') : x.agent ? t('wf.onEventOf', { agent: x.agent }) : t('wf.onEvent'),
+    x.kind === 'schedule' ? cronText(x.cron) : x.kind === 'mail' ? t('wf.onMail', { folder: x.folder, server: x.server }) : x.kind === 'webhook' ? t('wf.onHook') : x.agent ? t('wf.onEventOf', { agent: x.agent }) : t('wf.onEvent'),
   )
   return parts.join(', ') || t('wf.byHand')
 }
+
+/** Whether a mailbox the workflow watches cannot be read. */
+const unread = (w: WorkflowSummary): boolean => w.triggers.some((x) => x.mailbox?.status === 'error')
 
 export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string | null; q: URLSearchParams }) {
   setTitle(t('tab.workflows'), app.name)
@@ -57,7 +63,7 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
   const items = list.data?.items ?? []
   // The run being read says which workflow it belongs to once it is loaded.
   const [ofRun, setOfRun] = useState<string | null>(null)
-  const name = view.kind === 'edit' ? view.name : view.kind === 'run' ? ofRun : view.kind === 'new' ? null : (items[0]?.name ?? null)
+  const name = view.kind === 'edit' ? view.name : view.kind === 'run' ? ofRun : view.kind === 'new' || view.kind === 'blank' ? null : (items[0]?.name ?? null)
   const all = view.kind === 'list' && q.get('view') === 'runs'
   const move = (n: number) => {
     const to = items[items.findIndex((w) => w.name === name) + n]
@@ -117,7 +123,7 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
         <Loads load={list} what={t('what.workflows')} panel={false}>
           {() => (
             <>
-              {view.kind === 'new' ? (
+              {view.kind === 'new' || view.kind === 'blank' ? (
                 <Row on href={appHref(app.slug, 'workflows', 'new')} lead={<Mark icon="add" tone="vi" size={30} />} top={t('common.new')}>
                   {t('wf.new')}
                 </Row>
@@ -127,10 +133,10 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
                   key={w.name}
                   on={w.name === name}
                   href={workflowHref(app.slug, w.name)}
-                  lead={<Mark icon="workflows" tone={w.runs.waiting ? 'warn' : w.name === name ? 'vi' : undefined} size={30} />}
-                  top={startText(w.triggers)}
-                  meta={w.runs.waiting ? t('wf.nWaiting', { n: w.runs.waiting }) : w.lastRunAt ? ago(w.lastRunAt) : undefined}
-                  metaTone={w.runs.waiting ? 'warn' : undefined}
+                  lead={<Mark icon={w.triggers.some((x) => x.kind === 'mail') ? 'mail' : 'workflows'} tone={unread(w) ? 'bad' : w.runs.waiting ? 'warn' : w.name === name ? 'vi' : undefined} size={30} />}
+                  top={w.enabled === false ? t('wf.offShort') : startText(w.triggers)}
+                  meta={unread(w) ? t('mbx.down') : w.runs.waiting ? t('wf.nWaiting', { n: w.runs.waiting }) : w.lastRunAt ? ago(w.lastRunAt) : undefined}
+                  metaTone={unread(w) ? 'bad' : w.runs.waiting ? 'warn' : undefined}
                 >
                   {w.title || w.name}
                 </Row>
@@ -142,6 +148,8 @@ export function Workflows({ app, id, q }: { app: ConsoleApplication; id: string 
       {view.kind === 'run' ? (
         <RunView key={view.id} app={app} title={items.find((w) => w.name === ofRun)?.title} runId={view.id} onWorkflow={setOfRun} views={views} back={back} />
       ) : view.kind === 'new' ? (
+        <NewWorkflow app={app} views={views} back={back} onCreated={() => void list.reload()} />
+      ) : view.kind === 'blank' ? (
         <Editor key="new" app={app} name={null} views={views} back={back} onSaved={() => void list.reload()} />
       ) : name ? (
         <Editor key={name} app={app} name={name} views={views} back={back} onSaved={() => void list.reload()} />
@@ -332,6 +340,8 @@ const flat = (steps: WorkflowOutlineStep[]): WorkflowOutlineStep[] => steps.flat
 function Editor(p: { app: ConsoleApplication; name: string | null; views: preact.ComponentChildren; back: () => void; onSaved: () => void }) {
   const { app, name } = p
   const api = forApp(app.id)
+  /** The view being shown: a saved version opens where the person was. */
+  const shown = useRef<Mode | null>(null)
   const load = useLoad(
     async () => {
       const [w, agents, servers] = await Promise.all([
@@ -355,6 +365,7 @@ function Editor(p: { app: ConsoleApplication; name: string | null; views: preact
     <EditorBody
       {...p}
       {...load.data}
+      shown={shown}
       key={load.data.w?.version ?? 'new'}
       onSaved={() => {
         p.onSaved()
@@ -364,15 +375,20 @@ function Editor(p: { app: ConsoleApplication; name: string | null; views: preact
   )
 }
 
-function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: ConsoleApplication; w: WorkflowDetail | null; agents: AgentItem[]; servers: McpServerInfo[]; views: preact.ComponentChildren; back: () => void; onSaved: () => void }) {
+type Mode = 'options' | 'flow' | 'text'
+
+function EditorBody({ app, w, agents, servers, views, back, onSaved, shown }: { shown: { current: Mode | null }; app: ConsoleApplication; w: WorkflowDetail | null; agents: AgentItem[]; servers: McpServerInfo[]; views: preact.ComponentChildren; back: () => void; onSaved: () => void }) {
   const c = useConsole()
   const api = forApp(app.id)
   const [format, setFormat] = useState<'yaml' | 'json'>('yaml')
-  const [text, setText] = useState(() => (w ? toYaml(ordered(w.definition)) : TEMPLATE))
+  const first = useMemo(() => w?.definition ?? blank(t('wf.new'), (agents.find((a) => (a.channels ?? []).includes('server')) ?? agents[0])?.name), [])
+  const [text, setText] = useState(() => toYaml(ordered(first)))
   const [problems, setProblems] = useState<WorkflowProblem[]>([])
   /** The definition the drawing shows and changes: the last one that could be read. */
-  const [def, setDef] = useState<WorkflowDefinition | null>(w?.definition ?? null)
-  const [mode, setMode] = useState<'flow' | 'text'>('flow')
+  const [def, setDef] = useState<WorkflowDefinition | null>(first)
+  // One that is off and has options opens on them: they are what is missing before it is turned on.
+  const [mode, setMode] = useState<Mode>(shown.current ?? (w?.enabled === false && hasOptions(first) ? 'options' : 'flow'))
+  shown.current = mode
   const [selected, setSelected] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [outline, setOutline] = useState<WorkflowOutlineStep[]>(w?.outline ?? [])
@@ -498,6 +514,7 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
   const step = steps.find((s) => s.id === selected) ?? null
   const wrong = new Set(problems.map((p) => /^steps\[(\d+)\]/.exec(p.path)?.[1]).flatMap((i) => (i == null ? [] : [outline[Number(i)]?.id ?? ''])))
   const can = app.role !== 'viewer'
+  const options = hasOptions(def)
   const more: MenuItem[] = w
     ? [
         { label: t('name.rename'), icon: 'pencil', onClick: rename, disabled: !can },
@@ -513,7 +530,7 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
       <TopInfo>{views}</TopInfo>
       <TopActions>
         {w && changed ? <DiscardBtn onDiscard={() => setText(savedText)} /> : null}
-        {w && !changed ? (
+        {w && !changed && !byMailOnly(w) ? (
           <Btn sm disabled={!can} busy={busy === 'run' ? t('wf.starting') : false} onClick={() => setAsking(true)}>
             <Icon name="run" />
             {t('wf.runNow')}
@@ -539,14 +556,19 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
         <div class="wf-top">
           <Back onClick={back} label={t('td.back')} />
           <h2>{w ? w.title || w.name : t('wf.new')}</h2>
-          <p>{w ? w.description || t('wf.editSub') : t('wf.newSub')}</p>
+          <p>{w ? w.description || t('wf.editSub') : t('wf.blankSub')}</p>
         </div>
         <div class="wf-bar">
-          <Seg options={['flow', 'text'] as const} value={mode} onChange={setMode} labels={{ flow: t('wf.flow'), text: t('wf.definition') }} />
+          <Seg
+            options={options ? (['options', 'flow', 'text'] as const) : (['flow', 'text'] as const)}
+            value={mode}
+            onChange={setMode}
+            labels={{ options: t('wf.options'), flow: t('wf.flow'), text: t('wf.definition') }}
+          />
           {mode === 'text' ? <Seg options={['yaml', 'json'] as const} value={format} onChange={switchFormat} labels={{ yaml: 'YAML', json: 'JSON' }} /> : null}
           <span class="sp" />
           {problems.length ? (
-            <button type="button" class="tag bad" onClick={() => setMode('text')}>
+            <button type="button" class="tag bad" onClick={() => setMode(options && problems.every((x) => x.path.startsWith('vars.')) ? 'options' : 'text')}>
               <i />
               {t('wf.nProblems', { n: problems.length })}
             </button>
@@ -588,12 +610,25 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
                       el.setSelectionRange(start, start + (lines[p.line - 1]?.length ?? 0))
                     }}
                   >
-                    {p.line ? <b>{t('wf.line', { n: p.line })}</b> : null} {p.path ? <code>{p.path}</code> : null} {p.message}
+                    {p.line ? <b>{t('wf.line', { n: p.line })}</b> : null} {p.path ? <code>{p.path}</code> : null} {problemText(p)}
                   </button>
                 </li>
               ))}
             </ul>
           ) : null}
+          </div>
+        ) : mode === 'options' && def ? (
+          <div class="sheet wf-opts">
+            <ParamsForm
+              schema={def.vars_schema}
+              values={def.vars ?? {}}
+              onChange={(vars) => change({ ...def, vars })}
+              disabled={!can}
+              idPrefix="opt"
+              path="vars"
+              problem={(path) => problems.filter((x) => x.path === path).map(problemText)[0] ?? null}
+              others={(names) => t('wf.optionsRest', { names })}
+            />
           </div>
         ) : outline.length ? (
           <div class="wf-canvas">
@@ -619,11 +654,25 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
           />
         ) : (
           <Part title={t('wf.details')} aside={def && can ? <AddStep after={START} def={def} agents={agents} servers={servers} change={change} select={setSelected} /> : null}>
-            <dl class="facts">
-              <div>
-                <dt>{t('wf.triggers')}</dt>
-                <dd>{startText(triggersOf(def, w))}</dd>
+            {def ? (
+              <div class="wf-on">
+                <Switch on={def.enabled !== false} disabled={!can} label={t(def.enabled !== false ? 'wf.on' : 'wf.off')} aria={t('wf.on')} onChange={(on) => change(withEnabled(def, on))} />
+                <p class="hint">{t(def.enabled !== false ? 'wf.onHint' : 'wf.offHint')}</p>
               </div>
+            ) : null}
+            {def && !w ? (
+              <>
+                <Field label={t('wf.f.name')} id="wf-name" hint={t('wf.f.nameHint')} error={problems.filter((x) => x.path === 'name').map(problemText)[0] ?? null}>
+                  <input id="wf-name" class="in mono" value={def.name ?? ''} onInput={(e) => change({ ...def, name: e.currentTarget.value })} />
+                </Field>
+                <Field label={t('wf.f.title')} id="wf-title">
+                  <input id="wf-title" class="in" value={def.title ?? ''} maxLength={200} onInput={(e) => change({ ...def, title: e.currentTarget.value })} />
+                </Field>
+              </>
+            ) : null}
+            <h4 class="wf-h">{t('wf.triggers')}</h4>
+            {def ? <Triggers slug={app.slug} def={def} agents={agents} servers={servers} hookPath={w?.hookPath ?? null} problems={problems} can={can} change={change} /> : <p class="hint">{startText(triggersOf(def, w))}</p>}
+            <dl class="facts">
               {w ? (
                 <>
                   <div>
@@ -653,9 +702,59 @@ function EditorBody({ app, w, agents, servers, views, back, onSaved }: { app: Co
             </dl>
           </Part>
         )}
+        {w?.triggers.map((x) => (x.kind === 'mail' && w.enabled !== false ? <Mailbox key={`${x.server}/${x.folder}`} trigger={x} /> : null))}
         {w ? <Latest app={app} workflow={w.name} current={null} /> : null}
       </Pane>
     </>
+  )
+}
+
+/** The definition turned on (which is the default, so it is not written) or off. */
+function withEnabled(d: WorkflowDefinition, on: boolean): WorkflowDefinition {
+  const { enabled: _, ...rest } = d
+  return on ? rest : { ...rest, enabled: false }
+}
+
+/** A workflow only a message can start: run by hand it would have no message to read. */
+const byMailOnly = (w: WorkflowSummary): boolean => w.triggers.length > 0 && w.triggers.every((x) => x.kind === 'mail')
+
+/** How a watched mailbox is: when it was read, how much it started, and what to do when it is not read. */
+function Mailbox({ trigger }: { trigger: WorkflowSummary['triggers'][number] }) {
+  const w = trigger.mailbox
+  const h = mailboxText(w)
+  const row = (label: string, value: preact.ComponentChildren) => (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  )
+  return (
+    <Part
+      title={t('mbx.title')}
+      aside={
+        <Tag tone={h.tone} dot>
+          {h.text}
+        </Tag>
+      }
+    >
+      {h.why ? <p class={`hint ${h.tone === 'bad' ? 'bad' : 'warn'}`}>{h.why}</p> : null}
+      {w?.error ? (
+        <p class="hint">
+          <code>{w.error}</code>
+        </p>
+      ) : null}
+      {w?.notice && w.noticeAt ? <p class="hint warn">{t('mbx.restarted', { when: dateTime(w.noticeAt) })}</p> : null}
+      <dl class="facts">
+        {row(t('mbx.server'), trigger.server)}
+        {row(t('mbx.folder'), trigger.folder)}
+        {w?.failingSince ? row(t('mbx.since'), dateTime(w.failingSince)) : null}
+        {w?.checkedAt ? row(t('mbx.checked'), ago(w.checkedAt)) : null}
+        {w?.status === 'error' && w.nextAt ? row(t('mbx.next'), dateTime(w.nextAt)) : null}
+        {w?.lastMessageAt ? row(t('mbx.last'), ago(w.lastMessageAt)) : null}
+        {w ? row(t('mbx.started'), num(w.started)) : null}
+        {w && Object.keys(w.skipped).length ? row(t('mbx.skipped'), skippedText(w)) : null}
+      </dl>
+    </Part>
   )
 }
 
@@ -816,7 +915,7 @@ function RunDialog({ schema, busy, onClose, onRun }: { schema?: Record<string, u
     }
   }
   return (
-    <Modal label={t('wf.runNow')} onClose={onClose} cls="namedlg">
+    <Modal label={t('wf.runNow')} onClose={onClose} cls="dlg">
       <h2>{t('wf.runNow')}</h2>
       <p class="hint">{t('wf.runReal')}</p>
       {asJson ? (

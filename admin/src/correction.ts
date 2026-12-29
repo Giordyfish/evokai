@@ -42,6 +42,10 @@ export function fieldControl(prop: unknown): FieldControl {
 export const propsOf = (schema: unknown): Array<[string, Json]> =>
   isObj(schema) && isObj(schema.properties) ? Object.entries(schema.properties).filter((e): e is [string, Json] => isObj(e[1])) : []
 
+/** The names a schema gives its fields (`title`), for who reads them; a field without one keeps its own name. */
+export const labelsOf = (schema: unknown): Record<string, string> =>
+  Object.fromEntries(propsOf(schema).flatMap(([name, prop]) => (typeof prop.title === 'string' && prop.title ? [[name, prop.title]] : [])))
+
 /** Whether the schema is a text answer's (`{ type: 'string' }`). */
 export const isText = (schema: unknown): boolean => isObj(schema) && schema.type === 'string'
 

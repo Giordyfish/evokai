@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'preact/hooks'
 
-import type { ConsoleApplication, WorkflowApproval, WorkflowOutlineStep, WorkflowRunDetail } from '@client/core/types'
+import type { ConsoleApplication, WorkflowApproval, WorkflowApprovalPreview, WorkflowOutlineStep, WorkflowRunDetail } from '@client/core/types'
 import { describe, EvokaiError, forApp } from '../api'
 import { changedValues, diffValues } from '../correction'
 import { ago, dateTime, toDate } from '../format'
@@ -56,6 +56,9 @@ function useRun(app: ConsoleApplication, a: WorkflowApproval): WorkflowRunDetail
   return run
 }
 
+/** A value that needs the whole width: several lines, or a long one. */
+const isLong = (v: unknown): boolean => typeof v === 'string' && (v.length > 90 || v.includes('\n'))
+
 /** A line of what will run: a long one starts short, says how much is left and opens whole. */
 const LINE = 400
 function RunItem({ text }: { text: string }) {
@@ -84,17 +87,48 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
   const [draft, setDraft] = useState<unknown>(() => a.edit?.proposal)
   const [problems, setProblems] = useState<string[]>([])
   const [invalid, setInvalid] = useState<string[]>([])
-  const blocked = correcting && invalid.length > 0
+  /** What approving with the corrections made so far would do; null while it is being worked out or cannot be. */
+  const [preview, setPreview] = useState<WorkflowApprovalPreview | null>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const onValidity = (path: string, ok: boolean) =>
     setInvalid((xs) => (ok ? xs.filter((x) => x !== path) : xs.includes(path) ? xs : [...xs, path]))
   const changes = a.edit && correcting ? diffValues(a.edit.proposal, draft) : []
+  const corrected = changes.length > 0
+  // What is approved is what the card says: with corrections, the button waits until the card says it.
+  const blocked = correcting && (invalid.length > 0 || (corrected && !preview))
+  const draftKey = corrected ? JSON.stringify(draft) : ''
+  useEffect(() => {
+    setPreview(null)
+    setPreviewFailed(false)
+    if (!draftKey || invalid.length || !a.edit) return
+    let live = true
+    const h = setTimeout(() => {
+      api.admin.workflows
+        .preview(a.id, changedValues(a.edit!.proposal, draft))
+        .then((x) => {
+          if (!live) return
+          setPreview(x)
+          setProblems([])
+        })
+        .catch((err: unknown) => {
+          if (!live) return
+          setPreviewFailed(true)
+          setProblems(err instanceof EvokaiError ? ((err.body as { problems?: string[] } | undefined)?.problems ?? []) : [])
+        })
+    }, 300)
+    return () => {
+      live = false
+      clearTimeout(h)
+    }
+  }, [a.id, draftKey, invalid.length])
+  const shown = corrected && preview ? preview : a
   const decide = async (decision: 'approve' | 'reject', btn: Element | null) => {
-    const corrected = decision === 'approve' && changes.length > 0
-    if (busy || (corrected && blocked)) return
+    const withChanges = decision === 'approve' && corrected
+    if (busy || (decision === 'approve' && blocked)) return
     setBusy(decision)
     setProblems([])
     try {
-      const values = corrected && a.edit ? changedValues(a.edit.proposal, draft) : undefined
+      const values = withChanges && a.edit ? changedValues(a.edit.proposal, draft) : undefined
       await api.admin.workflows.decide(a.id, { decision, comment: comment.trim() || undefined, values })
       if (decision === 'approve') sparkle(btn)
       toast(decision === 'approve' ? t('ap.approved') : t('ap.rejected'), a.workflow, decision === 'approve' ? 'flame' : null)
@@ -120,7 +154,8 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
   )
   const roles = a.approvers.roles?.length ? a.approvers.roles.join(', ') : 'operator'
   const groups = a.approvers.groups?.length ? a.approvers.groups.join(', ') : null
-  const details = Object.entries(a.details ?? {})
+  const details = Object.entries(shown.details ?? {})
+  const stale = corrected && !preview
   const l = left(a.expiresAt)
   const steps = run ? flat(run.outline) : []
   const stateOf = new Map((run?.steps ?? []).map((s) => [s.id, s.status]))
@@ -183,17 +218,22 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
             )}
           </span>
         </div>
-        <h2>{a.question}</h2>
+        <h2>{shown.question}</h2>
         {a.status !== 'pending' ? (
           <p class="lead">
             {t('ap.decidedBy', { who: a.decidedBy ?? '', via: t(`ap.via.${a.decidedVia ?? 'console'}` as TextKey), when: a.decidedAt ? dateTime(a.decidedAt) : '' })}
             {a.comment ? ` ${t('ap.commentQuoted', { comment: a.comment })}` : ''}
           </p>
         ) : null}
-        {a.summary.length ? (
+        {shown.summary.length ? (
           <Part title={t('td.willRun')}>
-            <ul class="steps card">
-              {a.summary.map((s, i) => (
+            {stale ? (
+              <p class={`hint ${previewFailed ? 'bad' : ''}`} style="margin:0 0 8px" role="status">
+                {t(previewFailed || invalid.length ? 'ap.checkFailed' : 'ap.checking')}
+              </p>
+            ) : null}
+            <ul class={`steps card ${stale ? 'stale' : ''}`}>
+              {shown.summary.map((s, i) => (
                 <li key={i}>
                   <StepMark state="pending" />
                   <RunItem text={s} />
@@ -215,9 +255,9 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
             }
           >
             {details.length ? (
-              <dl class="vals card">
+              <dl class={`vals card ${stale ? 'stale' : ''}`}>
                 {details.map(([k, v]) => (
-                  <div key={k}>
+                  <div key={k} class={isLong(v) ? 'wide' : undefined}>
                     <dt>{k}</dt>
                     <dd>{typeof v === 'string' ? v : JSON.stringify(v)}</dd>
                   </div>
@@ -239,10 +279,10 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
                   idPrefix={`ap-${a.id}`}
                   onValidity={onValidity}
                 />
-                <Changes changes={changes} />
+                <Changes changes={changes} schema={a.edit.schema} />
               </div>
             ) : null}
-            {a.status !== 'pending' && a.changes?.length ? <Changes changes={a.changes} /> : null}
+            {a.status !== 'pending' && a.changes?.length ? <Changes changes={a.changes} schema={a.edit?.schema} /> : null}
           </Part>
         ) : null}
         {steps.length ? (
