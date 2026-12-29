@@ -14,12 +14,17 @@ import re
 import sys
 from pathlib import Path
 
+from evokai.agents.skills import MAX_SKILL_BYTES, MAX_SKILL_FILES
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 SKILL = ROOT / "src" / "evokai" / "assistant" / "skills" / "evokai-docs"
 LEFT_OUT = {"releasing.md", "architecture.md", "pydantic-ai-agent.md", "security-assessment.md"}
 """Pages for Evokai's maintainers and contributors (how it is built inside), not for people
 operating a deployment. Leaving them out also keeps the skill under its size limit (1 MB)."""
+
+TOGETHER = ("connectors",)
+"""Folders whose pages, all short, are one file of the skill: a skill has a limited number of files."""
 
 HEADER = """---
 name: evokai-docs
@@ -56,9 +61,12 @@ def reference(page: Path) -> str:
     """A page's file name inside the skill.
 
     Returns:
-        ``references/<folder>-<name>.md`` (folders flattened).
+        ``references/<folder>-<name>.md`` (folders flattened), or ``references/<folder>.md`` for a
+        folder kept together.
     """
     rel = page.relative_to(DOCS).with_suffix("")
+    if rel.parts[0] in TOGETHER:
+        return f"references/{rel.parts[0]}.md"
     return "references/" + "-".join(rel.parts).lower().replace("_", "-") + ".md"
 
 
@@ -77,9 +85,19 @@ def build() -> dict[str, str]:
     for page in pages():
         text = gone.sub(r"\1", page.read_text(encoding="utf-8"))
         ref = reference(page)
+        if ref in files:
+            files[ref] += "\n" + text
+            index[-1] += f"; {title(text, page.stem)}"
+            continue
         files[ref] = text
         index.append(f"- `{ref}`: {title(text, page.stem)}")
     files["SKILL.md"] = HEADER + "\n".join(index) + "\n"
+    size = sum(len(text.encode()) for text in files.values())
+    if len(files) > MAX_SKILL_FILES or size > MAX_SKILL_BYTES:
+        raise SystemExit(
+            f"The assistant's docs skill has {len(files)} files and {size:,} bytes; the limits are "
+            f"{MAX_SKILL_FILES} and {MAX_SKILL_BYTES:,}: the assistant could not load it."
+        )
     return files
 
 
