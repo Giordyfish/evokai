@@ -55,7 +55,7 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `pii.model` | personal data sent to the model provider | LLM02 | T15 | monitor | identifiers become reversible tokens (tools and the user still get the real value) or masks; [levels](#levels-of-piimodel) add names, addresses and codes |
 | `pii.history` | personal data at rest (messages, titles, replay events) | LLM02 | | monitor | identifiers are masked in what is stored; the user still sees them live |
 | `pii.logs` | personal data and secrets in logs | LLM02 | | **enforce** | every log line is masked, tracebacks and formatted arguments included |
-| `pii.browser` | personal data echoed in answers | LLM02 | | monitor | identifiers are masked in the answer |
+| `pii.browser` | personal data echoed in answers | LLM02 | | monitor | identifiers are masked in the answer, and on a [confirmation card](#personal-data-and-credentials-on-a-confirmation-card) that lists the call's arguments |
 | `output.secrets` | API keys, tokens, private keys, passwords, the deployment's own keys in answers | LLM02 | | **enforce** | replaced by `[SECRET]` before they leave (stream, storage, server-run output) |
 | `output.system_prompt` | the agent repeating its instructions | LLM07 | | monitor | the answer stops and ends with a refusal (`guard`) |
 | `output.links` | links and images to other sites (exfiltration through an address, phishing) | LLM05, LLM02 | T15 human manipulation | monitor | links keep their text and lose the address; images are dropped; `javascript:` and `data:` never pass |
@@ -88,6 +88,25 @@ annotations included) was already enforced by the turn
 engine before this layer and stays so: those calls never run without the user's yes, and server runs never get them.
 The tool policy adds tools to that list (`tools.confirm`) and removes tools altogether (`tools.deny`). Ask rules add
 confirmations call by call ([below](#ask-rules)).
+
+### Personal data and credentials on a confirmation card
+
+A [confirmation card](templates.md#confirm-labels) shows what a call will change, in the chat, on Slack and Teams, in
+the console and aloud:
+
+- **Credentials never show**, whatever the policy and whoever wrote the label: `[SECRET]` stands in place of the keys
+  `output.secrets` recognises and of the value of a field whose name says it is one (`password`, `passcode`,
+  `passphrase`, `token`, `secret`, `api_key`, `private_key`, `authorization`, `cookie`, `pin`, `cvv`, `otp`... in
+  snake, kebab or camel case, inside objects and lists, `{name, value}` pairs, headers and addresses). `tokens_used`,
+  `pinned` or `shipping_pin_code` are not credentials.
+- **Personal data**: with `pii.browser` on enforce, a card that lists the arguments by itself (no authored label)
+  masks the identifiers that control masks (`[IBAN]`) and says so («Personal data is masked»), wherever the card is
+  read. An authored label shows what its author chose: a person who must check the IBAN before a payment needs a label
+  that prints it. In monitor the values show.
+- **The voice** says neither: it says «hidden» in their place, for an authored label too when `pii.browser` is on
+  enforce.
+
+The call itself runs with the real values.
 
 ### Ask rules
 

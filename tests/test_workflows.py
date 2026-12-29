@@ -182,6 +182,27 @@ async def test_an_approval_lists_the_arguments_when_no_label_is_complete(env: En
     ]
 
 
+async def test_an_approval_lists_emptied_fields_and_hides_credentials(env: Env) -> None:
+    await _setup(env)
+    steps: list[Any] = [*cast("list[Any]", MAIL["steps"])]
+    send = {
+        **steps[4],
+        "arguments": {"email": None, "customer": {"phone": None}, "password": "hunter2"},
+        "label": "Send {subject}",
+    }
+    approve = {**steps[3], "details": {"apiKey": "k-123", "draft": "x"}}
+    await _put(env, {**MAIL, "steps": [*steps[:3], approve, send, steps[5]]})
+    env.script.add("function:primary", [Tool("final_result", {"category": "order"})])
+    env.script.add("function:writer", ["Fixed."])
+    await _start(env, "mail", input={"text": "Order arrived twice"})
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env, group="backoffice")
+    assert a["summary"] == [
+        "Run order_refund (email: empty, customer.phone: empty, password: [SECRET])"
+    ]
+    assert a["details"] == {"apiKey": "[SECRET]", "draft": "x"}
+
+
 async def test_a_run_routes_waits_for_a_person_and_calls_the_tool(env: Env) -> None:
     await _setup(env)
     await _put(env, MAIL)

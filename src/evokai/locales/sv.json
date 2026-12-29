@@ -33,6 +33,8 @@
     "confirm.empty": "tomt",
     "confirm.spokenMore": "och mer, som visas på kortet",
     "confirm.showAll": "Visa allt",
+    "confirm.hidden": "dolt",
+    "confirm.masked": "Personuppgifter är maskerade",
     "confirm.unknown": "inte känt ännu",
     "chart.other": "Övrigt",
     "channel.confirmTitle": "Innan jag fortsätter, bekräfta:",

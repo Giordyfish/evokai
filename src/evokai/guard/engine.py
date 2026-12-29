@@ -1407,6 +1407,26 @@ class TurnGuard:
         """
         return secrets.redact(text, known=self.guard.known_secrets)
 
+    @property
+    def card_mask(self) -> Callable[..., str] | None:
+        """What masks personal data on a card that lists a call's arguments by itself.
+
+        It applies wherever the card goes (the browser, Slack, Teams, the console): the policy
+        that masks an answer's identifiers for a person holds for the card too.
+
+        Returns:
+            Given a text, the text with identifiers masked, or with the word given in their place;
+            None unless ``pii.browser`` is enforced.
+        """
+        if not self.policy.enforced("pii.browser"):
+            return None
+
+        def mask(text: str, word: str | None = None) -> str:
+            sub = self._masked if word is None else lambda _span: word
+            return pii.replace(text, self._find(text), sub)
+
+        return mask
+
     def filter_final(self, value: Any) -> tuple[Any, output.OutputFilter]:
         """A finished answer that was not streamed, through the output filter a streamed one gets.
 

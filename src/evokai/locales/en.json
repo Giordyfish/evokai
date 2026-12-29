@@ -33,6 +33,8 @@
     "confirm.empty": "empty",
     "confirm.spokenMore": "and more, shown on the card",
     "confirm.showAll": "Show everything",
+    "confirm.hidden": "hidden",
+    "confirm.masked": "Personal data is masked",
     "confirm.unknown": "not known yet",
     "chart.other": "Other",
     "channel.confirmTitle": "Before I go ahead, please confirm:",

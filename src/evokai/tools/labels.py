@@ -21,7 +21,9 @@ application's language.
 A card never loses what will change (``confirm_card``). A label over ``LABEL_MAX`` characters gets
 its long **values** shortened, each saying how many characters are left out, and is never dropped:
 short values (a recipient) stay whole. The fields left out go with the card in full (``details``),
-and voice says a short form that announces the rest (``spoken``).
+and voice says a short form that announces the rest (``spoken``). A field that is emptied is listed
+as empty; a credential is never shown (``evokai.guard.credentials``), and a card that lists the
+arguments by itself masks personal data when the policy masks it in answers (``pii.browser``).
 
 Agent versions saved before Handlebars (``template_syntax: legacy``) keep the older grammar,
 ``{field}``, ``{field|count}`` and ``{field|map:table}``, as do workflow approvals
@@ -41,6 +43,7 @@ from evokai.agents.definitions import AgentDef
 from evokai.agents.modules import LABEL_HELPERS, LABEL_TABLES, LABELS
 from evokai.agents.templates import refuse_legacy
 from evokai.core.errors import BadRequest
+from evokai.guard import credentials
 from evokai.i18n import message
 
 _FIELD = re.compile(r"\{([A-Za-z0-9_.]+)(?:\|(count|map:[A-Za-z0-9_]+))?\}")
@@ -50,6 +53,8 @@ _BARE_HELPER = re.compile(r"\{\{\{?~?\s*(count|map|if|unless|each|with|lookup|lo
 """A helper's name alone: Handlebars calls the helper, never prints the argument of that name."""
 _MAPPED = re.compile(r"map\s+([^\s(){}\"']+)\s+[\"']([^\"']+)[\"']|\{([\w.]+)\|map:(\w+)\}")
 """A field printed through a table, in either grammar."""
+_PRINTS = re.compile(r"\{\{\{?\s*([^#/!>{}][^{}]*)\}")
+"""What a Handlebars label prints: not its blocks and comments."""
 LABEL_MAX = 2_000
 """The longest label a card shows; over it the long values are shortened."""
 SHORT = 120
@@ -110,7 +115,7 @@ class _Items(list):
         shown: list[str] = []
         size = 0
         for i, v in enumerate(self):
-            text = str(v)
+            text = str(v) if isinstance(v, (_Object, _Items)) else _printed(v) or '""'
             if self.cap is not None and self.more is not None and i and size + len(text) > self.cap:
                 return ", ".join([*shown, self.more(len(self) - i)])
             shown.append(text)
@@ -118,19 +123,46 @@ class _Items(list):
         return ", ".join(shown)
 
 
+class _Object(dict):
+    """An object argument without its empty fields, printed whole as JSON (what it erases too)."""
+
+    whole: Any = None
+
+    def __str__(self) -> str:
+        return json.dumps(self.whole, ensure_ascii=False, default=str)
+
+
+def _is_empty(value: Any) -> bool:
+    return value is None or (isinstance(value, (str, list, dict)) and not value)
+
+
 def _present(value: Any) -> Any:
-    """The arguments without their empty values (None, "" and []), lists printable.
+    """The arguments without their empty values (None, "", [] and {}), lists and objects printable.
 
     Returns:
         The value, its empty fields left out.
     """
     if isinstance(value, dict):
-        return {k: _present(v) for k, v in value.items() if not (v is None or v == "" or v == [])}
-    if isinstance(value, _Items):
-        return value
+        out = _Object({k: _present(v) for k, v in value.items() if not _is_empty(v)})
+        out.whole = value
+        return out
     if isinstance(value, list):
-        return _Items(value)
+        out = _Items(_present(v) for v in value)
+        if isinstance(value, _Items):
+            out.cap, out.more = value.cap, value.more
+        return out
     return value
+
+
+def _erases(value: Any) -> bool:
+    """Whether an object in the arguments has an empty field (a loop over its keys skips it).
+
+    Returns:
+        True when one has.
+    """
+    if isinstance(value, dict):
+        return any(_is_empty(v) or _erases(v) for v in value.values())
+    return isinstance(value, list) and any(_erases(v) for v in value)
 
 
 class _Texts:
@@ -198,6 +230,8 @@ def render_handlebars_label(
     Returns:
         The text, or None when a field it reads is missing or empty.
     """
+    if "@key" in template and _erases(args):
+        return None
     context = {**_present(args), LABEL_TABLES: tables}
     try:
         # The arguments are JSON already. The compiled function is called directly because the
@@ -269,15 +303,21 @@ def check_labels(labels: dict[str, str | list[str]], tables: dict[str, dict[str,
 
 
 def _printed(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    """A value as the card lists it (a text of spaces only in quotes: it would not be seen).
+
+    Returns:
+        The text.
+    """
+    if isinstance(value, str):
+        return value if not value or value.strip() else json.dumps(value, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
 def _fields(args: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
     """A call's arguments one per line, fields inside objects by their dotted path.
 
-    An empty text or list is kept (it may clear something), an absent value (None) is not.
+    A null and an empty text, list or object are kept: they erase something. What the call does not
+    send is not there.
 
     Returns:
         (path, value) pairs.
@@ -286,7 +326,7 @@ def _fields(args: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
     for name, value in args.items():
         if isinstance(value, dict) and value:
             out += _fields(value, f"{prefix}{name}.")
-        elif value is not None:
+        else:
             out.append((f"{prefix}{name}", value))
     return out
 
@@ -300,6 +340,24 @@ def _tables_of(templates: list[str]) -> dict[str, str]:
     return {(m[1] or m[3]): (m[2] or m[4]) for t in templates for m in _MAPPED.finditer(t)}
 
 
+def _mapped_leaves(value: Any, fn: Callable[[str], str]) -> Any:
+    """A structure with ``fn`` over every text, field name and number (one it changes is a text).
+
+    Returns:
+        The copy.
+    """
+    if isinstance(value, dict):
+        return {fn(str(k)): _mapped_leaves(v, fn) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mapped_leaves(v, fn) for v in value]
+    if isinstance(value, str):
+        return fn(value)
+    if value is None or isinstance(value, bool):
+        return value
+    text = fn(plain := _printed(value))
+    return value if text == plain else text
+
+
 def describe_call(
     tool: str,
     args: dict[str, Any],
@@ -310,6 +368,7 @@ def describe_call(
     app: Any = None,
     session: Any = None,
     hide: Callable[[str], str] | None = None,
+    mask: Callable[..., str] | None = None,
     limit: int = LABEL_MAX,
 ) -> dict[str, Any]:
     """What a person reads before a call runs; never less than what will change.
@@ -322,33 +381,61 @@ def describe_call(
         render: The grammar's renderer.
         app: The application (its language and own texts).
         session: The session, whose token may have chosen another language.
-        hide: Takes secrets out of the arguments the card lists by itself.
+        hide: Takes keys with a recognisable shape out of a text; the fields that carry a
+            credential by their name are always hidden.
+        mask: Masks the personal data of a text, or puts a word in its place when given one. Set
+            when the policy masks it (``pii.browser``). It applies to what the card lists by itself
+            and to what is said, never to the fields an authored label shows.
         limit: The longest label.
 
     Returns:
-        ``label``, ``spoken`` when the label is too long to be said, and ``details`` (fields in
-        full, ``{name, value}``) when the label leaves something out.
+        ``label``, ``spoken`` when what is said is not the label, and ``details`` (fields in full,
+        ``{name, value}``) when the label leaves something out.
     """
     texts = _Texts(app, session)
-    hide = hide or (lambda t: t)
-    mapped = _tables_of(templates)
+    table_of = _tables_of(templates)
+    word = texts("confirm.hidden")
+    clean = credentials.hide(args, hide)
+    said = credentials.hide(args, hide, mark=word)
 
-    def shown(name: str, value: Any) -> str:
-        table = tables.get(mapped.get(name, ""), {})
-        if isinstance(value, list) and not any(isinstance(v, (dict, list)) for v in value):
-            words = _Items(table.get(_printed(v), _printed(v)) for v in value)
-            return hide(str(words)) if words else texts("confirm.empty")
-        text = _printed(value)
-        return hide(table.get(text, text)) if text else texts("confirm.empty")
+    def silent(text: str) -> str:
+        return mask(text, word) if mask else text
 
-    fields = [(name, shown(name, value)) for name, value in _fields(args)]
+    if mask:
+        said = _mapped_leaves(said, silent)
 
-    def listed(cap: int | None) -> str:
+    def shown(name: str, value: Any, over: Callable[[str], str] | None) -> str:
+        table = tables.get(table_of.get(name, ""), {})
+
+        def scalar(v: Any) -> str:
+            if _is_empty(v):
+                return texts("confirm.empty")
+            text = _printed(v)
+            text = table.get(text, text)
+            return over(text) if over else text
+
+        if isinstance(value, list) and value:
+            if not any(isinstance(v, (dict, list)) for v in value):
+                return ", ".join(scalar(v) for v in value)
+            return _printed(_mapped_leaves(value, over) if over else value)
+        return scalar(value)
+
+    def listing(source: dict[str, Any], over: Callable[[str], str] | None) -> list[tuple[str, str]]:
+        return [
+            (over(name) if over else name, shown(name, value, over))
+            for name, value in _fields(source)
+        ]
+
+    plain = listing(clean, None)
+    fields = listing(clean, mask) if mask else plain
+    note = f". {texts('confirm.masked')}" if fields != plain else ""
+
+    def listed(cap: int | None, of: list[tuple[str, str]]) -> str:
         # Without a template: the tool and its arguments.
         name = texts("confirm.default", tool=tool)
-        parts = [f"{k}: {v if cap is None else texts.clip(v, cap)}" for k, v in fields]
+        parts = [f"{k}: {v if cap is None else texts.clip(v, cap)}" for k, v in of]
         if cap is not None:
-            kept, size = 0, len(name)
+            kept, size = 0, len(name) + len(note)
             for p in parts:
                 size += len(p) + 2
                 if kept and size > limit:
@@ -356,26 +443,29 @@ def describe_call(
                 kept += 1
             if kept < len(parts):
                 parts = [*parts[:kept], texts.more(len(parts) - kept)]
-        return f"{name} ({', '.join(parts)})" if parts else name
+        return f"{name} ({', '.join(parts)}){note}" if parts else name
 
-    def written(template: str, cap: int | None) -> str | None:
-        return render(template, args if cap is None else _shorten(args, cap, texts), tables)
+    def written(template: str, cap: int | None, of: dict[str, Any]) -> str:
+        text = render(template, of if cap is None else _shorten(of, cap, texts), tables)
+        return text if text and text.strip() else ""
 
     chosen: str | None = None
-    whole: str | None = None
+    whole = ""
     for template in templates:
         # A template too long to render whole is complete all the same: its short form says so.
-        whole = written(template, None)
-        if whole or written(template, SHORT):
+        whole = written(template, None, clean)
+        if whole or written(template, SHORT, clean):
             chosen = template
             break
     else:
-        whole = listed(None)
+        whole = listed(None, fields)
 
-    def draw(cap: int) -> str | None:
-        return listed(cap) if chosen is None else written(chosen, cap)
+    def draw(cap: int | None, *, aloud: bool = False) -> str:
+        if chosen is None:
+            return listed(cap, listing(said, silent) if aloud else fields)
+        return written(chosen, cap, said if aloud else clean)
 
-    label = whole or ""
+    label = whole
     cut = not whole or len(whole) > limit
     if cut:
         for cap in _CAPS:
@@ -386,32 +476,38 @@ def describe_call(
             label = texts.clip(label, limit)
     card: dict[str, Any] = {"label": label}
     if cut:
-        # The fields the label shortened; every one when it is not clear which.
-        names = extract_names(chosen) if chosen is not None else set()
-        long = [f for f in fields if len(f[1]) > SHORT]
-        mine = [f for f in long if f[0] in names or f[0].split(".")[0] in names]
+        # The fields the label shortened; every one when it is not clear which. A field the author
+        # did not name is one the card lists by itself.
+        names = _paths(chosen) if chosen is not None else set()
+        mine = [f for f in plain if len(f[1]) > SHORT and _within(f[0], names)]
         card["details"] = [{"name": k, "value": v} for k, v in (mine or fields)]
-    if len(label) > SPOKEN_MAX:
-        brief = draw(_SPOKEN_VALUE) or label
+    aloud = draw(None, aloud=True)
+    if len(label) > SPOKEN_MAX or not aloud or len(aloud) > SPOKEN_MAX:
+        brief = draw(_SPOKEN_VALUE, aloud=True) or texts("confirm.default", tool=tool)
         if len(brief) > SPOKEN_MAX:
             brief = brief[:SPOKEN_MAX].rsplit(" ", 1)[0]
         left = re.sub(r" \[\.\.\. .*? \.\.\.\] ", "... ", brief)
         card["spoken"] = f"{left}, {texts('confirm.spokenMore')}"
+    elif aloud != label:
+        card["spoken"] = aloud
     return card
 
 
-def extract_names(template: str) -> set[str]:
-    """The arguments a label template reads, by their first name, in either grammar.
+def _paths(template: str) -> set[str]:
+    """The arguments a label template prints by name, in either grammar (not what a block reads).
 
     Returns:
-        The names (empty when they cannot be told).
+        Their dotted paths.
     """
-    names = {m[1].split(".")[0] for m in _FIELD.finditer(template)}
-    try:
-        read = extract_dependencies(template, helpers=set(LABEL_HELPERS))
-    except HandlebarsError:
-        return names
-    return names | {n.split(".")[0] for n in read}
+    names = {m[1] for m in _FIELD.finditer(template)}
+    for inner in _PRINTS.findall(template):
+        words = re.sub(r"\"[^\"]*\"|'[^']*'", " ", inner).split()
+        names |= {w.removeprefix("this.") for w in words}
+    return names
+
+
+def _within(path: str, names: set[str]) -> bool:
+    return any(path == n or path.startswith(f"{n}.") for n in names)
 
 
 def confirm_card(
@@ -422,6 +518,7 @@ def confirm_card(
     *,
     session: Any = None,
     hide: Callable[[str], str] | None = None,
+    mask: Callable[..., str] | None = None,
 ) -> dict[str, Any]:
     """The confirmation card of a tool call (``describe_call`` with the agent's labels).
 
@@ -437,6 +534,7 @@ def confirm_card(
         app=app,
         session=session,
         hide=hide,
+        mask=mask,
     )
 
 

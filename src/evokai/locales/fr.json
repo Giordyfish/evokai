@@ -33,6 +33,8 @@
     "confirm.empty": "vide",
     "confirm.spokenMore": "et plus, visible sur la carte",
     "confirm.showAll": "Tout afficher",
+    "confirm.hidden": "masqué",
+    "confirm.masked": "Les données personnelles sont masquées",
     "confirm.unknown": "pas encore connu",
     "chart.other": "Autres",
     "channel.confirmTitle": "Avant de continuer, merci de confirmer :",

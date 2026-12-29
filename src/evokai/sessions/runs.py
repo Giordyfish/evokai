@@ -547,7 +547,7 @@ class AgentRunner:
         rs.tools = {s.name: s for s in specs}
         if confirm:
             rs.label = lambda name, args: confirm_card(
-                agent, name, args, app, hide=guard.hide_secrets
+                agent, name, args, app, hide=guard.hide_secrets, mask=guard.card_mask
             )
             rs.locale = locale_of(app)
         if on_event is not None:
