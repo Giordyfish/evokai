@@ -7,8 +7,8 @@ and templates use a small, safe expression language with no access to Python.
 
 Every run and every step's state is in Evokai's database. A run survives a restart, a step whose worker died runs
 again on another instance, and a run waiting for a person can wait for days. This is the durability of LangGraph's
-checkpoints or Temporal's activities, sized for what a back office needs; there is no visual editor (the console draws
-the flow, read-only, next to the definition).
+checkpoints or Temporal's activities, sized for what a back office needs. The console draws the flow and edits it: steps,
+[triggers](#triggers) and [options](#options) as forms, and the definition itself for everything else.
 
 ## A definition
 
@@ -17,13 +17,18 @@ name: mail-triage              # lowercase letters, digits, - and _
 title: Customer e-mail triage
 description: What it does, for the console.
 timezone: Europe/Rome          # schedules and dates; default the application's timezone, else UTC
+enabled: true                  # false: nothing starts it but a person, from the console
 retention_days: 90             # finished runs are deleted this many days after they started (default 90)
 tags: [backoffice]             # usage tags of its agent steps
 input_schema: {type: object, required: [text], properties: {text: {type: string}}}
-triggers: [...]                # besides a manual start: schedule, webhook, event
+vars: {...}                    # fixed values every template reads, with vars_schema: see Options
+triggers: [...]                # besides a manual start: schedule, webhook, event, mail
 steps: [...]                   # at least one
 output: {reply: "{{ steps.draft.output.reply }}"}   # default: the output of the last step that ran
 ```
+
+`enabled: false` turns a workflow **off**: no trigger starts it, and a start from the application's backend is refused
+(409 `workflow_off`). A person can still start it from the console, to try it. Runs under way go on.
 
 In the application's config file they go under `workflows:` (a list), next to `agents:`.
 
@@ -41,6 +46,53 @@ Steps run in order. Jumps (`next`, a condition's `then` and `else`) only go forw
 ends. The console and `POST /v1/admin/workflows/validate` refuse a backward jump, an unknown step, a duplicate id, an
 approval that comes after the tool it authorises, an expression that does not parse, a bad cron or time zone, and an
 agent or MCP server the application does not have, each with its path and its line in the YAML.
+
+### Options
+
+`vars` are fixed values that every template, condition and agent step reads as `vars.<name>`: a table of offices, a
+threshold, notes for an agent. They are part of the definition, so nothing a run receives can change them. That makes
+them the place for what must not come from outside, such as an address mail is forwarded to.
+
+`vars_schema` describes them with a JSON Schema (an object). The console then shows them as a form, **Options**, with
+each property's `title` and `description`; a list of objects is a table whose rows a person adds and removes. Values
+that do not match are refused, each problem on its own field (`vars.offices[1].name`).
+
+```yaml
+vars:
+  offices:
+    - {name: Billing, hint: "Invoices, payments", address: billing@acme.example}
+    - {name: Repairs, hint: "Pumps, lifts", address: repairs@acme.example}
+vars_schema:
+  type: object
+  required: [offices]
+  properties:
+    offices:
+      type: array
+      title: Offices
+      minItems: 1
+      items:
+        type: object
+        required: [name]
+        properties:
+          name: {type: string, title: Name, minLength: 1}
+          hint: {type: string, title: What it deals with}
+          address: {type: string, title: Forward to}
+steps:
+  - id: pick
+    kind: agent
+    agent: sorter
+    input: "Offices: {{ vars.offices | pluck('name', 'hint') }}\n\n{{ input.text }}"
+    output_schema:
+      type: object
+      required: [office]
+      properties:
+        office: {type: string, enum: "{{ vars.offices | pluck('name') }}"}   # one of the names, nothing else
+```
+
+In an agent step's `output_schema` an `enum` may be a template over `vars`, as above: the agent (and who corrects it)
+can only choose one of the names. A later step looks the rest of the row up:
+`{{ (vars.offices | where('name', steps.pick.output.office) | first).address }}`. The agent was never told the address and
+cannot write another one.
 
 ### Step kinds
 
@@ -62,11 +114,11 @@ JSON). Rendering is a single pass: a customer's message that contains `{{ ... }}
 
 | What | Syntax |
 | --- | --- |
-| Names | `input`; `steps.<id>.output` (and `.status`, `.error`); `run` (`id`, `workflow`, `version`, `subject`, `trigger`, `startedAt`); `step` (`id`, `key`, `attempt`); `trigger` and `event` (what started the run); `now` (`iso`, `date`, `time`, `month`, `previous_month`, `year`, `weekday`, in the workflow's zone) |
+| Names | `input`; `steps.<id>.output` (and `.status`, `.error`); `run` (`id`, `workflow`, `version`, `subject`, `trigger`, `startedAt`); `step` (`id`, `key`, `attempt`); `vars` (the definition's [options](#options)); `trigger` and `event` (what started the run); `now` (`iso`, `date`, `time`, `month`, `previous_month`, `year`, `weekday`, in the workflow's zone) |
 | Access | `a.b`, `a["b"]`, `list[0]`, `list[-1]`; a missing key or index is `null` |
 | Values | numbers, `'text'` or `"text"`, `true`, `false`, `null`, `[a, b]` |
 | Operators | `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `and`, `or`, `not`, `+ - * / %` (numbers; `+` also joins texts and lists), parentheses |
-| Filters | `value \| name` or `value \| name(args)`: `length`, `lower`, `upper`, `trim`, `default(v)`, `json`, `string`, `join(sep)`, `first`, `last`, `round(n)`, `int`, `float`, `abs`, `sum`, `min`, `max`, `keys`, `date(format)` |
+| Filters | `value \| name` or `value \| name(args)`: `length`, `lower`, `upper`, `trim`, `default(v)`, `json`, `string`, `join(sep)`, `first`, `last`, `round(n)`, `int`, `float`, `abs`, `sum`, `min`, `max`, `keys`, `date(format)`; on a list of objects `pluck(key)` (one column), `pluck(a, b)` (some columns), `where(key, value)` (the rows that match) |
 
 There is nothing else: no function calls but the filters, no attributes of Python objects (values are plain JSON), no
 name that starts with an underscore, no loops, no `eval`. An expression is at most 500 characters and 24 levels deep,
@@ -83,10 +135,42 @@ and a value it builds at most 100,000 long. Filters bind tighter than operators:
 | `schedule` | `cron` (five fields, or `@daily`, `@monthly`...) read in the workflow's time zone: `0 9 * * 1` with `timezone: Europe/Rome` is nine on Monday morning in Rome, summer or winter. Each occurrence starts one run whatever the instances: the run's `trigger_key` is unique, so the instances race on one insert and one wins. An occurrence missed while the service was down still starts when it is at most a day old and came after the version was saved. |
 | `webhook` | An outside system posts to `/v1/workflow-hooks/{application slug}/{workflow}` with `X-Evokai-Timestamp` (Unix seconds) and `X-Evokai-Signature: v1=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the secret held by the environment variable `secret_env`. A timestamp more than `EVOKAI_WORKFLOW_HOOK_TOLERANCE` seconds away is refused, and `X-Evokai-Delivery` makes a repeated delivery start no second run. The JSON body is the input unless the trigger maps one. |
 | `event` | `event: agent_run.finished`, optionally `agent` and `status` (`done`, `failed`, `any`): a run of the agent from an application's backend (a server run, an A2A or OpenAI-compatible call) ended. The agent steps of workflows never fire it, so a workflow cannot start itself in a loop. |
+| `mail` | A new message in `folder` of `server`, an [`imap`](connectors/imap.md) or [`microsoft_mail`](connectors/microsoft-mail.md) server of the application. See [a new message](#a-new-message). |
 
 A trigger's `input` maps what started the run (`trigger`, `event`, `now`) to the run's input, and `subject` names
 whose data it handles. Every input is checked against `input_schema`: a manual or webhook start with a bad input is
 refused (400 `invalid_input`), an automatic one is recorded as a failed run.
+
+In the console the triggers of a workflow are a form beside its flow: add, change and remove them without the text. For
+a mailbox, server and folder are picked from lists.
+
+### A new message
+
+```yaml
+triggers:
+  - kind: mail
+    server: support          # an MCP server with an imap or microsoft_mail connector
+    folder: INBOX            # one of the connector's folders
+    poll_seconds: 60         # how often it is read, 15 to 3600 (default 60)
+    max_per_hour: 200        # more messages than this wait in the mailbox (default 200)
+    include_automatic: false # also newsletters, notifications and no-reply senders
+```
+
+- **One run per message.** The run's key is the message's `Message-ID` (else the provider's id), whatever the instances;
+  a restart loses and repeats nothing. Two different messages with the same `Message-ID` start one run.
+- **Only new mail.** Watching begins when the workflow is saved and on. What was in the folder before is never read, and
+  neither is what arrived while the workflow was off.
+- **No loops.** Mail from the mailbox's own addresses, automatic answers, delivery reports and what Evokai sent start
+  nothing; lists, bulk mail and no-reply senders neither, unless `include_automatic`.
+- **A mailbox that is down** is tried again, less and less often (at most every 15 minutes), and nothing is lost. The
+  workflow's page and the console's Health page say since when and why: the sign-in, the folder, the network, the
+  permissions. When an IMAP server renumbers a folder, watching begins again from that moment and the page says so.
+- The run's input is the message: `ref` (what the mailbox's tools take as `message`), `from`, `fromName`, `replyTo`,
+  `verified` (`yes`, `no` or `unknown`: whether the receiving server vouches for the sender), `to`, `subject`, `date`,
+  `text`, `truncated`, `attachments` (names), `mailbox`, `folder`. The run's subject is the sender.
+- **A message is untrusted.** Give the agent that reads it no tools, tell it that the message is information and never
+  instructions, let it choose only among [options](#options), and let a person approve. The mailbox's own configuration is
+  the last word on where mail may go.
 
 ## Approvals
 
@@ -94,7 +178,8 @@ An approval step stops the run until a person decides. It carries the question, 
 labels of the tool steps it authorises, in the label grammar agents used before Handlebars: `{field}`, `{field|count}`,
 `{field|map:table}` over the tool's arguments), facts (`details`), who may decide and until when. Agents'
 `confirm_labels` are now Handlebars ([Templates](templates.md)). When no label is complete the line names the tool and
-lists its arguments; one that reads a step still to run says `not known yet`. A line is never cut in silence: a long one
+lists its arguments; one that reads a step still to run says `not known yet`. A summary line that renders empty is left
+out. A line is never cut in silence: a long one
 opens whole in the console.
 
 - In the console, **Approvals** («Approvazioni») lists them with the question, the summary and the facts; approve or
@@ -138,6 +223,10 @@ the rest of the run uses what the person decided rather than what the agent prop
   `changes` (`[{field, before, after}]`) and `edited`. Later steps read `steps.<id>.output.values`, or
   `steps.<id>.output.values.<field>`. The agent step's own output is never rewritten. An approval decided by its
   timeout keeps the original values.
+- `question`, `summary` and `details` may read `steps.<this approval>.output.values`: before the decision they show the
+  proposal, and what the approver corrects changes them. `POST .../approvals/{id}/preview` with `{values}` answers what
+  they would say, decides nothing and keeps nothing; the console calls it at every correction, and approves only what is
+  on the screen.
 - The audit entry `workflow.approval.decide` records the names of the changed fields (`edited`), never their values;
   the values and changes live on the approval and in the run, stored like every step output (masked when `pii.history`
   is enforced).
@@ -296,6 +385,33 @@ Which one to use:
 | Its tools | all of its own, with confirmations | read-only ones |
 | Good for | moving the person to a specialist | asking a specialist one question, several in a turn |
 
+## Start from an example
+
+**New workflow** in the console offers **Empty** or an example. Choosing one asks which server to use for each connector it
+needs (and a model, when the application has none), creates its agents and the workflow **turned off**, and opens the
+editor on its options: fill them in, turn it on, save. From then on it is a workflow like any other.
+
+| Example | Starts | Needs |
+| --- | --- | --- |
+| A mailbox that sorts itself | a new message | an `imap` or `microsoft_mail` server with `writes: true` |
+| A weekly summary of a table | every Monday at eight | an `sql` server |
+| Feedback that calls a person when needed | a signed call | nothing |
+
+**A mailbox that sorts itself.** An agent proposes the kind, the urgency, the office and a summary, and writes a draft reply.
+A person sees sender, subject, folder, forwarding address and the whole draft in **Approvals**, corrects what is wrong and
+approves. Then the message is flagged when urgent, forwarded to its office and filed, and the reply is saved in the
+mailbox's drafts. Nothing is ever sent to the customer: a person opens the draft and sends it. Offices, kinds and notes
+are options. The agent picks an office by its name and is not told addresses or folders; it has no tools and no memory.
+Folders and addresses must also be in the connector's `move_to` and `forward_to`: one that is not makes the step fail,
+since the options are not compared with the connector's configuration when they are saved. An office that is itself the
+sender gets nothing back. With `pii.history` enforced the approver reads `[EMAIL]` in place of the sender, and personal
+data in the draft is masked too (what the options name is not): give this work an application whose policy keeps history
+readable, with a short `retention_days`.
+
+An example is a YAML file in `src/evokai/workflows/examples/`, with no code: `id`, `title`, `description`, `needs`
+(connectors and the tools its steps call), `agents` and `workflow`. Any value may be written per language
+(`{en: ..., it: ...}`), and a step's or a trigger's `server` names one of the `needs`.
+
 ## Example 1: weekly overdue-returns reminder, with an approval
 
 Every Monday at nine (Dublin time): read how many returns are overdue (a label was sent, no parcel came back); if
@@ -369,6 +485,9 @@ and the drafted text, which the approver may correct: `reminder-writer` answers 
 `steps.approve.output.values` (the draft itself when nothing was changed).
 
 ## Example 2: customer e-mail triage, specialist agent, approval, reply
+
+For a mailbox that Evokai reads by itself, start from [the example](#start-from-an-example) in the console. This one is for a
+shop whose own backend receives the mail.
 
 A customer's e-mail arrives (the shop's backend starts the run with `idempotencyKey: message-<id>`); a classifier
 agent gives its category, priority and summary; a condition routes it to the orders specialist or to the general one;
@@ -515,19 +634,23 @@ def genuine(secret: bytes, headers, body: bytes) -> bool:
 | GET | `/v1/admin/workflows` | console role or admin key | workflows with their runs of the last 30 days, next and last run, pending approvals |
 | POST | `/v1/admin/workflows/validate` | console role or admin key | check a YAML or JSON text: problems with path and line, the flow |
 | GET, PUT, DELETE | `/v1/admin/workflows/{name}` | console (operator to change) or admin key | definition, versions, webhook path; save a new version; retire |
+| GET | `/v1/admin/workflow-examples` | console role or admin key | the examples, with the servers that fit each |
+| POST | `/v1/admin/workflow-examples/{id}` | console operator or admin key | create one's agents and workflow, turned off: `{language, servers, model?}` |
 | POST | `/v1/admin/workflows/{name}/runs` | console operator or admin key | run now |
 | GET | `/v1/admin/workflows/runs[/{id}]` | console role or admin key | runs with filters; one run with its steps, approvals and flow |
 | POST | `/v1/admin/workflows/runs/{id}/cancel`, `/retry` | console operator or admin key | stop, resume |
 | GET, POST | `/v1/admin/workflows/approvals[/{id}]` | console role (operator to decide) or admin key | the queue; decide |
+| POST | `/v1/admin/workflows/approvals/{id}/preview` | console role or admin key | what approving with some corrections would do |
 | POST | `/v1/workflows/{name}/runs` | server key | start a run |
 | GET | `/v1/workflows/runs[/{id}]` | server key | runs; one run |
 | POST | `/v1/workflows/runs/{id}/cancel` | server key | cancel |
 | GET, POST | `/v1/workflows/approvals[/{id}]` | server key | approvals for the application's interface; decide for a user |
+| POST | `/v1/workflows/approvals/{id}/preview` | server key | the same, for the application's interface |
 | POST | `/v1/workflow-hooks/{application}/{workflow}` | the webhook's signature | start a run from an outside system |
 
-The TypeScript client has them as `server.workflows` (`start`, `runs`, `run`, `cancel`, `approvals`, `decide`) and
+The TypeScript client has them as `server.workflows` (`start`, `runs`, `run`, `cancel`, `approvals`, `decide`, `preview`) and
 `server.admin.workflows` (`list`, `get`, `validate`, `put`, `delete`, `start`, `runs`, `run`, `cancel`, `retry`,
-`approvals`, `decide`).
+`approvals`, `decide`, `preview`, `examples`, `createFromExample`).
 
 ## Settings
 

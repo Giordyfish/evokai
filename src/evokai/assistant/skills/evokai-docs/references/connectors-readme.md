@@ -10,7 +10,8 @@ itself, enabled by configuration.
 | `openapi` | The GET operations you select from an OpenAPI document | The other selected operations | [openapi.md](openapi.md) |
 | `google_drive` | Search and read files in allowed folders | None | [google-drive.md](google-drive.md) |
 | `microsoft_files` | Search and read files in allowed SharePoint or OneDrive folders | None | [microsoft-files.md](microsoft-files.md) |
-| `imap` | Search and read messages in allowed folders | None (never) | [imap.md](imap.md) |
+| `imap` | Search and read messages in allowed folders | File, flag and forward a message, save a draft reply | [imap.md](imap.md) |
+| `microsoft_mail` | The same for a Microsoft 365 mailbox, as the application | The same | [microsoft-mail.md](microsoft-mail.md) |
 | `microsoft_365` | The connected person's Outlook mail, calendar, OneDrive and SharePoint files | Mail drafts, calendar events | [connections.md](connections.md) |
 | `google_workspace` | The connected person's Gmail, Google Calendar and Drive | Gmail drafts, calendar events | [connections.md](connections.md) |
 
@@ -19,7 +20,7 @@ with their permissions; the others act with the application's own credentials.
 
 ### One credential for everyone
 
-`sql`, `openapi`, `google_drive`, `microsoft_files` and `imap` act with the application's credential, the same for every
+`sql`, `openapi`, `google_drive`, `microsoft_files`, `imap` and `microsoft_mail` act with the application's credential, the same for every
 person who talks to the agent. They do **not** narrow what they return to that person: anyone who may use the agent can
 ask for every row of an allowed table, every allowed operation, every file of an allowed folder, every message of an
 allowed mailbox folder. Give them only data every user of the application may see, or limit them:
