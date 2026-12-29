@@ -23,7 +23,7 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks, masking
+from evokai.gateway import checks, levels, masking
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -243,7 +243,22 @@ class GatewayService:
         kind = format_of(provider)
         restore: masking.Restore | None = None
         if found.mask is not None:
-            masked = masking.mask_request(kind, parsed, found.mask)
+            masked = await self.masked(kind, parsed, found)
+            if masked.unchecked:
+                b = refusal_for(provider, checks.UNCHECKED)
+                if not count:
+                    await self._record(
+                        gw,
+                        person,
+                        provider,
+                        model,
+                        "blocked",
+                        b.status,
+                        size,
+                        t0,
+                        control=b.control,
+                    )
+                return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
             if masked.body is not None:
                 body = masked.body
             if not count:
@@ -305,6 +320,18 @@ class GatewayService:
             )
 
         return Relay(answer, usage, done, transform)
+
+    async def masked(
+        self, kind: str, body: dict[str, Any], found: checks.Checked
+    ) -> masking.Masked:
+        """Mask a checked request (``found.mask``) at its policy's level.
+
+        Returns:
+            The masked request; ``unchecked`` when it must not go.
+        """
+        if found.mask is None:
+            return masking.Masked(None, {}, {})
+        return await masking.mask(kind, body, found.mask, found.level, self.svc.guard.detector)
 
     async def restore_for(
         self,
@@ -503,6 +530,9 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 own=person.own(),
             )
+        level = levels.open_(policy, person.own())
+        # In monitor the level only counts: it must not change a request masked for its secrets.
+        out.level = level if policy.enforced("pii.model") else None
         if count and out.mask is not None and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
@@ -514,13 +544,19 @@ class GatewayService:
                 return out
             if capped := await self._caps(person, settings):
                 return refuse("gateway.cap", capped[0], capped[1])
+        parts = checks.new_parts(body, provider) if text is None else [text]
         if text is None:
-            text = (
-                checks.anthropic_new_text(body)
-                if provider == ANTHROPIC
-                else checks.openai_new_text(body)
-            )
+            text = "\n".join(parts)
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+        personal = None
+        if level is not None:
+            await level.learn(parts, self.svc.guard.detector)
+            personal = level.counts(parts)
+            if level.unchecked and policy.enforced("pii.model"):
+                record("pii.model", "local_model_unavailable", "blocked", {"onError": "closed"})
+                out.block = checks.UNCHECKED
+                out.events += events
+                return out
         out.block = checks.text_checks(
             policy,
             text,
@@ -529,6 +565,7 @@ class GatewayService:
             record=record,
             own=person.own(),
             mask=out.mask is not None,
+            personal=personal,
         )
         if out.block is None and (unread := checks.unread_content(body)):
             # Images and files the checks cannot read, and masking cannot change: recorded.

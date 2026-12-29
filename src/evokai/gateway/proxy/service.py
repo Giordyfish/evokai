@@ -771,7 +771,7 @@ class ProxyService:
             return decision
         restore = None
         if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-            masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+            masked = await self.gws.masked(adapter.masks, found.data, checked)
             if masked.body is not None:
                 decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
             if found.record and not found.count:
@@ -1096,7 +1096,7 @@ class ProxyService:
         if checked.block is None:
             replace = restore = None
             if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-                masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+                masked = await self.gws.masked(adapter.masks, found.data, checked)
                 replace = masked.body
                 notice = None
                 if found.record:

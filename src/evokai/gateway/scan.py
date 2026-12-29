@@ -448,6 +448,27 @@ def _read(
     return [(at[s.start], at[s.end], s.type) for s in found]
 
 
+def split(
+    types: frozenset[str] | set[str], allow: tuple[str, ...] = ()
+) -> Callable[[str], tuple[list[Span], list[Span]]]:
+    """The identifiers of a text whose escapes are read, for the levels (``guard.extras``).
+
+    Returns:
+        A function from a text to (spans to hide, none left as written).
+    """
+
+    def find(t: str) -> tuple[list[Span], list[Span]]:
+        plain = t if t.isascii() else _SIGN.sub("\n", t)
+        data = plain.encode("utf-8", "surrogatepass")
+        found = _spans(data, secrets=False, known=(), pii_types=types, allow=allow)
+        if len(data) != len(plain):
+            at = _offsets(data, [x for a, b, _ in found for x in (a, b)])
+            found = [(at[a], at[b], kind) for a, b, kind in found]
+        return [Span(a, b, kind, t[a:b]) for a, b, kind in found], []
+
+    return find
+
+
 def _offsets(text: str | bytes, at: list[int]) -> dict[int, int]:
     """Positions in characters as positions in UTF-8 bytes, or the other way round.
 
