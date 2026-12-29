@@ -284,7 +284,10 @@ def plain(view: View) -> View:
     return out
 
 
-_JSON_TEXT = re.compile(r"\s*(?:\{\s*(?:[\"'}]|\Z)|\[\s*(?:[\"'{\[\]\d-]|\Z|true|false|null|None))")
+_JSON_OPENS = {
+    "{": ('"', "'", "}"),
+    "[": ('"', "'", "{", "[", "]", "-", "true", "false", "null", "None"),
+}
 
 
 def is_json(text: str) -> bool:
@@ -293,7 +296,13 @@ def is_json(text: str) -> bool:
     Returns:
         True when it starts like one.
     """
-    return _JSON_TEXT.match(text) is not None
+    text = text.lstrip()
+    if text[:1] not in ("{", "["):
+        return False
+    inside = text[1:].lstrip()
+    if not inside or inside.startswith(_JSON_OPENS[text[0]]):
+        return True
+    return text[0] == "[" and inside[0].isdecimal()
 
 
 def readings(text: str) -> list[View]:
