@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -623,23 +624,29 @@ class Vault:
     """Types left as written (``security.pii.allow``)."""
     values: dict[str, str] = field(default_factory=dict)
     """token → value."""
+    _held: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """token → what it stands for (:func:`_same`)."""
 
     def token(self, span: Span) -> str:
         """The token of a value (remembered for :meth:`restore`).
 
+        Two values that differ never share a token, or a tool would get the wrong person's: see
+        :func:`_same`.
+
         Returns:
             ``[TYPE_xxxxxx]``.
         """
-        norm = re.sub(r"\s", "", span.value).upper()
-        digest = hmac.new(self.key, f"{span.type}:{norm}".encode(), hashlib.sha256).hexdigest()
+        key, value = _same(span.type, span.value)
+        digest = hmac.new(
+            self.key, f"{span.type}:{key}".encode("utf-8", "surrogatepass"), hashlib.sha256
+        ).hexdigest()
         label = _LABELS.get(span.type) or _labels(self._declared()).get(span.type, "ID")
         tok = f"[{label}_{digest[:6]}]"
         for at in range(0, len(digest) - 5, 6):
             # Six digits meet by chance among a few thousand values: a token another value of
             # this vault already has is never reused, or its value would come back in its place.
             tok = f"[{label}_{digest[at : at + 6]}]"
-            held = self.values.get(tok)
-            if held is None or re.sub(r"\s", "", held).upper() == norm:
+            if self._held.setdefault(tok, (span.type, value)) == (span.type, value):
                 break
         self.values[tok] = span.value
         return tok
@@ -666,6 +673,27 @@ class Vault:
             return text
         return _TOKEN.sub(lambda m: self.values.get(m.group(0), m.group(0)), text)
 
+    def _restore_json(self, text: str) -> str:
+        """Put the values back in a text that may be JSON.
+
+        Returns:
+            The text; in JSON a line end or a quote of a value is written escaped, so that it is
+            still JSON.
+        """
+        out = self.restore(text)
+        if out != text and _ESCAPABLE.search(out):
+            try:
+                json.loads(text)
+            except ValueError:
+                return out
+            return _TOKEN.sub(
+                lambda m: json.dumps(self.values.get(m.group(0), m.group(0)), ensure_ascii=False)[
+                    1:-1
+                ],
+                text,
+            )
+        return out
+
     def restore_any(self, value: Any) -> Any:
         """Put values back everywhere in a JSON-like value (tool arguments, structured output).
 
@@ -673,12 +701,53 @@ class Vault:
             The value with real values in its strings.
         """
         if isinstance(value, str):
-            return self.restore(value)
+            return (
+                self._restore_json(value)
+                if value.lstrip()[:1] in ("{", "[")
+                else (self.restore(value))
+            )
         if isinstance(value, list):
             return [self.restore_any(v) for v in value]
         if isinstance(value, dict):
-            return {k: self.restore_any(v) for k, v in value.items()}
+            return {
+                self.restore(k) if isinstance(k, str) else k: self.restore_any(v)
+                for k, v in value.items()
+            }
         return value
+
+
+_ESCAPABLE = re.compile(r"[\x00-\x1f\"\\]")
+_WRITTEN_ALIKE = frozenset({"person_name", "address", "place", "organization"})
+
+
+def _same(kind: str, value: str) -> tuple[str, str]:
+    """What makes two values one.
+
+    An identifier with a fixed format is one whatever its spaces and case. A name or an address is
+    one whatever its case («ROSSI» in a table is the «Rossi» of a message), but its words count:
+    «Anna Maria Rossi» is not «Annamaria Rossi». Every other value (a password, a code, an
+    application's own identifier) is one only as it is written.
+
+    Returns:
+        (what its token is made from, what it is compared by): they differ only for an
+        application's own identifiers, whose tokens stay what they always were.
+    """
+    joined = re.sub(r"\s", "", value).upper()
+    if kind in PII_TYPES:
+        return joined, joined
+    if kind in _WRITTEN_ALIKE:
+        words = " ".join(value.split()).lower()
+        return words, words
+    return (value, value) if kind in EXTRA_LABELS else (joined, re.sub(r"\s", "", value))
+
+
+def placeholders(text: str) -> list[tuple[int, int]]:
+    """Where the placeholders of a vault are in a text.
+
+    Returns:
+        (start, end) of each.
+    """
+    return [m.span() for m in _TOKEN.finditer(text)]
 
 
 def transform_any(value: Any, fn: Any) -> Any:

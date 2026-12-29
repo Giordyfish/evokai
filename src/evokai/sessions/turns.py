@@ -702,7 +702,7 @@ class TurnEngine:
                 cleaned = files_.clip(await guard.untrusted(p.text, f"attachment:{p.name}"))
                 # A PDF goes as its text when the scan removed something, or when it holds
                 # personal data the policy protects towards the model (the file cannot be masked).
-                await guard.learn([(cleaned, None, None)])
+                await guard.learn([(cleaned, None, ())])
                 protects = guard.policy.enforced("pii.model") and guard.has_pii(cleaned)
                 if not p.native or cleaned != p.text or protects:
                     p.native = False

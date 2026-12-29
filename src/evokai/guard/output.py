@@ -439,6 +439,9 @@ class OutputFilter:
             found = identifiers.find(buf, r.pii_types, r.pii_declared, r.pii_allow)
             found += identifiers.allowed(buf, r.pii_allow, r.pii_declared, r.pii_types)
             spans += [(s.start, s.end) for s in found]
+        if r.vault is not None:
+            # A placeholder cut in two would be shown as it is instead of its value.
+            spans += identifiers.placeholders(buf)
         if r.links:
             spans += [(x.start, x.end) for x in content.links(buf)]
         for start, end in spans:

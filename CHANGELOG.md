@@ -69,6 +69,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   missing field, no label at all) the card lists the call's arguments, with secrets hidden. Workflow approvals no longer cut
   their lines at 500 characters, and an argument that reads a step still to run says so.
 - Two different values can no longer share a placeholder when a conversation holds thousands of them.
+- A placeholder at the start of a streamed answer could be shown to the person in place of its value.
+- A placeholder the model uses as the name of a tool's argument gets its value back too.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.
 

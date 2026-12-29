@@ -15,18 +15,22 @@ Three sources, each deterministic:
 
 The ``strong`` level adds a local model on free text (:mod:`evokai.guard.detector`). Its findings
 are learned values too, so the text that goes out is always written here, in one place.
+
+Every source reads a text as it reads, with its escapes decoded (:mod:`evokai.guard.written`), and
+gives positions in the text as it is written.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from itertools import pairwise
 
 from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
+from evokai.guard.written import DEPTH, View, is_json, plain, readings, unescaped
 
 OPT_IN = frozenset({"place", "attribute", "organization"})
 """Types looked for only when ``pii.model.types`` names them: hiding every city, age or company
@@ -479,7 +483,8 @@ class Fields:
         """The type of a field's values.
 
         Returns:
-            The type, or None for a field that is not looked at.
+            The type, :data:`NONE` for a field declared as left alone, or None for a field that is
+            not looked at.
         """
         at = (tool or "", name)
         if at not in self._cache:
@@ -493,58 +498,144 @@ class Fields:
             return None
         for of_tool, pattern, kind in self._rules:
             if fnmatchcase(tool, of_tool) and fnmatchcase(key, pattern):
-                return None if kind == NONE else kind
+                return kind
         kind = DEFAULT_FIELDS.get(key)
         return kind if kind in self._types else None
 
-    def find(self, text: str, tool: str | None = None) -> list[Span]:
+    def under(self, path: Sequence[str], tool: str | None = None) -> tuple[str | None, bool]:
+        """The type of a value by the names it is under, the nearest first.
+
+        Returns:
+            (type or None, whether the value is worth looking for elsewhere: see :func:`_telling`).
+        """
+        for n, name in enumerate(path):
+            if kind := self.type_of(name, tool):
+                return (None, False) if kind == NONE else (kind, not n or _telling(kind, path[0]))
+        return None, False
+
+    def find(self, text: str, tool: str | None = None) -> list[Found]:
         """The values of the fields in a text: JSON, tables, ``Key: value``.
 
         The text is scanned, never parsed: a tool result cut at its limit is no longer valid JSON
         and its fields must be found all the same.
 
         Returns:
-            The spans; ``value`` is the decoded value (JSON escapes resolved).
+            (span, whether to look for the value elsewhere too).
         """
-        out: list[Span] = []
-        for pattern, item in ((_JSON, _JSON_ITEM), (_PYTHON, _PYTHON_ITEM)):
+        out: list[Found] = []
+        view = View(text)
+        self._scan(view, tool, DEPTH, out)
+        if not is_json(text):
+            for inner in readings(text)[1:]:
+                self._scan(inner, tool, 0, out)
+        return out
+
+    def _scan(self, view: View, tool: str | None, depth: int, out: list[Found]) -> None:
+        text = view.text
+        for pattern in (_JSON, _PYTHON):
+            read = 0
             for m in pattern.finditer(text):
-                if not (kind := self.type_of(m.group(1), tool)):
+                kind = self.type_of(_read(view.part(*m.span(1))), tool)
+                if not kind or kind == NONE:
                     continue
-                if m.group(2) == "[":
-                    at = m.end()
-                    while i := item.match(text, at):
-                        out += _value(text, i.start(1), i.end(1), kind)
-                        at = i.end()
+                if m.group(2) in ("[", "{"):
+                    # Each part of a value that is itself an object or a list, once.
+                    if m.start() >= read:
+                        read = self._inside(view, m.start(2), kind, tool, out)
                 else:
-                    out += _value(text, m.start(2), m.end(2), kind)
+                    out += [(s, True) for s in _value(view, *m.span(2), kind)]
         for names, rows, _where in tables(text):
             kinds = [self.type_of(n, tool) for n in names]
-            if any(kinds):
+            if any(k and k != NONE for k in kinds):
                 for row in rows:
                     for kind, (a, b) in zip(kinds, row, strict=False):
-                        if kind:
-                            out += _value(text, a, b, kind)
+                        if kind and kind != NONE:
+                            out += [(s, True) for s in _value(view, a, b, kind, cell=True)]
         for m in _LINE.finditer(text):
-            if kind := self.type_of(m.group(1), tool):
+            kind = self.type_of(m.group(1), tool)
+            if kind and kind != NONE:
                 end = _LINE_END.search(text, m.end())
-                out += _value(text, m.end(), end.start() if end else len(text), kind)
-        return out
+                stop = end.start() if end else len(text)
+                out += [(s, True) for s in _value(view, m.end(), stop, kind)]
+        if depth and '"' in text:
+            # A string may hold JSON, a table or lines of its own.
+            for m in _STRING.finditer(text):
+                inside = m.group(1)
+                if "\\" in inside or ": " in inside:
+                    self._scan(unescaped(view.part(*m.span(1))), tool, depth - 1, out)
+
+    def _inside(self, view: View, at: int, kind: str, tool: str | None, out: list[Found]) -> int:
+        """The values of a field that holds an object or a list, down to its end.
+
+        Returns:
+            Where it ends.
+        """
+        text = view.text
+        stack: list[tuple[str, bool]] = []  # the type of what is inside, and is it a list
+        name = ""
+        own: str | None = None
+        """The type the name just read has of its own."""
+        for m in _PART.finditer(text, at):
+            part = m.group(0)
+            if part in "{[":
+                stack.append((own or (stack[-1][0] if stack else kind), part == "["))
+                own = None
+            elif part in "}]":
+                stack.pop()
+                if not stack:
+                    return m.end()
+                own = None
+            elif m.group("colon"):
+                name = _read(view.part(m.start() + 1, m.start("colon") - 1))
+                own = self.type_of(name, tool)
+            else:
+                above, listed = stack[-1]
+                of = own or above
+                number = part[0] not in "\"'"
+                if of != NONE and (own or listed or not number):
+                    known = bool(own) or (listed and len(stack) == 1) or _telling(of, name)
+                    out += [(s, known) for s in _value(view, *m.span(), of)]
+                own = None
+        return len(text)
+
+
+Found = tuple[Span, bool]
+_STREET = re.compile(r"street|address|indirizzo|\bvia\b", re.I)
+_NAMING = re.compile(r"name|nome|nominativo|first|last|given|family", re.I)
+
+
+def _telling(kind: str, name: str) -> bool:
+    """Whether a value inside a declared object says enough to be looked for elsewhere.
+
+    ``{"customer": {"name": "Olivia Marsh", "status": "active"}}``: both are hidden there, the
+    word «active» is not hidden in the rest of the conversation.
+
+    Returns:
+        False for a value hidden only where it is.
+    """
+    return kind not in ("person_name", "address") or bool(
+        _NAMING.search(name) if kind == "person_name" else _STREET.search(name)
+    )
+
+
+def _read(view: View) -> str:
+    return unescaped(view).text
 
 
 def _pair(q: str) -> re.Pattern[str]:
     return re.compile(
-        rf"{q}((?:[^{q}\\\n]|\\.){{1,80}}){q}\s*:\s*({q}(?:[^{q}\\]|\\.)*(?:{q}|\Z)|-?\d[\d.]*|\[)",
+        rf"{q}((?:[^{q}\\\n]|\\.){{1,80}}){q}\s*:\s*"
+        rf"({q}(?:[^{q}\\]|\\.)*(?:{q}|\Z)|-?\d[\d.]*|[\[{{])",
         re.S,
     )
 
 
-def _items(q: str) -> re.Pattern[str]:
-    return re.compile(rf"\s*({q}(?:[^{q}\\]|\\.)*(?:{q}|\Z))\s*,?", re.S)
-
-
 _JSON, _PYTHON = _pair('"'), _pair("'")
-_JSON_ITEM, _PYTHON_ITEM = _items('"'), _items("'")
+_PART = re.compile(
+    r"(?:\"(?:[^\"\\]|\\.)*(?:\"|\Z)|'(?:[^'\\]|\\.)*(?:'|\Z))(?P<colon>\s*:)?|[{}\[\]]"
+    r"|-?\d[\d.]*",
+    re.S,
+)
 _LINE = re.compile(
     r"(?:^|(?<=[\n,;|(]))[ \t>*#-]{0,20}([^\W\d_][^:\n,;|(){}\[\]\"']{0,48}?)"
     r"[ \t]{0,3}\*{0,2}:\*{0,2}[ \t]"
@@ -552,33 +643,41 @@ _LINE = re.compile(
 _LINE_END = re.compile(r"[\n;|]|,(?=[ \t]*[^\W\d_][^:\n,;|]{0,40}:[ \t])|\Z")
 
 
-def _value(text: str, start: int, end: int, kind: str) -> list[Span]:
+def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -> list[Span]:
     """The span of a field's value without its quotes and decoration.
+
+    Args:
+        view: The text.
+        start: Where the value starts.
+        end: Where it ends.
+        kind: Its type.
+        cell: A cell of a table: a quote in its quotes is written twice.
 
     Returns:
         One span, or none for an empty value.
     """
-    raw = text[start:end]
+    raw = view.text[start:end]
+    if cell:
+        start += len(raw) - len(raw.lstrip())
+        end = max(start, end - len(raw) + len(raw.rstrip()))
+        raw = view.text[start:end]
     if raw[:1] in ('"', "'"):
         start += 1
         end -= 1 if len(raw) > 1 and raw[-1] == raw[0] else 0
+        view = view.part(start, end)
+        view = view.decoded(_TWICE, lambda q: q[0]) if cell else unescaped(view)
+        start, end = 0, len(view.text)
+    text = view.text
     while start < end and (text[start].isspace() or text[start] in "*_`"):
         start += 1
     while end > start and (text[end - 1].isspace() or text[end - 1] in "*_`"):
         end -= 1
-    raw = text[start:end]
-    if raw.casefold() in _EMPTY:
+    if text[start:end].casefold() in _EMPTY:
         return []
-    return [Span(start, end, kind, _decoded(raw))]
+    return [view.span(start, end, kind)]
 
 
-def _decoded(raw: str) -> str:
-    if "\\" not in raw:
-        return raw
-    try:
-        return str(json.loads(f'"{raw}"'))
-    except ValueError:
-        return raw
+_TWICE = re.compile(r'""')
 
 
 Cells = list[tuple[int, int]]
@@ -663,7 +762,7 @@ def _reads_as_text(value: str, least: int = 5) -> bool:
     return len(value) >= 20 and len(_WORDS.findall(value)) >= least
 
 
-def free_text(text: str) -> tuple[list[str], bool]:
+def free_text(text: str) -> list[View]:
     """The parts of a text written in sentences.
 
     Tables and JSON are data: their columns are covered by the declared fields, and a model that
@@ -671,58 +770,55 @@ def free_text(text: str) -> tuple[list[str], bool]:
     (a note, a message) are read as text.
 
     Returns:
-        The parts, and whether the first is the whole text as it is.
+        The parts, each knowing where it is.
     """
+    return _free(View(text), DEPTH)
+
+
+def _free(view: View, depth: int) -> list[View]:
+    text = view.text
     if not _WORDS.search(text):
-        return [], False
+        return []
     pairs = len(_JSON.findall(text[:4_000]))
-    if pairs >= 3 or (text.lstrip()[:1] in ("{", "[") and '"' in text):
-        strings = [m.group(1) for m in _STRING.finditer(text)]
-        return [v for s in strings if _reads_as_text(v := _decoded(s))], False
-    taken: list[tuple[int, int]] = []
-    parts: list[str] = []
-    for _names, rows, where in tables(text):
-        taken.append(where)
-        parts += [v for row in rows for a, b in row if _reads_as_text(v := text[a:b].strip(' "'))]
-    if not taken:
-        return [text], True
+    if depth and (pairs >= 3 or (text.lstrip()[:1] in ("{", "[") and '"' in text)):
+        out: list[View] = []
+        for m in _STRING.finditer(text):
+            part = unescaped(view.part(*m.span(1)))
+            if _data(part.text):
+                out += _free(part, depth - 1)
+            elif _reads_as_text(part.text):
+                out.append(plain(part))
+        return out
+    parts: list[View] = []
     at = 0
-    for a, b in taken:
-        if _WORDS.search(text[at:a]):
-            parts.append(text[at:a])
+    for _names, rows, (a, b) in tables(text):
+        parts.append(view.part(at, a))
+        parts += [c for row in rows for x, y in row if _reads_as_text((c := view.part(x, y)).text)]
         at = b
-    if _WORDS.search(text[at:]):
-        parts.append(text[at:])
-    return parts, False
+    parts.append(view.part(at, len(text)) if at else view)
+    out = []
+    for part in parts:
+        inner = part
+        for _ in range(DEPTH):
+            inner = unescaped(inner)
+        if _WORDS.search(inner.text):
+            out.append(plain(inner))
+    return out
+
+
+def _data(text: str) -> bool:
+    return is_json(text) and '"' in text
 
 
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)(?:"|\Z)', re.S)
-_ESCAPED = re.compile(
-    r"\\u(00[a-fA-F][0-9a-fA-F]|0[1-9a-fA-F][0-9a-fA-F]{2}|[1-9a-cA-CeE][0-9a-fA-F]{3})"
-)
-
-
-def readable(text: str) -> str:
-    r"""A text with the letters JSON escaped (``Nicol\u00f2``) written as letters.
-
-    Many servers answer in ASCII-only JSON: a name written once with its accent and once escaped
-    would be two values. Only letters and signs beyond ASCII change, never a quote or a control
-    character, so JSON stays valid.
-
-    Returns:
-        The text.
-    """
-    if "\\u" not in text:
-        return text
-    return _ESCAPED.sub(
-        lambda m: m.group(0) if text[: m.start()][-1:] == "\\" else chr(int(m.group(1), 16)), text
-    )
-
 
 # learned values
 
-_TOKEN = re.compile(r"\w+")
+_TOKEN = re.compile(r"[^\W_]+")
+"""A word: a name in a file's name (``Olivia_Marsh.pdf``) or between ``_`` marks is still one."""
 _APART = re.compile(r"[|\";\t{}\[\]]")
+_LONGEST = 40
+"""Words of the longest value looked for elsewhere."""
 _TITLES = frozenset(
     "sig sigra signor signora signore dott dottssa dottor dottoressa dr avv avvocato ing geom rag "
     "mr mrs ms miss mister famiglia eredi".split()
@@ -734,35 +830,49 @@ _COMPANY = frozenset(
 _PARTICLES = frozenset("de di del della dello da dal van von der la lo le".split())
 
 
-@dataclass(frozen=True)
-class _Entry:
-    words: tuple[str, ...]
+@dataclass
+class _Word:
+    """A single word that is a value."""
+
     type: str
-    exact: str = ""
-    """A single word matches as it was written, or wherever it starts with a capital: «Rosa»
-    learned as a name leaves the colour «rosa» alone."""
+    exact: set[str] = field(default_factory=set)
+    """It matches as it was written, or wherever it starts with a capital: «Rosa» learned as a
+    name leaves the colour «rosa» alone."""
 
 
 @dataclass
 class Learned:
     """The values found so far in a turn, looked for in every text as whole words.
 
-    An index by first word makes the search linear in the text however many values there are (a
-    table of customers holds thousands).
+    Values are looked up by their words: the search is linear in the text however many values
+    there are and however alike they start (a table of customers holds thousands of streets).
     """
 
-    index: dict[str, list[_Entry]] = field(default_factory=dict)
-    seen: set[tuple[str, tuple[str, ...], str]] = field(default_factory=set)
-
-    @property
-    def version(self) -> int:
-        """Grows with each value learned."""
-        return len(self.seen)
+    single: dict[str, _Word] = field(default_factory=dict)
+    several: dict[tuple[str, ...], str] = field(default_factory=dict)
+    sizes: dict[str, list[int]] = field(default_factory=dict)
+    """How many words the values that start with a word have, the longest first."""
+    signs: dict[str, dict[tuple[int, int], dict[str, str]]] = field(default_factory=dict)
+    """The values that are more than their words (a password, with its signs): by first word, then
+    (where it is in the value, how long the value is), the value as it is written and its type."""
 
     def add(self, kind: str, value: str) -> None:
         """Remember a value (too short or too common a shape is not: see :func:`_distinct`)."""
-        words = _TOKEN.findall(value)
-        if not words or len(words) > 12:
+        # A sign in a password may look like an encoded character: both readings are the value.
+        for form in {value.strip(), plain(View(value)).text.strip()}:
+            at = [m.span() for m in _TOKEN.finditer(form)]
+            if at and (len(form) >= 8 or _distinct([form[a:b] for a, b in at])):
+                self._add(kind, form, at)
+
+    def _add(self, kind: str, value: str, at: list[tuple[int, int]]) -> None:
+        words = [value[a:b] for a, b in at]
+        whole = kind in ("person_name", "address") or (at[0][0], at[-1][1]) == (0, len(value))
+        close = all(self._close(value, a[1], b[0]) for a, b in pairwise(at))
+        if not whole or not close or len(words) > _LONGEST:
+            # Its words alone would not find it, or not whole.
+            sizes = self.signs.setdefault(words[0], {})
+            sizes.setdefault((at[0][0], len(value)), {})[value] = kind
+        if len(words) > _LONGEST:
             return
         if kind == "person_name":
             while words and words[0].casefold() in _TITLES:
@@ -782,50 +892,85 @@ class Learned:
 
     def _put(self, kind: str, words: list[str], *, capital: bool = False) -> None:
         low = tuple(w.casefold() for w in words)
-        exact = words[0] if len(words) == 1 and not capital else ""
-        if (kind, low, exact) in self.seen:
+        if len(low) == 1:
+            word = self.single.setdefault(low[0], _Word(kind))
+            if not capital:
+                word.exact.add(words[0])
             return
-        self.seen.add((kind, low, exact))
-        entries = self.index.setdefault(low[0], [])
-        entries.append(_Entry(low, kind, exact))
-        entries.sort(key=lambda e: -len(e.words))
+        if low in self.several:
+            return
+        self.several[low] = kind
+        sizes = self.sizes.setdefault(low[0], [])
+        if len(low) not in sizes:
+            sizes.append(len(low))
+            sizes.sort(reverse=True)
 
-    def find(self, text: str) -> list[Span]:
-        """Every learned value in a text, the longest at each place.
+    def find(self, view: View) -> list[Span]:
+        """Every learned value in a text, the longest at each word.
 
         Returns:
             The spans.
         """
-        if not self.index:
+        if not self.single and not self.several and not self.signs:
             return []
+        text = view.text
         words = [(m.start(), m.end()) for m in _TOKEN.finditer(text)]
+        low = [text[a:b].casefold() for a, b in words]
         out: list[Span] = []
-        i = 0
-        while i < len(words):
-            a, b = words[i]
-            size = 0
-            for e in self.index.get(text[a:b].casefold(), ()):
-                if self._holds(e, text, words, i):
-                    size = len(e.words)
-                    end = words[i + size - 1][1]
-                    out.append(Span(a, end, e.type, text[a:end]))
-                    break
-            i += size or 1
+        upto = 0
+        joined = 0
+        """The word before which the run of close words starting at ``i`` ends."""
+        for i, first in enumerate(low):
+            kind, size = None, 1
+            if self.signs and (known := self.signs.get(text[slice(*words[i])])):
+                for (before, length), values in known.items():
+                    start = words[i][0] - before
+                    if start >= 0 and (of := values.get(text[start : start + length])):
+                        out.append(view.span(start, start + length, of))
+            if sizes := self.sizes.get(first):
+                joined = max(joined, i + 1)
+                while (
+                    joined < len(words)
+                    and joined - i < sizes[0]
+                    and self._close(text, words[joined - 1][1], words[joined][0])
+                ):
+                    joined += 1
+                for n in sizes:
+                    if i + n <= joined and (kind := self.several.get(tuple(low[i : i + n]))):
+                        size = n
+                        break
+            a = words[i][0]
+            if kind is None and (one := self.single.get(first)) is not None:
+                word = text[slice(*words[i])]
+                if word in one.exact or word[:1].isupper() or word[:1].isdigit():
+                    kind = one.type
+            end = words[i + size - 1][1]
+            if kind is not None and end > upto:
+                if a < upto:
+                    # It starts inside the value before it: what is left of it.
+                    a = next(x for x, _ in words[i:] if x >= upto)
+                out.append(view.span(a, end, kind))
+                upto = end
         return out
 
     @staticmethod
-    def _holds(e: _Entry, text: str, words: list[tuple[int, int]], i: int) -> bool:
-        if len(e.words) == 1:
-            word = text[slice(*words[i])]
-            return word == e.exact or word[:1].isupper() or word[:1].isdigit()
-        if i + len(e.words) > len(words):
-            return False
-        for n, want in enumerate(e.words[1:], 1):
-            a, b = words[i + n]
-            gap = text[words[i + n - 1][1] : a]
-            if text[a:b].casefold() != want or len(gap) > 3 or _APART.search(gap):
-                return False
-        return True
+    def _close(text: str, a: int, b: int) -> bool:
+        """Whether two words may be of one value: a line end, a comma, a mark between them.
+
+        Returns:
+            False for a cell's border, a quote or a longer stretch.
+        """
+        gap = text[a:b]
+        return b - a <= 1 or (
+            b - a <= 60 and len(gap.translate(_MARKS)) <= 3 and _APART.search(gap) is None
+        )
+
+
+_MARKS = {ord(c): None for c in " \n\r\xa0*_`~\\"}
+
+
+def _words(value: str) -> list[str]:
+    return _TOKEN.findall(plain(View(value)).text)
 
 
 def _distinct(words: list[str]) -> bool:
@@ -843,16 +988,26 @@ def _distinct(words: list[str]) -> bool:
 # one text, all sources
 
 
-def merge(text: str, base: list[Span], kept: list[Span], extra: Iterable[Span]) -> list[Span]:
+def merge(
+    text: str, base: list[Span], kept: list[Span], extra: Iterable[Span], view: View | None = None
+) -> list[Span]:
     """The built-in spans, then what the extra ones add where nothing is covered yet.
 
     An allowed value (``kept``) stays as written and a built-in identifier keeps its type; an
     extra span that runs over one of them gives its remaining pieces, so that nothing found is
     left half visible. Earlier extras win over later ones.
 
+    Args:
+        text: The text.
+        base: The built-in spans.
+        kept: The allowed ones.
+        extra: The others.
+        view: The text with its escapes decoded: a piece never starts in the middle of one.
+
     Returns:
         Spans in text order, without overlaps.
     """
+    view = view or View(text)
     covered = bytearray(len(text))
     for s in [*base, *kept]:
         covered[s.start : s.end] = b"\x01" * (s.end - s.start)
@@ -865,18 +1020,36 @@ def merge(text: str, base: list[Span], kept: list[Span], extra: Iterable[Span]) 
             if (a, b) == (s.start, s.end):
                 out.append(s)
                 break
-            while a < b and not text[a].isalnum():
-                a += 1
-            while b > a and not text[b - 1].isalnum():
-                b -= 1
-            if a < b:
-                out.append(Span(a, b, s.type, text[a:b]))
+            x, y = view.here(a), view.here(b)
+            while x < y and not view.text[x].isalnum():
+                x += 1
+            while y > x and not view.text[y - 1].isalnum():
+                y -= 1
+            if x < y:
+                out.append(view.span(x, y, s.type))
         covered[s.start : s.end] = b"\x01" * (s.end - s.start)
     return sorted(out, key=lambda s: s.start)
 
 
 def _plain(value: str) -> str:
-    return " ".join(_TOKEN.findall(value)).casefold()
+    return " ".join(_words(value)).casefold()
+
+
+Split = Callable[[str], tuple[list[Span], list[Span]]]
+"""What finds the built-in types in a text: (spans to hide, allowed spans)."""
+
+
+@dataclass(frozen=True)
+class _Own:
+    """What a text holds by itself, whatever else the turn has learned."""
+
+    views: list[View]
+    """The text as it can be read (:func:`~evokai.guard.written.readings`), then without
+    entities."""
+    inner: list[View]
+    """Of each view, the next one decoded (itself for the last)."""
+    fields: list[Found]
+    rules: list[Span]
 
 
 @dataclass
@@ -900,8 +1073,8 @@ class Extras:
     unchecked: set[str] = field(default_factory=set)
     """Texts it could not read."""
     positions: dict[str, list[Span]] = field(default_factory=dict)
-    """What it found, by text, where the text is read whole."""
-    _found: dict[tuple[str, str], tuple[list[Span], list[Span]]] = field(default_factory=dict)
+    """What it found, by text, where it found it."""
+    _found: dict[tuple[str, str], _Own] = field(default_factory=dict)
     fields: Fields = field(init=False)
     wanted: frozenset[str] = field(init=False)
     """Every type the rules and the local model may return."""
@@ -913,62 +1086,118 @@ class Extras:
         declared = {k: v for k, v in (self.declared_fields or {}).items() if v not in self.allow}
         self.fields = Fields(declared, self.types - self.allow)
 
-    def _own(self, text: str, tool: str | None) -> tuple[list[Span], list[Span]]:
+    def _own(self, text: str, tool: str | None) -> _Own:
         """What the fields and the rules find in a text (kept: a turn re-sends its history).
 
         Returns:
-            (spans of the fields, spans of the rules).
+            What was found, and the views of the text.
         """
         at = (tool or "", text)
         if at not in self._found:
-            self._found[at] = (self.fields.find(text, tool), by_rules(text, self.wanted))
+            views, inner = [], []
+            chain = readings(text)
+            for n, view in enumerate(chain):
+                after = chain[min(n + 1, len(chain) - 1)]
+                shown = plain(view)
+                views += [view] if shown is view else [view, shown]
+                inner += [after] if shown is view else [after, shown]
+            own = _Own(views, inner, self.fields.find(text, tool), [])
+            for view, after in zip(views, inner, strict=True):
+                own.rules.extend(_clipped(view, after, by_rules(view.text, self.wanted)))
+            self._found[at] = own
         return self._found[at]
 
-    def _argument(self, text: str, tool: str | None, key: str | None) -> list[Span]:
+    def _argument(self, text: str, tool: str | None, key: Sequence[str]) -> list[Found]:
         """The whole text when it is the value of a declared field (a tool's argument).
 
         Returns:
             One span or none.
         """
-        kind = self.fields.type_of(key, tool) if key else None
-        return _value(text, 0, len(text), kind) if kind else []
+        kind, known = self.fields.under(key, tool)
+        return [(s, known) for s in _value(View(text), 0, len(text), kind)] if kind else []
 
-    def note(self, text: str, tool: str | None = None, key: str | None = None) -> None:
+    def note(self, text: str, tool: str | None = None, key: Sequence[str] = ()) -> None:
         """Learn what the fields and the rules find in a text."""
-        fields, rules = self._own(text, tool)
-        for s in [*self._argument(text, tool, key), *fields, *rules]:
+        own = self._own(text, tool)
+        for s, known in [*self._argument(text, tool, key), *own.fields]:
+            if known and s.type not in NOT_LEARNED:
+                self.learned.add(s.type, s.value)
+        for s in own.rules:
             if s.type not in NOT_LEARNED:
                 self.learned.add(s.type, s.value)
 
-    def model_found(self, spans: list[Span], text: str | None = None) -> None:
-        """Learn what the local model found.
+    def model_found(self, text: str, part: View, hits: Iterable[tuple[int, int, str]]) -> None:
+        """Learn what the local model found in a part of a text, and hide it there.
 
         Args:
-            spans: Its findings.
-            text: The text, when it was read whole: short values, never learned, are hidden there.
+            text: The text.
+            part: The part it read (:func:`free_text`).
+            hits: (start, end, type) in the part.
         """
-        spans = [
-            s
-            for s in spans
-            if s.type in self.wanted and (s.type != "address" or any(c.isalpha() for c in s.value))
-        ]
-        for s in spans:
+        for a, b, kind in hits:
+            s = part.span(a, b, kind)
+            if kind not in self.wanted or (
+                kind == "address" and not any(c.isalpha() for c in s.value)
+            ):
+                continue
+            self.positions.setdefault(text, []).append(s)
             # One word read as a sensitive fact («Gas») is most often a mistake: hidden where it
             # was read, not in the whole conversation.
-            if s.type not in NOT_LEARNED and (s.type != "sensitive" or " " in s.value.strip()):
-                self.learned.add(s.type, s.value)
-        if text is not None:
-            self.positions[text] = spans
+            if kind not in NOT_LEARNED and (kind != "sensitive" or " " in s.value.strip()):
+                self.learned.add(kind, s.value)
 
-    def find(self, text: str, tool: str | None = None, key: str | None = None) -> list[Span]:
+    def spans(
+        self, text: str, split: Split, tool: str | None = None, key: Sequence[str] = ()
+    ) -> list[Span]:
+        """Everything ``pii.model`` hides in a text at this level.
+
+        Args:
+            text: The text.
+            split: What finds the built-in types.
+            tool: The tool it comes from.
+            key: The names it is the value of, the nearest first (a tool's argument).
+
+        Returns:
+            Spans in text order, without overlaps.
+        """
+        own = self._own(text, tool)
+        base: list[Span] = []
+        kept: list[Span] = []
+        others: list[Span] = []
+        for n, (view, after) in enumerate(zip(own.views, own.inner, strict=True)):
+            hide, allowed = split(view.text)
+            (base if not n else others).extend(_clipped(view, after, hide))
+            kept += _clipped(view, after, allowed)
+        extra = [*others, *self.find(text, tool, key)]
+        return merge(text, base, kept, extra, own.views[-1])
+
+    def find(self, text: str, tool: str | None = None, key: Sequence[str] = ()) -> list[Span]:
         """Every extra span of a text, the ones that win first (overlaps included).
 
         Returns:
             The spans: the fields' first, then the longest.
         """
         if whole := self._argument(text, tool, key):
-            return whole
-        fields, rules = self._own(text, tool)
-        rest = [*rules, *self.positions.get(text, ()), *self.learned.find(text)]
-        rest = [s for s in rest if _plain(s.value) not in self._keep]
-        return [*fields, *sorted(rest, key=lambda s: s.start - s.end)]
+            return [s for s, _known in whole]
+        own = self._own(text, tool)
+        rest = [*own.rules, *self.positions.get(text, ())]
+        for view in own.views:
+            rest += self.learned.find(view)
+        if self._keep:
+            rest = [s for s in rest if _plain(s.value) not in self._keep]
+        rest.sort(key=lambda s: s.start - s.end)
+        return [*(s for s, _known in own.fields), *rest]
+
+
+def _clipped(view: View, after: View, spans: list[Span]) -> list[Span]:
+    """Spans of a view as spans of the text as it is written.
+
+    Returns:
+        The spans, without the half of an escape they may start or end with.
+    """
+    out = []
+    for s in spans:
+        a, b = view.clip(after, s.start, s.end)
+        if a < b:
+            out.append(view.span(a, b, s.type))
+    return out

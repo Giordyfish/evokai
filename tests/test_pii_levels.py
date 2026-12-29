@@ -28,8 +28,8 @@ from evokai.guard.extras import (
     default_types,
     free_text,
     merge,
-    readable,
 )
+from evokai.guard.written import View
 from tests.conftest import Env, Tool, system_text
 from tests.test_attachments_turns import _setup as setup_reader
 from tests.test_attachments_turns import _texts, _user_parts, send
@@ -52,8 +52,7 @@ def extras(level: str = "light", **over: Any) -> Extras:
 def hide(text: str, e: Extras | None = None, tool: str | None = None) -> str:
     e = e or extras()
     e.note(text, tool)
-    base, kept = pii.split(text, None, (), frozenset())
-    spans = merge(text, base, kept, e.find(text, tool))
+    spans = e.spans(text, lambda t: pii.split(t, None, (), frozenset()), tool)
     return pii.replace(text, spans, lambda s: f"[{pii.label_of(s.type, ())}]")
 
 
@@ -162,9 +161,9 @@ def test_a_field_may_belong_to_one_tool_and_none_wins_over_a_default() -> None:
 
 def test_an_escaped_name_is_the_same_name() -> None:
     e = extras(declared_fields={"customer": "person_name"})
-    text = readable(json.dumps({"customer": "Nicolò Zanò", "note": 'a "quote" \\u00e8'}))
-    assert '"Nicolò Zanò"' in text and '\\"quote\\"' in text and "\\\\u00e8" in text
-    e.note(text)
+    text = json.dumps({"customer": "Nicolò Zanò", "note": 'a "quote" \\u00e8'})
+    assert "Nicol\\u00f2" in text
+    assert hide(text, e) == text.replace('"Nicol\\u00f2 Zan\\u00f2"', '"[NAME]"')
     assert hide("Nicolò Zanò called", e) == "[NAME] called"
 
 
@@ -180,6 +179,14 @@ def test_what_is_found_once_is_hidden_everywhere() -> None:
     assert hide("Marshall and Oliviana", e) == "Marshall and Oliviana"
 
 
+def test_values_that_share_words_are_each_hidden_whole() -> None:
+    e = extras()
+    assert hide("169.254.169.254`, `169.254.170.2", e) == "[DEVICE]`, `[DEVICE]"
+    hide("My name is Olivia Marsh", e)
+    hide("Address: Marsh Lane 4", e)
+    assert hide("Olivia Marsh Lane 4", e) == "[NAME] [ADDRESS]"
+
+
 def test_short_and_common_values_are_not_learned() -> None:
     e = extras(declared_fields={"customer": "person_name", "pin": "credential"})
     hide('{"customer": "Bo", "pin": 1234}', e)
@@ -191,7 +198,7 @@ def test_short_and_common_values_are_not_learned() -> None:
 
 def test_words_to_keep_are_never_hidden_outside_a_declared_field() -> None:
     e = extras(keep=["Marsh Books"], declared_fields={"customer": "person_name"})
-    e.model_found([pii.Span(0, 11, "person_name", "Marsh Books")], "Marsh Books")
+    e.model_found("Marsh Books", View("Marsh Books"), [(0, 11, "person_name")])
     assert hide("Marsh Books", e) == "Marsh Books"
     assert hide('{"customer": "Marsh Books"}', e) == '{"customer": "[NAME]"}'
 
@@ -201,11 +208,11 @@ def test_thousands_of_learned_names_stay_fast_and_apart() -> None:
     for n in range(5_000):
         learned.add("person_name", f"Name{n:04d}a Surname{n:04d}b")
     text = " ".join(f"Name{n:04d}a Surname{n:04d}b," for n in range(5_000))
-    assert len(learned.find(text)) == 5_000
+    assert len(learned.find(View(text))) == 5_000
     vault = pii.Vault(b"k" * 32)
-    tokens = {vault.token(s) for s in learned.find(text)}
+    tokens = {vault.token(s) for s in learned.find(View(text))}
     assert len(tokens) == 5_000  # six digits would meet a few times
-    for s in learned.find(text)[::50]:
+    for s in learned.find(View(text))[::50]:
         assert vault.restore(vault.token(s)) == s.value
 
 
@@ -232,13 +239,19 @@ def test_extra_spans_fill_only_what_is_not_covered() -> None:
 
 
 def test_only_sentences_are_given_to_the_local_model() -> None:
-    assert free_text("Olivia called") == (["Olivia called"], True)
-    note = "Olivia called about the parcel that never arrived"
-    assert free_text(json.dumps([{"name": "Harbour", "note": note}])) == ([note], False)
+    def read(text: str) -> list[str]:
+        return [p.text for p in free_text(text)]
+
+    assert read("Olivia called") == ["Olivia called"]
+    note = "Olivia called about the parcel\nthat never arrived"
+    assert read(json.dumps([{"name": "Harbour", "note": note}])) == [note]
+    assert read(json.dumps({"payload": json.dumps({"name": "Harbour", "note": note})})) == [note]
+    note = note.replace("\n", " ")
     table = f"Orders:\n\n| Branch | Note |\n|---|---|\n| Harbour | {note} |\n\nThat is all."
-    parts, whole = free_text(table)
-    assert not whole and note in parts and not any("Branch" in p for p in parts)
-    assert free_text("123, 456") == ([], False)
+    parts = free_text(table)
+    assert note in [p.text.strip() for p in parts] and not any("Branch" in p.text for p in parts)
+    assert all(table[slice(*p.origin(0, len(p.text)))] == p.text for p in parts)
+    assert read("123, 456") == []
 
 
 def test_pieces_are_the_whole_text() -> None:
