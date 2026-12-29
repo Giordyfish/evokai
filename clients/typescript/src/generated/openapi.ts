@@ -1809,6 +1809,188 @@ export interface paths {
         patch: operations["patch_gateway_agent_v1_admin_gateways__gateway_id__patch"];
         trace?: never;
     };
+    "/agent/v1/admin/gateways/{gateway_id}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data View
+         * @description What the gateway shares now, who connected which app, and the latest calls.
+         *
+         *     Returns:
+         *         on (``EVOKAI_DATA_DOOR``), address, signIn (``key``, ``sso``, or ``local`` in Evokai
+         *         Desktop: keys only), limits, sources (each with its application's and its own name, the
+         *         chosen tools, who shared it, whether the caller may change it, and ``problem`` when it
+         *         gives nothing), tools (as the apps see them), connections, calls (never a text).
+         */
+        get: operations["data_view_agent_v1_admin_gateways__gateway_id__data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Connection
+         * @description Remove an app a person connected (operators): its tokens stop at once.
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         NotFound: Not a connection of this gateway.
+         */
+        delete: operations["remove_connection_agent_v1_admin_gateways__gateway_id__data_connections__connection_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Requests
+         * @description The calls that wait for a yes, and the latest ones decided.
+         *
+         *     Operators see the values of the calls a manager decides; those a person decides show who and
+         *     which tool alone. In Evokai Desktop the person decides both here.
+         *
+         *     Returns:
+         *         items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may
+         *         (whether the caller decides it), about (what its server says of the tool),
+         *         host (where the app signed in from; empty with the person's key), known (whether Evokai
+         *         recognises the app; else its name is the one it gave itself), arguments (name, value: its
+         *         parts, each a text or how many empty lines or spaces are not drawn, and size for a long
+         *         one) or null.
+         */
+        get: operations["data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Request
+         * @description Say yes to a call that waits: it runs now, once, exactly as it was asked (operators).
+         *
+         *     Only with a console login: a key cannot confirm.
+         *
+         *     Returns:
+         *         state (``done`` or ``failed``); the result goes to the app that asked, not here.
+         */
+        post: operations["confirm_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse Request
+         * @description Say no to a call that waits (operators): nothing is done.
+         *
+         *     Returns:
+         *         state (``refused``).
+         */
+        post: operations["refuse_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__refuse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Sources
+         * @description What the caller could share: the servers and knowledge bases of the applications they own.
+         *
+         *     Returns:
+         *         applications (whether that module is on: without it there is nothing to share), items:
+         *         application, name, servers (id, name, description, connector, ``never``: why it can
+         *         not be shared), knowledge (id, name, title). Nothing for who does not own the gateway.
+         */
+        get: operations["data_sources_agent_v1_admin_gateways__gateway_id__data_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources/{application_id}/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Tools
+         * @description The tools of a server the caller could share, as it lists them now.
+         *
+         *     Returns:
+         *         items (name, description, readOnly, destructive, mutating), and whether it answered.
+         *
+         *     Raises:
+         *         NotFound: Not a server of an application the caller owns, or one that is never shared.
+         */
+        get: operations["data_tools_agent_v1_admin_gateways__gateway_id__data_sources__application_id___server_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/gateways/{gateway_id}/people": {
         parameters: {
             query?: never;
@@ -7472,6 +7654,7 @@ export interface components {
             allowed_models?: string[] | null;
             /** Blocked Tools */
             blocked_tools?: ("claude_code" | "codex" | "claude" | "chatgpt" | "copilot")[] | null;
+            data?: components["schemas"]["Sharing"] | null;
             /** Data Protection */
             data_protection?: {
                 [key: string]: unknown;
@@ -7758,6 +7941,32 @@ export interface components {
              * @default
              */
             note?: string;
+        };
+        /**
+         * Limits
+         * @description How much one person's apps may ask.
+         */
+        Limits: {
+            /**
+             * Calls Per Minute
+             * @default 60
+             */
+            calls_per_minute?: number;
+            /**
+             * Pending
+             * @default 10
+             */
+            pending?: number;
+            /**
+             * Result Chars
+             * @default 40000
+             */
+            result_chars?: number;
+            /**
+             * Timeout Seconds
+             * @default 60
+             */
+            timeout_seconds?: number;
         };
         /**
          * LinkSettings
@@ -8832,6 +9041,28 @@ export interface components {
             };
         };
         /**
+         * SharedTool
+         * @description What the owner says of a tool.
+         */
+        SharedTool: {
+            /**
+             * Changes
+             * @default false
+             */
+            changes?: boolean;
+            /** Confirm */
+            confirm?: ("person" | "manager" | "none") | null;
+        };
+        /**
+         * Sharing
+         * @description What an owner saves.
+         */
+        Sharing: {
+            limits?: components["schemas"]["Limits"];
+            /** Sources */
+            sources?: components["schemas"]["Source"][];
+        };
+        /**
          * SkillBody
          * @description A skill: its description, the body of SKILL.md and, optionally, its files.
          */
@@ -8879,6 +9110,22 @@ export interface components {
              * @default
              */
             label?: string;
+        };
+        /**
+         * Source
+         * @description A server or a knowledge base of an application.
+         */
+        Source: {
+            /** Application */
+            application: string;
+            /** Knowledge */
+            knowledge?: string | null;
+            /** Server */
+            server?: string | null;
+            /** Tools */
+            tools?: {
+                [key: string]: components["schemas"]["SharedTool"];
+            };
         };
         /**
          * SourceDef
@@ -11918,6 +12165,242 @@ export interface operations {
                 "application/json": components["schemas"]["GatewayChange"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_view_agent_v1_admin_gateways__gateway_id__data_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_connection_agent_v1_admin_gateways__gateway_id__data_connections__connection_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refuse_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__refuse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_sources_agent_v1_admin_gateways__gateway_id__data_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_tools_agent_v1_admin_gateways__gateway_id__data_sources__application_id___server_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+                server_id: string;
+                gateway_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

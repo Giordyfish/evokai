@@ -25,6 +25,7 @@ from evokai.api.deps import console_login, services
 from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key
 from evokai.core.util import utcnow
+from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
 from evokai.gateway import privacy as gateway_privacy
@@ -122,8 +123,8 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
 
     Returns:
         id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
-        tokensPerMonth, toolRules, desktop, createdAt, and the caller's role and the count of
-        active people when known.
+        tokensPerMonth, toolRules, desktop, data (what it shares with people's AI apps),
+        createdAt, and the caller's role and the count of active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -139,6 +140,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "tokensPerMonth": g.get("tokens_per_month"),
         "toolRules": g.get("tool_rules") or {},
         "desktop": rules.of_desktops(g).model_dump(),
+        "data": g.get(rules.SHARED) or {},
         "createdAt": gw.created_at.isoformat(),
     }
     if role is not None:
@@ -262,6 +264,9 @@ class GatewayChange(BaseModel):
     """What holds for one tool, over the gateway's policy (``evokai.gateway.rules``)."""
     desktop: rules.DesktopRules | None = None
     """What the gateway decides for the computers with Evokai Desktop that join it."""
+    data: sharing.Sharing | None = None
+    """What the gateway shares with people's own AI apps, whole (``evokai.data_door``): only from
+    applications the caller owns."""
     security: SecurityPolicy | None = None
     """A new security policy (a new version of the gateway's policy, after its tests)."""
     data_protection: dict[str, Any] | None = None
@@ -304,6 +309,8 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         }
     if body.desktop is not None:
         settings["desktop"] = body.desktop.model_dump()
+    if body.data is not None:
+        settings[rules.SHARED] = await sharing.saved(svc, a.login, settings, body.data)
     for name in ("tokens_per_day", "tokens_per_month"):
         value = getattr(body, name)
         if value is not None:
@@ -336,6 +343,7 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
             svc, gw, content, by=a.login.actor, note=body.note, force=body.force, parts=parts
         )
     svc.gateway.forget(gw.id)
+    request.app.state.data_door.changed()
     if body.status is not None and body.status != gw.status:
         await svc.auth.forget_cached_keys()
     fresh = await svc.store.applications.get(gw.id)
@@ -537,6 +545,7 @@ async def revoke_person(key_id: str, svc: Svc, a: Gw, request: Request) -> dict[
         raise NotFound("Unknown key.", code="unknown_key")
     if not await svc.store.applications.revoke_key(a.gateway.id, key_id):
         raise NotFound("Unknown key.", code="unknown_key")
+    await svc.store.door.remove(gateway_id=a.gateway.id, key_id=key_id)
     await svc.auth.forget_cached_keys()
     await audit.record(
         request,

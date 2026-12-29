@@ -7,9 +7,10 @@ left behind and no tool points at nothing. Nothing here opens a port or needs a 
 To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}`` and
 ``{"program": {...}}`` (what the window knows: start with the computer, updates). From the
 service: ``ready``, ``state`` (after every change), ``policy`` (what the company decided), ``link``,
-``used`` (how long ago a tool was), ``ask`` (what the person chose on the Program page) and
-``failed``. The previous version of the service must understand this
-version's window (it is what a failed update goes back to), so messages are only ever added.
+``used`` (how long ago a tool was), ``ask`` (what the person chose on the Program page), ``confirm``
+(an AI program asks for something the person must confirm on the Data page; it says nothing of what)
+and ``failed``. The previous version of the service must understand this version's window (it is
+what a failed update goes back to), so messages are only ever added.
 """
 
 from __future__ import annotations

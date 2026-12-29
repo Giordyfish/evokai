@@ -520,6 +520,8 @@ class GatewayRequest(Base):
     person: Mapped[str] = mapped_column(sa.String(120), default="")
     """The key's label (the person's name or e-mail) when the request was made."""
     provider: Mapped[str] = mapped_column(sa.String(16))
+    """``anthropic``, ``openai`` or ``github``; ``data`` for a call of a tool the gateway shares
+    (``evokai.data_door``): then ``model`` is the tool and ``surface`` the app that called it."""
     model: Mapped[str] = mapped_column(sa.String(120), default="")
     outcome: Mapped[str] = mapped_column(sa.String(16))
     """``forwarded`` (the provider answered 2xx), ``upstream_error`` (it answered an error),
@@ -570,6 +572,115 @@ class DesktopComputer(Base):
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     seen_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (sa.Index("ix_evokai_desktop_computers_key", "key_id"),)
+
+
+class DataClient(Base):
+    """An AI app that registered itself to reach the data door (``evokai.data_door``, RFC 7591).
+
+    Anyone can register an app: a row says nothing about who may read data. No secret is kept: a
+    confidential app's secret is derived from its id with the deployment's hash key.
+    """
+
+    __tablename__ = "evokai_data_clients"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    """The OAuth ``client_id``."""
+    name: Mapped[str] = mapped_column(sa.String(200), default="")
+    """What the app calls itself."""
+    info: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """Its registration (redirect addresses, grant types), without its secret."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    used_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_data_clients_used", "used_at"),)
+
+
+class DataConnection(Base):
+    """An AI app a gateway's person allowed to read and use what their gateway shares."""
+
+    __tablename__ = "evokai_data_connections"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key: revoked, the connection is worth nothing."""
+    client_id: Mapped[str] = mapped_column(sa.String(500))
+    name: Mapped[str] = mapped_column(sa.String(200), default="")
+    """What the app calls itself."""
+    host: Mapped[str] = mapped_column(sa.String(255), default="")
+    """Where its sign-in went back to (``claude.ai``, ``127.0.0.1``, a program's scheme)."""
+    resource: Mapped[str] = mapped_column(sa.String(500), default="")
+    """The address its tokens are for."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+    __table_args__ = (
+        sa.Index("ix_evokai_data_connections_gateway", "application_id"),
+        sa.Index("ix_evokai_data_connections_key", "key_id"),
+    )
+
+
+class DataToken(Base):
+    """An authorization code, access token or refresh token of a connection: only its hash."""
+
+    __tablename__ = "evokai_data_tokens"
+    hash: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    connection_id: Mapped[str] = mapped_column(ID)
+    """The connection (for a code: the one it will make)."""
+    kind: Mapped[str] = mapped_column(sa.String(8))
+    """``code``, ``access`` or ``refresh``."""
+    details: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """A code's: the person's key, the app, the redirect address, the PKCE challenge."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+    """When a code or a refresh token was exchanged: a second time ends the connection."""
+    __table_args__ = (
+        sa.Index("ix_evokai_data_tokens_connection", "connection_id"),
+        sa.Index("ix_evokai_data_tokens_expiry", "expires_at"),
+    )
+
+
+class DataRequest(Base):
+    """A call of a shared tool that waits for a person's yes: it runs at most once, as asked."""
+
+    __tablename__ = "evokai_data_requests"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    person: Mapped[str] = mapped_column(sa.String(120), default="")
+    connection_id: Mapped[str | None] = mapped_column(ID)
+    """The app's connection; None when it signed in with the person's key."""
+    app: Mapped[str] = mapped_column(sa.String(200), default="")
+    """The app that asked, as people read it."""
+    server: Mapped[str] = mapped_column(sa.String(200), default="")
+    tool: Mapped[str] = mapped_column(sa.String(200), default="")
+    """The tool, as its server names it."""
+    digest: Mapped[str] = mapped_column(sa.String(64), default="")
+    """A keyed hash of the whole call: the same call asked twice is one request."""
+    arguments_encrypted: Mapped[str | None] = mapped_column(sa.Text)
+    """The whole call, until it is decided; then None."""
+    confirm: Mapped[str] = mapped_column(sa.String(16))
+    """Who says yes: ``person`` or ``manager``."""
+    state: Mapped[str] = mapped_column(sa.String(16), default="pending")
+    """``pending``, ``running``, ``done``, ``failed``, ``refused`` or ``expired``."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    decided_at: Mapped[datetime | None] = mapped_column(TS)
+    decided_by: Mapped[str | None] = mapped_column(sa.String(200))
+    __table_args__ = (
+        sa.Index("ix_evokai_data_requests_gateway", "application_id", "state"),
+        sa.Index("ix_evokai_data_requests_key", "key_id", "state"),
+        sa.Index(
+            "ux_evokai_data_requests_waiting",
+            "key_id",
+            "digest",
+            unique=True,
+            sqlite_where=sa.text("state = 'pending'"),
+            postgresql_where=sa.text("state = 'pending'"),
+        ),
+    )
 
 
 class ProxyIdentity(Base):

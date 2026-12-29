@@ -17,10 +17,9 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import yaml
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from evokai.core import schemas
 from evokai.workflows import expressions as ex
 from evokai.workflows.cron import Cron, CronError, zone
 
@@ -105,7 +104,7 @@ class AgentStep(_Step):
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is not None:
             # Choices written as a template are checked once ``vars`` are known (``check``).
-            Draft202012Validator.check_schema(_with_choices(v, lambda _expr: ["x"]))
+            schemas.check(_with_choices(v, lambda _expr: ["x"]))
             if v.get("type") != "object":
                 raise ValueError("output_schema must describe an object")
         return v
@@ -335,7 +334,7 @@ class WorkflowDef(_Model):
     @classmethod
     def _input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is not None:
-            Draft202012Validator.check_schema(v)
+            schemas.check(v)
             if v.get("type") != "object":
                 raise ValueError("input_schema must describe an object")
         return v
@@ -344,7 +343,7 @@ class WorkflowDef(_Model):
     @classmethod
     def _vars_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is not None:
-            Draft202012Validator.check_schema(v)
+            schemas.check(v)
             if v.get("type") != "object":
                 raise ValueError("vars_schema must describe an object")
         return v
@@ -518,7 +517,11 @@ def _vars_problems(defn: WorkflowDef) -> list[Problem]:
     if defn.vars_schema is None:
         return []
     out: dict[str, Problem] = {}
-    for e in Draft202012Validator(defn.vars_schema).iter_errors(defn.vars):
+    try:
+        found = schemas.errors(defn.vars_schema, defn.vars)
+    except schemas.SchemaError as e:
+        return [Problem(path="vars_schema", message=str(e))]
+    for e in found:
         at: tuple[Any, ...] = ("vars", *e.absolute_path)
         code, words = _WORDS.get(str(e.validator), ("", e.message))
         value = "" if code in {"", "required", "form"} else str(e.validator_value)
@@ -778,8 +781,6 @@ def parse(raw: dict[str, Any]) -> tuple[WorkflowDef | None, list[Problem]]:
             Problem(path=_path(tuple(err.get("loc", ()))), message=str(err.get("msg", "invalid")))
             for err in e.errors()[:50]
         ]
-    except SchemaError as e:
-        return None, [Problem(path="", message=f"invalid JSON Schema: {e.message}")]
     problems = check(defn)
     return (None if problems else defn.with_version()), problems
 

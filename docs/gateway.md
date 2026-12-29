@@ -61,6 +61,9 @@ one gateway.
 
 The addresses are the same for everyone: the key alone says who is asking and through which gateway.
 
+The same people can also use company data and tools from Claude, ChatGPT, Claude Code or Codex: see
+[Company data in people's AI apps](data-door.md).
+
 ## The door
 
 | Route | Forwards to | Tool |

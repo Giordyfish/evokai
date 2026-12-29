@@ -411,6 +411,11 @@ class Settings(BaseSettings):
     """``EVOKAI_GATEWAY_TIMEOUT_SECONDS``: the longest a gateway waits for the provider's next
     bytes (a stream can think for minutes; the provider's pings keep it alive)."""
 
+    # The data door (evokai.data_door): what gateways share with their people's AI apps
+    data_door: bool = True
+    """``EVOKAI_DATA_DOOR``: serve ``{base}/mcp/data`` and the sign-in of the apps that connect to
+    it. Nothing answers there until a gateway shares something."""
+
     # The gateway proxy (evokai.gateway.proxy): `evokai proxy`, its own process
     proxy: Literal["on", "off"] = "off"
     """``EVOKAI_PROXY``: ``on`` lets ``evokai proxy`` start (it also needs the gateway module and a

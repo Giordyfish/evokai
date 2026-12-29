@@ -47,6 +47,7 @@ import { go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Seg, Switch, Tabs, Tag } from '../ui'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
+import { DataDoor } from './DataDoor'
 import { Computers, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
@@ -308,6 +309,7 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
         {tab === 'policy' ? <GatewayPolicy g={g} owner={owner} reload={reload} /> : null}
         {tab === 'usage' ? <Usage g={g} /> : null}
         {tab === 'events' ? <Events app={owner} /> : null}
+        {tab === 'data' ? <DataDoor g={g} reload={reload} /> : null}
         {tab === 'connect' ? <Connect g={g} /> : null}
         {tab === 'notice' ? <Notice g={g} /> : null}
       </div>

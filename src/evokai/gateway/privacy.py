@@ -7,6 +7,9 @@ account the providers' answers named. What a gateway keeps about them:
 - **their keys** on the gateway (label, e-mail, dates; never the secret);
 - **request rows** (``evokai_gateway_requests``): their key, or, for a request the proxy let
   through unidentified on the default gateway, the person ``unidentified <e-mail>``; never content;
+- **the AI apps they connected** to the company's data (``evokai_data_connections``) and the calls
+  that wait, or waited, for a confirmation (``evokai_data_requests``: who, which tool, how it
+  ended; their arguments are encrypted and gone once decided, or after 15 minutes);
 - **security events** of the gateway, which name the person by the key's label (or the account's
   e-mail when unidentified);
 - **proxy identity bindings** (``evokai_gateway_proxy_identities``): a digest of a credential with
@@ -15,9 +18,10 @@ account the providers' answers named. What a gateway keeps about them:
   reaches those of any e-mail.
 
 **Export** returns all of it. **Erase** revokes the person's keys on the gateway and blanks their
-label and e-mail, replaces the person on their request rows with a random ``erased:`` pseudonym
-(tokens, models and outcomes stay for the gateway's totals), takes the person out of its security
-events and deletes their identity bindings (the proxy forgets its cached copy within minutes).
+label and e-mail, deletes their connected apps and waiting calls, replaces the person on their
+request rows with a random ``erased:`` pseudonym (tokens, models and outcomes stay for the gateway's
+totals), takes the person out of its security events and deletes their identity bindings (the proxy
+forgets its cached copy within minutes).
 """
 
 from __future__ import annotations
@@ -148,12 +152,17 @@ def _identities(p: Person) -> Any:
     return i.email.in_(sorted(p.emails)) if p.emails else sa.false()
 
 
+def _mine(table: Any, gateway_id: str, p: Person) -> Any:
+    return sa.and_(table.application_id == gateway_id, table.key_id.in_(p.key_ids))
+
+
 async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str, Any]:
     """Everything the gateway keeps about the person.
 
     Returns:
         gateway, people (their keys, never the secret), requests, securityEvents, computers
-        (with Evokai Desktop), proxyIdentities (never the credential's digest).
+        (with Evokai Desktop), dataConnections, dataRequests, proxyIdentities (never the
+        credential's digest).
     """
     async with db.session() as s:
         r, e, i = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity
@@ -175,6 +184,11 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         c = m.DesktopComputer
         q = sa.select(c).where(c.key_id.in_(p.key_ids)).order_by(c.created_at)
         computers = (await s.execute(q)).scalars().all() if p.key_ids else []
+        n, w = m.DataConnection, m.DataRequest
+        q = sa.select(n).where(_mine(n, gateway.id, p)).order_by(n.created_at)
+        connections = (await s.execute(q)).scalars().all()
+        q = sa.select(w).where(_mine(w, gateway.id, p)).order_by(w.created_at)
+        waiting = (await s.execute(q)).scalars().all()
     return {
         "gateway": gateway.slug,
         "people": [
@@ -234,6 +248,27 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
             }
             for x in computers
         ],
+        "dataConnections": [
+            {
+                "app": x.name,
+                "goesBackTo": x.host,
+                "connectedAt": _iso(x.created_at),
+                "lastUsedAt": _iso(x.used_at),
+            }
+            for x in connections
+        ],
+        "dataRequests": [
+            {
+                "at": _iso(x.created_at),
+                "app": x.app,
+                "server": x.server,
+                "tool": x.tool,
+                "confirm": x.confirm,
+                "state": x.state,
+                "decidedAt": _iso(x.decided_at),
+            }
+            for x in waiting
+        ],
         "proxyIdentities": [
             {
                 "provider": x.provider,
@@ -258,12 +293,15 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
     """
     pseudonym = f"erased:{new_id()[:8]}"
     async with db.session() as s:
-        r, e, i, k, c = (
+        r, e, i, k, c, n, t, w = (
             m.GatewayRequest,
             m.SecurityEvent,
             m.ProxyIdentity,
             m.ApiKey,
             m.DesktopComputer,
+            m.DataConnection,
+            m.DataToken,
+            m.DataRequest,
         )
         people = 0
         if p.key_ids:
@@ -274,6 +312,10 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             res = await s.execute(sa.update(k).where(mine).values(label=ERASED_LABEL, email=None))
             people = int(getattr(res, "rowcount", 0) or 0)
             await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))
+            ids = sa.select(n.id).where(_mine(n, gateway.id, p))
+            await s.execute(sa.delete(t).where(t.connection_id.in_(ids)))
+            await s.execute(sa.delete(n).where(_mine(n, gateway.id, p)))
+            await s.execute(sa.delete(w).where(_mine(w, gateway.id, p)))
         res = await s.execute(
             sa
             .update(r)

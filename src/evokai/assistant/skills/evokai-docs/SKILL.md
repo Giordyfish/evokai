@@ -28,6 +28,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/connectors-openapi.md`: `openapi`: REST APIs
 - `references/connectors-sql.md`: `sql`: SQL databases
 - `references/costs.md`: Cost governance
+- `references/data-door.md`: Company data in Claude, ChatGPT and Codex
 - `references/data-protection.md`: Providers and data protection
 - `references/deployment.md`: Running and deploying Evokai
 - `references/desktop.md`: Evokai Desktop

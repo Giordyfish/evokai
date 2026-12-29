@@ -274,9 +274,10 @@ class _Texts:
         self.unread: Counter[str] = Counter()
         """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
-    def add(self, obj: Any, key: Any, name: str = "") -> None:
+    def add(self, obj: Any, key: Any, name: str = "", *, always: bool = False) -> None:
+        """Take a string or a number. ``always``: also one that says it is a data URL."""
         value = obj[key]
-        text = isinstance(value, str) and value and not _binary(value)
+        text = isinstance(value, str) and value and (always or not _binary(value))
         if text or (isinstance(value, int) and not isinstance(value, bool)):
             self.refs.append((obj, key))
             self.names.append(name)
@@ -552,6 +553,43 @@ async def mask(
     if level is None:
         return mask_request(kind, body, plan)
     found, stripped = FORMATS[kind].texts(body)
+    return await _masked(found, body, plan, level, detector, stripped=stripped)
+
+
+async def mask_text(
+    text: str, plan: Plan, level: Level | None, detector: PiiDetector
+) -> tuple[str, Masked]:
+    """Mask one text, all of it: nothing it says of itself (``data:``) leaves it as it is.
+
+    Args:
+        text: The text (a tool's result).
+        plan: What the policy masks.
+        level: The level of the request (None: identifiers with a checkable format only).
+        detector: The deployment's local model.
+
+    Returns:
+        The text to send, and what was hidden.
+    """
+    body = {"text": text}
+    found = _Texts()
+    found.add(body, "text", always=True)
+    if level is None:
+        masker = Masker(plan)
+        found.mask(masker)
+        return body["text"], Masked(None, masker.values, masker.counts())
+    done = await _masked(found, body, plan, level, detector)
+    return body["text"], done
+
+
+async def _masked(
+    found: _Texts,
+    body: dict[str, Any],
+    plan: Plan,
+    level: Level,
+    detector: PiiDetector,
+    *,
+    stripped: bool = False,
+) -> Masked:
     texts = found.texts()
     await level.learn(texts, detector, found.labels())
     if level.unchecked:

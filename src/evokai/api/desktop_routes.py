@@ -90,6 +90,20 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.get("/data")
+async def data_door(desk: Desk, request: Request) -> dict[str, Any]:
+    """How this computer's own AI programs reach what Evokai shares: for the Data page.
+
+    Returns:
+        gateway (its id), address, key (the person's own, for the programs that send it).
+    """
+    return {
+        "gateway": await desk.gateway_id(),
+        "address": request.app.state.data_door.resource(request),
+        "key": desk.key,
+    }
+
+
 @router.get("/protection")
 async def protection(desk: Desk) -> dict[str, Any]:
     """The Protection page: the tools of this computer, what is hidden, the pause.

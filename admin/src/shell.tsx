@@ -30,6 +30,7 @@ import { Channels } from './pages/Channels'
 import { NotFound } from './pages/NotFound'
 import { General } from './pages/General'
 import { Defaults } from './pages/Defaults'
+import { DesktopDataPage } from './pages/DataDoor'
 import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage } from './pages/Desktop'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
@@ -150,6 +151,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
       return me.desktop ? <DesktopProtectionPage /> : <NotFound />
     case 'activity':
       return me.desktop ? <DesktopActivityPage /> : <NotFound />
+    case 'data':
+      return me.desktop ? <DesktopDataPage /> : <NotFound />
     case 'program':
       return me.desktop ? <DesktopProgramPage /> : <NotFound />
     case 'preferences':
@@ -393,6 +396,7 @@ export function Shell({ route }: { route: Route }) {
           <nav class="navs" aria-label={navApp?.name ?? t('shell.console')}>
             {c.me.desktop ? nav('#/protection', t('page.protection'), 'security', route.view === 'protection') : null}
             {c.me.desktop ? nav('#/activity', t('page.activity'), 'usage', route.view === 'activity') : null}
+            {c.me.desktop ? nav('#/data', t('page.data'), 'knowledge', route.view === 'data') : null}
             {c.me.desktop && !navApp ? nav('#/apps', t('page.myAgents'), 'agents', route.view === 'apps' || route.view === 'setup') : null}
             {c.me.desktop && !navApp ? nav('#/program', t('page.program'), 'general', route.view === 'program') : null}
             {navApp
@@ -559,7 +563,7 @@ function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplic
     ]
   } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
   else if (isAdmin(route.view)) path.push([t('admin.title')])
-  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])
+  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), data: t('page.data'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])
   return (
     <>
       <nav class="crumbs" aria-label={t('shell.breadcrumb')}>

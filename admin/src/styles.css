@@ -917,6 +917,38 @@ tr.gone td code{text-decoration:line-through}
 .gwrtools li:first-child{border-top:0}
 .gwrlead{margin-bottom:14px}
 .gwrdlg{max-height:calc(100dvh - 32px);overflow:auto}
+/* What a gateway shares with people's AI apps (src/pages/DataDoor.tsx) */
+.dd{display:flex;flex-direction:column;gap:16px}
+.dd .panel{margin:0}
+.dd .panel>.hint{margin-bottom:12px}
+.ddtools .pick{flex:0 1 230px;width:auto}
+.ddlead{max-width:72ch;margin:0}
+.ddacts{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ddh,.dd h4{font:600 14px var(--ui);margin:18px 0 8px}
+.ddsrc{list-style:none;margin:12px 0 0;padding:0;border:1px solid var(--hair);border-radius:var(--r-lg)}
+.ddsrc>li{padding:12px 14px;border-top:1px solid var(--hair)}
+.ddsrc>li:first-child{border-top:0}
+.ddhead{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.ddhead>div{flex:1 1 240px;min-width:0}
+.ddhead b{font:600 15px var(--ui);overflow-wrap:anywhere}
+.ddhead [aria-expanded=true] .ico svg{transform:rotate(180deg)}
+.ddtools{margin-top:12px;border-top:1px solid var(--hair)}
+.ddtools li:first-child{padding-top:13px}
+.ddtools b{overflow-wrap:anywhere}
+.ddlimits{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 16px}
+.ddreq{border:1px solid color-mix(in srgb,var(--warn) 38%,transparent);border-radius:var(--r-lg);padding:14px;margin:0 0 12px}
+.dd .ddreq h4{margin:0 0 2px;font-size:15px;overflow-wrap:anywhere}
+.ddreq dl{margin:10px 0 12px}
+.ddreq dt{font:500 12.5px var(--ui);color:var(--mu);overflow-wrap:anywhere}
+.ddreq dd{margin:2px 0 8px;padding:8px 10px;background:var(--hair2);border-radius:var(--r-sm);font:13px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+.ddreq dd.ddsize{margin:0;padding:0;background:none;font:12.5px var(--ui);color:var(--mu)}
+.ddreq dd mark{background:color-mix(in srgb,var(--warn) 18%,transparent);color:inherit;border-radius:5px;padding:1px 6px;font:600 12.5px var(--ui)}
+.ddreq .callout{margin:10px 0}
+.ddreq .acts{display:flex;gap:8px;flex-wrap:wrap}
+.ddsnip{border-top:1px solid var(--hair);padding-top:2px;margin-top:4px}
+.ddsnip .hint{margin:0 0 8px}
+.ddsnip ol{margin:0 0 12px;padding-left:20px;line-height:1.6}
+.ddsnip code{white-space:pre-wrap}
 .dkacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .dkbul{margin:4px 0 14px;padding-left:20px;display:grid;gap:6px;max-width:72ch}
 .dkmodel{margin:-4px 0 14px;max-width:560px}

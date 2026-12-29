@@ -10,14 +10,16 @@ caps. The system policy's minimums and what it or the gateway locks hold whateve
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evokai.gateway.tools import ToolId
+from evokai.gateway.tools import TOOLS, ToolId
 from evokai.guard.config import Effective
 
 Hide = Literal["off", "basic", "light", "strong"]
+SHARED = "data"
+"""The gateway's setting with what it shares with people's AI apps (``evokai.data_door``)."""
 
 
 class Rules(BaseModel):
@@ -136,6 +138,15 @@ def blocked(settings: dict[str, Any], person: Any, tool: str) -> bool:
     return tool in (settings.get("blocked_tools") or [])
 
 
+def any_blocked(settings: dict[str, Any], person: Any) -> bool:
+    """Whether there is a tool a person may not use.
+
+    Returns:
+        True when one is blocked for them.
+    """
+    return any(blocked(settings, person, tool) for tool in TOOLS)
+
+
 def cap(settings: dict[str, Any], person: Any, field: str) -> int:
     """A person's token cap.
 
@@ -151,7 +162,9 @@ def cap(settings: dict[str, Any], person: Any, field: str) -> int:
     return int(own if own is not None else settings.get(field) or 0)
 
 
-def policy(guard: Any, gw: Any, person: Any = None, tool: str = "") -> Effective:
+def policy(
+    guard: Any, gw: Any, person: Any = None, tool: str = "", *, sure: bool = True
+) -> Effective:
     """The policy of a request: the system's, the gateway's, the tool's, then the person's.
 
     Args:
@@ -159,14 +172,17 @@ def policy(guard: Any, gw: Any, person: Any = None, tool: str = "") -> Effective
         gw: The gateway.
         person: Who asks, when known.
         tool: The tool they use, when known.
+        sure: False when the tool only says which one it is, or does not say: then it gets the
+            strictest rules of any tool, whatever it says, and never less than the gateway's.
 
     Returns:
         The policy.
     """
     settings = getattr(gw, "gateway", None) or {}
+    said = of_tool(settings, tool) if sure else _strictest(settings, shown(guard.policy(gw)))
     over: dict[str, Any] = {}
     for part in (
-        of_tool(settings, tool).security(),
+        said.security(),
         of_person(getattr(person, "rules", None)).security(),
     ):
         over = {
@@ -177,6 +193,19 @@ def policy(guard: Any, gw: Any, person: Any = None, tool: str = "") -> Effective
     if not over.get("modes"):
         return guard.policy(gw)
     return guard.policy(gw, SimpleNamespace(security=over))
+
+
+def _strictest(settings: dict[str, Any], base: dict[str, Any]) -> Rules:
+    """What hides most among the rules of every tool, where it hides more than the gateway does.
+
+    Returns:
+        The rules.
+    """
+    order = get_args(Hide)
+    every = [of_tool(settings, tool) for tool in TOOLS]
+    level = max((r.level for r in every if r.level is not None), key=order.index, default=None)
+    more = level is not None and order.index(level) > order.index(base["level"])
+    return Rules(level=level if more else None, secrets=any(r.secrets for r in every) or None)
 
 
 def shown(p: Effective) -> dict[str, Any]:
