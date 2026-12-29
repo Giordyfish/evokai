@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from evokai.guard.written import Span, escaped, gather
+
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("private_key", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)")),
     ("evokai_key", re.compile(r"\bevk_(?:srv|adm|gw)_[A-Za-z0-9]{6,24}_[A-Za-z0-9_-]{16,}")),
@@ -28,6 +30,9 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
 ]  # fmt: skip
 """(rule, pattern): the rule names a security event."""
 
+LEAST = 12
+"""Characters a secret of the deployment must have to be looked for."""
+
 
 @dataclass(frozen=True)
 class Found:
@@ -39,7 +44,10 @@ class Found:
 
 
 def find(text: str, known: tuple[str, ...] = ()) -> list[Found]:
-    """Every secret in a text, without overlaps.
+    r"""Every secret in a text, without overlaps.
+
+    In JSON a key may come right after an escape (``\nAKIA...``) and a secret of the deployment may
+    be written with some: both are found (:mod:`evokai.guard.written`).
 
     Args:
         text: The text.
@@ -48,11 +56,22 @@ def find(text: str, known: tuple[str, ...] = ()) -> list[Found]:
     Returns:
         What was found, in text order.
     """
+    ways = escaped(text, as_is=True)
+    if not ways:
+        return _find(text, known)
+
+    def split(t: str) -> tuple[list[Span], list[Span]]:
+        return [Span(f.start, f.end, f.rule, "") for f in _find(t, known)], []
+
+    return [Found(s.start, s.end, s.type) for s in gather(text, ways, split)[0]]
+
+
+def _find(text: str, known: tuple[str, ...]) -> list[Found]:
     found: list[Found] = []
     for rule, pattern in RULES:
         found += [Found(m.start(), m.end(), rule) for m in pattern.finditer(text)]
     for secret in known:
-        if len(secret) < 12:
+        if len(secret) < LEAST:
             continue
         at = text.find(secret)
         while at >= 0:

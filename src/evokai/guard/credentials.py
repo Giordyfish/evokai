@@ -12,6 +12,9 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from evokai.guard import pii
+from evokai.guard.written import Span, escaped, gather
+
 MARK = "[SECRET]"
 """What stands in place of a credential, as in :func:`evokai.guard.secrets.redact`."""
 
@@ -59,6 +62,8 @@ _HEADER = re.compile(
     r"(?im)^(\s*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]*(?:key|token|secret))\s*:\s*)"
     r"\S.*$"
 )
+_QUOTED_HEADER = re.compile(_HEADER.pattern.replace(r"\S.*$", r"[^\s\"][^\"\r\n]*"))
+"""The same in a string: its value ends where the string does."""
 _QUERY = re.compile(r"([?&;]([\w.-]+)=)[^&#\s\"']+")
 
 
@@ -169,6 +174,11 @@ def _blank(value: Any, mark: str) -> Any:
     return value if value is None or value == "" or isinstance(value, bool) else mark
 
 
+def _headers(text: str) -> tuple[list[Span], list[Span]]:
+    found = _QUOTED_HEADER.finditer(text)
+    return [Span(m.end(1), m.end(), "header", "") for m in found], []
+
+
 def _hide_text(
     value: str, text: Callable[[str], str] | None, mark: str, inside: tuple[str, ...]
 ) -> str:
@@ -181,6 +191,8 @@ def _hide_text(
             clean = hide(read, mark=mark, inside=inside)
             if clean != read:
                 value = json.dumps(clean, ensure_ascii=False)
+    if ways := escaped(value):
+        value = pii.replace(value, gather(value, ways, _headers)[0], lambda _span: mark)
     value = _HEADER.sub(lambda m: m[1] + mark, value)
     value = _QUERY.sub(lambda m: m[1] + mark if is_credential(m[2]) else m[0], value)
     return text(value).replace(MARK, mark) if text else value

@@ -17,7 +17,7 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -31,9 +31,10 @@ from evokai.guard.ask import AskMatch, AskRules
 from evokai.guard.classifiers import STRONG, Classifiers, Result, Source, error_class
 from evokai.guard.config import Effective, resolve
 from evokai.guard.detector import PiiDetector
-from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text, merge, readable
+from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
 from evokai.guard.text import normalize, strip_invisible
+from evokai.guard.written import View
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
 from evokai.observability import telemetry
@@ -131,10 +132,11 @@ def _checked_digest(text: str) -> str:
 YIELD_CHARS = 4_000
 """A text longer than this gives the event loop back after it is read."""
 Protect = Callable[..., str]
-"""``protect(text, found, tool=None, key=None)``: a text as the model may receive it, what was
-found counted by type; ``tool`` is where it came from, ``key`` the argument it is the value of."""
-TextOf = tuple[str, str | None, str | None]
-"""(text, tool, argument name)."""
+"""``protect(text, found, tool=None, key=())``: a text as the model may receive it, what was
+found counted by type; ``tool`` is where it came from, ``key`` the names it is the value of in a
+call's arguments, the nearest first."""
+TextOf = tuple[str, str | None, Sequence[str]]
+"""(text, tool, the names it is the value of)."""
 PLACEHOLDER_NOTE = (
     "Personal data is replaced with placeholders such as [NAME_3f9a1c]. The same placeholder is "
     "the same value. Copy placeholders exactly as they are, in answers and in tool arguments: "
@@ -827,7 +829,11 @@ class TurnGuard:
                 elif "toolUse" in b:
                     tu = dict(b["toolUse"])
                     tu["input"] = _arguments(
-                        tu.get("input") or {}, protect, found, str(tu.get("name") or "")
+                        tu.get("input") or {},
+                        protect,
+                        found,
+                        str(tu.get("name") or ""),
+                        every=self.extras is not None,
                     )
                     blocks.append({"toolUse": tu})
                 elif "file" in b:
@@ -867,7 +873,7 @@ class TurnGuard:
         texts: list[TextOf] = []
 
         def collect(
-            text: str, _found: dict[str, int], tool: str | None = None, key: str | None = None
+            text: str, _found: dict[str, int], tool: str | None = None, key: Sequence[str] = ()
         ) -> str:
             texts.append((text, tool, key))
             return text
@@ -884,9 +890,8 @@ class TurnGuard:
         extras = self.extras
         if extras is None:
             return
-        free: list[tuple[str, list[str], bool]] = []
-        for raw, tool, key in texts:
-            text = readable(raw)
+        free: list[tuple[str, list[View]]] = []
+        for text, tool, key in texts:
             if not text:
                 continue
             extras.note(text, tool, key)
@@ -894,28 +899,26 @@ class TurnGuard:
                 await asyncio.sleep(0)  # a long history lets the other turns go on
             if extras.level != "strong" or self.offline or text in extras.done:
                 continue
-            parts, whole = free_text(text)
-            if parts:
-                free.append((text, parts, whole))
+            if parts := free_text(text):
+                free.append((text, parts))
             else:
                 extras.done.add(text)
         if free:
             await self._read_free(extras, free)
 
-    async def _read_free(self, extras: Extras, free: list[tuple[str, list[str], bool]]) -> None:
-        """Have the local model read free text: (text, its parts, whether the part is all of it)."""
-        reading = await self.guard.detector.read([p for _t, parts, _w in free for p in parts])
+    async def _read_free(self, extras: Extras, free: list[tuple[str, list[View]]]) -> None:
+        """Have the local model read free text: (text, the parts of it to read)."""
+        reading = await self.guard.detector.read([p.text for _t, parts in free for p in parts])
         found = iter(reading.found)
         missed = 0
-        for text, parts, whole in free:
+        for text, parts in free:
             read = True
             for part in parts:
                 hits = next(found)
                 if hits is None:
                     read, missed = False, missed + 1
                     continue
-                spans = [pii.Span(a, b, kind, part[a:b]) for a, b, kind in hits]
-                extras.model_found(spans, text if whole else None)
+                extras.model_found(text, part, hits)
             if read:
                 extras.done.add(text)
                 extras.unchecked.discard(text)
@@ -954,7 +957,7 @@ class TurnGuard:
         Returns:
             The text as the model may receive it.
         """
-        await self.learn([(text, tool, None)])
+        await self.learn([(text, tool, ())])
         return self.protect_text(text, tool)
 
     async def masked_transcript(self, text: str) -> str | None:
@@ -968,8 +971,7 @@ class TurnGuard:
         """
         if self.extras is None or not self.policy.enforced("pii.model"):
             return pii.mask(text)
-        await self.learn([(text, None, None)])
-        text = readable(text)
+        await self.learn([(text, None, ())])
         if text in self.extras.unchecked:
             return None
         return pii.mask(pii.replace(text, self._model_spans(text), self._masked))
@@ -984,7 +986,7 @@ class TurnGuard:
 
         if self.extras is not None:
             values = [m.params.get(k) for m in modules for k in m.free]
-            await self.learn([(v, None, None) for v in values if isinstance(v, str)])
+            await self.learn([(v, None, ()) for v in values if isinstance(v, str)])
         return protected(modules, self.protect_text)
 
     def has_pii(self, text: str) -> bool:
@@ -997,11 +999,10 @@ class TurnGuard:
             return False
         if self.extras is None:
             return bool(self._find(text))
-        text = readable(text)
         return text in self.extras.unchecked or bool(self._model_spans(text))
 
     def _model_spans(
-        self, text: str, tool: str | None = None, key: str | None = None
+        self, text: str, tool: str | None = None, key: Sequence[str] = ()
     ) -> list[pii.Span]:
         """What ``pii.model`` hides in a text at its level.
 
@@ -1010,8 +1011,10 @@ class TurnGuard:
         """
         if self.extras is None:
             return self._find(text)
-        base, kept = pii.split(text, self._types(), self.declared, self._allow())
-        return merge(text, base, kept, self.extras.find(text, tool, key))
+        types, allow = self._types(), self._allow()
+        return self.extras.spans(
+            text, lambda t: pii.split_as_is(t, types, self.declared, allow), tool, key
+        )
 
     def shown_name(self, name: str) -> str:
         """An attached file's name as the model reads it: identifiers protected, markup inert.
@@ -1065,17 +1068,16 @@ class TurnGuard:
         vault = self.vault
 
         def protect(
-            text: str, found: dict[str, int], tool: str | None = None, key: str | None = None
+            text: str, found: dict[str, int], tool: str | None = None, key: Sequence[str] = ()
         ) -> str:
             if not text:
                 return text
             if self.extras is not None:
-                clear = readable(text)
-                if enforce and clear in self.extras.unchecked:
+                if enforce and text in self.extras.unchecked:
                     return UNCHECKED
-                spans = self._model_spans(clear, tool, key)
+                spans = self._model_spans(text, tool, key)
                 if enforce and spans:
-                    text = pii.replace(clear, spans, vault.token if vault else self._masked)
+                    text = pii.replace(text, spans, vault.token if vault else self._masked)
             elif enforce and vault is not None:
                 text, spans = vault.tokenize(text)
             else:
@@ -1669,23 +1671,42 @@ class TurnGuard:
         return not enforce
 
 
-def _arguments(value: Any, protect: Protect, found: dict[str, int], tool: str) -> Any:
-    """A tool call's arguments with every text protected, each under its argument's name.
+def _arguments(
+    value: Any, protect: Protect, found: dict[str, int], tool: str, *, every: bool
+) -> Any:
+    """A tool call's arguments with every text protected, each under its argument's names.
+
+    Args:
+        value: The arguments.
+        protect: What protects a text.
+        found: What was found, by type.
+        tool: The tool's name.
+        every: Names of arguments and numbers are protected too (a level of ``pii.model``): a map
+            by customer has the customers' names as its keys.
 
     Returns:
         The arguments.
     """
 
-    def walk(v: Any, key: str | None) -> Any:
+    def walk(v: Any, key: tuple[str, ...]) -> Any:
         if isinstance(v, str):
             return protect(v, found, tool, key)
         if isinstance(v, list):
             return [walk(x, key) for x in v]
         if isinstance(v, dict):
-            return {k: walk(x, str(k)) for k, x in v.items()}
+            out: dict[Any, Any] = {}
+            for k, x in v.items():
+                name = protect(k, found, tool) if every and isinstance(k, str) else k
+                while name in out:  # two spellings of one value: neither entry is lost
+                    name = f"{name} "
+                out[name] = walk(x, (str(k), *key))
+            return out
+        if every and isinstance(v, int | float) and not isinstance(v, bool):
+            hidden = protect(str(v), found, tool, key[:1])
+            return v if hidden == str(v) else hidden
         return v
 
-    return walk(value, None)
+    return walk(value, ())
 
 
 def _extras(policy: Effective) -> Extras | None:

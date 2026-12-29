@@ -180,7 +180,9 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   country), e-mail, phones (Italian mobile, landline with a
   separator, international), payment cards (Luhn and an issuer prefix), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
-  conversation, stable across turns. Masks are `[CODICE_FISCALE]`.
+  conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
+  (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like
+  anywhere else, an escape is never cut in two, and what is left is still JSON.
 - **Secrets** (`secrets.py`): shapes only (Evokai keys, AWS keys, JWTs, GitHub, Slack, OpenAI, Anthropic, Google,
   Stripe, bearer tokens, private key blocks, passwords in URLs and assignments) plus the deployment's own signing,
   encryption and operator keys by value. No entropy guessing (it flags every id).
@@ -558,7 +560,11 @@ application:
   looked for in JSON, markdown and delimited tables, `Key: value` lines and tool arguments. Names that mean one thing
   only (`surname`, `birth_date`, `indirizzo`…) need no declaration; `name` does, since a product has one too.
 - **Found once, hidden everywhere**: a value found in one text is replaced, as whole words, in every text of the turn,
-  surname first and single names of a full name included.
+  surname first and single names of a full name included. It is recognised however it is written: escaped in JSON (or in
+  JSON inside JSON), with HTML entities or percent encoding, in a table, as a key. A declared field that holds an object
+  or a list hides what is inside; a field declared `none` in it stays as written.
+- **One placeholder, one value**: two values that differ never share a placeholder. Names and addresses that differ only
+  in capitals are one, and come back as written the last time.
 - **The model's answer** gets the real values back as it streams. Its prompt says how to use placeholders.
 - **When the local model cannot read a text** (not installed, failed, over `EVOKAI_PII_TIMEOUT_MS`) one
   `local_model_unavailable` event per turn says so. `on_error: open` sends the text with the rules and fields applied;
@@ -567,11 +573,13 @@ application:
   by bards.ai (Apache-2.0), an optional part of the image
   ([deployment](deployment.md#an-image-with-the-local-personal-data-model)).
 
-No level finds everything: rules miss what nothing introduces, the model misses some names and most sensitive facts, and
-both hide a harmless word now and then (`keep` leaves it as written). Declare the fields: it is the only part that never
-misses. Not covered: images and scanned pages, instructions and modules as written by their authors (the free text of
-module parameters is), the text sent to an embedding model or a speech service, what a capability worker sends on its own,
-and [gateways](gateway.md), which look for `pii.types` only.
+What `light` learned is kept for one turn: when the message that introduced a name has left the history, the name alone
+is no longer recognised (declare the field, or use `strong`). No level finds everything: rules miss what nothing
+introduces, the model misses some names and most sensitive facts, and both hide a harmless word now and then (`keep`
+leaves it as written). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
+covered: images and scanned pages, instructions and modules as written by their authors (the free text of module
+parameters is), the text sent to an embedding model or a speech service, what a capability worker sends on its own, and
+[gateways](gateway.md), which look for `pii.types` only.
 
 Deployment: `EVOKAI_GUARD_ENABLED=false` turns every control off at once (an emergency switch); the classifiers'
 settings are below; `EVOKAI_SECURITY_EVENT_TTL_DAYS` (180) is the default retention of events.
