@@ -23,6 +23,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import macos
 import zstandard
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -116,17 +117,20 @@ def main() -> int:
             "-o",
             lock,
         )
+        mac = macos.oldest() if sys.platform == "darwin" else ""
         run(
             "uv",
             "pip",
             "install",
             "--python",
             python,
+            *(("--python-platform", "aarch64-apple-darwin") if mac else ()),
             "--require-hashes",
             "--link-mode",
             "copy",
             "-r",
             lock,
+            **({"MACOSX_DEPLOYMENT_TARGET": mac} if mac else {}),
         )
         # The package's own metadata (its version, its commands) without its files: they run from the tree below.
         run("uv", "pip", "install", "--python", python, "--no-deps", "--target", tmp / "own", ROOT)
@@ -136,6 +140,8 @@ def main() -> int:
                 (info / name).unlink(missing_ok=True)
             shutil.copytree(info, site / info.name)
         trim(home, site)
+        if mac and (newer := macos.too_new(home, mac)):
+            sys.exit(f"these files do not run on macOS {mac}:\n" + "\n".join(newer))
         app = stage / "app"
         for name in TREE:
             source, target = ROOT / name, app / name
