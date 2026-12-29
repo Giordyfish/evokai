@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from evokai.connectors.base import plaintext_secrets
 from evokai.core.errors import BadRequest
+from evokai.mailbox.smtp import SmtpOutbound
 
 
 class _Strict(BaseModel):
@@ -79,19 +80,6 @@ class ImapInbound(_Strict):
         if not (self.username or self.username_env):
             raise ValueError("give username or username_env")
         return self
-
-
-class SmtpOutbound(_Strict):
-    """Where replies are sent (SMTP)."""
-
-    host: str = Field(min_length=1)
-    port: int = 587
-    starttls: bool = True
-    ssl: bool = False
-    username: str | None = None
-    username_env: str | None = None
-    password_env: str | None = None
-    timeout_seconds: float = Field(default=20, gt=0, le=120)
 
 
 class GraphOutbound(_Strict):
