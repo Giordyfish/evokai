@@ -179,14 +179,11 @@ async def test_reads_of_one_step_run_together_and_end_in_the_order_asked(
         await _batches(env)
         env.script.add("function:primary", TWO_READS, ["24 ordini."])
         tok = await env.token()
-        started = time.perf_counter()
         ev = await env.chat(tok["token"], text="Ordini e magazzino?")
-        elapsed = time.perf_counter() - started
         assert types(ev)[-1] == "done" and ev[-1]["reason"] == "end_turn"
-        assert slow.peak == 2
+        assert slow.peak == 2  # together, not one after the other
         # Every call went out as the person.
         assert set(env.mcp.auth) == {"Bearer user-token"}
-        assert elapsed < 0.25 + 0.02 + 0.2  # together, not one after the other
         assert _tools(ev) == [("start", "a"), ("start", "b"), ("done", "a"), ("done", "b")]
         # The model reads the results in its own order.
         _, second = env.script.seen[-1]
