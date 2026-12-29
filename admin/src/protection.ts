@@ -10,8 +10,8 @@ const list = (s: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-/** The profile as the form edits it (null when nothing is set). */
-export function profileFrom(f: {
+/** What the form holds: the lists as typed. */
+export interface ProfileValues {
   geos: string[]
   countries: string
   eu: boolean
@@ -22,7 +22,26 @@ export function profileFrom(f: {
   vendors: string
   /** Built-in tools may keep data at the provider (never with zero retention). */
   storage?: boolean
-}): DataProtection | null {
+}
+
+/** A stored profile as the form shows it. */
+export function profileForm(p: DataProtection): ProfileValues {
+  const j = p.jurisdiction ?? []
+  return {
+    geos: p.residency?.geographies ?? [],
+    countries: (p.residency?.countries ?? []).join(', '),
+    eu: j.includes('eu'),
+    jurisdictions: j.filter((x) => x !== 'eu').join(', '),
+    retention: (p.retention as ProfileValues['retention'] | undefined) ?? 'any',
+    voices: Boolean(p.browser?.online_voices),
+    recognition: Boolean(p.browser?.online_recognition),
+    vendors: (p.browser?.vendors ?? []).join(', '),
+    storage: Boolean(p.provider_tool_storage),
+  }
+}
+
+/** The profile the form describes (null when nothing is set). */
+export function profileFrom(f: ProfileValues): DataProtection | null {
   const out: DataProtection = {}
   const countries = list(f.countries).map((c) => c.toUpperCase())
   if (f.geos.length || countries.length) {

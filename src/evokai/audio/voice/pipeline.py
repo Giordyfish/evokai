@@ -58,6 +58,7 @@ from evokai.audio.voice.providers import (
 from evokai.core.errors import AppError, Forbidden, NotFound
 from evokai.i18n import speech_language
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import locked_by, voice_of
 from evokai.sessions.threads import HistoryMessage
 
 if TYPE_CHECKING:
@@ -277,13 +278,14 @@ class VoiceServer:
             await close_service(stt)
 
     async def _voice(self, principal: SessionPrincipal, sess: Any) -> str | None:
-        """The session's voice: the token's, else its agent's ``voice.voice_id``, else the engine's.
+        """The session's voice: the token's, else its agent's, else the engine's.
 
         Returns:
             The voice, or None for the engine's default.
         """
         c = principal.claims
-        if c.voice:
+        app = principal.app or await self.svc.store.applications.get(c.application_id)
+        if c.voice and not locked_by(app, "voice.voice_id"):
             return c.voice
         try:
             agent = await self.svc.agents.active(
@@ -291,7 +293,7 @@ class VoiceServer:
             )
         except AppError:
             return None
-        return agent.voice.voice_id or None
+        return voice_of(app, agent, c.voice)
 
     async def close(self) -> None:
         """Close every connection."""

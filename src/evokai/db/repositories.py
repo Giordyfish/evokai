@@ -19,6 +19,7 @@ from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
 from evokai.db.kinds import APPLICATION, GATEWAY, applications_only, gateways_only
+from evokai.inheritance import column_of
 
 log = logging.getLogger("evokai.db")
 
@@ -70,17 +71,19 @@ class _Repo:
     db: Database
 
 
-POLICY_FIELDS = frozenset({"security", "data_protection"})
+POLICY_FIELDS = frozenset({"security", "data_protection", "settings"})
 """The application fields that make up its policy (each save of them is a new version)."""
 
 
-def policy_content(security: Any, data_protection: Any) -> dict[str, Any]:
+def policy_content(security: Any, data_protection: Any, settings: Any = None) -> dict[str, Any]:
     """A policy's content as a version keeps it.
 
     Returns:
-        ``{"security": ..., "data_protection": ...}`` (None for what is not set).
+        ``{"security": ..., "data_protection": ...}`` (None for what is not set), and
+        ``settings`` when the policy has any.
     """
-    return {"security": security or None, "data_protection": data_protection or None}
+    out = {"security": security or None, "data_protection": data_protection or None}
+    return {**out, "settings": settings} if settings else out
 
 
 async def _add_version(
@@ -194,7 +197,9 @@ class ApplicationRepository(_Repo):
         async with self.db.session() as s:
             app = m.Application(id=new_id(), slug=slug, name=name, **fields)
             s.add(app)
-            content = policy_content(fields.get("security"), fields.get("data_protection"))
+            content = policy_content(
+                fields.get("security"), fields.get("data_protection"), fields.get("settings")
+            )
             await _add_version(s, app.id, content, by, None)
             return app
 
@@ -203,8 +208,9 @@ class ApplicationRepository(_Repo):
     ) -> m.PolicyVersion | None:
         """Change an application's settings (caps, origins, models).
 
-        A change of its policy (``security``, ``data_protection``) that makes it differ from its
-        latest version writes a new version, in the same transaction, whatever the path.
+        A change of its policy (``security``, ``data_protection``, ``settings``) that makes it
+        differ from its latest version writes a new version, in the same transaction, whatever
+        the path.
 
         Args:
             application_id: The application.
@@ -222,9 +228,11 @@ class ApplicationRepository(_Repo):
                 return None
             row = (
                 await s.execute(
-                    sa.select(m.Application.security, m.Application.data_protection).where(
-                        m.Application.id == application_id
-                    )
+                    sa.select(
+                        m.Application.security,
+                        m.Application.data_protection,
+                        m.Application.settings,
+                    ).where(m.Application.id == application_id)
                 )
             ).one_or_none()
             if row is None:
@@ -962,12 +970,14 @@ class SessionRepository(_Repo):
                         m.Application.conversation_ttl_days,
                         m.Application.storage_mode,
                         m.Application.system,
-                    ).where(m.Application.conversation_ttl_days.is_not(None))
+                    )
                 )
             ).all()
         used: list[tuple[str, str, str]] = []
-        for app_id, ttl, app_mode, system in apps:
-            cutoff = now - timedelta(days=int(ttl or 0))
+        for app_id, own_ttl, app_mode, system in apps:
+            if not (ttl := column_of("conversation_ttl_days", own_ttl)):
+                continue
+            cutoff = now - timedelta(days=int(ttl))
             # A system application's conversations (the console assistant's) go that many days
             # after they started, however long they are resumed: what was said is kept no longer.
             since = m.Session.created_at if system else m.Session.updated_at
@@ -2719,7 +2729,7 @@ class SecurityEventRepository(_Repo):
                 await s.execute(sa.select(m.Application.id, m.Application.security_event_ttl_days))
             ).all()
             for app_id, ttl in apps:
-                days = ttl or default_ttl_days
+                days = column_of("security_event_ttl_days", ttl) or default_ttl_days
                 if not days:
                     continue
                 r = await s.execute(
@@ -2836,7 +2846,7 @@ class AuditRepository(_Repo):
                 )
             ).all()
             for app_id, ttl, system in [*apps, (None, None, False)]:
-                days = ttl or default_ttl_days
+                days = (app_id and column_of("audit_ttl_days", ttl)) or default_ttl_days
                 if not days:
                     continue
                 if system:
@@ -3509,14 +3519,12 @@ class TraceRepository(_Repo):
         deleted = 0
         async with self.db.session() as s:
             apps = (
-                await s.execute(
-                    sa.select(m.Application.id, m.Application.conversation_ttl_days).where(
-                        m.Application.conversation_ttl_days.is_not(None)
-                    )
-                )
+                await s.execute(sa.select(m.Application.id, m.Application.conversation_ttl_days))
             ).all()
-            for app_id, ttl in apps:
-                cutoff = now - timedelta(days=int(ttl or 0))
+            for app_id, own_ttl in apps:
+                if not (ttl := column_of("conversation_ttl_days", own_ttl)):
+                    continue
+                cutoff = now - timedelta(days=int(ttl))
                 r = await s.execute(
                     sa.delete(m.Trace).where(
                         m.Trace.application_id == app_id, m.Trace.started_at <= cutoff
@@ -3675,6 +3683,7 @@ def _cutoff_of(ttl_days: int | None, storage_mode: str | None) -> tuple[datetime
         The cutoff (None without a time to live) and the application's storage mode.
     """
     mode = str(storage_mode or "evokai")
+    ttl_days = column_of("conversation_ttl_days", ttl_days)
     if not ttl_days:
         return None, mode
     return utcnow() - timedelta(days=int(ttl_days)), mode

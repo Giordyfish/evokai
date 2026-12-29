@@ -6,7 +6,7 @@ the controls below, each **off**, in **monitor** (detect, record a security even
 (block, redact or mark, and record). It follows the OWASP Top 10 for LLM Applications 2025, the OWASP Agentic AI
 threats and taxonomy, and the NIST AI RMF Generative AI Profile (AI 600-1).
 
-Code: `src/evokai/guard/` (`config` policy and controls, `engine` the turn guard, `injection`, `text`, `pii`,
+Code: `src/evokai/guard/` (`config` policy and controls, `engine` the turn guard, `injection`, `text`, `pii`, `extras`, `detector`,
 `secrets`, `content` spotlighting and links, `output` the streaming filter, `tools`, `logfilter`).
 
 ## Threat model
@@ -52,10 +52,10 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `input.secrets` | API keys, tokens, private keys, passwords and the deployment's own keys in the user's message (the detectors of `output.secrets`) | LLM02 | | monitor | the turn ends with an `error` (`guard`) before the model sees the text; nothing is stored |
 | `untrusted.spotlight` | indirect injection: tool output, page text, documents, e-mails read as instructions | LLM01 | T6, T2 tool misuse | **enforce** | content reaches the model between `<<untrusted:...>>` markers with a keyed boundary, and the system prompt says it is data |
 | `untrusted.injection` | instructions hidden in that content (knowledge passages included) | LLM01 | T6, T2 | monitor | instruction-like lines are replaced by `[removed by Evokai: instruction-like text]`; in a JSON result only the texts that read so, never the records beside them |
-| `pii.model` | personal data sent to the model provider | LLM02 | T15 | monitor | identifiers become reversible tokens (tools and the user still get the real value) or masks |
+| `pii.model` | personal data sent to the model provider | LLM02 | T15 | monitor | identifiers become reversible tokens (tools and the user still get the real value) or masks; [levels](#levels-of-piimodel) add names, addresses and codes |
 | `pii.history` | personal data at rest (messages, titles, replay events) | LLM02 | | monitor | identifiers are masked in what is stored; the user still sees them live |
 | `pii.logs` | personal data and secrets in logs | LLM02 | | **enforce** | every log line is masked, tracebacks and formatted arguments included |
-| `pii.browser` | personal data echoed in answers | LLM02 | | monitor | identifiers are masked in the answer |
+| `pii.browser` | personal data echoed in answers | LLM02 | | monitor | identifiers are masked in the answer, and on a [confirmation card](#personal-data-and-credentials-on-a-confirmation-card) that lists the call's arguments |
 | `output.secrets` | API keys, tokens, private keys, passwords, the deployment's own keys in answers | LLM02 | | **enforce** | replaced by `[SECRET]` before they leave (stream, storage, server-run output) |
 | `output.system_prompt` | the agent repeating its instructions | LLM07 | | monitor | the answer stops and ends with a refusal (`guard`) |
 | `output.links` | links and images to other sites (exfiltration through an address, phishing) | LLM05, LLM02 | T15 human manipulation | monitor | links keep their text and lose the address; images are dropped; `javascript:` and `data:` never pass |
@@ -88,6 +88,25 @@ annotations included) was already enforced by the turn
 engine before this layer and stays so: those calls never run without the user's yes, and server runs never get them.
 The tool policy adds tools to that list (`tools.confirm`) and removes tools altogether (`tools.deny`). Ask rules add
 confirmations call by call ([below](#ask-rules)).
+
+### Personal data and credentials on a confirmation card
+
+A [confirmation card](templates.md#confirm-labels) shows what a call will change, in the chat, on Slack and Teams, in
+the console and aloud:
+
+- **Credentials never show**, whatever the policy and whoever wrote the label: `[SECRET]` stands in place of the keys
+  `output.secrets` recognises and of the value of a field whose name says it is one (`password`, `passcode`,
+  `passphrase`, `token`, `secret`, `api_key`, `private_key`, `authorization`, `cookie`, `pin`, `cvv`, `otp`... in
+  snake, kebab or camel case, inside objects and lists, `{name, value}` pairs, headers and addresses). `tokens_used`,
+  `pinned` or `shipping_pin_code` are not credentials.
+- **Personal data**: with `pii.browser` on enforce, a card that lists the arguments by itself (no authored label)
+  masks the identifiers that control masks (`[IBAN]`) and says so («Personal data is masked»), wherever the card is
+  read. An authored label shows what its author chose: a person who must check the IBAN before a payment needs a label
+  that prints it. In monitor the values show.
+- **The voice** says neither: it says «hidden» in their place, for an authored label too when `pii.browser` is on
+  enforce.
+
+The call itself runs with the real values.
 
 ### Ask rules
 
@@ -128,7 +147,8 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.writes`, `confirm.why.policy`);
   `label` is the rule's label in the application's language (else English). The open confirmation of `GET
   /v1/session/conversation` has the same `why`; Teams and Slack confirmation cards add the reason to the
-  item.
+  item. A label whose long values are shortened comes with `details`, the same fields in full
+  ([Templates](templates.md#confirm-labels)): a confirmation never hides part of a call without saying so.
 - **Traces.** The tool span of a call a rule asked for has `askedBy: rule`, `askRule` (its id) and `askRuleLevel`,
   on the wait and on the call that runs once approved.
 - **Code Mode, subagents, server runs, workflows.** A tool a rule may ask for (whatever its arguments) is no longer
@@ -160,7 +180,9 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   country), e-mail, phones (Italian mobile, landline with a
   separator, international), payment cards (Luhn and an issuer prefix), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
-  conversation, stable across turns. Masks are `[CODICE_FISCALE]`.
+  conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
+  (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like
+  anywhere else, an escape is never cut in two, and what is left is still JSON.
 - **Secrets** (`secrets.py`): shapes only (Evokai keys, AWS keys, JWTs, GitHub, Slack, OpenAI, Anthropic, Google,
   Stripe, bearer tokens, private key blocks, passwords in URLs and assignments) plus the deployment's own signing,
   encryption and operator keys by value. No entropy guessing (it flags every id).
@@ -227,10 +249,62 @@ version below `redteam_min_score`. See [red team](redteam.md). Its first run fou
 
 ## Configuration
 
+In the console, step by step: [Set something once](settings.md#security).
+
 A policy has a base `mode`, per-control `modes` and settings; every field is optional. The mode of a control is the
 first one set, from the most specific scope: the agent's mode for that control, the agent's `mode`, the application's
 mode for that control, the application's `mode`, the default. So `mode: monitor` on an application turns its
 enforced defaults to monitor too; set a control in `modes` to keep it enforced.
+
+An agent inherits its application's policy and changes only what it sets. What it sets **wins, also when it is looser**:
+with `input.injection: enforce` on the application and `off` on the agent, the control is off for that agent. Settings
+follow the same order, field by field, and **a list replaces the inherited one**, it does not add to it: an agent with
+its own `links.allow` no longer has the application's domains.
+
+### Locked controls
+
+`locked` lists the controls that agents may only make stricter (`"*"` for every one):
+
+```yaml
+application:
+  security:
+    modes: {input.injection: enforce, pii.model: enforce}
+    locked: [input.injection, pii.model]
+```
+
+- **Mode.** The stricter of the application's and the agent's. An agent may still raise a locked control.
+- **Settings.** A lock also holds the settings its control reads, or an agent could empty it with `pii.allow` or a high
+  threshold. The agent's values are not read, except where they can only tighten: `tools.deny`, `tools.confirm` and
+  `scope.deny` add to the application's lists; `tools.allow`, `tools.egress_allow` and `links.allow` keep only the
+  entries the application's list covers (all of them when it sets none; when nothing is covered, nothing is allowed);
+  a threshold or a limit applies when it is lower.
+- The four `pii.*` controls and `memory.write` read the same settings: locking one holds them all.
+- The system policy may have `locked` too: its locks add to each application's and bind agents, not applications (what
+  an application may not lower is a [minimum mode](#the-system-policy)). `locked` in an agent's own policy, or a
+  gateway's, does nothing.
+- A looser agent still saves and runs: the lock wins at every turn. `GET /v1/admin/security` lists what has no effect,
+  or not in full, in the agent's `ignored`: a control by its id
+  (`pii.model`), a setting by its path (`settings.pii.allow`).
+
+| Locked control | Settings it holds |
+|---|---|
+| `input.injection` | `injection`, `untrusted` |
+| `input.moderation` | `moderation`, `untrusted` |
+| `input.size` | `input` |
+| `untrusted.spotlight` | `untrusted` |
+| `untrusted.injection` | `untrusted`, `injection` |
+| `pii.*`, `memory.write` | `pii` |
+| `output.links` | `links` |
+| `scope` | `scope`, `untrusted` |
+| `tools.policy` | `tools.allow`, `tools.deny`, `tools.confirm` |
+| `tools.rate` | `tools.rate_per_minute` |
+| `tools.egress` | `tools.egress_allow`, `tools.egress_tools` |
+| `tools.loop` | `tools.loop_threshold` |
+| `turn.budget` | `tools.max_calls_per_turn`, `tools.max_tokens_per_turn` |
+| `abuse.rate`, `abuse.concurrency`, `abuse.length` | their limits in `abuse` |
+| the others | none: only the mode |
+
+### Where a policy is written
 
 In the application YAML (or `security` in `EVOKAI_BOOTSTRAP_APPS`; when the key is present the file is the source of
 truth at every start):
@@ -251,6 +325,7 @@ application:
       types: [codice_fiscale, partita_iva, iban, email, phone, card, order_number]   # default: all
       allow: []                       # types recognised but left as written (below)
       model_action: tokenize          # or mask (irreversible)
+      # model: {level: light, fields: {customer: person_name}}   # names, addresses, codes too (below)
     links: {allow: [help.inkwell-books.example]}   # besides relative paths and the allowed origins
     scope:
       topics: ["Inkwell Books orders, returns, shipping and catalogue"]
@@ -275,16 +350,25 @@ agents:
 ```
 
 Admin API (admin key or a console login): `GET /v1/admin/security` (the policy, what applies, the controls with their
-OWASP ids, each agent's own policy), `PUT /v1/admin/security` (replace the application's policy; 400 on an unknown
+OWASP ids, each agent's own policy; `effective.sources` and each agent's `sources` say which scope decided a mode:
+`default`, `system`, `application` or `agent`; `effective.locked` the locked controls; each agent's `inherited` the
+modes it would have without its own policy, `ignored` what a lock or a system minimum leaves without effect), `PUT /v1/admin/security` (replace the application's policy; 400 on an unknown
 control or setting), `GET /v1/admin/security/events` (filters `control` (a prefix ending in `.` works), `rule`,
 `action`, `severity`, `agent`, `subject`, `from`, `to`; pages with `before`), `GET /v1/admin/security/summary`
 (counts by rule, control, action, severity). An agent's own policy is the `security` field of its definition
 (`PUT /v1/admin/agents/{name}`); a definition without it keeps its version.
 
-Console: the **Security** page of an application: every control with its OWASP ids, the mode that applies (and the
-system policy's minimum, when it sets one) and the application's choice; the settings as JSON; each agent's overrides
-(editable, saved as a new agent version); the policy's versions and tests and a copy from another policy; the events
-with filters, their counts by rule and a CSV export.
+Console: the **Security** page of an application lists the controls by what they protect. Each one shows its OWASP ids,
+the mode that applies, where it comes from (the default, the system policy's minimum, a choice made here) and the way
+back to inheriting; what is not saved yet shows its effect at once. A lock on a control, or on all of them, lets the
+agents only be stricter. Below: the settings, each with its value, where it comes from and what it would be without the
+choice (the JSON is under **Advanced**); the agents that really differ from the application, each with a link to its own
+section; the policy's versions and tests and a copy from another policy; the events with filters, their counts by rule
+and a CSV export.
+
+An agent's own policy is the **Security** section of its page: the same controls, with what comes from the application
+and what is chosen for this agent. It says when the agent is less strict than its application, and a choice that a lock
+or a system minimum does not allow is disabled with the reason. It is saved with the agent, as a new version.
 
 ### The system policy
 
@@ -301,12 +385,13 @@ and `data_protection`). It can only make things stricter:
 - **Default settings** (personal data types, scope deny lists, limits, the classifier...). They are read before the
   application's and the agent's: **defaults, not floors**. An application that sets its own `scope.deny` replaces the
   system's list, it does not add to it. What must hold everywhere is a minimum mode, not a setting.
+- **Locked controls** ([above](#locked-controls)), added to each application's: no agent may loosen them.
 
 Only the deployment's owners see and change it: the operator key, or a console login that owns every application
 (single sign-on role `owner` on `*`). That is the role that already creates applications and manages sign-in; an
 application's owner may not weaken or read rules meant for every application. Routes (deployment owners):
 `GET`/`PUT /v1/console/system-policy` (body `{security, data_protection, note, force}`), and the versions, diff,
-restore, copy and tests routes below under the same prefix. Console: **System policy** in the navigation. A save is in
+restore, copy and tests routes below under the same prefix. Console: **Administration**, **System settings**. A save is in
 force on the instance that made it at once, and on the others too with a shared Redis (within 15 seconds without). The system policy's
 profile cannot declare what browsers send (`browser`, 400 `system_browser`): that is each application's declaration.
 
@@ -430,6 +515,71 @@ application:
   or `pii.allow` entry (application or agent) that is neither built-in nor declared stops the start; the console
   refuses it too (`400 unknown_pii_types`). Patterns run on every text the guard reads: keep them simple and
   anchored to a literal part.
+
+### Levels of `pii.model`
+
+The built-in types have a format that can be checked. A name or an address has none, so by default the model provider
+still reads them. `pii.model.level` says how much more is hidden **from the provider**; what people read, what is stored
+and what is logged do not change, and tools still get the real values. It works with `pii.model` in `enforce` (in `monitor`
+the events count what would be hidden) and for an application or one agent.
+
+```yaml
+application:
+  security:
+    modes: {pii.model: enforce}
+    pii:
+      model:
+        level: strong                 # basic (default), light or strong
+        fields:                       # values of these fields are always hidden
+          customer: person_name
+          "crm_*:name": person_name   # only in the results and arguments of the tools crm_*
+          "*_code": customer_code
+          street: none                # a field looked for by default, left as written
+        keep: [Inkwell Books]         # words never hidden outside those fields
+        types: [person_name, address] # default: every type but the last three of the table
+        on_error: open                # strong: or closed, a text the local model could not read is withheld
+```
+
+| Level | What it adds | Cost |
+|---|---|---|
+| `basic` | nothing: the identifiers of `pii.types` | none |
+| `light` | rules that need words around the value (`my name is`, `passport no.`, Italian and English), the declared fields, looser shapes of the built-in types | about 1 ms per 1,000 characters |
+| `strong` | the deployment's local model on free text (messages, notes, documents, e-mails), 24 European languages | about 0.8 GB of memory and some CPU time per new text; nothing leaves the deployment |
+
+| Type | Placeholder | Notes |
+|---|---|---|
+| `person_name`, `address`, `birth_date` | `[NAME_…]`, `[ADDRESS_…]`, `[BIRTH_DATE_…]` | |
+| `identity_document`, `health_card`, `vehicle_plate`, `cadastral` | `[DOCUMENT_…]`, `[HEALTH_CARD_…]`, `[PLATE_…]`, `[CADASTRAL_…]` | |
+| `bank_account`, `card_detail`, `credential` | `[BANK_ACCOUNT_…]`, `[CARD_DETAIL_…]`, `[CREDENTIAL_…]` | BIC, account number; expiry, CVV; passwords, PINs |
+| `device`, `location`, `username`, `customer_code` | `[DEVICE_…]`, `[LOCATION_…]`, `[USERNAME_…]`, `[CUSTOMER_CODE_…]` | IP and MAC addresses, coordinates, handles, codes |
+| `sensitive` | `[SENSITIVE_…]` | `strong` only: health, religion, politics, unions and the like; often missed |
+| `place`, `attribute`, `organization` | `[PLACE_…]`, `[ATTRIBUTE_…]`, `[ORGANIZATION_…]` | only when named in `types`: cities, ages and companies carry the meaning of most questions |
+
+- **Tables and JSON** are covered by the fields, not by the model: a model that reads cells one by one takes figures and
+  branch names for people. Field names compare without case and separators (`customerName` is `Customer name`), and are
+  looked for in JSON, markdown and delimited tables, `Key: value` lines and tool arguments. Names that mean one thing
+  only (`surname`, `birth_date`, `indirizzo`…) need no declaration; `name` does, since a product has one too.
+- **Found once, hidden everywhere**: a value found in one text is replaced, as whole words, in every text of the turn,
+  surname first and single names of a full name included. It is recognised however it is written: escaped in JSON (or in
+  JSON inside JSON), with HTML entities or percent encoding, in a table, as a key. A declared field that holds an object
+  or a list hides what is inside; a field declared `none` in it stays as written.
+- **One placeholder, one value**: two values that differ never share a placeholder. Names and addresses that differ only
+  in capitals are one, and come back as written the last time.
+- **The model's answer** gets the real values back as it streams. Its prompt says how to use placeholders.
+- **When the local model cannot read a text** (not installed, failed, over `EVOKAI_PII_TIMEOUT_MS`) one
+  `local_model_unavailable` event per turn says so. `on_error: open` sends the text with the rules and fields applied;
+  `closed` sends a notice in its place. What was read is remembered, so a long document goes on from there.
+- **The local model** is [EU PII Anonimization Multilingual Detector v3](https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3)
+  by bards.ai (Apache-2.0), an optional part of the image
+  ([deployment](deployment.md#an-image-with-the-local-personal-data-model)).
+
+What `light` learned is kept for one turn: when the message that introduced a name has left the history, the name alone
+is no longer recognised (declare the field, or use `strong`). No level finds everything: rules miss what nothing
+introduces, the model misses some names and most sensitive facts, and both hide a harmless word now and then (`keep`
+leaves it as written). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
+covered: images and scanned pages, instructions and modules as written by their authors (the free text of module
+parameters is), the text sent to an embedding model or a speech service, what a capability worker sends on its own, and
+[gateways](gateway.md), which look for `pii.types` only.
 
 Deployment: `EVOKAI_GUARD_ENABLED=false` turns every control off at once (an emergency switch); the classifiers'
 settings are below; `EVOKAI_SECURITY_EVENT_TTL_DAYS` (180) is the default retention of events.
@@ -732,8 +882,8 @@ enforce` for `mail-triage`, `links: {allow: [help.inkwell-books.example]}` with 
   only once the earlier ones are on screen, and the count starts again with every turn. Quotations of 8 to 60 words
   in the instructions are not protected at all: put nothing confidential between quotes, and mind stray quotes (an
   opening quote closed by another one later in the same paragraph leaves the text between them out).
-- Masking applies to identifiers with a recognisable format. Names, addresses and free-text personal data are not
-  detected; use `pii.history` with `conversation_ttl_days` and the erase API for those.
+- Masking applies to identifiers with a recognisable format. Names, addresses and free-text personal data are hidden
+  from the model provider only, with a [level of `pii.model`](#levels-of-piimodel) above `basic`; for what is stored use `pii.history` with `conversation_ttl_days` and the erase API.
 - Spotlighting relies on the model following the system prompt; it lowers, not removes, the risk of indirect injection.
 - A classifier is a second opinion, not a proof either: it has false negatives (an attack it was not trained on) and
   false positives (a document that discusses prompts). Start with `untrusted.injection` in monitor and read the

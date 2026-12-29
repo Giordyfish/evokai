@@ -25,6 +25,7 @@ from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.guard import pii, secrets
+from evokai.inheritance import defaults_of
 from evokai.knowledge.embeddings import pack, unpack
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.prices import call_cost_micro_usd, embedding_cost_micro_usd, estimate_call_usd
@@ -64,7 +65,7 @@ def memory_mode(app: m.Application) -> str:
     Returns:
         ``off``, ``ask`` or ``on`` (the default, what Evokai did before consent existed).
     """
-    mode = (app.defaults or {}).get("memory_mode", "on")
+    mode = defaults_of(app).get("memory_mode", "on")
     return mode if mode in MODES else "on"
 
 
@@ -74,7 +75,7 @@ def ttl_days(app: m.Application) -> int | None:
     Returns:
         Days, or None to keep memories until they are deleted.
     """
-    value = (app.defaults or {}).get("memory_ttl_days")
+    value = defaults_of(app).get("memory_ttl_days")
     return int(value) if value else None
 
 
@@ -446,7 +447,13 @@ class MemoryService:
         caps = await cap_state(self.svc.store, app, who, utcnow())
         if caps.hit(estimate_call_usd(model)):
             return None
-        transcript = pii.mask("\n".join(lines)[-12_000:])
+        guard = self.svc.guard.turn(
+            app, agent, subject=who.subject, session_id=session.id, turn_id=None, channel="browser"
+        )
+        transcript = await guard.masked_transcript("\n".join(lines)[-12_000:])
+        await guard.flush()
+        if transcript is None:
+            return None
         started = time.perf_counter()
         response = await model_request(
             self.svc.catalog.get(model),
@@ -476,9 +483,6 @@ class MemoryService:
         if not text or text.upper().startswith("NONE"):
             return None
         text = secrets.redact(pii.mask(text), known=self.svc.guard.known_secrets)
-        guard = self.svc.guard.turn(
-            app, agent, subject=who.subject, session_id=session.id, turn_id=None, channel="browser"
-        )
         allowed = guard.memory(text)
         await guard.flush()
         if not allowed:

@@ -8,7 +8,7 @@ import { t, tn } from '../i18n'
 import { onPrefs, prefs, reducedMotion, setPrefs } from '../prefs'
 import { Btn, Icon } from '../ui'
 import { type Box, placeCard, spotlight } from './engine'
-import { exitTour, guides, moveTour, onTour, openTour, refreshGateways, type TourRun, tourRun, tourText } from './run'
+import { exitTour, follow, guides, moveTour, onTour, openTour, refreshGateways, type TourRun, tourRun, tourText } from './run'
 import { FIRST_TOUR } from './tours'
 
 /** The run as it changes. */
@@ -93,9 +93,10 @@ export function TourOverlay() {
     let frame = 0
     let last: Box | null = null
     let lastEdge: number | null = null
-    const follow = () => {
+    const track = () => {
+      follow()
       const b = boxOf(target)
-      if (!sameBox(last, b)) {
+      if (target.isConnected && !sameBox(last, b)) {
         last = b
         setBox(b)
       }
@@ -105,9 +106,9 @@ export function TourOverlay() {
         lastEdge = e
         setEdge(e)
       }
-      frame = requestAnimationFrame(follow)
+      frame = requestAnimationFrame(track)
     }
-    follow()
+    track()
     return () => {
       cancelAnimationFrame(frame)
       leave()

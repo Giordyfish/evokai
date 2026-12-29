@@ -12,6 +12,7 @@ import { Empty, Ring } from './magic'
 import { moduleOn, proxyReader } from './moduleSwitch'
 import { tabs } from './nav'
 import { hitDetail, hitHref, hitKind, hitWhere, moveHighlight, type SearchHit } from './search'
+import { APPLICATION_SETTINGS, helpOf, matches, nameOf, PAGE_OF, SETTING_IDS } from './settings'
 import { appHref, go } from './state'
 import { Modal } from './ui'
 import { whenLeaving } from './unsaved'
@@ -53,6 +54,22 @@ function pages(apps: ConsoleApplication[], me: ConsoleMe): Row[] {
         .map(([k, l]) => page(l, appHref(a.slug, k), a.name)),
     ]),
   ]
+}
+
+/** The settings that go down from the system to applications and agents, by name: each opens where it is changed. */
+function settingRows(q: string, apps: ConsoleApplication[], me: ConsoleMe, current: string | null): Row[] {
+  if (q.length < 2 || !moduleOn(me, 'applications')) return []
+  const app = apps.find((a) => a.slug === current) ?? apps[0]
+  return SETTING_IDS.filter((id) => matches(id, q)).slice(0, 6).flatMap((id) => {
+    const own = APPLICATION_SETTINGS.has(id)
+    const find = encodeURIComponent(id)
+    const row = (href: string, where: string): Row => ({ key: href, label: nameOf(id), detail: helpOf(id), href, kind: t('inh.kind'), where })
+    const page = PAGE_OF[id]
+    return [
+      ...(app ? [row(page ? `${appHref(app.slug, page)}?setting=${find}` : `${appHref(app.slug, 'defaults')}?${own ? 's=own&' : ''}find=${find}`, app.name)] : []),
+      ...(me.deploymentOwner ? [row(`#/policy?s=${own ? 'apps' : 'agents'}&find=${find}`, t('page.systemPolicy'))] : []),
+    ]
+  })
 }
 
 /** Pages whose name (or application) holds every word of the query. */
@@ -104,7 +121,7 @@ export function Palette({ apps, me, current, onClose }: { apps: ConsoleApplicati
     return href ? [{ key: `${h.kind}:${hitWhere(h) ?? ''}:${h.name}`, label: h.name, detail: hitDetail(h), href, kind: hitKind(h), where: hitWhere(h) }] : []
   })
   const shown = matching(all, query)
-  const rows = [...(query ? shown.slice(0, 8) : shown), ...hits]
+  const rows = [...(query ? shown.slice(0, 8) : shown), ...settingRows(query, apps, me, current), ...hits]
   const at = Math.min(hl, rows.length - 1)
 
   useEffect(() => {

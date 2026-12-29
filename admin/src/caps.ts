@@ -61,19 +61,21 @@ export function withPeriod(r: CapRow, period: CapPeriod): CapRow {
 }
 
 export type CapsResult = { ok: true; patch: AppPatch } | { ok: false; error: TextKey }
+export interface Caps {
+  application: CapConfig[]
+  subject: CapConfig[]
+}
 
-/**
- * The change to save: the currency, its rate and every cap in the new form. The old fields are cleared (their caps are
- * in the list now); the application keeps a monthly cap, so the list needs one.
- */
-export function capsPatch(rows: CapRow[], currency: string, rate: string): CapsResult {
-  const code = currency.trim().toUpperCase()
-  if (!/^[A-Z]{3}$/.test(code)) return { ok: false, error: 'limits.currencyCode' }
-  const r = rate.trim() === '' ? null : Number(rate)
-  if (code !== 'USD' && (r == null || !Number.isFinite(r) || r <= 0)) return { ok: false, error: 'limits.rateNeeded' }
-  if (r != null && (!Number.isFinite(r) || r <= 0)) return { ok: false, error: 'limits.rateNeeded' }
+/** The rows of caps as they are stored (the ones the system gives applications). */
+export const rowsFrom = (c: Partial<Caps> | null | undefined): CapRow[] =>
+  (['application', 'subject'] as const).flatMap((scope) =>
+    (c?.[scope] ?? []).map((x) => ({ scope, period: x.period, amount: round(x.amount), resets: x.resets == null ? (x.period === 'week' ? 'monday' : x.period === 'month' ? '1' : '') : String(x.resets) })),
+  )
+
+/** The caps the rows describe, each checked. */
+export function capsFrom(rows: CapRow[]): { ok: true; caps: Caps } | { ok: false; error: TextKey } {
   const seen = new Set<string>()
-  const caps: { application: CapConfig[]; subject: CapConfig[] } = { application: [], subject: [] }
+  const caps: Caps = { application: [], subject: [] }
   for (const row of rows) {
     const amount = row.amount.trim() === '' ? NaN : Number(row.amount)
     if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: 'limits.capsPlain' }
@@ -91,7 +93,23 @@ export function capsPatch(rows: CapRow[], currency: string, rate: string): CapsR
     }
     caps[row.scope].push(cap)
   }
-  if (!seen.has('application:month')) return { ok: false, error: 'limits.capsMonthNeeded' }
+  return { ok: true, caps }
+}
+
+/**
+ * The change to save: the currency, its rate and every cap in the new form. The old fields are cleared (their caps are
+ * in the list now); the application keeps a monthly cap, so the list needs one.
+ */
+export function capsPatch(rows: CapRow[], currency: string, rate: string): CapsResult {
+  const code = currency.trim().toUpperCase()
+  if (!/^[A-Z]{3}$/.test(code)) return { ok: false, error: 'limits.currencyCode' }
+  const r = rate.trim() === '' ? null : Number(rate)
+  if (code !== 'USD' && (r == null || !Number.isFinite(r) || r <= 0)) return { ok: false, error: 'limits.rateNeeded' }
+  if (r != null && (!Number.isFinite(r) || r <= 0)) return { ok: false, error: 'limits.rateNeeded' }
+  const read = capsFrom(rows)
+  if (!read.ok) return read
+  const { caps } = read
+  if (!caps.application.some((c) => c.period === 'month')) return { ok: false, error: 'limits.capsMonthNeeded' }
   return {
     ok: true,
     patch: {

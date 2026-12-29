@@ -10,6 +10,7 @@ from evokai import (
     ClientToolEvent,
     ConfirmedEvent,
     ConfirmEvent,
+    ConfirmField,
     ConversationEvent,
     DiagramEvent,
     DoneEvent,
@@ -96,6 +97,16 @@ CASES: list[tuple[dict[str, Any], type, dict[str, Any]]] = [
         {"ask_id": "ask_1", "question": "Which one?", "options": ["A", "B"], "multiple": True},
     ),
     ({"type": "navigate", "path": "/clients/7"}, NavigateEvent, {"path": "/clients/7"}),
+    (
+        {
+            "type": "confirm",
+            "actionId": "act_2",
+            "items": ["Send"],
+            "details": [[{"name": "body", "value": "Whole"}]],
+        },
+        ConfirmEvent,
+        {"details": [[ConfirmField(name="body", value="Whole")]]},
+    ),
     (
         {"type": "confirm", "actionId": "act_1", "items": ["Delete client 7"]},
         ConfirmEvent,

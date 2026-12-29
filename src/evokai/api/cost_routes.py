@@ -19,6 +19,7 @@ from evokai.costs.recommend import DEFAULT_TOLERANCE
 from evokai.db import models as m
 from evokai.evals.efforts import EFFORTS, SKIP_NOTES, Effort, current_effort
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import without
 from evokai.llm.catalog import bare, normalize
 from evokai.llm.policy import agent_settings
 from evokai.services import Services
@@ -132,7 +133,7 @@ async def start_comparison(agent: str, body: CompareBody, svc: Svc, a: Admin) ->
         raise NotFound("Unknown agent.", code="unknown_agent")
     if not any(c.enabled for c in await svc.store.evals.cases(app.id, agent)):
         raise BadRequest("Add an enabled test case first.", code="no_cases")
-    definition = AgentDef.model_validate({**record.definition, "version": record.version})
+    definition = await svc.agents.effective(app.id, record)
     if not await svc.costs.candidates(app, definition):
         raise BadRequest(
             "No allowed model is cheaper than the agent's current one.", code="no_cheaper_model"
@@ -160,7 +161,7 @@ async def comparisons(agent: str, svc: Svc, a: Admin) -> dict[str, Any]:
     candidates: list[str] = []
     current = None
     if record is not None:
-        definition = AgentDef.model_validate({**record.definition, "version": record.version})
+        definition = await svc.agents.effective(app.id, record)
         candidates = await svc.costs.candidates(app, definition)
         current = normalize(definition.model)
     return {
@@ -192,7 +193,7 @@ async def _effort_agent(svc: Services, a: AppPrincipal, agent: str) -> AgentDef:
     record = await svc.store.agents.active(a.application_id, agent)
     if record is None:
         raise NotFound("Unknown agent.", code="unknown_agent")
-    return AgentDef.model_validate({**record.definition, "version": record.version})
+    return await svc.agents.effective(a.application_id, record)
 
 
 @router.post("/agents/{agent}/effort-recommendations", status_code=202)
@@ -292,5 +293,6 @@ async def switch_model(
     data["model"] = model
     data["fallbacks"] = [f for f in current.fallbacks if bare(f) != bare(model)]
     data["models"] = [x for x in current.models if bare(x) != bare(model)]
+    data["inherit"] = without(current.inherit, "model", "fallbacks")  # it chooses its own now
     data.pop("version", None)
     return await admin_routes.put_agent(agent, AgentDef.model_validate(data), svc, a, request)

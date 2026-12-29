@@ -30,6 +30,8 @@ from evokai.db.repositories import DEFAULT_TITLE, Who
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.i18n import is_language_tag
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import locked_by
+from evokai.llm.catalog import bare
 from evokai.memory.store import memory_view as view
 from evokai.privacy import residency_allows
 from evokai.protection import protection
@@ -37,6 +39,7 @@ from evokai.services import Services
 from evokai.sessions.limits import app_shares, cap_state, caps_set, report_shares, windows_of
 from evokai.tools.custom import MAX_TOOLS as MAX_CLIENT_TOOLS
 from evokai.tools.custom import check_tools
+from evokai.tools.labels import waiting_details
 
 router = APIRouter(prefix="/v1", tags=["server"])
 Svc = Annotated[Services, Depends(services)]
@@ -161,7 +164,8 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     Raises:
         NotFound: Unknown agent, conversation or application.
         Conflict: The conversation is closed, or kept in another storage mode.
-        Forbidden: The agent runs on the server only.
+        Forbidden: The agent runs on the server only, or the model or the voice asked for is not
+            the locked one (403 ``model_locked``, ``voice_locked``).
         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
             or browser sessions, are not granted to the application (403 ``*_not_granted``).
         BadRequest: A malformed locale, or a prompt module choice that is refused
@@ -192,6 +196,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         raise Forbidden(
             f"The model {body.model} is outside the data residency.", code="model_residency"
         )
+    _check_locks(body, application, agent)
     engine = _voice_engine(body, application, grants, svc.settings.voice_stt)
     if body.voice and not grants.tts(engine, body.voice):
         raise NotGranted("voice", f"The voice {body.voice} is not granted for {engine} speech.")
@@ -317,6 +322,28 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         "usage": caps.view(),
         "suggestions": agent.suggestions,
     }
+
+
+def _check_locks(body: TokenRequest, app: Any, agent: AgentDef) -> None:
+    """Refuse a token that asks for something else than what a lock holds.
+
+    Raises:
+        Forbidden: 403 ``model_locked`` or ``voice_locked``.
+    """
+    if body.model and bare(body.model) != bare(agent.model) and (by := locked_by(app, "model")):
+        raise Forbidden(
+            f"The model is locked by the {by}: the session runs on {agent.model}.",
+            code="model_locked",
+        )
+    if (
+        body.voice
+        and body.voice != agent.voice.voice_id
+        and (by := locked_by(app, "voice.voice_id"))
+    ):
+        raise Forbidden(
+            f"The voice is locked by the {by}: a session cannot choose another.",
+            code="voice_locked",
+        )
 
 
 async def _prompt_options(
@@ -494,7 +521,11 @@ async def conversation(
             for x in msgs
             if x.text or x.events
         ],
-        "pending": {"actionId": pending.id, "items": [c["label"] for c in pending.state["calls"]]}
+        "pending": {
+            "actionId": pending.id,
+            "items": [c["label"] for c in pending.state["calls"]],
+            **waiting_details(pending.state["calls"]),
+        }
         if pending
         else None,
     }

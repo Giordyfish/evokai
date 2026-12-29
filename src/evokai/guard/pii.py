@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, Literal
+
+from evokai.guard.written import Span, escaped, gather
 
 PII_TYPES = (
     "codice_fiscale",
@@ -121,6 +124,28 @@ _LABELS = {
     "phone": "PHONE",
     "card": "CARD",
 }
+EXTRA_LABELS = {
+    "person_name": "NAME",
+    "address": "ADDRESS",
+    "birth_date": "BIRTH_DATE",
+    "identity_document": "DOCUMENT",
+    "health_card": "HEALTH_CARD",
+    "vehicle_plate": "PLATE",
+    "cadastral": "CADASTRAL",
+    "bank_account": "BANK_ACCOUNT",
+    "card_detail": "CARD_DETAIL",
+    "credential": "CREDENTIAL",
+    "device": "DEVICE",
+    "location": "LOCATION",
+    "username": "USERNAME",
+    "customer_code": "CUSTOMER_CODE",
+    "sensitive": "SENSITIVE",
+    "place": "PLACE",
+    "attribute": "ATTRIBUTE",
+    "organization": "ORGANIZATION",
+}
+"""The types of the ``light`` and ``strong`` levels of ``pii.model`` (:mod:`evokai.guard.extras`)
+and their labels. Nothing else looks for them."""
 PLACEHOLDER = re.compile(r"\[(" + "|".join(_LABELS.values()) + r")(?:_([0-9a-f]{6}))?\]")
 """A mask or a token of a built-in type in a text."""
 _TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]{1,39}_[0-9a-f]{6}\]")
@@ -167,16 +192,6 @@ def iban_ok(value: str) -> bool:
     moved = v[4:] + v[:4]
     number = "".join(str(int(c, 36)) for c in moved)
     return int(number) % 97 == 1
-
-
-@dataclass(frozen=True)
-class Span:
-    """A personal identifier found in a text."""
-
-    start: int
-    end: int
-    type: str
-    value: str
 
 
 SpeechRead = Literal["word", "spell", "group", "omit", "verbatim"]
@@ -321,7 +336,7 @@ def _declared_spans(
 
 
 def _labels(identifiers: Sequence[Identifier]) -> dict[str, str]:
-    return {**{i.name: i.label for i in identifiers}, **_LABELS}
+    return {**EXTRA_LABELS, **{i.name: i.label for i in identifiers}, **_LABELS}
 
 
 def _digit_spans(text: str) -> list[Span]:
@@ -383,10 +398,7 @@ def find(
     Returns:
         Spans in text order.
     """
-    identifiers = known() if declared is None else declared
-    if not allow:
-        return _resolve(_ranked(text, None if types is None else set(types), identifiers))
-    return _split(text, types, identifiers, allow)[0]
+    return split(text, types, known() if declared is None else declared, allow or frozenset())[0]
 
 
 def allowed(
@@ -402,7 +414,63 @@ def allowed(
     """
     if not allow:
         return []
-    return _split(text, types, known() if declared is None else declared, allow)[1]
+    return split(text, types, known() if declared is None else declared, allow)[1]
+
+
+def split(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    declared: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    r"""What :func:`find` and :func:`allowed` return, in one pass.
+
+    A value is found where it reads as one: in ``a\\nolivia@example.com`` of a JSON text the
+    address starts at its ``o``, after the escaped line end (:mod:`evokai.guard.written`).
+
+    Returns:
+        (spans to hide, allowed spans), each in text order.
+    """
+
+    def once(t: str) -> tuple[list[Span], list[Span]]:
+        return split_as_is(t, types, declared, allow)
+
+    ways = escaped(text)
+    return gather(text, ways, once) if ways else once(text)
+
+
+def split_as_is(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    declared: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    """:func:`split` for a text whose escapes are already read.
+
+    Returns:
+        (spans to hide, allowed spans), each in text order.
+    """
+    if not allow:
+        return _resolve(_ranked(text, None if types is None else set(types), declared)), []
+    return _split(text, types, declared, allow)
+
+
+def label_of(kind: str, declared: Sequence[Identifier]) -> str:
+    """The label of a type in masks.
+
+    Returns:
+        The label (``ID`` for an unknown type).
+    """
+    return _labels(declared).get(kind, "ID")
+
+
+def replace(text: str, spans: list[Span], sub: Any) -> str:
+    """Replace spans (in text order, without overlaps) with what ``sub`` gives for each.
+
+    Returns:
+        The text.
+    """
+    return _replace(text, spans, sub)
 
 
 _BLANK = "\x00"
@@ -567,17 +635,30 @@ class Vault:
     """Types left as written (``security.pii.allow``)."""
     values: dict[str, str] = field(default_factory=dict)
     """token → value."""
+    _held: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """token → what it stands for (:func:`_same`)."""
 
     def token(self, span: Span) -> str:
         """The token of a value (remembered for :meth:`restore`).
 
+        Two values that differ never share a token, or a tool would get the wrong person's: see
+        :func:`_same`.
+
         Returns:
             ``[TYPE_xxxxxx]``.
         """
-        norm = re.sub(r"\s", "", span.value).upper()
-        digest = hmac.new(self.key, f"{span.type}:{norm}".encode(), hashlib.sha256).hexdigest()
+        key, value = _same(span.type, span.value)
+        digest = hmac.new(
+            self.key, f"{span.type}:{key}".encode("utf-8", "surrogatepass"), hashlib.sha256
+        ).hexdigest()
         label = _LABELS.get(span.type) or _labels(self._declared()).get(span.type, "ID")
         tok = f"[{label}_{digest[:6]}]"
+        for at in range(0, len(digest) - 5, 6):
+            # Six digits meet by chance among a few thousand values: a token another value of
+            # this vault already has is never reused, or its value would come back in its place.
+            tok = f"[{label}_{digest[at : at + 6]}]"
+            if self._held.setdefault(tok, (span.type, value)) == (span.type, value):
+                break
         self.values[tok] = span.value
         return tok
 
@@ -603,6 +684,33 @@ class Vault:
             return text
         return _TOKEN.sub(lambda m: self.values.get(m.group(0), m.group(0)), text)
 
+    def _restore_json(self, text: str) -> str:
+        """Put the values back in a text that may be JSON, or hold JSON in its strings.
+
+        Returns:
+            The text; in JSON a line end or a quote of a value is written escaped, as many times
+            as its depth asks, so that it is still JSON. What holds no value stays as it is.
+        """
+        out = self.restore(text)
+        if out == text or not _ESCAPABLE.search(out):
+            return out
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            return out
+
+        def string(m: re.Match[str]) -> str:
+            raw = m.group(0)
+            if self.restore(raw) == raw:
+                return raw
+            if "\\" in raw and _HOLDS_JSON.match(raw):
+                inner = json.loads(raw, strict=False)
+                if (back := self._restore_json(inner)) != self.restore(inner):
+                    return _quoted(back)
+            return _TOKEN.sub(lambda t: _quoted(self.values.get(t[0], t[0]))[1:-1], raw)
+
+        return _STRING.sub(string, text)
+
     def restore_any(self, value: Any) -> Any:
         """Put values back everywhere in a JSON-like value (tool arguments, structured output).
 
@@ -610,12 +718,67 @@ class Vault:
             The value with real values in its strings.
         """
         if isinstance(value, str):
-            return self.restore(value)
+            return (
+                self._restore_json(value)
+                if value.lstrip()[:1] in ("{", "[")
+                else (self.restore(value))
+            )
         if isinstance(value, list):
             return [self.restore_any(v) for v in value]
         if isinstance(value, dict):
-            return {k: self.restore_any(v) for k, v in value.items()}
+            return {
+                self.restore(k) if isinstance(k, str) else k: self.restore_any(v)
+                for k, v in value.items()
+            }
         return value
+
+
+_ESCAPABLE = re.compile(r"[\x00-\x1f\"\\]")
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*+"', re.S)
+_HOLDS_JSON = re.compile(r'"(?:\s|\\[nrt])*[{\[]')
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _quoted(text: str) -> str:
+    """A text as a JSON string (a half of a surrogate pair stays escaped: it cannot be sent).
+
+    Returns:
+        The string, with its quotes.
+    """
+    return json.dumps(text, ensure_ascii=_SURROGATE.search(text) is not None)
+
+
+_WRITTEN_ALIKE = frozenset({"person_name", "address", "place", "organization"})
+
+
+def _same(kind: str, value: str) -> tuple[str, str]:
+    """What makes two values one.
+
+    An identifier with a fixed format is one whatever its spaces and case. A name or an address is
+    one whatever its case («ROSSI» in a table is the «Rossi» of a message), but its words count:
+    «Anna Maria Rossi» is not «Annamaria Rossi». Every other value (a password, a code, an
+    application's own identifier) is one only as it is written.
+
+    Returns:
+        (what its token is made from, what it is compared by): they differ only for an
+        application's own identifiers, whose tokens stay what they always were.
+    """
+    joined = re.sub(r"\s", "", value).upper()
+    if kind in PII_TYPES:
+        return joined, joined
+    if kind in _WRITTEN_ALIKE:
+        words = " ".join(value.split()).lower()
+        return words, words
+    return (value, value) if kind in EXTRA_LABELS else (joined, re.sub(r"\s", "", value))
+
+
+def placeholders(text: str) -> list[tuple[int, int]]:
+    """Where the placeholders of a vault are in a text.
+
+    Returns:
+        (start, end) of each.
+    """
+    return [m.span() for m in _TOKEN.finditer(text)]
 
 
 def transform_any(value: Any, fn: Any) -> Any:

@@ -95,11 +95,20 @@ def with_privacy_defaults(fields: dict[str, Any]) -> dict[str, Any]:
     """A new application's fields with the data protection defaults where it set nothing.
 
     Returns:
-        The fields, the defaults added under what the caller gave.
+        The fields, the defaults added under what the caller gave. What the system sets is left
+        out: the new application inherits it.
     """
+    from evokai import inheritance
+
     out = dict(fields)
-    out.setdefault("conversation_ttl_days", NEW_APPLICATION_DEFAULTS["conversation_ttl_days"])
-    out["defaults"] = {**NEW_APPLICATION_DEFAULTS["defaults"], **(out.get("defaults") or {})}
+    above = inheritance.system().values
+    ttl = "conversation_ttl_days"
+    if ttl not in above:
+        out.setdefault(ttl, NEW_APPLICATION_DEFAULTS[ttl])
+    out["defaults"] = {
+        **{k: v for k, v in NEW_APPLICATION_DEFAULTS["defaults"].items() if k not in above},
+        **(out.get("defaults") or {}),
+    }
     security = dict(out.get("security") or {})
     security["modes"] = {
         **NEW_APPLICATION_DEFAULTS["security"]["modes"],

@@ -1,16 +1,20 @@
 """Policies: the deployment's system policy, the versions of every policy, and policy tests.
 
 A **policy** is a security policy (``evokai.guard.config``) and a data protection profile
-(``evokai.protection``). Each application has its own (``security`` and ``data_protection`` on its
-row; a gateway, stored as an application row, too), and the deployment has one **system policy**
-that can only make things stricter:
+(``evokai.protection``), with the settings its lower levels inherit (``evokai.inheritance``). Each
+application has its own (``security``, ``data_protection`` and ``settings`` on its row; a gateway,
+stored as an application row, too), and the deployment has one **system policy**, whose security
+and data protection can only make things stricter:
 
 - its modes are **minimums**: the effective mode of a control is the stricter of the system's
   minimum and the mode resolved from the agent, the application and the defaults
   (``off < monitor < enforce``); its ``mode`` is the minimum of every control it does not name;
 - its data protection profile holds **as well as** the application's: a processor must pass both;
 - its settings (personal data types, scope deny lists, limits...) are **defaults**, used where the
-  application or the agent sets nothing. They are not floors: an application may set its own.
+  application or the agent sets nothing. They are not floors: an application may set its own;
+- its ``settings`` part holds what applications and agents inherit (``evokai.inheritance``);
+- its ``locked`` controls add to each application's: agents may only make them stricter, their
+  settings included.
 
 Every save of a policy, through any path, writes an immutable **version** (number, content, who,
 when, note); the current version is what applies. A restore saves an old content as a new version.
@@ -35,9 +39,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from evokai import inheritance
 from evokai.core import changes
 from evokai.core.errors import BadRequest, Conflict
-from evokai.guard.config import Effective, SecurityPolicy, resolve
+from evokai.guard.config import Effective, SecurityPolicy, resolve, settings_above
+from evokai.inheritance import SettingsPart
 from evokai.protection import DataProtection
 
 SYSTEM = "system"
@@ -74,6 +80,18 @@ class SystemPolicy:
     """Its latest version's number (0: never saved)."""
     security: SecurityPolicy | None = None
     data_protection: DataProtection | None = None
+    settings: SettingsPart | None = None
+    """What applications and agents inherit (``evokai.inheritance``)."""
+
+    def content(self) -> PolicyContent:
+        """Its content.
+
+        Returns:
+            The three parts.
+        """
+        return PolicyContent.model_construct(
+            security=self.security, data_protection=self.data_protection, settings=self.settings
+        )
 
 
 _current = SystemPolicy()
@@ -119,7 +137,9 @@ def set_system(version: int, content: dict[str, Any] | None) -> SystemPolicy:
         version,
         SecurityPolicy.model_validate(sec) if sec else None,
         DataProtection.from_stored(dp) if dp else None,
+        SettingsPart.model_construct(**_part(content.get("settings"))),
     )
+    inheritance.set_system(content.get("settings"))
     return _current
 
 
@@ -137,22 +157,28 @@ async def load_system(store: Any) -> SystemPolicy:
 
 
 class PolicyContent(BaseModel):
-    """What a policy holds: a security policy and a data protection profile."""
+    """What a policy holds: a security policy, a data protection profile and settings."""
 
     model_config = ConfigDict(extra="forbid")
     security: SecurityPolicy | None = None
     data_protection: DataProtection | None = None
+    settings: SettingsPart | None = None
+    """What the levels below inherit (``evokai.inheritance``): ``values`` and ``locked``."""
 
     def stored(self) -> dict[str, Any]:
         """The content as a version keeps it.
 
         Returns:
-            ``{"security": ..., "data_protection": ...}``.
+            ``{"security": ..., "data_protection": ...}``, and ``settings`` when it sets any (a
+            policy without them keeps the content it had before they existed).
         """
-        return {
+        out: dict[str, Any] = {
             "security": self.security.stored() if self.security else None,
             "data_protection": self.data_protection.stored() if self.data_protection else None,
         }
+        if self.settings and (part := self.settings.stored()):
+            out["settings"] = part
+        return out
 
 
 class SavePolicy(PolicyContent):
@@ -197,7 +223,18 @@ def content_of(raw: dict[str, Any] | None) -> PolicyContent:
     return PolicyContent(
         security=SecurityPolicy.model_validate(raw["security"]) if raw.get("security") else None,
         data_protection=DataProtection.from_stored(dp) if dp else None,
+        settings=SettingsPart.model_validate(raw["settings"]) if raw.get("settings") else None,
     )
+
+
+def _part(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """A stored ``settings`` part, whole.
+
+    Returns:
+        ``{"values", "locked"}``.
+    """
+    raw = raw or {}
+    return {"values": dict(raw.get("values") or {}), "locked": list(raw.get("locked") or [])}
 
 
 def _flatten(value: Any, path: tuple[str, ...], out: dict[tuple[str, ...], Any]) -> None:
@@ -443,15 +480,21 @@ async def gate(svc: Any, owner_id: str, security: Any, *, force: bool) -> list[d
 
 
 def check_pii_types(security: SecurityPolicy | None, declared: set[str]) -> None:
-    """``pii.types`` and ``pii.allow`` name only built-in identifiers or the application's own.
+    """``pii.types``, ``pii.allow`` and ``pii.model.fields`` name only known types.
+
+    Known: the built-in identifiers, the application's own and, for the fields, the types of the
+    levels of ``pii.model``.
 
     Raises:
         BadRequest: An unknown type (400 ``unknown_pii_types``).
     """
+    from evokai.guard.extras import EXTRA_TYPES, NONE
     from evokai.guard.pii import PII_TYPES
 
     pii = security.pii if security else None
     names = [*((pii.types or []) if pii else []), *((pii.allow or []) if pii else [])]
+    fields = (pii.model.fields or {}) if pii and pii.model else {}
+    names += [t for t in fields.values() if t not in (*EXTRA_TYPES, NONE)]
     if bad := list(dict.fromkeys(t for t in names if t not in PII_TYPES and t not in declared)):
         raise BadRequest(
             f"Unknown personal data types: {', '.join(bad)}. An application's own identifiers "
@@ -468,7 +511,7 @@ async def save_application(
     by: str,
     note: str | None = None,
     force: bool = False,
-    parts: tuple[str, ...] = ("security", "data_protection"),
+    parts: tuple[str, ...] = ("security", "data_protection", "settings"),
 ) -> Any:
     """Save an application's policy (or a part of it) as a new version, after its tests.
 
@@ -482,10 +525,18 @@ async def save_application(
     if "security" in parts:
         check_pii_types(content.security, {i.name for i in identifiers.of_app(app)})
         await gate(svc, app.id, content.security, force=force)
+    if "settings" in parts:
+        from evokai.settings_views import check_application_change
+
+        part = content.settings.stored() if content.settings else None
+        await check_application_change(svc, app, {"settings": part})
     stored = content.stored()
-    return await svc.store.applications.update(
-        app.id, by=by, note=note, **{k: stored[k] for k in parts}
+    row = await svc.store.applications.update(
+        app.id, by=by, note=note, **{k: stored.get(k) for k in parts}
     )
+    if "settings" in parts:
+        svc.agents.invalidate(app.id, "")  # what its agents inherit holds from the next turn
+    return row
 
 
 async def save_system(
@@ -510,6 +561,9 @@ async def save_system(
         )
     check_pii_types(content.security, set())
     await gate(svc, SYSTEM, content.security, force=force)
+    from evokai.settings_views import check_system_part
+
+    await check_system_part(svc, content.settings)
     row = await svc.store.policies.add_version(SYSTEM, content.stored(), by, note)
     await load_system(svc.store)
     changes.announce(svc, "policy")
@@ -520,12 +574,13 @@ def system_view(guard: Any) -> dict[str, Any]:
     """The system policy and what an application that sets nothing gets, for the console.
 
     Returns:
-        version, content, effective (modes, settings, floors).
+        version, content, effective (modes, settings, floors, sources, locked) and above (the
+        settings the system has without its own: Evokai's defaults).
     """
     sp = system()
-    content = PolicyContent(security=sp.security, data_protection=sp.data_protection)
     return {
         "version": sp.version,
-        "content": content.stored(),
+        "content": sp.content().stored(),
         "effective": effective(guard, SYSTEM, sp.security).view(),
+        "above": settings_above(),
     }

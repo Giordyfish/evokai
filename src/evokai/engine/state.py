@@ -99,6 +99,9 @@ class RunState:
     view: Callable[[list[Any]], list[Any]] | None = None
     """The history the model sees from the run's history (window, guard, system prompt); None
     sends the run's history as it is."""
+    learn: Callable[[list[Any]], Awaitable[None]] | None = None
+    """Awaited with the run's history right before ``view``: reads it for the personal data to
+    hide (``TurnGuard.learn_history``)."""
     before_call: Callable[[], Awaitable[None]] | None = None
     """Called before each model call (caps, budget); raises ``StopRun`` to end the run."""
     compact: Callable[[list[Any]], Awaitable[bool]] | None = None
@@ -114,8 +117,8 @@ class RunState:
     """Publishes an event to the session (turns only)."""
     say: Callable[[str], None] | None = None
     """Speaks a sentence in a voice turn (a question a capability shows, for instance)."""
-    label: Callable[[str, dict[str, Any]], str] | None = None
-    """The confirmation label of a mutating call (turns only)."""
+    label: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
+    """The confirmation card of a mutating call (``evokai.tools.labels.confirm_card``)."""
     health: Any = None
     """The process's model health (``evokai.llm.health.ModelHealth``)."""
     rest: Any = None

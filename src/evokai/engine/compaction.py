@@ -505,8 +505,10 @@ class Compactor:
             if caps.hit(estimate_call_usd(model)):
                 log.info("compaction_skipped", extra={"reason": "limit", "turnId": run.turn_id})
                 return None
-        protected = guard.for_model([Stored(role=x.role, content=x.content) for x in folded])
-        previous = guard.protect_text(state.summary) if state.summary else None
+        history = [Stored(role=x.role, content=x.content) for x in folded]
+        await guard.learn_history(history)
+        protected = guard.for_model(history)
+        previous = await guard.protect(state.summary) if state.summary else None
         room = context_window(model, e.settings.context_windows) - SUMMARY_MAX_TOKENS - 4_000
         text = transcript(protected, max(8_000, min(MAX_TRANSCRIPT_CHARS, int(room * 3))))
         same = bare(model) == bare(run.agent.model)

@@ -47,8 +47,8 @@ It is opt-in twice, off by default: the grant `openai:confirm` (Permissions, "Op
 1. When the model calls a tool that changes data, the call does not run. Evokai keeps the pending action (the subject,
    the agent, the exact arguments, the hash of the assistant message it answers with; it expires after 10 minutes and
    is used once) and answers in plain text in the application's language, for example "Before I go ahead, please
-   confirm: Refund the orders of 2026-10. Reply yes or no.", plus `evokai.confirm` `{actionId, items, why}` for
-   clients that draw buttons. A streamed answer asks in its last content chunk, after what it already said.
+   confirm: Refund the orders of 2026-10. Reply yes or no.", plus `evokai.confirm` `{actionId, items, why, details?}` for
+   clients that draw buttons (`details[i]`: the fields `items[i]` shortens, in full). A streamed answer asks in its last content chunk, after what it already said.
 2. The next request must carry that assistant message unmodified, from the same subject (the server key's `user`, or
    the session token's subject), followed by the answer:
    - **yes** (the locale's yes words, or `evokai.confirm: {actionId, approve: true}` from a button) runs the stored

@@ -86,6 +86,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PROMPT_GUARD_MODEL` | none (`/opt/prompt-guard` in an image built with `PROMPT_GUARD=1`) | The Llama Prompt Guard 2 model for `prompt_guard`: a folder made by `scripts/export-prompt-guard.py` (ONNX), or the official files or repo id with `transformers`, `torch` and `HF_TOKEN` |
 | `EVOKAI_PROMPT_GUARD_THREADS` | `2` | CPU threads of one Prompt Guard inference |
 | `EVOKAI_PROMPT_GUARD_TIMEOUT_MS` | `3000` | After this no further 512-token window of a text starts; the windows scored count |
+| `EVOKAI_PII_MODEL` | none (`/opt/pii-model` in an image built with `PII_MODEL=1`) | The local personal data model of [`pii.model.level: strong`](security.md#levels-of-piimodel): a folder made by `scripts/fetch-pii-model.py` |
+| `EVOKAI_PII_THREADS` | `2` | CPU threads of one inference of that model |
+| `EVOKAI_PII_TIMEOUT_MS` | `10000` | How long it may read the texts of one model call; what it did not reach follows `pii.model.on_error`. Raise it when people send long documents |
 | `EVOKAI_EMBEDDING_ALLOW` | `["bedrock:amazon.titan-embed-text-v2:0","test:*"]` | Embedding models knowledge bases may use (the data residency applies on top) ([knowledge](knowledge.md)) |
 | `EVOKAI_EMBEDDING_MODEL` | `bedrock:amazon.titan-embed-text-v2:0` | The embedding model of a new knowledge base |
 | `EVOKAI_DOCUMENT_READER` | `none` | Who reads a scanned PDF with text recognition: `azure` (Document Intelligence) or `docling` (a docling-serve of your own), when the application's profile allows it ([knowledge](knowledge.md#formats)) |
@@ -176,7 +179,8 @@ The longest answer of one model call is inherited, from the most specific level 
 3. the application's `max_output_tokens` (its YAML, `PATCH /v1/admin/application`, or the console's Limits page);
 4. the deployment's `EVOKAI_MAX_OUTPUT_TOKENS`.
 
-Both `max_output_tokens` take 64 to 128000 tokens; leaving one out inherits the next level.
+Both `max_output_tokens` take 64 to 128000 tokens; leaving one out inherits the next level. A
+[lock](inheritance.md#locks) on `max_output_tokens` holds the first two as well: they can only be lower.
 
 The cap counts every token the model writes in the call, its reasoning included: a reasoning model (an
 `openai_reasoning_effort` other than `none`, a thinking budget) spends part of it before the first word of the answer,
@@ -406,7 +410,7 @@ Where they are enforced, and what a refusal looks like:
 
 | Where | What | Refusal |
 |---|---|---|
-| `POST /v1/session-tokens` | browser channel; the requested `model` (granted as primary), `voiceEngine`, `voice`, `storageMode`; server voice's STT engine | 403 `channel_not_granted`, `model_not_granted`, `voice_engine_not_granted`, `voice_not_granted`, `stt_not_granted`, `storage_mode_not_granted` |
+| `POST /v1/session-tokens` | browser channel; the requested `model` (granted as primary), `voiceEngine`, `voice`, `storageMode`; server voice's STT engine | 403 `channel_not_granted`, `model_not_granted`, `voice_engine_not_granted`, `voice_not_granted`, `stt_not_granted`, `storage_mode_not_granted`; `model_locked` and `voice_locked` when a [lock](inheritance.md#locks) holds another one |
 | every turn (`/v1/session/chat`, server voice) | browser channel, the conversation's storage mode, the voice engine of a voice turn | 403 as above |
 | every turn and server run | only granted MCP servers, tools, skills and client tools are offered; the model chain skips models that are off and never starts with a fallback-only model | no granted model: `error` event `model`, reason `model` (runs: 403 `model_not_granted`) |
 | `POST /v1/agents/{name}/run` | server channel | 403 `channel_not_granted` |

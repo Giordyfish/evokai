@@ -7,55 +7,71 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { DiscardBtn, useUnsaved } from '../unsaved'
 
-import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SkillInfo } from '@client/core/types'
+import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SecurityPolicy, SecurityView, SkillInfo } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { type Fit, fitBadge, fitReasons } from '../fit'
-import { agentInherits, WaitPhrasesForm } from '../waitPhrases'
 import { ago, day, modelName } from '../format'
-import { capabilityItems, capabilityUsable, channelGranted, builtinGranted, clientGranted, codeGranted, grantedModels, attachmentsGranted, openaiConfirmGranted, knowledgeGranted, modelLevel, normalizeModel, serverGranted, skillGranted, toolGranted } from '../grants'
+import { capabilityItems, channelGranted, builtinGranted, clientGranted, codeGranted, grantedModels, modelChoices, attachmentsGranted, openaiConfirmGranted, knowledgeGranted, isSafety, modelLevel, normalizeModel, serverGranted, skillGranted, toolGranted } from '../grants'
 import { done, sparkle, toast } from '../magic'
 import { Orb } from '../orb'
 import { Pane, Panes, Part, TopActions, TopInfo } from '../panes'
 import { Menu, type MenuItem, Pick, Tip } from '../pop'
-import { appHref, go, setTitle, useConsole, useLoad } from '../state'
+import { appHref, go, parseRoute, setTitle, useConsole, useLoad } from '../state'
 import { rulesOf, toRow, type RuleRow } from '../askRules'
 import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
-import { Btn, DevNote, Field, Icon, Panel, StatusTag, Switch, Tag } from '../ui'
+import { Btn, DevNote, Field, Icon, Panel, ReadOnly, StatusTag, Switch, Tag } from '../ui'
+import { AgentSecurity, SecuritySummary } from './AgentSecurity'
+import { type AgentCtx, AgentGroup, anyChanged, choose, DifferenceTags, Differences, effective, FollowSection } from './AgentSettings'
+import { CapabilityRows, capabilityBlocked } from './CapabilityRows'
 import { Loads } from './common'
+import { Choices } from './SettingControl'
+import { systemUp } from './SettingRow'
 import { useNaming } from './Naming'
 import { CasesBar, Instructions, Try } from './studio'
 import { MAX_DESCRIPTION, descriptionProblem } from '../naming'
 import { RulesEditor } from './AskRules'
 import { ParamsForm } from './ModuleParams'
-import { capDescription } from '../capabilityText'
+import { inheritedOf, parseSettings, policyText, sameJson, securityReturn, summarise } from '../agentSecurity'
 import { hasLegacyLabels, isLegacy, withSyntax } from '../templates'
-import { t, tn, type TextKey } from '../i18n'
+import { rich, t, type TextKey } from '../i18n'
+import { ALL } from '../agentSettings'
+import { groupHelp, groupName, type Item, type SettingsView } from '../settings'
+import { appSettings } from '../settingsApi'
 
 const BUILTIN_KINDS = ['web_search', 'web_fetch', 'code_execution', 'image_generation', 'file_search', 'mcp_server', 'memory']
 const STORING_KINDS = ['file_search', 'memory']
 
-type Sec = 'ins' | 'ch' | 'mod' | 'model' | 'tools' | 'skills' | 'kb' | 'voice' | 'out' | 'ver'
+type Sec = 'own' | 'sec' | 'ins' | 'ch' | 'mod' | 'model' | 'tools' | 'skills' | 'kb' | 'voice' | 'out' | 'ver'
 const SECTION_FIELDS: Record<Sec, Array<keyof AgentDef>> = {
   ins: ['name', 'title', 'instructions'],
   ch: ['channels', 'a2a'],
   mod: ['modules'],
-  model: ['model', 'fallbacks', 'models', 'max_tool_calls_per_turn', 'max_output_tokens', 'model_settings', 'temperature', 'prompt_cache', 'show_reasoning'],
-  tools: ['mcp_servers', 'client_tools', 'ask_rules', 'attachments', 'show_tool_args'],
+  model: ['models'],
+  tools: ['mcp_servers', 'client_tools', 'ask_rules'],
   skills: ['skills', 'preload_skills'],
-  kb: ['knowledge', 'code', 'capabilities', 'subagents'],
+  kb: ['knowledge', 'subagents', 'builtin_tools', 'openai_confirm'],
+  own: [],
+  sec: ['security'],
   voice: ['voice'],
   out: ['output_schema'],
   ver: [],
 }
-const ATTACHMENT_KINDS = ['png', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md', 'csv'] as const
-type AttachmentKind = (typeof ATTACHMENT_KINDS)[number]
-const CLIENT_TOOLS: Array<[string, TextKey]> = [
-  ['navigate', 'ag.ct.navigate'],
-  ['chart', 'ag.ct.chart'],
-  ['diagram', 'ag.ct.diagram'],
-  ['ask', 'ag.ct.ask'],
-  ['memory', 'ag.ct.memory'],
-]
+/** The inherited settings of each section. */
+const startsWith =
+  (...of: string[]) =>
+  (i: Item): boolean =>
+    of.some((x) => i.id.startsWith(x))
+const inGroup = (g: string) => (i: Item) => i.group === g
+const isCode = startsWith('code.')
+const isAttachment = startsWith('attachments.')
+const capability = (safety: boolean) => (i: Item) => i.group === 'capabilities' && isSafety(i.id.slice('capabilities.'.length)) === safety
+const SECTION_SETTINGS: Partial<Record<Sec, (i: Item) => boolean>> = {
+  model: inGroup('model'),
+  tools: (i) => i.group === 'answers' || isAttachment(i),
+  kb: (i) => i.group === 'knowledge' || isCode(i) || capability(false)(i),
+  sec: capability(true),
+  voice: inGroup('voice'),
+}
 
 const blank = (): AgentDef => ({
   name: '',
@@ -67,10 +83,11 @@ const blank = (): AgentDef => ({
   mcp_servers: [],
   skills: null,
   channels: ['browser'],
-  max_tool_calls_per_turn: 6,
+  // A new agent follows its application in everything, until someone decides otherwise.
+  inherit: [ALL],
 })
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const same = sameJson
 
 /** What changed between two definitions, in words. */
 function changes(prev: AgentDef | undefined, next: AgentDef): string {
@@ -90,6 +107,10 @@ interface Data {
   prompts: PromptVersion[]
   /** The application, for what an agent inherits (its output cap). */
   application: Application
+  /** The application's security policy and what it gives its agents. */
+  security: SecurityView
+  /** What the agent can take from its application, and what it gets. */
+  settings: SettingsView
   /** The agent as listed: its stable id, description and who saved its active version (none when new). */
   item: AgentItem | undefined
   /** The names of the application's agents (a rename must pick a free one). */
@@ -101,7 +122,7 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
   setTitle(isNew ? t('ag.new') : name, t('tab.agents'), app.name)
   const api = forApp(app.id)
   const load = useLoad<Data>(async () => {
-    const [versions, grants, servers, skills, keys, bases, prompts, application, agents] = await Promise.all([
+    const [versions, grants, servers, skills, keys, bases, prompts, application, agents, security, settings] = await Promise.all([
       isNew ? Promise.resolve([] as AgentVersion[]) : api.admin.agents.versions(name),
       api.admin.grants.get(),
       api.admin.mcpServers.list(),
@@ -111,10 +132,12 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
       api.admin.prompts.list(),
       api.admin.application.get(),
       api.admin.agents.list(),
+      api.admin.security.get(),
+      appSettings(app.id).get(),
     ])
     const item = isNew ? undefined : agents.find((a) => a.name === name || a.id === name)
     const names = agents.map((a) => a.name)
-    return { versions, grants, servers, skills, bases, prompts, application, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
+    return { versions, grants, servers, skills, bases, prompts, application, security, settings, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
   }, [app.id, name])
   return (
     <Loads load={load} what={isNew ? t('what.newAgent') : name}>
@@ -168,20 +191,29 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   const c = useConsole()
   const api = forApp(app.id)
   const live = data.versions.find((v) => v.active) ?? data.versions[0]
-  const base: AgentDef = live ? { ...blank(), ...live.definition } : blank()
+  const base: AgentDef = live ? { ...blank(), inherit: [], ...live.definition } : blank()
   const [draft, setDraft] = useState<AgentDef>(base)
   const savedDescription = data.item?.description ?? ''
   const [description, setDescription] = useState(savedDescription)
   const naming = useNaming()
-  const [sec, setSec] = useState<Sec>('ins')
+  const [sec, setSec] = useState<Sec>(() => (parseRoute().q.get('sec') as Sec | null) ?? 'ins')
+  // A link to a section of the agent that is already open.
+  useEffect(() => {
+    const open = () => {
+      const s = parseRoute().q.get('sec') as Sec | null
+      if (s) setSec(s)
+    }
+    addEventListener('hashchange', open)
+    return () => removeEventListener('hashchange', open)
+  }, [])
   const [saving, setSaving] = useState(false)
   const [problems, setProblems] = useState<string | null>(null)
   const [schemaText, setSchemaText] = useState(draft.output_schema ? JSON.stringify(draft.output_schema, null, 2) : '')
-  const [settingsText, setSettingsText] = useState(JSON.stringify(draft.model_settings ?? {}, null, 2))
+  const [securityText, setSecurityText] = useState(() => policyText(draft.security))
   const [askRows, setAskRows] = useState<RuleRow[]>((draft.ask_rules ?? []).map(toRow))
   const [toolRows, setToolRows] = useState<ClientToolRow[]>(((draft.client_tools?.custom ?? []) as ClientTool[]).map(toolRow))
   /** The text editors as they opened, to tell an unsaved change from what is saved. */
-  const [opened] = useState(() => ({ schemaText, settingsText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows) }))
+  const [opened] = useState(() => ({ schemaText, securityText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows) }))
   const toolIssues = toolProblems(toolRows)
   /** The tools rules can name (as last listed), and whether each changes data. */
   const ruleTools = data.servers.flatMap((s) =>
@@ -189,7 +221,42 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   )
   const g = data.grants
   const perm = appHref(app.slug, 'perms')
+  const locked = (
+    <a class="tag" href={perm}>
+      {t('ag.notGranted')}
+    </a>
+  )
+  const can = app.role !== 'viewer'
   const set = (patch: Partial<AgentDef>) => setDraft({ ...draft, ...patch })
+  /** Whether the application may use what a setting turns on. */
+  const allowed = (id: string): boolean => {
+    if (id.startsWith('client_tools.')) {
+      const tool = id.split('.')[1]!
+      return clientGranted(g, tool === 'chart_from_tools' ? 'chart' : tool) || tool === 'end_turn_after_ui'
+    }
+    if (id.startsWith('attachments.')) return attachmentsGranted(g)
+    if (id.startsWith('code.')) return codeGranted(g).granted && codeGranted(g).enabled
+    if (id.startsWith('capabilities.')) {
+      const name = id.slice('capabilities.'.length)
+      return !capabilityBlocked(capabilityItems(g).find((x) => x.name === name), draft.capabilities?.[name]?.enabled === true)
+    }
+    return true
+  }
+  const ctx: AgentCtx = {
+    items: data.settings.items,
+    name: base.name || t('agi.thisAgent'),
+    app: app.slug,
+    draft,
+    saved: base,
+    put: (next) => {
+      if (draft.security && !next.security) setSecurityText(policyText(null))
+      setDraft(next)
+    },
+    up: { system: systemUp(c.me, 'agents'), application: appHref(app.slug, 'defaults') },
+    readOnly: !can,
+    held: (id) => data.settings.agents?.find((a) => a.name === base.name)?.items[id]?.held,
+    blocked: (id) => (allowed(id) ? null : rich('agi.notGranted', { perms: <a href={perm}>{t('ag.permissions')}</a> })),
+  }
   const server = (draft.channels ?? ['browser']).includes('server')
   const browser = (draft.channels ?? ['browser']).includes('browser')
   type ChannelName = NonNullable<typeof draft.channels>[number]
@@ -205,37 +272,33 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   }
   const vnum = data.versions.length
   const liveIndex = live ? data.versions.length - data.versions.indexOf(live) : 0
-  const dirty = (s: Sec) =>
-    SECTION_FIELDS[s].some((k) => !same(draft[k], base[k])) || (s === 'ins' && description.trim() !== savedDescription.trim())
+  const dirty = (s: Sec) => {
+    const belongs = SECTION_SETTINGS[s]
+    return SECTION_FIELDS[s].some((k) => !same(draft[k], base[k])) || (!!belongs && anyChanged(ctx, belongs)) || (s === 'ins' && description.trim() !== savedDescription.trim())
+  }
   const secs: Array<[Sec, string]> = (
-    ['ins', 'model', 'tools', 'kb', 'skills', 'mod', 'ch', ...(browser ? ['voice'] : []), ...(server ? ['out'] : []), ...(isNew ? [] : ['ver'])] as Sec[]
+    ['ins', 'own', 'model', 'tools', 'kb', 'skills', 'mod', 'ch', 'sec', ...(browser ? ['voice'] : []), ...(server ? ['out'] : []), ...(isNew ? [] : ['ver'])] as Sec[]
   ).map((k) => [k, t(`ag.sec.${k}`)])
   const unsaved = secs.filter(([k]) => dirty(k)).length
   const textsChanged =
     schemaText !== opened.schemaText ||
-    settingsText !== opened.settingsText ||
+    securityText !== opened.securityText ||
     JSON.stringify(askRows) !== opened.askRows ||
     JSON.stringify(toolRows) !== opened.toolRows
   const discard = () => {
     setDraft(base)
     setSchemaText(opened.schemaText)
-    setSettingsText(opened.settingsText)
+    setSecurityText(opened.securityText)
     setAskRows(JSON.parse(opened.askRows) as RuleRow[])
     setToolRows(JSON.parse(opened.toolRows) as ClientToolRow[])
     setProblems(null)
   }
-  const locked = (
-    <a class="tag" href={perm}>
-      {t('ag.notGranted')}
-    </a>
-  )
 
   /** An agent that keeps the older single phrase of a slow tool, and sets no wait phrases. */
   const legacyFiller =
     Object.values(draft.voice?.fillers ?? {}).some((x) => String(x ?? '').trim()) && !draft.voice?.wait_phrases
-  /** What the agent gets without a cap of its own: the application's, else the deployment's. */
-  const inheritedCap = data.application.max_output_tokens ?? data.application.maxOutputTokensDefault ?? ''
-  const chain = [draft.model, ...(draft.fallbacks ?? [])].filter(Boolean)
+  const model = String(effective(ctx, 'model') ?? '')
+  const chain = [model, ...((effective(ctx, 'fallbacks') as string[] | null) ?? [])].filter(Boolean)
   const granted = grantedModels(g)
   const toolsGranted = (draft.mcp_servers ?? []).reduce((n, s) => {
     const info = data.servers.find((x) => x.name === s)
@@ -253,7 +316,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
         {
           ...body,
           output_schema: server && schemaText.trim() ? JSON.parse(schemaText) : null,
-          model_settings: settingsText.trim() ? JSON.parse(settingsText) : {},
         },
         base,
         isNew,
@@ -277,6 +339,11 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     if (described) {
       setProblems(described)
       setSec('ins')
+      return false
+    }
+    if (parseSettings(securityText) === null) {
+      setProblems(t('sec.settingsInvalid'))
+      setSec('sec')
       return false
     }
     setSaving(true)
@@ -342,18 +409,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     </div>
   )
 
-  const move = (i: number, d: number) => {
-    const list = [...chain]
-    const j = i + d
-    if (j < 0 || j >= list.length) return
-    ;[list[i], list[j]] = [list[j]!, list[i]!]
-    set({ model: list[0]!, fallbacks: list.slice(1) })
-  }
-  const remove = (i: number) => {
-    const list = chain.filter((_, k) => k !== i)
-    set({ model: list[0] ?? '', fallbacks: list.slice(1) })
-  }
-
   // Prompt modules: the latest version of each prompt (or the version a module pins) and its parameters.
   const promptAt = (name: string, version?: number | null): PromptVersion | undefined => {
     const all = data.prompts.filter((x) => x.name === name)
@@ -371,6 +426,12 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     set({ modules: next })
   }
 
+  const go2 = (k: Sec, label: string) => (
+    <button type="button" class="lnk" onClick={() => setSec(k)}>
+      {label}
+    </button>
+  )
+  const { models: primaries, fallbacks: others } = modelChoices(g)
   const panes: Record<Sec, ComponentChildren> = {
     mod: (
       <Panel title={t('ag.sec.mod')}>
@@ -540,65 +601,17 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       </Panel>
     ),
     model: (
-      <Panel title={t('ag.modelTitle')}>
-        <ol class="chain">
-          {chain.map((m, i) => {
-            const level = modelLevel(g, m)
-            const bad = level === 'off' || (i === 0 && level === 'fallback')
-            return (
-              <li key={m}>
-                <span class="ord">{i + 1}</span>
-                <div style="flex:1;min-width:0">
-                  <b>{modelName(m)}</b> {i ? <Tag>{t('ag.fallback')}</Tag> : <Tag tone="vi">{t('ag.primary')}</Tag>}
-                  {bad ? (
-                    <a class="tag bad" href={perm}>
-                      {t(level === 'off' ? 'ag.notGranted' : 'ag.fallbackOnly')}
-                    </a>
-                  ) : null}
-                  <div class="s" style="font:12px var(--mono);color:var(--mu);overflow:hidden;text-overflow:ellipsis">{m}</div>
-                  {i === 0 && !isNew ? <ModelFit app={app} agent={draft.name} model={m} /> : null}
-                </div>
-                <span class="grip">
-                  <button type="button" aria-label={t('ag.moveUp')} onClick={() => move(i, -1)}>
-                    &#8593;
-                  </button>
-                  <button type="button" aria-label={t('ag.moveDown')} onClick={() => move(i, 1)}>
-                    &#8595;
-                  </button>
-                  <button type="button" aria-label={t('ag.remove')} onClick={() => remove(i)}>
-                    &#215;
-                  </button>
-                </span>
-              </li>
-            )
-          })}
-        </ol>
-        <div style="display:flex;gap:10px;align-items:center;margin:12px 0 18px;flex-wrap:wrap">
-          <select
-            class="in"
-            style="width:auto;height:34px"
-            value=""
-            onChange={(e) => {
-              const v = e.currentTarget.value
-              if (!v) return
-              if (!draft.model) set({ model: v })
-              else set({ fallbacks: [...(draft.fallbacks ?? []), v] })
-            }}
-          >
-            <option value="">{t(draft.model ? 'ag.addFallback' : 'ag.choosePrimary')}</option>
-            {granted
-              .filter((x) => !chain.some((m) => normalizeModel(m) === x.name) && (draft.model || x.level === 'any'))
-              .map((x) => (
-                <option key={x.name} value={x.name.startsWith('bedrock:') ? x.name.slice(8) : x.name}>
-                  {modelName(x.name)}
-                  {x.level === 'fallback' ? t('ag.fallbackOnlyParen') : ''}
-                </option>
-              ))}
-          </select>
-          <span class="hint" style="margin:0">
-            <a href={perm}>{t('ag.permissions')}</a>
-          </span>
-        </div>
+      <Panel title={t('ag.modelTitle')} actions={<FollowSection ctx={ctx} belongs={inGroup('model')} />}>
+        {chain.map((m, i) => {
+          const level = modelLevel(g, m)
+          return level === 'off' || (i === 0 && level === 'fallback') ? (
+            <p key={m} class="hint bad">
+              {t(level === 'off' ? 'agi.modelOff' : 'agi.modelFallbackOnly', { model: modelName(m) })} <a href={perm}>{t('ag.openPerms')}</a>
+            </p>
+          ) : null
+        })}
+        {!isNew && model ? <ModelFit app={app} agent={base.name} model={model} /> : null}
+        <AgentGroup ctx={ctx} belongs={inGroup('model')} />
         <Field label={t('ag.sessionModels')} hint={t('ag.sessionModelsHint')}>
           <div class="flags two">
             {granted
@@ -617,74 +630,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
               })}
           </div>
         </Field>
-        <div class="grid g3">
-          <Field label={t('ag.toolCalls')} id="ag-max">
-            <input
-              id="ag-max"
-              class="in num"
-              type="number"
-              min={0}
-              value={draft.max_tool_calls_per_turn ?? 6}
-              onInput={(e) => set({ max_tool_calls_per_turn: Number(e.currentTarget.value) })}
-            />
-          </Field>
-          <Field
-            label={t('ag.outputCap')}
-            id="ag-out"
-            hint={
-              <>
-                {t('ag.outputCapHint', { n: String(inheritedCap) })}
-                <DevNote>{t('ag.outputCapDev')}</DevNote>
-              </>
-            }
-          >
-            <input
-              id="ag-out"
-              class="in num"
-              type="number"
-              min={64}
-              max={128000}
-              value={draft.max_output_tokens ?? ''}
-              placeholder={String(inheritedCap)}
-              onInput={(e) => set({ max_output_tokens: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })}
-            />
-          </Field>
-          {server ? (
-            <Field label={t('ag.temperature')} id="ag-temp">
-              <input
-                id="ag-temp"
-                class="in num"
-                type="number"
-                step="0.1"
-                min={0}
-                max={2}
-                value={draft.temperature ?? ''}
-                placeholder={t('ag.default')}
-                onInput={(e) => set({ temperature: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })}
-              />
-            </Field>
-          ) : null}
-          <Field label={t('ag.promptCache')} id="ag-cache" hint={t('ag.promptCacheHint')}>
-            <select
-              id="ag-cache"
-              class="in"
-              value={draft.prompt_cache ?? 'off'}
-              onChange={(e) => set({ prompt_cache: e.currentTarget.value as AgentDef['prompt_cache'] })}
-            >
-              <option value="off">{t('ag.off')}</option>
-              <option value="5m">{t('ag.5m')}</option>
-              <option value="1h">{t('ag.1h')}</option>
-            </select>
-          </Field>
-        </div>
-        <Field label={t('ag.modelSettings')} hint={t('ag.modelSettingsHint')}>
-          <textarea class="in" spellcheck={false} style="min-height:90px" value={settingsText} onInput={(e) => setSettingsText(e.currentTarget.value)} />
-        </Field>
-        {row(
-          t('ag.showReasoning'),
-          t('ag.showReasoningSub'),
-          <Switch on={!!draft.show_reasoning} aria={t('ag.showReasoning')} onChange={(v) => set({ show_reasoning: v })} />,
-        )}
       </Panel>
     ),
     tools: (
@@ -720,11 +665,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
               <a href={appHref(app.slug, 'mcp')}>{t('ag.addOne')}</a>.
             </p>
           )}
-          {row(
-            t('ag.showToolArgs'),
-            t('ag.showToolArgsSub'),
-            <Switch on={!!draft.show_tool_args} aria={t('ag.showToolArgs')} onChange={(v) => set({ show_tool_args: v })} />,
-          )}
         </Panel>
         <div style="height:16px" />
         <Panel title={t('ask.title')}>
@@ -741,45 +681,13 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           />
         </Panel>
         <div style="height:16px" />
+        <Panel title={groupName('answers')} actions={<FollowSection ctx={ctx} belongs={inGroup('answers')} />}>
+          <p class="hint">{groupHelp('answers')}</p>
+          <AgentGroup ctx={ctx} belongs={inGroup('answers')} />
+        </Panel>
+        <div style="height:16px" />
         {browser ? (
           <Panel title={t('ag.clientTools')}>
-            {CLIENT_TOOLS.map(([k, dk]) => {
-              const d = t(dk)
-              const ok = clientGranted(g, k)
-              const ct = draft.client_tools ?? {}
-              const on = k === 'navigate' ? (ct.navigate?.enabled ?? true) : ((ct as Record<string, unknown>)[k] ?? true) !== false
-              return (
-                <div key={k}>
-                  {row(
-                    k,
-                    k === 'memory' && app.storageMode === 'external' ? t('ag.onlyEvokai', { text: d }) : d,
-                    ok ? (
-                      <Switch
-                        on={on}
-                        aria={k}
-                        onChange={(v) =>
-                          set({
-                            client_tools: k === 'navigate' ? { ...ct, navigate: { ...ct.navigate, enabled: v } } : { ...ct, [k]: v },
-                          })
-                        }
-                      />
-                    ) : (
-                      locked
-                    ),
-                    !ok,
-                  )}
-                  {k === 'navigate' && ok && on ? (
-                    <Field label={t('ag.allowedPaths')} hint={t('ag.allowedPathsHint')}>
-                      <input
-                        class="in mono"
-                        value={ct.navigate?.path_pattern ?? '^/[A-Za-z0-9/_?=&.-]*$'}
-                        onInput={(e) => set({ client_tools: { ...ct, navigate: { ...ct.navigate, path_pattern: e.currentTarget.value } } })}
-                      />
-                    </Field>
-                  ) : null}
-                </div>
-              )
-            })}
             {row(
               'confirm',
               t('ag.confirmCard'),
@@ -824,54 +732,14 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             </p>
           </Panel>
         )}
-        {browser
-          ? (() => {
-              const ok = attachmentsGranted(g)
-              const a = draft.attachments ?? { enabled: false }
-              const kinds: AttachmentKind[] = a.types ?? [...ATTACHMENT_KINDS]
-              const put = (p: Partial<NonNullable<AgentDef['attachments']>>) => set({ attachments: { ...a, ...p } })
-              const num = (key: 'max_file_mb' | 'max_files' | 'max_conversation_mb', label: string, max: number, dflt: number) => (
-                <Field label={label}>
-                  <input class="in num" type="number" min={1} max={max} value={a[key] ?? dflt} onInput={(e) => put({ [key]: Number(e.currentTarget.value) })} />
-                </Field>
-              )
-              return (
-                <>
-                  <div style="height:16px" />
-                  <Panel title={t('ag.attachments')}>
-                    {row(
-                      t('ag.attachmentsOn'),
-                      ok ? t('ag.attachmentsSub') : t('ag.attachmentsNotGranted'),
-                      ok ? <Switch on={!!a.enabled} aria={t('ag.attachmentsOn')} onChange={(v) => put({ enabled: v })} /> : locked,
-                      !ok,
-                    )}
-                    {ok && a.enabled ? (
-                      <>
-                        <Field label={t('ag.attachmentsTypes')} hint={t('ag.attachmentsTypesHint')}>
-                          <div class="flags">
-                            {ATTACHMENT_KINDS.map((k) => (
-                              <Switch
-                                key={k}
-                                label={k}
-                                on={kinds.includes(k)}
-                                disabled={kinds.length === 1 && kinds.includes(k)}
-                                onChange={(v) => put({ types: v ? [...kinds, k] : kinds.filter((x) => x !== k) })}
-                              />
-                            ))}
-                          </div>
-                        </Field>
-                        <div class="grid g3">
-                          {num('max_file_mb', t('ag.attachmentsFileMb'), 50, 10)}
-                          {num('max_files', t('ag.attachmentsFiles'), 10, 5)}
-                          {num('max_conversation_mb', t('ag.attachmentsConversationMb'), 1000, 50)}
-                        </div>
-                      </>
-                    ) : null}
-                  </Panel>
-                </>
-              )
-            })()
-          : null}
+        {browser ? (
+          <>
+            <div style="height:16px" />
+            <Panel title={t('ag.attachments')} actions={<FollowSection ctx={ctx} belongs={isAttachment} />}>
+              <AgentGroup ctx={ctx} belongs={isAttachment} perms={perm} />
+            </Panel>
+          </>
+        ) : null}
       </>
     ),
     skills: (
@@ -938,7 +806,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     ),
     kb: (
       <>
-      <Panel title={t('ag.sec.kb')}>
+      <Panel title={t('ag.sec.kb')} actions={<FollowSection ctx={ctx} belongs={(i) => i.group === 'knowledge' || isCode(i)} />}>
         <p class="hint" style="margin:0 0 14px">
           {t('ag.kbNote')}
         </p>
@@ -973,38 +841,9 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             {t('ag.kbNone')} <a href={appHref(app.slug, 'knowledge', 'new')}>{t('ag.kbCreate')}</a>
           </p>
         )}
-        {(draft.knowledge?.bases ?? []).length ? (
-          <>
-            {row(
-              t('ag.kbAuto'),
-              t('ag.kbAutoSub'),
-              <Switch on={!!draft.knowledge?.auto} onChange={(v) => set({ knowledge: { ...(draft.knowledge ?? {}), auto: v } })} />,
-            )}
-            <Field label={t('ag.kbTopK')} hint={t('ag.kbTopKHint')}>
-              <input
-                class="in num"
-                type="number"
-                min={1}
-                max={20}
-                value={draft.knowledge?.top_k ?? ''}
-                onInput={(e) => {
-                  const v = e.currentTarget.value
-                  set({ knowledge: { ...(draft.knowledge ?? {}), top_k: v ? Number(v) : null } })
-                }}
-              />
-            </Field>
-          </>
-        ) : null}
-        {(() => {
-          const code = codeGranted(g)
-          const ok = code.granted && code.enabled
-          return row(
-            t('ag.code'),
-            ok ? t('ag.codeSub') : code.granted ? t('ag.codeNoSandbox') : t('ag.codeNotGranted'),
-            ok ? <Switch on={!!draft.code?.enabled} aria={t('ag.code')} onChange={(v) => set({ code: { ...draft.code, enabled: v } })} /> : locked,
-            !ok,
-          )
-        })()}
+        <AgentGroup ctx={ctx} belongs={inGroup('knowledge')} />
+        <h4>{t('ag.code')}</h4>
+        <AgentGroup ctx={ctx} belongs={isCode} perms={perm} />
         <h4>{t('ag.builtinTools')}</h4>
         <p class="hint">{t('ag.builtinToolsHint')}</p>
         {BUILTIN_KINDS.map((kind) => {
@@ -1058,103 +897,45 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           )
         })()}
       </Panel>
-      <Panel title={t('ag.caps')}>
+      <Panel title={t('ag.caps')} actions={<FollowSection ctx={ctx} belongs={capability(false)} />}>
         <p class="hint" style="margin:0 0 14px">
           {t('ag.capsNote')}
         </p>
-        {(() => {
-          const items = capabilityItems(g).filter((x) => x.value === true)
-          if (!items.length) return <p class="hint">{t('ag.capsNone')}</p>
-          const uses = draft.capabilities ?? {}
-          return items.map((x) => {
-            const ok = capabilityUsable(x)
-            const use = uses[x.name]
-            const on = !!use?.enabled
-            return (
-              <div key={x.name}>
-                {row(
-                  <code>{x.name}</code>,
-                  capDescription(x),
-                  ok ? (
-                    <Switch
-                      on={on}
-                      aria={x.name}
-                      onChange={(v) => set({ capabilities: { ...uses, [x.name]: { enabled: v, config: use?.config ?? {} } } })}
-                    />
-                  ) : (
-                    locked
-                  ),
-                  !ok,
-                )}
-                {on && use?.config?.acts_as === 'application' ? (
-                  <p style="margin:4px 0 8px">
-                    <Tag tone="warn" dot>
-                      {t('ag.capActsAsApplication')}
-                    </Tag>
-                  </p>
-                ) : null}
-                {on ? (
-                  <Field label={t('ag.capSettings', { name: x.name })} hint={t('ag.capSettingsHint')}>
-                    <textarea
-                      class="in mono"
-                      rows={3}
-                      value={JSON.stringify(use?.config ?? {}, null, 2)}
-                      onChange={(e) => {
-                        try {
-                          const config = JSON.parse(e.currentTarget.value || '{}') as Record<string, unknown>
-                          set({ capabilities: { ...uses, [x.name]: { enabled: true, config } } })
-                        } catch {
-                          toast(t('ag.capSettingsBad'), x.name, null)
-                        }
-                      }}
-                    />
-                  </Field>
-                ) : null}
-                {on && x.name === 'subagents' ? (
-                  <Field label={t('ag.subagents')} hint={t('ag.subagentsHint')}>
-                    <input
-                      class="in mono"
-                      value={(draft.subagents ?? []).join(', ')}
-                      onChange={(e) =>
-                        set({
-                          subagents: e.currentTarget.value
-                            .split(',')
-                            .map((v) => v.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                    />
-                  </Field>
-                ) : null}
-              </div>
-            )
-          })
-        })()}
+        <CapabilityRows view={g} ctx={ctx} safety={false} none={t('ag.capsNone')} />
       </Panel>
       </>
     ),
+    own: (
+      <Differences
+        ctx={ctx}
+        name={app.name}
+        href={appHref(app.slug, 'defaults')}
+        back={draft.security ? securityReturn(data.security.controls, inheritedOf(data.security), draft.security as SecurityPolicy, data.security.effective.settings) : null}
+        security={
+          <p class="asum">
+            <SecuritySummary sum={summarise(data.security.controls, inheritedOf(data.security), draft.security as SecurityPolicy | null)} /> {go2('sec', t('st.more'))}
+          </p>
+        }
+      />
+    ),
+    sec: (
+      <AgentSecurity
+        slug={app.slug}
+        view={data.security}
+        grants={g}
+        draft={draft}
+        set={set}
+        text={securityText}
+        setText={setSecurityText}
+        canEdit={can}
+        ctx={ctx}
+      />
+    ),
     voice: (
-      <Panel title={t('ag.sec.voice')}>
+      <Panel title={t('ag.sec.voice')} actions={<FollowSection ctx={ctx} belongs={inGroup('voice')} />}>
         <p class="hint" style="margin:0 0 14px">
           {t('ag.voiceNote')}
         </p>
-        <div class="grid g2">
-          <Field label={t('ag.firstClause')} hint={t('ag.firstClauseHint')}>
-            <div class="affix">
-              <input
-                class="in num"
-                type="number"
-                min={0}
-                value={draft.voice?.first_clause_min_chars ?? 48}
-                onInput={(e) => set({ voice: { ...draft.voice, first_clause_min_chars: Number(e.currentTarget.value) } })}
-              />
-              <span>{t('ag.characters')}</span>
-            </div>
-          </Field>
-          <Field label={t('ag.serverVoice')} hint={t('ag.serverVoiceHint')}>
-            <input class="in mono" value={draft.voice?.voice_id ?? ''} onInput={(e) => set({ voice: { ...draft.voice, voice_id: e.currentTarget.value } })} />
-          </Field>
-        </div>
         {legacyFiller ? (
           <Field
             label={t('ag.filler')}
@@ -1175,22 +956,8 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
               }}
             />
           </Field>
-        ) : (
-          <WaitPhrasesForm
-            level="agent"
-            value={draft.voice?.wait_phrases}
-            inherited={agentInherits(data.application)}
-            onChange={(wait_phrases) => set({ voice: { ...draft.voice, wait_phrases } })}
-          />
-        )}
-        <Field label={t('ag.spoken')} hint={t('ag.spokenHint')}>
-          <textarea
-            class="in"
-            style="min-height:110px;font:14px/1.55 var(--ui)"
-            value={draft.voice?.prompt_rule ?? ''}
-            onInput={(e) => set({ voice: { ...draft.voice, prompt_rule: e.currentTarget.value } })}
-          />
-        </Field>
+        ) : null}
+        <AgentGroup ctx={ctx} belongs={(i) => i.group === 'voice' && !(legacyFiller && i.id === 'voice.wait_phrases')} />
       </Panel>
     ),
     out: (
@@ -1246,11 +1013,6 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   }
   if (!secs.find((s) => s[0] === sec)) setSec('ins')
 
-  const go2 = (k: Sec, label: string) => (
-    <button type="button" class="lnk" onClick={() => setSec(k)}>
-      {label}
-    </button>
-  )
   const quick = (key: string, label: ComponentChildren, sub: ComponentChildren, on: boolean, ok: boolean, onChange: (v: boolean) => void) => (
     <div key={key} class="qrow">
       <span>
@@ -1260,13 +1022,10 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       {ok || on ? <Switch on={on} disabled={!can} aria={key} onChange={onChange} /> : locked}
     </div>
   )
-  const can = app.role !== 'viewer'
-  const modelId = (n: string) => (n.startsWith('bedrock:') ? n.slice(8) : n)
-  const primaries = granted.filter((x) => x.level === 'any').map((x) => modelId(x.name))
-  const models = draft.model && !primaries.some((x) => normalizeModel(x) === normalizeModel(draft.model)) ? [draft.model, ...primaries] : primaries
-  const primary = models.find((x) => normalizeModel(x) === normalizeModel(draft.model)) ?? ''
+  const models = model && !primaries.some((x) => normalizeModel(x) === normalizeModel(model)) ? [model, ...primaries] : primaries
+  const primary = models.find((x) => normalizeModel(x) === normalizeModel(model)) ?? ''
   const pick = (v: string) => {
-    if (v) set({ model: v, fallbacks: (draft.fallbacks ?? []).filter((m) => normalizeModel(m) !== normalizeModel(v)) })
+    if (v && normalizeModel(v) !== normalizeModel(model)) setDraft(choose(ctx, 'model', v))
   }
   const toggle = (list: string[] | undefined, name: string, v: boolean): string[] => (v ? [...(list ?? []), name] : (list ?? []).filter((x) => x !== name))
   const changedSomething = unsaved > 0 || textsChanged
@@ -1311,7 +1070,14 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           label={isNew ? t('ag.new') : base.name}
           cls="docpane"
           head={
-            <nav class="sectabs" aria-label={t('ag.sections')} data-tour="agent-sections">
+            <div class="secpick" data-tour="agent-sections">
+            <Pick
+              label={t('ag.sections')}
+              value={sec}
+              options={secs.map(([k, l]) => ({ value: k, label: l, note: dirty(k) ? t('ag.unsavedTitle') : undefined }))}
+              onChange={setSec}
+            />
+            <nav class="sectabs" aria-label={t('ag.sections')}>
               {secs.map(([k, l]) => (
                 <button key={k} type="button" aria-current={k === sec ? 'true' : undefined} onClick={() => setSec(k)}>
                   {l}
@@ -1319,6 +1085,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
                 </button>
               ))}
             </nav>
+            </div>
           }
         >
           {problems ? (
@@ -1327,11 +1094,14 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             </p>
           ) : null}
           <div class="sec" key={sec}>
-            {panes[sec]}
+            <Choices.Provider value={{ models: primaries, fallbacks: others.filter((x) => normalizeModel(x) !== normalizeModel(model)) }}>{sec === 'ver' ? panes[sec] : <ReadOnly when={!can}>{panes[sec]}</ReadOnly>}</Choices.Provider>
           </div>
         </Pane>
         {!isNew && live && (base.channels ?? ['browser']).includes('browser') ? <Try app={app} agent={base} unsaved={changedSomething} /> : null}
         <Pane kind="side" label={t('st.settings')} cls="insp" tour="agent-preview">
+          <Part title={t('ag.sec.own')} aside={go2('own', t('st.more'))}>
+            <DifferenceTags ctx={ctx} />
+          </Part>
           <Part title={t('ag.sec.model')} aside={go2('model', t('st.more'))}>
             <Pick
               label={t('ag.primaryRow')}
@@ -1343,7 +1113,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             <p class="hint">
               {chain.length > 1 ? t('st.fallbacks', { models: chain.slice(1).map(modelName).join(', ') }) : t('st.noFallback')}
             </p>
-            {!isNew && draft.model ? <ModelFit app={app} agent={base.name} model={draft.model} brief /> : null}
+            {!isNew && model ? <ModelFit app={app} agent={base.name} model={model} brief /> : null}
           </Part>
           <Part title={t('ag.sec.tools')} aside={go2('tools', t('st.more'))}>
             {data.servers.map((s) => {
@@ -1382,6 +1152,9 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             {MESSAGING.filter((x) => channelGranted(g, x) || (draft.channels ?? []).includes(x)).map((x) =>
               quick(x, t(`ag.channel.${x}` as TextKey), null, (draft.channels ?? []).includes(x), channelGranted(g, x), (v) => toggleChannel(x, v)),
             )}
+          </Part>
+          <Part title={t('ag.sec.sec')} aside={go2('sec', t('st.more'))}>
+            <SecuritySummary sum={summarise(data.security.controls, inheritedOf(data.security), draft.security as SecurityPolicy | null)} />
           </Part>
           {live ? (
             <Part title={t('ag.versions')} aside={go2('ver', t('st.more'))}>

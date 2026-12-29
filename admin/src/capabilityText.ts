@@ -17,3 +17,9 @@ export function capWiring(x: { name: string; wiring?: string | null }): string {
   const key = `capw.${x.name}`
   return has(key) ? t(key) : x.wiring
 }
+
+/** A safety capability in plain words: its name and what it adds to the controls. Null for any other. */
+export function safetyText(name: string): { name: string; adds: string } | null {
+  const key = `safe.${name}`
+  return has(key) ? { name: t(key), adds: t(`safex.${name}` as typeof key) } : null
+}

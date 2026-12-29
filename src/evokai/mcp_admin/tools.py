@@ -77,6 +77,37 @@ ADMIN_TOOLS: tuple[ToolSpec, ...] = (
         "voice, locale, time zone, messages, evals, memory, red team gate, cost alert thresholds.",
         fields=APPLICATION_FIELDS,
     ),
+    ToolSpec(
+        "GET",
+        "/v1/admin/settings",
+        "get_settings",
+        "Every setting that inherits (system, application, agent): what applies to the "
+        "application and to each agent, where it comes from, what is locked and by whom.",
+    ),
+    ToolSpec(
+        "POST",
+        "/v1/admin/settings/preview",
+        "preview_settings",
+        "What a change of the application's settings would do to it and to each agent, without "
+        "saving it. Use it before put_settings and show the person the changes.",
+        fields=("values", "locked"),
+    ),
+    ToolSpec(
+        "PUT",
+        "/v1/admin/settings",
+        "put_settings",
+        "Change what the application sets for itself and for the agents that follow it (owner): "
+        "values by setting id (null goes back to inheriting) and the whole list of locks.",
+        fields=("values", "locked", "note"),
+    ),
+    ToolSpec(
+        "POST",
+        "/v1/admin/settings/follow",
+        "follow_settings",
+        'Make agents follow the application for some settings, or for all (ids: "*"), as a new '
+        "version of each. To take one back, save the agent with put_agent without that id in "
+        "its inherit list.",
+    ),
     ToolSpec("GET", "/v1/admin/health", "get_health", "Health of the application's dependencies."),
     ToolSpec("GET", "/v1/admin/usage/summary", "get_usage_summary"),
     # Agents and their versions.

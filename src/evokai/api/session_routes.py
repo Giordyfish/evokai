@@ -29,6 +29,7 @@ from evokai.grants import grants_of
 from evokai.guard.ask import REASON_WRITES
 from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
 from evokai.services import Services
 from evokai.sessions.follow import events_after, follow, whole_turn
@@ -37,6 +38,7 @@ from evokai.sessions.rewrite import regenerable_index, rewritable_index
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
 from evokai.tools.custom import MAX_RESULT_CHARS
+from evokai.tools.labels import waiting_details
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 Svc = Annotated[Services, Depends(services)]
@@ -83,7 +85,7 @@ async def _markup(svc: Services, app: Any, agent: str, conv: Any) -> dict[str, A
         own = (await svc.agents.active(app.id, agent)).markup
     except AppError:
         own = None
-    m = markup_of((app.defaults or {}).get("markup"), own, conv)
+    m = markup_of(defaults_of(app).get("markup"), own, conv)
     return m.view if m else None
 
 
@@ -154,8 +156,8 @@ def _language(app: Any, conv: Any) -> str:
         A language code, or an empty string.
     """
     tag = ((conv.prompt_options if conv is not None else None) or {}).get("locale") or (
-        (app.defaults if app is not None else None) or {}
-    ).get("locale")
+        defaults_of(app).get("locale")
+    )
     return str(tag or "").split("-")[0].lower()
 
 
@@ -227,6 +229,7 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
             "actionId": pending.id,
             "items": [c["label"] for c in pending.state["calls"]],
             "why": [c.get("why") or {"key": REASON_WRITES} for c in pending.state["calls"]],
+            **waiting_details(pending.state["calls"]),
         }
         if pending
         else None,

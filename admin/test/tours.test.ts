@@ -44,6 +44,7 @@ const GATED: Record<string, RegExp> = { proxy: /case 'proxy':\s*return proxyRead
 const TAB_PAGE: Record<string, (id: string | undefined) => string> = {
   agents: (id) => (id ? 'AgentEditor' : 'Agents'),
   security: () => 'Security',
+  defaults: () => 'Defaults',
   usage: () => 'AppUsage',
   traces: () => 'Traces',
 }
@@ -94,6 +95,7 @@ describe('the tours', () => {
     for (const [view, page] of Object.entries(VIEW_PAGE)) expect(shell).toMatch(GATED[view] ?? new RegExp(`case '${view}':\\s*return <${page}\\b`))
     expect(shell).toMatch(/case 'agents':\s*return id \? <AgentEditor[^:]*: <Agents\b/)
     expect(shell).toMatch(/case 'security':\s*return <Security\b/)
+    expect(shell).toMatch(/case 'defaults':\s*return <Defaults\b/)
     expect(shell).toMatch(/case 'usage':\s*return <AppUsage\b/)
     expect(shell).toMatch(/case 'traces':\s*return <Traces\b/)
     expect(shell).toMatch(/route\.view === 'gateways'\) return <Gateways\b/)
@@ -118,7 +120,7 @@ describe('the tours', () => {
     expect(new Set(ids).size).toBe(ids.length)
     for (const t of TOURS) expect(new Set(t.steps.map((s) => s.id)).size).toBe(t.steps.length)
     expect(tourById(FIRST_TOUR)).toBeTruthy()
-    expect(ids).toEqual(['first-steps', 'security', 'usage-traces', 'gateway'])
+    expect(ids).toEqual(['first-steps', 'settings', 'security', 'usage-traces', 'gateway'])
     for (const id of ids) expect(id).toMatch(/^[a-z][a-z0-9-]{1,39}$/)
   })
 })

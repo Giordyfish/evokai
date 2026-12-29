@@ -43,6 +43,7 @@ from evokai.db.repositories import Store
 from evokai.grants import explicit_client_tools, from_yaml, grants_of
 from evokai.guard import identifiers
 from evokai.guard.ask import check_rules
+from evokai.guard.extras import EXTRA_TYPES, NONE
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.naming import clean_description
 from evokai.observability.tracing import CONTENT_MODES
@@ -95,6 +96,7 @@ async def bootstrap(
             "defaults",
             "conversation_ttl_days",
             "security_event_ttl_days",
+            "audit_ttl_days",
         )
         if k in spec
     }
@@ -106,6 +108,10 @@ async def bootstrap(
     fields.update(money)
     if "security" in spec:
         fields["security"] = _security(spec.get("security"))
+    if "settings" in spec:
+        fields["settings"] = _settings(spec.get("settings"), "application")
+    if "system" in data:
+        await _system(store, data.get("system"))
     if "ask_rules" in spec:
         fields["ask_rules"] = _ask_rules(spec.get("ask_rules"))
     if "residency" in spec:
@@ -119,6 +125,7 @@ async def bootstrap(
             "timezone",
             "messages",
             "voice_engine",
+            "eval_on_save",
         )
         if k in spec
     }
@@ -320,6 +327,62 @@ async def bootstrap(
     return app_id
 
 
+def _settings(raw: Any, where: str) -> dict[str, Any] | None:
+    """The ``settings`` of a config file: what the levels below inherit, and the locks.
+
+    It is the whole part, as ``security`` is: a value left out of the file is no longer set.
+
+    Args:
+        raw: ``{"values": {id: value}, "locked": [ids]}``.
+        where: ``application`` or ``system``.
+
+    Returns:
+        The part as stored, or None when it sets nothing.
+
+    Raises:
+        ConfigError: An unknown setting, a value it does not take, or a setting of the
+            application itself in the application's part (it has a key of its own there).
+    """
+    from evokai.inheritance import SettingsPart, find
+    from evokai.settings_views import in_part
+
+    try:
+        part = SettingsPart.model_validate(raw or {})
+    except (ValueError, AppError) as e:
+        raise ConfigError(f"bootstrap: {where}.settings: {e}") from e
+    if where == "application":
+        own = [k for k in part.values if not in_part(find(k))]
+        own += [k for k in part.locked if find(k).scope != "agent"]
+        if own:
+            raise ConfigError(
+                f"bootstrap: application.settings holds what the agents inherit: {', '.join(own)} "
+                "go in the application section itself"
+            )
+    return part.stored()
+
+
+async def _system(store: Store, raw: Any) -> None:
+    """The ``system`` section of a config file: ``settings`` for every application and agent.
+
+    The rest of the system policy stays as it is. A change is a new version of it.
+
+    Raises:
+        ConfigError: Anything but ``settings`` in it.
+    """
+    from evokai import policies
+
+    if not isinstance(raw, dict) or set(raw) - {"settings"}:
+        raise ConfigError("bootstrap: system takes settings only (values and locked)")
+    part = _settings(raw.get("settings"), "system")
+    now = await policies.load_system(store)
+    content = {k: v for k, v in now.content().stored().items() if k != "settings"}
+    if part:
+        content["settings"] = part
+    if content != now.content().stored():
+        await store.policies.add_version(policies.SYSTEM, content, "config")
+        await policies.load_system(store)
+
+
 def _description(value: Any, where: str) -> str:
     """A description of the file, as it is kept.
 
@@ -500,7 +563,9 @@ def _security(raw: Any) -> dict[str, Any] | None:
     try:
         return SecurityPolicy.model_validate(raw or {}).stored()
     except ValidationError as e:
-        raise ConfigError(f"bootstrap: invalid security policy: {e.errors()[0]['msg']}") from e
+        first = e.errors()[0]
+        where = ".".join(str(x) for x in first["loc"])
+        raise ConfigError(f"bootstrap: invalid security policy: {where}: {first['msg']}") from e
 
 
 def _identifiers(raw: Any) -> list[identifiers.IdentifierSpec]:
@@ -530,6 +595,17 @@ def _check_pii_types(security: Any, declared: list[identifiers.IdentifierSpec], 
         if isinstance(names, list) and (bad := identifiers.unknown_types(names, declared)):
             raise ConfigError(
                 f"bootstrap: {where}: pii.{key}: unknown personal data types: {bad} "
+                "(declare them in application.identifiers)"
+            )
+    model = pii_settings.get("model") if isinstance(pii_settings, dict) else None
+    fields = model.get("fields") if isinstance(model, dict) else None
+    if isinstance(fields, dict):
+        named = [t for t in fields.values() if isinstance(t, str)]
+        if bad := identifiers.unknown_types(
+            [t for t in named if t not in (*EXTRA_TYPES, NONE)], declared
+        ):
+            raise ConfigError(
+                f"bootstrap: {where}: pii.model.fields: unknown personal data types: {bad} "
                 "(declare them in application.identifiers)"
             )
 
@@ -722,6 +798,8 @@ async def bootstrap_apps(store: Store, apps: list[BootstrapApp]) -> list[str]:
             fields["security_event_ttl_days"] = a.securityEventTtlDays
         if a.security is not None:
             fields["security"] = _security(a.security)
+        if a.settings is not None:
+            fields["settings"] = _settings(a.settings, "application")
         if a.residency is not None:
             fields["residency"] = _residency(a.residency)
         if a.dataProtection is not None:

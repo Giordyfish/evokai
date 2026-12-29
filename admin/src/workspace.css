@@ -9,7 +9,7 @@ main.ws>.unsaved{flex:none}
 .pn{display:flex;flex-direction:column;min-width:0;min-height:0}
 .pn.list{width:340px;flex:none;border-right:1px solid var(--hair)}
 .pn.main{flex:1;background:var(--glass2)}
-.pn.side{width:318px;flex:none;border-left:1px solid var(--hair)}
+.pn.side{width:318px;max-width:100%;flex:none;border-left:1px solid var(--hair)}
 .pn-b{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--hair3) transparent}
 .pn-h{flex:none;padding:14px 16px 8px}
 .pn-f{flex:none;padding:11px 32px;border-top:1px solid var(--hair);background:var(--glass)}
@@ -304,7 +304,11 @@ span.chip{cursor:default}
 .askbox.open{box-shadow:0 0 0 1.5px var(--warn)}
 .askbox small{color:var(--mu2);font-size:12.5px}
 .askbox p{font-weight:500;margin:1px 0 0;line-height:1.45}
-.askbox>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
+.askbox>div:not(.askitem){display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
+.askitem p{white-space:pre-line;overflow-wrap:anywhere}.askitem+.askitem{margin-top:8px}
+.askitem .pgreason,.steps .pgreason{margin-top:6px}
+.askitem .vals,.fulltext{max-height:260px;overflow:auto}
+.askitem .vals{grid-template-columns:minmax(0,1fr);margin-top:6px;border-radius:var(--r-md);background:var(--glass2)}.askitem .vals dd{font-weight:400}
 .say{display:flex;align-items:flex-end;gap:6px;padding:6px 6px 6px 14px;border-radius:var(--r-xl);background:var(--glass);box-shadow:var(--shr);transition:box-shadow .15s}
 .say:focus-within{box-shadow:0 0 0 1.5px var(--vi),var(--shr)}
 .say textarea{flex:1;min-width:0;min-height:34px;max-height:160px;padding:6px 0;border:0;outline:0;background:none;color:var(--tx);font:15px/22px var(--ui);resize:none;field-sizing:content}
@@ -325,7 +329,9 @@ span.chip{cursor:default}
 /* the agent studio */
 .pn.docpane{flex:1.12}
 .pn.docpane>.pn-h{padding:10px 20px 0;border-bottom:1px solid var(--hair)}
-.sectabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+.sectabs{display:flex;flex-wrap:wrap;gap:0 2px}
+.secpick{container-type:inline-size}.secpick>.pick{display:none;margin-bottom:10px;width:100%}
+@container(max-width:460px){.sectabs{display:none}.secpick>.pick{display:flex}}
 .sectabs button{position:relative;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 9px 6px;border:0;background:none;color:var(--mu);font:500 13.5px var(--ui);white-space:nowrap;cursor:pointer}
 .sectabs button:hover{color:var(--tx)}
 .sectabs button[aria-current]{color:var(--tx)}
@@ -386,7 +392,7 @@ span.chip{cursor:default}
 .insp .part>.tag{margin-top:2px}
 
 /* agents side by side */
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:14px}
 .acard{position:relative;display:flex;flex-direction:column;gap:12px;padding:18px;border-radius:var(--r-2xl,18px);background:var(--glass);box-shadow:var(--sh);transition:box-shadow .16s,transform .16s var(--ease)}
 .acard:hover{box-shadow:var(--shr);transform:translateY(-1px)}
 .acard>.ac-h{display:flex;align-items:center;gap:13px}
@@ -446,7 +452,7 @@ evokai-chat{--evokai-font:var(--ui);--evokai-display-font:var(--disp)}
 body:has(evokai-chat) :is(.pn.side .pn-b,.page){padding-bottom:112px}
 .hint:has(+.disclaimer){margin-bottom:14px}
 /* an application's card: the agent's, with its share of the monthly cap */
-.cards.apps{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+.cards.apps{grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}
 .cards.apps .acard{gap:14px}
 .acard .avatar{width:42px;height:42px;font-size:17px;border-radius:12px}
 .acard .desc{color:var(--mu);font-size:14px;line-height:1.45}
@@ -477,6 +483,7 @@ body:has(evokai-chat) :is(.pn.side .pn-b,.page){padding-bottom:112px}
   .tbl.caps-t tr{display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:14px 0;border-bottom:1px solid var(--hair2)}
   .tbl.caps-t td{display:block;padding:0;border:0;min-width:0!important;white-space:normal!important;text-align:left}
   .caps-t select.in{min-width:0}
+  .caps-t td[data-l]:before{content:attr(data-l);display:block;margin-bottom:3px;color:var(--mu);font-weight:500;font-size:12.5px}
 }
 @media (max-width:640px){
   /* a chart keeps its size and is dragged sideways, so its labels can be read */
@@ -494,3 +501,58 @@ body:has(.tour) evokai-chat{position:relative;z-index:70}
   /* the assistant's launcher stays off what is written or decided at the foot of the page */
   body:has(main .say,main .pn-f .btn){--evokai-launcher-bottom:92px}
 }
+
+/* a setting that inherits (pages/InheritRow.tsx) */
+.inh{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--hair)}
+.inh:first-of-type{border-top:0}
+.inh-t{min-width:0}.inh-t b{font-weight:600}
+.inh-t small{display:block;margin-top:2px;font-size:13px;color:var(--mu);overflow-wrap:anywhere}
+.inh-c{justify-self:end}
+.inh-s{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:13px;color:var(--mu)}
+.inh-s .bad{color:var(--bad)}.inh-s .lnk{font-size:13px;min-height:24px}
+.inh-l{display:inline-flex;align-items:center;gap:5px}.inh-l svg{width:13px;height:13px}
+.inh.own .inh-s>span:first-child{color:var(--vit);font-weight:500}
+.inh-k{justify-self:end;font-size:13px;color:var(--mu)}.inh:has(.inh-k)>.inh-s{grid-column:1}
+.inh.wide{grid-template-columns:minmax(0,1fr)}.inh.wide .inh-c{justify-self:stretch;width:100%;max-width:560px}
+.seg.soft [data-v][aria-pressed=true]{color:var(--mu);background:none;box-shadow:inset 0 0 0 1px var(--hair)}
+.seg [data-v]:disabled:not([aria-pressed=true]){opacity:.45;cursor:not-allowed}.seg [data-v]:disabled{cursor:not-allowed}
+@container(max-width:440px){.inh{grid-template-columns:minmax(0,1fr)}.inh-c,.inh-k{justify-self:start;max-width:100%}}
+.ctls,.inhs{container-type:inline-size}
+.ctls h4{margin:22px 0 2px;font:600 15px var(--disp)}
+.asum,.marksum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.asum{margin:12px 0 4px}.asum .hint{margin:0}
+.agdiffs{list-style:none;padding:0}.agdiffs>li{padding:10px 0;border-top:1px solid var(--hair)}.agdiffs>li:first-child{border-top:0}.agdiffs .hint{margin:4px 0 0}
+.agd-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0}
+.agd{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px}.agd li{padding:2px 0}.agd small{color:var(--mu)}
+
+/* Settings that inherit: the search over them, their controls, the preview before a save */
+.setbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.setbar input{flex:1 1 220px;width:auto;min-width:0}
+.bare{border:0;margin:0;padding:0;min-width:0}
+.bare:disabled{opacity:1}
+.numin{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
+.numin .hint{margin:0}
+.listin{display:grid;gap:8px;min-width:0}
+.listin .chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.listin .chips .tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+.listin .chips .tag span{overflow-wrap:anywhere;white-space:normal}
+.listin .chips button{display:grid;place-items:center;width:24px;height:24px;margin:-2px -6px -2px 0;border:0;border-radius:var(--r-sm);background:none;color:inherit;cursor:pointer}
+.listin .chips button:hover{background:var(--hair3)}
+.listin .chips svg{width:12px;height:12px}
+.ratek{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.capc{min-width:0}
+.more>summary{cursor:pointer;padding:9px 0;color:var(--vit);font-size:13.5px}
+.more>summary small{color:var(--mu2);margin-left:6px;font-size:12.5px}
+.secset>.more>summary{color:var(--tx);font:600 15px var(--disp);border-top:1px solid var(--hair)}
+.inh-s.note{margin:10px 0 0}
+.inh-v a{white-space:nowrap}
+.pvl{max-height:min(46vh,420px);overflow-y:auto;margin:10px 0 16px}
+.pvl summary{cursor:pointer;padding:8px 0;border-top:1px solid var(--hair)}
+.pvl summary small{color:var(--mu2)}
+.pvl dl{margin:0 0 10px}
+.pvl dl>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:10px;padding:4px 0;font-size:13.5px}
+.pvl dt{color:var(--mu)}
+.pvl dd{margin:0;overflow-wrap:anywhere}
+.pvl .was{color:var(--mu)}
+.samel li{padding:3px 0;font-size:13.5px}
+@media(max-width:520px){.pvl dl>div{grid-template-columns:minmax(0,1fr);gap:1px}}
+.hint+.bare{margin-top:12px}

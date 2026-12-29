@@ -35,6 +35,7 @@ from evokai.llm.catalog import bare, normalize
 if TYPE_CHECKING:
     from evokai.db import models as m
     from evokai.db.repositories import Store
+    from evokai.inheritance import Level
 
 MODEL = "model"
 MCP = "mcp"
@@ -232,6 +233,52 @@ def check_value(kind: str, name: str, value: Any) -> Any:
     return value
 
 
+def system_grants(level: Level | None = None) -> dict[str, Any]:
+    """What the system sets of the permissions (``evokai.inheritance``).
+
+    Args:
+        level: Another system level than the one in force (a preview).
+
+    Returns:
+        ``system`` and ``locked``, by (kind, name).
+    """
+    from evokai.inheritance import GRANT, system
+
+    def item(id_: str) -> tuple[str, str]:
+        kind, _, name = id_.removeprefix(GRANT).partition(":")
+        return kind, name
+
+    level = system() if level is None else level
+    return {
+        "system": {item(k): v for k, v in level.values.items() if k.startswith(GRANT)},
+        "locked": frozenset(item(k) for k in level.locked if k.startswith(GRANT)),
+    }
+
+
+def _rule_of(rules: Mapping[tuple[str, str], Any], kind: str, name: str) -> tuple[str, Any]:
+    """An item's value in a set of rules: the exact one, else the longest matching pattern.
+
+    Returns:
+        The rule's name and its value (None when no rule matches).
+    """
+    if (exact := rules.get((kind, name))) is not None:
+        return name, exact
+    patterns = (n for k, n in rules if k == kind and _is_pattern(n))
+    for p in sorted(patterns, key=len, reverse=True):
+        if fnmatch.fnmatchcase(name, p):
+            return p, rules[kind, p]
+    return name, None
+
+
+def _takes_patterns(kind: str, name: str) -> bool:
+    """Whether a rule of an item may be a pattern: models and custom client tools.
+
+    Returns:
+        True for them.
+    """
+    return kind == MODEL or (kind == CLIENT and name not in CLIENT_TOOLS and name != CLIENT_SESSION)
+
+
 def _is_pattern(name: str) -> bool:
     return any(c in name for c in "*?[")
 
@@ -243,6 +290,10 @@ class Grants:
     overrides: Mapping[tuple[str, str], Any] = field(default_factory=dict)
     storage_mode: str = "evokai"
     """The application's own storage mode (the default grant of storage)."""
+    system: Mapping[tuple[str, str], Any] = field(default_factory=dict)
+    """The defaults the system sets (``grants.<kind>:<name>`` of ``evokai.inheritance``)."""
+    locked: frozenset[tuple[str, str]] = frozenset()
+    """The items the system locks: an override may only take away."""
 
     @classmethod
     def of(cls, rows: Iterable[Any], storage_mode: str | None) -> Grants:
@@ -254,6 +305,7 @@ class Grants:
         return cls(
             overrides={(r.kind, r.name): r.value for r in rows},
             storage_mode=storage_mode or "evokai",
+            **system_grants(),
         )
 
     def override(self, kind: str, name: str) -> Any:
@@ -268,9 +320,15 @@ class Grants:
         """What an item is without an override.
 
         Returns:
-            ``any`` for models, the application's own mode for storage, False for the A2A
-            channel, autonomous workflows and code execution, True otherwise.
+            The system's default when it sets one; else ``any`` for models, the application's own
+            mode for storage, False for what is off until granted, True otherwise.
         """
+        if _takes_patterns(kind, name):
+            _, above = _rule_of(self.system, kind, name)
+            if above is not None:
+                return above
+        elif (kind, name) in self.system:
+            return self.system[kind, name]
         if (kind, name) in OFF_BY_DEFAULT or kind == CAPABILITY:
             return False
         if kind == MODEL:
@@ -281,7 +339,37 @@ class Grants:
 
     def _flag(self, kind: str, name: str) -> bool:
         value = self.override(kind, name)
-        return bool(self.default(kind, name) if value is None else value)
+        default = self.default(kind, name)
+        if value is None:
+            return bool(default)
+        return bool(value and (default or (kind, name) not in self.locked))
+
+    def value(self, kind: str, name: str) -> Any:
+        """What an item is: its override over the default, under the system's lock.
+
+        Returns:
+            The level of a model, else whether it is granted.
+        """
+        if kind == MODEL:
+            return self.model(name)
+        return self._custom(name) if _takes_patterns(kind, name) else self._flag(kind, name)
+
+    def _ruled(self, kind: str, name: str) -> tuple[Any, Any, bool]:
+        """An item that patterns may decide: the application's value, the system's, its lock.
+
+        Returns:
+            Both values (None: no rule) and whether the system locks the item.
+        """
+        _, own = _rule_of(self.overrides, kind, name)
+        item, above = _rule_of(self.system, kind, name)
+        return own, above, bool({(kind, item), (kind, name)} & self.locked)
+
+    def _custom(self, name: str) -> bool:
+        own, above, locked = self._ruled(CLIENT, name)
+        above = True if above is None else bool(above)
+        if own is None:
+            return above
+        return bool(own and (above or not locked))
 
     def model(self, model: str) -> str:
         """How a model may be used: as primary and fallback, as fallback only, or not at all.
@@ -291,17 +379,10 @@ class Grants:
         Returns:
             ``any``, ``fallback`` or ``off``.
         """
-        name = normalize(model)
-        exact = self.override(MODEL, name)
-        if exact is not None:
-            return str(exact)
-        patterns = sorted(
-            (n for k, n in self.overrides if k == MODEL and _is_pattern(n)), key=len, reverse=True
-        )
-        for p in patterns:
-            if fnmatch.fnmatchcase(name, p):
-                return str(self.overrides[MODEL, p])
-        return "any"
+        own, above, locked = self._ruled(MODEL, normalize(model))
+        if own is None or above is None or not locked:
+            return str(own or above or "any")
+        return min(own, above, key=("off", "fallback", "any").index)
 
     def mcp(self, server: str) -> bool:
         """Whether an MCP server may be used.
@@ -342,9 +423,10 @@ class Grants:
     def client_tool(self, name: str, *, static: bool) -> bool:
         """Whether a custom client tool may be offered.
 
-        An exact override wins, else the longest matching pattern. Without one, a tool the agent
-        declares itself is on; a tool a session token or a server run declares needs
-        ``client:session`` (and then is on). A session tool always needs ``client:session``.
+        An exact rule wins, else the longest matching pattern: the application's over the
+        system's, which may lock it. Without one, a tool the agent declares itself is on; a tool
+        a session token or a server run declares needs ``client:session`` (and then is on). A
+        session tool always needs ``client:session``.
 
         Args:
             name: The tool's declared name (without the model-facing prefix).
@@ -355,16 +437,7 @@ class Grants:
         """
         if not static and not self._flag(CLIENT, CLIENT_SESSION):
             return False
-        exact = self.override(CLIENT, name)
-        if exact is not None:
-            return bool(exact)
-        patterns = sorted(
-            (n for k, n in self.overrides if k == CLIENT and _is_pattern(n)), key=len, reverse=True
-        )
-        for p in patterns:
-            if fnmatch.fnmatchcase(name, p):
-                return bool(self.overrides[CLIENT, p])
-        return True
+        return self._custom(name)
 
     def voice(self, engine: str) -> bool:
         """Whether a voice engine may be used (browser or server speech).

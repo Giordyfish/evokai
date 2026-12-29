@@ -256,7 +256,7 @@ async def candidates(svc: Services, app: m.Application | None) -> list[dict[str,
     complexity = None
     record = await svc.store.agents.active(app.id, shipped.AGENT) if app else None
     if app is not None and record is not None:
-        complexity = await complexity_of(svc, app, AgentDef.model_validate(record.definition))
+        complexity = await complexity_of(svc, app, await svc.agents.effective(app.id, record))
     out = [
         candidate(app, model, label, complexity, svc.settings.context_windows)
         for model, label in labels.items()

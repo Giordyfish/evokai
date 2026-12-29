@@ -20,6 +20,7 @@ from evokai.evals.redteam.attacks import CATEGORIES, LANGUAGES, SUITE, by_id
 from evokai.evals.redteam.graders import mask
 from evokai.evals.redteam.service import gate_of, outcome_of, subject_of
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import defaults_of
 from evokai.services import Services
 from evokai.sessions.limits import eval_cap_usd
 
@@ -188,7 +189,7 @@ async def runs(agent: str, svc: Svc, a: Admin, limit: int = 30) -> dict[str, Any
         "gate": {
             "mode": gate,
             "minScore": minimum,
-            "onSave": (app.defaults or {}).get("redteam_on_save", True),
+            "onSave": defaults_of(app).get("redteam_on_save", True),
             "judge": svc.redteam.judge_model(app) is not None,
         },
         "budget": {

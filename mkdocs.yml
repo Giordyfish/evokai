@@ -86,6 +86,7 @@ nav:
       - Features: features.md
       - Architecture: architecture.md
   - Guides:
+      - Set something once: settings.md
       - Capabilities: capabilities.md
       - Templates: templates.md
       - Prompt modules: prompt-modules.md
@@ -121,6 +122,7 @@ nav:
       - Security assessment: security-assessment.md
   - Reference:
       - Configuration: configuration.md
+      - Settings that inherit: inheritance.md
       - Names, ids and descriptions: naming.md
       - Modules: modules.md
       - Deployment: deployment.md

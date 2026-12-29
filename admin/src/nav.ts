@@ -23,13 +23,13 @@ export const AREAS: Area[] = [
   { id: 'workflows', tabs: ['workflows'] },
   { id: 'resources', tabs: ['knowledge', 'mcp', 'skills', 'prompts'] },
   { id: 'usage', tabs: ['usage'] },
-  { id: 'settings', tabs: ['general', 'channels', 'connections', 'keys', 'perms', 'limits', 'security', 'privacy', 'providers', 'compliance', 'audit'] },
+  { id: 'settings', tabs: ['general', 'channels', 'connections', 'keys', 'defaults', 'perms', 'limits', 'security', 'privacy', 'providers', 'compliance', 'audit'] },
 ]
 
 /** The settings of an application, grouped in their own column. */
 export const SETTINGS: Array<{ id: 'app' | 'rules' | 'safety'; tabs: Tab[] }> = [
   { id: 'app', tabs: ['general', 'channels', 'connections', 'keys'] },
-  { id: 'rules', tabs: ['perms', 'limits'] },
+  { id: 'rules', tabs: ['defaults', 'perms', 'limits'] },
   { id: 'safety', tabs: ['security', 'privacy', 'providers', 'compliance', 'audit'] },
 ]
 

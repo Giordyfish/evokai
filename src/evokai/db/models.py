@@ -72,6 +72,9 @@ class Application(Base):
     data_protection: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """The data protection profile (``evokai.protection``): residency, jurisdiction and retention
     rules every external processor must meet; None = none."""
+    settings: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What its agents inherit (``evokai.inheritance``): ``{"values": {id: value}, "locked":
+    [ids]}``, a part of its policy; None = nothing."""
     security_event_ttl_days: Mapped[int | None] = mapped_column(sa.Integer)
     """Security events are deleted this many days after they happened (None = the deployment's
     ``EVOKAI_SECURITY_EVENT_TTL_DAYS``)."""

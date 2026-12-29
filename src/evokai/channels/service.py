@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import html
 import json
 import logging
 import re
@@ -49,6 +50,7 @@ from evokai.i18n import message
 from evokai.identity.models import SessionPrincipal
 from evokai.sessions.runs import AgentRunner, Attachment
 from evokai.sessions.turns import TurnInput
+from evokai.tools.labels import SHORT, clip_text
 
 log = logging.getLogger("evokai.channels")
 
@@ -122,6 +124,59 @@ def confirm_items(app: Any, confirm: dict[str, Any]) -> list[str]:
             reason = message(app, "channel.whyPolicy")
         out.append(f"{item} ({reason})" if reason else str(item))
     return out
+
+
+def confirm_full(app: m.Application, confirm: dict[str, Any], cap: int) -> list[str]:
+    """The fields a confirmation's items leave out, for a channel's card (``details``).
+
+    Args:
+        app: The application (its language).
+        confirm: The ``confirm`` event.
+        cap: The characters the channel takes in all.
+
+    Returns:
+        One text per field (none when every item is whole).
+    """
+    details = confirm.get("details") or []
+    several = len(confirm.get("items") or []) > 1
+    fields = [
+        f"{f'{i}. ' if several else ''}{f.get('name')}: {f.get('value')}"
+        for i, d in enumerate(details, 1)
+        for f in d or []
+    ]
+    return fit(app, fields, cap)
+
+
+def fit(app: m.Application, texts: list[str], cap: int) -> list[str]:
+    """Texts for a message that takes ``cap`` characters: the long ones shortened, none dropped.
+
+    Returns:
+        The texts, each saying how much of it is left out.
+    """
+    if sum(map(len, texts)) <= cap:
+        return texts
+    return [clip_text(x, max(SHORT, cap // len(texts)), app) for x in texts]
+
+
+def confirm_lines(app: m.Application, confirm: dict[str, Any], mark: str, cap: int) -> list[str]:
+    """The items of a confirmation as a card's lines, numbered when there are several.
+
+    Returns:
+        One line per item, ``cap`` characters in all.
+    """
+    items = fit(app, confirm_items(app, confirm), cap)
+    if len(items) < 2:
+        return [f"{mark} {x}" for x in items]
+    return [f"{i}. {x}" for i, x in enumerate(items, 1)]
+
+
+def plain_block(text: str) -> dict[str, Any]:
+    """A text of a Teams card that is never read as Markdown (a value may hold a link in disguise).
+
+    Returns:
+        The card's element.
+    """
+    return {"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": text}]}
 
 
 class ChannelService:
@@ -674,13 +729,23 @@ class ChannelService:
                     "weight": "Bolder",
                     "wrap": True,
                 },
-                *(
-                    {"type": "TextBlock", "text": f"- {item}", "wrap": True}
-                    for item in confirm_items(app, o.confirm)
-                ),
+                *(plain_block(line) for line in confirm_lines(app, o.confirm, "-", 16_000)),
             ]
             action = str(o.confirm.get("actionId"))
+            full = confirm_full(app, o.confirm, 16_000)
+            show = [plain_block(x) for x in full]
             actions = [
+                *(
+                    [
+                        {
+                            "type": "Action.ShowCard",
+                            "title": message(app, "confirm.showAll"),
+                            "card": {"type": "AdaptiveCard", "body": show},
+                        }
+                    ]
+                    if show
+                    else []
+                ),
                 {
                     "type": "Action.Submit",
                     "title": message(app, "channel.approve"),
@@ -873,13 +938,33 @@ class ChannelService:
                 })
             out.append((text, blocks))
         if o.confirm:
-            items = "\n".join(f"• {x}" for x in confirm_items(app, o.confirm))
+            # Slack takes 3,000 characters a section and 50 blocks: the items, then what they leave
+            # out. Plain text: a value is shown as it is, never as a link or a mention.
             title = message(app, "channel.confirmTitle")
+            lines = confirm_lines(app, o.confirm, "•", 50_000)
+            sections: list[str] = []
+            for line in (clip_text(x, 2_800, app) for x in lines):
+                if sections and len(sections[-1]) + len(line) < 2_900:
+                    sections[-1] += f"\n{line}"
+                else:
+                    sections.append(line)
+            room = 47 - len(sections)
+            full = "\n".join(confirm_full(app, o.confirm, 24_000))
+            full = clip_text(full, max(1, min(room, 12)) * 2_900 - 100, app)
+            sections += [full[i : i + 2_900] for i in range(0, len(full), 2_900)]
+            items = html.escape("\n".join(lines), quote=False)
             action = str(o.confirm.get("actionId"))
             out.append((
                 f"{title}\n{items}",
                 [
-                    {"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*\n{items}"}},
+                    {"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*"}},
+                    *(
+                        {
+                            "type": "section",
+                            "text": {"type": "plain_text", "text": x, "emoji": False},
+                        }
+                        for x in sections
+                    ),
                     {
                         "type": "actions",
                         "elements": [

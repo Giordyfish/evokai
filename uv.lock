@@ -1664,7 +1664,7 @@ wheels = [
 
 [[package]]
 name = "evokai"
-version = "0.19.0"
+version = "0.20.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -1710,6 +1710,11 @@ otel = [
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-instrumentation-httpx" },
     { name = "opentelemetry-sdk" },
+]
+pii = [
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
 ]
 prompt-guard = [
     { name = "numpy" },
@@ -1768,7 +1773,9 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mitmproxy", marker = "extra == 'proxy'", specifier = "==12.3.1" },
     { name = "num2words", specifier = ">=0.5.14" },
+    { name = "numpy", marker = "extra == 'pii'", specifier = ">=2.5" },
     { name = "numpy", marker = "extra == 'prompt-guard'", specifier = ">=2.5" },
+    { name = "onnxruntime", marker = "extra == 'pii'", specifier = ">=1.32.0" },
     { name = "onnxruntime", marker = "extra == 'prompt-guard'", specifier = ">=1.32.0" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.45.3" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.45.3" },
@@ -1789,10 +1796,11 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "redis", specifier = ">=8.2.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
+    { name = "tokenizers", marker = "extra == 'pii'", specifier = ">=0.22" },
     { name = "tokenizers", marker = "extra == 'prompt-guard'", specifier = ">=0.22" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
-provides-extras = ["otel", "voice", "azure", "harness", "harness-lite", "prompt-guard", "proxy"]
+provides-extras = ["otel", "voice", "azure", "harness", "harness-lite", "pii", "prompt-guard", "proxy"]
 
 [package.metadata.requires-dev]
 dev = [

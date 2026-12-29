@@ -289,7 +289,10 @@ class Translator:
                 "message": "; ".join(items),
                 "responseSchema": CONFIRM_SCHEMA,
                 # why[i]: why items[i] waits (a change, the policy, an ask rule with its label).
-                "metadata": {"items": items, **({"why": e["why"]} if e.get("why") else {})},
+                "metadata": {
+                    "items": items,
+                    **{k: e[k] for k in ("why", "details") if e.get(k)},
+                },
             })
             return [
                 *self._close_text(),

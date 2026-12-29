@@ -13,7 +13,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -414,6 +414,16 @@ def build_from_endpoint(
             provider=GoogleCloudProvider(project=endpoint.project, location=endpoint.location),
         )
     raise ConfigError(f"{provider}: unknown endpoint api {api}")
+
+
+def matches(patterns: Iterable[str], model: str) -> bool:
+    """Whether a model matches one of an application's ``allowed_models``.
+
+    Returns:
+        True if one does.
+    """
+    name = normalize(model)
+    return any(fnmatch.fnmatchcase(name, normalize(p)) for p in patterns)
 
 
 class ModelCatalog:

@@ -63,16 +63,15 @@ test('thresholds are whole shares from 1 to 200, at most six, sorted without dup
 })
 
 test('the alert settings keep the stored secret unless a new one is typed', () => {
-  expect(alertPatch({ thresholds: '75, 90', webhook: ' https://hooks.example.com/x ', secret: '' })).toEqual({
+  expect(alertPatch({ webhook: ' https://hooks.example.com/x ', secret: '' })).toEqual({
     ok: true,
-    patch: { cost_alert_thresholds: [75, 90], cost_alert_webhook: 'https://hooks.example.com/x' },
+    patch: { cost_alert_webhook: 'https://hooks.example.com/x' },
   })
-  expect(alertPatch({ thresholds: '', webhook: '', secret: 's3cret' })).toEqual({
+  expect(alertPatch({ webhook: '', secret: 's3cret' })).toEqual({
     ok: true,
-    patch: { cost_alert_thresholds: null, cost_alert_webhook: '', cost_alert_secret: 's3cret' },
+    patch: { cost_alert_webhook: '', cost_alert_secret: 's3cret' },
   })
-  expect(alertPatch({ thresholds: '75', webhook: 'http://hooks.example.com', secret: '' })).toEqual({ ok: false, error: 'costs.hook.https' })
-  expect(alertPatch({ thresholds: 'x', webhook: '', secret: '' })).toEqual({ ok: false, error: 'costs.thr.whole' })
+  expect(alertPatch({ webhook: 'http://hooks.example.com', secret: '' })).toEqual({ ok: false, error: 'costs.hook.https' })
 })
 
 test('the forecast series runs the totals across the days so far and the days left', () => {

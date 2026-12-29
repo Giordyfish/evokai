@@ -85,6 +85,7 @@ FRESH: dict[str, Any] = {
     "data_protection": None,
     "security_event_ttl_days": None,
     "audit_ttl_days": None,
+    "settings": None,
     "gateway": None,
 }
 """Every application setting as a new application has it: a reset sets them all back before the

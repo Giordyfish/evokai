@@ -10,31 +10,58 @@ import { describe, forApp } from '../api'
 import { download } from '../format'
 import { done, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
-import { Btn, Field, Hero, Panel, Seg, Switch, Tag } from '../ui'
+import { appSettings } from '../settingsApi'
+import { Btn, Field, Hero, Panel, ReadOnly, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { Protection } from './Protection'
+import { systemUp } from './SettingRow'
+import { SettingsPanel } from './SettingsBoard'
 import { t } from '../i18n'
 
 const GEOGRAPHIES = ['eu', 'us', 'apac', 'global'] as const
 
 export function Privacy({ app }: { app: ConsoleApplication }) {
   setTitle(t('tab.privacy'), app.name)
+  const c = useConsole()
   const load = useLoad(() => forApp(app.id).admin.application.get(), [app.id])
+  const inherits = useLoad(() => appSettings(app.id).get(), [app.id])
   return (
     <>
       <Hero title={t('tab.privacy')} sub={t('privacy.sub')} />
       <div class="grid g2">
-        <Subject app={app} />
+        <ReadOnly when={app.role === 'viewer'}>
+          <Subject app={app} />
+        </ReadOnly>
         <Loads load={load} what={t('what.application')}>
-          {(a) => <Residence key={JSON.stringify(a.residency ?? null)} app={app} a={a} reload={load.reload} />}
+          {(a) => (
+            <ReadOnly when={app.role !== 'owner'}>
+              <Residence key={JSON.stringify(a.residency ?? null)} app={app} a={a} reload={load.reload} />
+            </ReadOnly>
+          )}
         </Loads>
       </div>
       <Loads load={load} what={t('what.application')}>
         {(a) => <Protection app={app} a={a} reload={load.reload} />}
       </Loads>
-      <Loads load={load} what={t('what.application')}>
-        {(a) => <Memory key={`${a.memory_mode}/${a.memory_ttl_days}`} app={app} a={a} reload={load.reload} />}
-      </Loads>
+      <div style="margin-top:16px">
+        <Loads load={inherits} what={t('what.application')}>
+          {(view) => (
+            <SettingsPanel
+              level="application"
+              api={appSettings(app.id)}
+              view={view}
+              onView={inherits.set}
+              up={{ system: systemUp(c.me, 'apps') }}
+              readOnly={app.role !== 'owner'}
+              ids={['memory_mode', 'memory_ttl_days', 'security_event_ttl_days']}
+              title={t('privacy.kept')}
+              hint={t('privacy.mem.sub')}
+              label={t('privacy.kept')}
+              onSaved={() => void load.reload()}
+            />
+          )}
+        </Loads>
+      </div>
     </>
   )
 }
@@ -100,90 +127,6 @@ function Subject({ app }: { app: ConsoleApplication }) {
   )
 }
 
-const MEMORY_MODES = ['off', 'ask', 'on'] as const
-type MemoryMode = (typeof MEMORY_MODES)[number]
-
-/**
- * Long-term memory: off, ask (only people who said yes, asked once in the chat panel or by the application when it
- * mints their token) or on (everyone, unless a person said no), and how long a memory is kept.
- */
-function Memory({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
-  const [mode, setMode] = useState<MemoryMode>(a.memory_mode ?? 'on')
-  const [ttl, setTtl] = useState(a.memory_ttl_days == null ? '' : String(a.memory_ttl_days))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const saved = { mode: a.memory_mode ?? 'on', ttl: a.memory_ttl_days == null ? '' : String(a.memory_ttl_days) }
-  const changed = differs({ mode, ttl }, saved)
-  const discard = () => {
-    setMode(saved.mode)
-    setTtl(saved.ttl)
-    setError(null)
-  }
-  const save = async (e?: Event): Promise<boolean> => {
-    const btn = e?.currentTarget as Element | undefined
-    const days = ttl.trim() === '' ? null : Number(ttl)
-    if (days != null && (!Number.isInteger(days) || days < 1 || days > 3650)) {
-      setError(t('privacy.mem.ttlWhole'))
-      return false
-    }
-    setSaving(true)
-    setError(null)
-    try {
-      await forApp(app.id).admin.application.patch({ memory_mode: mode, memory_ttl_days: days })
-      sparkle(btn)
-      done(btn)
-      toast(t('privacy.mem.saved'), t(`privacy.mem.m.${mode}`))
-      await reload()
-      return true
-    } catch (err) {
-      setError(describe(err))
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }
-  useUnsaved(changed, { label: t('privacy.mem.title'), save: () => save(), discard })
-  return (
-    <Panel
-      changed={changed}
-      title={
-        <>
-          {t('privacy.mem.title')} <Tag tone={a.memory_mode === 'off' ? '' : 'ok'} dot>{a.memory_mode ?? 'on'}</Tag>
-        </>
-      }
-      style="margin-top:16px"
-      actions={
-        <Btn sm kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
-          {t('common.save')}
-        </Btn>
-      }
-    >
-      <p class="hint" style="margin:0 0 12px">
-        {t('privacy.mem.sub')}
-      </p>
-      {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
-      <div class="grid g2" style="gap:0 14px">
-        <Field label={t('privacy.mem.mode')}>
-          <Seg options={MEMORY_MODES} value={mode} onChange={setMode} />
-          <ul class="opts">
-            {MEMORY_MODES.map((m) => (
-              <li key={m} aria-current={m === mode ? 'true' : undefined}>
-                <code>{m}</code> {t(`privacy.mem.m.${m}`)}
-              </li>
-            ))}
-          </ul>
-        </Field>
-        <Field label={t('privacy.mem.ttl')} hint={t('privacy.mem.ttlHint')}>
-          <div class="affix">
-            <input class="in num" inputMode="numeric" value={ttl} placeholder={t('limits.keptPh')} onInput={(e) => setTtl(e.currentTarget.value)} />
-            <span>{t('privacy.days')}</span>
-          </div>
-        </Field>
-      </div>
-    </Panel>
-  )
-}
-
 /** The residency as the form edits it. */
 export function residencyFrom(region: string, regions: string[], models: string): Residency | null {
   const patterns = models
@@ -203,35 +146,27 @@ function Residence({ app, a, reload }: { app: ConsoleApplication; a: Application
   const [region, setRegion] = useState(r.region ?? '')
   const [regions, setRegions] = useState<string[]>(r.model_regions ?? [])
   const [models, setModels] = useState((r.models ?? []).join('\n'))
-  const [ttl, setTtl] = useState(a.security_event_ttl_days == null ? '' : String(a.security_event_ttl_days))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const saved = {
     region: r.region ?? '',
     regions: r.model_regions ?? [],
     models: (r.models ?? []).join('\n'),
-    ttl: a.security_event_ttl_days == null ? '' : String(a.security_event_ttl_days),
   }
-  const changed = differs({ region, regions, models, ttl }, saved)
+  const changed = differs({ region, regions, models }, saved)
   const discard = () => {
     setRegion(saved.region)
     setRegions(saved.regions)
     setModels(saved.models)
-    setTtl(saved.ttl)
     setError(null)
   }
 
   const save = async (e?: Event): Promise<boolean> => {
     const btn = e?.currentTarget as Element | undefined
-    const days = ttl.trim() === '' ? null : Number(ttl)
-    if (days != null && (!Number.isInteger(days) || days < 1)) {
-      setError(t('privacy.retentionWhole'))
-      return false
-    }
     setSaving(true)
     setError(null)
     try {
-      await forApp(app.id).admin.application.patch({ residency: residencyFrom(region, regions, models), security_event_ttl_days: days })
+      await forApp(app.id).admin.application.patch({ residency: residencyFrom(region, regions, models) })
       sparkle(btn)
       done(btn)
       toast(t('privacy.saved'), t('privacy.savedSub'))
@@ -275,12 +210,6 @@ function Residence({ app, a, reload }: { app: ConsoleApplication; a: Application
       </Field>
       <Field label={t('privacy.otherModels')} hint={t('privacy.otherModelsHint')}>
         <textarea class="in" style="min-height:70px" value={models} onInput={(e) => setModels(e.currentTarget.value)} />
-      </Field>
-      <Field label={t('privacy.eventsKept')} hint={t('privacy.eventsKeptHint')}>
-        <div class="affix">
-          <input class="in num" inputMode="numeric" value={ttl} placeholder={t('privacy.defaultPh')} onInput={(e) => setTtl(e.currentTarget.value)} />
-          <span>{t('privacy.days')}</span>
-        </div>
       </Field>
       <p class="hint">
         {t('privacy.conversations', { ttl: a.conversation_ttl_days ? t('privacy.daysAfterLast', { n: a.conversation_ttl_days }) : t('ov.kept') })}

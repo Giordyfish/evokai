@@ -80,8 +80,8 @@ baseline, fallback, guard, override, deployment, backend, endpoint, slug, locale
 redirect URI, scope, tenant, webhook, Microsoft 365, Google Workspace, Microsoft Teams, Slack, the names of providers'
 settings (Messaging endpoint, Event subscriptions, Interactivity),
 RAG, embedding, chunk, MMR, OCR,
-OWASP ids, model ids, control ids such as `input.injection`, setting values (`off`, `monitor`, `enforce`,
-`forward_user`, `secret`, `none`, `browser`, `server`), event types, field names shown as code, span, p95, cache. Role names
+OWASP ids, model ids, control ids such as `input.injection`, setting values (`off`,
+`monitor`, `enforce`, `forward_user`, `secret`, `none`, `browser`, `server`), event types, field names shown as code, span, p95, cache. Role names
 (`owner`, `operator`, `viewer`) stay as the service stores them.
 
 ### Italian choices
@@ -94,6 +94,7 @@ OWASP ids, model ids, control ids such as `input.injection`, setting values (`of
 | connections (per-user OAuth) | collegamenti |
 | channels (e-mail, Teams, Slack) | canali |
 | cap | tetto |
+| inherit, chosen here, lock | ereditare, deciso qui, blocco |
 | usage | utilizzo |
 | health | stato |
 | access (console users) | accessi |

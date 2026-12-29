@@ -2,7 +2,8 @@
 # Build and push the Evokai image for linux/arm64 with BuildKit; prints the pushed digest last.
 #
 #   scripts/build-image.sh <registry/repo> <tag> [--flavour lite|full] [--cache-ref <ref>] [--with-voice]
-#                          [--with-prompt-guard <model folder>] [--platform p] [--no-push]
+#                          [--with-prompt-guard <model folder>] [--with-pii-model <model folder>]
+#                          [--platform p] [--no-push]
 #
 # --flavour lite (the default) or full: the full image is tagged <tag>-full and always carries the voice stack, the
 # lite one <tag>, or <tag>-voice with --with-voice (the tags a release publishes).
@@ -11,17 +12,19 @@
 #            --cache-ref ghcr.io/giordyfish/evokai-build-cache:evokai
 # The caller is logged in to the registry. The image is smoke-tested before the push: read-only
 # root, tmpfs /tmp, no network, no capabilities, uid 1001. --with-prompt-guard bakes the ONNX export of
-# Llama Prompt Guard 2 (scripts/export-prompt-guard.py) into the image; the smoke test loads and runs it.
+# Llama Prompt Guard 2 (scripts/export-prompt-guard.py) into the image, --with-pii-model the local personal data model
+# (scripts/fetch-pii-model.py); the smoke test loads and runs them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -ge 2 ]] || { sed -n 2,12p "$0" >&2; exit 2; }
+[[ $# -ge 2 ]] || { sed -n 2,14p "$0" >&2; exit 2; }
 repo="$1"; tag="$2"; shift 2
-cache_ref=""; voice=0; platform="linux/arm64"; prompt_guard=""; flavour="lite"; push=1
+cache_ref=""; voice=0; platform="linux/arm64"; prompt_guard=""; pii_model=""; flavour="lite"; push=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cache-ref) cache_ref="$2"; shift 2 ;;
     --with-voice) voice=1; shift ;;
     --with-prompt-guard) prompt_guard="$(cd "$2" && pwd)"; shift 2 ;;
+    --with-pii-model) pii_model="$(cd "$2" && pwd)"; shift 2 ;;
     --platform) platform="$2"; shift 2 ;;
     --flavour) flavour="$2"; shift 2 ;;
     --no-push) push=0; shift ;;
@@ -48,6 +51,11 @@ if [[ -n "$prompt_guard" ]]; then
   [[ -f "$prompt_guard/model.onnx" && -f "$prompt_guard/tokenizer.json" ]] \
     || { echo "$prompt_guard: no model.onnx and tokenizer.json (scripts/export-prompt-guard.py)" >&2; exit 2; }
   guard=(--build-arg PROMPT_GUARD=1 --build-context "prompt-guard-model=$prompt_guard")
+fi
+if [[ -n "$pii_model" ]]; then
+  [[ -f "$pii_model/model.onnx" && -f "$pii_model/tokenizer.json" && -f "$pii_model/config.json" ]] \
+    || { echo "$pii_model: no model.onnx, tokenizer.json and config.json (scripts/fetch-pii-model.py)" >&2; exit 2; }
+  guard+=(--build-arg PII_MODEL=1 --build-context "pii-model=$pii_model")
 fi
 docker buildx build --builder "$builder" --platform "$platform" "${cache[@]}" \
   --build-arg VOICE="$voice" --build-arg IMAGE="$flavour" --build-arg COMMIT="${revision:0:12}" "${guard[@]}" \

@@ -93,7 +93,9 @@ refused (400 `invalid_input`), an automatic one is recorded as a failed run.
 An approval step stops the run until a person decides. It carries the question, what will happen (`summary`, or the
 labels of the tool steps it authorises, in the label grammar agents used before Handlebars: `{field}`, `{field|count}`,
 `{field|map:table}` over the tool's arguments), facts (`details`), who may decide and until when. Agents'
-`confirm_labels` are now Handlebars ([Templates](templates.md)).
+`confirm_labels` are now Handlebars ([Templates](templates.md)). When no label is complete the line names the tool and
+lists its arguments; one that reads a step still to run says `not known yet`. A line is never cut in silence: a long one
+opens whole in the console.
 
 - In the console, **Approvals** («Approvazioni») lists them with the question, the summary and the facts; approve or
   reject with a comment. A login may decide when its role on the application is one of the step's `approvers.roles` or

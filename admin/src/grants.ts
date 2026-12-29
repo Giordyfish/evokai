@@ -42,6 +42,16 @@ export function grantedModels(view: GrantView): Array<{ name: string; level: Mod
     .filter((x) => x.level !== 'off')
 }
 
+/** A model as an agent names it: Bedrock is the provider an id without one means. */
+const modelId = (n: string): string => (n.startsWith('bedrock:') ? n.slice(8) : n)
+/** The models a form offers: those allowed as first choice, and those allowed at least as fallback. */
+export function modelChoices(view: GrantView): { models: string[]; fallbacks: string[] } {
+  const all = grantedModels(view)
+  return { models: all.filter((x) => x.level === 'any').map((x) => modelId(x.name)), fallbacks: all.map((x) => modelId(x.name)) }
+}
+/** The same for the names of a list with no permissions (the whole deployment's). */
+export const modelIds = (names: string[]): string[] => names.map(modelId)
+
 const flag = (item: GrantItem | undefined, fallback = true): boolean => (item ? item.value !== false : fallback)
 
 export const serverGranted = (view: GrantView, server: string): boolean =>
@@ -79,4 +89,14 @@ export function capabilityItems(view: GrantView): GrantItem[] {
 }
 export const capabilityUsable = (x: GrantItem): boolean =>
   x.value === true && x.offered === true && x.installed === true && x.host !== 'local'
+/** The capabilities that guard a run: shown with the agent's security, not among what it can do. */
+export const SAFETY_CAPABILITIES: readonly string[] = ['input_guardrail', 'tool_guardrail', 'prompt_injection_defender', 'detect_loops', 'tool_budgets']
+export const isSafety = (name: string): boolean => SAFETY_CAPABILITIES.includes(name)
+/** The rows of an agent's capabilities, its safety ones or the others. One that does nothing is listed only while the
+ * agent has it on, so that it can be turned off. */
+export function capabilityRows(view: GrantView, uses: Record<string, { enabled?: boolean }>, safety: boolean): GrantItem[] {
+  return capabilityItems(view).filter((x) => isSafety(x.name) === safety && (x.inert ? !!uses[x.name]?.enabled : x.value === true))
+}
+/** Permissions offers a capability that does nothing only where it is already in use, to take it back. */
+export const capabilityOffered = (x: GrantItem): boolean => !x.inert || x.override === true || !!x.usedBy?.length
 export const channelGranted = (view: GrantView, name: string): boolean => flag(group(view, 'channels').find((x) => x.name === name))

@@ -5,7 +5,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import type { AgentDef, Chart, Citation, ConsoleApplication, Diagram, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
+import type { AgentDef, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
 import { readSse } from '@client/browser/sse'
 import { Markdown } from '@ui/markdown'
 import { baseUrl, describe, forApp } from './api'
@@ -33,7 +33,14 @@ export type Item =
       id?: string
       args?: Record<string, unknown>
     }
-  | { kind: 'confirm'; actionId: string; items: string[]; state: 'open' | 'approved' | 'rejected' }
+  | {
+      kind: 'confirm'
+      actionId: string
+      items: string[]
+      /** The fields each item shortens, in full. */
+      details?: ConfirmField[][]
+      state: 'open' | 'approved' | 'rejected'
+    }
   | { kind: 'ask'; question: string; options: string[]; answered?: boolean }
   | { kind: 'note'; text: string; tone?: 'bad' | 'mu' }
 
@@ -284,7 +291,13 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
             reply.waiting = 'confirm'
             push((l) => [
               ...unthink(l),
-              { kind: 'confirm', actionId: String(e.actionId), items: (e.items as string[]) ?? [], state: 'open' },
+              {
+                kind: 'confirm',
+                actionId: String(e.actionId),
+                items: (e.items as string[]) ?? [],
+                details: (e.details as ConfirmField[][] | undefined) ?? [],
+                state: 'open',
+              },
             ])
             break
           case 'ask':
@@ -425,7 +438,24 @@ function Said({ x, talk, at, name }: { x: Item; talk: Talk; at: number; name: st
       return (
         <div class={`askbox ${x.state === 'open' ? 'open' : ''}`}>
           <small>{t(x.state === 'open' ? 'pg.confirmChange' : x.state === 'approved' ? 'pg.confirmed' : 'pg.cancelled')}</small>
-          <p>{x.items.join('; ')}</p>
+          {x.items.map((it, i) => (
+            <div key={i} class="askitem">
+              <p>{it}</p>
+              {x.details?.[i]?.length ? (
+                <details class="pgreason">
+                  <summary>{t('pg.confirmAll')}</summary>
+                  <dl class="vals" tabIndex={0} role="group" aria-label={t('pg.confirmAll')}>
+                    {x.details[i].map((f) => (
+                      <div key={f.name}>
+                        <dt>{f.name}</dt>
+                        <dd>{f.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              ) : null}
+            </div>
+          ))}
           {x.state === 'open' ? (
             <div>
               <Btn kind="pri" sm disabled={talk.busy} onClick={(e) => talk.decide(x.actionId, true, e.currentTarget)}>
