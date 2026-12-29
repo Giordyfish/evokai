@@ -38,6 +38,8 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
 | Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the person is [erased](#gateway-people) (a revoked key keeps its label for the audit log) | the label, the e-mail |
 | Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
+| Apps connected to a gateway's [shared data](data-door.md): the app's name, where its sign-in goes back to, dates; tokens as hashes only | `evokai_data_clients`, `evokai_data_connections`, `evokai_data_tokens` | a person connects an app | until they or an operator remove it, the key is revoked, or 30 days without use | which apps the person uses |
+| Calls of a shared tool that wait for a confirmation: person, app, tool, state; the values encrypted | `evokai_data_requests` | an app calls a tool that asks first | the values until the decision or 15 minutes; the row one day | the person's label; what the call would write |
 | Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
 
 With **external storage** (`storage_mode: external`) the application keeps the conversation: Evokai stores no
@@ -108,13 +110,14 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
 ```
 
 - **Export**: their keys on the gateway (label, e-mail, dates; never the secret), their request rows (provider,
-  model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, and the
+  model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, the
+  apps they connected to the [shared data](data-door.md) and the calls that waited for a confirmation, and the
   proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
   credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
   found by its e-mail.
 - **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
-  totals stay right; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
+  totals stay right; their connected apps and waiting calls are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
   are deleted (each proxy replica forgets its cached copy within minutes). Running it again is harmless.
 - **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails; a
   deployment owner (the operator key, or `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on

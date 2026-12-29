@@ -49,6 +49,7 @@ EN = {
     "home.remove": "Remove",
     "confirm.title": "Confirm this action?",
     "confirm.lead": "{app} asks to run {tool} on {server}, as you. Nothing has happened yet.",
+    "confirm.about": "What it does, in the words of its server: {text}",
     "confirm.app": "An app that uses your key",
     "confirm.arguments": "Exactly what will be sent",
     "confirm.empty": "No values.",
@@ -132,6 +133,7 @@ IT = {
     "confirm.title": "Confermi questa azione?",
     "confirm.lead": "{app} chiede di eseguire {tool} su {server}, a tuo nome. Non è ancora "
     "successo niente.",
+    "confirm.about": "Cosa fa, con le parole del suo server: {text}",
     "confirm.app": "Un'app che usa la tua chiave",
     "confirm.arguments": "Esattamente cosa verrà inviato",
     "confirm.empty": "Nessun valore.",

@@ -42,6 +42,7 @@ log = logging.getLogger("evokai.data")
 MAX_NAME = 48
 """The longest name of a shared tool: AI apps put their own prefix before it and allow 64."""
 MAX_DESCRIPTION = 2_000
+MAX_ABOUT = 200
 CHECK_REQUEST = "check_request"
 """The door's own tool: no shared tool may take its name."""
 
@@ -325,6 +326,12 @@ class Offer:
     live: McpTool
     confirm: str | None
     """Who must say yes to a call: ``person``, ``manager`` or None."""
+
+    @property
+    def about(self) -> str:
+        """What its server says the tool does, in a line: a hint for people, never a rule."""
+        lines = (line.strip() for line in (self.live.description or "").splitlines())
+        return next((line for line in lines if line), "")[:MAX_ABOUT]
 
     @property
     def changes(self) -> bool:

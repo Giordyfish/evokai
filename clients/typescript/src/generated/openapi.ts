@@ -1877,7 +1877,8 @@ export interface paths {
          *
          *     Returns:
          *         items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may
-         *         (whether the caller decides it), arguments (name, value) or null.
+         *         (whether the caller decides it), about (what its server says of the tool),
+         *         arguments (name, value) or null.
          */
         get: operations["data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get"];
         put?: never;

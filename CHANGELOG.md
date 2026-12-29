@@ -10,6 +10,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- Company data in people's own AI apps: a gateway shares tools and knowledge bases, chosen one by one, with Claude, ChatGPT,
+  Claude Code, Codex and any MCP client, at `{base}/mcp/data`. People connect with their gateway key or by signing in through
+  the browser (OAuth 2.1, with the company's single sign-on when the console has it). A tool that changes data waits until the
+  person, or a manager, confirms it in Evokai; the gateway's rules hold for the answers; there are limits for each person and
+  a record without contents. Console: a **Data** tab on a gateway, and a **Data** page in Evokai Desktop. Nothing is shared
+  until an owner chooses it; `EVOKAI_DATA_DOOR=false` turns it off. See [Company data](docs/data-door.md). What to do: run the
+  migrations; for Claude and ChatGPT forward the `/.well-known/` addresses listed there.
 - New versions: the service reads the list of published releases every few hours, and Administration, Health tells the
   deployment's owners when a newer one exists, with its notes, its page and the choice to skip it. The request says
   nothing about the install. `EVOKAI_UPDATE_CHECK=false`, or the switch on that page, turns it off.

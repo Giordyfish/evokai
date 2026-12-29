@@ -83,6 +83,8 @@ class Asked:
     name: str
     """The tool, as the app knows it."""
     arguments: dict[str, Any]
+    about: str = ""
+    """What its server says the tool does, when the call was asked."""
 
     def stored(self) -> str:
         """The call as it is kept.
@@ -342,6 +344,7 @@ class DataCalls:
             tool=offer.title,
             name=offer.name,
             arguments=arguments,
+            about=offer.about,
         )
         keyring = self.svc.keyring
         same = json.dumps({**asdict(call), "id": ""}, ensure_ascii=False, sort_keys=True)

@@ -1676,6 +1676,102 @@ export interface Gateway {
   toolRules?: Record<string, GatewayRules>
   desktop?: GatewayDesktop
 }
+/** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
+export type DataConfirm = 'person' | 'manager' | 'none' | null
+export interface DataTool {
+  changes: boolean
+  confirm: DataConfirm
+}
+export interface DataLimits {
+  calls_per_minute: number
+  result_chars: number
+  timeout_seconds: number
+  pending: number
+}
+/** What a gateway shares with its people's AI apps (`GET /v1/admin/gateways/{id}/data`). */
+export interface GatewayData {
+  /** False when the deployment turned it off (`EVOKAI_DATA_DOOR`). */
+  on: boolean
+  address: string
+  /** How apps sign in: the person's key, the company's sign-in too, or keys alone on a computer. */
+  signIn: 'key' | 'sso' | 'local'
+  limits: DataLimits
+  sources: Array<{
+    application: string
+    applicationName: string
+    server: string | null
+    knowledge: string | null
+    name: string
+    tools: Record<string, DataTool>
+    /** Who shared it: when they lose the application, it stops. */
+    by: string
+    /** The caller owns the application, so they may change it. */
+    mine: boolean
+    /** Why it gives nothing now. */
+    problem: 'application' | 'gone' | 'owner' | 'silent' | null
+  }>
+  /** The tools as the apps see them now. */
+  tools: Array<{ name: string; title: string; server: string; source: string; changes: boolean; confirm: 'person' | 'manager' | null }>
+  connections: Array<{ id: string; person: string; app: string; known: boolean; host: string; createdAt: string; usedAt: string | null }>
+  /** The latest calls, never a text. */
+  calls: Array<{
+    at: string
+    person: string
+    app: string
+    tool: string
+    outcome: string
+    control: string | null
+    requestBytes: number | null
+    responseBytes: number | null
+    durationMs: number | null
+  }>
+}
+/** What the caller could share (`GET .../data/sources`). */
+export interface DataSources {
+  /** The applications module is on: without it there is nothing to share. */
+  applications: boolean
+  items: Array<{
+    application: string
+    name: string
+    servers: Array<{
+      id: string
+      name: string
+      description: string
+      connector: string | null
+      /** Why it can never be shared. */
+      never: 'worker' | 'unknown' | 'own_account' | 'own_rows' | 'own_credential' | null
+    }>
+    knowledge: Array<{ id: string; name: string; title: string }>
+  }>
+}
+export interface DataServerTools {
+  items: Array<{ name: string; description: string; readOnly: boolean | null; destructive: boolean | null; mutating: boolean }>
+  answered: boolean
+}
+/** A call that waits, or waited, for a yes (`GET .../data/requests`). */
+export interface DataRequest {
+  id: string
+  person: string
+  app: string
+  server: string
+  tool: string
+  confirm: 'person' | 'manager'
+  state: 'pending' | 'running' | 'done' | 'failed' | 'refused' | 'expired'
+  createdAt: string
+  expiresAt: string
+  decidedBy: string | null
+  /** Whether the caller decides it here. */
+  may: boolean
+  /** What its server says the tool does (`''` when the caller does not decide). */
+  about: string
+  arguments: Array<{ name: string; value: string }> | null
+}
+/** How the programs of a computer with Evokai Desktop reach what it shares (`GET /v1/desktop/data`). */
+export interface DesktopData {
+  gateway: string
+  address: string
+  key: string
+}
 /** What a tool or a person changes; what is left out stays as the gateway says. */
 export interface GatewayRules {
   level?: DesktopLevel

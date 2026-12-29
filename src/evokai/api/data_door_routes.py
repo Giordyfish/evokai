@@ -199,7 +199,8 @@ async def data_requests(svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
 
     Returns:
         items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may
-        (whether the caller decides it), arguments (name, value) or null.
+        (whether the caller decides it), about (what its server says of the tool),
+        arguments (name, value) or null.
     """
     calls = _door(request).calls
     items = []
@@ -218,6 +219,7 @@ async def data_requests(svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
             "expiresAt": r.expires_at.isoformat(),
             "decidedBy": r.decided_by,
             "may": may,
+            "about": visible(call.about) if may and call is not None else "",
             "arguments": [
                 {"name": visible(k), "value": visible(v)} for k, v in call.arguments.items()
             ]

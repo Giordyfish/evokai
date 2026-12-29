@@ -25,7 +25,7 @@ export const PROXY_APPS: Record<string, string> = {
 /** The guard's controls that act on a gateway; the policy's other controls do nothing there. */
 export const GATEWAY_CONTROLS = ['input.size', 'input.secrets', 'pii.model', 'scope', 'abuse.rate'] as const
 /** The tabs of a gateway's page, in their order. */
-export const GW_TABS = ['people', 'policy', 'usage', 'events', 'connect', 'notice'] as const
+export const GW_TABS = ['people', 'policy', 'usage', 'events', 'data', 'connect', 'notice'] as const
 export type GwTab = (typeof GW_TABS)[number]
 
 const BASE = '/v1/admin/gateways'

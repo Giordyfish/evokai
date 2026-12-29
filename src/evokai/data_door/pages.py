@@ -92,7 +92,7 @@ form{margin:0}
 :focus-visible{outline:3px solid var(--vi);outline-offset:2px}
 footer{max-width:560px;margin:14px auto 0;color:var(--mu);font-size:14px;display:flex;gap:12px;
 align-items:center;justify-content:space-between}
-footer button{min-height:36px;padding:6px 12px}
+footer button{white-space:nowrap;min-height:36px;padding:6px 12px}
 """.replace("\n", "")
 
 
@@ -650,9 +650,11 @@ class Pages:
             f"<ul>{values}</ul>" if values else f'<p class="mu">{_t(lang, "confirm.empty")}</p>'
         )
         until = _t(lang, "confirm.until", at=row.expires_at.strftime("%H:%M"))
+        about = _t(lang, "confirm.about", text=visible(call.about)) if call.about else ""
         body = (
             f"<h1>{_t(lang, 'confirm.title')}</h1><p>{lead}</p>"
-            f"<h2>{_t(lang, 'confirm.arguments')}</h2>{listed}"
+            + (f'<p class="mu">{about}</p>' if about else "")
+            + f"<h2>{_t(lang, 'confirm.arguments')}</h2>{listed}"
             f'<h2></h2><p class="mu">{until}</p>'
         )
         body += self._send(
@@ -878,7 +880,8 @@ def _listed(lang: str, title: str, offers: list[Offer]) -> str:
         asks = ""
         if title == "allow.changes" or o.confirm:
             asks = f", {_t(lang, f'allow.asks.{o.confirm or "none"}')}"
-        rows += f"<li>{_e(visible(o.title))}<small>{_e(visible(o.server))}{asks}</small></li>"
+        rows += f"<li>{_e(visible(o.title))}<small>{_e(visible(o.server))}{asks}</small>"
+        rows += f"<small>{_e(visible(o.about))}</small></li>" if o.about else "</li>"
     return f"<h2>{_t(lang, title)}</h2><ul>{rows}</ul>"
 
 

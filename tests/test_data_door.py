@@ -459,6 +459,7 @@ async def test_a_change_waits_and_runs_once_as_it_was_asked(shared: Shop) -> Non
     page = (await shared.env.client.get(f"/agent/data/confirm/{rid}")).text
     for shown in ("order_refund", "shop", "Claude Code", "&lt;b&gt;late&lt;/b&gt;\\u202e", "7"):
         assert shown in page, shown
+    assert "in the words of its server" in page
     assert "<script" not in page and shared.calls == []
     r = await shared.answer(rid)
     assert r.status_code == 200 and "Done" in r.text
