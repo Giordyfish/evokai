@@ -12,6 +12,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 
 from evokai.core.util import utcnow
 from evokai.data_door import oauth, shown
@@ -486,7 +487,7 @@ async def test_the_database_itself_keeps_one(shop: Shop) -> None:
     table = r_.__table__
     assert isinstance(table, sa.Table)
     kept = {c.name: getattr(row, c.name) for c in table.columns}
-    with pytest.raises(sa.exc.IntegrityError):
+    with pytest.raises(IntegrityError):
         async with door.db.session() as s:
             s.add(r_(**{**kept, "id": "0" * 36}))
     # One that expired, and is not cleaned up yet, does not stand in the way of a new one.
