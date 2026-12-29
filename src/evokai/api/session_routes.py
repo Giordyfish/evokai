@@ -38,6 +38,7 @@ from evokai.sessions.rewrite import regenerable_index, rewritable_index
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
 from evokai.tools.custom import MAX_RESULT_CHARS
+from evokai.tools.labels import waiting_details
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 Svc = Annotated[Services, Depends(services)]
@@ -228,6 +229,7 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
             "actionId": pending.id,
             "items": [c["label"] for c in pending.state["calls"]],
             "why": [c.get("why") or {"key": REASON_WRITES} for c in pending.state["calls"]],
+            **waiting_details(pending.state["calls"]),
         }
         if pending
         else None,

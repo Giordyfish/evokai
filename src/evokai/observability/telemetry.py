@@ -119,6 +119,9 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
         "evokai.guard.classifier.checks",
         description="Injection classifier checks, by classifier, control, outcome and error class",
     )
+    _meter_instruments["guard_pii_model_latency"] = meter.create_histogram(
+        "evokai.guard.pii_model.latency", unit="ms"
+    )
     _meter_instruments["guard_classifier_latency"] = meter.create_histogram(
         "evokai.guard.classifier.latency_ms",
         unit="ms",

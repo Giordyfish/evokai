@@ -4067,6 +4067,87 @@
         "title": "MemoryEdit",
         "type": "object"
       },
+      "ModelPiiSettings": {
+        "additionalProperties": false,
+        "description": "How much personal data ``pii.model`` hides from the model provider.\n\nOnly what goes to the model changes: what a person reads (``pii.browser``), what is stored\n(``pii.history``) and what is logged keep the identifiers of ``pii.types``.",
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "keep": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "basic",
+                  "light",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "on_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Error"
+          },
+          "types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Types"
+          }
+        },
+        "title": "ModelPiiSettings",
+        "type": "object"
+      },
       "ModerationSettings": {
         "additionalProperties": false,
         "description": "Harmful content in the person's message (control ``input.moderation``).\n\nModeration is not prompt injection detection: it judges hate, violence, sexual content,\nself-harm and the like, while an injection is usually polite text.",
@@ -4685,6 +4766,16 @@
               }
             ],
             "title": "Allow"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelPiiSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_action": {
             "anyOf": [

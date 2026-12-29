@@ -282,8 +282,13 @@ export interface ConfirmReason {
   level?: 'deployment' | 'application' | 'agent'
   label?: string
 }
-/** `why[i]` says why `items[i]` waits (absent from services before ask rules). */
-export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[] }
+/** A field of a call in full, when the label of its confirmation shortens it. */
+export interface ConfirmField { name: string; value: string }
+/**
+ * `why[i]` says why `items[i]` waits (absent from services before ask rules). `details[i]` holds the fields `items[i]`
+ * shortens, in full: show them on demand (absent when every label is whole).
+ */
+export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -527,7 +532,7 @@ export interface StoredMessage {
   attachments?: AttachmentRef[]
 }
 
-export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[] }
+export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 
 export interface SessionConversation {
   messages: StoredMessage[]
@@ -1220,6 +1225,8 @@ export interface GrantItem {
   missingCredentials?: string[]
   host?: 'local' | 'workspace' | 'remote' | null
   wiring?: string | null
+  /** Capabilities: turning it on changes nothing (Evokai already does it, or it is never built). */
+  inert?: boolean
   children?: GrantItem[]
 }
 export interface GrantGroup {
@@ -1441,6 +1448,18 @@ export interface SecurityView {
   defaultClassifier: SecurityClassifierId | null
   /** The moderation classifiers (`input.moderation`) and whether this deployment can use each. */
   moderationClassifiers?: Array<{ id: ModerationClassifierId; available: boolean; reason: string | null }>
+  /** Whether this deployment has the local model of `pii.model.level: strong`, and why not. */
+  piiModel?: { id: string; available: boolean; reason: string | null }
+  /** The types the levels of `pii.model` add to the identifiers. */
+  piiExtraTypes?: SecurityPiiType[]
+}
+/** A type of personal data a level of `pii.model` can hide from the model provider. */
+export interface SecurityPiiType {
+  id: string
+  /** Looked for only when `pii.model.types` names it. */
+  optIn: boolean
+  /** Found only by the local model (`strong`). */
+  strongOnly: boolean
 }
 export type SecurityClassifierId =
   | 'bedrock_guardrails'

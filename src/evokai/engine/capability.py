@@ -120,6 +120,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
         if first is not None and first[0] != st.models[0][0]:
             request_context.model = first[1]  # the primary rests after refusing calls
         if st.view is not None:
+            if st.learn is not None:
+                await st.learn(list(ctx.messages))
             request_context.messages = with_added_parts(
                 st.view(list(ctx.messages)), list(ctx.messages)
             )
@@ -156,6 +158,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
         st = ctx.deps
         if st.extra.pop("reviewed", False) and st.view is not None:
             # The history was compacted after a too-long error: this attempt sends the new one.
+            if st.learn is not None:
+                await st.learn(list(ctx.messages))
             request_context.messages = with_added_parts(
                 st.view(list(ctx.messages)), list(ctx.messages)
             )

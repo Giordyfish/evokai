@@ -30,6 +30,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/app/.venv
 ARG VOICE=0
 ARG PROMPT_GUARD=""
+ARG PII_MODEL=""
 ARG IMAGE=lite
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
@@ -37,14 +38,16 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     test "$IMAGE" = lite || test "$IMAGE" = full \
  && uv sync --locked --no-dev --no-install-project --extra otel --extra azure --extra proxy \
       --extra $([ "$IMAGE" = "full" ] && echo harness || echo harness-lite) \
-      $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard)
+      $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard) \
+      $([ -n "$PII_MODEL" ] && echo --extra pii)
 COPY src ./src
 COPY migrations ./migrations
 COPY alembic.ini ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --extra otel --extra azure --extra proxy \
       --extra $([ "$IMAGE" = "full" ] && echo harness || echo harness-lite) \
-      $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard)
+      $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard) \
+      $([ -n "$PII_MODEL" ] && echo --extra pii)
 
 # Gates image: the same dependencies plus dev tools (used by scripts/ci.sh --in-docker).
 FROM build AS test
@@ -61,9 +64,14 @@ RUN uv run --no-sync ruff check src tests migrations \
 # --build-context prompt-guard-model=<folder> (model.onnx, tokenizer.json, config.json, LICENSE, NOTICE).
 FROM scratch AS prompt-guard-model
 
+# The local personal data model, the same way: --build-context pii-model=<folder>
+# (scripts/fetch-pii-model.py).
+FROM scratch AS pii-model
+
 FROM python:${PYTHON_VERSION}-slim AS runtime
 ARG VOICE=0
 ARG PROMPT_GUARD=""
+ARG PII_MODEL=""
 ARG IMAGE=lite
 ARG COMMIT=""
 ENV PATH=/app/.venv/bin:$PATH \
@@ -73,11 +81,12 @@ ENV PATH=/app/.venv/bin:$PATH \
     HOME=/tmp XDG_CACHE_HOME=/tmp/.cache HF_HOME=/tmp/.cache/huggingface \
     EVOKAI_PORT=8787 EVOKAI_BASE_PATH=/agent EVOKAI_PRODUCTION=true \
     EVOKAI_VOICE_ENABLED=false \
-    EVOKAI_PROMPT_GUARD_MODEL=${PROMPT_GUARD:+/opt/prompt-guard}
+    EVOKAI_PROMPT_GUARD_MODEL=${PROMPT_GUARD:+/opt/prompt-guard} \
+    EVOKAI_PII_MODEL=${PII_MODEL:+/opt/pii-model}
 RUN groupadd --system --gid 1001 evokai \
  && useradd --system --uid 1001 --gid 1001 --home-dir /tmp --no-create-home evokai \
  && mkdir -p /data && chown 1001:1001 /data && chmod 700 /data \
- && if [ "$VOICE" = "1" ] || [ -n "$PROMPT_GUARD" ]; then \
+ && if [ "$VOICE" = "1" ] || [ -n "$PROMPT_GUARD" ] || [ -n "$PII_MODEL" ]; then \
       apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*; \
     fi
 WORKDIR /app
@@ -85,6 +94,7 @@ COPY --from=build --chown=root:root /app /app
 COPY --chown=root:root config ./config
 COPY --from=console --chown=root:root /src/admin/dist ./admin/dist
 COPY --from=prompt-guard-model --chown=root:root / /opt/prompt-guard/
+COPY --from=pii-model --chown=root:root / /opt/pii-model/
 LABEL org.opencontainers.image.title="evokai" org.opencontainers.image.source="https://github.com/Giordyfish/evokai"
 USER 1001:1001
 EXPOSE 8787

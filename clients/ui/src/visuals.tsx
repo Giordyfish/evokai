@@ -8,7 +8,7 @@ import type { ComponentChildren, VNode } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { confirmReasonText, localePack } from '@evokai/evokai-client/browser'
-import type { Chart, ConfirmReason, Diagram, KpiChart, MadeFile, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
+import type { Chart, ConfirmField, ConfirmReason, Diagram, KpiChart, MadeFile, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
 import { useUi } from './context'
 import { Icon, type IconName } from './icons'
 import { axisLabels, valueLabels, type Measure } from './plot'
@@ -714,6 +714,8 @@ export function AskCard(p: {
 export function ConfirmCard(p: {
   items: string[]
   why?: ConfirmReason[] | undefined
+  /** The fields each item shortens, in full. */
+  details?: ConfirmField[][] | undefined
   state: 'open' | 'approved' | 'rejected' | 'closed'
   disabled: boolean
   onDecide: (approve: boolean) => void
@@ -737,9 +739,26 @@ export function ConfirmCard(p: {
       </div>
       <ul>
         {p.items.map((it, i) => (
-          <li key={it}>
+          <li key={i}>
             {it}
             {why(i) && <small part="confirm-reason">{why(i)}</small>}
+            {p.details?.[i]?.length ? (
+              <details class="sources full" part="confirm-details">
+                <summary class="sources-title">
+                  {s.confirmShowAll}
+                  <Icon d="down" size={13} />
+                </summary>
+                {/* Focusable: a long text scrolls inside, by keyboard too. */}
+                <dl tabIndex={0} role="group" aria-label={it.slice(0, 80)}>
+                  {p.details[i].map((f) => (
+                    <div key={f.name}>
+                      <dt>{f.name}</dt>
+                      <dd>{f.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            ) : null}
           </li>
         ))}
       </ul>

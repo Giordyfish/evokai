@@ -108,6 +108,8 @@ export interface Strings {
   confirmTitle: string
   /** The title when nothing waiting changes data (an ask rule asked). */
   confirmAskTitle: string
+  /** Opens the fields a confirmation shortens, in full. */
+  confirmShowAll: string
   /** Editing the last question (it replaces the last turn). */
   edit: string
   /** Regenerate the last answer. */
@@ -345,6 +347,7 @@ export const en: Strings = {
   confirmChoice: 'Confirm',
   confirmTitle: 'Confirm this change?',
   confirmAskTitle: 'Go ahead?',
+  confirmShowAll: 'Show everything',
   edit: 'Edit',
   regenerate: 'Regenerate the answer',
   editing: 'Editing your last message',
@@ -551,6 +554,7 @@ export const it: Strings = {
   confirmChoice: 'Conferma',
   confirmTitle: 'Confermi questa modifica?',
   confirmAskTitle: 'Procedo?',
+  confirmShowAll: 'Mostra tutto',
   edit: 'Modifica',
   regenerate: 'Rigenera la risposta',
   editing: 'Modifichi il tuo ultimo messaggio',

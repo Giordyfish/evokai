@@ -102,6 +102,7 @@ class Services:
             await self.channels.close()
         await self.turns.drain()
         self.guard.classifiers.close()
+        self.guard.detector.close()
         if self.voice is not None:
             await self.voice.close()
         if self.gateway is not None:

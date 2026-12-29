@@ -492,9 +492,23 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 pg.close()
             guard = "yes"
+        personal = "no"
+        if settings.pii_model:
+            from evokai.guard.detector import PiiDetector
+
+            detector = PiiDetector.from_settings(settings)
+            try:
+                asyncio.run(detector.warm_up())
+            except Exception as e:
+                sys.stderr.write(f"pii_model: {detector.status().reason or e}\n")
+                return 1
+            finally:
+                detector.close()
+            personal = "yes"
         flavour = settings.image_flavour or "dev"
         sys.stdout.write(
-            f"ok flavour={flavour} voice={'yes' if voice else 'no'} prompt_guard={guard}\n"
+            f"ok flavour={flavour} voice={'yes' if voice else 'no'} prompt_guard={guard} "
+            f"pii_model={personal}\n"
         )
         return 0
     return 2

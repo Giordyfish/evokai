@@ -169,7 +169,7 @@ session follows the application's `locale`.
   cleans (invisible characters with `input.encoding` enforced) is stored cleaned. Server runs check the values the
   same way. Events keep the control and the module and parameter names, never the value.
 - Free-text values also go through `pii.model` before the prompt reaches the model, like page text: with the control
-  enforced, personal data in them is tokenised or masked.
+  enforced, personal data in them is tokenised or masked (with its [level](security.md#levels-of-piimodel)).
 - Prefer choices and a data table to free text: a session that picks `style: detailed` cannot write anything into the
   prompt.
 - Traces record which modules were rendered, as `prompt.modules: ["tone@2", ...]`; parameter values are never traced.

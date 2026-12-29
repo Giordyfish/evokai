@@ -331,6 +331,14 @@ class Settings(BaseSettings):
     """CPU threads of a Prompt Guard inference."""
     prompt_guard_timeout_ms: int = Field(default=3_000, ge=50, le=60_000)
     """How long a Prompt Guard classification may take before a turn goes on without it."""
+    pii_model: str | None = None
+    """``EVOKAI_PII_MODEL``: a folder with the local personal data model
+    (``scripts/fetch-pii-model.py``) for ``security.pii.model.level: strong``."""
+    pii_threads: int = Field(default=2, ge=1, le=64)
+    """CPU threads of the local personal data model."""
+    pii_timeout_ms: int = Field(default=10_000, ge=50, le=600_000)
+    """How long the local model may read the texts of one model call; what it did not reach
+    follows ``security.pii.model.on_error``."""
     azure_content_safety_endpoint: str | None = None
     """``EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT``: an Azure AI Content Safety resource
     (``https://<name>.cognitiveservices.azure.com``) for ``azure_prompt_shields`` and

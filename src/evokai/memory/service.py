@@ -447,7 +447,13 @@ class MemoryService:
         caps = await cap_state(self.svc.store, app, who, utcnow())
         if caps.hit(estimate_call_usd(model)):
             return None
-        transcript = pii.mask("\n".join(lines)[-12_000:])
+        guard = self.svc.guard.turn(
+            app, agent, subject=who.subject, session_id=session.id, turn_id=None, channel="browser"
+        )
+        transcript = await guard.masked_transcript("\n".join(lines)[-12_000:])
+        await guard.flush()
+        if transcript is None:
+            return None
         started = time.perf_counter()
         response = await model_request(
             self.svc.catalog.get(model),
@@ -477,9 +483,6 @@ class MemoryService:
         if not text or text.upper().startswith("NONE"):
             return None
         text = secrets.redact(pii.mask(text), known=self.svc.guard.known_secrets)
-        guard = self.svc.guard.turn(
-            app, agent, subject=who.subject, session_id=session.id, turn_id=None, channel="browser"
-        )
         allowed = guard.memory(text)
         await guard.flush()
         if not allowed:
