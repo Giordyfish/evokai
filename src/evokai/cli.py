@@ -277,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
     keys = sub.add_parser("keygen", help="print a new key")
     keys.add_argument("kind", choices=["srv", "adm", "signing", "encryption"])
     sub.add_parser("selftest", help="import everything and exit")
+    sub.add_parser(
+        "updater",
+        help="install the versions the console asks for (a container apart, with the socket)",
+    )
     sub.add_parser("purge", help="delete conversations past their time to live (for cron)")
     rekey = sub.add_parser(
         "rekey",
@@ -369,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
             proxy_headers=True,
         )
         return 0
+    if args.cmd == "updater":
+        from evokai.updates import updater
+
+        return updater.main(settings.updates_dir, settings.update_releases_url)
     if args.cmd == "migrate":
         _migrate(settings)
         return 0

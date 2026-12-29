@@ -279,6 +279,20 @@ class Settings(BaseSettings):
     build_commit: str = ""
     """The commit the image was built from (``EVOKAI_BUILD_COMMIT``, set by the image build)."""
 
+    # New versions (evokai.updates)
+    update_check: bool | None = None
+    """``EVOKAI_UPDATE_CHECK``: look for a new version every few hours and show it to the owners in
+    the console. Set, it pins the choice; unset, an owner switches it in the console (on until
+    then). The request says nothing about the install."""
+    update_releases_url: str = Field(
+        default="https://api.github.com/repos/Giordyfish/evokai/releases", pattern=r"^https?://"
+    )
+    """``EVOKAI_UPDATE_RELEASES_URL``: the release list, or a mirror of it with the same format."""
+    updates_dir: str | None = None
+    """``EVOKAI_UPDATES_DIR``: the directory shared with ``evokai updater`` (its ``requests`` and
+    ``status`` folders), for a Docker Compose install whose owners may update from the console
+    (docker-compose.updates.yml). Unset: the console only says that a version exists."""
+
     # Console sign-in (single sign-on) and the audit log
     sso: dict[str, Any] | None = None
     """``EVOKAI_SSO``: the console's OpenID Connect provider as JSON (issuer, client_id, roles...,
