@@ -410,6 +410,8 @@ class WorkflowService:
                 code="invalid_input",
             )
         masked = self.masked(app)
+        # The definition's own addresses stay: its conditions compare the input with them.
+        keep = own_addresses(defn)
         now = self.now()
         run = m.WorkflowRun(
             id=new_id(),
@@ -423,8 +425,8 @@ class WorkflowService:
             tags=list(tags or [])[:20],
             trigger=trigger,
             trigger_key=trigger_key,
-            context=mask_value(context or {}) if masked else (context or {}),
-            input=mask_value(input) if masked else input,
+            context=mask_value(context or {}, keep) if masked else (context or {}),
+            input=mask_value(input, keep) if masked else input,
             masked=masked,
             retention_days=defn.retention_days,
             cost_micro_usd=0,

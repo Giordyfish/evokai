@@ -440,6 +440,11 @@ class Problem(BaseModel):
     path: str
     message: str
     line: int | None = None
+    code: str = ""
+    """What is wrong with an option, for a form that says it in the reader's language:
+    ``required``, ``form``, ``few``, ``min``, ``max``, ``twice``; else empty."""
+    value: str = ""
+    """The limit, or the text that is there twice."""
 
 
 def _path(loc: tuple[Any, ...]) -> str:
@@ -494,12 +499,14 @@ def _edit_problems(
 
 
 _WORDS = {
-    "required": "this is needed",
-    "minLength": "this is needed",
-    "pattern": "this is not in the form asked for",
-    "uniqueItems": "the same value is there twice",
+    "required": ("required", "this is needed"),
+    "minLength": ("required", "this is needed"),
+    "pattern": ("form", "this is not in the form asked for"),
+    "minItems": ("few", "at least {} of these"),
+    "minimum": ("min", "at least {}"),
+    "maximum": ("max", "at most {}"),
 }
-"""What a person reads for a value the schema refuses; the others in jsonschema's words."""
+"""The code and the words for what the schema refuses; the others in jsonschema's words."""
 
 
 def _vars_problems(defn: WorkflowDef) -> list[Problem]:
@@ -510,20 +517,18 @@ def _vars_problems(defn: WorkflowDef) -> list[Problem]:
     """
     if defn.vars_schema is None:
         return []
-    out = []
+    out: dict[str, Problem] = {}
     for e in Draft202012Validator(defn.vars_schema).iter_errors(defn.vars):
-        at: list[Any] = ["vars", *e.absolute_path]
+        at: tuple[Any, ...] = ("vars", *e.absolute_path)
+        code, words = _WORDS.get(str(e.validator), ("", e.message))
+        value = "" if code in {"", "required", "form"} else str(e.validator_value)
+        places = [at]
         if e.validator == "required" and isinstance(e.instance, dict):
-            missing = [k for k in e.validator_value if k not in e.instance]
-            out += [Problem(path=_path((*at, k)), message=_WORDS["required"]) for k in missing]
-            continue
-        words = _WORDS.get(str(e.validator), e.message)
-        if e.validator == "minItems":
-            words = f"at least {e.validator_value} of these"
-        out.append(Problem(path=_path(tuple(at)), message=words))
-    # ``required`` is reported once per missing key by jsonschema, with every key each time.
-    unique = {(p.path, p.message): p for p in out}
-    return sorted(unique.values(), key=lambda p: p.path)[:50]
+            places = [(*at, k) for k in e.validator_value if k not in e.instance]
+        for place in places:
+            path = _path(place)
+            out[path] = Problem(path=path, message=words.format(value), code=code, value=value)
+    return sorted(out.values(), key=lambda p: p.path)[:50]
 
 
 def _choice_problems(defn: WorkflowDef, step: AgentStep, base: str) -> list[Problem]:
@@ -561,6 +566,8 @@ def _choice_problems(defn: WorkflowDef, step: AgentStep, base: str) -> list[Prob
                     Problem(
                         path=at.format(twice) if at else here,
                         message=f"{got[twice]} is there twice",
+                        code="twice",
+                        value=got[twice],
                     )
                 )
 

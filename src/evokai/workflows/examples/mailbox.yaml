@@ -102,8 +102,8 @@ workflow:
         type: array
         title: {en: Offices, it: Uffici}
         description:
-          en: Who a message can be for. The agent sees the names and what they deal with; only these addresses and folders are ever used.
-          it: Per chi può essere un messaggio. L'agente vede i nomi e di cosa si occupano; si usano sempre e solo questi indirizzi e queste cartelle.
+          en: Who a message can be for. The agent sees the names and what they deal with; only these addresses and folders are ever used, and only if the mailbox's connector allows them. Leave the address empty to forward to nobody, the folder empty to leave the message where it is.
+          it: Per chi può essere un messaggio. L'agente vede i nomi e di cosa si occupano; si usano solo questi indirizzi e queste cartelle, e solo se il connettore della casella li consente. Lascia vuoto l'indirizzo per non inoltrare a nessuno, vuota la cartella per lasciare il messaggio dov'è.
         minItems: 1
         maxItems: 40
         items:
@@ -119,17 +119,11 @@ workflow:
             address:
               type: string
               title: {en: Forward to, it: Inoltrare a}
-              description:
-                en: An address the mailbox's connector allows. Empty to forward to nobody.
-                it: Un indirizzo che il connettore della casella consente. Vuoto per non inoltrare a nessuno.
               pattern: '^([^@\s<>,;]+@[^@\s<>,;]+)?$'
               maxLength: 320
             folder:
               type: string
               title: {en: Folder, it: Cartella}
-              description:
-                en: A folder the mailbox's connector allows. Empty to leave the message where it is.
-                it: Una cartella che il connettore della casella consente. Vuota per lasciare il messaggio dov'è.
               maxLength: 200
       kinds:
         type: array

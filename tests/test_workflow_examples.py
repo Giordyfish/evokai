@@ -355,3 +355,18 @@ async def test_feedback_calls_a_person_only_when_needed(env: Env, score: int, as
         "summary": "Too dear.",
         "answer": asks,
     }
+
+
+async def test_a_masked_run_does_not_send_an_office_its_own_message(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(office.env.svc.workflows, "masked", lambda _app: True)
+    await sorting(office)
+    a = await arrive(
+        office, {**ANSWER, "office": "Billing"}, raw_mail(sender="billing@acme.example")
+    )
+    # The offices' addresses are the workflow's own: only other people's are masked.
+    assert "Forward it to nobody" in a["summary"] and "billing@acme.example" in str(a["details"])
+    await decide(office.env, a["id"])
+    (run,) = await office.runs()
+    assert run["status"] == "done" and office.smtp.sent == []
