@@ -11,8 +11,8 @@ What people read is [docs/desktop.md](../docs/desktop.md). This folder is how th
 - `install.sh`, `install.ps1`: the terminal installers.
 
 The window and the service talk through the service's standard input and output, one JSON object per line
-(`src/evokai/desktop/window.py`): `ready`, `state`, `policy`, `notice` one way; `pause`, `resume`, `used` the other. The
-end of the input means *stop*: the service puts the AI tools back and ends.
+(`src/evokai/desktop/window.py`): `ready`, `state`, `policy`, `link`, `ask`, `used`, `failed` from the service; `link`,
+`pause`, `resume`, `used`, `stop` and what the window knows (`program`) to it. The end of the input means *stop*: the service puts the AI tools back and ends.
 
 ```bash
 (cd admin && npm ci && npm run build)

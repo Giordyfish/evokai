@@ -4,10 +4,11 @@ The window starts ``evokai desktop run --window`` and keeps its input open. Clos
 purpose or because the window died, stops the service, which puts the tools back: no process is
 left behind and no tool points at nothing. Nothing here opens a port or needs a key.
 
-To the service: ``{"do": "link" | "pause" | "resume" | "stop", "minutes": 15}`` and
+To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}`` and
 ``{"program": {...}}`` (what the window knows: start with the computer, updates). From the
-service: ``ready``, ``state`` (after every change), ``link``, ``ask`` (what the person chose on
-the Program page) and ``failed``. The previous version of the service must understand this
+service: ``ready``, ``state`` (after every change), ``policy`` (what the company decided), ``link``,
+``used`` (how long ago a tool was), ``ask`` (what the person chose on the Program page) and
+``failed``. The previous version of the service must understand this
 version's window (it is what a failed update goes back to), so messages are only ever added.
 """
 

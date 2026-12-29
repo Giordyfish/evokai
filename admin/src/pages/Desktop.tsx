@@ -208,6 +208,7 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
           <p>{t('dk.chats.ask1')}</p>
           <p>{t('dk.chats.ask2')}</p>
           <p class="hint">{t('dk.chats.ask3')}</p>
+          <p class="hint">{t('dk.chats.ask4')}</p>
           <div class="acts">
             <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
             <Btn

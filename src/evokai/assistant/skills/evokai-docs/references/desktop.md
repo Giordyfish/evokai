@@ -24,7 +24,7 @@ says it does not know the publisher (*More info*, then *Run anyway*), and macOS 
 Settings, Privacy & Security*. The terminal commands do not meet these warnings: they check the file's checksum instead.
 Updates are always checked against Evokai's own key.
 
-It needs about 730 MB on disk and 300 MB of memory; the `strong` level adds about 0.8 GB of memory and a download.
+It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
 
 ## What it does
 
@@ -74,6 +74,21 @@ What to know:
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). There the Copilot in an
   editor is read only when the editor follows the system's proxy.
+
+### Your agreement with the AI providers
+
+Evokai does not take, keep or share your sign-in to an AI service: the request goes on with the login your own tool put
+on it, and only the data to hide is replaced. As we read the providers' public pages in December 2026:
+
+- **Claude Code and Codex**: sending their requests through another address is a documented setting of both. Anthropic's
+  [gateway page](https://code.claude.com/docs/en/llm-gateway) says that the saved claude.ai login stays the one in use;
+  OpenAI's does not say it for the ChatGPT login.
+- **The chat apps and sites**: neither [Anthropic's](https://www.anthropic.com/legal/consumer-terms) nor
+  [OpenAI's](https://openai.com/policies/eu-terms-of-use/) consumer terms speak of a program that changes your own
+  messages on your own computer. Both forbid interfering with the service or going around its protections, and the
+  provider decides what that means. This is why the switch is off until you turn it on.
+
+This is not legal advice. A company should read its own contract.
 
 ## Updates
 
