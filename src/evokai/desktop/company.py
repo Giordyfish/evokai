@@ -32,8 +32,16 @@ from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS
 from evokai.gateway.relay import KEY_HEADER
-from evokai.gateway.rules import DesktopRules, PersonRules, Rules, of_desktops, policy, shown
-from evokai.gateway.tools import TOOLS
+from evokai.gateway.rules import (
+    SHARED,
+    DesktopRules,
+    PersonRules,
+    Rules,
+    of_desktops,
+    policy,
+    shown,
+)
+from evokai.gateway.tools import DATA, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
@@ -359,7 +367,11 @@ class Company:
             gw = await self.desk._gateway()
             apps = self.svc.store.applications
             if own:
-                await apps.update(gw.id, by=BY, **own["gateway"])
+                fields = dict(own["gateway"])
+                now = {k: v for k, v in (fields.get("gateway") or {}).items() if k != SHARED}
+                if shared := (gw.gateway or {}).get(SHARED):
+                    now[SHARED] = shared
+                await apps.update(gw.id, by=BY, **{**fields, "gateway": now})
                 await policies.save_system(
                     self.svc, policies.content_of(own["system"]), by=BY, force=True
                 )
@@ -387,6 +399,8 @@ class Company:
         gw = await self.desk._gateway()
         apps = self.svc.store.applications
         settings = {**said["settings"], "personal": False, "contact": said["contact"]}
+        if shared := (gw.gateway or {}).get(SHARED):
+            settings[SHARED] = shared  # what this computer shares with its own apps stays
         fields = {
             "security": said["gateway"]["security"],
             "data_protection": said["gateway"]["data_protection"],
@@ -467,7 +481,9 @@ class Company:
             **protecting,
         }
         while True:
-            rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"])
+            # The calls of what this computer shares with its own apps are not the company's.
+            asked = m.GatewayRequest.provider != DATA
+            rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
             events = await self._after(m.SecurityEvent, gw.id, self.state["events"])
             await self._call(
                 "POST",
@@ -488,7 +504,7 @@ class Company:
             if len(rows) < MAX_ROWS and len(events) < MAX_ROWS:
                 return
 
-    async def _after(self, table: Any, gateway_id: str, start: str) -> list[Any]:
+    async def _after(self, table: Any, gateway_id: str, start: str, *where: Any) -> list[Any]:
         async with self.svc.store.db.session() as s:
             q = (
                 sa
@@ -496,6 +512,7 @@ class Company:
                 .where(
                     table.application_id == gateway_id,
                     table.created_at >= datetime.fromisoformat(start),
+                    *where,
                 )
                 .order_by(table.created_at, table.id)
                 .limit(MAX_ROWS)

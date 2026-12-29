@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 
 from evokai import audit
@@ -82,6 +82,30 @@ async def sso_start(request: Request, svc: Svc) -> RedirectResponse:
     cfg, _ = await sso.configured(svc.store, svc.settings, svc.keyring)
     if cfg is None:
         return _to_console(svc, "not_configured")
+    try:
+        return await begin(request, svc, cfg)
+    except sso.SsoError as e:
+        return _to_console(svc, e.code)
+
+
+async def begin(
+    request: Request, svc: Services, cfg: sso.SsoConfig, *, door: str | None = None
+) -> RedirectResponse:
+    """Start a sign-in with the provider.
+
+    Args:
+        request: The browser's request.
+        svc: Services.
+        cfg: The provider.
+        door: For a gateway's person signing in to the data door: the page they were going to. The
+            sign-in then ends there (``data_door.pages``), and never opens the console.
+
+    Returns:
+        A redirect to the provider, with the flow in a short encrypted cookie.
+
+    Raises:
+        SsoError: The provider does not answer.
+    """
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     verifier, challenge = sso.pkce()
     redirect_uri = _redirect_uri(request, svc, cfg)
@@ -89,8 +113,10 @@ async def sso_start(request: Request, svc: Svc) -> RedirectResponse:
         url = await sso.authorization_url(svc.http, cfg, redirect_uri, state, nonce, challenge)
     except sso.SsoError as e:
         log.warning("sso_start_failed", extra={"code": e.code, "detail": e.detail})
-        return _to_console(svc, e.code)
+        raise
     flow = {"s": state, "n": nonce, "v": verifier, "r": redirect_uri, "t": int(time.time())}
+    if door is not None:
+        flow["d"] = door
     response = RedirectResponse(url, status_code=302)
     response.set_cookie(
         FLOW_COOKIE,
@@ -111,7 +137,7 @@ async def sso_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-) -> RedirectResponse:
+) -> Response:
     """Finish the sign-in: check the state, trade the code, verify the ID token, map the roles.
 
     Returns:
@@ -123,6 +149,7 @@ async def sso_callback(
     """
     raw = request.cookies.get(FLOW_COOKIE)
     flow = json.loads(svc.keyring.decrypt(raw) or "{}") if raw else {}
+    door = flow.get("d")  # a gateway's person, on their way to the data door
     try:
         if error:
             raise sso.SsoError("provider", error[:80])
@@ -135,6 +162,11 @@ async def sso_callback(
             raise sso.SsoError("not_configured")
         id_token = await sso.exchange(svc.http, cfg, code, str(flow["v"]), str(flow["r"]))
         claims = await sso.verify(svc.http, cfg, id_token, str(flow["n"]))
+        if door is not None:
+            pages = request.app.state.data_door.pages
+            response = await pages.returned(request, cfg, claims, str(door))
+            response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
+            return response
         who = sso.identity(cfg, claims)
         user = await svc.store.console_users.signed_in(
             who.issuer, who.sub, who.email, who.name, who.roles
@@ -143,8 +175,13 @@ async def sso_callback(
             raise sso.SsoError("disabled")
     except sso.SsoError as e:
         log.warning("sso_refused", extra={"code": e.code, "detail": e.detail})
-        await audit.record(request, None, "console.login_failed", target=f"sso:{e.code}")
-        response = _to_console(svc, e.code)
+        action = "console.login_failed" if door is None else "data.login_failed"
+        await audit.record(request, None, action, target=f"sso:{e.code}")
+        response = (
+            _to_console(svc, e.code)
+            if door is None
+            else request.app.state.data_door.pages.failed(e.code, str(door))
+        )
         response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
         return response
     login = console.ConsoleLogin(

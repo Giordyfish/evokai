@@ -32,6 +32,7 @@ from evokai.api import (
     connection_routes,
     console_routes,
     cost_routes,
+    data_door_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
@@ -65,6 +66,7 @@ from evokai.core import modules
 from evokai.core.config import Settings, get_settings
 from evokai.core.errors import AppError
 from evokai.core.util import utcnow
+from evokai.data_door.server import DataDoor
 from evokai.db.engine import once_more_on_conflict
 from evokai.guard import identifiers
 from evokai.mcp_admin.server import AdminMcp
@@ -100,6 +102,7 @@ async def _housekeeping(svc: Services) -> None:
         with contextlib.suppress(Exception):
             await svc.store.credentials.purge()
             await svc.store.pending.purge()
+            await svc.store.door.purge()
             # A revocation matters only while a token minted before it could still be alive.
             horizon = svc.settings.session_token_max_ttl + 300
             await purge_revocations(svc.store, utcnow() - timedelta(seconds=horizon))
@@ -252,7 +255,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         # Whether a newer version is published: the first look comes after a minute.
         updates = asyncio.create_task(updates_notice.run(svc))
         try:
-            async with app.state.admin_mcp.lifespan():
+            async with app.state.admin_mcp.lifespan(), app.state.data_door.lifespan():
                 yield
         finally:
             if settings.desktop:
@@ -400,6 +403,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     for r in (
         gateway_admin_routes.router,
         gateway_admin_routes.one,
+        data_door_routes.router,
         gateway_routes.router,
         proxy_routes.router,
         proxy_admin_routes.router,
@@ -439,6 +443,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     # The admin API as an MCP server, for AI agents acting with their caller's rights.
     app.state.admin_mcp = AdminMcp(app, settings)
     app.router.routes.append(Route(app.state.admin_mcp.path, app.state.admin_mcp))
+    # What the gateways share, as an MCP server for people's own AI apps, and their sign-in.
+    app.state.data_door = DataDoor(app, settings)
+    app.router.routes.extend(app.state.data_door.routes())
     if settings.admin_ui_enabled:
         mount_console(app, settings)
     setup_telemetry(

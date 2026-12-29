@@ -295,6 +295,13 @@ fn hear(app: &AppHandle, m: &Value) {
             }
         }
         Some("ask") => asked(app, m),
+        Some("confirm") => notify(
+            app,
+            t(
+                "An AI program asks to change something. Open Evokai, page Data, to decide.",
+                "Un programma di IA chiede di modificare qualcosa. Apri Evokai, pagina Dati, per decidere.",
+            ),
+        ),
         _ => {}
     }
 }

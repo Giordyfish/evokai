@@ -332,14 +332,15 @@ async def _signing_key(http: httpx.AsyncClient, jwks_uri: str, kid: str | None, 
     raise SsoError("token", "unknown key")
 
 
-def identity(cfg: SsoConfig, claims: dict[str, Any]) -> Identity:
-    """Who the claims describe and what they may do.
+def _admitted(cfg: SsoConfig, claims: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """The e-mail of the claims, once the configuration lets it in.
 
     Returns:
-        The identity with its roles.
+        The e-mail as written, the same when the provider vouches for it (else empty), and how
+        the person signed in (``amr``).
 
     Raises:
-        SsoError: The e-mail is unverified or not allowed, MFA is missing, or no role applies.
+        SsoError: The e-mail is unverified or not allowed, or MFA is missing.
     """
     email = str(claims.get("email") or claims.get("preferred_username") or "").strip().lower()
     if claims.get("email_verified") is False:
@@ -360,6 +361,34 @@ def identity(cfg: SsoConfig, claims: dict[str, Any]) -> Identity:
     amr = [str(x) for x in amr] if isinstance(amr, list) else [str(amr)]
     if cfg.require_mfa and not set(amr) & set(cfg.mfa_values):
         raise SsoError("mfa_required")
+    return email, trusted, amr
+
+
+def verified_email(cfg: SsoConfig, claims: dict[str, Any]) -> str:
+    """The e-mail of a person who needs no console role (somebody a gateway knows).
+
+    Returns:
+        The e-mail, in lower case.
+
+    Raises:
+        SsoError: The provider does not vouch for it, it is not allowed, or MFA is missing.
+    """
+    _, trusted, _ = _admitted(cfg, claims)
+    if not trusted:
+        raise SsoError("email_unverified")
+    return trusted
+
+
+def identity(cfg: SsoConfig, claims: dict[str, Any]) -> Identity:
+    """Who the claims describe and what they may do.
+
+    Returns:
+        The identity with its roles.
+
+    Raises:
+        SsoError: The e-mail is unverified or not allowed, MFA is missing, or no role applies.
+    """
+    email, trusted, amr = _admitted(cfg, claims)
     values = claims.get(cfg.role_claim) or []
     values = {str(x) for x in values} if isinstance(values, list) else {str(values)}
     roles: dict[str, str] = {}

@@ -3226,6 +3226,16 @@
             ],
             "title": "Blocked Tools"
           },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sharing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "data_protection": {
             "anyOf": [
               {
@@ -3955,6 +3965,42 @@
           }
         },
         "title": "LegalRecord",
+        "type": "object"
+      },
+      "Limits": {
+        "additionalProperties": false,
+        "description": "How much one person's apps may ask.",
+        "properties": {
+          "calls_per_minute": {
+            "default": 60,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Calls Per Minute",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "result_chars": {
+            "default": 40000,
+            "maximum": 200000.0,
+            "minimum": 500.0,
+            "title": "Result Chars",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 60,
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "Limits",
         "type": "object"
       },
       "LinkSettings": {
@@ -6829,6 +6875,54 @@
         "title": "SettingsPart",
         "type": "object"
       },
+      "SharedTool": {
+        "additionalProperties": false,
+        "description": "What the owner says of a tool.",
+        "properties": {
+          "changes": {
+            "default": false,
+            "title": "Changes",
+            "type": "boolean"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "manager",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          }
+        },
+        "title": "SharedTool",
+        "type": "object"
+      },
+      "Sharing": {
+        "additionalProperties": false,
+        "description": "What an owner saves.",
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "maxItems": 50,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "Sharing",
+        "type": "object"
+      },
       "SkillBody": {
         "description": "A skill: its description, the body of SKILL.md and, optionally, its files.",
         "properties": {
@@ -6929,6 +7023,57 @@
           }
         },
         "title": "SnapshotBody",
+        "type": "object"
+      },
+      "Source": {
+        "additionalProperties": false,
+        "description": "A server or a knowledge base of an application.",
+        "properties": {
+          "application": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Application",
+            "type": "string"
+          },
+          "knowledge": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server"
+          },
+          "tools": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SharedTool"
+            },
+            "maxProperties": 200,
+            "title": "Tools",
+            "type": "object"
+          }
+        },
+        "required": [
+          "application"
+        ],
+        "title": "Source",
         "type": "object"
       },
       "SourceDef": {
@@ -12299,6 +12444,372 @@
           }
         },
         "summary": "Patch Gateway",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data": {
+      "get": {
+        "description": "What the gateway shares now, who connected which app, and the latest calls.\n\nReturns:\n    on (``EVOKAI_DATA_DOOR``), address, signIn (``key``, ``sso``, or ``local`` in Evokai\n    Desktop: keys only), limits, sources (each with its application's and its own name, the\n    chosen tools, who shared it, whether the caller may change it, and ``problem`` when it\n    gives nothing), tools (as the apps see them), connections, calls (never a text).",
+        "operationId": "data_view_agent_v1_admin_gateways__gateway_id__data_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data View Agent V1 Admin Gateways  Gateway Id  Data Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data View",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/connections/{connection_id}": {
+      "delete": {
+        "description": "Remove an app a person connected (operators): its tokens stop at once.\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: Not a connection of this gateway.",
+        "operationId": "remove_connection_agent_v1_admin_gateways__gateway_id__data_connections__connection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Remove Connection Agent V1 Admin Gateways  Gateway Id  Data Connections  Connection Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Connection",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests": {
+      "get": {
+        "description": "The calls that wait for a yes, and the latest ones decided.\n\nOperators see the values of the calls a manager decides; those a person decides show who and\nwhich tool alone. In Evokai Desktop the person decides both here.\n\nReturns:\n    items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may\n    (whether the caller decides it), arguments (name, value) or null.",
+        "operationId": "data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Requests Agent V1 Admin Gateways  Gateway Id  Data Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Requests",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/confirm": {
+      "post": {
+        "description": "Say yes to a call that waits: it runs now, once, exactly as it was asked (operators).\n\nOnly with a console login: a key cannot confirm.\n\nReturns:\n    state (``done`` or ``failed``); the result goes to the app that asked, not here.",
+        "operationId": "confirm_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Confirm Request Agent V1 Admin Gateways  Gateway Id  Data Requests  Request Id  Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Request",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/refuse": {
+      "post": {
+        "description": "Say no to a call that waits (operators): nothing is done.\n\nReturns:\n    state (``refused``).",
+        "operationId": "refuse_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__refuse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Refuse Request Agent V1 Admin Gateways  Gateway Id  Data Requests  Request Id  Refuse Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refuse Request",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources": {
+      "get": {
+        "description": "What the caller could share: the servers and knowledge bases of the applications they own.\n\nReturns:\n    applications (whether that module is on: without it there is nothing to share), items:\n    application, name, servers (id, name, description, connector, ``never``: why it can\n    not be shared), knowledge (id, name, title). Nothing for who does not own the gateway.",
+        "operationId": "data_sources_agent_v1_admin_gateways__gateway_id__data_sources_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Sources Agent V1 Admin Gateways  Gateway Id  Data Sources Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Sources",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources/{application_id}/{server_id}": {
+      "get": {
+        "description": "The tools of a server the caller could share, as it lists them now.\n\nReturns:\n    items (name, description, readOnly, destructive, mutating), and whether it answered.\n\nRaises:\n    NotFound: Not a server of an application the caller owns, or one that is never shared.",
+        "operationId": "data_tools_agent_v1_admin_gateways__gateway_id__data_sources__application_id___server_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Tools Agent V1 Admin Gateways  Gateway Id  Data Sources  Application Id   Server Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Tools",
         "tags": [
           "gateways"
         ]

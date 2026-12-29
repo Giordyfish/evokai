@@ -1,4 +1,8 @@
-"""The gateway's request records: one row per request, never its content."""
+"""The gateway's request records: one row per request, never its content.
+
+The calls of the tools a gateway shares (``evokai.data_door``) are rows too, with ``data`` as
+provider: they are no model request, so every count of the AI tools leaves them out.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
 from evokai.db.kinds import gateways_only
+from evokai.gateway.tools import DATA
 from evokai.inheritance import column_of
 
 
@@ -58,7 +63,7 @@ class GatewayRepository:
             sa.func.coalesce(sa.func.sum(r.cache_write_tokens), 0).label("cache_write"),
             sa.func.sum(sa.case((r.outcome == "blocked", 1), else_=0)).label("blocked"),
         ]
-        where = (r.application_id == gateway_id, r.created_at >= since)
+        where = (r.application_id == gateway_id, r.created_at >= since, r.provider != DATA)
 
         def rows(res: Any, *keys: str) -> list[dict[str, Any]]:
             return [
@@ -123,7 +128,7 @@ class GatewayRepository:
                     sa.func.sum(sa.case((r.outcome == "blocked", 1), else_=0)).label("blocked"),
                     sa.func.max(r.created_at).label("last"),
                 )
-                .where(r.application_id.in_(gateway_ids), r.created_at >= since)
+                .where(r.application_id.in_(gateway_ids), r.created_at >= since, r.provider != DATA)
                 .group_by(r.application_id, r.key_id, r.provider, r.surface)
             )
             return [
@@ -205,8 +210,10 @@ class GatewayRepository:
                 for x in await s.execute(q)
             ]
 
-    async def recent(self, gateway_id: str, limit: int = 50) -> list[m.GatewayRequest]:
-        """A gateway's latest requests.
+    async def recent(
+        self, gateway_id: str, limit: int = 50, *, data: bool = False
+    ) -> list[m.GatewayRequest]:
+        """A gateway's latest requests, or the latest calls of the tools it shares (``data``).
 
         Returns:
             Rows, newest first.
@@ -216,7 +223,10 @@ class GatewayRepository:
             q = (
                 sa
                 .select(r)
-                .where(r.application_id == gateway_id)
+                .where(
+                    r.application_id == gateway_id,
+                    r.provider == DATA if data else r.provider != DATA,
+                )
                 .order_by(r.created_at.desc())
                 .limit(limit)
             )
@@ -235,7 +245,7 @@ class GatewayRepository:
             q = (
                 sa
                 .select(r)
-                .where(r.application_id == gateway_id, r.created_at >= start)
+                .where(r.application_id == gateway_id, r.created_at >= start, r.provider != DATA)
                 .order_by(r.created_at.desc())
                 .limit(limit)
             )

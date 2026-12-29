@@ -144,6 +144,23 @@ class Desktop:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
             await self._chats_off()
 
+    @property
+    def key(self) -> str:
+        """The person's own gateway key, for the programs of this computer."""
+        return self._key
+
+    async def gateway_id(self) -> str:
+        """The gateway this computer uses.
+
+        Returns:
+            Its id.
+        """
+        return (await self._gateway()).id
+
+    def waiting(self) -> None:
+        """Tell the person that a call waits for their yes, on the Data page."""
+        self.window.say("confirm")
+
     async def _gateway(self) -> m.Application:
         gw = await self.svc.store.applications.one(SLUG, GATEWAY)
         if gw is not None:

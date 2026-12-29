@@ -3691,6 +3691,9 @@ class Store:
         from evokai.gateway.desktops import Desktops
 
         self.desktops = Desktops(db)
+        from evokai.data_door.store import DataDoorRepository
+
+        self.door = DataDoorRepository(db)
 
 
 def _aware(value: datetime) -> datetime:
