@@ -23,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BUILT = HERE / "src-tauri" / "target" / "release" / "bundle"
 RELEASES = "https://github.com/Giordyfish/evokai/releases/download"
+GUIDES = "https://github.com/Giordyfish/evokai/blob"
 # In bundle/: (what Tauri writes, how it is published, the updater's name for that kind of install).
 KINDS = {
     "linux": (
@@ -48,7 +49,10 @@ def gather(name: str, out: Path) -> None:
 
 
 # The Mac's comes later, by itself: GitHub often has no free Mac.
-SYSTEMS = {"others": ("linux-x86_64", "linux-aarch64", "windows-x86_64"), "mac": ("darwin-aarch64",)}
+SYSTEMS = {
+    "others": ("linux-x86_64", "linux-aarch64", "windows-x86_64"),
+    "mac": ("darwin-aarch64",),
+}
 
 
 def updates(folder: Path, which: str) -> dict[str, Path]:
@@ -140,7 +144,9 @@ def notes(version: str, out: Path) -> None:
     _, found, rest = text.partition(f"\n## [{version}]")
     if not found:
         sys.exit(f"CHANGELOG.md has no section [{version}]")
-    out.write_text(rest.partition("\n")[2].partition("\n## [")[0].strip() + "\n", encoding="utf-8")
+    text = rest.partition("\n")[2].partition("\n## [")[0].strip()
+    # A release's page is not in the repository: its links to the guides need the whole address.
+    out.write_text(text.replace("](docs/", f"]({GUIDES}/v{version}/docs/") + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -238,7 +238,8 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
         await app.post(url, json=fx.chat_body("hello there"))
         assert "hello there" not in json.loads(pc.up.seen[-1].body)["prompt"]
     await pc.desk.put("/tools/claude", {"choice": "pass"})
-    assert "claude.ai" not in await pc.pac() and "chatgpt.com" in await pc.pac()
+    pac = await pc.pac()
+    assert 'host == "claude.ai"' not in pac and 'host == "chatgpt.com"' in pac
     assert pc.computer.url != first  # a new address: the apps read it again
     assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
 
