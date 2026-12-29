@@ -14,6 +14,7 @@ from evokai.connectors.google_workspace import GoogleWorkspaceConnector
 from evokai.connectors.imap import ImapConnector
 from evokai.connectors.microsoft_365 import Microsoft365Connector
 from evokai.connectors.microsoft_files import MicrosoftFilesConnector
+from evokai.connectors.microsoft_mail import MicrosoftMailConnector
 from evokai.connectors.openapi import OpenApiConnector
 from evokai.connectors.sql import SqlConnector
 from evokai.core.errors import BadRequest
@@ -26,6 +27,7 @@ KINDS: dict[str, type[Connector]] = {
         GoogleDriveConnector,
         MicrosoftFilesConnector,
         ImapConnector,
+        MicrosoftMailConnector,
         Microsoft365Connector,
         GoogleWorkspaceConnector,
     )
@@ -74,6 +76,8 @@ def build(
         return GoogleDriveConnector(name, cfg, http)
     if kind == MicrosoftFilesConnector.kind:
         return MicrosoftFilesConnector(name, cfg, http)
+    if kind == MicrosoftMailConnector.kind:
+        return MicrosoftMailConnector(name, cfg, http)
     if issubclass(KINDS[kind], DelegatedConnector):
         return KINDS[kind](name, cfg, http)  # ty: ignore[too-many-positional-arguments]
     return KINDS[kind](name, cfg)

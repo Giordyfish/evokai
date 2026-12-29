@@ -43,6 +43,7 @@ def test_secrets_in_clear_are_refused_and_kinds_are_known() -> None:
         "google_drive",
         "microsoft_files",
         "imap",
+        "microsoft_mail",
         "microsoft_365",
         "google_workspace",
     }
@@ -729,7 +730,8 @@ async def test_imap_examines_folders_and_never_marks_messages_read(
     )
     assert all("PEEK" in str(x) for x in fake.calls if x[:2] == ("uid", "FETCH"))
     assert not (await c.call_tool("read_message", {"folder": "Sent", "uid": "1"})).ok
-    with pytest.raises(BadRequest):
+    # Writes need the mailbox's address (tests/test_mailbox_connectors.py).
+    with pytest.raises(BadRequest, match="address"):
         validate("imap", {"host": "h", "username": "u", "password_env": "X", "writes": True})
 
 
