@@ -30,6 +30,7 @@ import { appHref, go, useLoad } from '../state'
 import { Bar, Btn, KV, Panel, Tag, type Tone } from '../ui'
 import { Loads } from './common'
 import { statusTag } from './run-status'
+import { modeName } from './SecurityControls'
 
 const sevTone = (s: string): Tone => (s === 'high' ? 'bad' : s === 'medium' ? 'warn' : '')
 const modeTone = (m: string): Tone => (m === 'enforce' ? 'ok' : m === 'monitor' ? 'gold' : '')
