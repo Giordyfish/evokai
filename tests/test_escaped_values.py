@@ -212,7 +212,8 @@ def test_history_card_and_finding_are_masked(text: str) -> None:
 
 
 def rules(**over: Any) -> output.OutputRules:
-    return output.OutputRules(**{"known_secrets": KNOWN, "pii_declared": (LIBRARY,), **over})
+    given: dict[str, Any] = {"known_secrets": KNOWN, "pii_declared": (LIBRARY,), **over}
+    return output.OutputRules(**given)
 
 
 STREAMED_SMALL = ("bearer_token", "assigned_secret")
@@ -316,7 +317,7 @@ def test_the_gateway_finds_and_replaces_them(text: str) -> None:
         else:
             assert scan.find_pii(before) == {kind: 1}
             assert scan.find_pii(before, limit=1) == {kind: 1}
-        out, _ = scan.mask(before, secrets=True, known=KNOWN, pii_types=pii.PII_TYPES)
+        out, _ = scan.mask(before, secrets=True, known=KNOWN, pii_types=frozenset(pii.PII_TYPES))
         assert value not in out
         valid(out)
         masker = masking.Masker(plan)
