@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Evokai Desktop",
+  "identifier": "io.github.giordyfish.evokai",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'",
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "category": "Utility",
+    "shortDescription": "Decide what your AI tools may see",
+    "longDescription": "Evokai Desktop hides personal data and secrets before Claude Code, Codex and other AI tools send them to their providers, and puts them back in the answers. Everything stays on this computer.",
+    "homepage": "https://github.com/Giordyfish/evokai",
+    "copyright": "Apache-2.0",
+    "licenseFile": "../../LICENSE",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": { "engine/engine.tar.zst": "engine.tar.zst", "engine/version": "engine.version" },
+    "linux": { "deb": { "section": "utils" } },
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "11.0" },
+    "windows": {
+      "nsis": { "installMode": "currentUser", "languages": ["English", "Italian"], "installerHooks": "windows/hooks.nsh" },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI2QzU2MTY1ODUxNjA2NEQKUldSTkJoYUZaV0hGSnQvN3h2VmRzelIxT0VjRjJkSUxnMFhBU0dkVHVHL0cwMUtDSWNBWkhsbWMK",
+      "endpoints": ["https://github.com/Giordyfish/evokai/releases/latest/download/evokai-desktop.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

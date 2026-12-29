@@ -1,8 +1,8 @@
 """``evokai desktop``: Evokai on one person's computer.
 
 - ``evokai desktop`` starts it and opens its page; with one already running, opens that one.
-- ``evokai desktop run`` starts it without a browser and says on its output when it is ready (one
-  line of JSON), for the program that shows the window.
+- ``evokai desktop run`` starts it without a browser and says when it is ready (one line of JSON).
+  With ``--window`` it belongs to the program that shows the window (``evokai.desktop.window``).
 - ``evokai desktop link`` prints an address that signs in once.
 - ``evokai desktop restore`` puts the tools' settings back, with nothing running.
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import logging
 import os
 import sys
 import threading
@@ -23,7 +24,10 @@ import webbrowser
 from pathlib import Path
 from typing import IO, Any
 
-from evokai.desktop import profile
+from evokai.desktop import data, profile, system
+from evokai.desktop.window import Window, take_output
+from evokai.observability.logging import LogSettings
+from evokai.version import __version__
 
 LOCK = "running.lock"
 KEYS = Path("state") / "keys.json"
@@ -39,6 +43,7 @@ def add_parser(sub: Any) -> None:
         default="open",
         help="open (default), run without a browser, print a sign-in link, or restore the tools",
     )
+    p.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
 
 
 def _lock(home: Path) -> IO[str] | None:
@@ -109,7 +114,7 @@ def _ready(home: Path, wait: float) -> str | None:
 
 
 def restore(home: Path) -> list[str]:
-    """Put the tools' settings back as they were.
+    """Put the tools' settings, and the computer's network settings, back as they were.
 
     Returns:
         The tools changed.
@@ -121,10 +126,27 @@ def restore(home: Path) -> list[str]:
         with contextlib.suppress(ToolError, OSError):
             if tool.disconnect(home / "backups"):
                 done.append(tool.id)
+    with contextlib.suppress(system.NotPossible):
+        system.network().clear()
     return done
 
 
-def _serve(home: Path, *, browser: bool) -> int:
+def _log_to_file(home: Path) -> LogSettings:
+    """Logs in the data folder, a week of them: nobody reads the output of a window's service.
+
+    Returns:
+        The settings.
+    """
+    return LogSettings(
+        format="json",
+        dir=str(home / "logs"),
+        enable_file_logging=True,
+        rotation_interval="midnight",
+        keep_files=7,
+    )
+
+
+def _serve(home: Path, *, browser: bool, window: Window) -> int:
     from evokai.cli import _migrate
 
     held = _lock(home)
@@ -133,6 +155,7 @@ def _serve(home: Path, *, browser: bool) -> int:
             webbrowser.open(url)
             return 0
         sys.stderr.write("Evokai Desktop is already running.\n")
+        window.say("failed", reason="running")
         return 3
     try:
         import uvicorn
@@ -145,11 +168,14 @@ def _serve(home: Path, *, browser: bool) -> int:
         port = sock.getsockname()[1]
         profile.write(home, port=port)
         settings = apply_state(profile.settings(home, port)).settings
+        setup_logging(_log_to_file(home) if window.there else None)
+        data.prepare(home)
         _migrate(settings)
-        setup_logging()
+        app = create_app(settings)
+        app.state.window = window
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(settings),
+                app,
                 log_config=None,
                 access_log=False,
                 proxy_headers=False,
@@ -161,14 +187,42 @@ def _serve(home: Path, *, browser: bool) -> int:
             url = _ready(home, 60)
             if url is None:
                 return
-            sys.stdout.write(json.dumps({"ready": True, "port": port, "pid": os.getpid()}) + "\n")
-            sys.stdout.flush()
+            data.settled(home)
+            if window.there:
+                window.say("ready", url=url, version=__version__, language=profile.language())
+            else:
+                ready = {"ready": True, "port": port, "pid": os.getpid()}
+                sys.stdout.write(json.dumps(ready) + "\n")
+                sys.stdout.flush()
             if browser:
                 webbrowser.open(url)
 
+        def hear(message: dict[str, Any]) -> None:
+            if message.get("do") == "link":
+                with contextlib.suppress(RuntimeError):
+                    window.say("link", url=link(home), to=message.get("to"))
+            elif message.get("do") == "used":
+                used = getattr(app.state, "used_at", None)
+                quiet = None if used is None else int(time.monotonic() - used)
+                window.say("used", secondsAgo=quiet)
+            elif (desktop := getattr(app.state, "desktop", None)) is not None:
+                desktop.hear(message)
+
+        def stop() -> None:
+            server.should_exit = True
+
+        if window.there:
+            # Its own reader: the interpreter's, still waiting at exit, would stop the exit.
+            window.listen(open(0, encoding="utf-8", closefd=False), hear, stop)
         threading.Thread(target=announce, daemon=True).start()
         server.run(sockets=[sock])
         return 0 if server.started else 1
+    except Exception as e:
+        logging.getLogger("evokai.desktop").exception("not_started")
+        window.say("failed", reason=f"{type(e).__name__}: {e}"[:300])
+        if not window.there:
+            raise
+        return 1
     finally:
         # Whatever ended it, the tools must not be left pointing at a service that is not there.
         restore(home)
@@ -186,7 +240,10 @@ def run(args: argparse.Namespace) -> int:
     if sys.platform != "win32":
         home.chmod(0o700)
     if args.action == "restore":
+        from evokai.desktop.service import forget_certificate
+
         done = restore(home)
+        forget_certificate(home)
         sys.stdout.write(f"restored: {', '.join(done) or 'nothing to restore'}\n")
         return 0
     if args.action == "link":
@@ -196,4 +253,5 @@ def run(args: argparse.Namespace) -> int:
             sys.stderr.write(f"{e}\n")
             return 1
         return 0
-    return _serve(home, browser=args.action == "open")
+    window = Window(take_output() if args.window else None)
+    return _serve(home, browser=args.action == "open" and not args.window, window=window)

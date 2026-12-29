@@ -1,0 +1,104 @@
+# Evokai Desktop: the service packed for each system, then the window around it, as installers (docs/desktop.md).
+#   - on a pull request that touches it: every installer is built and tried, nothing is signed or kept for long;
+#   - from the release workflow: the same build with the update signature, handed to the job that publishes.
+# Each installer is built on its own system. None carries a paid certificate: what an update must match is Evokai's own
+# key (the public half is in desktop/src-tauri/tauri.conf.json, the private one a secret of the release environment).
+name: Desktop
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "src/evokai/desktop/**"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Sign the updates
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Installer (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    environment: ${{ inputs.release && 'desktop' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest system still supported: what is built there runs on the newer ones too.
+          - {name: linux-x86_64, runner: ubuntu-22.04, bundles: "deb,rpm,appimage"}
+          - {name: linux-aarch64, runner: ubuntu-22.04-arm, bundles: "deb,rpm,appimage"}
+          - {name: windows-x86_64, runner: windows-latest, bundles: nsis}
+          - {name: darwin-aarch64, runner: macos-15, bundles: "app,dmg"}
+          - {name: darwin-x86_64, runner: macos-15-intel, bundles: "app,dmg"}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false   # nothing cached may reach a published artifact
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf xvfb xdotool dbus-x11
+      - name: Build the console
+        run: cd admin && npm ci --no-audit --no-fund && npm run build
+      - name: Pack the service
+        run: uv run --no-project desktop/engine.py
+      - name: Try the packed service
+        run: uv run --no-project desktop/try_engine.py
+      - name: Check the window
+        run: |
+          rustup component add clippy
+          cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+          cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Build the installers
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.release && secrets.DESKTOP_UPDATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.release && secrets.DESKTOP_UPDATE_KEY_PASSWORD || '' }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          args=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            args=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          cd desktop && npm ci --no-audit --no-fund
+          npx tauri build --ci --bundles "$BUNDLES" "${args[@]}" -- --locked
+      - name: Try the installed program
+        run: uv run --no-project desktop/try_program.py
+      - name: Gather the installers
+        env:
+          NAME: ${{ matrix.name }}
+        run: uv run --no-project desktop/publish.py gather "$NAME" "$RUNNER_TEMP/installers"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.name }}
+          path: ${{ runner.temp }}/installers/*
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+          overwrite: true

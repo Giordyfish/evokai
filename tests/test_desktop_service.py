@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
+import sqlite3
+import threading
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
@@ -15,8 +18,9 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import profile, service
+from evokai.desktop import data, profile, service
 from evokai.desktop.command import restore
+from evokai.desktop.window import Window
 from evokai.gateway.proxy.texts import PERSONAL
 from evokai.guard import pii_files
 from evokai.guard.extras import EXTRA_TYPES
@@ -292,3 +296,69 @@ def test_every_type_has_plain_words_in_both_languages() -> None:
     for lang in ("en", "it"):
         assert {f"type.{t}" for t in EXTRA_TYPES} <= set(PERSONAL[lang])
     assert set(PERSONAL["en"]) == set(PERSONAL["it"])
+
+
+async def test_the_program_page_asks_the_window(desk: Desk) -> None:
+    page = await desk.get("/program")
+    assert page["window"] is False and page["folder"] == str(desk.home)
+    assert (await desk.put("/program", {"autostart": True}, status=409))["error"] == "no_window"
+
+    said: list[dict[str, Any]] = []
+    window = service.of(desk.app).window
+
+    class Pipe(io.StringIO):
+        def write(self, text: str) -> int:
+            said.append(json.loads(text))
+            if "set" in said[-1]:
+                window.program = {**window.program, **said[-1]["set"]}
+            return len(text)
+
+    window.out = Pipe()
+    page = await desk.put("/program", {"updates": "ask"})
+    assert page["window"] is True and page["updates"] == "ask"
+    r = await desk.client.post("/agent/v1/desktop/program/check", headers=desk.operator)
+    assert r.status_code == 200 and said[-1] == {"event": "ask", "do": "check"}
+    await desk.put("/pause", {"paused": True})
+    assert said[-1] == {"event": "state", "paused": True, "until": None, "protected": []}
+    service.of(desk.app).hear({"do": "resume"})
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if said[-1].get("protected"):
+            break
+    assert said[-1]["protected"] == ["claude_code", "codex"]
+
+
+def test_the_window_closing_stops_the_service() -> None:
+    heard: list[dict[str, Any]] = []
+    stopped = threading.Event()
+    window = Window()
+    lines = '{"do": "pause", "minutes": 15}\nnot json\n[]\n{"program": {"version": "1", "x": 2}}\n'
+    window.listen(io.StringIO(lines), heard.append, stopped.set)
+    assert stopped.wait(5)
+    assert heard[0] == {"do": "pause", "minutes": 15} and window.program == {"version": "1"}
+
+
+def _notes(home: Path) -> list[str]:
+    with contextlib.closing(sqlite3.connect(home / data.DATABASE)) as db:
+        return [x for (x,) in db.execute("select t from notes")]
+
+
+def _note(home: Path, text: str) -> None:
+    with contextlib.closing(sqlite3.connect(home / data.DATABASE)) as db:
+        db.execute("create table if not exists notes (t text)")
+        db.execute("insert into notes values (?)", (text,))
+        db.commit()
+
+
+def test_a_version_that_fails_gives_the_data_back(tmp_path: Path) -> None:
+    assert data.prepare(tmp_path, "1.0.0") == "new"
+    _note(tmp_path, "mine")
+    data.settled(tmp_path)
+    assert data.prepare(tmp_path, "1.0.0") == "same"
+    assert data.prepare(tmp_path, "1.1.0") == "copied"
+    _note(tmp_path, "half migrated")
+    assert data.prepare(tmp_path, "1.0.0") == "restored"
+    assert _notes(tmp_path) == ["mine"]
+    # What the failed version left is set aside, not lost.
+    assert (tmp_path / "backups" / "data-1.1.0.db").exists()
+    assert data.prepare(tmp_path, "1.1.1") == "copied" and _notes(tmp_path) == ["mine"]

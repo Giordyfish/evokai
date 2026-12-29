@@ -40,7 +40,7 @@ def folder(env: Mapping[str, str] | None = None, platform: str = sys.platform) -
         return Path(own)
     if platform == "win32":
         base = env.get("LOCALAPPDATA")
-        return (Path(base) if base else Path.home() / "AppData" / "Local") / "Evokai Desktop"
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "Evokai" / "Desktop"
     if platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Evokai Desktop"
     base = env.get("XDG_DATA_HOME")

@@ -713,6 +713,7 @@ class ProxyService:
             )
             return decision
         size = len(req.body)
+        kind = self.masks(adapter, req)
         checked = await self.gws._controls(
             who.gw,
             who.person,
@@ -722,14 +723,14 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
-            mask=bool(adapter.masks),
+            mask=bool(kind),
             surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
-        masked = await self._masked(adapter, found, checked)
+        masked = await self._masked(kind, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = found.surface
@@ -743,7 +744,7 @@ class ProxyService:
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
-                not adapter.masks
+                not kind
                 and block.control in checks.MASKED_CONTROLS
                 and checks.masks(self.svc.guard.policy(who.gw))
             ):
@@ -777,7 +778,7 @@ class ProxyService:
                 decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
             if found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
-                restore = (adapter.masks, r)
+                restore = (kind, r)
         if found.record:
             decision.pending = Pending(
                 who.gw,
@@ -792,21 +793,47 @@ class ProxyService:
             )
         return decision
 
+    def masks(self, adapter: Adapter, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
+        """The format a request can be masked in; empty: a finding refuses it instead.
+
+        Returns:
+            The format (``masking.FORMATS``).
+        """
+        return adapter.masks
+
+    def rereads(self, method: str, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument] (no value is kept here)
+        """Whether an answer shows again texts sent before, whose placeholders are known.
+
+        Never on a server: it keeps no value once an answer ended.
+
+        Returns:
+            True when it does.
+        """
+        return False
+
+    def reread(self, content_type: str, encoding: str) -> Any:  # ruff: ignore[unused-method-argument] (as above)
+        """What puts the values back in such an answer (``feed`` and ``finish``).
+
+        Returns:
+            The transform, or None.
+        """
+        return None
+
     async def _masked(
-        self, adapter: Any, found: Any, checked: checks.Checked
+        self, kind: str, found: Any, checked: checks.Checked
     ) -> masking.Masked | None:
-        """Mask a checked request whose adapter can carry it masked.
+        """Mask a checked request in a format that can carry it masked.
 
         A text the policy holds until it is read (``on_error: closed``) refuses the request.
 
         Returns:
             The masked request, or None when nothing is masked.
         """
-        if checked.block or checked.mask is None or not adapter.masks:
+        if checked.block or checked.mask is None or not kind:
             return None
         if not isinstance(found.data, dict):
             return None
-        masked = await self.gws.masked(adapter.masks, found.data, checked)
+        masked = await self.gws.masked(kind, found.data, checked)
         if masked.unchecked:
             checked.block = checks.UNCHECKED
             return None
@@ -1110,7 +1137,7 @@ class ProxyService:
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
-        masked = await self._masked(adapter, found, checked)
+        masked = await self._masked(adapter.masks, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = adapter.event_surface or found.surface

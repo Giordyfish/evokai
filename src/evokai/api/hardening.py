@@ -24,6 +24,7 @@ One pure ASGI middleware (it never buffers a streamed answer):
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -275,4 +276,8 @@ class OwnHost:
                 await send({"type": "http.response.start", "status": 421, "headers": headers})
                 await send({"type": "http.response.body", "body": b"Not this computer."})
                 return
+            # When a tool was last served: an update waits for a quiet moment.
+            own = ("/v1/console", "/v1/desktop", "/admin")
+            if "app" in scope and not any(p in scope["path"] for p in own):
+                scope["app"].state.used_at = time.monotonic()
         await self.app(scope, receive, send)

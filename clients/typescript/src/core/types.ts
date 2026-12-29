@@ -1007,6 +1007,15 @@ export interface DesktopProtection {
     file: string
     problem: string
   }>
+  /** Claude, ChatGPT and GitHub Copilot, read on the way out of this computer. */
+  chats: {
+    on: boolean
+    running: boolean
+    /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
+    problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
+    detail: string
+    tools: Array<{ id: string; name: string; choice: DesktopChoice }>
+  }
   hide: {
     level: DesktopLevel
     /** The level at work: `light` until the model of `strong` is downloaded. */
@@ -1026,6 +1035,25 @@ export interface DesktopActivity {
   byTool: Array<DesktopCounts & { tool: string; name: string }>
   hidden: Array<{ type: string; count: number }>
   recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked'; control: string | null; types: Record<string, number> }>
+}
+/** Evokai Desktop's Program page (`GET /v1/desktop/program`). */
+export interface DesktopProgram {
+  /** False when Evokai was started from a terminal: there is no program to manage. */
+  window: boolean
+  version: string
+  /** Where the person's data is. */
+  folder: string
+  autostart: boolean | null
+  updates: 'auto' | 'ask' | null
+  update: {
+    state: 'none' | 'checking' | 'available' | 'downloading' | 'installing' | 'unknown' | 'back'
+    version?: string
+    done?: number
+    size?: number | null
+    error?: string
+  }
+  /** The company whose server decides the version, when the computer joined one. */
+  managed: string | null
 }
 export interface DesktopCounts {
   requests: number

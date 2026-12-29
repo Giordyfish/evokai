@@ -7,9 +7,9 @@ Evokai Desktop, so the sign-in page can tell the person where to open it from.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from evokai.api.deps import operator
@@ -35,6 +35,41 @@ async def status() -> dict[str, Any]:
         desktop, version.
     """
     return {"desktop": True, "version": __version__}
+
+
+@public.get("/proxy.pac", include_in_schema=False)
+async def proxy_pac(desk: Desk) -> Response:
+    """The addresses the chats' proxy reads, for the apps of this computer (they send no login).
+
+    Returns:
+        The PAC file.
+    """
+    return Response(
+        desk.pac(),
+        media_type="application/x-ns-proxy-autoconfig",
+        headers={"cache-control": "no-store"},
+    )
+
+
+class ChatsChoice(BaseModel):
+    """Whether the chat apps are read."""
+
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.put("/chats")
+async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Turn the protection of the chat apps on or off.
+
+    On trusts this computer's certificate (Windows and macOS ask the person) and sets the
+    network's PAC address; off puts both back.
+
+    Returns:
+        The Protection page's data; ``chats.problem`` when it could not be turned on.
+    """
+    await desk.protect_chats(on=body.on)
+    return await desk.view()
 
 
 @router.get("/protection")
@@ -147,3 +182,41 @@ async def clear_activity(desk: Desk) -> dict[str, int]:
         deleted.
     """
     return {"deleted": await desk.clear_activity()}
+
+
+@router.get("/program")
+def program(desk: Desk) -> dict[str, Any]:
+    """The Program page: the version, updates, starting with the computer.
+
+    Returns:
+        window, version, folder, autostart, updates, update, managed.
+    """
+    return desk.program()
+
+
+class ProgramChoice(BaseModel):
+    """How the program behaves; what is left out stays."""
+
+    model_config = ConfigDict(extra="forbid")
+    autostart: bool | None = None
+    updates: Literal["auto", "ask"] | None = None
+
+
+@router.put("/program")
+async def choose_program(body: ProgramChoice, desk: Desk) -> dict[str, Any]:
+    """Change how the program behaves.
+
+    Returns:
+        The Program page's data.
+    """
+    return await desk.ask(set=body.model_dump(exclude_none=True))
+
+
+@router.post("/program/{action}")
+async def program_action(action: Literal["check", "update", "quit"], desk: Desk) -> dict[str, Any]:
+    """Look for a new version now, install the one found and restart, or quit.
+
+    Returns:
+        The Program page's data.
+    """
+    return await desk.ask(do=action)

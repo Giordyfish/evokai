@@ -193,9 +193,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         app.state.services = svc
         if settings.desktop:
             from evokai.desktop.service import Desktop
+            from evokai.desktop.window import Window
 
             app.state.desktop = Desktop(
-                svc, Path(settings.desktop_dir or "."), str(settings.public_url)
+                svc,
+                Path(settings.desktop_dir or "."),
+                str(settings.public_url),
+                window=getattr(app.state, "window", None) or Window(),
             )
             await app.state.desktop.prepare()
         on = await modules.enabled(svc)

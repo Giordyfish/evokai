@@ -40,7 +40,7 @@ import zlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from evokai.gateway import scan
 from evokai.gateway.levels import THREAD_CHARS, Level
@@ -460,16 +460,6 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     return found, stripped
 
 
-def anthropic_body(body: dict[str, Any], masker: Masker) -> bool:
-    """Mask an Anthropic Messages request in place (and take the notices out of its history).
-
-    Returns:
-        Whether it changed.
-    """
-    found, stripped = _anthropic_texts(body)
-    return found.mask(masker) or stripped
-
-
 _PARTS = ("input_text", "output_text", "text")
 
 
@@ -514,16 +504,6 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     return found, stripped
 
 
-def responses_body(body: dict[str, Any], masker: Masker) -> bool:
-    """Mask an OpenAI Responses request in place (and take the notices out of its history).
-
-    Returns:
-        Whether it changed.
-    """
-    found, stripped = _responses_texts(body)
-    return found.mask(masker) or stripped
-
-
 @dataclass
 class Masked:
     """A request after masking."""
@@ -537,7 +517,7 @@ class Masked:
 
 
 def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
-    """Mask a parsed request of a known format (``anthropic`` or ``responses``).
+    """Mask a parsed request of a known format (``FORMATS``).
 
     The body is changed in place.
 
@@ -545,7 +525,8 @@ def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
         The new bytes (when changed) and the placeholders' values.
     """
     masker = Masker(plan)
-    changed = (anthropic_body if kind == "anthropic" else responses_body)(body, masker)
+    found, stripped = FORMATS[kind].texts(body)
+    changed = found.mask(masker) or stripped
     data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode() if changed else None
     return Masked(data, masker.values, masker.counts())
 
@@ -559,7 +540,7 @@ async def mask(
     prefix is lost once, on the request that introduces it.
 
     Args:
-        kind: ``anthropic`` or ``responses``.
+        kind: The request's format (``FORMATS``).
         body: The parsed request, changed in place.
         plan: What the policy masks.
         level: The level of the request (None: identifiers with a checkable format only).
@@ -570,7 +551,7 @@ async def mask(
     """
     if level is None:
         return mask_request(kind, body, plan)
-    found, stripped = (_anthropic_texts if kind == "anthropic" else _responses_texts)(body)
+    found, stripped = FORMATS[kind].texts(body)
     texts = found.texts()
     await level.learn(texts, detector, found.labels())
     if level.unchecked:
@@ -965,6 +946,19 @@ class ResponsesEvents:
         return new
 
 
+class _ResponsesStream:
+    """:class:`ResponsesEvents` on an SSE stream."""
+
+    def __init__(self, restore: Restore) -> None:
+        self.events = ResponsesEvents(restore)
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        events = self.events.event(payload)
+        if events is None:
+            return raw
+        return b"".join(_sse(e.get("type") if name else None, e) for e in events)
+
+
 def restore_response(data: Any, restore_: Restore) -> Any:
     """Put the values back in an OpenAI Responses answer (not streamed).
 
@@ -984,6 +978,32 @@ def restore_response(data: Any, restore_: Restore) -> Any:
     return data
 
 
+class Events(Protocol):
+    """A stream's events with the values back."""
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        """What goes out for one event (``payload`` is None when its data is not JSON)."""
+        ...
+
+
+@dataclass(frozen=True)
+class Format:
+    """A request format masking knows: where its texts are, and its answers."""
+
+    texts: Callable[[dict[str, Any]], tuple[_Texts, bool]]
+    """The texts of a request, and whether a notice was taken out of its history."""
+    events: Callable[[Restore], Events]
+    whole: Callable[[Any, Restore], Any]
+    """An answer that is not streamed, with the values back."""
+
+
+FORMATS: dict[str, Format] = {
+    "anthropic": Format(_anthropic_texts, AnthropicEvents, restore_message),
+    "responses": Format(_responses_texts, _ResponsesStream, restore_response),
+}
+"""The chat apps' formats are added by ``evokai.gateway.chat_formats``."""
+
+
 # Answers as bytes
 
 
@@ -994,7 +1014,7 @@ class Transform:
         """Start.
 
         Args:
-            kind: ``anthropic`` or ``responses``.
+            kind: The answer's format (``FORMATS``).
             restore: The placeholders and the notice.
             sse: A stream of events, else a JSON body.
             encoding: ``gzip`` or ``deflate``: the provider's bytes are decompressed first (the
@@ -1010,8 +1030,7 @@ class Transform:
             self._inflate = zlib.decompressobj()
         self._buf = b""
         self._too_long = False
-        self.anthropic = AnthropicEvents(restore) if kind == "anthropic" else None
-        self.responses = None if kind == "anthropic" else ResponsesEvents(restore)
+        self.events = FORMATS[kind].events(restore)
 
     @property
     def decompresses(self) -> bool:
@@ -1065,11 +1084,7 @@ class Transform:
             except ValueError:
                 self.r.ended()
                 return body
-            fixed = (
-                restore_message(data, self.r)
-                if self.kind == "anthropic"
-                else restore_response(data, self.r)
-            )
+            fixed = FORMATS[self.kind].whole(data, self.r)
             self.r.ended()
             return json.dumps(fixed, ensure_ascii=False, separators=(",", ":")).encode()
         self._buf += tail
@@ -1080,14 +1095,7 @@ class Transform:
 
     def _event(self, raw: bytes) -> bytes:
         name, payload = _sse_data(raw)
-        if payload is None:
-            return raw
-        if self.anthropic is not None:
-            return self.anthropic.event(name, payload, raw)
-        events = self.responses.event(payload) if self.responses is not None else None
-        if events is None:
-            return raw
-        return b"".join(_sse(e.get("type") if name else None, e) for e in events)
+        return self.events.event(name, payload, raw)
 
 
 def transform(kind: str, restore_: Restore, content_type: str, encoding: str) -> Transform | None:

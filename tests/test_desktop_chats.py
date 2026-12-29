@@ -1,0 +1,361 @@
+"""Evokai Desktop's chats: the apps' own requests through the real proxy, to a fake provider.
+
+The computer's settings (its network's PAC address, its certificate store) are played: a test
+never changes those of the computer it runs on.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import json
+import re
+import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] (certutil on a throwaway store)
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from starlette.responses import JSONResponse, Response
+
+from evokai.desktop import chats, service, system
+from evokai.desktop.command import restore
+from evokai.gateway import chat_formats, masking
+from tests import proxy_fixtures as fx
+from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
+from tests.test_desktop_service import Desk, desk  # ruff: ignore[unused-import] (a fixture)
+
+MAIL = "henry.marsh@example.com"
+CHAT = f"/api/organizations/{fx.ORG}/chat_conversations/{fx.CONV}"
+GPT = "/backend-api/conversation"
+
+
+@dataclass
+class Computer:
+    """The settings Evokai changes on a person's computer."""
+
+    url: str | None = None
+    trusted: list[str] = field(default_factory=list)
+    problem: str = ""
+    """Raised by the network (``other_proxy``) or the store (``nss_tools``, ``refused``)."""
+
+    def check(self) -> None:
+        if self.problem == "other_proxy":
+            raise system.NotPossible("other_proxy")
+
+    def set(self, url: str) -> None:
+        self.check()
+        self.url = url
+
+    def clear(self) -> None:
+        self.url = None
+
+    def add(self, root: Path) -> None:
+        if self.problem:
+            raise system.NotPossible(self.problem)
+        self.trusted = [root.read_text()]
+
+    def remove(self, root: Path) -> None:
+        del root
+        self.trusted = []
+
+
+@dataclass
+class Pc:
+    """The person's computer, with the chats on."""
+
+    desk: Desk
+    computer: Computer
+    up: FakeUpstream
+
+    def app(self) -> httpx.AsyncClient:
+        """A chat app: it follows the computer's proxy and trusts the computer's certificates."""
+        assert self.desk.app.state.desktop.chats.running
+        port = self.desk.app.state.desktop.chats.engine.port
+        root = client_ssl(self.desk.home / "certificate" / "root.crt")
+        return httpx.AsyncClient(proxy=f"http://127.0.0.1:{port}", verify=root, timeout=10)
+
+    async def pac(self) -> str:
+        assert self.computer.url is not None
+        return (await self.desk.client.get(self.computer.url)).text
+
+
+@pytest.fixture
+def computer(monkeypatch: pytest.MonkeyPatch) -> Computer:
+    one = Computer()
+    monkeypatch.setattr(system, "network", lambda: one)
+    monkeypatch.setattr(system, "trust", lambda: one)
+    return one
+
+
+@pytest.fixture
+async def pc(
+    computer: Computer,
+    desk: Desk,  # ruff: ignore[redefined-while-unused] (the fixture)
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[Pc]:
+    up = FakeUpstream()
+    async with serve_upstream(tmp_path, up) as (port, upstream_ca):
+        monkeypatch.setattr(
+            chats,
+            "Engine",
+            functools.partial(
+                chats.Engine,
+                trusted_ca=str(upstream_ca),
+                overrides=dict.fromkeys(UPSTREAM_HOSTS, ("127.0.0.1", port)),
+            ),
+        )
+        monkeypatch.setattr(service, "PORT", 0)  # tests run side by side
+        view = await desk.put("/chats", {"on": True})
+        assert view["chats"]["on"] is True and view["chats"]["problem"] == ""
+        yield Pc(desk, computer, up)
+        await desk.put("/chats", {"on": False})
+
+
+def _sse(*events: Any) -> bytes:
+    return b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+def _claude(body: bytes) -> Response:
+    """claude.ai repeats the prompt, in pieces that cut a placeholder in two."""
+    prompt = json.loads(body)["prompt"]
+    pieces = [prompt[i : i + 7] for i in range(0, len(prompt), 7)]
+    start = {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}
+    deltas = [
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}}
+        for p in pieces
+    ]
+    end = {"type": "content_block_stop", "index": 0}
+    return Response(_sse(start, *deltas, end), media_type="text/event-stream")
+
+
+def _shown(raw: str) -> str:
+    out = ""
+    for line in raw.splitlines():
+        if line.startswith("data: {"):
+            out += (json.loads(line[6:]).get("delta") or {}).get("text", "")
+    return out
+
+
+async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT
+    async with pc.app() as app:
+        r = await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
+        sent = json.loads(pc.up.seen[-1].body)["prompt"]
+        assert MAIL not in sent and re.search(r"\[EMAIL_[0-9a-f]{8}\]", sent)
+        assert f"Write to {MAIL}" in _shown(r.text) and "[Evokai]" in _shown(r.text)
+        # The next message hides nothing, but its answer repeats what the first one hid.
+        token = masking.TOKEN.findall(sent)[0]
+        pc.up.answers[CHAT + "/completion"] = lambda _: _claude(
+            json.dumps({"prompt": f"I wrote to {token}"}).encode()
+        )
+        r = await app.post(url + "/completion", json=fx.chat_body("Did you?"))
+        assert _shown(r.text) == f"I wrote to {MAIL}"
+        # The conversation opened again, and its title.
+        saved = {"name": f"To {token}", "chat_messages": [{"text": sent}]}
+        pc.up.answers[CHAT] = lambda _: JSONResponse(saved)
+        assert (await app.get(url)).json() == {
+            "name": f"To {MAIL}",
+            "chat_messages": [{"text": f"Write to {MAIL}"}],
+        }
+        await app.post(url + "/title", json={"message_content": f"about {MAIL}"})
+        assert MAIL.encode() not in pc.up.seen[-1].body
+    seen = await pc.desk.get("/activity?days=7")
+    assert {t["tool"] for t in seen["byTool"]} == {"claude"}
+    assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 2
+
+
+async def test_only_conversations_are_read(pc: Pc) -> None:
+    """An invitation or an account's address keeps the real value."""
+    async with pc.app() as app:
+        body = {"email": MAIL}
+        r = await app.post(f"https://claude.ai/api/organizations/{fx.ORG}/invites", json=body)
+        assert r.status_code == 200 and json.loads(pc.up.seen[-1].body) == body
+
+
+async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> None:
+    def answer(body: bytes) -> Response:
+        said = json.loads(body)["messages"][-1]["content"]["parts"][0]
+        path = "/message/content/parts/0"
+        first, rest = said[:12], said[12:]
+        events = [
+            {"p": "", "o": "add", "v": {"message": {"content": {"parts": [""]}}}},
+            {"p": path, "o": "append", "v": first},
+            *({"v": c} for c in rest),
+            {"p": "", "o": "patch", "v": [{"p": "/message/status", "o": "replace", "v": "done"}]},
+        ]
+        return Response(_sse(*events) + b"data: [DONE]\n\n", media_type="text/event-stream")
+
+    pc.up.answers[GPT] = answer
+    async with pc.app() as app:
+        r = await app.post(
+            "https://chatgpt.com" + GPT, json=fx.chatgpt_conversation(f"Write to {MAIL} now")
+        )
+    assert MAIL.encode() not in pc.up.seen[-1].body
+    said = "".join(
+        e["v"]
+        for line in r.text.splitlines()
+        if line.startswith("data: {") and isinstance((e := json.loads(line[6:]))["v"], str)
+    )
+    assert said.endswith(f"Write to {MAIL} now") and r.text.rstrip().endswith("[DONE]")
+
+
+async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT + "/completion"
+    first = pc.computer.url
+    assert 'host == "claude.ai"' in await pc.pac()
+    await pc.desk.put("/tools/claude", {"choice": "block"})
+    async with pc.app() as app:
+        await app.post(url, json=fx.chat_body("hello there"))
+        assert "hello there" not in json.loads(pc.up.seen[-1].body)["prompt"]
+    await pc.desk.put("/tools/claude", {"choice": "pass"})
+    assert "claude.ai" not in await pc.pac() and "chatgpt.com" in await pc.pac()
+    assert pc.computer.url != first  # a new address: the apps read it again
+    assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
+
+
+async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:
+    root = pc.computer.trusted[0]
+    await pc.desk.put("/pause", {"paused": True, "minutes": 5})
+    assert pc.computer.url is None and pc.computer.trusted == [root]
+    assert pc.desk.app.state.desktop.chats.running is False
+    await pc.desk.put("/pause", {"paused": False})
+    assert pc.computer.url and pc.computer.trusted == [root]
+    await pc.desk.put("/chats", {"on": False})
+    assert pc.computer.url is None and pc.computer.trusted == []
+    assert not list((pc.desk.home / "certificate").iterdir())
+    await pc.desk.put("/chats", {"on": True})  # and on again, with a new one
+    assert pc.computer.trusted not in ([], [root])
+
+
+@pytest.mark.parametrize("problem", ["other_proxy", "nss_tools", "refused"])
+async def test_what_cannot_be_done_is_said_and_nothing_is_left(
+    computer: Computer,
+    desk: Desk,  # ruff: ignore[redefined-while-unused] (the fixture)
+    problem: str,
+) -> None:
+    computer.problem = problem
+    view = await desk.put("/chats", {"on": True})
+    assert view["chats"]["on"] is False and view["chats"]["problem"] == problem
+    assert computer.url is None and computer.trusted == []
+    assert not (desk.home / "certificate" / "root.crt").exists()
+
+
+async def test_the_root_key_is_never_kept_and_the_certificate_signs_only_ai_hosts(pc: Pc) -> None:
+    names = {p.name for p in (pc.desk.home / "certificate").iterdir()}
+    assert names == {"key.pem", "chain.pem", "root.crt"}
+    found = chats.Certificate(pc.desk.home / "certificate").load()
+    assert found is not None and "example.com" not in found.permitted
+    async with pc.app() as app:
+        assert "is trusted" in (await app.get("https://evokai.check/")).text
+        with pytest.raises(httpx.ProxyError):
+            await app.get("https://example.com/")
+
+
+def test_after_a_crash_the_network_is_put_back(computer: Computer, tmp_path: Path) -> None:
+    computer.url = "http://127.0.0.1:18787/agent/v1/desktop/proxy.pac?v=1"
+    restore(tmp_path)
+    assert computer.url is None
+
+
+# The formats
+
+
+def _through(kind: str, values: dict[str, str], raw: bytes, size: int = 5) -> bytes:
+    change = masking.transform(kind, masking.Restore(values), "text/event-stream", "")
+    assert change is not None
+    out = b"".join(change.feed(raw[i : i + size]) for i in range(0, len(raw), size))
+    return out + change.finish()
+
+
+def test_copilot_tool_calls_get_the_values_back_escaped() -> None:
+    token = "[EMAIL_0123abcd]"
+    call = {"index": 0, "id": "c1", "function": {"name": "mail", "arguments": ""}}
+    parts = ['{"to": "[EMA', "IL_0123", 'abcd]"}']
+    chunks = [{"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]}]
+    chunks += [
+        {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": f}]}}]}
+        for f in ({"arguments": p} for p in parts)
+    ]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+    raw = _sse(*chunks) + b"data: [DONE]\n\n"
+    out = _through(chat_formats.COMPLETIONS, {token: 'a"b@example.com'}, raw).decode()
+    got = ""
+    for line in out.splitlines():
+        if line.startswith("data: {"):
+            for c in json.loads(line[6:])["choices"]:
+                for t in c["delta"].get("tool_calls") or []:
+                    got += t["function"]["arguments"]
+    assert json.loads(got) == {"to": 'a"b@example.com'}
+    assert out.endswith("data: [DONE]\n\n")
+
+
+def test_an_unfinished_bracket_is_not_lost() -> None:
+    path = "/message/content/parts/0"
+    raw = _sse({"p": path, "o": "append", "v": "see [A"}, {"p": "/message/status", "v": "x"})
+    out = _through(chat_formats.CHATGPT, {"[X_00000000]": "y"}, raw).decode()
+    assert "".join(json.loads(x[6:])["v"] for x in out.splitlines() if x) == "see [Ax"
+    raw = _sse({"type": "completion", "completion": "[B", "stop_reason": "stop"})
+    out = _through(chat_formats.CLAUDE_CHAT, {"[X_00000000]": "y"}, raw).decode()
+    assert json.loads(out[6:])["completion"] == "[B"
+
+
+# The computer's settings
+
+
+def test_only_evokais_own_address_is_taken_away(monkeypatch: pytest.MonkeyPatch) -> None:
+    mine = "http://127.0.0.1:18787/agent/v1/desktop/proxy.pac?v=ab"
+    state = {"mode": "auto", "autoconfig-url": "http://proxy.example.com/company.pac"}
+
+    def run(*command: str, timeout: float = 20) -> str:
+        del timeout
+        _, verb, _, key, *value = command
+        if verb == "get":
+            return f"'{state[key]}'\n"
+        state[key] = value[0] if verb == "set" else ""
+        return ""
+
+    monkeypatch.setattr(system, "_must", run)
+    gnome = system.Gnome()
+    with pytest.raises(system.NotPossible) as refused:
+        gnome.set(mine)
+    assert refused.value.code == "other_proxy"
+    gnome.clear()
+    assert state["autoconfig-url"] == "http://proxy.example.com/company.pac"
+    state |= {"mode": "none", "autoconfig-url": ""}
+    gnome.set(mine)
+    assert state == {"mode": "auto", "autoconfig-url": mine}
+    gnome.set(mine + "c")  # its own address, changed
+    gnome.clear()
+    assert state == {"mode": "none", "autoconfig-url": ""}
+
+
+@pytest.mark.skipif(shutil.which("certutil") is None, reason="needs the NSS tools")
+def test_the_certificate_goes_in_the_browsers_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    firefox = tmp_path / ".mozilla" / "firefox" / "abc.default"
+    firefox.mkdir(parents=True)
+    new = ["certutil", "-N", "-d", f"sql:{firefox}", "--empty-password"]
+    subprocess.run(new, check=True)  # ruff: ignore[subprocess-without-shell-equals-true]
+    certificate = chats.Certificate(tmp_path / "certificate")
+    certificate.make()
+    store = system.NssStores()
+
+    def names(folder: Path) -> str:
+        return system._must("certutil", "-L", "-d", f"sql:{folder}")
+
+    store.add(certificate.root)
+    store.add(certificate.root)  # twice is once
+    for folder in (firefox, tmp_path / ".pki" / "nssdb"):
+        assert names(folder).count(system.NAME) == 1
+    store.remove(certificate.root)
+    with contextlib.suppress(system.NotPossible):
+        assert system.NAME not in names(firefox)

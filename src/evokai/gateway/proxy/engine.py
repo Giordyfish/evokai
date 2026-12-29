@@ -228,6 +228,9 @@ class EvokaiAddon:
             flow.metadata["evokai_confirm"] = True
         if host == claude_adapters.HOST and claude_adapters.session_of(path):
             flow.metadata["evokai_session"] = True
+        if self.proxy.rereads(r.method, host, path):
+            flow.metadata["evokai_reread"] = True
+            r.headers["accept-encoding"] = "gzip"
         adapter = self.proxy.adapter(r.method, host, path)
         if adapter is None:
             r.stream = True
@@ -309,7 +312,11 @@ class EvokaiAddon:
             return
         pending: Pending | None = flow.metadata.get("evokai_pending")
         if pending is None:
-            flow.response.stream = True
+            again = None
+            if flow.metadata.get("evokai_reread") and flow.response.status_code < 400:
+                h = flow.response.headers
+                again = self.proxy.reread(h.get("content-type", ""), h.get("content-encoding", ""))
+            flow.response.stream = True if again is None else self._changed(flow, again)
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
@@ -326,22 +333,33 @@ class EvokaiAddon:
             return
         if usage is not None:
             flow.metadata["evokai_usage"] = usage
-        if transform is not None:
-            # The values go back in: the answer's length changes (and it is decompressed).
-            headers.pop("content-length", None)
-            if transform.decompresses:
-                headers.pop("content-encoding", None)
+        change = None if transform is None else self._changed(flow, transform)
 
         def tap(chunk: bytes) -> bytes | list[bytes]:
             if chunk and usage is not None:
                 usage.feed(chunk)
-            if transform is None:
-                return chunk
+            return chunk if change is None else change(chunk)
+
+        flow.response.stream = tap
+
+    @staticmethod
+    def _changed(flow: http.HTTPFlow, transform: Any) -> Callable[[bytes], bytes | list[bytes]]:
+        """Pass an answer through a transform: its length changes, and it is decompressed.
+
+        Returns:
+            The stream callback.
+        """
+        headers = flow.response.headers if flow.response is not None else {}
+        headers.pop("content-length", None)
+        if transform.decompresses:
+            headers.pop("content-encoding", None)
+
+        def change(chunk: bytes) -> bytes | list[bytes]:
             out = transform.feed(chunk) if chunk else transform.finish()
             # Never an empty chunk: on HTTP/1.1 it would end the chunked body.
             return out if out else []
 
-        flow.response.stream = tap
+        return change
 
     async def response(self, flow: http.HTTPFlow) -> None:
         """An answer ended: learn an account, record a model request."""
@@ -482,6 +500,7 @@ class Engine:
         trusted_ca: str | None = None,
         overrides: dict[str, tuple[str, int]] | None = None,
         drain_seconds: float = 0,
+        exits: bool = True,
     ) -> None:
         """Set up (nothing listens until ``run``).
 
@@ -493,6 +512,8 @@ class Engine:
             trusted_ca: A PEM file of the upstreams' CA instead of the public roots (tests and
                 the sizing run).
             overrides: Host to (address, port) to connect to instead (tests and the sizing run).
+            exits: Whether an error while starting ends the process (``evokai proxy``); False
+                inside another service, where ``run`` raises instead.
             drain_seconds: How long ``stop`` lets open connections finish (0: stop at once).
         """
         self.proxy = proxy
@@ -504,6 +525,7 @@ class Engine:
         self.master: Master | None = None
         self.started = asyncio.Event()
         self.drain_seconds = drain_seconds
+        self.exits = exits
         self.draining = False
         self._drain: asyncio.Task[None] | None = None
         self._tmp = tempfile.TemporaryDirectory(prefix="evokai-proxy-")
@@ -534,8 +556,9 @@ class Engine:
             _Certificates(certstore(self.authority, workdir)),
             disable_h2c.DisableH2C(),
             addon,
-            errorcheck.ErrorCheck(),
         )
+        if self.exits:
+            master.addons.add(errorcheck.ErrorCheck())
         update: dict[str, Any] = {
             "connection_strategy": "lazy",
             "upstream_cert": False,
@@ -552,6 +575,8 @@ class Engine:
             self.started.set()
             await task
         finally:
+            if not self.started.is_set():
+                master.shutdown()
             self._tmp.cleanup()
 
     async def _wait_listening(self, master: Master, task: asyncio.Task[None]) -> None:

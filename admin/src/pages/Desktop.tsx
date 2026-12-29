@@ -6,7 +6,7 @@
 import NumberFlow from '@number-flow/react'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopLevel, DesktopProtection } from '@client/core/types'
+import type { DesktopActivity, DesktopChoice, DesktopLevel, DesktopProgram, DesktopProtection } from '@client/core/types'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, day as dayText } from '../format'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
@@ -120,10 +120,83 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           </ul>
           <p class="hint">{t('dk.toolsHint')}</p>
         </Panel>
+        <ChatsPanel chats={v.chats} paused={v.paused} busy={busy} put={put} />
         <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
         <TryIt level={v.hide} />
       </div>
     </>
+  )
+}
+
+function ChatsPanel({ chats, paused, busy, put }: { chats: DesktopProtection['chats']; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+  const [asking, setAsking] = useState(false)
+  const turn = (on: boolean) => void put('/chats', { on }, 'chats')
+  return (
+    <Panel title={t('dk.chats')} actions={chats.running && !paused ? <Tag tone="ok" dot>{t('dk.chats.on')}</Tag> : null}>
+      <div class="dkswitch">
+        <Switch on={chats.on} disabled={busy === 'chats'} aria={t('dk.chats.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
+        <div>
+          <b>{t('dk.chats.switch')}</b>
+          <p class="hint">{t('dk.chats.hint')}</p>
+        </div>
+      </div>
+      {busy === 'chats' ? (
+        <p class="hint" role="status">
+          {t('dk.chats.working')}
+        </p>
+      ) : chats.problem ? (
+        <p class="callout warn" role="alert">
+          <span>
+            {t(`dk.chats.p.${chats.problem}`)}
+            {chats.problem === 'refused' && chats.detail ? <code class="dkwhy">{chats.detail}</code> : null}
+          </span>
+        </p>
+      ) : null}
+      {chats.on ? (
+        <>
+          <ul class="dktools">
+            {chats.tools.map((x) => (
+              <li key={x.id}>
+                <div>
+                  <b>{x.name}</b>
+                  <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                </div>
+                <Seg
+                  options={CHOICES}
+                  value={x.choice}
+                  disabled={busy === x.id}
+                  soft={paused}
+                  label={t('dk.choice', { name: x.name })}
+                  labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
+                  onChange={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)}
+                />
+              </li>
+            ))}
+          </ul>
+          <p class="hint">{t('dk.chats.limits')}</p>
+        </>
+      ) : null}
+      {asking ? (
+        <Modal label={t('dk.chats.ask')} onClose={() => setAsking(false)} cls="dlg">
+          <h2>{t('dk.chats.ask')}</h2>
+          <p>{t('dk.chats.ask1')}</p>
+          <p>{t('dk.chats.ask2')}</p>
+          <p class="hint">{t('dk.chats.ask3')}</p>
+          <div class="acts">
+            <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
+            <Btn
+              kind="pri"
+              onClick={() => {
+                setAsking(false)
+                turn(true)
+              }}
+            >
+              {t('dk.chats.go')}
+            </Btn>
+          </div>
+        </Modal>
+      ) : null}
+    </Panel>
   )
 }
 
@@ -489,7 +562,7 @@ function Clear({ reload }: { reload: () => Promise<void> }) {
         {t('dk.act.clear')}
       </Btn>
       {asking ? (
-        <Modal label={t('dk.act.clear')} onClose={() => setAsking(false)}>
+        <Modal label={t('dk.act.clear')} onClose={() => setAsking(false)} cls="dlg">
           <h2>{t('dk.act.clear')}</h2>
           <p>{t('dk.act.clearAsk')}</p>
           {error ? (
@@ -497,7 +570,7 @@ function Clear({ reload }: { reload: () => Promise<void> }) {
               {error}
             </p>
           ) : null}
-          <div class="mfoot">
+          <div class="acts">
             <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
             <Btn kind="danger" disabled={busy} onClick={() => void clear()}>
               {t('dk.act.clear')}
@@ -506,6 +579,120 @@ function Clear({ reload }: { reload: () => Promise<void> }) {
         </Modal>
       ) : null}
     </>
+  )
+}
+
+// ── Program ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function DesktopProgramPage() {
+  setTitle(t('page.program'))
+  const load = useLoad(() => consoleJson<DesktopProgram>('GET', `${PATH}/program`), [])
+  const busy = ['checking', 'downloading', 'installing'].includes(load.data?.update.state ?? '')
+  useEffect(() => {
+    const id = setInterval(() => !document.hidden && void consoleJson<DesktopProgram>('GET', `${PATH}/program`).then(load.set, () => undefined), busy ? 700 : 10_000)
+    return () => clearInterval(id)
+  }, [busy])
+  return (
+    <>
+      <Hero title={t('page.program')} sub={t('dk.pg.sub')} />
+      <Loads load={load} what={t('what.program')}>
+        {(p) => <Program p={p} set={load.set} />}
+      </Loads>
+    </>
+  )
+}
+
+function updateLine(p: DesktopProgram): string {
+  const u = p.update
+  const version = u.version ?? ''
+  if (u.state === 'available') return t('dk.up.available', { version })
+  if (u.state === 'downloading') return t('dk.up.downloading', { version })
+  if (u.state === 'installing') return t('dk.up.installing', { version })
+  if (u.state === 'checking') return t('dk.up.checking')
+  if (u.state === 'unknown') return t('dk.up.unknown')
+  if (u.state === 'back') return t('dk.up.back', { version })
+  return t('dk.up.none')
+}
+
+function Program({ p, set }: { p: DesktopProgram; set: (p: DesktopProgram) => void }) {
+  const [error, setError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const send = async (method: 'PUT' | 'POST', path: string, body?: unknown) => {
+    setSending(true)
+    setError(null)
+    try {
+      set(await consoleJson<DesktopProgram>(method, PATH + path, body))
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setSending(false)
+    }
+  }
+  const u = p.update
+  const working = ['checking', 'downloading', 'installing'].includes(u.state)
+  return (
+    <div class="grid">
+      <Panel title={t('dk.up.title')}>
+        <div class="dkprog">
+          <div>
+            <b>{t('dk.pg.version', { version: p.version })}</b>
+            <p class="hint" role="status">
+              {p.window ? updateLine(p) : t('dk.pg.terminal')}
+            </p>
+            {u.error && u.state !== 'none' ? <p class="hint warn">{u.error}</p> : null}
+          </div>
+          {!p.window ? null : u.state === 'available' ? (
+            <Btn kind="pri" disabled={sending} onClick={() => void send('POST', '/program/update')}>
+              {t('dk.up.now')}
+            </Btn>
+          ) : (
+            <Btn disabled={sending || working} onClick={() => void send('POST', '/program/check')}>
+              {t('dk.up.check')}
+            </Btn>
+          )}
+        </div>
+        {u.state === 'downloading' ? <Bar value={u.size ? ((u.done ?? 0) / u.size) * 100 : 0} /> : null}
+        {!p.window ? null : p.managed ? (
+          <p class="hint">{t('dk.up.managed', { company: p.managed })}</p>
+        ) : (
+          <Field label={t('dk.up.how')} hint={t(p.updates === 'ask' ? 'dk.up.askHint' : 'dk.up.autoHint')}>
+            <Seg options={['auto', 'ask'] as const} value={p.updates ?? 'auto'} disabled={sending} label={t('dk.up.how')} labels={{ auto: t('dk.up.auto'), ask: t('dk.up.ask') }} onChange={(updates) => void send('PUT', '/program', { updates })} />
+          </Field>
+        )}
+        <p class="hint">{t('dk.up.safe')}</p>
+      </Panel>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+      {p.window ? (
+        <Panel title={t('dk.pg.running')}>
+          <div class="dkswitch">
+            <Switch on={p.autostart === true} disabled={sending} aria={t('dk.pg.autostart')} onChange={(autostart) => void send('PUT', '/program', { autostart })} />
+            <div>
+              <b>{t('dk.pg.autostart')}</b>
+              <p class="hint">{t('dk.pg.autostartHint')}</p>
+            </div>
+          </div>
+          <div class="dkprog">
+            <div>
+              <b>{t('dk.pg.quit')}</b>
+              <p class="hint">{t('dk.pg.quitHint')}</p>
+            </div>
+            <Btn disabled={sending} onClick={() => void send('POST', '/program/quit')}>
+              {t('dk.pg.quit')}
+            </Btn>
+          </div>
+        </Panel>
+      ) : null}
+      <Panel title={t('dk.pg.data')}>
+        <p>{t('dk.pg.dataHint')}</p>
+        <p class="hint">
+          <code>{p.folder}</code>
+        </p>
+      </Panel>
+    </div>
   )
 }
 

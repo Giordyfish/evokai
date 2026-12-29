@@ -13,6 +13,7 @@ import getpass
 import json
 import logging
 import secrets as random
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -25,14 +26,17 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import profile
+from evokai.desktop import profile, system
+from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.tools import Door, ToolError, tools
+from evokai.desktop.window import Window, call_soon
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
+from evokai.version import __version__
 
 log = logging.getLogger("evokai.desktop")
 
@@ -40,6 +44,8 @@ SLUG = "desktop"
 SETTING = "desktop"
 Choice = Literal["protect", "pass", "block"]
 Hide = Literal["off", "basic", "light", "strong"]
+CHATS = ("claude", "chatgpt", "copilot")
+"""The tools read through the chats' proxy."""
 MAX_PAUSE_MINUTES = 24 * 60
 ACTIVITY_EVENTS = 20_000
 """Events read for a summary (a person's own computer makes far fewer in a month)."""
@@ -70,13 +76,20 @@ class Desktop:
     home: Path
     base: str
     """This service's address with its path, as the tools reach it."""
+    window: Window = field(default_factory=Window)
     tools: dict[str, Any] = field(default_factory=tools)
     problems: dict[str, str] = field(default_factory=dict)
     """Tools that could not be connected or put back: why."""
     fetching: Fetching = field(default_factory=Fetching)
+    chats: Chats | None = None
+    """The chats' proxy, once it was needed."""
+    chats_problem: str = ""
+    """Why the chats are not protected though they should be (``system.NotPossible.code``)."""
+    chats_detail: str = ""
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _key: str = ""
+    _loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def model(self) -> Path:
@@ -97,6 +110,7 @@ class Desktop:
 
     async def start(self) -> None:
         """Create what a first start needs, then connect the tools as chosen."""
+        self._loop = asyncio.get_running_loop()
         gw = await self._gateway()
         await self._person(gw)
         if await self._wants_strong():
@@ -118,6 +132,7 @@ class Desktop:
                     tool.disconnect(self.backups)
                 except (ToolError, OSError) as e:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
+            await self._chats_off()
 
     async def _gateway(self) -> m.Application:
         gw = await self.svc.store.applications.one(SLUG, GATEWAY)
@@ -153,12 +168,9 @@ class Desktop:
             if row is not None and row.application_id == gw.id:
                 self._key = key
                 return
-        try:
-            name = getpass.getuser()
-        except (OSError, KeyError, ImportError):  # no account name (a container)
-            name = "me"
         new = generate_gateway_key()
-        await apps.add_key(gw.id, GATEWAY_KIND, new.prefix, new.secret_hash, name[:120])
+        name = getpass_name()
+        await apps.add_key(gw.id, GATEWAY_KIND, new.prefix, new.secret_hash, name)
         profile.write(self.home, key=new.value)
         self._key = new.value
 
@@ -183,9 +195,10 @@ class Desktop:
             state = await self._state()
             paused = state.get("paused_until") is not None
             gw = await self._gateway()
-            blocked = [t for t in self.tools if self._choice(state, t) == "block"]
+            here = (*self.tools, *CHATS)
+            blocked = [t for t in here if self._choice(state, t) == "block"]
             settings = dict(gw.gateway or {})
-            others = [t for t in settings.get("blocked_tools") or [] if t not in self.tools]
+            others = [t for t in settings.get("blocked_tools") or [] if t not in here]
             if set(settings.get("blocked_tools") or []) != {*others, *blocked}:
                 settings["blocked_tools"] = sorted({*others, *blocked})
                 await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
@@ -202,7 +215,117 @@ class Desktop:
                 except (ToolError, OSError) as e:
                     self.problems[tool.id] = str(e)
                     log.warning("tool_not_changed", extra={"tool": tool.id, "error": str(e)})
+            await self._apply_chats(state, paused=paused, gw=gw)
         self._wake_at(state.get("paused_until"))
+        self.window.say(
+            "state",
+            paused=paused,
+            until=state.get("paused_until") or None,
+            protected=[
+                t.id
+                for t in self.tools.values()
+                if self._choice(state, t.id) == "protect" and t.state() == "connected"
+            ]
+            + [
+                t
+                for t in self.chat_tools
+                if self.chats is not None
+                and self.chats.running
+                and self._choice(state, t) == "protect"
+            ],
+        )
+
+    # The chats
+
+    @property
+    def chat_tools(self) -> tuple[str, ...]:
+        """The chat tools that can be read on this computer.
+
+        On Linux not GitHub Copilot: its editor does not read the person's certificate stores.
+
+        Returns:
+            Their ids.
+        """
+        return tuple(t for t in CHATS if t != "copilot" or not sys.platform.startswith("linux"))
+
+    async def _apply_chats(self, state: dict[str, Any], *, paused: bool, gw: m.Application) -> None:
+        """Read the chats as chosen, or put the computer's network settings back."""
+        read = [t for t in self.chat_tools if self._choice(state, t) != "pass"]
+        self.chats_problem = self.chats_detail = ""
+        if not state.get("chats") or paused or not read:
+            await self._chats_off()
+            return
+        try:
+            # Who else set a proxy, or what is missing, is known before anything changes.
+            network = system.network()
+            await asyncio.to_thread(network.check)
+            certificate = Certificate(self.home / "certificate")
+            authority = certificate.load()
+            if authority is None:
+                if certificate.root.is_file():
+                    await asyncio.to_thread(system.trust().remove, certificate.root)
+                authority = certificate.make()
+            if self.chats is None or not self.chats.running:
+                await asyncio.to_thread(system.trust().add, certificate.root)
+                self.chats = self.chats or Chats(self.svc)
+                last = profile.read(self.home).get("chats_port")
+                port = await self.chats.start(
+                    authority,
+                    gw,
+                    await self._key_id(),
+                    getpass_name(),
+                    last if isinstance(last, int) else PORT,
+                )
+                profile.write(self.home, chats_port=port)
+            version = self.chats.serve(read)
+            url = f"{self.base}{system.PATH_MARK}?v={version}"
+            await asyncio.to_thread(network.set, url)
+        except system.NotPossible as e:
+            self.chats_problem, self.chats_detail = e.code, str(e)
+        except OSError as e:
+            self.chats_problem, self.chats_detail = "refused", str(e)
+        if self.chats_problem:
+            log.warning(
+                "chats_not_protected",
+                extra={"reason": self.chats_problem, "error": self.chats_detail[:200]},
+            )
+            await self._chats_off()
+
+    async def _chats_off(self) -> None:
+        """The network settings first, then the proxy: no app may be left without an answer."""
+        if self.chats is None or not self.chats.running:
+            return
+        try:
+            await asyncio.to_thread(system.network().clear)
+        except system.NotPossible as e:
+            log.warning("network_not_restored", extra={"error": str(e)[:200]})
+        await self.chats.stop()
+
+    async def protect_chats(self, *, on: bool) -> None:
+        """Turn the chats' protection on or off; off also takes the certificate away."""
+        await self._save(chats=on)
+        await self.apply()
+        if on:
+            if not self.chats_problem:
+                return
+            await self._save(chats=False)
+        async with self._lock:
+            await asyncio.to_thread(forget_certificate, self.home)
+
+    def pac(self) -> str:
+        """The PAC file the apps of this computer read.
+
+        Returns:
+            Its JavaScript.
+        """
+        return NOTHING if self.chats is None else self.chats.pac()
+
+    async def _key_id(self) -> str:
+        parsed = parse_gateway_key(self._key)
+        row = await self.svc.store.applications.key_by_prefix(parsed[0]) if parsed else None
+        if row is None:
+            raise Conflict("The person's key is gone.", code="no_key")
+        return row.id
 
     def _wake_at(self, until: float | None) -> None:
         if self._resume is not None:
@@ -225,7 +348,7 @@ class Desktop:
         Raises:
             BadRequest: Not a tool of this computer.
         """
-        if tool not in self.tools:
+        if tool not in self.tools and tool not in self.chat_tools:
             raise BadRequest("Unknown tool.", code="unknown_tool")
         state = await self._state()
         await self._save(tools={**(state.get("tools") or {}), tool: choice})
@@ -241,6 +364,54 @@ class Desktop:
         """Protect again."""
         await self._save(paused_until=None)
         await self.apply()
+
+    # The window
+
+    def hear(self, message: dict[str, Any]) -> None:
+        """Do what the window's menu asks (called from the window's thread)."""
+        if message.get("do") == "pause":
+            minutes = message.get("minutes")
+            valid = isinstance(minutes, int) and 0 < minutes <= MAX_PAUSE_MINUTES
+            call_soon(self._loop, lambda: self.pause(minutes if valid else None))
+        elif message.get("do") == "resume":
+            call_soon(self._loop, self.resume)
+
+    def program(self) -> dict[str, Any]:
+        """What the Program page shows.
+
+        Returns:
+            window (whether a window started this service), version, folder, then what the
+            window said: autostart, updates (``auto`` or ``ask``), update (its state), managed.
+        """
+        known = self.window.program
+        return {
+            "window": self.window.there,
+            "version": __version__,
+            "folder": str(self.home),
+            "autostart": known.get("autostart"),
+            "updates": known.get("updates"),
+            "update": known.get("update") or {"state": "none"},
+            "managed": known.get("managed"),
+        }
+
+    async def ask(self, **choice: Any) -> dict[str, Any]:
+        """Pass a choice of the Program page to the window, which does it and says so.
+
+        Returns:
+            The Program page's data, after the window answered (or a moment later).
+
+        Raises:
+            Conflict: No window: Evokai was started from a terminal.
+        """
+        if not self.window.there:
+            raise Conflict("Evokai was started from a terminal.", code="no_window")
+        before = self.window.program
+        self.window.say("ask", **choice)
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            if self.window.program is not before:
+                break
+        return self.program()
 
     # What is hidden
 
@@ -395,7 +566,8 @@ class Desktop:
         """What the Protection page shows.
 
         Returns:
-            paused, pausedUntil, tools (id, name, choice, state, problem), hide.
+            paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
+            problem, tools), hide.
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -413,6 +585,16 @@ class Desktop:
                 }
                 for t in self.tools.values()
             ],
+            "chats": {
+                "on": bool(state.get("chats")),
+                "running": self.chats is not None and self.chats.running,
+                "problem": self.chats_problem,
+                "detail": self.chats_detail,
+                "tools": [
+                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)}
+                    for t in self.chat_tools
+                ],
+            },
             "hide": await self.hidden(),
         }
 
@@ -506,6 +688,31 @@ class Desktop:
         """
         gw = await self._gateway()
         return await self.svc.store.gateway.clear(gw.id)
+
+
+def getpass_name() -> str:
+    """The person's account name on this computer.
+
+    Returns:
+        It (``me`` where there is none).
+    """
+    try:
+        return getpass.getuser()[:120]
+    except (OSError, KeyError, ImportError):  # no account name (a container)
+        return "me"
+
+
+def forget_certificate(home: Path) -> None:
+    """Take the chats' certificate out of the person's store, and delete it."""
+    certificate = Certificate(home / "certificate")
+    if not certificate.root.is_file():
+        return
+    try:
+        system.trust().remove(certificate.root)
+    except system.NotPossible as e:
+        log.warning("certificate_not_removed", extra={"error": str(e)[:200]})
+        return
+    certificate.delete()
 
 
 def _aware(at: datetime) -> datetime:
