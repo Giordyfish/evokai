@@ -216,7 +216,7 @@ export function ListInput(p: { value: unknown[]; name: string; id?: string; plac
 
 const OTHER = '…'
 /** One of the known models; where the level allows it, any other one by its id. */
-function ModelSelect(p: { value: string; models: string[]; label: string; empty: string; disabled?: boolean; onPick: (v: string) => void }) {
+export function ModelSelect(p: { value: string; models: string[]; label: string; empty: string; disabled?: boolean; onPick: (v: string) => void }) {
   const { other } = useContext(Choices)
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')

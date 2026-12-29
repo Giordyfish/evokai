@@ -55,6 +55,24 @@ describe('workflows', () => {
     expect((await srv.admin.workflows.decide('a9', { decision: 'reject' })).status).toBe('rejected')
   })
 
+  test('a correction is looked at before it is approved, and a workflow starts from an example', async () => {
+    const m = mockFetch({
+      'POST /agent/v1/workflows/approvals/a1/preview': () => json({ question: 'Sort?', summary: ['File in Billing'], details: {}, changes: [] }),
+      'POST /agent/v1/admin/workflows/approvals/a1/preview': () => json({ question: 'Sort?', summary: [], details: {}, changes: [] }),
+      'GET /agent/v1/admin/workflow-examples': () => json({ items: [], model: null }),
+      'POST /agent/v1/admin/workflow-examples/mailbox': () => json({ name: 'mailbox', agents: ['mail-sorter'] }),
+    })
+    const srv = new EvokaiServer({ baseUrl: BASE, serverKey: 's', adminKey: 'adm_x', fetch: m.fetch })
+    expect((await srv.workflows.preview('a1', { office: 'Billing' })).summary).toEqual(['File in Billing'])
+    expect(m.calls[0]!.body).toEqual({ values: { office: 'Billing' } })
+    await srv.admin.workflows.preview('a1', 'a whole text')
+    expect(m.calls[1]!.body).toEqual({ values: 'a whole text' })
+    expect((await srv.admin.workflows.examples()).items).toEqual([])
+    const body = { language: 'it' as const, servers: { mailbox: 'support' } }
+    expect((await srv.admin.workflows.createFromExample('mailbox', body)).name).toBe('mailbox')
+    expect(m.calls[3]!.body).toEqual(body)
+  })
+
   test('the console reaches the same routes with its cookie', async () => {
     const m = mockFetch({ 'GET /agent/v1/admin/workflows': () => json({ items: [], pendingApprovals: 2, notifyAllowed: false }) })
     const c = new EvokaiConsole({ baseUrl: BASE, fetch: m.fetch })

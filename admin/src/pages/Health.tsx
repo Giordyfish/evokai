@@ -10,7 +10,8 @@ import { Btn, Hero, Panel, StatusTag, Tag } from '../ui'
 import { useUpdates } from '../updatesLive'
 import { Loads } from './common'
 import { UpdateCheck, UpdatePanel } from './Updates'
-import { t, tn } from '../i18n'
+import { mailboxText } from '../mailbox'
+import { num, t, tn } from '../i18n'
 
 interface Check {
   id: string
@@ -56,6 +57,18 @@ function checks(h: ConsoleHealth): Check[] {
       detail: `${m.applicationName}, ${m.tools != null ? pl(m.tools, 'n.tool') : t('health.toolsNotListed')}, ${m.auth}${m.error ? `; ${m.error}` : ''}${m.checkedAt ? `; ${t('health.checked', { when: ago(m.checkedAt) })}` : ''}`,
       metric: m.latencyMs != null ? ms(m.latencyMs) : t('health.notChecked'),
     })
+  for (const m of h.mailboxes ?? []) {
+    const s = mailboxText(m)
+    out.push({
+      id: `mail-${m.application}-${m.workflow}-${m.server}-${m.folder}`,
+      name: t('health.mailbox', { name: m.server }),
+      status: m.status === 'error' ? 'down' : m.status === 'held' ? 'slow' : m.status === 'ok' ? 'ok' : null,
+      detail: [t('health.mailboxDetail', { app: m.applicationName, workflow: m.workflow, folder: m.folder, state: s.text }), s.why?.replace(/\.$/, ''), m.checkedAt ? t('health.checked', { when: ago(m.checkedAt) }) : null]
+        .filter(Boolean)
+        .join('; '),
+      metric: m.status === 'error' && m.nextAt ? t('health.nextTry', { when: ago(m.nextAt) }) : t('mbx.started') + ': ' + num(m.started),
+    })
+  }
   out.push({
     id: 'voice',
     name: t('health.voice'),

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import yaml
@@ -30,6 +31,8 @@ END = "end"
 EVENTS = ("agent_run.finished",)
 MAX_STEPS = 100
 MAX_WAIT_SECONDS = 366 * 86_400
+MAX_VARS = 50_000
+"""The longest ``vars`` of a definition, as JSON."""
 
 Role = Literal["viewer", "operator", "owner"]
 
@@ -59,6 +62,26 @@ class _Step(_Model):
     """A step that fails for good does not fail the run: its output is null and the run goes on."""
 
 
+def _with_choices(schema: Any, choices: Callable[[str], Any]) -> Any:
+    """A schema whose ``enum`` templates are replaced.
+
+    Args:
+        schema: The schema.
+        choices: From a template to the list of choices.
+
+    Returns:
+        A copy.
+    """
+    if isinstance(schema, list):
+        return [_with_choices(x, choices) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        k: choices(v) if k == "enum" and isinstance(v, str) else _with_choices(v, choices)
+        for k, v in schema.items()
+    }
+
+
 class AgentStep(_Step):
     """A server run of an agent of the application (its ``channels`` must include ``server``)."""
 
@@ -69,7 +92,8 @@ class AgentStep(_Step):
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     """Templates of text attachments: ``{name, text, mediaType?}``."""
     output_schema: dict[str, Any] | None = None
-    """JSON Schema of the structured answer (an object); default the agent's own."""
+    """JSON Schema of the structured answer (an object); default the agent's own. An ``enum`` may
+    be a template over ``vars`` (``"{{ vars.offices | pluck('name') }}"``)."""
     groups: list[str] = Field(default_factory=list, max_length=50)
     """Groups the run searches knowledge bases as."""
     durable: bool = False
@@ -80,7 +104,8 @@ class AgentStep(_Step):
     @classmethod
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is not None:
-            Draft202012Validator.check_schema(v)
+            # Choices written as a template are checked once ``vars`` are known (``check``).
+            Draft202012Validator.check_schema(_with_choices(v, lambda _expr: ["x"]))
             if v.get("type") != "object":
                 raise ValueError("output_schema must describe an object")
         return v
@@ -229,7 +254,7 @@ Step = Annotated[
 class Trigger(_Model):
     """How runs start besides a manual start (console, admin API, server API)."""
 
-    kind: Literal["schedule", "webhook", "event"]
+    kind: Literal["schedule", "webhook", "event", "mail"]
     cron: str | None = None
     """``schedule``: a cron expression in the workflow's time zone."""
     event: Literal["agent_run.finished"] | None = None
@@ -240,6 +265,18 @@ class Trigger(_Model):
     """``event``: only runs that ended this way."""
     secret_env: SecretEnv | None = None
     """``webhook``: the environment variable that holds the HMAC secret callers sign with."""
+
+    server: str | None = Field(default=None, max_length=80)
+    """``mail``: the MCP server of a mailbox connector (``imap``, ``microsoft_mail``)."""
+    folder: str | None = Field(default=None, max_length=200)
+    """``mail``: the folder to watch, one of the connector's ``folders``."""
+    poll_seconds: int = Field(default=60, ge=15, le=3_600)
+    """``mail``: how often the folder is read."""
+    max_per_hour: int = Field(default=200, ge=1, le=10_000)
+    """``mail``: runs started in an hour at most; the messages over it wait in the mailbox."""
+    include_automatic: bool = False
+    """``mail``: also mailing lists, bulk mail and no-reply senders (web forms, shops). Automatic
+    answers, delivery reports and the mailbox's own mail never start a run."""
 
     _reserved = field_validator("secret_env")(_secret_env)
     input: Any = None
@@ -255,8 +292,17 @@ class WorkflowDef(_Model):
     name: str
     title: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=2_000)
+    enabled: bool = True
+    """Off: no trigger and no call of the application starts it; a person still can, from the
+    console, to try it. Runs under way go on."""
     input_schema: dict[str, Any] | None = None
     """JSON Schema of the run's input (an object)."""
+    vars: dict[str, Any] = Field(default_factory=dict)
+    """Fixed values every template and condition reads as ``vars.<name>``: a table of offices, a
+    threshold. They are the definition's, so nothing a run receives can change them."""
+    vars_schema: dict[str, Any] | None = None
+    """JSON Schema of ``vars`` (an object): the console shows them as a form, and values that do
+    not match it are refused."""
     steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
     triggers: list[Trigger] = Field(default_factory=list, max_length=10)
     output: Any = None
@@ -268,6 +314,13 @@ class WorkflowDef(_Model):
     tags: list[str] = Field(default_factory=list, max_length=20)
     """Usage tags of its agent steps."""
     version: str = ""
+
+    @field_validator("vars")
+    @classmethod
+    def _vars(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(v, ensure_ascii=False)) > MAX_VARS:
+            raise ValueError(f"vars longer than {MAX_VARS} characters")
+        return v
 
     @field_validator("name")
     @classmethod
@@ -286,6 +339,25 @@ class WorkflowDef(_Model):
             if v.get("type") != "object":
                 raise ValueError("input_schema must describe an object")
         return v
+
+    @field_validator("vars_schema")
+    @classmethod
+    def _vars_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if v is not None:
+            Draft202012Validator.check_schema(v)
+            if v.get("type") != "object":
+                raise ValueError("vars_schema must describe an object")
+        return v
+
+    def output_schema(self, step: AgentStep) -> dict[str, Any] | None:
+        """An agent step's output schema with its choices read from ``vars``.
+
+        Returns:
+            The schema, or None when the step has none.
+        """
+        if step.output_schema is None:
+            return None
+        return _with_choices(step.output_schema, lambda t: ex.render(t, {"vars": self.vars}))
 
     def content(self) -> dict[str, Any]:
         """The definition without its version.
@@ -368,6 +440,11 @@ class Problem(BaseModel):
     path: str
     message: str
     line: int | None = None
+    code: str = ""
+    """What is wrong with an option, for a form that says it in the reader's language:
+    ``required``, ``form``, ``few``, ``min``, ``max``, ``twice``; else empty."""
+    value: str = ""
+    """The limit, or the text that is there twice."""
 
 
 def _path(loc: tuple[Any, ...]) -> str:
@@ -421,6 +498,98 @@ def _edit_problems(
     return []
 
 
+_WORDS = {
+    "required": ("required", "this is needed"),
+    "minLength": ("required", "this is needed"),
+    "pattern": ("form", "this is not in the form asked for"),
+    "minItems": ("few", "at least {} of these"),
+    "minimum": ("min", "at least {}"),
+    "maximum": ("max", "at most {}"),
+}
+"""The code and the words for what the schema refuses; the others in jsonschema's words."""
+
+
+def _vars_problems(defn: WorkflowDef) -> list[Problem]:
+    """The values of ``vars`` that ``vars_schema`` refuses, each on its own field.
+
+    Returns:
+        The problems.
+    """
+    if defn.vars_schema is None:
+        return []
+    out: dict[str, Problem] = {}
+    for e in Draft202012Validator(defn.vars_schema).iter_errors(defn.vars):
+        at: tuple[Any, ...] = ("vars", *e.absolute_path)
+        code, words = _WORDS.get(str(e.validator), ("", e.message))
+        value = "" if code in {"", "required", "form"} else str(e.validator_value)
+        places = [at]
+        if e.validator == "required" and isinstance(e.instance, dict):
+            places = [(*at, k) for k in e.validator_value if k not in e.instance]
+        for place in places:
+            path = _path(place)
+            out[path] = Problem(path=path, message=words.format(value), code=code, value=value)
+    return sorted(out.values(), key=lambda p: p.path)[:50]
+
+
+def _choice_problems(defn: WorkflowDef, step: AgentStep, base: str) -> list[Problem]:
+    """The ``enum`` templates of an output schema that do not give a list of different texts.
+
+    Returns:
+        The problems: on the row of ``vars`` that repeats a choice when it can be told, else on
+        the ``enum``.
+    """
+    out: list[Problem] = []
+
+    def look(schema: Any, path: str) -> None:
+        if isinstance(schema, list):
+            for i, x in enumerate(schema):
+                look(x, f"{path}[{i}]")
+        if not isinstance(schema, dict):
+            return
+        for k, v in schema.items():
+            here = f"{path}.{k}"
+            if k != "enum" or not isinstance(v, str):
+                look(v, here)
+                continue
+            try:
+                got = ex.render(v, {"vars": defn.vars})
+            except ex.ExpressionError as e:
+                out.append(Problem(path=here, message=str(e)))
+                continue
+            if not isinstance(got, list) or not got or not all(isinstance(x, str) for x in got):
+                out.append(Problem(path=here, message="this must be a list of texts from vars"))
+                continue
+            twice = next((i for i, x in enumerate(got) if x in got[:i]), None)
+            if twice is not None:
+                at = _column(defn.vars, got)
+                out.append(
+                    Problem(
+                        path=at.format(twice) if at else here,
+                        message=f"{got[twice]} is there twice",
+                        code="twice",
+                        value=got[twice],
+                    )
+                )
+
+    look(step.output_schema, f"{base}.output_schema")
+    return out
+
+
+def _column(tables: dict[str, Any], values: list[Any]) -> str | None:
+    """The column of a table of ``vars`` that holds these values.
+
+    Returns:
+        Its path with ``{}`` for the row (``vars.offices[{}].name``), or None.
+    """
+    for name, rows in tables.items():
+        if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+            continue
+        for key in {k for x in rows for k in x}:
+            if [x.get(key) for x in rows] == values:
+                return f"vars.{name}[{{}}].{key}"
+    return None
+
+
 def check(defn: WorkflowDef) -> list[Problem]:
     """The problems of a parsed definition that its types cannot catch.
 
@@ -430,7 +599,7 @@ def check(defn: WorkflowDef) -> list[Problem]:
     Returns:
         The problems (empty when it is fine).
     """
-    problems: list[Problem] = []
+    problems = _vars_problems(defn)
     steps = defn.all_steps()
     where = containers(defn)
     order = {s.id: i for i, s in enumerate(steps)}
@@ -469,6 +638,9 @@ def check(defn: WorkflowDef) -> list[Problem]:
         templated: dict[str, Any] = {}
         if isinstance(s, AgentStep):
             templated = {"input": s.input, "attachments": s.attachments}
+            if not problems or not problems[0].path.startswith("vars"):
+                # Choices of wrong options are wrong because of them: said once.
+                problems += _choice_problems(defn, s, base)
         elif isinstance(s, ToolStep):
             templated = {"arguments": s.arguments}
             if s.approval is not None:
@@ -530,6 +702,24 @@ def check(defn: WorkflowDef) -> list[Problem]:
                         message=f"an event trigger names one of {', '.join(EVENTS)}",
                     )
                 )
+        elif t.kind == "mail":
+            if not t.server:
+                problems.append(
+                    Problem(
+                        path=f"{path}.server",
+                        message="a mail trigger names the MCP server of a mailbox",
+                    )
+                )
+            if not t.folder:
+                problems.append(
+                    Problem(path=f"{path}.folder", message="a mail trigger names a folder to watch")
+                )
+            elif any(
+                (x.server, x.folder) == (t.server, t.folder)
+                for x in defn.triggers[:i]
+                if x.kind == "mail"
+            ):
+                problems.append(Problem(path=path, message="this folder is watched already"))
         elif t.kind == "webhook":
             hooks += 1
             if not t.secret_env:

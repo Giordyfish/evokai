@@ -213,6 +213,24 @@ class WorkflowRepository:
                 out.setdefault(name, {})[status] = int(n)
         return out
 
+    async def started_since(
+        self, application_id: str, workflow: str, trigger: str, since: datetime
+    ) -> int:
+        """How many runs a trigger started since a time.
+
+        Returns:
+            The count.
+        """
+        r = m.WorkflowRun
+        q = sa.select(sa.func.count()).where(
+            r.application_id == application_id,
+            r.workflow_name == workflow,
+            r.trigger == trigger,
+            r.started_at >= since,
+        )
+        async with self.db.session() as s:
+            return int((await s.execute(q)).scalar_one())
+
     async def last_runs(self, application_id: str) -> dict[str, datetime]:
         """When each workflow last started a run.
 

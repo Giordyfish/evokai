@@ -648,6 +648,30 @@ export interface paths {
         patch: operations["patch_agent_agent_v1_admin_agents__ref__patch"];
         trace?: never;
     };
+    "/agent/v1/admin/ai-use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ai Use
+         * @description Who uses which AI, and what the rules hid or refused.
+         *
+         *     Returns:
+         *         days, tools, people and groups (requests, tokens, hidden, blocked, last of each), agents
+         *         (requests, tokens, people, last), hidden (per type).
+         */
+        get: operations["ai_use_agent_v1_admin_ai_use_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/application": {
         parameters: {
             query?: never;
@@ -1797,7 +1821,9 @@ export interface paths {
          * @description The people of a gateway: one personal key each (never its secret).
          *
          *     Returns:
-         *         items: id, label, email, prefix, createdAt, lastUsedAt, revoked.
+         *         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
+         *         them alone), hides (what their requests hide, tool by tool), computers (with Evokai
+         *         Desktop).
          */
         get: operations["list_people_agent_v1_admin_gateways__gateway_id__people_get"];
         put?: never;
@@ -1843,14 +1869,17 @@ export interface paths {
         head?: never;
         /**
          * Change Person
-         * @description Change a person's name or work e-mail (operators); their key stays the same.
+         * @description Change a person's name, work e-mail or rules; their key stays the same.
+         *
+         *     Operators change the name and the e-mail, owners the rules (a part of the policy).
          *
          *     Returns:
-         *         id, label, email.
+         *         id, label, email, rules.
          *
          *     Raises:
          *         NotFound: Unknown or revoked key.
          *         Conflict: The e-mail already has another live key, on this gateway or another.
+         *         Forbidden: An operator changing the rules.
          */
         patch: operations["change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch"];
         trace?: never;
@@ -2356,7 +2385,7 @@ export interface paths {
          * @description MCP servers (secrets never leave the service).
          *
          *     Returns:
-         *         items.
+         *         items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
          */
         get: operations["list_mcp_agent_v1_admin_mcp_servers_get"];
         put?: never;
@@ -3421,6 +3450,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/workflow-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Examples
+         * @description The examples, with the application's servers that fit each of their needs.
+         *
+         *     Returns:
+         *         ``items`` (id, title and description per language, agents, triggers, needs) and ``model``,
+         *         what an agent that follows the application uses (null: one must be chosen).
+         */
+        get: operations["list_examples_agent_v1_admin_workflow_examples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/workflow-examples/{example_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create From Example
+         * @description Create an example's agents and its workflow, turned off.
+         *
+         *     Names already taken get a number. Nothing is created when something is missing.
+         *
+         *     Returns:
+         *         ``name`` (the workflow) and ``agents`` (their names).
+         *
+         *     Raises:
+         *         NotFound: No such example.
+         *         BadRequest: A need without a server that fits (``needs_server``), or no model to use
+         *             (``needs_model``).
+         */
+        post: operations["create_from_example_agent_v1_admin_workflow_examples__example_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/workflows": {
         parameters: {
             query?: never;
@@ -3486,6 +3569,29 @@ export interface paths {
          *         The decided approval.
          */
         post: operations["decide_agent_v1_admin_workflows_approvals__approval_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/workflows/approvals/{approval_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Decision
+         * @description What approving with this correction would do; nothing is decided or kept.
+         *
+         *     Returns:
+         *         ``question``, ``summary``, ``details`` and ``changes``.
+         */
+        post: operations["preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5961,6 +6067,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/workflows/approvals/{approval_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Server Preview
+         * @description What approving with this correction would do, for the application's own interface.
+         *
+         *     Returns:
+         *         ``question``, ``summary``, ``details`` and ``changes``.
+         */
+        post: operations["server_preview_agent_v1_workflows_approvals__approval_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/workflows/runs": {
         parameters: {
             query?: never;
@@ -7061,6 +7190,16 @@ export interface components {
             system?: boolean;
         };
         /**
+         * CorrectionPreviewBody
+         * @description A correction to look at before deciding.
+         */
+        CorrectionPreviewBody: {
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            } | string | null;
+        };
+        /**
          * CredentialValues
          * @description A provider's values: a non-empty value replaces, an empty one keeps, null clears.
          */
@@ -7134,6 +7273,33 @@ export interface components {
             values?: {
                 [key: string]: unknown;
             } | string | null;
+        };
+        /**
+         * DesktopRules
+         * @description What a gateway decides for the computers that join it (``evokai.gateway.desktops``).
+         */
+        DesktopRules: {
+            /**
+             * Chats
+             * @default choice
+             * @enum {string}
+             */
+            chats?: "choice" | "on" | "off";
+            /**
+             * Company
+             * @default
+             */
+            company?: string;
+            /**
+             * Pause
+             * @default true
+             */
+            pause?: boolean;
+            /**
+             * Version
+             * @default latest
+             */
+            version?: string;
         };
         /**
          * DocumentPatch
@@ -7277,6 +7443,27 @@ export interface components {
             ids?: string[] | "*";
         };
         /**
+         * FromExampleBody
+         * @description What to create an example with.
+         */
+        FromExampleBody: {
+            /**
+             * Language
+             * @default en
+             * @enum {string}
+             */
+            language?: "en" | "it";
+            /**
+             * Model
+             * @default
+             */
+            model?: string;
+            /** Servers */
+            servers?: {
+                [key: string]: string;
+            };
+        };
+        /**
          * GatewayChange
          * @description A change of a gateway (unset fields stay as they are).
          */
@@ -7291,6 +7478,7 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            desktop?: components["schemas"]["DesktopRules"] | null;
             /**
              * Force
              * @default false
@@ -7309,6 +7497,10 @@ export interface components {
             tokens_per_day?: number | null;
             /** Tokens Per Month */
             tokens_per_month?: number | null;
+            /** Tool Rules */
+            tool_rules?: {
+                [key: string]: components["schemas"]["Rules"];
+            } | null;
         };
         /**
          * GatewaySettings
@@ -7935,6 +8127,7 @@ export interface components {
             email?: string | null;
             /** Label */
             label?: string | null;
+            rules?: components["schemas"]["PersonRules"] | null;
         };
         /**
          * PersonRequest
@@ -7947,6 +8140,24 @@ export interface components {
             email?: string | null;
             /** Key Id */
             key_id?: string | null;
+        };
+        /**
+         * PersonRules
+         * @description What holds for one person.
+         */
+        PersonRules: {
+            /** Level */
+            level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Secrets */
+            secrets?: boolean | null;
+            /** Tokens Per Day */
+            tokens_per_day?: number | null;
+            /** Tokens Per Month */
+            tokens_per_month?: number | null;
+            /** Tools */
+            tools?: {
+                [key: string]: "allow" | "block";
+            } | null;
         };
         /**
          * PiiSettings
@@ -8335,6 +8546,16 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "operator" | "viewer";
+        };
+        /**
+         * Rules
+         * @description What a tool or a person changes; what is left out stays as the gateway says.
+         */
+        Rules: {
+            /** Level */
+            level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Secrets */
+            secrets?: boolean | null;
         };
         /**
          * RunAgentInput
@@ -10155,6 +10376,39 @@ export interface operations {
                 "application/json": components["schemas"]["ResourcePatch"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_use_agent_v1_admin_ai_use_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -14190,6 +14444,65 @@ export interface operations {
             };
         };
     };
+    list_examples_agent_v1_admin_workflow_examples_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    create_from_example_agent_v1_admin_workflow_examples__example_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                example_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FromExampleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_workflows_agent_v1_admin_workflows_get: {
         parameters: {
             query?: never;
@@ -14258,6 +14571,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionPreviewBody"];
             };
         };
         responses: {
@@ -17645,6 +17995,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ServerDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    server_preview_agent_v1_workflows_approvals__approval_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionPreviewBody"];
             };
         };
         responses: {

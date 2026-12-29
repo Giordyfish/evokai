@@ -2563,6 +2563,28 @@
         "title": "CopyFrom",
         "type": "object"
       },
+      "CorrectionPreviewBody": {
+        "description": "A correction to look at before deciding.",
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "title": "CorrectionPreviewBody",
+        "type": "object"
+      },
       "CredentialValues": {
         "description": "A provider's values: a non-empty value replaces, an empty one keeps, null clears.",
         "properties": {
@@ -2770,6 +2792,41 @@
           "decision"
         ],
         "title": "DecisionBody",
+        "type": "object"
+      },
+      "DesktopRules": {
+        "additionalProperties": false,
+        "description": "What a gateway decides for the computers that join it (``evokai.gateway.desktops``).",
+        "properties": {
+          "chats": {
+            "default": "choice",
+            "enum": [
+              "choice",
+              "on",
+              "off"
+            ],
+            "title": "Chats",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Company",
+            "type": "string"
+          },
+          "pause": {
+            "default": true,
+            "title": "Pause",
+            "type": "boolean"
+          },
+          "version": {
+            "default": "latest",
+            "pattern": "^(latest|hold|\\d{1,4}\\.\\d{1,4}\\.\\d{1,4})$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "title": "DesktopRules",
         "type": "object"
       },
       "DocumentPatch": {
@@ -3098,6 +3155,37 @@
         "title": "Follow",
         "type": "object"
       },
+      "FromExampleBody": {
+        "additionalProperties": false,
+        "description": "What to create an example with.",
+        "properties": {
+          "language": {
+            "default": "en",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          },
+          "servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 20,
+            "title": "Servers",
+            "type": "object"
+          }
+        },
+        "title": "FromExampleBody",
+        "type": "object"
+      },
       "GatewayChange": {
         "additionalProperties": false,
         "description": "A change of a gateway (unset fields stay as they are).",
@@ -3161,6 +3249,16 @@
               }
             ],
             "title": "Description"
+          },
+          "desktop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesktopRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "force": {
             "default": false,
@@ -3260,6 +3358,29 @@
               }
             ],
             "title": "Tokens Per Month"
+          },
+          "tool_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Rules"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Rules"
           }
         },
         "title": "GatewayChange",
@@ -4752,6 +4873,16 @@
               }
             ],
             "title": "Label"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PersonChange",
@@ -4789,6 +4920,93 @@
           }
         },
         "title": "PersonRequest",
+        "type": "object"
+      },
+      "PersonRules": {
+        "additionalProperties": false,
+        "description": "What holds for one person.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "basic",
+                  "light",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "secrets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          },
+          "tokens_per_day": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Day"
+          },
+          "tokens_per_month": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Month"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "allow",
+                    "block"
+                  ],
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          }
+        },
+        "title": "PersonRules",
         "type": "object"
       },
       "PiiSettings": {
@@ -5742,6 +5960,42 @@
           "role"
         ],
         "title": "RoleRule",
+        "type": "object"
+      },
+      "Rules": {
+        "additionalProperties": false,
+        "description": "What a tool or a person changes; what is left out stays as the gateway says.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "basic",
+                  "light",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "secrets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          }
+        },
+        "title": "Rules",
         "type": "object"
       },
       "RunAgentInput": {
@@ -9699,6 +9953,54 @@
         ]
       }
     },
+    "/agent/v1/admin/ai-use": {
+      "get": {
+        "description": "Who uses which AI, and what the rules hid or refused.\n\nReturns:\n    days, tools, people and groups (requests, tokens, hidden, blocked, last of each), agents\n    (requests, tokens, people, last), hidden (per type).",
+        "operationId": "ai_use_agent_v1_admin_ai_use_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 400,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Ai Use Agent V1 Admin Ai Use Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Use",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
     "/agent/v1/admin/application": {
       "get": {
         "description": "The application.\n\nReturns:\n    Its settings, and ``messageDefaults``: the limit messages of its locale (what applies\n    where ``messages`` has no override).\n\nRaises:\n    NotFound: Deleted meanwhile.",
@@ -12004,7 +12306,7 @@
     },
     "/agent/v1/admin/gateways/{gateway_id}/people": {
       "get": {
-        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked.",
+        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for\n    them alone), hides (what their requests hide, tool by tool), computers (with Evokai\n    Desktop).",
         "operationId": "list_people_agent_v1_admin_gateways__gateway_id__people_get",
         "parameters": [
           {
@@ -12156,7 +12458,7 @@
         ]
       },
       "patch": {
-        "description": "Change a person's name or work e-mail (operators); their key stays the same.\n\nReturns:\n    id, label, email.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.",
+        "description": "Change a person's name, work e-mail or rules; their key stays the same.\n\nOperators change the name and the e-mail, owners the rules (a part of the policy).\n\nReturns:\n    id, label, email, rules.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.\n    Forbidden: An operator changing the rules.",
         "operationId": "change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch",
         "parameters": [
           {
@@ -13413,7 +13715,7 @@
     },
     "/agent/v1/admin/mcp-servers": {
       "get": {
-        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items.",
+        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items; ``folders`` are what a mailbox connector lets a workflow watch, else null.",
         "operationId": "list_mcp_agent_v1_admin_mcp_servers_get",
         "responses": {
           "200": {
@@ -15958,6 +16260,85 @@
         ]
       }
     },
+    "/agent/v1/admin/workflow-examples": {
+      "get": {
+        "description": "The examples, with the application's servers that fit each of their needs.\n\nReturns:\n    ``items`` (id, title and description per language, agents, triggers, needs) and ``model``,\n    what an agent that follows the application uses (null: one must be chosen).",
+        "operationId": "list_examples_agent_v1_admin_workflow_examples_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Examples Agent V1 Admin Workflow Examples Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Examples",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflow-examples/{example_id}": {
+      "post": {
+        "description": "Create an example's agents and its workflow, turned off.\n\nNames already taken get a number. Nothing is created when something is missing.\n\nReturns:\n    ``name`` (the workflow) and ``agents`` (their names).\n\nRaises:\n    NotFound: No such example.\n    BadRequest: A need without a server that fits (``needs_server``), or no model to use\n        (``needs_model``).",
+        "operationId": "create_from_example_agent_v1_admin_workflow_examples__example_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "title": "Example Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromExampleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create From Example Agent V1 Admin Workflow Examples  Example Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create From Example",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/agent/v1/admin/workflows": {
       "get": {
         "description": "The application's workflows, with their runs of the last 30 days per status.\n\nReturns:\n    ``items``, ``pendingApprovals``, ``notifyAllowed`` (whether notify steps can run here).",
@@ -16102,6 +16483,61 @@
           }
         },
         "summary": "Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do; nothing is decided or kept.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Decision Agent V1 Admin Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Decision",
         "tags": [
           "workflows"
         ]
@@ -20894,6 +21330,61 @@
           }
         },
         "summary": "Server Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do, for the application's own interface.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "server_preview_agent_v1_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Server Preview Agent V1 Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Server Preview",
         "tags": [
           "workflows"
         ]

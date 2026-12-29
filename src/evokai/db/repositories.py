@@ -3675,6 +3675,9 @@ class Store:
         from evokai.channels.store import ChannelRepository
 
         self.channels = ChannelRepository(db)
+        from evokai.mailbox.store import MailRepository
+
+        self.mail = MailRepository(db)
         from evokai.capabilities.store import (
             CapabilityCredentialRepository,
             CapabilityRecordRepository,

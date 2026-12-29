@@ -24,6 +24,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/connectors-google-drive.md`: `google_drive`: Google Drive
 - `references/connectors-imap.md`: `imap`: a mailbox
 - `references/connectors-microsoft-files.md`: `microsoft_files`: SharePoint and OneDrive
+- `references/connectors-microsoft-mail.md`: `microsoft_mail`: a Microsoft 365 mailbox
 - `references/connectors-openapi.md`: `openapi`: REST APIs
 - `references/connectors-sql.md`: `sql`: SQL databases
 - `references/costs.md`: Cost governance

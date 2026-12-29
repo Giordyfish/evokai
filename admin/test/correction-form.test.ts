@@ -1,5 +1,5 @@
 /** Correcting an agent's proposal before approving: the control of each field, what changed, what is sent. */
-import { changedValues, diffValues, fieldControl, nullable, readJson, readNumber } from '../src/correction'
+import { changedValues, diffValues, fieldControl, labelsOf, nullable, readJson, readNumber } from '../src/correction'
 
 describe('fieldControl', () => {
   it('maps each schema to its control', () => {
@@ -61,5 +61,13 @@ describe('readJson', () => {
     expect(readJson('["a","c"]')).toEqual({ ok: true, value: ['a', 'c'] })
     expect(readJson('["a","c"')).toEqual({ ok: false })
     expect(readJson('')).toEqual({ ok: false })
+  })
+})
+
+describe('labelsOf', () => {
+  it('names a field as its schema does', () => {
+    const schema = { type: 'object', properties: { kind: { type: 'string', title: 'Tipo' }, x: { type: 'string' } } }
+    expect(labelsOf(schema)).toEqual({ kind: 'Tipo' })
+    expect(labelsOf(null)).toEqual({})
   })
 })

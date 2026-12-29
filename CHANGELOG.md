@@ -19,6 +19,33 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   not answer. See [New versions](docs/deployment.md#new-versions).
 - `GET` and `PUT /v1/console/updates`, `POST /v1/console/updates/install` (deployment owners); the settings
   `EVOKAI_UPDATE_CHECK`, `EVOKAI_UPDATE_RELEASES_URL`, `EVOKAI_UPDATES_DIR` and those of the updater, `EVOKAI_UPDATER_*`.
+- A workflow can start from a new message in a mailbox (`kind: mail` trigger), over IMAP or in Microsoft 365: one run per
+  message, never for mail that was there before, nothing lost or repeated over a restart. A mailbox that is down is
+  retried and shown on the workflow's page and on Health. What to do: run the migrations.
+- Connector `microsoft_mail`: a Microsoft 365 mailbox read as the application, with no person signed in.
+- `imap` and `microsoft_mail` can sort the mail with `writes: true`: file a message in a folder, flag it or give it a category,
+  forward it, save a draft reply. Folders and addresses only from the configuration (`move_to`, `forward_to`); a repeated
+  step does not forward twice; no tool sends a reply.
+- Workflow options: `vars` hold fixed values that templates read as `vars.<name>`, `vars_schema` describes them, and the
+  console shows them as a form, tables included. An agent step's `enum` may read them, and the filters `pluck` and `where`
+  read a table.
+- `enabled: false` turns a workflow off: nothing starts it but a person, from the console.
+- Console: triggers are added, changed and removed without writing the definition.
+- Console: a new workflow starts empty or from an example (a mailbox that sorts itself, a weekly summary of a table,
+  customer feedback). `GET /v1/admin/workflow-examples` lists them, `POST /v1/admin/workflow-examples/{id}` creates one with its
+  agents, turned off.
+- `POST .../approvals/{id}/preview` says what approving with some corrections would do; the console shows it while a person
+  corrects.
+
+### Changed
+
+- The question, summary and details of an approval with `edit` can read the values being approved, and follow the
+  corrections. A summary line that renders empty is left out.
+- Renaming an MCP server also changes the workflow triggers that name it.
+
+### Fixed
+
+- Console: the dialog of **Run now** had no background.
 
 ## [0.20.0] - 2026-12-29
 

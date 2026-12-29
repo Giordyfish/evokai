@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field
 from evokai import audit, renames
 from evokai.api.deps import admin_app, server_app, services
 from evokai.api.renaming import ResourcePatch, apply
+from evokai.connectors.catalog import is_mailbox
+from evokai.connectors.catalog import validate as validate_connector
 from evokai.core.errors import BadRequest, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
@@ -35,6 +37,7 @@ from evokai.sessions.limits import month_cap_usd
 from evokai.workflows import definitions as wd
 from evokai.workflows.cron import Cron, CronError
 from evokai.workflows.engine import mask_value
+from evokai.workflows.mail import watch_view
 
 admin = APIRouter(prefix="/v1/admin/workflows", tags=["workflows"])
 server = APIRouter(prefix="/v1/workflows", tags=["workflows"])
@@ -73,6 +76,13 @@ class DecisionBody(BaseModel):
     values: dict[str, Any] | str | None = None
     """With an approval whose step corrects a proposal (``edit``): the changed fields, or the whole
     text of an agent that answers text."""
+
+
+class CorrectionPreviewBody(BaseModel):
+    """A correction to look at before deciding."""
+
+    values: dict[str, Any] | str | None = None
+    """As in a decision: the changed fields, or the whole text of an agent that answers text."""
 
 
 class Decider(BaseModel):
@@ -294,6 +304,8 @@ def _triggers(defn: wd.WorkflowDef, tz: Any, now: datetime) -> list[dict[str, An
             item.update(event=t.event, agent=t.agent, status=t.status)
         elif t.kind == "webhook":
             item["secretEnv"] = t.secret_env
+        elif t.kind == "mail":
+            item.update(server=t.server, folder=t.folder, mailbox=None)
         out.append(item)
     return out
 
@@ -335,6 +347,50 @@ def _edit_field_problems(
     ]
 
 
+def _mailbox_problems(
+    server: m.McpServerRecord | None, t: wd.Trigger, path: str
+) -> list[wd.Problem]:
+    """What a mail trigger names, against the mailbox.
+
+    Returns:
+        The problems: an unknown server, one that is not a mailbox, a folder it does not share.
+    """
+    if server is None:
+        return [wd.Problem(path=f"{path}.server", message=f"unknown MCP server {t.server}")]
+    if not is_mailbox(server.connector):
+        return [wd.Problem(path=f"{path}.server", message=f"{t.server} is not a mailbox")]
+    folders = validate_connector(server.connector or "", server.config).model_dump()["folders"]
+    if t.folder not in folders:
+        return [
+            wd.Problem(
+                path=f"{path}.folder",
+                message=f"{t.server} does not share the folder {t.folder}: one of "
+                + ", ".join(folders),
+            )
+        ]
+    return []
+
+
+async def _watched(svc: Services, app: m.Application, view: dict[str, Any]) -> dict[str, Any]:
+    """A workflow's view with how the mailbox of each mail trigger is.
+
+    Returns:
+        The view.
+    """
+    mine = [t for t in view["triggers"] if t["kind"] == "mail"]
+    if mine:
+        servers = {s.name: s.id for s in await svc.store.mcp_servers.all(app.id)}
+        rows = {
+            (w.server_id, w.folder): w
+            for w in await svc.store.mail.watches(app.id)
+            if w.workflow_id == view["id"]
+        }
+        for t in mine:
+            w = rows.get((servers.get(t["server"]) or "", t["folder"]))
+            t["mailbox"] = watch_view(w) if w is not None else None
+    return view
+
+
 async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -> list[wd.Problem]:
     """Agents and MCP servers a definition names that the application lacks.
 
@@ -342,12 +398,15 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
         The problems.
     """
     agents = {r.name: r for r in await svc.store.agents.active_all(app.id)}
-    servers = {s.name for s in await svc.store.mcp_servers.all(app.id)}
+    servers = {s.name: s for s in await svc.store.mcp_servers.all(app.id)}
     out = []
     for s in defn.all_steps():
         path = wd._step_path(defn, s.id)
         if isinstance(s, wd.AgentStep):
             a = agents.get(s.agent)
+            if a is None and not defn.enabled:
+                # Turned off, it may name an agent whose first version waits for its red team run.
+                a = next(iter(await svc.store.agents.versions(app.id, s.agent)), None)
             if a is None:
                 out.append(wd.Problem(path=f"{path}.agent", message=f"unknown agent {s.agent}"))
             elif "server" not in (a.definition.get("channels") or ["browser"]):
@@ -364,6 +423,8 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
     for i, t in enumerate(defn.triggers):
         if t.kind == "event" and t.agent and t.agent not in agents:
             out.append(wd.Problem(path=f"triggers[{i}].agent", message=f"unknown agent {t.agent}"))
+        if t.kind == "mail":
+            out += _mailbox_problems(servers.get(t.server or ""), t, f"triggers[{i}]")
     return out
 
 
@@ -382,13 +443,14 @@ def summary_view(
     defn = svc.workflows.definition(rec)
     tz = svc.workflows.timezone(app, defn)
     triggers = _triggers(defn, tz, utcnow())
-    nexts = [t["nextAt"] for t in triggers if t.get("nextAt")]
+    nexts = [t["nextAt"] for t in triggers if t.get("nextAt") and defn.enabled]
     return {
         "id": rec.workflow_id,
         "name": rec.name,
         "title": defn.title,
         "description": defn.description,
         "version": rec.version,
+        "enabled": defn.enabled,
         "steps": len(defn.all_steps()),
         "kinds": sorted({s.kind for s in defn.all_steps()}),
         "triggers": triggers,
@@ -418,7 +480,9 @@ async def list_workflows(svc: Svc, a: Admin) -> dict[str, Any]:
     last = await repo.last_runs(app.id)
     return {
         "items": [
-            summary_view(svc, app, r, counts.get(r.name, {}), last.get(r.name))
+            await _watched(
+                svc, app, summary_view(svc, app, r, counts.get(r.name, {}), last.get(r.name))
+            )
             for r in await repo.active_all(app.id)
         ],
         "pendingApprovals": await repo.pending_count(app.id),
@@ -585,6 +649,18 @@ async def decide(
     return approval_view(svc, app, x, console=a.console)
 
 
+@admin.post("/approvals/{approval_id}/preview")
+async def preview_decision(
+    approval_id: str, body: CorrectionPreviewBody, svc: Svc, a: Admin
+) -> dict[str, Any]:
+    """What approving with this correction would do; nothing is decided or kept.
+
+    Returns:
+        ``question``, ``summary``, ``details`` and ``changes``.
+    """
+    return await svc.workflows.preview(a.application_id, approval_id, body.values)
+
+
 @admin.get("/{name}")
 async def get_workflow(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     """A workflow's active definition, its versions and its steps as a flow.
@@ -605,7 +681,9 @@ async def get_workflow(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     counts = await repo.counts(app.id, utcnow() - timedelta(days=30))
     last = await repo.last_runs(app.id)
     return {
-        **summary_view(svc, app, rec, counts.get(name, {}), last.get(name)),
+        **await _watched(
+            svc, app, summary_view(svc, app, rec, counts.get(name, {}), last.get(name))
+        ),
         "definition": defn.content(),
         "outline": wd.outline(defn),
         "versions": [
@@ -874,6 +952,18 @@ async def server_approvals(
             if not (x.approvers or {}).get("groups") or mine & set(x.approvers["groups"])
         ]
     return {"items": [approval_view(svc, app, x, console=a.console) for x in rows]}
+
+
+@server.post("/approvals/{approval_id}/preview")
+async def server_preview(
+    approval_id: str, body: CorrectionPreviewBody, svc: Svc, a: App
+) -> dict[str, Any]:
+    """What approving with this correction would do, for the application's own interface.
+
+    Returns:
+        ``question``, ``summary``, ``details`` and ``changes``.
+    """
+    return await svc.workflows.preview(a.application_id, approval_id, body.values)
 
 
 @server.post("/approvals/{approval_id}")

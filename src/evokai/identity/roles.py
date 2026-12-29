@@ -59,6 +59,7 @@ READ_ONLY_POSTS: frozenset[str] = frozenset({
     "/v1/console/skills/parse",
     "/v1/admin/knowledge/{name}/search",
     "/v1/admin/workflows/validate",
+    "/v1/admin/workflows/approvals/{approval_id}/preview",
     "/v1/admin/agents/{agent}/try",
     "/v1/console/assistant/session",
     "/v1/console/assistant/privacy",
