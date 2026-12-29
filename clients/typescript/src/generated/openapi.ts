@@ -2356,7 +2356,7 @@ export interface paths {
          * @description MCP servers (secrets never leave the service).
          *
          *     Returns:
-         *         items.
+         *         items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
          */
         get: operations["list_mcp_agent_v1_admin_mcp_servers_get"];
         put?: never;
@@ -3421,6 +3421,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/workflow-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Examples
+         * @description The examples, with the application's servers that fit each of their needs.
+         *
+         *     Returns:
+         *         ``items`` (id, title and description per language, agents, triggers, needs) and ``model``,
+         *         what an agent that follows the application uses (null: one must be chosen).
+         */
+        get: operations["list_examples_agent_v1_admin_workflow_examples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/workflow-examples/{example_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create From Example
+         * @description Create an example's agents and its workflow, turned off.
+         *
+         *     Names already taken get a number. Nothing is created when something is missing.
+         *
+         *     Returns:
+         *         ``name`` (the workflow) and ``agents`` (their names).
+         *
+         *     Raises:
+         *         NotFound: No such example.
+         *         BadRequest: A need without a server that fits (``needs_server``), or no model to use
+         *             (``needs_model``).
+         */
+        post: operations["create_from_example_agent_v1_admin_workflow_examples__example_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/workflows": {
         parameters: {
             query?: never;
@@ -3486,6 +3540,29 @@ export interface paths {
          *         The decided approval.
          */
         post: operations["decide_agent_v1_admin_workflows_approvals__approval_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/workflows/approvals/{approval_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Decision
+         * @description What approving with this correction would do; nothing is decided or kept.
+         *
+         *     Returns:
+         *         ``question``, ``summary``, ``details`` and ``changes``.
+         */
+        post: operations["preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5893,6 +5970,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/workflows/approvals/{approval_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Server Preview
+         * @description What approving with this correction would do, for the application's own interface.
+         *
+         *     Returns:
+         *         ``question``, ``summary``, ``details`` and ``changes``.
+         */
+        post: operations["server_preview_agent_v1_workflows_approvals__approval_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/workflows/runs": {
         parameters: {
             query?: never;
@@ -6993,6 +7093,16 @@ export interface components {
             system?: boolean;
         };
         /**
+         * CorrectionPreviewBody
+         * @description A correction to look at before deciding.
+         */
+        CorrectionPreviewBody: {
+            /** Values */
+            values?: {
+                [key: string]: unknown;
+            } | string | null;
+        };
+        /**
          * CredentialValues
          * @description A provider's values: a non-empty value replaces, an empty one keeps, null clears.
          */
@@ -7207,6 +7317,27 @@ export interface components {
              * @default *
              */
             ids?: string[] | "*";
+        };
+        /**
+         * FromExampleBody
+         * @description What to create an example with.
+         */
+        FromExampleBody: {
+            /**
+             * Language
+             * @default en
+             * @enum {string}
+             */
+            language?: "en" | "it";
+            /**
+             * Model
+             * @default
+             */
+            model?: string;
+            /** Servers */
+            servers?: {
+                [key: string]: string;
+            };
         };
         /**
          * GatewayChange
@@ -14097,6 +14228,65 @@ export interface operations {
             };
         };
     };
+    list_examples_agent_v1_admin_workflow_examples_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    create_from_example_agent_v1_admin_workflow_examples__example_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                example_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FromExampleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_workflows_agent_v1_admin_workflows_get: {
         parameters: {
             query?: never;
@@ -14165,6 +14355,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionPreviewBody"];
             };
         };
         responses: {
@@ -17460,6 +17687,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ServerDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    server_preview_agent_v1_workflows_approvals__approval_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionPreviewBody"];
             };
         };
         responses: {

@@ -2563,6 +2563,28 @@
         "title": "CopyFrom",
         "type": "object"
       },
+      "CorrectionPreviewBody": {
+        "description": "A correction to look at before deciding.",
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "title": "CorrectionPreviewBody",
+        "type": "object"
+      },
       "CredentialValues": {
         "description": "A provider's values: a non-empty value replaces, an empty one keeps, null clears.",
         "properties": {
@@ -3096,6 +3118,37 @@
           "agents"
         ],
         "title": "Follow",
+        "type": "object"
+      },
+      "FromExampleBody": {
+        "additionalProperties": false,
+        "description": "What to create an example with.",
+        "properties": {
+          "language": {
+            "default": "en",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          },
+          "servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 20,
+            "title": "Servers",
+            "type": "object"
+          }
+        },
+        "title": "FromExampleBody",
         "type": "object"
       },
       "GatewayChange": {
@@ -13340,7 +13393,7 @@
     },
     "/agent/v1/admin/mcp-servers": {
       "get": {
-        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items.",
+        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items; ``folders`` are what a mailbox connector lets a workflow watch, else null.",
         "operationId": "list_mcp_agent_v1_admin_mcp_servers_get",
         "responses": {
           "200": {
@@ -15885,6 +15938,85 @@
         ]
       }
     },
+    "/agent/v1/admin/workflow-examples": {
+      "get": {
+        "description": "The examples, with the application's servers that fit each of their needs.\n\nReturns:\n    ``items`` (id, title and description per language, agents, triggers, needs) and ``model``,\n    what an agent that follows the application uses (null: one must be chosen).",
+        "operationId": "list_examples_agent_v1_admin_workflow_examples_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Examples Agent V1 Admin Workflow Examples Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Examples",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflow-examples/{example_id}": {
+      "post": {
+        "description": "Create an example's agents and its workflow, turned off.\n\nNames already taken get a number. Nothing is created when something is missing.\n\nReturns:\n    ``name`` (the workflow) and ``agents`` (their names).\n\nRaises:\n    NotFound: No such example.\n    BadRequest: A need without a server that fits (``needs_server``), or no model to use\n        (``needs_model``).",
+        "operationId": "create_from_example_agent_v1_admin_workflow_examples__example_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "title": "Example Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromExampleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create From Example Agent V1 Admin Workflow Examples  Example Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create From Example",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/agent/v1/admin/workflows": {
       "get": {
         "description": "The application's workflows, with their runs of the last 30 days per status.\n\nReturns:\n    ``items``, ``pendingApprovals``, ``notifyAllowed`` (whether notify steps can run here).",
@@ -16029,6 +16161,61 @@
           }
         },
         "summary": "Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do; nothing is decided or kept.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Decision Agent V1 Admin Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Decision",
         "tags": [
           "workflows"
         ]
@@ -20711,6 +20898,61 @@
           }
         },
         "summary": "Server Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do, for the application's own interface.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "server_preview_agent_v1_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Server Preview Agent V1 Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Server Preview",
         "tags": [
           "workflows"
         ]
