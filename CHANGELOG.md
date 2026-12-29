@@ -66,8 +66,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - A long tool argument reduced the confirmation card to "Run <tool>" and hid what would change (#243). The label now
   stays and only its long values are shortened, saying how many characters are left out; the chat, the Playground,
   Approvals, Teams and Slack show the full text, and voice says there is more on the card. When no label can be used (a
-  missing field, no label at all) the card lists the call's arguments, with secrets hidden. Workflow approvals no longer cut
-  their lines at 500 characters, and an argument that reads a step still to run says so.
+  missing field, no label at all) the card lists the call's arguments, an emptied field (null included) as `empty`.
+  Workflow approvals no longer cut their lines at 500 characters, and an argument that reads a step still to run says so.
+- A confirmation card never shows a credential: besides keys with a known shape, the value of a field named as one
+  (`password`, `apiKey`, `otp`...) reads `[SECRET]`, at any depth. With `pii.browser` on enforce, a card that lists the
+  arguments masks identifiers and says so; the voice says neither.
+- Confirmation cards on Slack and Teams show values as plain text (a value could pass for a link or a mention), number
+  the calls when there are several, and stay within Slack's limit of blocks.
 - Two different values can no longer share a placeholder when a conversation holds thousands of them.
 - Console: on the Agents page, an agent with many skills pushed the values of its card out of it. The card keeps its
   width and shows the first three skills (and MCP servers) with how many more there are.

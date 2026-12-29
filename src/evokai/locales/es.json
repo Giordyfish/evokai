@@ -33,6 +33,8 @@
     "confirm.empty": "vacío",
     "confirm.spokenMore": "y más, visible en la tarjeta",
     "confirm.showAll": "Mostrar todo",
+    "confirm.hidden": "oculto",
+    "confirm.masked": "Los datos personales están enmascarados",
     "confirm.unknown": "aún no se conoce",
     "chart.other": "Otros",
     "channel.confirmTitle": "Antes de continuar, confirma:",

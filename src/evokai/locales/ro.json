@@ -33,6 +33,8 @@
     "confirm.empty": "gol",
     "confirm.spokenMore": "și altele, afișate pe card",
     "confirm.showAll": "Arată tot",
+    "confirm.hidden": "ascuns",
+    "confirm.masked": "Datele personale sunt mascate",
     "confirm.unknown": "încă necunoscut",
     "chart.other": "Altele",
     "channel.confirmTitle": "Înainte să continui, vă rog să confirmați:",
