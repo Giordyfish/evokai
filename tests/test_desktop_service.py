@@ -403,7 +403,7 @@ def test_the_key_is_given_only_to_this_persons_service(tmp_path: Path) -> None:
 
         do_GET = do_POST = _any
 
-        def log_message(self, *_: Any) -> None: ...
+        def log_message(self, format: str, *args: Any) -> None: ...
 
     server = HTTPServer(("127.0.0.1", 0), Stranger)
     threading.Thread(target=server.serve_forever, daemon=True).start()

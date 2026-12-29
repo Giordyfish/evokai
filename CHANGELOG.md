@@ -57,6 +57,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - Console: the dialog of **Run now** had no background.
 
+### Security
+
+- pydantic-ai 2.80 and its harness 0.80 close four advisories: a page opened by an agent's browser could reach the
+  private network, and data a tool or a client sent could make the server or the model's provider read a file it should
+  not (GHSA-7rc6-jpf2-2wcw, GHSA-h696-j8vf-685g, GHSA-985j-fggj-xw7r, GHSA-hhg5-78fg-8wp7).
+- pypdf 7 in the capability worker (GHSA-vxwm-8m4v-3m2w); wcmatch is no longer installed (GHSA-5fhc-4v76-7q52).
+
 ## [0.20.0] - 2026-12-29
 
 ### Added

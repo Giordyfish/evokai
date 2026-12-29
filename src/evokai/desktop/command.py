@@ -89,13 +89,13 @@ def link(home: Path) -> str:
     Raises:
         RuntimeError: Nothing is running.
     """
-    port = profile.read(home).get("port")
+    port = int(profile.read(home).get("port") or 0)
     base = f"http://{profile.HOST}:{port}/agent"
     try:
         key = profile.operator_key(home)
         asked = secrets.token_hex(16)
         said = str(_call(f"{base}/v1/desktop/proof?asked={asked}").get("proof"))
-        if not hmac.compare_digest(said.encode(), profile.proof(key, asked, int(port)).encode()):
+        if not hmac.compare_digest(said.encode(), profile.proof(key, asked, port).encode()):
             raise RuntimeError("Another program answers on Evokai Desktop's port.")
         code = _call(f"{base}/v1/console/login-code", key=key, post=True)["code"]
     except (OSError, ValueError, KeyError, TypeError) as e:

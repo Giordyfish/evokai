@@ -34,6 +34,9 @@ updates:
       # so newer majors would let code use APIs Node 22 lacks. Raise them with the minimum Node version.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # From 31.1 Vitest cannot read the bytes of a jsdom Blob, and the attachments' tests fail; retry with a new Vitest.
+      - dependency-name: jsdom
+        versions: [">=31.1"]
     groups:
       npm:
         patterns: ["*"]

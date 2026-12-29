@@ -246,7 +246,7 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
 async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:
     root = pc.computer.trusted[0]
     await pc.desk.put("/pause", {"paused": True, "minutes": 5})
-    assert pc.computer.url is None and pc.computer.trusted == [root]
+    assert (pc.computer.url, pc.computer.trusted) == (None, [root])
     assert pc.desk.app.state.desktop.chats.running is False
     await pc.desk.put("/pause", {"paused": False})
     assert pc.computer.url and pc.computer.trusted == [root]
@@ -301,12 +301,12 @@ def test_copilot_tool_calls_get_the_values_back_escaped() -> None:
     token = "[EMAIL_0123abcd]"
     call = {"index": 0, "id": "c1", "function": {"name": "mail", "arguments": ""}}
     parts = ['{"to": "[EMA', "IL_0123", 'abcd]"}']
-    chunks = [{"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]}]
+    chunks: list[dict[str, Any]] = [{"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]}]
     chunks += [
         {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": f}]}}]}
         for f in ({"arguments": p} for p in parts)
     ]
-    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+    chunks += [{"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}]
     raw = _sse(*chunks) + b"data: [DONE]\n\n"
     out = _through(chat_formats.COMPLETIONS, {token: 'a"b@example.com'}, raw).decode()
     got = ""

@@ -14,7 +14,13 @@ from pydantic_ai.models.test import TestModel
 
 from evokai import capabilities as caps
 from evokai.capabilities import harness
-from evokai.capabilities.catalog import ENTRIES, HOST_LOCAL, HOST_REMOTE, HOST_WORKSPACE
+from evokai.capabilities.catalog import (
+    ENTRIES,
+    HOST_LOCAL,
+    HOST_REMOTE,
+    HOST_WORKSPACE,
+    NOT_OFFERED,
+)
 from evokai.db import models as m
 from tests.conftest import Env, Tool, parse_sse, types
 
@@ -383,9 +389,11 @@ def test_every_harness_capability_is_in_the_catalog() -> None:
         if isinstance(obj, type) and issubclass(obj, AbstractCapability):
             exported.add(name)
     backends = {n for n in exported if n.endswith("Backend") or n == "BubblewrappedWorkspace"}
-    helpers = {"BenchmarkInstructions"}
+    # Parts of other capabilities, not something an agent turns on.
+    helpers = {"BenchmarkInstructions", "DelegationReports", "PlanModeGuard"}
+    assert not listed & set(NOT_OFFERED)
     listed |= {"CodeMode", "SubAgents"}  # Evokai's own subclasses: code_mode, subagents
-    assert exported - backends - helpers - listed == set()
+    assert exported - backends - helpers - listed == set(NOT_OFFERED)
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=[e.id for e in ENTRIES])

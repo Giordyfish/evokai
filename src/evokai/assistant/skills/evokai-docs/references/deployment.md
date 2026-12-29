@@ -273,7 +273,7 @@ Voice stays off until `EVOKAI_VOICE_ENABLED=true`, whatever the image: `<version
 
 The lite image leaves out the extras over 30 MB each, measured as their site-packages beyond Evokai's base: pixeltable
 (574 MB, with pyarrow, pandas and av), prompt-injection-defender-ml (186 MB, onnxruntime and numpy), playwright
-(168 MB), boxlite (115 MB), smol (93 MB), temporal (52 MB), ipython (49 MB) and daytona (38 MB). Their capabilities
+(168 MB), smol (93 MB), temporal (52 MB), ipython (49 MB) and daytona (38 MB). Their capabilities
 are listed there with `installed: false` and the reason «not in the lite image» (Permissions, Capabilities), and are
 left out of a run like any capability that is not installed. Every other extra is in both (the integrations about
 20 MB each, sharing their MCP client; e2b 27 MB; coder 27 MB; modal 26 MB; the rest smaller).

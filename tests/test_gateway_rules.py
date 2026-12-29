@@ -190,5 +190,5 @@ async def test_a_person_keeps_a_bounded_number_of_computers(gate: Gate) -> None:
 def test_a_rule_is_a_policy() -> None:
     said = rules.Rules(level="light", secrets=True).security()
     stored = SecurityPolicy.model_validate(said).stored()
-    assert stored["modes"] == said["modes"]
+    assert stored is not None and stored["modes"] == said["modes"]
     assert stored["pii"] == said["pii"]
