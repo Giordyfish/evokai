@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
 ### Added
 
 - [Evokai Desktop](docs/desktop.md): Evokai for one person on one computer (Linux, Windows, macOS), with a window, an icon
