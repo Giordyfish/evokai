@@ -36,11 +36,11 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import sqlalchemy as sa
-from jsonschema import Draft202012Validator
 from sqlalchemy.exc import IntegrityError
 
 from evokai.agents.definitions import AgentDef
 from evokai.connectors.base import reserved_env
+from evokai.core import schemas
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
@@ -397,13 +397,13 @@ class WorkflowService:
         input = {} if input is None else input
         problems = []
         if defn.input_schema is not None:
-            problems = [
-                f"{'/'.join(map(str, e.path)) or '(input)'}: {e.message}"
-                for e in sorted(
-                    Draft202012Validator(defn.input_schema).iter_errors(input),
-                    key=lambda e: list(e.path),
-                )
-            ][:10]
+            try:
+                problems = [
+                    f"{'/'.join(map(str, e.path)) or '(input)'}: {e.message}"
+                    for e in schemas.errors(defn.input_schema, input)[:10]
+                ]
+            except schemas.SchemaError as e:
+                problems = [f"(input): {e}"]
         if problems and strict:
             raise BadRequest(
                 f"The input does not match the workflow's input schema: {'; '.join(problems)}",

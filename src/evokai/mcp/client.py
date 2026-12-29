@@ -15,9 +15,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-import jsonschema
 
-from evokai.core import outbound
+from evokai.core import outbound, schemas
 from evokai.observability.logging import provider_operation
 from evokai.version import __version__
 
@@ -80,9 +79,10 @@ def output_schema(tool: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return None
     try:
-        jsonschema.Draft202012Validator.check_schema(schema)
-    except jsonschema.SchemaError:
-        log.warning("mcp_output_schema_invalid", extra={"tool": tool.get("name")})
+        schemas.check_remote(schema)
+    except schemas.SchemaError as e:
+        extra = {"tool": str(tool.get("name"))[:120], "reason": str(e)}
+        log.warning("mcp_output_schema_invalid", extra=extra)
         return None
     return schema
 
@@ -103,8 +103,10 @@ def structured_result(
         return None, None
     if schema is not None:
         try:
-            jsonschema.validate(structured, schema)
-        except jsonschema.ValidationError:
+            fits = not schemas.remote_errors(schema, structured)
+        except schemas.SchemaError:
+            fits = False
+        if not fits:
             log.warning("mcp_structured_content_invalid", extra={"tool": tool})
             return None, None
     return structured, json.dumps(structured, ensure_ascii=False)
@@ -191,18 +193,25 @@ class McpClient:
         with provider_operation("mcp", "tools/list", server=self.name) as op:
             await self.initialize()
             result = await self._rpc("tools/list") or {}
-            tools = [
-                McpTool(
-                    name=t["name"],
-                    description=t.get("description", ""),
-                    input_schema=t.get("inputSchema") or {"type": "object", "properties": {}},
-                    read_only=(t.get("annotations") or {}).get("readOnlyHint"),
-                    destructive=(t.get("annotations") or {}).get("destructiveHint"),
-                    server=self.name,
-                    output_schema=output_schema(t),
+            tools = []
+            for t in result.get("tools", []):
+                if not isinstance(t, dict) or not isinstance(t.get("name"), str):
+                    log.warning("mcp_tool_unreadable", extra={"server": self.name})
+                    continue
+                about, hints = t.get("description"), t.get("annotations")
+                hints = hints if isinstance(hints, dict) else {}
+                tools.append(
+                    McpTool(
+                        name=t["name"],
+                        description=about if isinstance(about, str) else "",
+                        input_schema=t.get("inputSchema") or {"type": "object", "properties": {}},
+                        read_only=hints.get("readOnlyHint"),
+                        destructive=hints.get("destructiveHint"),
+                        server=self.name,
+                        output_schema=output_schema(t),
+                    )
                 )
-                for t in result.get("tools", [])
-            ]
+                await asyncio.sleep(0)  # many slow schemas must not hold everybody else
             self._schemas = {t.name: t.output_schema for t in tools}
             op["tools"] = len(tools)
             return tools

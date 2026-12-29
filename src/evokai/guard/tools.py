@@ -10,16 +10,17 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
-
+from evokai.core import schemas
 from evokai.guard.config import ToolSettings
 from evokai.guard.content import host_allowed
+
+log = logging.getLogger("evokai.guard")
 
 _URL = re.compile(r"^(?:https?|ftp|wss?)://", re.I)
 _HOSTLIKE = re.compile(r"^(?:www\.[^\s/]+|(?:[a-z0-9-]+\.)+[a-z]{2,24}(?::\d+)?/)", re.I)
@@ -71,7 +72,8 @@ def needs_confirmation(name: str, settings: ToolSettings) -> bool:
 def check_args(args: dict[str, Any], schema: dict[str, Any] | None) -> ToolDecision:
     """Validate a call's arguments against the tool's input schema.
 
-    A schema that is itself invalid is not held against the call.
+    The schema comes from the tool's server: one that cannot be used (invalid, a reference to
+    another document, too slow) is not held against the call.
 
     Returns:
         The decision, with the first errors in the reason.
@@ -79,8 +81,9 @@ def check_args(args: dict[str, Any], schema: dict[str, Any] | None) -> ToolDecis
     if not schema:
         return ALLOW
     try:
-        errors = sorted(Draft202012Validator(schema).iter_errors(args), key=lambda e: list(e.path))
-    except SchemaError:
+        errors = schemas.remote_errors(schema, args)
+    except schemas.SchemaError as e:
+        log.warning("tool_schema_unusable", extra={"reason": str(e)})
         return ALLOW
     if not errors:
         return ALLOW

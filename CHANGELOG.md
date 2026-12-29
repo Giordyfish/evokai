@@ -52,6 +52,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- A JSON Schema written by an MCP server or an application no longer makes Evokai fetch an address (`$ref` to another document
+  is refused) and one of an MCP server no longer holds the process: its patterns run in linear time (RE2; one RE2 cannot run is
+  skipped) and the whole check has a time limit. References inside the schema work as before. What to do: an agent, workflow or
+  evaluation whose own schema has a `$ref` to another document must include that part under `$defs`.
+- An MCP server that lists one tool without a name no longer loses all its tools.
 - Console: the dialog of **Run now** had no background.
 
 ## [0.20.0] - 2026-12-29

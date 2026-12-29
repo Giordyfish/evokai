@@ -17,8 +17,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
-from jsonschema import Draft202012Validator, SchemaError
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
+
+from evokai.core import schemas
 
 
 class Contains(BaseModel):
@@ -60,7 +61,7 @@ class JsonSchema(BaseModel):
     @field_validator("schema_")
     @classmethod
     def _valid(cls, v: dict[str, Any]) -> dict[str, Any]:
-        Draft202012Validator.check_schema(v)
+        schemas.check(v)
         return v
 
 
@@ -128,7 +129,7 @@ def parse_checks(raw: list[dict[str, Any]]) -> list[Check]:
     """
     try:
         return CHECKS.validate_python(raw)
-    except (re.error, SchemaError) as e:
+    except re.error as e:
         raise ValueError(str(e)) from e
 
 
@@ -243,7 +244,7 @@ async def run_checks(
             case JsonSchema():
                 try:
                     value = json_in(answer)
-                    errors = list(Draft202012Validator(check.schema_).iter_errors(value))
+                    errors = schemas.errors(check.schema_, value)
                     if errors:
                         detail = "; ".join(
                             f"{'/'.join(map(str, e.path)) or '(root)'}: {e.message}"
