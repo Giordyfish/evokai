@@ -12,7 +12,7 @@ import { Icon, Switch, Tag } from '../ui'
 
 export interface InheritRowProps {
   name: ComponentChildren
-  /** The setting's id, shown as code beside the help. */
+  /** The setting's id, for whoever writes a config file: shown when the pointer rests on the name. */
   code?: string
   help?: ComponentChildren
   /** The control, showing the value that applies (a Seg, a Switch, a field). */
@@ -21,6 +21,8 @@ export interface InheritRowProps {
   source: ComponentChildren
   /** The value is this level's own choice: marks the row and offers the way back. */
   own?: boolean
+  /** The own choice changes nothing today: the row is not marked. */
+  quiet?: boolean
   /** What the level above would give, in words; shown when this level's value differs. */
   above?: ComponentChildren
   /** Goes back to inheriting. Without it (or read-only) the way back is not shown. */
@@ -40,16 +42,12 @@ export interface InheritRowProps {
 export function InheritRow(p: InheritRowProps) {
   const id = useId()
   return (
-    <div class={`inh ${p.own ? 'own' : ''} ${p.wide ? 'wide' : ''}`} role="group" aria-labelledby={`${id}-n`} aria-describedby={`${id}-s`}>
+    <div class={`inh ${p.own && !p.quiet ? 'own' : ''} ${p.wide ? 'wide' : ''}`} role="group" aria-labelledby={`${id}-n`} aria-describedby={`${id}-s`}>
       <div class="inh-t">
-        <b id={`${id}-n`}>{p.name}</b>
-        {p.help || p.code ? (
-          <small>
-            {p.code ? <code>{p.code}</code> : null}
-            {p.code && p.help ? ' · ' : null}
-            {p.help}
-          </small>
-        ) : null}
+        <b id={`${id}-n`} title={p.code}>
+          {p.name}
+        </b>
+        {p.help ? <small>{p.help}</small> : null}
       </div>
       <div class="inh-c">{p.children}</div>
       <div class="inh-s" id={`${id}-s`} aria-live="polite">
@@ -68,7 +66,7 @@ export function InheritRow(p: InheritRowProps) {
         {p.ignored ? <span class="bad">{p.ignored}</span> : null}
         {p.reason ? (
           <span class="inh-l">
-            <Icon name="lock" /> {p.reason}
+            <Icon name="lock" /> <span>{p.reason}</span>
           </span>
         ) : null}
       </div>

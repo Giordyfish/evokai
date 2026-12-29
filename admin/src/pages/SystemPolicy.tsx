@@ -1,20 +1,30 @@
 /**
- * The system policy (deployment owners): one policy for the whole deployment that can only make things stricter. A
- * minimum mode per control, a data protection profile every application must meet as well as its own, and default
- * settings used where an application sets nothing. With its versions, its tests and a copy from an application.
+ * The system settings (deployment owners): everything the whole deployment gives its applications and agents, in one
+ * place. The defaults of the agents, those of the applications, security minimums and what everyone starts from, the
+ * data protection every application must meet, and the versions of it all.
  */
 import { useMemo, useState } from 'preact/hooks'
-import { useUnsaved } from '../unsaved'
 
-import type { SecurityControl, SecurityMode } from '@client/core/types'
+import type { DataProtection, SecurityControl, SecurityMode, SecurityPolicy, SecurityView } from '@client/core/types'
+import { aboveSystem, parseSettings, withSettings } from '../agentSecurity'
 import { consoleJson, describe } from '../api'
-import { done, sparkle, toast } from '../magic'
+import { t } from '../i18n'
+import { toast } from '../magic'
 import { type PolicyContent, type PolicyTestResult, systemPolicy, testFailures } from '../policy'
+import { settingsOf } from '../security'
+import { aboveApplicationSettings, type AboveView } from '../securityFields'
+import { systemSettings } from '../settingsApi'
 import { setTitle, useConsole, useLoad } from '../state'
-import { Btn, Field, Hero, Panel, Seg, Tag, type Tone } from '../ui'
+import { Hero, Panel, Tabs } from '../ui'
+import { differs, useUnsaved } from '../unsaved'
 import { Loads } from './common'
 import { CopyPolicy, PolicyHistory, PolicyTests, TestFailures } from './PolicyTools'
-import { has, t, type TextKey } from '../i18n'
+import { PersonalDataPanel } from './PersonalData'
+import { usePreview } from './PreviewDialog'
+import { ProfileFields } from './Protection'
+import { SecurityControls } from './SecurityControls'
+import { SecuritySettings } from './SecuritySettings'
+import { SettingsBoard } from './SettingsBoard'
 
 interface SystemView {
   version: number
@@ -22,85 +32,85 @@ interface SystemView {
   effective: { modes: Record<string, SecurityMode>; settings: Record<string, unknown>; floors: Record<string, SecurityMode>; locked?: string[] }
   enabled: boolean
   controls: SecurityControl[]
+  above?: AboveView
+  piiModel?: SecurityView['piiModel']
+  piiExtraTypes?: SecurityView['piiExtraTypes']
 }
 
-const NONE = 'none'
-type Floor = typeof NONE | 'monitor' | 'enforce'
-const FLOORS: readonly Floor[] = [NONE, 'monitor', 'enforce']
-const modeTone = (m: SecurityMode): Tone => (m === 'enforce' ? 'ok' : m === 'monitor' ? 'gold' : '')
-const controlText = (kind: 'ctl' | 'ctlx', id: string, fallback: string): string => (has(`${kind}.${id}`) ? t(`${kind}.${id}` as TextKey) : fallback)
-const json = (v: unknown): string => JSON.stringify(v ?? {}, null, 2)
+const PARTS = ['agents', 'apps', 'security', 'protection', 'history'] as const
+type PartId = (typeof PARTS)[number]
+const partHref = (p: PartId): string => (p === 'agents' ? '#/policy' : `#/policy?s=${p}`)
 
-export function SystemPolicy() {
+export function SystemPolicy({ q }: { q: URLSearchParams }) {
   setTitle(t('page.systemPolicy'))
-  const load = useLoad(() => consoleJson<SystemView>('GET', '/v1/console/system-policy'), [])
-  const api = useMemo(() => systemPolicy(), [])
-  const c = useConsole()
-  const sources = c.apps.map((a) => ({ value: a.slug, label: a.name }))
+  const part = PARTS.find((p) => p === q.get('s')) ?? 'agents'
+  const find = q.get('find') ?? undefined
+  const api = useMemo(() => systemSettings(), [])
   return (
     <>
-      <Loads load={load} what={t('page.systemPolicy')}>
-        {(view) => <Editor key={view.version} view={view} onSaved={(v) => load.set(v)} />}
-      </Loads>
-      <div class="grid g2" style="margin-top:16px">
-        <PolicyHistory api={api} canEdit onChanged={load.reload} stamp={load.data?.version} />
-        <PolicyTests api={api} canEdit stamp={load.data?.version} />
-      </div>
-      <CopyPolicy api={api} sources={sources} onChanged={load.reload} />
+      <Hero title={t('page.systemPolicy')} sub={t('sys2.sub')} />
+      <Tabs label={t('page.systemPolicy')} current={part} items={PARTS.map((p) => ({ key: p, label: t(`sys2.${p}`), href: partHref(p) }))} />
+      {part === 'agents' || part === 'apps' ? (
+        <SettingsBoard
+          key={part}
+          level="system"
+          api={api}
+          scope={part === 'agents' ? 'agent' : 'application'}
+          up={{ system: null }}
+          label={t(`sys2.${part}`)}
+          find={find}
+          intro={<p class="hint">{t(part === 'agents' ? 'sys2.agentsIntro' : 'sys2.appsIntro')}</p>}
+          deps={[part]}
+        />
+      ) : (
+        <Policy part={part} />
+      )}
     </>
   )
 }
 
-function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) => void }) {
-  const security = (view.content.security ?? {}) as { mode?: SecurityMode; modes?: Record<string, SecurityMode> } & Record<string, unknown>
-  const { mode, modes: own, ...rest } = security
-  const [all, setAll] = useState<Floor>(mode && mode !== 'off' ? mode : NONE)
-  const [modes, setModes] = useState<Record<string, Floor>>(Object.fromEntries(Object.entries(own ?? {}).map(([k, v]) => [k, v === 'off' ? NONE : v])))
-  const [settings, setSettings] = useState(json(rest))
-  const [profile, setProfile] = useState(json(view.content.data_protection))
-  const [note, setNote] = useState('')
+/** The parts kept in the policy itself: security and data protection, and its versions. */
+function Policy({ part }: { part: 'security' | 'protection' | 'history' }) {
+  const load = useLoad(() => consoleJson<SystemView>('GET', '/v1/console/system-policy'), [])
+  const api = useMemo(() => systemPolicy(), [])
+  const c = useConsole()
+  if (part === 'history')
+    return (
+      <>
+        <div class="grid g2">
+          <PolicyHistory api={api} canEdit onChanged={load.reload} stamp={load.data?.version} />
+          <PolicyTests api={api} canEdit stamp={load.data?.version} />
+        </div>
+        <CopyPolicy api={api} sources={c.apps.map((a) => ({ value: a.slug, label: a.name }))} onChanged={load.reload} />
+      </>
+    )
+  return (
+    <Loads load={load} what={t('page.systemPolicy')}>
+      {(view) => <Editor key={`${part}${view.version}`} part={part} view={view} onSaved={load.set} />}
+    </Loads>
+  )
+}
+
+function Editor({ part, view, onSaved }: { part: 'security' | 'protection'; view: SystemView; onSaved: (v: SystemView) => void }) {
+  const saved = { security: (view.content.security ?? null) as SecurityPolicy | null, profile: (view.content.data_protection ?? {}) as DataProtection }
+  const [security, setSecurity] = useState(saved.security)
+  const [profile, setProfile] = useState(saved.profile)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [failures, setFailures] = useState<PolicyTestResult[] | null>(null)
-  const [opened] = useState(() => JSON.stringify({ all, modes, settings, profile }))
-  const changed = JSON.stringify({ all, modes, settings, profile }) !== opened
-  const discard = () => {
-    const o = JSON.parse(opened) as { all: Floor; modes: Record<string, Floor>; settings: string; profile: string }
-    setAll(o.all)
-    setModes(o.modes)
-    setSettings(o.settings)
-    setProfile(o.profile)
-    setError(null)
-    setFailures(null)
-  }
+  const [note, setNote] = useState<string | null>(null)
+  const preview = usePreview([])
+  const parts = () => ({
+    security: security && Object.keys(security).length ? security : null,
+    data_protection: Object.keys(profile).length ? profile : null,
+  })
 
-  const save = async (e: Event | null, force = false): Promise<boolean> => {
-    const btn = e ? (e.currentTarget as Element) : null
-    let s: Record<string, unknown>
-    let p: Record<string, unknown>
-    try {
-      s = settings.trim() ? (JSON.parse(settings) as Record<string, unknown>) : {}
-      p = profile.trim() ? (JSON.parse(profile) as Record<string, unknown>) : {}
-    } catch {
-      setError(t('sys.invalid'))
-      return false
-    }
-    const picked = Object.fromEntries(Object.entries(modes).filter(([, v]) => v !== NONE))
-    const sec = { ...s, ...(all !== NONE ? { mode: all } : {}), ...(Object.keys(picked).length ? { modes: picked } : {}) }
+  const put = async (why: string | null, force: boolean): Promise<boolean> => {
     setSaving(true)
-    setError(null)
     try {
-      const v = await consoleJson<SystemView>('PUT', '/v1/console/system-policy', {
-        security: Object.keys(sec).length ? sec : null,
-        data_protection: Object.keys(p).length ? p : null,
-        note: note.trim() || null,
-        force,
-      })
-      sparkle(btn)
-      done(btn)
+      const v = await consoleJson<SystemView>('PUT', '/v1/console/system-policy', { ...parts(), note: why, force })
       setFailures(null)
-      if (v.version !== view.version) toast(t('sys.saved'), t('sys.savedSub', { n: v.version }))
-      else toast(t('sys.nothingNew'), t('pol.version', { n: v.version }), null)
+      toast(t('sys.saved'), t('sys.savedSub', { n: v.version }))
       onSaved(v)
       return true
     } catch (err) {
@@ -112,93 +122,67 @@ function Editor({ view, onSaved }: { view: SystemView; onSaved: (v: SystemView) 
       setSaving(false)
     }
   }
-  useUnsaved(changed, { label: t('page.systemPolicy'), save: () => save(null), discard })
+  const save = async (): Promise<boolean> => {
+    setError(null)
+    try {
+      const { security: s, data_protection: d } = parts()
+      const ok = await preview.confirm(systemSettings().preview({ values: {}, ...(part === 'security' ? { security: s } : { data_protection: d }) }))
+      if (!ok) return false
+      setNote(ok.note)
+      return await put(ok.note, false)
+    } catch (err) {
+      setError(describe(err))
+      return false
+    }
+  }
+  const discard = () => {
+    setSecurity(saved.security)
+    setProfile(saved.profile)
+    setError(null)
+    setFailures(null)
+  }
+  const changed = differs(security ?? {}, saved.security ?? {}) || differs(profile, saved.profile)
+  useUnsaved(changed, { label: t(`sys2.${part}`), save, discard })
 
   return (
     <>
-      <Hero
-        title={t('page.systemPolicy')}
-        sub={t('sys.sub')}
-        actions={
-          <span style="display:flex;gap:8px;align-items:center">
-            {view.version ? <Tag>{t('pol.version', { n: view.version })}</Tag> : null}
-            <input class="in" style="max-width:240px" maxLength={500} value={note} placeholder={t('pol.note')} title={t('pol.noteHint')} onInput={(e) => setNote(e.currentTarget.value)} />
-            <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
-              {t('common.save')}
-            </Btn>
-          </span>
-        }
-      />
-      {!view.enabled ? (
-        <p class="hint" style="color:var(--s-bad);margin-bottom:12px">
-          {t('sec.guardOff')}
+      {preview.dialog}
+      {!view.enabled ? <p class="hint bad">{t('sec.guardOff')}</p> : null}
+      {error ? (
+        <p class="hint bad" role="alert">
+          {error}
         </p>
       ) : null}
-      {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
-      {failures ? <TestFailures failures={failures} busy={saving} onForce={() => void save(null, true)} /> : null}
-      <Panel
-        tour="sys-controls"
-        title={t('sec.controls')}
-        cls="flat"
-        actions={
-          <span style="display:flex;gap:8px;align-items:center">
-            <span class="hint" style="margin:0">{t('sys.everyControl')}</span>
-            <Seg options={FLOORS} value={all} onChange={setAll} labels={{ [NONE]: t('sys.none') }} />
-          </span>
-        }
-      >
-        <div class="wx">
-          <table class="tbl stack">
-            <thead>
-              <tr>
-                <th>{t('sec.control')}</th>
-                <th>{t('sys.now')}</th>
-                <th>{t('sys.minimum')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.controls.map((c) => {
-                const now = view.effective.modes[c.id] ?? c.default
-                return (
-                  <tr key={c.id}>
-                    <td>
-                      <b>{controlText('ctl', c.id, c.label)}</b>
-                      <div class="s">
-                        <code>{c.id}</code> · {t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })}
-                      </div>
-                    </td>
-                    <td>
-                      <Tag tone={modeTone(now)} dot>
-                        {now}
-                      </Tag>
-                      {now !== c.default ? <div class="s">{t('sec.defaultMode', { mode: c.default })}</div> : null}
-                    </td>
-                    <td style="white-space:nowrap">
-                      <Seg options={FLOORS} value={modes[c.id] ?? NONE} labels={{ [NONE]: t('sys.none') }} onChange={(v) => setModes({ ...modes, [c.id]: v })} />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-      <div class="grid g2">
-        <Panel title={t('sys.defaults')}>
-          <Field label={t('sec.policySettings')} hint={t('sys.defaultsHint')}>
-            <textarea class="in" value={settings} spellcheck={false} onInput={(e) => setSettings(e.currentTarget.value)} />
-          </Field>
-          <details>
-            <summary class="hint">{t('sec.appliesNow')}</summary>
-            <pre class="mono" style="white-space:pre-wrap;font-size:12px">{JSON.stringify(view.effective.settings, null, 2)}</pre>
-          </details>
-        </Panel>
+      {failures ? <TestFailures failures={failures} busy={saving} onForce={() => void put(note, true)} /> : null}
+      {part === 'security' ? (
+        <>
+          <Panel tour="sys-controls" title={t('sec.controls')}>
+            <p class="hint">{t('sys2.controlsHint')}</p>
+            <SecurityControls controls={view.controls} up={aboveSystem(view.controls)} policy={security} onChange={setSecurity} level="system" locks={{}} labels={{ off: t('sys.none') }} />
+          </Panel>
+          <PersonalDataPanel
+            json={JSON.stringify(settingsOf(security ?? {}))}
+            setJson={(v) => setSecurity(withSettings(security, parseSettings(v) ?? {}))}
+            now={view.effective.settings}
+            extraTypes={view.piiExtraTypes ?? []}
+            localModel={view.piiModel}
+          />
+          <Panel title={t('sys2.start')}>
+            <p class="hint">{t('sys2.startHint')}</p>
+            <SecuritySettings
+              value={settingsOf(security ?? {})}
+              onChange={(v) => setSecurity(withSettings(security, v))}
+              above={aboveApplicationSettings(view.above)}
+              level="system"
+            />
+          </Panel>
+        </>
+      ) : (
         <Panel title={t('sys.protection')}>
-          <Field label={t('sys.protection')} hint={t('sys.protectionHint')}>
-            <textarea class="in" value={profile} spellcheck={false} onInput={(e) => setProfile(e.currentTarget.value)} />
-          </Field>
+          <p class="hint">{t('sys2.protectionHint')}</p>
+          <ProfileFields value={profile} onChange={setProfile} />
         </Panel>
-      </div>
+      )}
     </>
   )
 }

@@ -52,7 +52,7 @@ export const TOURS: Tour[] = [
   {
     id: 'security',
     steps: [
-      { id: 'system', route: '/policy', target: 'sys-controls', needs: ['owner'] },
+      { id: 'system', route: '/policy?s=security', target: 'sys-controls', needs: ['owner'] },
       { id: 'modes', route: '/apps/{app}/security', target: 'sec-controls' },
       { id: 'versions', route: '/apps/{app}/security', target: 'policy-history' },
       { id: 'tests', route: '/apps/{app}/security', target: 'policy-tests' },

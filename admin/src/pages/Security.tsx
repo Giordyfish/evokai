@@ -8,7 +8,6 @@ import { useMemo, useState } from 'preact/hooks'
 import { useUnsaved } from '../unsaved'
 
 import type {
-  Application,
   ConsoleApplication,
   SecurityEvent,
   SecurityEventQuery,
@@ -18,7 +17,7 @@ import type {
 } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { GATEWAY_CONTROLS } from '../gateway'
-import { aboveAgent, aboveApplication, type Inherited, locksOf, sameJson, summarise, systemLocks } from '../agentSecurity'
+import { aboveAgent, aboveApplication, type Inherited, locksOf, parseSettings, sameJson, summarise, systemLocks } from '../agentSecurity'
 import { appPolicy, type PolicyTestResult, testFailures } from '../policy'
 import { CopyPolicy, PolicyHistory, PolicyTests, TestFailures } from './PolicyTools'
 import {
@@ -38,14 +37,19 @@ import {
   withGatewayAction,
 } from '../security'
 import { ago, csv, dateTime, download } from '../format'
-import { DEFAULT_MIN_SCORE, GATE_MODES, type GateMode } from '../redteam'
 import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, setTitle, useConsole, useLoad } from '../state'
-import { Bar, Btn, Field, Hero, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { Bar, Btn, Field, Hero, Panel, ReadOnly, Seg, Switch, Tag, type Tone } from '../ui'
 import { SecuritySummary } from './AgentSecurity'
 import { Loads } from './common'
 import { PersonalDataPanel } from './PersonalData'
+import { usePreview } from './PreviewDialog'
 import { controlText, modeTone, SecurityControls } from './SecurityControls'
+import { SecuritySettings } from './SecuritySettings'
+import { systemUp } from './SettingRow'
+import { SettingsPanel } from './SettingsBoard'
+import { aboveApplicationSettings } from '../securityFields'
+import { appSettings } from '../settingsApi'
 import { has, num, t, tn, type TextKey } from '../i18n'
 
 /** A classifier choice as people read it (terms of art such as Bedrock Guardrails stay as they are). */
@@ -55,6 +59,8 @@ const actionTone = (a: string): Tone => (a === 'blocked' ? 'bad' : a === 'logged
 const sevTone = (s: string): Tone => (s === 'high' ? 'bad' : s === 'medium' ? 'warn' : '')
 const ACTIONS = ['blocked', 'redacted', 'removed', 'tokenized', 'logged'] as const
 const SEVERITIES = ['high', 'medium', 'low'] as const
+/** The settings no gateway check reads. */
+const GATEWAY_SKIPS = ['injection.classifier', 'moderation', 'scope', 'links', 'tools', 'untrusted', 'input.max_run', 'abuse.max_turns', 'abuse.runs']
 /** An event's action or severity in the console's language (unknown values as the service sent them). */
 const actionLabel = (a: string): string => ((ACTIONS as readonly string[]).includes(a) ? t(`sec.a.${a}` as TextKey) : a)
 const sevLabel = (s: string): string => ((SEVERITIES as readonly string[]).includes(s) ? t(`sec.s.${s}` as TextKey) : s)
@@ -65,6 +71,7 @@ export function Security({ app }: { app: ConsoleApplication }) {
   const c = useConsole()
   const load = useLoad(() => api.admin.security.get(), [app.id])
   const policy = useMemo(() => appPolicy(app.id), [app.id])
+  const inherits = useLoad(() => appSettings(app.id).get(), [app.id])
   const owner = app.role === 'owner'
   // What this person may copy from: the system policy (deployment owners) and the other applications they see.
   // A slug never starts with '*': the system policy's entry cannot be taken for an application.
@@ -82,95 +89,26 @@ export function Security({ app }: { app: ConsoleApplication }) {
         <PolicyTests api={policy} canEdit={owner} stamp={load.data?.version} />
       </div>
       {owner ? <CopyPolicy api={policy} sources={sources} onChanged={load.reload} /> : null}
-      <RedTeamGate app={app} />
+      <div style="margin-top:16px">
+        <Loads load={inherits} what={t('what.application')}>
+          {(view) => (
+            <SettingsPanel
+              level="application"
+              api={appSettings(app.id)}
+              view={view}
+              onView={inherits.set}
+              up={{ system: systemUp(c.me, 'apps') }}
+              readOnly={!owner}
+              ids={['redteam_gate', 'redteam_min_score', 'redteam_on_save']}
+              title={t('sec.rt.title')}
+              hint={owner ? t('sec.rt.sub') : `${t('sec.rt.sub')} ${t('sec.rt.ownerOnly')}`}
+              label={t('sec.rt.title')}
+            />
+          )}
+        </Loads>
+      </div>
       <Events app={app} />
     </>
-  )
-}
-
-/**
- * The red team gate (owner): what happens when a saved version scores below the minimum (`off` nothing, `monitor` a
- * warning, `enforce` the version waits and is held back), the minimum score, and whether every saved version is attacked.
- */
-function RedTeamGate({ app }: { app: ConsoleApplication }) {
-  const load = useLoad(() => forApp(app.id).admin.application.get(), [app.id])
-  return (
-    <Loads load={load} what={t('what.application')}>
-      {(a) => <GateForm key={`${a.redteam_gate}/${a.redteam_min_score}/${a.redteam_on_save}`} app={app} a={a} reload={load.reload} />}
-    </Loads>
-  )
-}
-
-function GateForm({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
-  const owner = app.role === 'owner'
-  const [mode, setMode] = useState<GateMode>(a.redteam_gate ?? 'off')
-  const [min, setMin] = useState(String(a.redteam_min_score ?? DEFAULT_MIN_SCORE))
-  const [onSave, setOnSave] = useState(a.redteam_on_save !== false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
-    const score = Number(min.replace(',', '.'))
-    if (min.trim() === '' || Number.isNaN(score) || score < 0 || score > 100) return setError(t('sec.rt.minRange'))
-    setBusy(true)
-    setError(null)
-    try {
-      await forApp(app.id).admin.application.patch({ redteam_gate: mode, redteam_min_score: score, redteam_on_save: onSave })
-      sparkle(btn)
-      done(btn)
-      toast(t('sec.rt.saved'), t(`sec.rt.m.${mode}`))
-      await reload()
-    } catch (err) {
-      setError(describe(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Panel
-      style="margin-top:16px"
-      title={
-        <>
-          {t('sec.rt.title')} <Tag tone={modeTone(a.redteam_gate ?? 'off')} dot>{a.redteam_gate ?? 'off'}</Tag>
-        </>
-      }
-      actions={
-        owner ? (
-          <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
-            {t('common.save')}
-          </Btn>
-        ) : null
-      }
-    >
-      <p class="hint" style="margin:0 0 12px">
-        {t('sec.rt.sub')}
-      </p>
-      {!owner ? <p class="hint">{t('sec.rt.ownerOnly')}</p> : null}
-      {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
-      <div class="grid g2" style="gap:0 14px">
-        <Field label={t('sec.rt.mode')}>
-          <Seg options={GATE_MODES} value={mode} onChange={setMode} disabled={!owner} />
-          <ul class="opts">
-            {GATE_MODES.map((m) => (
-              <li key={m} aria-current={m === mode ? 'true' : undefined}>
-                <code>{m}</code> {t(`sec.rt.m.${m}`)}
-              </li>
-            ))}
-          </ul>
-        </Field>
-        <div>
-          <Field label={t('sec.rt.min')} id="rt-min" hint={t('sec.rt.minHint', { n: DEFAULT_MIN_SCORE })}>
-            <div class="affix">
-              <input id="rt-min" class="in num" inputMode="decimal" value={min} disabled={!owner} onInput={(e) => setMin(e.currentTarget.value)} />
-              <span>/100</span>
-            </div>
-          </Field>
-          <Field label={t('sec.rt.onSave')} hint={t('sec.rt.onSaveHint')}>
-            <Switch on={onSave} disabled={!owner} onChange={setOnSave} label={t(onSave ? 'sec.rt.onSaveOn' : 'sec.rt.onSaveOff')} />
-          </Field>
-        </div>
-      </div>
-    </Panel>
   )
 }
 
@@ -210,8 +148,11 @@ export function Policy({
     setFailures(null)
   }
 
+  const preview = usePreview([])
+
   const save = async (e: Event | null, force = false): Promise<boolean> => {
     const btn = e ? (e.currentTarget as Element) : null
+    let why = note.trim()
     let settings: Record<string, unknown>
     try {
       settings = json.trim() ? (JSON.parse(json) as Record<string, unknown>) : {}
@@ -219,15 +160,27 @@ export function Policy({
       setError(t('sec.settingsInvalid'))
       return false
     }
-    setSaving(true)
     setError(null)
+    const next = policyFrom(chosen?.mode ?? INHERIT, chosen?.modes ?? {}, settings, locksOf(chosen))
+    if (!gateway && !force) {
+      try {
+        const ok = await preview.confirm(appSettings(app.id).preview({ values: {}, security: next }))
+        if (!ok) return false
+        why = ok.note ?? why
+        setNote(why)
+      } catch (err) {
+        setError(describe(err))
+        return false
+      }
+    }
+    setSaving(true)
     try {
       // A save is a new version of the policy: the note goes with it; force saves although policy tests fail.
       const q = new URLSearchParams()
-      if (note.trim()) q.set('note', note.trim())
+      if (why) q.set('note', why)
       if (force) q.set('force', 'true')
       const query = q.toString()
-      const v = await adminJson<SecurityView>(app.id, 'PUT', `/v1/admin/security${query ? `?${query}` : ''}`, policyFrom(chosen?.mode ?? INHERIT, chosen?.modes ?? {}, settings, locksOf(chosen)))
+      const v = await adminJson<SecurityView>(app.id, 'PUT', `/v1/admin/security${query ? `?${query}` : ''}`, next)
       sparkle(btn)
       done(btn)
       setFailures(null)
@@ -255,13 +208,14 @@ export function Policy({
         sub={gateway ? t('gw.policySub') : t('sec.sub')}
         actions={
           <span style="display:flex;gap:8px;align-items:center">
-            <input class="in" style="max-width:240px" maxLength={500} value={note} placeholder={t('pol.note')} title={t('pol.noteHint')} onInput={(e) => setNote(e.currentTarget.value)} />
+            {gateway ? <input class="in" style="max-width:240px" maxLength={500} value={note} placeholder={t('pol.note')} title={t('pol.noteHint')} onInput={(e) => setNote(e.currentTarget.value)} /> : null}
             <Btn kind="pri" check busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
               {t('common.save')}
             </Btn>
           </span>
         }
       />
+      {preview.dialog}
       {failures ? <TestFailures failures={failures} busy={saving} onForce={() => void save(null, true)} /> : null}
       {!view.enabled ? (
         <p class="hint" style="color:var(--s-bad);margin-bottom:12px">
@@ -277,11 +231,15 @@ export function Policy({
           policy={chosen}
           onChange={setChosen}
           level="application"
-          readOnly={app.role === 'viewer'}
+          readOnly={app.role !== 'owner'}
           locks={gateway ? undefined : { above: systemLocks(view) }}
         />
       </Panel>
-      {gateway ? null : <ClassifierPanel view={view} json={json} setJson={setJson} />}
+      {gateway ? null : (
+        <ReadOnly when={app.role !== 'owner'}>
+          <ClassifierPanel view={view} json={json} setJson={setJson} />
+        </ReadOnly>
+      )}
       {gateway ? null : (
         <PersonalDataPanel
           json={json}
@@ -290,18 +248,21 @@ export function Policy({
           mode={below.modes['pii.model']}
           extraTypes={view.piiExtraTypes ?? []}
           localModel={view.piiModel}
+          readOnly={app.role !== 'owner'}
         />
       )}
-      <div class="grid g2">
-        <Panel title={t('sec.settings')}>
-          <Field label={t('sec.policySettings')} hint={t('sec.policySettingsHint')}>
-            <textarea class="in" value={json} spellcheck={false} onInput={(e) => setJson(e.currentTarget.value)} />
-          </Field>
-          <details>
-            <summary class="hint">{t('sec.appliesNow')}</summary>
-            <pre class="mono" style="white-space:pre-wrap;font-size:12px">{JSON.stringify(view.effective.settings, null, 2)}</pre>
-          </details>
-        </Panel>
+      <Panel title={t('sec.settings')}>
+        <p class="hint">{t(gateway ? 'sec.settingsHintGateway' : 'sec.settingsHint')}</p>
+        <SecuritySettings
+          value={parseSettings(json) ?? {}}
+          onChange={(v) => setJson(JSON.stringify(v, null, 2))}
+          above={aboveApplicationSettings(view.above)}
+          level="application"
+          disabled={app.role !== 'owner'}
+          skip={gateway ? GATEWAY_SKIPS : ['injection.classifier']}
+        />
+      </Panel>
+      <div class={gateway ? undefined : 'sec-agents'}>
         {gateway ? (
           <Panel title={t('gw.checksTitle')}>
             <p class="hint">{t('gw.checksText')}</p>

@@ -792,6 +792,21 @@ def _held(
     return out, ignored
 
 
+def settings_above(system: dict[str, Any] | SecurityPolicy | None = None) -> dict[str, Any]:
+    """The settings an application has without its own, and who gives each.
+
+    Returns:
+        settings (the defaults under the system policy's), and sources: ``system`` for each path
+        (``tools.deny``) the system policy sets; every other one is Evokai's default.
+    """
+    not_settings = {"mode", "modes", "locked"}
+    given = parse(system).model_dump(exclude_none=True, exclude=not_settings)
+    merged = _merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), given)
+    settings = SecurityPolicy.model_validate(merged).model_dump(mode="json", exclude=not_settings)
+    sources = {f"{group}.{key}": "system" for group, values in given.items() for key in values}
+    return {"settings": settings, "sources": sources}
+
+
 def _asked(policy: SecurityPolicy, control: str) -> Mode | None:
     return (policy.modes or {}).get(control) or policy.mode
 

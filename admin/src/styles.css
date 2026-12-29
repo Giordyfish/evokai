@@ -810,7 +810,7 @@ textarea.in.corr-json{min-height:96px}
 :root[data-motion=reduce] .tour-bar i{transition:none}
 @media (max-width:640px){
   .guidesbtn span{display:none}
-  .tour-invite{flex-wrap:wrap}
+  .tour-invite{flex-wrap:wrap}.tour-invite>div:not(.x){flex:1 1 calc(100% - 40px)}
   .tour-card.centred{left:16px;right:16px;top:auto;bottom:16px;width:auto;transform:none}
 }
 /* names and descriptions (pages/Naming.tsx) */

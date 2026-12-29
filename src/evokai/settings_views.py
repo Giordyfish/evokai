@@ -272,8 +272,11 @@ def system_view(svc: Any) -> dict[str, Any]:
     """What the system sets for every application and agent.
 
     Returns:
-        version (of the system policy), locked, items, and no agents.
+        version (of the system policy), locked, items, no agents, and models (the known ones
+        this deployment allows, to choose from).
     """
+    from evokai.llm.prices import known_models
+
     lv = inheritance.system()
     shown = _shown(svc, set_ids={*lv.values, *lv.locked}, system=True)
     return {
@@ -281,6 +284,7 @@ def system_view(svc: Any) -> dict[str, Any]:
         "locked": sorted(lv.locked),
         "items": [item_view(s) for s in shown],
         "agents": [],
+        "models": [n for n in known_models() if svc.catalog.allowed(n)],
     }
 
 

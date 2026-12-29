@@ -39,6 +39,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Changed
 
+- Console: one row for every setting that goes down from the system to applications and agents, the same at each level:
+  the value that applies, where it comes from, the way back to inheriting and the lock with what it means.
+  **System settings** replaces the JSON boxes of the System policy page; an application has a **For the agents** page; an
+  agent's page has **Own choices**, with what changes from its application and the way to follow it again. A new agent
+  starts by following its application in everything. Capabilities, security, model and data protection settings are
+  forms, with the JSON under Advanced.
+- Console: before a change of the system or of an application is saved, a preview lists the applications and the agents
+  that change, before and after.
+- Console: who may not change a page sees its forms disabled instead of being refused on saving.
+- `GET /v1/admin/security` and `GET /v1/console/system-policy` give `above`: the security settings that would apply
+  without the level's own policy, and who gives each.
 - Console: the Agents panel of an application's Security page lists what really differs for each agent and links to the
   agent's Security section, instead of a JSON box.
 - Console: the capabilities that add a check (`input_guardrail`, `tool_guardrail`, `prompt_injection_defender`,

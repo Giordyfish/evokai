@@ -174,6 +174,17 @@ def offered(capability: str, deployment: list[str]) -> bool:
 
 
 @cache
+def _has_class(value: Any) -> bool:
+    """Whether an argument's default names Python classes (exceptions to handle): no JSON value.
+
+    Returns:
+        True when it does, at any depth.
+    """
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_class(v) for v in value)
+    return isinstance(value, type)
+
+
 def schema(capability: str) -> dict[str, Any]:
     """The JSON Schema of its settings: the constructor's arguments that are plain values.
 
@@ -211,7 +222,7 @@ def schema(capability: str) -> dict[str, Any]:
         except Exception as e:
             log.debug("capability_setting_skipped", extra={"setting": p.name, "error": str(e)[:80]})
             continue
-        if _has_callable(prop):
+        if _has_callable(prop) or (p.default is not p.empty and _has_class(p.default)):
             continue
         if p.default is not p.empty and _plain(p.default):
             prop["default"] = p.default

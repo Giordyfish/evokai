@@ -1,17 +1,24 @@
 /**
  * The Security section of an agent: the controls with what applies to it and its own choices, the safety capabilities
- * that add to them, and its settings as JSON. It edits `security` (and `capabilities`) of the agent's draft: a save is
+ * that add to them, and its settings. It edits `security` (and `capabilities`) of the agent's draft: a save is
  * a new version of the agent, like any other change.
  */
-import type { ComponentChildren } from 'preact'
-
 import type { AgentDef, GrantView, SecurityPolicy, SecurityView } from '@client/core/types'
-import { type AgentSummary, idleSettings, inheritedOf, parseSettings, summarise, withSettings } from '../agentSecurity'
+import { type AgentSummary, idleSettings, inheritedOf, parseSettings, resolveControl, summarise, withSettings } from '../agentSecurity'
 import { t, tn } from '../i18n'
+import { aboveAgentSettings } from '../securityFields'
 import { appHref } from '../state'
-import { Btn, Field, Panel, Tag } from '../ui'
+import { Btn, Panel, Tag } from '../ui'
+import type { AgentCtx } from './AgentSettings'
 import { CapabilityRows } from './CapabilityRows'
+import { PersonalDataPanel } from './PersonalData'
 import { SecurityControls } from './SecurityControls'
+import { SecuritySettings } from './SecuritySettings'
+
+type Json = Record<string, unknown>
+const part = (o: Json, key: string): Json => (o[key] && typeof o[key] === 'object' ? (o[key] as Json) : {})
+/** The application's settings with the agent's own choices on personal data on top. */
+const withOwnPii = (app: Json, own: Json): Json => ({ ...app, pii: { ...part(app, 'pii'), model: { ...part(part(app, 'pii'), 'model'), ...part(part(own, 'pii'), 'model') } } })
 
 /** How an agent stands against its application, in a line. */
 export function SecuritySummary({ sum }: { sum: AgentSummary }) {
@@ -34,16 +41,16 @@ export function AgentSecurity(p: {
   grants: GrantView
   draft: AgentDef
   set: (patch: Partial<AgentDef>) => void
-  /** The agent's settings as typed (the editor keeps them: a change of section must not lose a half-written JSON). */
+  /** The agent's settings as JSON text. */
   text: string
   setText: (v: string) => void
   canEdit: boolean
-  /** Shown in place of the switch of a capability the application may not use. */
-  locked: ComponentChildren
+  /** What the capability rows share with the rest of the editor. */
+  ctx: AgentCtx
 }) {
   const policy = (p.draft.security ?? null) as SecurityPolicy | null
   const put = (security: SecurityPolicy | null) => p.set({ security: security as AgentDef['security'] })
-  /** The settings as text: the one source of what is saved for them, whoever edits it (the JSON box, a form). */
+  /** The settings as text: the one source of what is saved for them, whichever form edits it. */
   const edit = (text: string) => {
     p.setText(text)
     const parsed = parseSettings(text)
@@ -77,26 +84,22 @@ export function AgentSecurity(p: {
       </Panel>
       <Panel title={t('asec.caps')}>
         <p class="hint">{t('asec.capsHint')}</p>
-        <CapabilityRows view={p.grants} draft={p.draft} set={p.set} safety locked={p.locked} disabled={!p.canEdit} none={t('asec.capsNone')} />
+        <CapabilityRows view={p.grants} ctx={p.ctx} safety none={t('asec.capsNone')} />
       </Panel>
+      <PersonalDataPanel
+        json={p.text}
+        setJson={edit}
+        now={withOwnPii(p.view.effective.settings, parseSettings(p.text) ?? {})}
+        inherited={p.view.effective.settings}
+        mode={resolveControl('pii.model', up, policy).mode}
+        extraTypes={p.view.piiExtraTypes ?? []}
+        localModel={p.view.piiModel}
+        readOnly={!p.canEdit}
+      />
       <Panel title={t('asec.settings')}>
         {idle.length ? <p class="hint bad">{t('asec.idle', { settings: idle.join(', ') })}</p> : null}
-        <Field id="asec-json" label={t('asec.settingsLabel')} hint={t('asec.settingsHint')} error={parseSettings(p.text) === null ? t('sec.settingsInvalid') : null}>
-          <textarea
-            id="asec-json"
-            class="in mono"
-            spellcheck={false}
-            style="min-height:120px"
-            readOnly={!p.canEdit}
-            placeholder="{}"
-            value={p.text}
-            onInput={(e) => edit(e.currentTarget.value)}
-          />
-        </Field>
-        <details>
-          <summary class="hint">{t('asec.appSettings')}</summary>
-          <pre class="mono" style="white-space:pre-wrap;font-size:12px">{JSON.stringify(p.view.effective.settings, null, 2)}</pre>
-        </details>
+        <p class="hint">{t('asec.settingsHint')}</p>
+        <SecuritySettings value={parseSettings(p.text) ?? {}} onChange={(v) => edit(JSON.stringify(v, null, 2))} above={aboveAgentSettings(p.view.effective.settings, p.view.policy as Json, p.view.above)} level="agent" disabled={!p.canEdit} />
       </Panel>
     </>
   )

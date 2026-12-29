@@ -42,6 +42,16 @@ export function grantedModels(view: GrantView): Array<{ name: string; level: Mod
     .filter((x) => x.level !== 'off')
 }
 
+/** A model as an agent names it: Bedrock is the provider an id without one means. */
+const modelId = (n: string): string => (n.startsWith('bedrock:') ? n.slice(8) : n)
+/** The models a form offers: those allowed as first choice, and those allowed at least as fallback. */
+export function modelChoices(view: GrantView): { models: string[]; fallbacks: string[] } {
+  const all = grantedModels(view)
+  return { models: all.filter((x) => x.level === 'any').map((x) => modelId(x.name)), fallbacks: all.map((x) => modelId(x.name)) }
+}
+/** The same for the names of a list with no permissions (the whole deployment's). */
+export const modelIds = (names: string[]): string[] => names.map(modelId)
+
 const flag = (item: GrantItem | undefined, fallback = true): boolean => (item ? item.value !== false : fallback)
 
 export const serverGranted = (view: GrantView, server: string): boolean =>

@@ -42,7 +42,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from evokai import inheritance
 from evokai.core import changes
 from evokai.core.errors import BadRequest, Conflict
-from evokai.guard.config import Effective, SecurityPolicy, resolve
+from evokai.guard.config import Effective, SecurityPolicy, resolve, settings_above
 from evokai.inheritance import SettingsPart
 from evokai.protection import DataProtection
 
@@ -574,11 +574,13 @@ def system_view(guard: Any) -> dict[str, Any]:
     """The system policy and what an application that sets nothing gets, for the console.
 
     Returns:
-        version, content, effective (modes, settings, floors, sources, locked).
+        version, content, effective (modes, settings, floors, sources, locked) and above (the
+        settings the system has without its own: Evokai's defaults).
     """
     sp = system()
     return {
         "version": sp.version,
         "content": sp.content().stored(),
         "effective": effective(guard, SYSTEM, sp.security).view(),
+        "above": settings_above(),
     }

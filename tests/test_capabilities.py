@@ -643,3 +643,11 @@ def test_the_console_says_every_capability_in_english_and_italian() -> None:
         assert missing == [], f"{lang}.ts has no description for {missing}"
         missing = [e.id for e in ENTRIES if e.wiring and f'"capw.{e.id}":' not in text]
         assert missing == [], f"{lang}.ts has no wiring text for {missing}"
+
+
+def test_every_schema_is_json():
+    """An argument whose default names exception classes has no JSON value: it is left out."""
+    import json
+
+    for entry in ENTRIES:
+        json.dumps(caps.schema(entry.id))

@@ -473,3 +473,16 @@ def test_the_reference_lists_every_setting() -> None:
     from scripts import inheritance_docs
 
     assert inheritance_docs.current(), "run: python scripts/inheritance_docs.py"
+
+
+def test_the_console_has_words_for_every_setting():
+    """Every setting has a name and a help in both languages (without, its id would show)."""
+    from pathlib import Path
+
+    from evokai.inheritance import _DECLARED
+
+    root = Path(__file__).parents[1] / "admin/src/i18n"
+    for lang in ("en", "it"):
+        text = (root / f"settings.{lang}.ts").read_text(encoding="utf-8")
+        wanted = [k for s in _DECLARED for k in (f"set.{s.id}", f"set.{s.id}.help")]
+        assert [k for k in wanted if f'"{k}":' not in text] == [], lang

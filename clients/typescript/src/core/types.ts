@@ -1424,6 +1424,8 @@ export interface SecurityView {
     sources?: Record<string, Exclude<SecuritySource, 'agent'>>
     locked?: string[]
   }
+  /** The settings the application has without its own; `sources`: the paths (`tools.deny`) the system gives, the others are defaults. */
+  above?: { settings: Record<string, unknown>; sources: Record<string, 'system'> }
   /** The number of the application's current policy version (security and data protection together). */
   version?: number
   controls: SecurityControl[]

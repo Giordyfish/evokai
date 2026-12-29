@@ -143,6 +143,23 @@ Notes:
 - A new application takes the privacy defaults (retention, memory) only for what the system does not set.
 - The gateways follow `security_event_ttl_days` and `audit_ttl_days`.
 
+## In the console
+
+| Level | Where |
+| --- | --- |
+| System | **Administration**, **System settings**: for the agents, for the applications, security, data protection, versions and tests |
+| Application | **Settings**, **For the agents**: the values for its agents, and what it takes from the system. **Limits**, **Privacy**, **Security** and **Permissions** keep their own settings |
+| Agent | the sections of its page, and **Own choices**: what changes from the application |
+
+- Every setting is one row: its name, the value that applies, where it comes from, the way back to inheriting and, on the
+  system and the application, the lock with what it means. The id of a setting is in the tooltip of its name.
+- Saving the system or an application shows first which applications and agents change, before and after.
+- An agent goes back to following the application for one setting, a section or everything, with the same preview. The
+  change is saved with the agent, as a new version.
+- A new agent follows its application in everything.
+- **Go to** (Ctrl K) and the search of each page find a setting by name or id; a filter shows only what was changed at
+  that level.
+
 ## API
 
 | Route | Role | What it does |

@@ -20,6 +20,7 @@ export function PersonalDataPanel({
   mode,
   extraTypes,
   localModel,
+  readOnly,
 }: {
   /** The settings JSON of this scope, and its setter. */
   json: string
@@ -32,6 +33,8 @@ export function PersonalDataPanel({
   mode?: SecurityMode
   extraTypes: SecurityPiiType[]
   localModel?: SecurityView['piiModel']
+  /** Everything is shown, nothing can be changed. */
+  readOnly?: boolean
 }) {
   const current = piiModelIn(json)
   const applies = piiModelOf(now)
@@ -69,56 +72,58 @@ export function PersonalDataPanel({
       <p class="hint" style="margin-bottom:14px">
         {t('sec.pii.sub')}
       </p>
-      <Field label={t('sec.pii.level')} hint={t(`sec.pii.d.${level}`)}>
-        <Seg options={[UNSET, ...PII_LEVELS] as const} value={current.level ?? UNSET} labels={levelLabels} onChange={(v) => set({ level: v === UNSET ? null : v })} />
-      </Field>
-      {level !== 'basic' && mode && mode !== 'enforce' ? (
-        <p class="hint" style="color:var(--s-warn);margin-bottom:14px">
-          {t('sec.pii.notEnforced', { mode })}
-        </p>
-      ) : null}
-      {level === 'strong' && localModel ? (
-        <div style="margin:0 0 14px">
-          <span class="lbl">{t('sec.pii.localModel')}</span>{' '}
-          <Tag tone={localModel.available ? 'ok' : 'warn'} dot>
-            {localModel.available ? t('sec.pii.available') : t('sec.pii.unavailable')}
-          </Tag>
-          {localModel.available ? null : <p class="hint">{t('sec.pii.missing')}</p>}
-          {localModel.reason ? (
-            <div class="s mono" style="overflow-wrap:anywhere">
-              {localModel.reason}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {level === 'basic' ? null : (
-        <>
-          <fieldset style="border:0;padding:0;margin:0 0 14px;min-width:0">
-            <legend class="lbl">{t('sec.pii.types')}</legend>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px 14px;margin:6px 0">
-              {shown.map((x) => (
-                <label key={x.id} style="display:flex;gap:8px;align-items:baseline">
-                  <input type="checkbox" style="accent-color:var(--vi)" checked={chosen.has(x.id)} onChange={() => toggle(x.id)} />
-                  <span>{typeName(x.id)}</span>
-                </label>
-              ))}
-            </div>
-            <p class="hint">{t('sec.pii.typesHint')}</p>
-            {current.types ? (
-              <Btn sm kind="ghost" onClick={() => set({ types: null })}>
-                {t('sec.pii.typesDefault')}
-              </Btn>
-            ) : null}
-          </fieldset>
-          <DeclaredFields fields={current.fields} above={above.fields} types={extraTypes} onChange={(fields) => set({ fields })} />
-          <KeptWords words={current.keep} above={above.keep} onChange={(keep) => set({ keep })} />
-        </>
-      )}
-      {level === 'strong' ? (
-        <Field label={t('sec.pii.onError')} hint={t('sec.pii.onErrorHint', { now: onErrorLabels[applies.onError ?? 'open'] })}>
-          <Seg options={[UNSET, ...ON_ERROR] as const} value={current.onError ?? UNSET} labels={onErrorLabels} onChange={(v) => set({ onError: v === UNSET ? null : v })} />
+      <fieldset class="bare" disabled={readOnly}>
+        <Field label={t('sec.pii.level')} hint={t(`sec.pii.d.${level}`)}>
+          <Seg options={[UNSET, ...PII_LEVELS] as const} value={current.level ?? UNSET} labels={levelLabels} onChange={(v) => set({ level: v === UNSET ? null : v })} />
         </Field>
-      ) : null}
+        {level !== 'basic' && mode && mode !== 'enforce' ? (
+          <p class="hint" style="color:var(--s-warn);margin-bottom:14px">
+            {t('sec.pii.notEnforced', { mode })}
+          </p>
+        ) : null}
+        {level === 'strong' && localModel ? (
+          <div style="margin:0 0 14px">
+            <span class="lbl">{t('sec.pii.localModel')}</span>{' '}
+            <Tag tone={localModel.available ? 'ok' : 'warn'} dot>
+              {localModel.available ? t('sec.pii.available') : t('sec.pii.unavailable')}
+            </Tag>
+            {localModel.available ? null : <p class="hint">{t('sec.pii.missing')}</p>}
+            {localModel.reason ? (
+              <div class="s mono" style="overflow-wrap:anywhere">
+                {localModel.reason}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {level === 'basic' ? null : (
+          <>
+            <fieldset style="border:0;padding:0;margin:0 0 14px;min-width:0">
+              <legend class="lbl">{t('sec.pii.types')}</legend>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px 14px;margin:6px 0">
+                {shown.map((x) => (
+                  <label key={x.id} style="display:flex;gap:8px;align-items:baseline">
+                    <input type="checkbox" style="accent-color:var(--vi)" checked={chosen.has(x.id)} onChange={() => toggle(x.id)} />
+                    <span>{typeName(x.id)}</span>
+                  </label>
+                ))}
+              </div>
+              <p class="hint">{t('sec.pii.typesHint')}</p>
+              {current.types ? (
+                <Btn sm kind="ghost" onClick={() => set({ types: null })}>
+                  {t('sec.pii.typesDefault')}
+                </Btn>
+              ) : null}
+            </fieldset>
+            <DeclaredFields fields={current.fields} above={above.fields} types={extraTypes} onChange={(fields) => set({ fields })} />
+            <KeptWords words={current.keep} above={above.keep} onChange={(keep) => set({ keep })} />
+          </>
+        )}
+        {level === 'strong' ? (
+          <Field label={t('sec.pii.onError')} hint={t('sec.pii.onErrorHint', { now: onErrorLabels[applies.onError ?? 'open'] })}>
+            <Seg options={[UNSET, ...ON_ERROR] as const} value={current.onError ?? UNSET} labels={onErrorLabels} onChange={(v) => set({ onError: v === UNSET ? null : v })} />
+          </Field>
+        ) : null}
+      </fieldset>
     </Panel>
   )
 }

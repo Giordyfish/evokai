@@ -44,6 +44,14 @@ export function aboveApplication(controls: readonly { id: string; default: Secur
   return up
 }
 
+/** What the system starts from: no minimum at all. */
+export const aboveSystem = (controls: readonly { id: string }[]): Inherited => ({
+  modes: Object.fromEntries(controls.map((c) => [c.id, 'off' as SecurityMode])),
+  sources: Object.fromEntries(controls.map((c) => [c.id, 'default' as const])),
+  floors: {},
+  locked: new Set(),
+})
+
 /**
  * What an application gives its agents. `policy` is the application's, as edited; `systemLocked` the controls the
  * system policy locks too.
@@ -174,6 +182,16 @@ export function summarise(controls: readonly { id: string }[], up: Inherited, po
     settings: Object.keys(settingsOf(policy ?? {})),
     count,
   }
+}
+
+/** What an agent's own security would become if it followed the application: each choice that changes something. */
+export function securityReturn(controls: readonly { id: string }[], up: Inherited, policy: SecurityPolicy | null | undefined, above: Record<string, unknown>): Array<{ id: string; before: unknown; after: unknown }> {
+  const modes = summarise(controls, up, policy).differences.map((r) => ({ id: `security.${r.id}`, before: r.mode, after: r.inherited }))
+  const own = settingsOf(policy ?? {}) as Record<string, Record<string, unknown>>
+  const settings = Object.entries(own).flatMap(([group, part]) =>
+    Object.entries(part ?? {}).map(([key, v]) => ({ id: `security.${group}.${key}`, before: v, after: (above[group] as Record<string, unknown> | undefined)?.[key] ?? null })),
+  )
+  return [...modes, ...settings.filter((x) => JSON.stringify(x.before) !== JSON.stringify(x.after))]
 }
 
 export const GROUPS = ['messages', 'content', 'personal', 'answers', 'tools', 'limits', 'other'] as const

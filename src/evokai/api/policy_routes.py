@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from evokai import audit, policies
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import admin_app, console_login, operator, services
+from evokai.api.security_routes import pii_choices
 from evokai.core.errors import Conflict, Forbidden, NotFound
 from evokai.guard import catalogue
 from evokai.identity import console
@@ -353,6 +354,7 @@ def _system_view(svc: Services) -> dict[str, Any]:
         **policies.system_view(svc.guard),
         "enabled": svc.guard.enabled,
         "controls": catalogue(),
+        **pii_choices(svc),
     }
 
 
@@ -363,7 +365,9 @@ async def get_system_policy(svc: Svc) -> dict[str, Any]:
     Returns:
         version, content (``security``: minimum modes and default settings;
         ``data_protection``: the profile every application's processors must also meet),
-        effective (modes, settings, floors, sources, locked), enabled, controls.
+        effective (modes, settings, floors, sources, locked), enabled, controls, piiModel and
+        piiExtraTypes (as the application's security view), above (the settings without
+        this policy).
     """
     await policies.load_system(svc.store)
     return _system_view(svc)

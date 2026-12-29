@@ -8,6 +8,7 @@ import { EVERY, grouped, type Inherited, lockedSet, locksOf, RANK, type Resolved
 import { has, t, type TextKey } from '../i18n'
 import { type Choice, INHERIT, MODES } from '../security'
 import { Seg, type Tone } from '../ui'
+import { inWords, sourceText } from '../settings'
 import { InheritRow } from './InheritRow'
 
 export type Level = 'system' | 'application' | 'agent'
@@ -19,11 +20,8 @@ export const controlText = (kind: 'ctl' | 'ctlx', id: string, fallback: string):
   return has(key) ? t(key) : fallback
 }
 
-/** Where the mode that applies comes from, in words. */
-function origin(r: Resolved, name: (m: SecurityMode) => string): string {
-  if (r.source === 'own') return t(r.own ? 'asec.from.own' : 'asec.from.all')
-  return t(`asec.from.${r.source}` as TextKey, { mode: name(r.mode) })
-}
+/** Where the mode that applies comes from, in the words of every other setting. */
+const origin = (r: Resolved, level: Level): string => (r.source === 'own' ? t(r.own ? 'inh.src.here' : 'asec.from.all') : sourceText(r.source, level))
 
 export function SecurityControls(p: {
   controls: readonly SecurityControl[]
@@ -47,6 +45,16 @@ export function SecurityControls(p: {
   const lockAll = own.size > 0 && p.controls.every((c) => own.has(c.id))
   const lockLabel = t(p.level === 'system' ? 'asec.lockApps' : 'asec.lock')
 
+  /** What the control would be without the choice made here. */
+  const without = (r: Resolved, id: string): string | undefined => {
+    const same = r.mode === r.inherited
+    // «Chosen here for all controls» says it once: a control repeats it only when something changes.
+    if (same && !r.own) return undefined
+    if (p.level === 'agent') return same ? undefined : t('inh.appHas', { value: name(r.inherited) })
+    const source = inWords(sourceText(up.sources[id] ?? 'default', p.level))
+    return same ? t('inh.sameWithout', { source }) : t('inh.without', { value: name(r.inherited), source })
+  }
+
   const row = (c: SecurityControl) => {
     const r = resolveControl(c.id, up, policy)
     const least = r.least
@@ -58,11 +66,11 @@ export function SecurityControls(p: {
       <InheritRow
         key={c.id}
         name={label}
-        code={c.id}
-        help={[c.owasp.join(', '), t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })].filter(Boolean).join(' · ')}
-        source={origin(r, name)}
+        code={[c.id, ...c.owasp].join(' · ')}
+        help={t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })}
+        source={p.level === 'agent' && r.own && r.source === 'own' && r.mode === r.inherited ? t('inh.sameAsApp') : origin(r, p.level)}
         own={r.own !== null}
-        above={r.source === 'own' && r.mode !== r.inherited ? t('asec.above', { mode: name(r.inherited) }) : null}
+        above={r.source === 'own' ? without(r, c.id) : undefined}
         warn={r.looser && p.level !== 'system' ? t(p.level === 'agent' ? 'asec.looser.agent' : 'asec.looser.application') : null}
         ignored={r.held ? t(r.held === 'lock' ? 'asec.held.lock' : 'asec.held.floor', { mode: name(r.own ?? policy?.mode ?? r.mode) }) : null}
         reason={why}
@@ -87,7 +95,7 @@ export function SecurityControls(p: {
       <InheritRow
         name={t('asec.all')}
         help={t('asec.allHint')}
-        source={policy?.mode ? t('asec.from.own') : t('asec.eachInherits')}
+        source={policy?.mode ? t('inh.src.here') : t('asec.eachInherits')}
         own={!!policy?.mode}
         onInherit={p.readOnly ? undefined : () => p.onChange(withBase(policy, null))}
         lock={

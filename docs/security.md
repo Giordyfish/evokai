@@ -338,9 +338,10 @@ control or setting), `GET /v1/admin/security/events` (filters `control` (a prefi
 Console: the **Security** page of an application lists the controls by what they protect. Each one shows its OWASP ids,
 the mode that applies, where it comes from (the default, the system policy's minimum, a choice made here) and the way
 back to inheriting; what is not saved yet shows its effect at once. A lock on a control, or on all of them, lets the
-agents only be stricter. Below: the settings as JSON; the agents that really differ from the application, each with a
-link to its own section; the policy's versions and tests and a copy from another policy; the events with filters, their
-counts by rule and a CSV export.
+agents only be stricter. Below: the settings, each with its value, where it comes from and what it would be without the
+choice (the JSON is under **Advanced**); the agents that really differ from the application, each with a link to its own
+section; the policy's versions and tests and a copy from another policy; the events with filters, their counts by rule
+and a CSV export.
 
 An agent's own policy is the **Security** section of its page: the same controls, with what comes from the application
 and what is chosen for this agent. It says when the agent is less strict than its application, and a choice that a lock
@@ -367,7 +368,7 @@ Only the deployment's owners see and change it: the operator key, or a console l
 (single sign-on role `owner` on `*`). That is the role that already creates applications and manages sign-in; an
 application's owner may not weaken or read rules meant for every application. Routes (deployment owners):
 `GET`/`PUT /v1/console/system-policy` (body `{security, data_protection, note, force}`), and the versions, diff,
-restore, copy and tests routes below under the same prefix. Console: **System policy** in the navigation. A save is in
+restore, copy and tests routes below under the same prefix. Console: **Administration**, **System settings**. A save is in
 force on the instance that made it at once, and on the others too with a shared Redis (within 15 seconds without). The system policy's
 profile cannot declare what browsers send (`browser`, 400 `system_browser`): that is each application's declaration.
 

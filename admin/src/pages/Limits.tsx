@@ -3,21 +3,25 @@
  * retention, allowed origins and the limit messages. The caps are maxima an admin sets; what was spent shows only as a
  * share of each cap, never as an amount.
  */
+import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
-import { useUnsaved } from '../unsaved'
 
-import type { AppPatch, Application, CapPeriod, ConsoleApplication, LimitMessageKey, WaitPhrases } from '@client/core/types'
+import type { AppPatch, Application, ConsoleApplication, LimitMessageKey } from '@client/core/types'
 import { describe, forApp } from '../api'
-import { CURRENCIES, type CapRow, capsPatch, newRow, PERIODS, rowsOf, usedOf, WEEKDAYS, weekdayName, withPeriod } from '../caps'
-import { alertPatch, DEFAULT_THRESHOLDS, parseThresholds, thresholdsText, wholePct } from '../costs'
-import { plain, sharePct } from '../format'
-import { done, sparkle, toast } from '../magic'
-import { setTitle, useConsole, useLoad } from '../state'
-import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
-import { Loads } from './common'
-import { markupForm, markupPatch, type MarkupForm } from '../markup'
+import { CURRENCIES, type CapRow, capsPatch, newRow, rowsOf, usedOf } from '../caps'
+import { alertPatch } from '../costs'
+import { plain } from '../format'
 import { rich, t } from '../i18n'
-import { appInherits, WaitPhrasesForm, waitValue } from '../waitPhrases'
+import { done, sparkle, toast } from '../magic'
+import { type SettingsView } from '../settings'
+import { appSettings } from '../settingsApi'
+import { appHref, setTitle, useConsole, useLoad } from '../state'
+import { Btn, Field, Hero, Panel, ReadOnly, Tag } from '../ui'
+import { differs, useUnsaved } from '../unsaved'
+import { CapsTable } from './CapsTable'
+import { Loads } from './common'
+import { SourceNote, systemUp, type Upstairs } from './SettingRow'
+import { SettingsPanel } from './SettingsBoard'
 
 const MESSAGE_KEYS: Array<[LimitMessageKey, () => string]> = [
   ['limit.app', () => t('limits.msg.app')],
@@ -30,152 +34,56 @@ const MESSAGE_KEYS: Array<[LimitMessageKey, () => string]> = [
 
 export function Limits({ app }: { app: ConsoleApplication }) {
   setTitle(t('tab.limits'), app.name)
+  const c = useConsole()
   const load = useLoad(() => forApp(app.id).admin.application.get(), [app.id])
+  const inherits = useLoad(() => appSettings(app.id).get(), [app.id])
+  const reload = async () => {
+    await Promise.all([load.reload(), inherits.reload()])
+  }
+  const up = { system: systemUp(c.me, 'apps') }
   return (
     <Loads load={load} what={t('what.limits')}>
       {(a) => (
         <>
-          <Form key={JSON.stringify(a)} app={app} a={a} reload={load.reload} />
-          <EvalSettings key={`e${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
-          <AlertSettings key={`c${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
-          <MarkupSettings key={`m${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
-          <WaitSettings key={`w${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
+          <ReadOnly when={app.role !== 'owner'}>
+            <Form key={JSON.stringify(a)} app={app} a={a} reload={reload} notes={inherits.data ? { view: inherits.data, up } : null} />
+          </ReadOnly>
+          <div style="margin-top:16px">
+            <Loads load={inherits} what={t('what.limits')}>
+              {(view) => (
+                <SettingsPanel
+                  level="application"
+                  api={appSettings(app.id)}
+                  view={view}
+                  onView={inherits.set}
+                  up={up}
+                  readOnly={app.role !== 'owner'}
+                  ids={['conversation_ttl_days', 'cost_alert_thresholds', 'eval_on_save']}
+                  title={t('limits.inherits')}
+                  label={t('limits.inherits')}
+                  onSaved={() => void c.reloadApps()}
+                >
+                  <p class="hint" style="margin-top:12px">
+                    {t('def.moved')} <a href={appHref(app.slug, 'defaults')}>{t('def.open')}</a>
+                  </p>
+                </SettingsPanel>
+              )}
+            </Loads>
+          </div>
+          <ReadOnly when={app.role !== 'owner'}>
+            <EvalSettings key={`e${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
+            <AlertSettings key={`c${JSON.stringify(a)}`} app={app} a={a} reload={load.reload} />
+          </ReadOnly>
         </>
       )}
     </Loads>
   )
 }
 
-/** Wait phrases: what every agent says while the person waits in voice mode, unless an agent sets its own. */
-function WaitSettings({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
-  const [value, setValue] = useState<WaitPhrases | null>(a.wait_phrases ?? null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
-    setBusy(true)
-    setError(null)
-    try {
-      await forApp(app.id).admin.application.patch({ wait_phrases: waitValue(value) })
-      sparkle(btn)
-      done(btn)
-      toast(t('wait.saved'), app.name)
-      await reload()
-    } catch (err) {
-      setError(describe(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Panel
-      title={t('wait.panel')}
-      style="margin-top:16px"
-      actions={
-        <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
-          {t('common.save')}
-        </Btn>
-      }
-    >
-      {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
-      <WaitPhrasesForm level="app" value={value} inherited={appInherits(a)} onChange={setValue} />
-    </Panel>
-  )
-}
-
-/** Inline markup: the cues the agents may write for the page, and the speech tags for expressive voices. */
-function MarkupSettings({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
-  const [form, setForm] = useState<MarkupForm>(() => markupForm(a.markup))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const set = (patch: Partial<MarkupForm>) => setForm({ ...form, ...patch })
-  const save = async (e: Event) => {
-    const btn = e.currentTarget as Element
-    const r = markupPatch(form)
-    if (!r.ok) return setError(t(r.error))
-    setBusy(true)
-    setError(null)
-    try {
-      await forApp(app.id).admin.application.patch({ markup: r.markup })
-      sparkle(btn)
-      done(btn)
-      toast(t('limits.markupSaved'), app.name)
-      await reload()
-    } catch (err) {
-      setError(describe(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Panel
-      title={t('limits.markup')}
-      style="margin-top:16px"
-      actions={
-        <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} onClick={(e) => void save(e)}>
-          {t('common.save')}
-        </Btn>
-      }
-    >
-      <p class="hint">{t('limits.markupHint')}</p>
-      {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
-      <div class="grid g2" style="gap:0 14px">
-        <div>
-          <Field label={t('limits.markupCues')} hint={t('limits.markupCuesHint')}>
-            <Switch on={form.cueOn} onChange={(on) => set({ cueOn: on })} label={form.cueOn ? t('limits.markupOn') : t('limits.markupOff')} />
-          </Field>
-          {form.cueOn ? (
-            <>
-              <div class="grid g2" style="gap:0 10px">
-                <Field label={t('limits.markupOpen')} id="mk-cue-open">
-                  <input id="mk-cue-open" class="in mono" value={form.cueOpen} onInput={(e) => set({ cueOpen: e.currentTarget.value })} />
-                </Field>
-                <Field label={t('limits.markupClose')} id="mk-cue-close">
-                  <input id="mk-cue-close" class="in mono" value={form.cueClose} onInput={(e) => set({ cueClose: e.currentTarget.value })} />
-                </Field>
-              </div>
-              <Field label={t('limits.markupNames')} id="mk-cue-names" hint={t('limits.markupNamesHint')}>
-                <input id="mk-cue-names" class="in mono" value={form.cueNames} onInput={(e) => set({ cueNames: e.currentTarget.value })} />
-              </Field>
-              <Field label={t('limits.markupFromModule')} hint={t('limits.markupFromModuleHint')}>
-                <div class="grid g2" style="gap:0 10px">
-                  <input class="in mono" value={form.cueModule} placeholder={t('limits.markupModulePh')} aria-label={t('limits.markupModulePh')} onInput={(e) => set({ cueModule: e.currentTarget.value })} />
-                  <input class="in mono" value={form.cueParam} placeholder={t('limits.markupParamPh')} aria-label={t('limits.markupParamPh')} onInput={(e) => set({ cueParam: e.currentTarget.value })} />
-                </div>
-              </Field>
-            </>
-          ) : null}
-        </div>
-        <div>
-          <Field label={t('limits.markupSpeech')} hint={t('limits.markupSpeechHint')}>
-            <Switch on={form.speechOn} onChange={(on) => set({ speechOn: on })} label={form.speechOn ? t('limits.markupOn') : t('limits.markupOff')} />
-          </Field>
-          {form.speechOn ? (
-            <>
-              <div class="grid g2" style="gap:0 10px">
-                <Field label={t('limits.markupOpen')} id="mk-sp-open">
-                  <input id="mk-sp-open" class="in mono" value={form.speechOpen} onInput={(e) => set({ speechOpen: e.currentTarget.value })} />
-                </Field>
-                <Field label={t('limits.markupClose')} id="mk-sp-close">
-                  <input id="mk-sp-close" class="in mono" value={form.speechClose} onInput={(e) => set({ speechClose: e.currentTarget.value })} />
-                </Field>
-              </div>
-              <Field label={t('limits.markupNames')} id="mk-sp-names" hint={t('limits.markupNamesHint')}>
-                <input id="mk-sp-names" class="in mono" value={form.speechNames} onInput={(e) => set({ speechNames: e.currentTarget.value })} />
-              </Field>
-            </>
-          ) : null}
-        </div>
-      </div>
-    </Panel>
-  )
-}
-
-/** The evals' own budget (apart from the caps), the rubric judge, runs on save and the test user's token. */
+/** The evals' own budget (apart from the caps), the rubric judge and the test user's token. */
 function EvalSettings({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
   const [budget, setBudget] = useState(plain(a.eval_monthly_usd ?? null))
   const [judge, setJudge] = useState(a.eval_judge_model ?? '')
-  const [onSave, setOnSave] = useState(a.eval_on_save !== false)
   const [credential, setCredential] = useState('')
   const [busy, setBusy] = useState(false)
   const save = async (e: Event) => {
@@ -187,7 +95,6 @@ function EvalSettings({ app, a, reload }: { app: ConsoleApplication; a: Applicat
       await forApp(app.id).admin.application.patch({
         eval_monthly_usd: value,
         eval_judge_model: judge.trim() || null,
-        eval_on_save: onSave,
         ...(credential ? { eval_credential: credential } : {}),
       })
       setCredential('')
@@ -218,9 +125,6 @@ function EvalSettings({ app, a, reload }: { app: ConsoleApplication; a: Applicat
         <Field label={t('limits.judge')} id="ev-judge" hint={t('limits.judgeHint')}>
           <input id="ev-judge" class="in mono" value={judge} placeholder="eu.anthropic.claude-haiku-4-5-20251001-v1:0" onInput={(e) => setJudge(e.currentTarget.value)} />
         </Field>
-        <Field label={t('limits.onSave')}>
-          <Switch on={onSave} onChange={setOnSave} label={onSave ? t('limits.onSaveRun') : t('limits.onSaveSkip')} />
-        </Field>
         <Field label={t('limits.cred')} id="ev-cred" hint={a.hasEvalCredential ? t('limits.credKept') : t('limits.credNew')}>
           <input id="ev-cred" class="in mono" type="password" autocomplete="off" value={credential} onInput={(e) => setCredential(e.currentTarget.value)} />
         </Field>
@@ -230,20 +134,18 @@ function EvalSettings({ app, a, reload }: { app: ConsoleApplication; a: Applicat
 }
 
 /**
- * Cost alerts: the shares of a cap a month-end forecast fires an alert at, and the webhook that receives them. The
+ * Cost alerts: the webhook that receives them (the shares they fire at are among the inherited settings). The
  * webhook secret is write-only: the page shows whether one is stored, takes a new one, or removes it.
  */
 function AlertSettings({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
-  const [thresholds, setThresholds] = useState(thresholdsText(a.cost_alert_thresholds ?? DEFAULT_THRESHOLDS))
   const [webhook, setWebhook] = useState(a.cost_alert_webhook ?? '')
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState<'save' | 'clear' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const parsed = parseThresholds(thresholds)
   const save = async (e: Event, clearSecret = false) => {
     const btn = e.currentTarget as Element
     // Removing the secret changes only the secret; the rest of the form is saved with Save.
-    const r: ReturnType<typeof alertPatch> = clearSecret ? { ok: true, patch: { cost_alert_secret: '' } } : alertPatch({ thresholds, webhook, secret })
+    const r: ReturnType<typeof alertPatch> = clearSecret ? { ok: true, patch: { cost_alert_secret: '' } } : alertPatch({ webhook, secret })
     if (!r.ok) return setError(t(r.error))
     if (clearSecret && !confirm(t('costs.hook.confirmClear'))) return
     setBusy(clearSecret ? 'clear' : 'save')
@@ -278,23 +180,6 @@ function AlertSettings({ app, a, reload }: { app: ConsoleApplication; a: Applica
       </p>
       {error ? <p class="hint" style="color:var(--s-bad)">{error}</p> : null}
       <div class="grid g2" style="gap:0 14px">
-        <Field label={t('costs.hook.thresholds')} id="ca-thr" hint={t('costs.hook.thresholdsHint')}>
-          <input id="ca-thr" class="in mono" value={thresholds} placeholder="75, 90, 100" onInput={(e) => setThresholds(e.currentTarget.value)} />
-          <div class="chips" aria-live="polite">
-            {parsed.ok ? (
-              (parsed.values ?? DEFAULT_THRESHOLDS).map((v) => (
-                <Tag key={v} tone={v >= 100 ? 'bad' : 'warn'}>
-                  {wholePct(v)}
-                </Tag>
-              ))
-            ) : (
-              <span class="hint" style="color:var(--s-bad);margin:0">
-                {t(parsed.error)}
-              </span>
-            )}
-            {parsed.ok && parsed.values == null ? <span class="hint" style="margin:0">{t('costs.hook.defaults')}</span> : null}
-          </div>
-        </Field>
         <Field label={t('costs.hook.address')} id="ca-hook" hint={rich('costs.hook.addressHint', { env: <code>EVOKAI_ALERT_WEBHOOK_ALLOW</code> })}>
           <input id="ca-hook" class="in mono" value={webhook} placeholder="https://hooks.example.com/evokai" autocomplete="off" spellcheck={false} onInput={(e) => setWebhook(e.currentTarget.value)} />
         </Field>
@@ -329,27 +214,25 @@ function AlertSettings({ app, a, reload }: { app: ConsoleApplication; a: Applica
 
 const num = (s: string): number | null => (s.trim() === '' ? null : Number(s))
 
-function Form({ app, a, reload }: { app: ConsoleApplication; a: Application; reload: () => Promise<void> }) {
+function Form({ app, a, reload, notes }: { app: ConsoleApplication; a: Application; reload: () => Promise<void>; notes: { view: SettingsView; up: Upstairs } | null }) {
   const c = useConsole()
   const [rows, setRows] = useState<CapRow[]>(() => rowsOf(a))
   const [currency, setCurrency] = useState(a.currency ?? 'USD')
   const [rate, setRate] = useState(plain(a.exchange_rate ?? null))
-  const [ttl, setTtl] = useState(a.conversation_ttl_days == null ? '' : String(a.conversation_ttl_days))
-  const [outCap, setOutCap] = useState(a.max_output_tokens == null ? '' : String(a.max_output_tokens))
   const [origins, setOrigins] = useState<string[]>(a.allowed_origins.length ? a.allowed_origins : [])
   const [messages, setMessages] = useState<Partial<Record<LimitMessageKey, string>>>({ ...a.messages })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The form is mounted again after each save (its key is the application), so what it opened with is what is saved.
-  const [opened] = useState(() => JSON.stringify({ rows, currency, rate, ttl, outCap, origins, messages }))
-  const changed = JSON.stringify({ rows, currency, rate, ttl, outCap, origins, messages }) !== opened
+  const [opened] = useState(() => JSON.stringify({ rows, currency, rate, origins, messages }))
+  const changed = JSON.stringify({ rows, currency, rate, origins, messages }) !== opened
+  const was = JSON.parse(opened) as { rows: CapRow[]; currency: string; rate: string }
+  const capsChanged = differs({ rows, currency, rate }, { rows: was.rows, currency: was.currency, rate: was.rate })
   const discard = () => {
-    const o = JSON.parse(opened) as { rows: CapRow[]; currency: string; rate: string; ttl: string; outCap: string; origins: string[]; messages: Partial<Record<LimitMessageKey, string>> }
+    const o = JSON.parse(opened) as { rows: CapRow[]; currency: string; rate: string; origins: string[]; messages: Partial<Record<LimitMessageKey, string>> }
     setRows(o.rows)
     setCurrency(o.currency)
     setRate(o.rate)
-    setTtl(o.ttl)
-    setOutCap(o.outCap)
     setOrigins(o.origins)
     setMessages(o.messages)
     setError(null)
@@ -362,21 +245,10 @@ function Form({ app, a, reload }: { app: ConsoleApplication; a: Application; rel
       setError(t(caps.error))
       return false
     }
-    const days = num(ttl)
-    if (days != null && (!Number.isInteger(days) || days < 1)) {
-      setError(t('limits.ttlWhole'))
-      return false
-    }
-    const cap = num(outCap)
-    if (cap != null && (!Number.isInteger(cap) || cap < 64 || cap > 128000)) {
-      setError(t('limits.outputWhole'))
-      return false
-    }
     const clean = Object.fromEntries(Object.entries(messages).filter(([, v]) => v && v.trim())) as AppPatch['messages']
     const patch: AppPatch = {
-      ...caps.patch,
-      conversation_ttl_days: days,
-      max_output_tokens: cap,
+      // A cap or a currency left as it was keeps coming from where it comes.
+      ...(capsChanged ? caps.patch : {}),
       allowed_origins: origins.map((o) => o.trim()).filter(Boolean),
       messages: clean,
     }
@@ -411,30 +283,11 @@ function Form({ app, a, reload }: { app: ConsoleApplication; a: Application; rel
         }
       />
       {error ? <p class="hint" style="color:var(--s-bad);margin-bottom:12px">{error}</p> : null}
-      <Caps app={app} timezone={a.timezone} rows={rows} setRows={setRows} currency={currency} setCurrency={setCurrency} rate={rate} setRate={setRate} />
+      <Caps app={app} timezone={a.timezone} rows={rows} setRows={setRows} currency={currency} setCurrency={setCurrency} rate={rate} setRate={setRate}>
+        {notes ? <SourceNote {...notes} app={app} ids={['currency', 'exchange_rate']} disabled={changed} onDone={reload} /> : null}
+        {notes ? <SourceNote {...notes} app={app} ids={['caps']} disabled={changed} onDone={reload} /> : null}
+      </Caps>
       <div class="grid g2" style="margin-top:16px">
-        <Panel title={t('limits.retention')}>
-          <Field label={t('limits.ttl')} hint={t('limits.ttlHint')}>
-            <div class="affix">
-              <input class="in num" inputMode="numeric" value={ttl} placeholder={t('limits.keptPh')} onInput={(e) => setTtl(e.currentTarget.value)} />
-              <span>{t('limits.daysAfter')}</span>
-            </div>
-          </Field>
-        </Panel>
-        <Panel title={t('limits.answers')}>
-          <Field label={t('limits.output')} hint={t('limits.outputHint')}>
-            <div class="affix">
-              <input
-                class="in num"
-                inputMode="numeric"
-                value={outCap}
-                placeholder={a.maxOutputTokensDefault != null ? String(a.maxOutputTokensDefault) : ''}
-                onInput={(e) => setOutCap(e.currentTarget.value)}
-              />
-              <span>{t('limits.tokens')}</span>
-            </div>
-          </Field>
-        </Panel>
         <Panel title={t('limits.origins')}>
           {origins.map((o, i) => (
             <div key={i} style="display:flex;gap:8px;margin-bottom:8px">
@@ -484,10 +337,11 @@ function Caps(p: {
   setCurrency: (v: string) => void
   rate: string
   setRate: (v: string) => void
+  /** Where the currency and the caps come from. */
+  children?: ComponentChildren
 }) {
   const { rows, setRows } = p
   const code = p.currency.trim().toUpperCase() || 'USD'
-  const set = (i: number, r: CapRow) => setRows(rows.map((x, k) => (k === i ? r : x)))
   return (
     <Panel
       title={t('limits.caps')}
@@ -513,77 +367,8 @@ function Caps(p: {
           <input id="cap-rate" class="in num" inputMode="decimal" value={p.rate} disabled={code === 'USD'} placeholder={code === 'USD' ? '1' : ''} onInput={(e) => p.setRate(e.currentTarget.value)} />
         </Field>
       </div>
-      <table class="tbl stack caps-t" style="margin-top:8px">
-        <thead>
-          <tr>
-            <th>{t('limits.capWho')}</th>
-            <th>{t('limits.capPeriod')}</th>
-            <th>{t('limits.capAmount', { currency: code })}</th>
-            <th>{t('limits.capResets')}</th>
-            <th>{t('limits.capUsed')}</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => {
-            const used = usedOf(p.app, r)
-            return (
-              <tr key={i}>
-                <td>
-                  <select class="in" aria-label={t('limits.capWho')} value={r.scope} onChange={(e) => set(i, { ...r, scope: e.currentTarget.value as CapRow['scope'] })}>
-                    <option value="application">{t('limits.capApp')}</option>
-                    <option value="subject">{t('limits.capUser')}</option>
-                  </select>
-                </td>
-                <td>
-                  <select class="in" aria-label={t('limits.capPeriod')} value={r.period} onChange={(e) => set(i, withPeriod(r, e.currentTarget.value as CapPeriod))}>
-                    {PERIODS.map((x) => (
-                      <option key={x} value={x}>
-                        {t(`limits.period.${x}`)}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <input class="in num" inputMode="decimal" aria-label={t('limits.capAmount', { currency: code })} value={r.amount} onInput={(e) => set(i, { ...r, amount: e.currentTarget.value, fromUsd: false })} />
-                  {r.fromUsd ? <div class="hint">{t('limits.wasUsd', { currency: code })}</div> : null}
-                </td>
-                <td>
-                  {r.period === 'week' ? (
-                    <select class="in" aria-label={t('limits.capResets')} value={r.resets} onChange={(e) => set(i, { ...r, resets: e.currentTarget.value })}>
-                      {WEEKDAYS.map((d) => (
-                        <option key={d} value={d}>
-                          {weekdayName(d)}
-                        </option>
-                      ))}
-                    </select>
-                  ) : r.period === 'month' ? (
-                    <input class="in num" inputMode="numeric" aria-label={t('limits.capMonthDayLabel')} title={t('limits.capMonthDayHint')} value={r.resets} onInput={(e) => set(i, { ...r, resets: e.currentTarget.value })} />
-                  ) : (
-                    <span class="hint">{t('limits.resetsDaily')}</span>
-                  )}
-                </td>
-                <td class="num">
-                  {used ? (
-                    <span title={r.scope === 'subject' ? t('limits.usedTop') : undefined}>
-                      {sharePct(used.usedPct)}
-                      {r.scope === 'subject' ? <span class="hint"> {t('limits.usedTopShort')}</span> : null}
-                    </span>
-                  ) : (
-                    <span class="hint">{t('limits.capNew')}</span>
-                  )}
-                </td>
-                <td>
-                  <Btn sm kind="ghost danger" onClick={() => setRows(rows.filter((_, k) => k !== i))}>
-                    {t('limits.remove')}
-                  </Btn>
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-      {!rows.length ? <p class="hint">{t('limits.noCaps')}</p> : null}
+      <CapsTable rows={rows} setRows={setRows} currency={code} used={(r) => usedOf(p.app, r)} />
+      {p.children}
       <p class="hint" style="margin:10px 0 0">
         {t('limits.tokenMayOverride')}
       </p>

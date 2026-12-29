@@ -4416,7 +4416,9 @@ export interface paths {
          *     Returns:
          *         version, content (``security``: minimum modes and default settings;
          *         ``data_protection``: the profile every application's processors must also meet),
-         *         effective (modes, settings, floors, sources, locked), enabled, controls.
+         *         effective (modes, settings, floors, sources, locked), enabled, controls, piiModel and
+         *         piiExtraTypes (as the application's security view), above (the settings without
+         *         this policy).
          */
         get: operations["get_system_policy_agent_v1_console_system_policy_get"];
         /**

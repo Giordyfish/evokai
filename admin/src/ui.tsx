@@ -2,8 +2,8 @@
  * Small presentational components. Pages compose these and never style by themselves, so the look lives in
  * styles.css (its tokens) and here.
  */
-import { cloneElement, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
-import { useEffect, useId, useLayoutEffect, useRef } from 'preact/hooks'
+import { cloneElement, createContext, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
+import { useContext, useEffect, useId, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { appColor } from './format'
 import { t } from './i18n'
@@ -144,15 +144,30 @@ export function Btn(p: BtnProps) {
   )
 }
 
+const Off = createContext(false)
+
+/** Everything inside can be read and not changed (`when`): who may only look sees the same page. */
+export function ReadOnly({ when, children }: { when: boolean; children: ComponentChildren }) {
+  return (
+    <Off.Provider value={when}>
+      <fieldset class="bare" disabled={when}>
+        {children}
+      </fieldset>
+    </Off.Provider>
+  )
+}
+
 /** A switch with its glowing orb. */
 export function Switch(p: { on: boolean; onChange?: (v: boolean) => void; label?: string; disabled?: boolean; aria?: string }) {
-  const flip = () => !p.disabled && p.onChange?.(!p.on)
+  // Not a form control: a disabled fieldset does not reach it by itself.
+  const disabled = useContext(Off) || p.disabled
+  const flip = () => !disabled && p.onChange?.(!p.on)
   return (
     <span
       role="switch"
-      tabIndex={p.disabled ? -1 : 0}
+      tabIndex={disabled ? -1 : 0}
       aria-checked={p.on}
-      aria-disabled={p.disabled ? 'true' : undefined}
+      aria-disabled={disabled ? 'true' : undefined}
       aria-label={p.aria ?? p.label}
       onClick={flip}
       onKeyDown={(e) => {

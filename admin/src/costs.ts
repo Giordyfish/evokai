@@ -45,12 +45,10 @@ export function parseThresholds(text: string): { ok: true; values: number[] | nu
  * The alert settings to save. The webhook is an https address ("" removes it); the secret is write-only: a typed value
  * replaces it, otherwise it is left out so the stored one stays (removing it is its own action: `cost_alert_secret: ""`).
  */
-export function alertPatch(form: { thresholds: string; webhook: string; secret: string }): { ok: true; patch: AppPatch } | { ok: false; error: TextKey } {
-  const thr = parseThresholds(form.thresholds)
-  if (!thr.ok) return thr
+export function alertPatch(form: { webhook: string; secret: string }): { ok: true; patch: AppPatch } | { ok: false; error: TextKey } {
   const hook = form.webhook.trim()
   if (hook && !/^https:\/\/[^\s/]+/i.test(hook)) return { ok: false, error: 'costs.hook.https' }
-  const patch: AppPatch = { cost_alert_thresholds: thr.values, cost_alert_webhook: hook }
+  const patch: AppPatch = { cost_alert_webhook: hook }
   if (form.secret) patch.cost_alert_secret = form.secret
   return { ok: true, patch }
 }
