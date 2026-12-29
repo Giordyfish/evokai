@@ -3,7 +3,7 @@
  *
  * `{name}` placeholders are filled by `t(key, { name })`; a `{ one, other }` pair is a counted message for `tn`.
  * Terms of art stay in English in both languages (see admin/README.md): skills, agent ids, MCP, playground, prompt,
- * system prompt, token, SSO, OIDC, API key, evals, guard, setting values such as `monitor` and `enforce`.
+ * system prompt, token, SSO, OIDC, API key, evals, guard. The modes of a control (`mode.*`) are in words in both.
  */
 export type Plural = { one: string; other: string }
 
@@ -857,12 +857,15 @@ export const en = {
   'sec.settingsInvalid': 'The settings are not valid JSON.',
   'sec.saved': 'Security policy saved',
   'sec.savedSub': 'It applies from the next turn',
-  "sec.sub": "The checks Evokai runs on what goes into and out of your agents, such as prompt injection, secrets and personal data. Each control is off, in monitor (recorded, nothing changes) or enforce (applied). Start in monitor, read the events, then enforce. Agents may override the application.",
+  "sec.sub": "The checks Evokai runs on what goes into and out of your agents, such as prompt injection, secrets and personal data. Each control is off, on Monitor (it records and changes nothing) or on Enforce (it acts). Start on Monitor, read the events, then go to Enforce. An agent may choose otherwise, unless the control is locked.",
   'sec.guardOff': 'The security layer is turned off for the whole deployment (EVOKAI_GUARD_ENABLED=false): nothing below applies.',
   'sec.controls': 'Controls',
   'sec.everyControl': 'Every control',
   'sec.control': 'Control',
-  'sec.enforceWith': 'enforce: {how}',
+  'mode.off': 'Off',
+  'mode.monitor': 'Monitor',
+  'mode.enforce': 'Enforce',
+  'sec.enforceWith': 'When enforced: {how}',
   'sec.inherit': 'Inherit',
   'inh.back': 'Inherit again',
   'sec.settings': 'Settings',
@@ -995,7 +998,7 @@ export const en = {
   'sec.pii.d.basic': 'Only the identifiers with a fixed format.',
   'sec.pii.d.light': 'Adds rules on the words around a value and the fields declared here. It costs next to nothing.',
   'sec.pii.d.strong': 'Adds a model that runs inside this deployment and reads messages, notes and documents. It uses about 0.8 GB of memory and some CPU time.',
-  'sec.pii.notEnforced': 'The control pii.model is in {mode}: nothing is hidden until it is in enforce.',
+  'sec.pii.notEnforced': 'The control "Personal data towards the model" is on {mode}: nothing is hidden until it is on Enforce.',
   'sec.pii.localModel': 'Local model',
   'sec.pii.available': 'Available',
   'sec.pii.unavailable': 'Not available',
@@ -3177,7 +3180,7 @@ export const en = {
   "tour.security.system.title": "The system policy",
   "tour.security.system.body": "Minimum modes for every application of the deployment. It can only make things stricter.",
   "tour.security.modes.title": "The mode of each control",
-  "tour.security.modes.body": "Each guard control is off, monitor (it records) or enforce (it acts). Inherit follows the default and the system minimum.",
+  "tour.security.modes.body": "Each control is off, on Monitor (it records) or on Enforce (it acts). The row says where the value comes from. A lock leaves agents only stricter choices.",
   "tour.security.versions.title": "Versions",
   "tour.security.versions.body": "Every save is a version with who, when and a note. Compare two versions or restore an older one.",
   "tour.security.tests.title": "Policy tests",

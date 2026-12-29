@@ -44,7 +44,7 @@ import { SecuritySummary } from './AgentSecurity'
 import { Loads } from './common'
 import { PersonalDataPanel } from './PersonalData'
 import { usePreview } from './PreviewDialog'
-import { controlText, modeTone, SecurityControls } from './SecurityControls'
+import { controlText, modeName, modeTone, SecurityControls } from './SecurityControls'
 import { SecuritySettings } from './SecuritySettings'
 import { systemUp } from './SettingRow'
 import { SettingsPanel } from './SettingsBoard'
@@ -313,7 +313,7 @@ function AgentRow({ slug, view, agent, up }: { slug: string; view: SecurityView;
         <ul class="agd">
           {sum.differences.slice(0, FEW_DIFFERENCES).map((d) => (
             <li key={d.id}>
-              {name(d.id)}: <Tag tone={d.looser ? 'warn' : modeTone(d.mode)}>{d.mode}</Tag> <small>{t('asec.appHas', { mode: d.inherited })}</small>
+              {name(d.id)}: <Tag tone={d.looser ? 'warn' : modeTone(d.mode)}>{modeName(d.mode)}</Tag> <small>{t('asec.appHas', { mode: modeName(d.inherited) })}</small>
             </li>
           ))}
           {rest > 0 ? <li>{tn('asec.nMore', rest)}</li> : null}

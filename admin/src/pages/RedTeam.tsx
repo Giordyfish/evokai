@@ -94,7 +94,7 @@ export function RedTeamSection(p: {
               <>
                 {t('rt.title')}
                 <Tag tone={modeTone(runs.gate.mode)} dot title={t('rt.gateMode')}>
-                  {runs.gate.mode}
+                  {modeName(runs.gate.mode)}
                 </Tag>
               </>
             }
@@ -209,7 +209,7 @@ function Summary({ app, runs }: { app: ConsoleApplication; runs: RedTeamRuns }) 
         <span class="lbl">{t('rt.gate')}</span>
         <KV
           rows={[
-            [t('rt.gateMode'), <Tag tone={modeTone(gate.mode)}>{gate.mode}</Tag>],
+            [t('rt.gateMode'), <Tag tone={modeTone(gate.mode)}>{modeName(gate.mode)}</Tag>],
             [t('rt.minScore'), scoreText(gate.minScore)],
             [t('rt.onSave'), t(gate.onSave ? 'rt.yes' : 'rt.no')],
             [t('rt.judge'), <Tag tone={gate.judge ? 'ok' : ''} dot>{t(gate.judge ? 'rt.judgeOn' : 'rt.judgeOff')}</Tag>],

@@ -78,7 +78,7 @@ export function PersonalDataPanel({
         </Field>
         {level !== 'basic' && mode && mode !== 'enforce' ? (
           <p class="hint" style="color:var(--s-warn);margin-bottom:14px">
-            {t('sec.pii.notEnforced', { mode })}
+            {t('sec.pii.notEnforced', { mode: t(`mode.${mode}`) })}
           </p>
         ) : null}
         {level === 'strong' && localModel ? (

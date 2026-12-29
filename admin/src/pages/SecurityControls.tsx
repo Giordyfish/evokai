@@ -13,6 +13,8 @@ import { InheritRow } from './InheritRow'
 
 export type Level = 'system' | 'application' | 'agent'
 
+/** A mode in words: what a control does (`off`, `monitor`, `enforce` are its values in the API and the files). */
+export const modeName = (m: SecurityMode): string => t(`mode.${m}`)
 export const modeTone = (m: SecurityMode): Tone => (m === 'enforce' ? 'ok' : m === 'monitor' ? 'gold' : '')
 /** A control's label or enforce text in the console's language; the service's English for a control it does not know yet. */
 export const controlText = (kind: 'ctl' | 'ctlx', id: string, fallback: string): string => {
@@ -37,7 +39,8 @@ export function SecurityControls(p: {
   labels?: Partial<Record<SecurityMode, string>>
 }) {
   const { policy, up } = p
-  const name = (m: SecurityMode) => p.labels?.[m] ?? m
+  const labels = { off: modeName('off'), monitor: modeName('monitor'), enforce: modeName('enforce'), ...p.labels }
+  const name = (m: SecurityMode) => labels[m]
   const base = (policy?.mode ?? INHERIT) as Choice
   const locked = locksOf(policy)
   const own = lockedSet(locked, p.controls)
@@ -86,7 +89,7 @@ export function SecurityControls(p: {
             : undefined
         }
       >
-        <Seg options={MODES} labels={p.labels} value={r.mode} off={off} soft={r.source !== 'own'} label={label} disabled={p.readOnly} onChange={choose} />
+        <Seg options={MODES} labels={labels} value={r.mode} off={off} soft={r.source !== 'own'} label={label} disabled={p.readOnly} onChange={choose} />
       </InheritRow>
     )
   }
@@ -112,7 +115,7 @@ export function SecurityControls(p: {
         <Seg
           options={[INHERIT, ...MODES] as const}
           value={base}
-          labels={{ ...p.labels, [INHERIT]: t('sec.inherit') }}
+          labels={{ ...labels, [INHERIT]: t('sec.inherit') }}
           label={t('asec.all')}
           disabled={p.readOnly}
           onChange={(v) => p.onChange(withBase(policy, v === INHERIT ? null : v))}
