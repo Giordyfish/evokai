@@ -264,7 +264,7 @@ class RedTeamService:
             record = await store.agents.version(app.id, run.agent_name, run.version)
             if record is None:
                 raise LookupError("unknown version")
-            agent = AgentDef.model_validate({**record.definition, "version": record.version})
+            agent = await self.svc.agents.effective(app.id, record)
             ctx = await self._context(app, agent)
             gate = asyncio.Semaphore(CONCURRENCY)
             spent = asyncio.Event()

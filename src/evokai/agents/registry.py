@@ -10,6 +10,7 @@ a definition reads the stored row instead.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from evokai.agents.definitions import AgentDef
@@ -18,6 +19,14 @@ from evokai.core.util import TtlCache
 from evokai.db.repositories import Store
 from evokai.inheritance import Level, of_application, resolve_agent
 from evokai.naming import is_id
+
+
+@dataclass(frozen=True)
+class EffectiveAgent:
+    """An agent as it runs."""
+
+    name: str
+    definition: dict[str, Any]
 
 
 class AgentRegistry:
@@ -60,6 +69,18 @@ class AgentRegistry:
         """
         agent = AgentDef.model_validate({**record.definition, "version": record.version})
         return resolve_agent(agent, await self.level(application_id))
+
+    async def effective_all(self, application_id: str) -> list[EffectiveAgent]:
+        """The active agents as they run, for the pages that say what uses what.
+
+        Returns:
+            Name and effective definition (a dict) of each.
+        """
+        out = []
+        for record in await self.store.agents.active_all(application_id):
+            agent = await self.effective(application_id, record)
+            out.append(EffectiveAgent(record.name, agent.model_dump(mode="json")))
+        return out
 
     async def active(self, application_id: str, name: str) -> AgentDef:
         """The agent's active version, with what it inherits.

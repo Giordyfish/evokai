@@ -501,7 +501,7 @@ class CostService:
             ).all()
         avg = {str(a): float(v or 0) for a, v in rows}
         for record in await svc.store.agents.active_all(app.id):
-            agent = AgentDef.model_validate({**record.definition, "version": record.version})
+            agent = await svc.agents.effective(app.id, record)
             resolved = await svc.engine._instructions(app.id, agent)
             instructions = resolved.text if resolved else agent.instructions
             preloaded, on_demand = split_skills(
@@ -567,7 +567,7 @@ class CostService:
         record = await self.svc.store.agents.active(app.id, agent_name)
         if record is None:
             raise LookupError(agent_name)
-        agent = AgentDef.model_validate({**record.definition, "version": record.version})
+        agent = await self.svc.agents.effective(app.id, record)
         models = await self.candidates(app, agent)
         cases = [c for c in await self.svc.store.evals.cases(app.id, agent_name) if c.enabled][
             :MAX_CASES

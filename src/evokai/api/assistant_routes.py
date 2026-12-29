@@ -15,7 +15,6 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from evokai import audit
-from evokai.agents.definitions import AgentDef
 from evokai.api.console_routes import (
     conversation_subject,
     conversation_view,
@@ -338,7 +337,7 @@ async def agent_suitability(
     record = await svc.store.agents.active(a.application_id, agent) if app else None
     if app is None or record is None:
         raise NotFound()
-    definition = AgentDef.model_validate(record.definition)
+    definition = await svc.agents.effective(app.id, record)
     return await activation.suitability(svc, app, definition, model)
 
 

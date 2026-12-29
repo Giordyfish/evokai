@@ -65,7 +65,7 @@ def memory_mode(app: m.Application) -> str:
     Returns:
         ``off``, ``ask`` or ``on`` (the default, what Evokai did before consent existed).
     """
-    mode = (app.defaults or {}).get("memory_mode", "on")
+    mode = defaults_of(app).get("memory_mode", "on")
     return mode if mode in MODES else "on"
 
 

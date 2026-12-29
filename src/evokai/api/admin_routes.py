@@ -1320,7 +1320,7 @@ async def _scripts(svc: Services, application_id: str, name: str) -> dict[str, A
     app = await svc.store.applications.get(application_id)
     granted = (await grants_of(svc.store, app)).code() if app else False
     using = [
-        AgentDef.model_validate(r.definition)
+        await svc.agents.effective(application_id, r)
         for r in await svc.store.agents.active_all(application_id)
     ]
     using = [d for d in using if d.skills is None or name in d.skills]

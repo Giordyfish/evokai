@@ -22,7 +22,6 @@ from urllib.parse import urlsplit
 import sqlalchemy as sa
 
 from evokai import policies
-from evokai.agents.definitions import AgentDef
 from evokai.agents.skills import kind_of
 from evokai.core.caps import caps_of, currency_of
 from evokai.core.util import utcnow
@@ -207,7 +206,7 @@ def _scores(runs: list[m.EvalRun], key: str) -> dict[str, Any] | None:
 async def _agents(svc: Services, app: m.Application) -> list[dict[str, Any]]:
     out = []
     for rec in await svc.store.agents.active_all(app.id):
-        d = AgentDef.model_validate({**rec.definition, "version": rec.version})
+        d = await svc.agents.effective(app.id, rec)
         policy = svc.guard.policy(app, d)
         versions = await svc.store.agents.versions(app.id, d.name)
         redteam = await svc.store.evals.runs(app.id, d.name, TREND_RUNS * 2, suite="redteam")

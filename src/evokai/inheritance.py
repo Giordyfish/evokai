@@ -831,6 +831,16 @@ def follows(agent: AgentDef, s: Setting) -> bool:
     return s.by_itself and own_of(agent, s) is None
 
 
+def without(inherit: list[str], *ids: str) -> list[str]:
+    """What a definition follows once it chooses some settings itself.
+
+    Returns:
+        ``inherit`` without them (``"*"`` becomes every other setting).
+    """
+    named = [s.id for s in agent_settings()] if EVERY in inherit else inherit
+    return [x for x in named if x not in ids]
+
+
 def for_agent(agent: AgentDef, s: Setting, inherited: Resolved) -> Resolved:
     """What applies to an agent for a setting.
 

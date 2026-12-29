@@ -1122,6 +1122,8 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("storage_mode", app.storage_mode),
         ("conversation_ttl_days", app.conversation_ttl_days),
         ("security_event_ttl_days", app.security_event_ttl_days),
+        ("audit_ttl_days", app.audit_ttl_days),
+        ("settings", app.settings),
         ("security", app.security or None),
         ("residency", app.residency or None),
         ("voice_engine", d.get("voice_engine")),
@@ -1132,6 +1134,7 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("tracing", {"content": d["tracing_content"]} if d.get("tracing_content") else None),
         ("stt_filter", d.get("stt_filter")),
         ("speech_redaction", d.get("speech_redaction")),
+        ("eval_on_save", d.get("eval_on_save")),
         ("max_output_tokens", d.get("max_output_tokens")),
         ("wait_phrases", d.get("wait_phrases") or None),
     )
