@@ -14,6 +14,7 @@ from typing import Any
 
 import sqlalchemy as sa
 import sqlalchemy.orm
+from sqlalchemy.exc import IntegrityError
 
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
@@ -335,6 +336,11 @@ class ApplicationRepository(_Repo):
             await s.execute(
                 sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(label=label, email=email)
             )
+
+    async def rule_key(self, key_id: str, rules: dict[str, Any] | None) -> None:
+        """Change what holds for one gateway person (``evokai.gateway.rules``)."""
+        async with self.db.session() as s:
+            await s.execute(sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(rules=rules))
 
     async def describe_key(self, key_id: str, description: str) -> None:
         """Change a key's description."""
@@ -2952,6 +2958,38 @@ class ConsoleSettingRepository(_Repo):
             r = await s.execute(sa.delete(m.ConsoleSetting).where(m.ConsoleSetting.key == key))
             return _rowcount(r) > 0
 
+    async def turn(self, key: str, every: timedelta) -> bool:
+        """Take the turn of a job that one instance runs, at most once per interval.
+
+        The row's date is when the turn was last taken; of several instances that ask together
+        one gets it.
+
+        Returns:
+            Whether this instance runs the job now.
+        """
+        c, now = m.ConsoleSetting, utcnow()
+        async with self.db.session() as s:
+            r = await s.execute(
+                sa
+                .update(c)
+                .where(
+                    c.key == key,
+                    # A date in the future was written by a clock that was wrong.
+                    sa.or_(c.updated_at <= now - every, c.updated_at > now + every),
+                )
+                .values(updated_at=now)
+            )
+            if _rowcount(r):
+                return True
+            if await s.get(c, key) is not None:
+                return False
+        try:
+            async with self.db.session() as s:
+                s.add(c(key=key, value={}, updated_at=now))
+        except IntegrityError:
+            return False
+        return True
+
 
 class PolicyRepository(_Repo):
     """Versions and tests of policies.
@@ -3637,6 +3675,9 @@ class Store:
         from evokai.channels.store import ChannelRepository
 
         self.channels = ChannelRepository(db)
+        from evokai.mailbox.store import MailRepository
+
+        self.mail = MailRepository(db)
         from evokai.capabilities.store import (
             CapabilityCredentialRepository,
             CapabilityRecordRepository,
@@ -3647,6 +3688,12 @@ class Store:
         from evokai.gateway.store import GatewayRepository
 
         self.gateway = GatewayRepository(db)
+        from evokai.gateway.desktops import Desktops
+
+        self.desktops = Desktops(db)
+        from evokai.data_door.store import DataDoorRepository
+
+        self.door = DataDoorRepository(db)
 
 
 def _aware(value: datetime) -> datetime:

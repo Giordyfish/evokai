@@ -8,6 +8,76 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
+### Added
+
+- [Evokai Desktop](docs/desktop.md): Evokai for one person on one computer (Linux, Windows, macOS), with a window, an icon
+  beside the clock and automatic updates. It connects Claude Code and Codex by itself, hides personal data and passwords
+  before a request leaves the computer and puts them back in the answers; on request it does the same for the Claude and
+  ChatGPT apps and sites, and stops them for GitHub Copilot. Quit it and the tools are as they were.
+- A computer with Evokai Desktop can join a gateway with a code: the gateway's rules hold there, the requests go straight
+  to the provider, and the server receives counts, never a text. The gateway decides the pause, the chats and the
+  program's version.
+- Rules by tool and by person on a gateway, over its policy: the level of the personal data, the passwords, the tools
+  allowed, a person's own token caps.
+- Console, Gateways: **AI use**, every tool, person, gateway and agent on one page (`GET /v1/admin/ai-use`).
+- Company data in people's own AI apps: a gateway shares tools and knowledge bases, chosen one by one, with Claude, ChatGPT,
+  Claude Code, Codex and any MCP client, at `{base}/mcp/data`. People connect with their gateway key or by signing in through
+  the browser (OAuth 2.1, with the company's single sign-on when the console has it). A tool that changes data waits until the
+  person, or a manager, confirms it in Evokai; the gateway's rules hold for the answers; there are limits for each person and
+  a record without contents. Console: a **Data** tab on a gateway, and a **Data** page in Evokai Desktop. Nothing is shared
+  until an owner chooses it; `EVOKAI_DATA_DOOR=false` turns it off. See [Company data](docs/data-door.md). What to do: run the
+  migrations; for Claude and ChatGPT forward the `/.well-known/` addresses listed there.
+- New versions: the service reads the list of published releases every few hours, and Administration, Health tells the
+  deployment's owners when a newer one exists, with its notes, its page and the choice to skip it. The request says
+  nothing about the install. `EVOKAI_UPDATE_CHECK=false`, or the switch on that page, turns it off.
+- Updates from the console, optional, for an install on one server with Docker Compose: `docker-compose.updates.yml` adds
+  an updater in its own container (`evokai updater`), the only one with the Docker socket. It verifies the image's
+  signature, copies the database, replaces the service and puts the old version and its data back when the new one does
+  not answer. See [New versions](docs/deployment.md#new-versions).
+- `GET` and `PUT /v1/console/updates`, `POST /v1/console/updates/install` (deployment owners); the settings
+  `EVOKAI_UPDATE_CHECK`, `EVOKAI_UPDATE_RELEASES_URL`, `EVOKAI_UPDATES_DIR` and those of the updater, `EVOKAI_UPDATER_*`.
+- A workflow can start from a new message in a mailbox (`kind: mail` trigger), over IMAP or in Microsoft 365: one run per
+  message, never for mail that was there before, nothing lost or repeated over a restart. A mailbox that is down is
+  retried and shown on the workflow's page and on Health. What to do: run the migrations.
+- Connector `microsoft_mail`: a Microsoft 365 mailbox read as the application, with no person signed in.
+- `imap` and `microsoft_mail` can sort the mail with `writes: true`: file a message in a folder, flag it or give it a category,
+  forward it, save a draft reply. Folders and addresses only from the configuration (`move_to`, `forward_to`); a repeated
+  step does not forward twice; no tool sends a reply.
+- Workflow options: `vars` hold fixed values that templates read as `vars.<name>`, `vars_schema` describes them, and the
+  console shows them as a form, tables included. An agent step's `enum` may read them, and the filters `pluck` and `where`
+  read a table.
+- `enabled: false` turns a workflow off: nothing starts it but a person, from the console.
+- Console: triggers are added, changed and removed without writing the definition.
+- Console: a new workflow starts empty or from an example (a mailbox that sorts itself, a weekly summary of a table,
+  customer feedback). `GET /v1/admin/workflow-examples` lists them, `POST /v1/admin/workflow-examples/{id}` creates one with its
+  agents, turned off.
+- `POST .../approvals/{id}/preview` says what approving with some corrections would do; the console shows it while a person
+  corrects.
+
+### Changed
+
+- The question, summary and details of an approval with `edit` can read the values being approved, and follow the
+  corrections. A summary line that renders empty is left out.
+- Renaming an MCP server also changes the workflow triggers that name it.
+
+### Fixed
+
+- A JSON Schema written by an MCP server or an application no longer makes Evokai fetch an address (`$ref` to another document
+  is refused) and one of an MCP server no longer holds the process: its patterns run in linear time (RE2; one RE2 cannot run is
+  skipped) and the whole check has a time limit. References inside the schema work as before. What to do: an agent, workflow or
+  evaluation whose own schema has a `$ref` to another document must include that part under `$defs`.
+- An MCP server that lists one tool without a name no longer loses all its tools.
+- Console: the dialog of **Run now** had no background.
+
+### Security
+
+- pydantic-ai 2.80 and its harness 0.80 close four advisories: a page opened by an agent's browser could reach the
+  private network, and data a tool or a client sent could make the server or the model's provider read a file it should
+  not (GHSA-7rc6-jpf2-2wcw, GHSA-h696-j8vf-685g, GHSA-985j-fggj-xw7r, GHSA-hhg5-78fg-8wp7).
+- pypdf 7 in the capability worker (GHSA-vxwm-8m4v-3m2w); wcmatch is no longer installed (GHSA-5fhc-4v76-7q52).
+
 ## [0.20.0] - 2026-12-29
 
 ### Added

@@ -23,7 +23,7 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks, masking
+from evokai.gateway import checks, levels, masking, rules, tools
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -89,6 +89,9 @@ class GatewayService:
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
             max_items=1_000, ttl_seconds=APP_TTL
         )
+        self.paused: set[str] = set()
+        """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
+        a tool that was already open keeps its address)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
         """A masking notice per person whose answer had no text to carry it."""
 
@@ -243,7 +246,22 @@ class GatewayService:
         kind = format_of(provider)
         restore: masking.Restore | None = None
         if found.mask is not None:
-            masked = masking.mask_request(kind, parsed, found.mask)
+            masked = await self.masked(kind, parsed, found)
+            if masked.unchecked:
+                b = refusal_for(provider, checks.UNCHECKED)
+                if not count:
+                    await self._record(
+                        gw,
+                        person,
+                        provider,
+                        model,
+                        "blocked",
+                        b.status,
+                        size,
+                        t0,
+                        control=b.control,
+                    )
+                return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
             if masked.body is not None:
                 body = masked.body
             if not count:
@@ -306,6 +324,18 @@ class GatewayService:
 
         return Relay(answer, usage, done, transform)
 
+    async def masked(
+        self, kind: str, body: dict[str, Any], found: checks.Checked
+    ) -> masking.Masked:
+        """Mask a checked request (``found.mask``) at its policy's level.
+
+        Returns:
+            The masked request; ``unchecked`` when it must not go.
+        """
+        if found.mask is None:
+            return masking.Masked(None, {}, {})
+        return await masking.mask(kind, body, found.mask, found.level, self.svc.guard.detector)
+
     async def restore_for(
         self,
         gw: m.Application,
@@ -329,8 +359,9 @@ class GatewayService:
             and masked.counts
             and await self.svc.shared.set_once(once, "1", EVENT_ONCE_SECONDS)
         ):
-            items = masking.notice_items(masked.counts)
-            notice = masking.notice_line(Texts(gw).get("masked", items=items))
+            texts = Texts(gw)
+            items = texts.items(masked.counts)
+            notice = masking.notice_line(texts.get("masked", items=items))
         elif owed := self._owed.get(person.key_id):
             notice = owed
         if notice:
@@ -415,6 +446,7 @@ class GatewayService:
         text: str | None = None,
         check_model: bool = True,
         mask: bool = True,
+        surface: str | None = None,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -435,12 +467,16 @@ class GatewayService:
             check_model: False for a surface that names no model (Cowork's events).
             mask: Whether the surface can have the request masked (``gateway.action: mask``);
                 False: the masked controls refuse as in ``refuse``.
+            surface: Where the request comes from through the proxy.
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
         """
         out = checks.Checked(fingerprint=model[:120])
+        if gw.id in self.paused:
+            return out
         settings = gw.gateway or {}
+        tool = tools.tool_of(provider, surface)
         name = PROVIDER_NAMES.get(provider, provider)
 
         def refuse(control: str, rule: str, block: Block, **details: Any) -> checks.Checked:
@@ -466,6 +502,20 @@ class GatewayService:
                     "invalid_request",
                     f"Evokai gateway: {name} is not enabled on this gateway.",
                 ),
+            )
+        if rules.blocked(settings, person, tool):
+            return refuse(
+                "gateway.tool",
+                "tool_blocked",
+                Block(
+                    "gateway.tool",
+                    400,
+                    "invalid_request",
+                    texts.refusal("gateway.tool")
+                    if (texts := Texts(gw)).personal
+                    else f"Evokai gateway: {tools.NAMES[tool]} is not allowed here.",
+                ),
+                tool=tool,
             )
         if check_model and not checks.model_allowed(model, gw.allowed_models):
             allowed = ", ".join(str(x) for x in gw.allowed_models or [])
@@ -495,7 +545,7 @@ class GatewayService:
                 ),
                 reasons=[r.view() for r in verdict.reasons],
             )
-        policy = self.svc.guard.policy(gw)
+        policy = rules.policy(self.svc.guard, gw, person, tool)
         if mask:
             out.mask = checks.mask_plan(
                 policy,
@@ -503,6 +553,9 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 own=person.own(),
             )
+        level = levels.open_(policy, person.own())
+        # In monitor the level only counts: it must not change a request masked for its secrets.
+        out.level = level if policy.enforced("pii.model") else None
         if count and out.mask is not None and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
@@ -514,13 +567,19 @@ class GatewayService:
                 return out
             if capped := await self._caps(person, settings):
                 return refuse("gateway.cap", capped[0], capped[1])
+        parts = checks.new_parts(body, provider) if text is None else [text]
         if text is None:
-            text = (
-                checks.anthropic_new_text(body)
-                if provider == ANTHROPIC
-                else checks.openai_new_text(body)
-            )
+            text = "\n".join(parts)
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+        personal = None
+        if level is not None:
+            await level.learn(parts, self.svc.guard.detector)
+            personal = level.counts(parts)
+            if level.unchecked and policy.enforced("pii.model"):
+                record("pii.model", "local_model_unavailable", "blocked", {"onError": "closed"})
+                out.block = checks.UNCHECKED
+                out.events += events
+                return out
         out.block = checks.text_checks(
             policy,
             text,
@@ -529,6 +588,7 @@ class GatewayService:
             record=record,
             own=person.own(),
             mask=out.mask is not None,
+            personal=personal,
         )
         if out.block is None and (unread := checks.unread_content(body)):
             # Images and files the checks cannot read, and masking cannot change: recorded.
@@ -619,16 +679,16 @@ class GatewayService:
                 now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
             ),
         ):
-            cap = settings.get(field)
+            cap = rules.cap(settings, person, field)
             if not cap:
                 continue
-            if await self._used_since(person.key_id, field, since) >= int(cap):
+            if await self._used_since(person.key_id, field, since) >= cap:
                 return field, Block(
                     "gateway.cap",
                     429,
                     "rate_limit",
                     f"Evokai gateway: you have used your {label} token cap on this gateway "
-                    f"({int(cap):,} tokens). Ask your administrator if you need more.",
+                    f"({cap:,} tokens). Ask your administrator if you need more.",
                     retry_after=3600,
                 )
         return None

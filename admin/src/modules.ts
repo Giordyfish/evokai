@@ -5,8 +5,14 @@
 
 type Json = Record<string, unknown>
 
-/** The control that edits one parameter: a choice, a yes/no, a short text, a number or a multi-choice. */
-export type Control = 'select' | 'switch' | 'text' | 'number' | 'multi'
+/**
+ * The control that edits one parameter: a choice, a yes/no, a short text, a number or a multi-choice; and, in the
+ * options of a workflow, a long text or a table (a list of rows, each with its own fields).
+ */
+export type Control = 'select' | 'switch' | 'text' | 'area' | 'number' | 'multi' | 'rows'
+
+/** A text that may be longer than this is written in more than one line. */
+const LONG = 500
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
@@ -14,10 +20,11 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 /** The control for a property of a parameter schema, or null for a type outside the subset (not rendered). */
 export function controlFor(prop: unknown): Control | null {
   if (!isObj(prop)) return null
-  if (prop.type === 'string') return strings(prop.enum) ? 'select' : 'text'
+  if (prop.type === 'string') return strings(prop.enum) ? 'select' : typeof prop.maxLength === 'number' && prop.maxLength > LONG ? 'area' : 'text'
   if (prop.type === 'boolean') return 'switch'
   if (prop.type === 'integer' || prop.type === 'number') return 'number'
   if (prop.type === 'array' && isObj(prop.items) && prop.items.type === 'string' && strings(prop.items.enum)) return 'multi'
+  if (prop.type === 'array' && isObj(prop.items) && prop.items.type === 'object' && propsOf(prop.items).length) return 'rows'
   return null
 }
 

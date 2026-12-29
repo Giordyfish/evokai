@@ -32,10 +32,10 @@ def test_genai_prices_prices_the_rest_with_its_cache_prices_and_tiers() -> None:
     other = price_of("bedrock:eu.anthropic.claude-sonnet-4-5-20250929-v1:0")
     assert other.source == "genai-prices" and other.cache_write > other.input
     # A long prompt is priced at its tier (genai-prices applies the provider's long-context rate).
-    gemini = price_of("google-gla:gemini-2.5-pro")
+    gemini = price_of("google-gla:gemini-3-pro-preview")
     assert gemini.source == "genai-prices"
-    short = cost_micro_usd("google-gla:gemini-2.5-pro", 100_000, 0)
-    long = cost_micro_usd("google-gla:gemini-2.5-pro", 300_000, 0)
+    short = cost_micro_usd("google-gla:gemini-3-pro-preview", 100_000, 0)
+    long = cost_micro_usd("google-gla:gemini-3-pro-preview", 300_000, 0)
     assert long > 3 * short
 
 

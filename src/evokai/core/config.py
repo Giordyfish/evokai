@@ -239,6 +239,13 @@ class Settings(BaseSettings):
     ``gateway``. Set, it pins them (the console shows them read-only); unset, the deployment owner
     switches them in the console (both on until then). At least one must be on."""
 
+    # Evokai Desktop (evokai.desktop): the service on one person's computer
+    desktop: bool = False
+    """Set by ``evokai desktop``: one person, loopback only, the console's Protection and Activity
+    pages, Claude Code and Codex connected to this gateway while it runs."""
+    desktop_dir: str | None = None
+    """The person's folder (``evokai desktop`` sets it; ``EVOKAI_DESKTOP_DIR`` moves it)."""
+
     # Admin console (the SPA in admin/, served at {base}/admin)
     admin_ui_enabled: bool = True
     admin_dist_dir: str | None = None
@@ -278,6 +285,20 @@ class Settings(BaseSettings):
 
     build_commit: str = ""
     """The commit the image was built from (``EVOKAI_BUILD_COMMIT``, set by the image build)."""
+
+    # New versions (evokai.updates)
+    update_check: bool | None = None
+    """``EVOKAI_UPDATE_CHECK``: look for a new version every few hours and show it to the owners in
+    the console. Set, it pins the choice; unset, an owner switches it in the console (on until
+    then). The request says nothing about the install."""
+    update_releases_url: str = Field(
+        default="https://api.github.com/repos/Giordyfish/evokai/releases", pattern=r"^https?://"
+    )
+    """``EVOKAI_UPDATE_RELEASES_URL``: the release list, or a mirror of it with the same format."""
+    updates_dir: str | None = None
+    """``EVOKAI_UPDATES_DIR``: the directory shared with ``evokai updater`` (its ``requests`` and
+    ``status`` folders), for a Docker Compose install whose owners may update from the console
+    (docker-compose.updates.yml). Unset: the console only says that a version exists."""
 
     # Console sign-in (single sign-on) and the audit log
     sso: dict[str, Any] | None = None
@@ -389,6 +410,11 @@ class Settings(BaseSettings):
     gateway_timeout_seconds: float = 900.0
     """``EVOKAI_GATEWAY_TIMEOUT_SECONDS``: the longest a gateway waits for the provider's next
     bytes (a stream can think for minutes; the provider's pings keep it alive)."""
+
+    # The data door (evokai.data_door): what gateways share with their people's AI apps
+    data_door: bool = True
+    """``EVOKAI_DATA_DOOR``: serve ``{base}/mcp/data`` and the sign-in of the apps that connect to
+    it. Nothing answers there until a gateway shares something."""
 
     # The gateway proxy (evokai.gateway.proxy): `evokai proxy`, its own process
     proxy: Literal["on", "off"] = "off"

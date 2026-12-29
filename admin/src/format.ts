@@ -107,7 +107,7 @@ export const ms = (v: number | null | undefined): string =>
   v == null ? t('fmt.none') : v >= 120_000 ? long(v) : v >= 1000 ? `${one(v / 1000)} s` : `${num(Math.round(v))} ms`
 
 export function bytes(n: number): string {
-  return n < 1000 ? `${n} B` : `${one(n / 1000)} kB`
+  return n < 1000 ? `${n} B` : n < 1e6 ? `${one(n / 1000)} kB` : `${one(n / 1e6)} MB`
 }
 
 const PAIRS: Array<[string, string]> = [

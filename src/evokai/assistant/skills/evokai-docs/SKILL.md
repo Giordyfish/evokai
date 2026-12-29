@@ -19,16 +19,12 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/code.md`: Isolated code execution
 - `references/compliance.md`: Compliance packs
 - `references/configuration.md`: Configuration
-- `references/connectors-readme.md`: Ready connectors
-- `references/connectors-connections.md`: Per-user connections: Microsoft 365, Google Workspace, GitHub, Linear, Notion, Slack
-- `references/connectors-google-drive.md`: `google_drive`: Google Drive
-- `references/connectors-imap.md`: `imap`: a mailbox
-- `references/connectors-microsoft-files.md`: `microsoft_files`: SharePoint and OneDrive
-- `references/connectors-openapi.md`: `openapi`: REST APIs
-- `references/connectors-sql.md`: `sql`: SQL databases
+- `references/connectors.md`: Ready connectors; Per-user connections: Microsoft 365, Google Workspace, GitHub, Linear, Notion, Slack; `google_drive`: Google Drive; `imap`: a mailbox; `microsoft_files`: SharePoint and OneDrive; `microsoft_mail`: a Microsoft 365 mailbox; `openapi`: REST APIs; `sql`: SQL databases
 - `references/costs.md`: Cost governance
+- `references/data-door.md`: Company data in Claude, ChatGPT and Codex
 - `references/data-protection.md`: Providers and data protection
 - `references/deployment.md`: Running and deploying Evokai
+- `references/desktop.md`: Evokai Desktop
 - `references/evals.md`: Evals
 - `references/features.md`: Features
 - `references/gateway-proxy-setup.md`: Proxy: setting up the PCs

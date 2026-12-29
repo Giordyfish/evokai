@@ -31,12 +31,17 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Session revocations | `evokai_subject_revocations` | erase or sign-out everywhere | 20 minutes | a keyed hash of the subject only |
 | Knowledge bases: documents, their files and chunks | `evokai_knowledge_*` | the application adds documents | until deleted, or the base's `retention_days` | whatever the documents contain: they belong to the application, not to a subject |
 | Workflow runs: input, output, each step's input and output, approvals (question, summary, who decided) | `evokai_workflow_runs`, `evokai_workflow_steps`, `evokai_workflow_approvals` | a workflow runs | the workflow's `retention_days` after the run started (default 90) | the run's subject when it has one; what its steps read and wrote (masked when `pii.history` is `enforce`) |
+| Mailboxes a workflow watches: which folder, how far it was read, when and why it failed, how many messages started nothing | `evokai_mail_watches` | a workflow with a `mail` trigger is on | until the trigger is removed or the workflow is turned off | none: positions, times and counts, no address and no text |
+| Which messages a workflow has seen and what was done to them (a forward, a draft), so that nothing is done twice | `evokai_mail_actions` | a `mail` trigger reads a message; a mailbox tool forwards one or saves a draft | about 400 days | none readable: a hash of the message and, for a forward, of the address; the provider's id of the draft |
 | Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, nobody uses it for `EVOKAI_CONNECTION_IDLE_DAYS` (90 days), or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
 | Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the person is [erased](#gateway-people) (a revoked key keeps its label for the audit log) | the label, the e-mail |
 | Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
+| Apps connected to a gateway's [shared data](data-door.md): the app's name, where its sign-in goes back to, dates; tokens as hashes only | `evokai_data_clients`, `evokai_data_connections`, `evokai_data_tokens` | a person connects an app | until they or an operator remove it, the key is revoked, or 30 days without use | which apps the person uses |
+| Calls of a shared tool that wait for a confirmation: person, app, tool, state; the values encrypted | `evokai_data_requests` | an app calls a tool that asks first | the values until the decision or 15 minutes; the row one day | the person's label; what the call would write |
 | Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
+| Computers with Evokai Desktop: version, system, when it was last seen, whether the protection is paused, the tools connected | `evokai_desktop_computers` | a person joins with [Evokai Desktop](desktop.md#in-a-company) | until they leave, their key is revoked and the person erased, or the gateway is deleted | the person's key; no name of the computer |
 
 With **external storage** (`storage_mode: external`) the application keeps the conversation: Evokai stores no
 message, event, title or memory, only turns, traces without content, usage, security events and a pending confirmation
@@ -106,13 +111,14 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
 ```
 
 - **Export**: their keys on the gateway (label, e-mail, dates; never the secret), their request rows (provider,
-  model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, and the
+  model, surface, tokens, timings, outcome; never content), the gateway's security events that name them, the
+  apps they connected to the [shared data](data-door.md) and the calls that waited for a confirmation, and the
   proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
   credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
-  found by its e-mail.
+  found by its e-mail. Also their own rules and their computers with Evokai Desktop.
 - **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
-  totals stay right; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
+  totals stay right; their connected apps and waiting calls are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
   are deleted (each proxy replica forgets its cached copy within minutes). Running it again is harmless.
 - **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails; a
   deployment owner (the operator key, or `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on
@@ -227,6 +233,9 @@ Who else may process personal data, depending on how the deployment is configure
   also carries the events of the answers being written, encrypted with the deployment's key: deleted when the turn
   ends (an erasure stops the person's turns first), and after 5 minutes in any case.
 - **The identity provider** of console sign-in (SSO), for the console's users only.
+- **GitHub**, no personal data: the service reads the list of Evokai's releases every few hours, with a request that
+  says nothing about the install, its people or its version; `EVOKAI_UPDATE_CHECK=false` turns it off
+  ([new versions](deployment.md#new-versions)).
 
 The application lists these in its own records of processing and its privacy notice; the GDPR pack
 ([compliance](compliance.md)) lists them from the live configuration.

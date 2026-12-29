@@ -113,6 +113,8 @@ nav:
   - Security & compliance:
       - Security of agents: security.md
       - Gateways for coding tools: gateway.md
+      - Evokai Desktop: desktop.md
+      - Company data in people's AI apps: data-door.md
       - The proxy: gateway-proxy.md
       - "Proxy: setting up the PCs": gateway-proxy-setup.md
       - Red team: redteam.md
@@ -137,4 +139,5 @@ nav:
       - Google Drive: connectors/google-drive.md
       - SharePoint and OneDrive: connectors/microsoft-files.md
       - IMAP: connectors/imap.md
+      - Microsoft 365 mailbox: connectors/microsoft-mail.md
       - Per-user connections: connectors/connections.md

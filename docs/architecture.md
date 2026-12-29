@@ -331,6 +331,7 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | GET | `/v1/console/sso`, `/sso/start`, `/sso/callback` | anyone (the browser) | single sign-on to the console |
 | * | `/v1/admin/knowledge/...` | admin key | knowledge bases, documents (upload, address, sync, re-ingest), test search ([knowledge](knowledge.md)) |
 | GET | `/v1/knowledge/files/{id}?e=&s=` | a citation's signed link | a document's file, for a few minutes |
+| GET, POST | `/v1/admin/workflow-examples[/{id}]` | console role (operator to create) or admin key | the examples a workflow can start from ([workflows](workflows.md#start-from-an-example)) |
 | * | `/v1/admin/workflows/...` | console role or admin key | workflows (versions, validation with lines), runs (steps, retry, cancel, run now), the approvals queue ([workflows](workflows.md)) |
 | * | `/v1/workflows/...` | server key | start a run, read or cancel it, list approvals and decide them for the application's users |
 | POST | `/v1/workflow-hooks/{app}/{workflow}` | the webhook's HMAC signature | start a run from an outside system |

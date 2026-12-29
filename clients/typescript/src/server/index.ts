@@ -131,10 +131,13 @@ import type {
   KnowledgeSearchResult,
   KnowledgeSyncResult,
   KnowledgeUpload,
+  FromExample,
   WorkflowApproval,
+  WorkflowApprovalPreview,
   WorkflowApprovalQuery,
   WorkflowDecision,
   WorkflowDefinition,
+  WorkflowExamples,
   WorkflowDetail,
   WorkflowList,
   WorkflowRun,
@@ -362,6 +365,9 @@ export class EvokaiServer {
     /** Approve or reject for one of your users; 403 `not_approver` when their groups do not match, 409 `decided`. */
     decide: (approvalId: string, body: WorkflowServerDecision): Promise<WorkflowApproval> =>
       this.call<WorkflowApproval>(`/v1/workflows/approvals/${enc(approvalId)}`, { method: 'POST', body }),
+    /** What approving with these corrections would do (nothing is decided or kept). */
+    preview: (approvalId: string, values?: WorkflowDecision['values']): Promise<WorkflowApprovalPreview> =>
+      this.call<WorkflowApprovalPreview>(`/v1/workflows/approvals/${enc(approvalId)}/preview`, { method: 'POST', body: { values } }),
   }
 
   /** The application's active agents. */
@@ -704,6 +710,14 @@ export class EvokaiServer {
         this.adminCall<{ items: WorkflowApproval[] }>('/workflows/approvals', { query: { ...q } }).then((r) => r.items),
       decide: (approvalId: string, body: WorkflowDecision): Promise<WorkflowApproval> =>
         this.adminCall<WorkflowApproval>(`/workflows/approvals/${enc(approvalId)}`, { method: 'POST', body }),
+      /** What approving with these corrections would do (nothing is decided or kept). */
+      preview: (approvalId: string, values?: WorkflowDecision['values']): Promise<WorkflowApprovalPreview> =>
+        this.adminCall<WorkflowApprovalPreview>(`/workflows/approvals/${enc(approvalId)}/preview`, { method: 'POST', body: { values } }),
+      /** The examples a workflow can start from, with the servers that fit each. */
+      examples: (): Promise<WorkflowExamples> => this.adminCall<WorkflowExamples>('/workflow-examples'),
+      /** Create an example's agents and its workflow, turned off. 400 `needs_server` or `needs_model`. */
+      createFromExample: (id: string, body: FromExample = {}): Promise<{ name: string; agents: string[] }> =>
+        this.adminCall<{ name: string; agents: string[] }>(`/workflow-examples/${enc(id)}`, { method: 'POST', body }),
     },
     health: (): Promise<Health> => this.adminCall<Health>('/health'),
     /** What changed lately: agent versions, keys and grants. */

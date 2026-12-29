@@ -38,7 +38,7 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, masking, scan
+from evokai.gateway import checks, levels, masking, rules, scan
 from evokai.gateway.proxy import catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -76,6 +76,7 @@ from evokai.gateway.proxy.sites import SiteList
 from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import Usage
+from evokai.gateway.tools import tool_of
 from evokai.identity.models import GatewayPerson
 from evokai.observability import telemetry
 
@@ -219,7 +220,7 @@ class ProxyService:
         self.providers: list[str] = []
         """The catalogue providers served now (enabled on a gateway, with adapters)."""
         self.hosts: tuple[catalogue.Host, ...] = ()
-        self._people: TtlCache[str, tuple[str, str, str, str | None] | None] = TtlCache(
+        self._people: TtlCache[str, tuple[Any, ...] | None] = TtlCache(
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
@@ -468,7 +469,7 @@ class ProxyService:
         if hit is None and email not in self._people._items:
             rows = await self.svc.store.applications.gateway_keys_by_email(email)
             row = rows[0] if len(rows) == 1 else None
-            hit = (row.application_id, row.id, row.label, row.email) if row else None
+            hit = (row.application_id, row.id, row.label, row.email, row.rules) if row else None
             self._people.set(email, hit)
         if hit is None:
             return None
@@ -476,7 +477,11 @@ class ProxyService:
         if gw is None:
             return None
         return gw, GatewayPerson(
-            application_id=gw.id, key_id=hit[1], label=hit[2], email=hit[3] or email
+            application_id=gw.id,
+            key_id=hit[1],
+            label=hit[2],
+            email=hit[3] or email,
+            rules=hit[4],
         )
 
     async def _unidentified(self, b: Binding | None, key: Key | None) -> Who:
@@ -687,7 +692,7 @@ class ProxyService:
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
-            decision.verdict = await self._mask(req, found, who)
+            decision.verdict = await self._mask(req, found, who, provider)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
             rule = "no_person" if binding and binding.email else "no_binding"
@@ -713,6 +718,7 @@ class ProxyService:
             )
             return decision
         size = len(req.body)
+        kind = self.masks(adapter, req)
         checked = await self.gws._controls(
             who.gw,
             who.person,
@@ -722,12 +728,14 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
-            mask=bool(adapter.masks),
+            mask=bool(kind),
+            surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
+        masked = await self._masked(kind, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = found.surface
@@ -735,15 +743,13 @@ class ProxyService:
         if checked.block is not None:
             block = checked.block
             if found.parts:
-                found.offending = (
-                    self._offending(who.gw, found.parts, provider, who.person.own()) or None
-                )
+                found.offending = await self._offending(who.gw, found, provider, who.person) or None
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
             if (
-                not adapter.masks
+                not kind
                 and block.control in checks.MASKED_CONTROLS
-                and checks.masks(self.svc.guard.policy(who.gw))
+                and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
             ):
                 refusal += " " + texts.get("mask_unsupported")
             verdict = adapter.refuse(req, found, texts, refusal)
@@ -770,13 +776,12 @@ class ProxyService:
             )
             return decision
         restore = None
-        if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-            masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+        if masked is not None:
             if masked.body is not None:
                 decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
             if found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
-                restore = (adapter.masks, r)
+                restore = (kind, r)
         if found.record:
             decision.pending = Pending(
                 who.gw,
@@ -790,6 +795,52 @@ class ProxyService:
                 restore,
             )
         return decision
+
+    def masks(self, adapter: Adapter, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
+        """The format a request can be masked in; empty: a finding refuses it instead.
+
+        Returns:
+            The format (``masking.FORMATS``).
+        """
+        return adapter.masks
+
+    def rereads(self, method: str, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument] (no value is kept here)
+        """Whether an answer shows again texts sent before, whose placeholders are known.
+
+        Never on a server: it keeps no value once an answer ended.
+
+        Returns:
+            True when it does.
+        """
+        return False
+
+    def reread(self, content_type: str, encoding: str) -> Any:  # ruff: ignore[unused-method-argument] (as above)
+        """What puts the values back in such an answer (``feed`` and ``finish``).
+
+        Returns:
+            The transform, or None.
+        """
+        return None
+
+    async def _masked(
+        self, kind: str, found: Any, checked: checks.Checked
+    ) -> masking.Masked | None:
+        """Mask a checked request in a format that can carry it masked.
+
+        A text the policy holds until it is read (``on_error: closed``) refuses the request.
+
+        Returns:
+            The masked request, or None when nothing is masked.
+        """
+        if checked.block or checked.mask is None or not kind:
+            return None
+        if not isinstance(found.data, dict):
+            return None
+        masked = await self.gws.masked(kind, found.data, checked)
+        if masked.unchecked:
+            checked.block = checks.UNCHECKED
+            return None
+        return masked
 
     @staticmethod
     def session_used(
@@ -835,23 +886,49 @@ class ProxyService:
             return await self._unidentified(binding, key)
         return Who(found[0], found[1], identified=True, binding=binding)
 
-    def _offending(
-        self, gw: m.Application, parts: list[str], provider: str, own: tuple[str, ...] = ()
+    def _policy(
+        self, gw: m.Application, person: GatewayPerson | None, provider: str, surface: str | None
+    ) -> Any:
+        """The policy of a request, with its tool's and its person's rules.
+
+        Returns:
+            The policy.
+        """
+        return rules.policy(self.svc.guard, gw, person, tool_of(provider, surface))
+
+    async def _offending(
+        self, gw: m.Application, found: Inspection, provider: str, person: GatewayPerson
     ) -> set[int]:
         """The parts that a check refuses on their own (no events: those were recorded).
 
         Returns:
             Their indices.
         """
-        policy = self.svc.guard.policy(gw)
-        known = self.svc.guard.known_secrets
+        policy = self._policy(gw, person, provider, found.surface)
+        known, own = self.svc.guard.known_secrets, person.own()
+        parts = list(found.parts or ())
+        level = levels.open_(policy, own)
+        if level is not None:
+            await level.learn(parts, self.svc.guard.detector)
+            if level.unchecked:
+                return set()  # not read: every part goes
         return {
             i
             for i, part in enumerate(parts)
-            if checks.text_checks(policy, part, provider=provider, known=known, own=own) is not None
+            if checks.text_checks(
+                policy,
+                part,
+                provider=provider,
+                known=known,
+                own=own,
+                personal=level.counts([part]) if level is not None else None,
+            )
+            is not None
         }
 
-    async def _mask(self, req: Request, found: Inspection, who: Who) -> Verdict | None:
+    async def _mask(
+        self, req: Request, found: Inspection, who: Who, provider: str
+    ) -> Verdict | None:
         """Mask what the policy enforces in a write, record what it only monitors.
 
         A write of an account no gateway owns is masked under the system policy's floors, and
@@ -862,7 +939,7 @@ class ProxyService:
         """
         gw = who.gw or self.floor
         own = who.person.own() if who.person else ()
-        policy = self.svc.guard.policy(gw)
+        policy = self._policy(gw, who.person, provider, found.surface)
         known = self.svc.guard.known_secrets
         s = policy.settings
         types = None
@@ -1083,11 +1160,13 @@ class ProxyService:
             text=found.text,
             check_model=found.check_model,
             mask=bool(adapter.masks),
+            surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
+        masked = await self._masked(adapter.masks, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = adapter.event_surface or found.surface
@@ -1095,8 +1174,7 @@ class ProxyService:
         size = len(content)
         if checked.block is None:
             replace = restore = None
-            if checked.mask is not None and adapter.masks and isinstance(found.data, dict):
-                masked = masking.mask_request(adapter.masks, found.data, checked.mask)
+            if masked is not None:
                 replace = masked.body
                 notice = None
                 if found.record:
@@ -1114,9 +1192,7 @@ class ProxyService:
             )
         block = checked.block
         if found.parts:
-            found.offending = (
-                self._offending(who.gw, found.parts, provider, who.person.own()) or None
-            )
+            found.offending = await self._offending(who.gw, found, provider, who.person) or None
         self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})

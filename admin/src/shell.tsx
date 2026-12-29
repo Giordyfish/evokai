@@ -12,6 +12,7 @@ import { ALERTS_CHANGED, alertText, bannerAlert } from './costs'
 import { BrandMark } from './magic'
 import { Access } from './pages/Access'
 import { SystemPolicy } from './pages/SystemPolicy'
+import { AiUsePage } from './pages/AiUse'
 import { Gateways } from './pages/Gateways'
 import { Proxy } from './pages/Proxy'
 import { Agents } from './pages/Agents'
@@ -29,6 +30,8 @@ import { Channels } from './pages/Channels'
 import { NotFound } from './pages/NotFound'
 import { General } from './pages/General'
 import { Defaults } from './pages/Defaults'
+import { DesktopDataPage } from './pages/DataDoor'
+import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage } from './pages/Desktop'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
 import { Evals } from './pages/Evals'
@@ -53,6 +56,7 @@ import { appHref, go, type Route, type Tab, useConsole } from './state'
 import { adminLabel, adminPages, areaLabel, areaOf, AREAS, type AreaId, isAdmin, LISTED, SETTINGS, tabCounts, tabLabel, workspace } from './nav'
 import { t, tn } from './i18n'
 import { toggleTheme, useDark } from './theme'
+import { useUpdateMark } from './updatesLive'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
 import { Menu, type MenuItem, Tip, TipGroup } from './pop'
 import { GuidesMenu, TourInvite, TourOverlay } from './tours/Tour'
@@ -63,6 +67,7 @@ import { Palette } from './palette'
 function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): ComponentChildren {
   // A page of a module that is off: its routes answer module_disabled, the page says why.
   const module = moduleOf(route)
+  if (me.desktop && module === 'applications' && !moduleOn(me, module)) return <DesktopAgentsOff />
   if (module && !moduleOn(me, module)) return <ModuleOff module={module} />
   if (route.view === 'app') {
     if (!app) return <NotFound />
@@ -120,6 +125,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
   }
   if (route.view === 'gateways') return <Gateways gateway={route.gateway} tab={route.tab} />
   switch (route.view) {
+    case 'ai-use':
+      return <AiUsePage />
     case 'apps':
       return <Apps />
     case 'setup':
@@ -140,6 +147,14 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
       return proxyReader(me) ? <Proxy /> : <NotFound />
     case 'assistant':
       return <Assistant />
+    case 'protection':
+      return me.desktop ? <DesktopProtectionPage /> : <NotFound />
+    case 'activity':
+      return me.desktop ? <DesktopActivityPage /> : <NotFound />
+    case 'data':
+      return me.desktop ? <DesktopDataPage /> : <NotFound />
+    case 'program':
+      return me.desktop ? <DesktopProgramPage /> : <NotFound />
     case 'preferences':
       return <Preferences q={route.q} />
     case 'states':
@@ -210,6 +225,8 @@ export function Shell({ route }: { route: Route }) {
   const [pal, setPal] = useState(false)
   const dark = useDark()
   const alerts = useCostAlerts(app)
+  const newVersion = useUpdateMark(!!c.me.deploymentOwner)
+  const updateMark = newVersion ? <span class="updmark" role="img" aria-label={t('updates.mark')} title={t('updates.mark')} /> : null
   const assistant = useAssistantState(route.view === 'assistant')
   const assistantOn = assistantActive(assistant)
   const ws = app || route.view === 'playground' ? workspace(route) : 'no'
@@ -238,8 +255,10 @@ export function Shell({ route }: { route: Route }) {
   }, [route.view, route.view === 'app' ? `${route.app}/${route.tab}/${route.id}` : ''])
   // With the applications module off, the home page is the gateways.
   useEffect(() => {
-    if (route.view === 'apps' && !appsOn && gatewayOn) go('#/gateways')
-  }, [route.view, appsOn, gatewayOn])
+    if (route.view === 'apps' && !appsOn && gatewayOn && !c.me.desktop) go('#/gateways')
+    // Evokai Desktop opens on the protection; its agents have their own entry.
+    if (c.me.desktop && /^#?\/?$/.test(location.hash)) go('#/protection')
+  }, [route, appsOn, gatewayOn])
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey) {
@@ -292,7 +311,9 @@ export function Shell({ route }: { route: Route }) {
     }
   }
   const who =
-    c.me.kind === 'op'
+    c.me.desktop
+      ? t('dk.computer')
+      : c.me.kind === 'op'
       ? t('shell.operator')
       : c.me.kind === 'sso'
         ? (c.me.name || c.me.email || t('shell.signedIn'))
@@ -307,8 +328,7 @@ export function Shell({ route }: { route: Route }) {
   const account: MenuItem[] = [
     { label: t('page.preferences'), icon: 'settings', href: '#/preferences' },
     { label: t(dark ? 'shell.themeLight' : 'shell.themeDark'), icon: dark ? 'sun' : 'moon', onClick: () => toggleTheme() },
-    '-',
-    { label: t('shell.signOut'), icon: 'out', onClick: signOut },
+    ...(c.me.desktop ? [] : (['-', { label: t('shell.signOut'), icon: 'out', onClick: signOut }] as MenuItem[])),
   ]
   // A page with its list beside the item keeps the list when another item is opened.
   const listed = route.view === 'app' && LISTED.has(route.tab)
@@ -339,6 +359,7 @@ export function Shell({ route }: { route: Route }) {
           ...g.views.map((v) => [
             <a key={v} href={`#/${v}`} aria-current={route.view === v ? 'page' : undefined}>
               {adminLabel(v)}
+              {v === 'health' ? updateMark : null}
             </a>,
             route.view === v ? <PageParts key={`${v}-parts`} of={key} /> : null,
           ]),
@@ -350,7 +371,7 @@ export function Shell({ route }: { route: Route }) {
     <TipGroup>
       <div class={`shell ${open ? 'open' : ''} ${rail ? 'rail' : ''}`}>
         <aside class="side" aria-label={t('shell.navigation')}>
-          <a class="brand" href="#/apps" title={t('shell.home')} aria-label={t('shell.homeLabel')}>
+          <a class="brand" href={c.me.desktop ? '#/protection' : '#/apps'} title={t('shell.home')} aria-label={t('shell.homeLabel')}>
             <BrandMark assistantActive={assistantOn} />
             <b>Evokai</b>
           </a>
@@ -373,6 +394,11 @@ export function Shell({ route }: { route: Route }) {
             </div>
           ) : null}
           <nav class="navs" aria-label={navApp?.name ?? t('shell.console')}>
+            {c.me.desktop ? nav('#/protection', t('page.protection'), 'security', route.view === 'protection') : null}
+            {c.me.desktop ? nav('#/activity', t('page.activity'), 'usage', route.view === 'activity') : null}
+            {c.me.desktop ? nav('#/data', t('page.data'), 'knowledge', route.view === 'data') : null}
+            {c.me.desktop && !navApp ? nav('#/apps', t('page.myAgents'), 'agents', route.view === 'apps' || route.view === 'setup') : null}
+            {c.me.desktop && !navApp ? nav('#/program', t('page.program'), 'general', route.view === 'program') : null}
             {navApp
               ? AREAS.map((a) => [
                   nav(appHref(navApp.slug, a.tabs[0]), areaLabel(a.id), AREA_ICON[a.id], route.view === 'app' && area?.id === a.id, badge(a.id)),
@@ -382,10 +408,10 @@ export function Shell({ route }: { route: Route }) {
                 ])
               : null}
             {navApp ? <span class="grow" /> : null}
-            {appsOn && !navApp ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
+            {appsOn && !navApp && !c.me.desktop ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
-            {gatewayOn ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy') : null}
-            {nav('#/health', t('admin.title'), 'admin', admin)}
+            {gatewayOn && !c.me.desktop ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') : null}
+            {nav('#/health', t(c.me.desktop ? 'area.settings' : 'admin.title'), 'admin', admin, updateMark)}
           </nav>
           <div class="foot">
             <Menu
@@ -394,10 +420,10 @@ export function Shell({ route }: { route: Route }) {
               items={account}
               trigger={
                 <button class="me" type="button" title={t('shell.prefsTitle')}>
-                  <i>{c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
+                  <i>{c.me.desktop ? <Icon name="general" /> : c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
                   <span>
                     {who}
-                    <small>{app?.role ?? (c.me.deploymentOwner ? 'owner' : t('shell.account'))}</small>
+                    <small>{c.me.desktop ? t('dk.product') : app?.role ?? (c.me.deploymentOwner ? 'owner' : t('shell.account'))}</small>
                   </span>
                 </button>
               }
@@ -423,13 +449,13 @@ export function Shell({ route }: { route: Route }) {
               <span>{t('shell.goTo')}</span>
               <kbd>Ctrl K</kbd>
             </button>
-            <GuidesMenu />
+            {c.me.desktop && !appsOn ? null : <GuidesMenu />}
             <span class="topslot" id="top-actions" />
           </div>
           <div class={sub ? 'withsub' : 'nosub'}>
             {sub}
             <main class={`enter ${ws === 'no' ? 'page' : 'ws'} ${readOnly ? 'ro' : ''}`} key={key}>
-              <TourInvite />
+              {c.me.desktop && !appsOn ? null : <TourInvite />}
               {readOnly ? (
                 <p class="hint rob" role="status">
                   {t('shell.readOnly', { app: app!.name })}
@@ -528,16 +554,16 @@ function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplic
       if (area.tabs.length > 1) tabs = area.tabs.map((k) => ({ label: k === 'overview' ? t('td.tab') : tabLabel(k), href: appHref(app.slug, k), on: k === route.tab, n: k === 'overview' ? undefined : counts[k] }))
     }
   } else if (route.view === 'gateways' && route.gateway) path.push([t('page.gateways'), '#/gateways'], [route.gateway])
-  else if (route.view === 'gateways' || route.view === 'proxy') {
+  else if (route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') {
     path.push([t('page.gateways')])
-    if (gatewayPages)
-      tabs = [
-        { label: t('page.gateways'), href: '#/gateways', on: route.view === 'gateways' },
-        { label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' },
-      ]
+    tabs = [
+      { label: t('page.gateways'), href: '#/gateways', on: route.view === 'gateways' },
+      { label: t('page.aiUse'), href: '#/ai-use', on: route.view === 'ai-use' },
+      ...(gatewayPages ? [{ label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' }] : []),
+    ]
   } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
   else if (isAdmin(route.view)) path.push([t('admin.title')])
-  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences') } as Record<string, string>)[route.view] ?? t('page.notFound')])
+  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), data: t('page.data'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])
   return (
     <>
       <nav class="crumbs" aria-label={t('shell.breadcrumb')}>

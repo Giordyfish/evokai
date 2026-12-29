@@ -25,7 +25,7 @@ import time
 import uuid
 from typing import Any, ClassVar
 
-from evokai.gateway import checks
+from evokai.gateway import chat_formats, checks
 from evokai.gateway.proxy.adapters import anthropic as anthropic_format
 from evokai.gateway.proxy.adapters import openai as openai_format
 from evokai.gateway.proxy.adapters.base import (
@@ -146,6 +146,15 @@ class Chat(Adapter):
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
 
+    def hides_as(self, req: Request) -> str:
+        """The format of the path: three providers' formats behind one host.
+
+        Returns:
+            The format.
+        """
+        kinds = {"responses": "responses", "messages": "anthropic"}
+        return kinds.get(CHAT_PATHS[req.path], chat_formats.COMPLETIONS)
+
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.
 
@@ -234,6 +243,7 @@ class Completions(Adapter):
     name: ClassVar[str] = "github.copilot_completions"
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
+    hides: ClassVar[str] = chat_formats.COMPLETIONS
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.

@@ -7,6 +7,9 @@
   to ChatGPT's Codex backend, an API key to the OpenAI API. ``GET .../v1/models`` lists the
   models of that upstream, so Codex's model refresh works.
 
+- ``GET {base}/gw/desktop/rules``, ``POST .../desktop/activity``, ``DELETE .../desktop``: Evokai
+  Desktop on the computer of one of the gateway's people (``evokai.gateway.desktops``).
+
 The person's gateway key comes in ``x-evokai-key``; every other header, the query and the body go
 to the provider as they came (``evokai.gateway.relay``). Errors are the provider's own shape. These
 routes are not in the OpenAPI document: their contract is the provider's API (``docs/gateway.md``).
@@ -14,10 +17,18 @@ routes are not in the OpenAPI document: their contract is the provider's API (``
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+import time
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request
 from starlette.responses import Response
 
+from evokai.core.errors import AppError, Unauthorized
+from evokai.db import models as m
+from evokai.gateway import desktops
 from evokai.gateway.checks import ANTHROPIC
+from evokai.gateway.service import KEY_HEADER
+from evokai.identity.models import GatewayPerson
 
 router = APIRouter(prefix="/gw", include_in_schema=False)
 
@@ -62,3 +73,67 @@ async def openai_models(request: Request) -> Response:
         The provider's answer, or the gateway's refusal.
     """
     return await request.app.state.services.gateway.openai_models(request)
+
+
+async def _member(request: Request) -> tuple[m.Application, GatewayPerson]:
+    """The person whose computer calls, by their gateway key.
+
+    Returns:
+        The gateway and the person.
+
+    Raises:
+        Unauthorized: No live key, or a gateway that is off: the computer leaves.
+    """
+    svc = request.app.state.services
+    person = await svc.auth.gateway(request.headers.get(KEY_HEADER, ""))
+    gw = await svc.gateway.gateway(person.application_id)
+    if gw is None or gw.status != "active":
+        raise Unauthorized("This gateway is not active.", code="gateway")
+    return gw, person
+
+
+Member = Annotated[tuple[m.Application, GatewayPerson], Depends(_member)]
+
+
+@router.get("/desktop/rules")
+async def desktop_rules(request: Request, who: Member) -> dict[str, Any]:
+    """The rules a person's Evokai Desktop applies on their computer.
+
+    Returns:
+        ``evokai.gateway.desktops.rules_for``.
+    """
+    return desktops.rules_for(request.app.state.services, *who)
+
+
+@router.post("/desktop/activity")
+async def desktop_activity(
+    body: desktops.Delivery, request: Request, who: Member
+) -> dict[str, int]:
+    """What happened on a computer: counts, never a text; the same record twice is kept once.
+
+    Returns:
+        new (records kept).
+
+    Raises:
+        AppError: More deliveries in a minute than a computer has any reason to send.
+    """
+    svc = request.app.state.services
+    _, person = who
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
+    await svc.store.desktops.seen(person, body.state)
+    return {"new": await svc.store.desktops.take(person, body)}
+
+
+@router.delete("/desktop")
+async def desktop_left(
+    request: Request, who: Member, computer: Annotated[str, Query(min_length=8, max_length=36)]
+) -> dict[str, bool]:
+    """A computer leaves: its rules are the person's own again.
+
+    Returns:
+        ok.
+    """
+    await request.app.state.services.store.desktops.left(who[1], computer)
+    return {"ok": True}

@@ -1,4 +1,4 @@
-import { arrowsOf, canCancel, canRetry, ordered, problemLines, runHref, stepDetail, stepIds, TEMPLATE, toYaml, viewOf } from '../src/workflows'
+import { arrowsOf, canCancel, canRetry, blank, hasOptions, ordered, problemLines, problemText, runHref, stepDetail, stepIds, toYaml, viewOf } from '../src/workflows'
 
 describe('workflow routes', () => {
   it('read the list, a new workflow, a run and a workflow to edit from the id', () => {
@@ -83,11 +83,24 @@ describe('the editor', () => {
 
   it('puts a definition in reading order', () => {
     expect(Object.keys(ordered({ steps: [], output: 1, name: 'x', zeta: true, triggers: [] }))).toEqual(['name', 'triggers', 'steps', 'output', 'zeta'])
+    expect(Object.keys(ordered({ steps: [], vars_schema: {}, vars: {}, triggers: [], enabled: false }))).toEqual(['enabled', 'triggers', 'vars', 'vars_schema', 'steps'])
   })
 
-  it('starts a new workflow from a template with every common kind of step', () => {
-    expect(TEMPLATE).toContain('kind: agent')
-    expect(TEMPLATE).toContain('kind: approval')
+  it('starts a new workflow from one step of an agent that can run on the server', () => {
+    expect(viewOf('new:empty')).toEqual({ kind: 'blank' })
+    expect(blank('New workflow', 'helper').steps).toEqual([{ id: 'agent', kind: 'agent', agent: 'helper', input: '{{ input.text }}' }])
+  })
+
+  it('has options when a schema describes its vars, and says what is wrong with one', () => {
+    const d = { steps: [], vars: { limit: 1 } }
+    expect(hasOptions(d)).toBe(false)
+    expect(hasOptions({ ...d, vars_schema: { type: 'object', properties: { limit: { type: 'integer' } } } })).toBe(true)
+    const p = { path: 'vars.offices[1].name', message: 'Billing is there twice', line: null }
+    expect(problemText({ ...p, code: 'twice', value: 'Billing' })).toBe('«Billing» is there twice.')
+    expect(problemText({ ...p, message: 'something else', code: '' })).toBe('something else')
+  })
+
+  it('knows which runs can go on', () => {
     expect(canRetry('failed', 'tool_error')).toBe(true)
     expect(canRetry('failed', 'invalid_input')).toBe(false)
     expect(canCancel('waiting')).toBe(true)

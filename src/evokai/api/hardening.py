@@ -24,6 +24,7 @@ One pure ASGI middleware (it never buffers a streamed answer):
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -44,6 +45,8 @@ SMALL_BODY_LIMIT = 256_000
 """Bytes: a text to speak (at most 20,000 characters, each escaped in JSON at most 6 bytes) or a
 client tool's result (at most 32 KB as JSON, with a reason of 2,000 characters)."""
 SMALL_BODY_PATHS = ("/v1/session/speech", "/v1/session/tool-results")
+DOOR_LIMIT = 1_000_000
+"""Bytes: a call of a shared tool (its arguments take at most 100,000 characters)."""
 GATEWAY_LIMIT = 32_000_000
 """Bytes: a request through a gateway (the Anthropic Messages API takes up to 32 MB)."""
 UPLOAD_LIMIT = 200_000_000
@@ -123,6 +126,10 @@ class Hardening:
             limit = SMALL_BODY_LIMIT
         if path.startswith(f"{self.base}/v1/admin/knowledge/") and path.endswith("/documents"):
             limit = UPLOAD_LIMIT
+        elif path == f"{self.base}/mcp/data":
+            limit = DOOR_LIMIT
+        elif path.startswith((f"{self.base}/oauth/", f"{self.base}/data/")):
+            limit = SMALL_BODY_LIMIT
         elif path.startswith(f"{self.base}/gw/"):
             limit = GATEWAY_LIMIT
         if length and length.isdigit() and int(length) > limit:
@@ -248,3 +255,35 @@ def origin_cache(store: Any) -> OriginsFn:
         return hit
 
     return origins
+
+
+class OwnHost:
+    """Answer only requests addressed to this computer by name (Evokai Desktop).
+
+    The service listens on the loopback address alone, but a web page can point its own domain
+    there (DNS rebinding) and have the person's browser call it: such a request names that domain
+    in ``Host``. It is refused whatever it asks.
+    """
+
+    def __init__(self, app: ASGIApp, *, port: int) -> None:
+        """Wrap the application."""
+        self.app = app
+        self.hosts = {f"{h}:{port}".encode() for h in ("127.0.0.1", "localhost")}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass a request for this computer; refuse any other."""
+        if scope["type"] in ("http", "websocket"):
+            named = [v.lower() for k, v in scope.get("headers", []) if k == b"host"]
+            if len(named) != 1 or named[0] not in self.hosts:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                headers = [(b"content-type", b"text/plain"), (b"cache-control", b"no-store")]
+                await send({"type": "http.response.start", "status": 421, "headers": headers})
+                await send({"type": "http.response.body", "body": b"Not this computer."})
+                return
+            # When a tool was last served: an update waits for a quiet moment.
+            own = ("/v1/console", "/v1/desktop", "/admin")
+            if "app" in scope and not any(p in scope["path"] for p in own):
+                scope["app"].state.used_at = time.monotonic()
+        await self.app(scope, receive, send)

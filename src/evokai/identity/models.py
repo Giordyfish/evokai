@@ -50,6 +50,8 @@ class GatewayPerson:
     """The person's name or e-mail, as the key was labelled."""
     email: str | None = None
     """Their work e-mail, when their key has one (lower case)."""
+    rules: dict[str, Any] | None = field(default=None, compare=False)
+    """What holds for them and not for the whole gateway (``evokai.gateway.rules``)."""
 
     def own(self) -> tuple[str, ...]:
         """The person's own identifiers: never a personal data finding in their own requests.

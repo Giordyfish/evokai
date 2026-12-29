@@ -28,7 +28,7 @@ import time
 import uuid
 from typing import Any, ClassVar
 
-from evokai.gateway import checks
+from evokai.gateway import chat_formats, checks
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     Answer,
@@ -48,7 +48,12 @@ CHATGPT = "chatgpt.com"
 API = "api.openai.com"
 CODEX_PATH = "/backend-api/codex/responses"
 API_PATH = "/v1/responses"
-CONVERSATION_PATHS = frozenset({"/backend-api/conversation", "/backend-api/f/conversation"})
+CONVERSATION_PATHS = frozenset({
+    "/backend-api/conversation",
+    "/backend-api/f/conversation",
+    "/backend-anon/conversation",  # without an account
+    "/backend-anon/f/conversation",
+})
 _ENDS = {
     "response.completed": "forwarded",
     "response.incomplete": "forwarded",
@@ -372,6 +377,7 @@ class ChatGPT(Adapter):
     name: ClassVar[str] = "openai.chatgpt"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    hides: ClassVar[str] = chat_formats.CHATGPT
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.

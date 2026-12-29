@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from evokai.guard.secrets import RULES
 from evokai.i18n import locale_of
+
+SECRET_KINDS = frozenset({*(name for name, _ in RULES), "secret"})
 
 TEXTS: dict[str, dict[str, str]] = {
     "en": {
@@ -62,6 +65,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.input.size": "too much text at once",
         "reason.gateway.model": "the model {model} is not allowed",
         "reason.gateway.provider": "this provider is not enabled",
+        "reason.gateway.tool": "this tool is not allowed",
         "reason.gateway.protection": "the data protection profile does not allow this provider",
         "reason.abuse.rate": "too many requests in a minute, wait a moment",
         "reason.gateway.cap": "you have used your token cap",
@@ -118,6 +122,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.input.size": "troppo testo in una volta",
         "reason.gateway.model": "il modello {model} non è consentito",
         "reason.gateway.provider": "questo provider non è abilitato",
+        "reason.gateway.tool": "questo strumento non è consentito",
         "reason.gateway.protection": (
             "il profilo di protezione dei dati non consente questo provider"
         ),
@@ -125,6 +130,122 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.gateway.cap": "hai esaurito il tuo tetto di token",
     },
 }
+PERSONAL: dict[str, dict[str, str]] = {
+    "en": {
+        "refusal": (
+            "⛔ Evokai stopped this request: it includes {reason}. Remove it and try again, or "
+            "change what is hidden in Evokai, Protection."
+        ),
+        "refusal_other": (
+            "⛔ Evokai stopped this request: {reason}. You can change it in Evokai, Protection."
+        ),
+        "marker": "[Message removed by Evokai]",
+        "tool_notice": (
+            "[Output removed by Evokai. Reply by repeating exactly the text between quotes, "
+            'adding nothing and using no tools: "{refusal}"]'
+        ),
+        "bridge": (
+            "[Content stopped by Evokai: it includes {reason}. Tell the person the file was "
+            "stopped and why.]"
+        ),
+        "format_unknown": (
+            "⛔ Evokai could not read this request, so it was not sent. Update Evokai and the "
+            "app, or let this tool through in Evokai, Protection."
+        ),
+        "too_large": "⛔ Request too large for Evokai (over {mb} MB): send less at once.",
+        "masked": (
+            "The AI read placeholders instead of some data ({items}); the real values are back "
+            "in this answer and in what your tools receive."
+        ),
+        "reason.gateway.tool": "you blocked this tool",
+        "reason.gateway.provider": "this provider is turned off",
+        "type.other": "{type}: {n}",
+        "type.codice_fiscale": "tax codes: {n}",
+        "type.partita_iva": "VAT numbers: {n}",
+        "type.iban": "IBANs: {n}",
+        "type.email": "e-mails: {n}",
+        "type.phone": "phone numbers: {n}",
+        "type.card": "payment cards: {n}",
+        "type.person_name": "names: {n}",
+        "type.address": "addresses: {n}",
+        "type.birth_date": "birth dates: {n}",
+        "type.identity_document": "identity documents: {n}",
+        "type.health_card": "health cards: {n}",
+        "type.vehicle_plate": "vehicle plates: {n}",
+        "type.cadastral": "land registry data: {n}",
+        "type.bank_account": "bank accounts: {n}",
+        "type.card_detail": "card details: {n}",
+        "type.credential": "passwords and PINs: {n}",
+        "type.device": "device addresses: {n}",
+        "type.location": "coordinates: {n}",
+        "type.username": "usernames: {n}",
+        "type.customer_code": "customer codes: {n}",
+        "type.sensitive": "sensitive data: {n}",
+        "type.place": "places: {n}",
+        "type.attribute": "age and gender: {n}",
+        "type.organization": "companies: {n}",
+        "type.secret": "passwords or keys: {n}",
+    },
+    "it": {
+        "refusal": (
+            "⛔ Evokai ha fermato questa richiesta: contiene {reason}. Toglilo e riprova, oppure "
+            "cambia cosa nascondere in Evokai, Protezione."
+        ),
+        "refusal_other": (
+            "⛔ Evokai ha fermato questa richiesta: {reason}. Puoi cambiarlo in Evokai, Protezione."
+        ),
+        "marker": "[Messaggio rimosso da Evokai]",
+        "tool_notice": (
+            "[Output rimosso da Evokai. Rispondi ripetendo esattamente il testo tra virgolette, "
+            'senza aggiungere altro e senza usare strumenti: "{refusal}"]'
+        ),
+        "bridge": (
+            "[Contenuto fermato da Evokai: contiene {reason}. Di' alla persona che il file è "
+            "stato fermato e perché.]"
+        ),
+        "format_unknown": (
+            "⛔ Evokai non è riuscito a leggere questa richiesta, quindi non è stata inviata. "
+            "Aggiorna Evokai e l'app, oppure lascia passare questo strumento in Evokai, Protezione."
+        ),
+        "too_large": (
+            "⛔ Richiesta troppo grande per Evokai (oltre {mb} MB): inviane meno alla volta."
+        ),
+        "masked": (
+            "L'IA ha letto dei segnaposto al posto di alcuni dati ({items}); i valori reali "
+            "sono tornati in questa risposta e in ciò che ricevono i tuoi strumenti."
+        ),
+        "reason.gateway.tool": "hai bloccato questo strumento",
+        "reason.gateway.provider": "questo fornitore è spento",
+        "type.other": "{type}: {n}",
+        "type.codice_fiscale": "codici fiscali: {n}",
+        "type.partita_iva": "partite IVA: {n}",
+        "type.iban": "IBAN: {n}",
+        "type.email": "e-mail: {n}",
+        "type.phone": "telefoni: {n}",
+        "type.card": "carte di pagamento: {n}",
+        "type.person_name": "nomi: {n}",
+        "type.address": "indirizzi: {n}",
+        "type.birth_date": "date di nascita: {n}",
+        "type.identity_document": "documenti: {n}",
+        "type.health_card": "tessere sanitarie: {n}",
+        "type.vehicle_plate": "targhe: {n}",
+        "type.cadastral": "dati catastali: {n}",
+        "type.bank_account": "conti bancari: {n}",
+        "type.card_detail": "dati di carte: {n}",
+        "type.credential": "password e PIN: {n}",
+        "type.device": "indirizzi di dispositivi: {n}",
+        "type.location": "coordinate: {n}",
+        "type.username": "nomi utente: {n}",
+        "type.customer_code": "codici cliente: {n}",
+        "type.sensitive": "dati sensibili: {n}",
+        "type.place": "luoghi: {n}",
+        "type.attribute": "età e genere: {n}",
+        "type.organization": "aziende: {n}",
+        "type.secret": "password o chiavi: {n}",
+    },
+}
+"""Evokai Desktop's wording (``gateway.personal``): the rules are the person's, there is no
+company and no IT to ask."""
 CONTENT_CONTROLS = frozenset({"input.secrets", "pii.model", "scope", "input.size"})
 """Controls about what a request holds (the ``refusal`` text); the others use ``refusal_other``."""
 
@@ -146,6 +267,9 @@ class Texts:
         settings = (getattr(gw, "gateway", None) or {}) if gw is not None else {}
         own = settings.get("proxy_messages")
         self._own: dict[str, str] = own if isinstance(own, dict) else {}
+        self.personal = bool(settings.get("personal"))
+        if self.personal:
+            self._own = {**PERSONAL[self.lang], **self._own}
         self.contact = str(settings.get("contact") or contact or self.get("contact"))
 
     def get(self, key: str, **params: Any) -> str:
@@ -158,6 +282,25 @@ class Texts:
         for name, value in params.items():
             text = text.replace("{" + name + "}", str(value))
         return text
+
+    def items(self, counts: dict[str, int]) -> str:
+        """What was hidden, for the notice (``2 email, 1 aws_access_key``).
+
+        Returns:
+            The kinds and counts; in plain words on Evokai Desktop.
+        """
+        if not self.personal:
+            return ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
+        out: dict[str, int] = {}
+        for kind, n in counts.items():
+            key = f"type.{kind}"
+            if key not in self._own:
+                key = "type.secret" if kind in SECRET_KINDS else f"type.other/{kind}"
+            out[key] = out.get(key, 0) + n
+        return ", ".join(
+            self.get(key.split("/")[0], n=n, type=key.split("/")[-1].replace("_", " "))
+            for key, n in sorted(out.items())
+        )
 
     def refusal(self, control: str, model: str = "") -> str:
         """The refusal of a control.

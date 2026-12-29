@@ -409,6 +409,7 @@ async def test_a_viewer_is_refused_on_every_change(env: Env, idp: FakeIdp) -> No
             "/agent/v1/admin/agents/{agent}/try",
             "/agent/v1/admin/policy/tests/run",
             "/agent/v1/admin/settings/preview",
+            "/agent/v1/admin/workflows/approvals/{approval_id}/preview",
         }:
             continue  # parses text, tries a search, an agent or policy tests, previews: no change
         if path.startswith(("/agent/v1/workflow-hooks/", "/agent/v1/channels/")):

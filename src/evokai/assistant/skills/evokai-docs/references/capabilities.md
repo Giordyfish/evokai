@@ -68,9 +68,11 @@ service:
 
 The full image installs every harness extra (`evokai[harness]`); the lite image, the default, installs the extras
 under 30 MB (`evokai[harness-lite]`): a capability the lite image leaves out (pixeltable, the ML prompt-injection
-defender, playwright, boxlite, smol, temporal, ipython, daytona) shows `installed: false` with «not in the lite image»
-([deployment](deployment.md#images-lite-lite-with-voice-full)). No image has three extras:
+defender, playwright, smol, temporal, ipython, daytona) shows `installed: false` with «not in the lite image»
+([deployment](deployment.md#images-lite-lite-with-voice-full)). No image has four extras:
 
+- `boxlite`: PyPI no longer has the versions the harness accepts, and it runs on the server's own machine, which Evokai
+  never enables;
 - `browser-use`: it does not resolve in Evokai's lock: browser-use 0.13.10 to 0.13.14 pin `pydantic-settings==2.15.0`
   (and 0.13.6 to 0.13.10 `anthropic==0.76.0`), and Evokai needs `pydantic-settings>=2.16.3`. It drives a browser on
   the machine it runs on anyway, so it runs in the browser worker ([Separate workers](#separate-workers)).

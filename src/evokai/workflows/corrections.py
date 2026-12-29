@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
+from evokai.core import schemas
 from evokai.core.errors import BadRequest
 
 TEXT_SCHEMA: dict[str, Any] = {"type": "string"}
@@ -49,14 +48,14 @@ def _problems(
     Returns:
         One ``path: message`` line per problem, in path order.
     """
-    errors = sorted(
-        (
+    try:
+        errors = [
             e
-            for e in Draft202012Validator(schema).iter_errors(value)
+            for e in schemas.errors(schema, value)
             if sent is None or not e.absolute_path or e.absolute_path[0] in sent
-        ),
-        key=lambda e: list(e.absolute_path),
-    )
+        ]
+    except schemas.SchemaError as e:
+        return [f"{root}: {e}"]
     return [f"{'.'.join(str(p) for p in e.absolute_path) or root}: {e.message}" for e in errors]
 
 

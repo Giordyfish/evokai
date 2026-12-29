@@ -53,6 +53,8 @@ export const adminLabel = (v: AdminView): string =>
 /** The administration pages this login may open, in groups. */
 export function adminPages(me: ConsoleMe): Array<{ id: 'server' | 'rules'; views: AdminView[] }> {
   const apps = moduleOn(me, 'applications')
+  // One person's computer: no other people, no policy above theirs.
+  if (me.desktop) return [{ id: 'server', views: ['health', ...(apps ? (['usage', 'assistant'] as AdminView[]) : []), 'modules'] }]
   const server: AdminView[] = ['health', ...(apps ? (['usage', 'assistant'] as AdminView[]) : [])]
   const rules: AdminView[] = me.deploymentOwner ? ['access', 'policy', 'modules'] : []
   return [{ id: 'server' as const, views: server }, ...(rules.length ? [{ id: 'rules' as const, views: rules }] : [])]

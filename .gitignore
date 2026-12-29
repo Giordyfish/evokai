@@ -12,3 +12,7 @@ admin/node_modules/
 admin/dist/
 sbom/
 site/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/engine/

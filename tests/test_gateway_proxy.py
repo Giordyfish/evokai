@@ -904,7 +904,7 @@ async def test_a_persons_email_and_name_can_change(gate: Gate) -> None:
     )
     assert r.status_code == 200 and r.json()["email"] == "ada.l@example.com"
     r = await env.client.patch(f"{GW}/{gate.id}/people/{bob}", json={"email": ""}, headers=OP)
-    assert r.json() == {"id": bob, "label": "Bob", "email": None}
+    assert r.json() == {"id": bob, "label": "Bob", "email": None, "rules": {}}
     items = (await env.client.get(f"{GW}/{gate.id}/people", headers=OP)).json()["items"]
     listed = {p["id"]: p for p in items}
     assert listed[kid]["label"] == "Ada L." and listed[kid]["email"] == "ada.l@example.com"

@@ -17,7 +17,7 @@ from fastapi import Request
 
 from evokai.guard import secrets
 from evokai.identity.console import ConsoleLogin
-from evokai.identity.models import AppPrincipal
+from evokai.identity.models import AppPrincipal, GatewayPerson
 from evokai.mcp_admin.via import client_address, via_mcp
 from evokai.observability.correlation import get_correlation_id
 
@@ -58,7 +58,9 @@ def scrub(value: Any) -> Any:
     return value
 
 
-def actor_of(who: AppPrincipal | ConsoleLogin | None) -> tuple[str, str, str | None]:
+def actor_of(
+    who: AppPrincipal | ConsoleLogin | GatewayPerson | None,
+) -> tuple[str, str, str | None]:
     """Who made a change.
 
     Returns:
@@ -66,6 +68,8 @@ def actor_of(who: AppPrincipal | ConsoleLogin | None) -> tuple[str, str, str | N
     """
     if who is None:
         return "anonymous", "anonymous", None
+    if isinstance(who, GatewayPerson):  # by their key: never the name or the e-mail
+        return f"person:{who.key_id[:8]}", "person", None
     if isinstance(who, ConsoleLogin):
         kind = {"op": "operator_key", "adm": "admin_key", "sso": "sso"}.get(who.kind, who.kind)
         return who.actor, kind, "owner" if who.kind != "sso" else None
@@ -77,7 +81,7 @@ def actor_of(who: AppPrincipal | ConsoleLogin | None) -> tuple[str, str, str | N
 
 async def record(
     request: Request,
-    who: AppPrincipal | ConsoleLogin | None,
+    who: AppPrincipal | ConsoleLogin | GatewayPerson | None,
     action: str,
     *,
     application_id: str | None = None,

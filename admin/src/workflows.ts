@@ -1,14 +1,23 @@
 /** Pure helpers of the Workflows and Approvals pages: routes, tones, the flow's arrows, problem lines, YAML. */
-import type { WorkflowOutlineStep, WorkflowProblem, WorkflowRunStatus, WorkflowStepStatus } from '@client/core/types'
+import type { WorkflowDefinition, WorkflowOutlineStep, WorkflowProblem, WorkflowRunStatus, WorkflowStepStatus } from '@client/core/types'
+import { has, t } from './i18n'
+import { propsOf } from './modules'
 import type { Tone } from './ui'
 
 /** What the id after `#/apps/<slug>/workflows/` names: the list, a new workflow, a run or a workflow to edit. */
-export type WorkflowView = { kind: 'list' } | { kind: 'new' } | { kind: 'run'; id: string } | { kind: 'edit'; name: string }
+export type WorkflowView =
+  | { kind: 'list' }
+  | { kind: 'new' }
+  /** A new one from nothing, in the editor. */
+  | { kind: 'blank' }
+  | { kind: 'run'; id: string }
+  | { kind: 'edit'; name: string }
 
-/** Workflow names never hold a colon, so `run:<id>` cannot clash with one. */
+/** Workflow names never hold a colon, so `run:<id>` and `new:empty` cannot clash with one. */
 export function viewOf(id: string | null): WorkflowView {
   if (!id) return { kind: 'list' }
   if (id === 'new') return { kind: 'new' }
+  if (id === 'new:empty') return { kind: 'blank' }
   if (id.startsWith('run:')) return { kind: 'run', id: id.slice(4) }
   return { kind: 'edit', name: id }
 }
@@ -96,7 +105,7 @@ export function stepDetail(s: WorkflowOutlineStep): string {
   return ''
 }
 
-const ORDER = ['name', 'title', 'description', 'timezone', 'retention_days', 'tags', 'input_schema', 'triggers', 'steps', 'output']
+const ORDER = ['name', 'title', 'description', 'timezone', 'retention_days', 'tags', 'enabled', 'input_schema', 'triggers', 'vars', 'vars_schema', 'steps', 'output']
 
 /** A definition with its keys in reading order (what it is, how it starts, its steps, its output). */
 export function ordered<T extends Record<string, unknown>>(d: T): T {
@@ -155,23 +164,19 @@ function inline(v: unknown): string {
   return scalar(v)
 }
 
-/** The first definition the editor shows for a new workflow. */
-export const TEMPLATE = `name: new-workflow
-title: New workflow
-input_schema:
-  type: object
-  properties:
-    order_id: {type: string}
-steps:
-  - id: check
-    kind: agent
-    agent: my-server-agent
-    input: "Check the return for order {{ input.order_id }}"
-  - id: ask
-    kind: approval
-    question: "Go on with order {{ input.order_id }}?"
-  - id: done
-    kind: notify
-    url: https://hooks.example.com/evokai
-    body: {order_id: "{{ input.order_id }}", result: "{{ steps.check.output }}"}
-`
+/** The definition a new workflow starts from: one agent step that reads a text. */
+export const blank = (title: string, agent?: string): WorkflowDefinition => ({
+  name: 'new-workflow',
+  title,
+  input_schema: { type: 'object', required: ['text'], properties: { text: { type: 'string', maxLength: 10_000 } } },
+  steps: [{ id: 'agent', kind: 'agent', agent: agent ?? 'agent', input: '{{ input.text }}' }],
+})
+
+/** Whether a workflow has options a form can show (`vars` described by `vars_schema`). */
+export const hasOptions = (d: WorkflowDefinition | null): boolean => propsOf(d?.vars_schema).length > 0
+
+/** What is wrong with an option, in the reader's language when the service says which rule it breaks. */
+export function problemText(p: WorkflowProblem): string {
+  const key = `wf.wrong.${p.code}`
+  return p.code && has(key) ? t(key, { value: p.value ?? '' }) : p.message
+}

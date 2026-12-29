@@ -655,7 +655,7 @@ def test_a_value_is_never_read_as_markup_on_a_card() -> None:
         for a in json.loads(teams)
         for b in a["attachments"][0]["content"]["body"]
     )
-    assert "https://evil.example" in teams
+    assert json.dumps(value)[1:-1] in teams
     # Two calls: each field says which one it is of.
     assert "1. body: " in teams and "2. body: b" in teams
 

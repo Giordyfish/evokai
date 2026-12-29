@@ -1,0 +1,154 @@
+# Evokai Desktop
+
+Evokai Desktop is Evokai for one person on one computer. It decides what your AI tools may send: personal data and
+passwords are replaced before a request leaves the computer, and put back in the answer you read. It is the same
+program as the [server](deployment.md), with the same version, packed with everything it needs: no Docker, no database to
+install, no account.
+
+It is for a freelancer or anyone without a server, and for a company that wants its rules on people's own computers:
+there the server decides them, and [the computer follows](#in-a-company).
+
+## Install
+
+| System | In a terminal (no warnings) | Or download |
+| --- | --- | --- |
+| Linux (x86-64, ARM) | `curl -fsSL https://github.com/Giordyfish/evokai/releases/latest/download/install.sh \| sh` | AppImage, `.deb`, `.rpm` |
+| macOS 14 or newer, Apple processor (not Intel) | the same command | `.dmg` |
+| Windows 10 or 11 (64-bit) | `irm https://github.com/Giordyfish/evokai/releases/latest/download/install.ps1 \| iex` | `-setup.exe` |
+
+Everything is on the [releases page](https://github.com/Giordyfish/evokai/releases/latest), with the checksums. It
+installs for you alone and never asks for an administrator's password (a `.deb` or an `.rpm` does, as every package).
+
+**The installers carry no paid certificate from Microsoft or Apple.** When you download one with a browser, Windows
+says it does not know the publisher (*More info*, then *Run anyway*), and macOS refuses it until you allow it in *System
+Settings, Privacy & Security*. The terminal commands do not meet these warnings: they check the file's checksum instead.
+Updates are always checked against Evokai's own key.
+
+It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
+
+## What it does
+
+When it starts it finds Claude Code and Codex on the computer and connects them by itself. Close and reopen the
+sessions already open: the tools read their settings when they start. From then on:
+
+- **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
+  hidden, and a box where you can try a sentence and see what an AI would read.
+- **Activity** shows how many requests went through, and how many values of which kind were hidden. Only counts are
+  kept, never a text; you can delete them, and they go away by themselves after a while.
+- **Program** is where updates, starting with the computer and your company are.
+- **My agents** turns on the rest of Evokai, if you want to build agents of your own.
+
+The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
+lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
+were, and so does removing the program. If Evokai stops by accident, it starts again by itself.
+
+### What is hidden
+
+| Level | Finds |
+| --- | --- |
+| Nothing | nothing |
+| Basic | e-mail addresses, phone numbers, IBANs, payment cards, tax codes |
+| Light (the default) | also names, addresses, birth dates and documents, when the words around them make them recognisable |
+| Strong | also names and addresses in free text, with a model that runs on this computer, downloaded once when you choose it |
+
+Passwords and access keys (cloud keys, tokens, private keys, connection strings) are a switch of their own, on by
+default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the same value, and comes back in the
+answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
+[Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
+
+### Claude, ChatGPT and GitHub Copilot
+
+The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you
+turn it on. Evokai then reads their messages on the way out, which needs two settings of yours: a certificate made on
+this computer, that works only for the AI sites, and the system's automatic proxy address, that sends only those sites to
+Evokai. The program sets both and puts both back. Reopen the apps afterwards.
+
+What to know:
+
+- pictures, files and voice are not read;
+- the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
+- Claude's Cowork and GitHub Copilot cannot be masked: a message with something to hide is stopped there;
+- it is a preview: tried with the formats these apps use, not with every plan, app and version;
+- these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
+  format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what
+  concerns your account, such as an invitation or a payment, goes as you wrote it;
+- a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
+- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). There the Copilot in an
+  editor is read only when the editor follows the system's proxy.
+
+### Your agreement with the AI providers
+
+Evokai does not take, keep or share your sign-in to an AI service: the request goes on with the login your own tool put
+on it, and only the data to hide is replaced. As we read the providers' public pages in December 2026:
+
+- **Claude Code and Codex**: sending their requests through another address is a documented setting of both. Anthropic's
+  [gateway page](https://code.claude.com/docs/en/llm-gateway) says that the saved claude.ai login stays the one in use;
+  OpenAI's does not say it for the ChatGPT login.
+- **The chat apps and sites**: neither [Anthropic's](https://www.anthropic.com/legal/consumer-terms) nor
+  [OpenAI's](https://openai.com/policies/eu-terms-of-use/) consumer terms speak of a program that changes your own
+  messages on your own computer. Both forbid interfering with the service or going around its protections, and the
+  provider decides what that means. This is why the switch is off until you turn it on.
+
+This is not legal advice. A company should read its own contract.
+
+## Updates
+
+The program looks for a new version every six hours, by reading one public file that says nothing about you. By
+default it installs it in a quiet moment (no tool used for ten minutes, the window out of sight); choose *Ask me first*
+to decide yourself. A version is accepted only with Evokai's signature. Your data is copied before the new version
+touches it: if the new version does not start twice, Evokai goes back to the one before, with your data as it was, and
+does not try that version again.
+
+A `.deb` or `.rpm` install asks for the administrator's password at each update; the terminal command installs the
+AppImage, which does not.
+
+## In a company
+
+A person of a [gateway](gateway.md) can join from their computer. On the gateway's **People** page, a new key comes with a
+**code** (`evokai-join:...`); the person pastes it in **Program, Your company**. The code holds the server's address and
+the person's key: treat it like a password. Before joining, the program says who the code is from and what the company
+will decide and see.
+
+From then on the gateway's rules hold on that computer: what is hidden for each tool and person, which tools and models
+are allowed, the caps, and what the system policy locks. The requests go **straight from the computer to the AI
+provider**: the server receives counts and events, never a text. On the gateway's **Policy** page, *Evokai Desktop* decides:
+
+| Setting | Meaning |
+| --- | --- |
+| Company name | what the person reads |
+| Pausing | whether the person may pause, or let a tool through |
+| Claude and ChatGPT chats | the person chooses, always protected, or never read |
+| Program version | the newest, stay as they are, or a given version |
+
+The server is asked for the rules every five minutes. When it does not answer, the last rules hold. The person can
+leave whenever they want, and their own choices come back; the People page shows when each computer was last seen.
+Revoking the key gives the computer back to the person at the next contact.
+
+What to know:
+
+- it is a tool for people who agree to use it, not a lock: whoever runs the computer can quit the program or leave;
+- token caps are counted by each computer on its own;
+- requests made while paused, or by a tool let through, are not counted;
+- the server's address must be `https` and reachable from the computer (a VPN is fine). The code holds the address the
+  console was opened with: open it with the one people can reach.
+
+## Where things are
+
+| | |
+| --- | --- |
+| Data | Linux `~/.local/share/evokai-desktop`, macOS `~/Library/Application Support/Evokai Desktop`, Windows `%LOCALAPPDATA%\Evokai\Desktop` |
+| Ports | 18787 for the console and the tools, 18788 for the chats, on this computer only (`127.0.0.1`) |
+| Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address. A copy of each file is kept in `backups` |
+
+To remove it: Windows Settings, or `sh install.sh --remove` for what the terminal command installed. With a `.deb`, an
+`.rpm` or a `.dmg`, quit Evokai and run `evokai-desktop --restore` first (on macOS
+`"/Applications/Evokai Desktop.app/Contents/MacOS/evokai-desktop" --restore`): it checks that the AI tools are as they
+were and that the chats' certificate is no longer trusted, which a package cannot do for you. Your data stays until you
+delete its folder.
+
+Evokai Desktop is for a computer whose accounts trust each other. Other accounts cannot read its files or its keys, but
+on Linux and macOS *Open in the browser* passes a sign-in address, good once and for a minute, that another account
+could see at that moment; the program's own window does not.
+
+The console opens only from the program: the address by itself asks for a login that the program does for you.
+`evokai desktop` does the same from a source tree, without the window.

@@ -13,6 +13,8 @@
 # without keys, Claude in Microsoft Foundry, docs/azure.md).
 # The admin console (admin/) is built to static files and served at {EVOKAI_BASE_PATH}/admin/.
 # /data (owned by uid 1001) is where EVOKAI_STATE_DIR keeps generated keys when a volume is mounted.
+# /updates is what the service shares with `evokai updater` (docker-compose.updates.yml): the service writes
+# requests/, the updater writes status/.
 ARG PYTHON_VERSION=3.14
 
 # The console: static files, built on the build machine's own platform (they are the same everywhere).
@@ -85,7 +87,8 @@ ENV PATH=/app/.venv/bin:$PATH \
     EVOKAI_PII_MODEL=${PII_MODEL:+/opt/pii-model}
 RUN groupadd --system --gid 1001 evokai \
  && useradd --system --uid 1001 --gid 1001 --home-dir /tmp --no-create-home evokai \
- && mkdir -p /data && chown 1001:1001 /data && chmod 700 /data \
+ && mkdir -p /data /updates/requests /updates/status \
+ && chown 1001:1001 /data /updates/requests && chmod 700 /data \
  && if [ "$VOICE" = "1" ] || [ -n "$PROMPT_GUARD" ] || [ -n "$PII_MODEL" ]; then \
       apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*; \
     fi

@@ -10,7 +10,7 @@ import { has, t, type TextKey } from '../i18n'
 import { defaultPiiTypes, FIELD_AS_WRITTEN, ON_ERROR, type OnError, PII_LEVELS, type PiiLevel, piiModelIn, piiModelOf, UNSET, withPiiModel } from '../security'
 import { Btn, Field, Panel, Seg, Tag } from '../ui'
 
-const typeName = (id: string): string => (has(`sec.pii.t.${id}`) ? t(`sec.pii.t.${id}` as TextKey) : id)
+export const typeName = (id: string): string => (has(`sec.pii.t.${id}`) ? t(`sec.pii.t.${id}` as TextKey) : id)
 
 export function PersonalDataPanel({
   json,
@@ -200,7 +200,7 @@ function DeclaredFields(p: { fields: Record<string, string>; above: Record<strin
 }
 
 /** The words a level never hides. */
-function KeptWords(p: { words: string[]; above: string[]; onChange: (v: string[]) => void }) {
+export function KeptWords(p: { words: string[]; above: string[]; hint?: string; onChange: (v: string[]) => void }) {
   const [word, setWord] = useState('')
   const id = useId()
   const add = () => {
@@ -213,7 +213,7 @@ function KeptWords(p: { words: string[]; above: string[]; onChange: (v: string[]
       <span class="lbl" id={id}>
         {t('sec.pii.keep')}
       </span>
-      <p class="hint">{t('sec.pii.keepHint')}</p>
+      <p class="hint">{p.hint ?? t('sec.pii.keepHint')}</p>
       {p.above
         .filter((w) => !p.words.includes(w))
         .map((w) => (

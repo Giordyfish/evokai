@@ -28,6 +28,7 @@ from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
+from evokai.gateway.levels import Level, open_
 from evokai.gateway.masking import Plan, content_strings
 from evokai.guard.config import Effective
 from evokai.guard.pii import PII_TYPES
@@ -86,6 +87,8 @@ class Checked:
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
+    level: Level | None = None
+    """The ``light`` or ``strong`` level of ``pii.model``, with what the new text taught it."""
 
     @property
     def masked_new(self) -> bool:
@@ -127,6 +130,22 @@ def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]
     return rows[start:]
 
 
+def new_parts(body: dict[str, Any], provider: str) -> list[str]:
+    """The strings of a request's new text, one by one, as masking finds them.
+
+    Returns:
+        The strings (joined, they are ``anthropic_new_text`` or ``openai_new_text``).
+    """
+    if provider == ANTHROPIC:
+        return [
+            s
+            for m in _new_messages(body.get("messages"), ("user",))
+            if m.get("role") in ("user", "assistant")
+            for s in _strings(m.get("content"))
+        ]
+    return openai_new_parts(body)
+
+
 def anthropic_new_text(body: dict[str, Any]) -> str:
     """The new text of an Anthropic Messages request.
 
@@ -139,11 +158,7 @@ def anthropic_new_text(body: dict[str, Any]) -> str:
     Returns:
         The text (parts joined by new lines).
     """
-    parts: list[str] = []
-    for m in _new_messages(body.get("messages"), ("user",)):
-        if m.get("role") in ("user", "assistant"):
-            parts += _strings(m.get("content"))
-    return "\n".join(parts)
+    return "\n".join(new_parts(body, ANTHROPIC))
 
 
 def _from_person(item: Any) -> bool:
@@ -206,13 +221,13 @@ def openai_new_items(body: dict[str, Any]) -> list[tuple[int, str, str]]:
     return out
 
 
-def openai_new_text(body: dict[str, Any]) -> str:
-    """The new text of an OpenAI Responses request (``openai_new_items``).
+def openai_new_parts(body: dict[str, Any]) -> list[str]:
+    """The new texts of an OpenAI Responses request (``openai_new_items``), one by one.
 
     The model's items the tool put after the person's last one are read too.
 
     Returns:
-        The text (parts joined by new lines).
+        The texts.
     """
     parts = [text for _, _, text in openai_new_items(body) if text]
     items = body.get("input")
@@ -220,7 +235,16 @@ def openai_new_text(body: dict[str, Any]) -> str:
         _, last = _new_range(items)
         if last >= 0:
             parts += _strings(items[last + 1 :])
-    return "\n".join(parts)
+    return parts
+
+
+def openai_new_text(body: dict[str, Any]) -> str:
+    """The new text of an OpenAI Responses request.
+
+    Returns:
+        The text (:func:`openai_new_parts` joined by new lines).
+    """
+    return "\n".join(openai_new_parts(body))
 
 
 def chat_new_text(body: dict[str, Any]) -> str:
@@ -322,6 +346,14 @@ _HINT = (
 )
 
 
+UNCHECKED = Block(
+    "pii.model",
+    400,
+    "invalid_request",
+    "Evokai gateway: this request was not sent because its text could not be checked for personal "
+    "data in time (control pii.model). What was read is remembered: try again in a moment.",
+)
+"""A text the local model could not read, under ``pii.model.on_error: closed``."""
 MASKED_CONTROLS = ("input.secrets", "pii.model")
 """The controls ``gateway.action: mask`` turns from refusing to masking."""
 
@@ -353,7 +385,7 @@ def mask_plan(
         chosen = (s.pii.types if s.pii else None) or PII_TYPES
         allowed = set((s.pii.allow if s.pii else None) or ())
         types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
-    if not secrets_on and not types:
+    if not secrets_on and not types and not (policy.enforced("pii.model") and open_(policy)):
         return None
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
 
@@ -367,6 +399,7 @@ def text_checks(
     record: Any = None,
     own: tuple[str, ...] = (),
     mask: bool = False,
+    personal: dict[str, int] | None = None,
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
 
@@ -380,6 +413,8 @@ def text_checks(
             finding in their own request (Claude Code puts the person's e-mail in its context).
         mask: The request is masked (``mask_plan``): ``input.secrets`` and ``pii.model`` in
             enforce record ``tokenized`` and refuse nothing.
+        personal: The personal data already counted in the text at a level (``Level.counts``);
+            None: the identifiers with a checkable format are looked for here.
 
     Returns:
         The block of the first enforced control that acts, or None.
@@ -422,7 +457,10 @@ def text_checks(
         types = (s.pii.types if s.pii else None) or None
         allowed = set((s.pii.allow if s.pii else None) or ())
         builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES and t not in allowed}
-        if builtin and (counts := scan.find_pii(text, builtin, limit=PII_LIMIT, allow=own)):
+        counts = personal
+        if counts is None and builtin:
+            counts = scan.find_pii(text, builtin, limit=PII_LIMIT, allow=own)
+        if counts:
             kinds = sorted(counts)
             if act("pii.model", kinds[0], {"types": counts}):
                 return Block(
@@ -459,10 +497,14 @@ def evaluate(policy: Effective, text: str, known: tuple[str, ...] = ()) -> dict[
     def record(control: str, _rule: str, action: str, _details: dict[str, Any]) -> None:
         controls[control] = "blocked" if action == "blocked" else "flagged"
 
+    level = open_(policy)
+    if level is not None:
+        level.note([text])  # the rules only: a policy test never runs the local model
     block = text_checks(
         policy,
         text,
         provider="",
+        personal=level.counts([text]) if level is not None else None,
         known=known,
         record=record,
         mask=mask_plan(policy, key=b"") is not None,

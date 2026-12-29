@@ -38,6 +38,7 @@ from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import describe as describe_connectors
 from evokai.connectors import validate as validate_connector
 from evokai.connectors.base import check_env_names
+from evokai.connectors.catalog import mailbox_folders
 from evokai.core import outbound
 from evokai.core.caps import (
     LEGACY,
@@ -1034,7 +1035,7 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     """MCP servers (secrets never leave the service).
 
     Returns:
-        items.
+        items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
     """
     rows = await svc.store.mcp_servers.all(a.application_id)
     return {
@@ -1055,6 +1056,7 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
                 "tools": r.tools,
                 "connector": r.connector,
                 "config": r.config,
+                "folders": mailbox_folders(r.connector, r.config),
                 "worker": bool(r.worker),
             }
             for r in rows

@@ -61,6 +61,9 @@ one gateway.
 
 The addresses are the same for everyone: the key alone says who is asking and through which gateway.
 
+The same people can also use company data and tools from Claude, ChatGPT, Claude Code or Codex: see
+[Company data in people's AI apps](data-door.md).
+
 ## The door
 
 | Route | Forwards to | Tool |
@@ -249,6 +252,42 @@ checked on each match instead, the next search starting where a new match could 
 lookaround, a backreference) is matched as a phrase. The whole scan takes about a second at most on 1 MB of adversarial
 input (`tests/test_gateway.py`).
 
+## Rules by tool and by person
+
+The gateway's policy holds for everyone. On top of it, the nearest rule wins, first the person's, then the tool's; the
+system policy's minimums and locks hold whatever they say.
+
+| | What it can change |
+| --- | --- |
+| A tool (**Policy, Rules by tool**; `tool_rules`) | `level` of the personal data (`off`, `basic`, `light`, `strong`), `secrets` on or off; `blocked_tools` refuses it |
+| A person (**People, Rules**; `rules` of the person) | the same, plus `tools` (`{"codex": "block"}`, or `allow` for one the gateway refuses) and their own `tokens_per_day` and `tokens_per_month` (0: no cap) |
+
+What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
+enable stays off for everybody.
+
+## Computers with Evokai Desktop
+
+A person can also join from [Evokai Desktop](desktop.md#in-a-company): the same rules, applied on their computer, with
+the requests going straight to the provider. The code to join is shown once, with the new key.
+
+| Route, with the person's key | |
+| --- | --- |
+| `GET {base}/gw/desktop/rules` | everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
+| `POST {base}/gw/desktop/activity` | the computer's state and the counts since the last time: request rows and security events as below, never a text. The same row sent twice is kept once |
+| `DELETE {base}/gw/desktop?computer=` | the computer has left |
+
+`desktop` on a gateway: `company` (the name people read), `pause` (`true`: they may pause), `chats` (`choice`, `on`,
+`off`), `version` (`latest`, `hold`, or a version).
+
+What a computer sends is its word: whoever controls it could send less, or something else. Rows are accepted for the
+last 90 days only, always under the person's own name.
+
+## All the AI in use
+
+**Gateways, AI use** (`GET /v1/admin/ai-use?days=30`) puts on one page every way AI is used: the people's tools, through
+the gateway, the proxy or Evokai Desktop, and the applications' agents. Requests, tokens, hidden values and refusals by
+tool, person, gateway and agent; never a text, never an amount. Each login sees the gateways and applications it can see.
+
 ## Records
 
 - **One row per request** (`evokai_gateway_requests`): the gateway, the person (key id and label), the provider, the
@@ -275,7 +314,7 @@ input (`tests/test_gateway.py`).
 | `GET /v1/admin/gateways`: the gateways the caller can see | any |
 | `POST /v1/admin/gateways`: `{slug, name, providers, allowed_models?}` | deployment owner |
 | `GET /v1/admin/gateways/{id}` (id or slug) | viewer |
-| `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `security`, `data_protection`, `note`, `force` | owner |
+| `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `blocked_tools`, `tool_rules`, `desktop`, `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
 | `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |

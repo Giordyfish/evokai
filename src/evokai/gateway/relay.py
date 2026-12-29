@@ -47,7 +47,9 @@ HOP_BY_HOP = frozenset({
 })
 KEY_HEADER = "x-evokai-key"
 """The header that carries a person's gateway key; it never reaches the provider."""
-REQUEST_DROP = HOP_BY_HOP | {"host", "content-length", KEY_HEADER}
+DESKTOP_HEADER = "x-evokai-desktop"
+"""How Evokai Desktop knows its own lines in a tool's settings; it never reaches the provider."""
+REQUEST_DROP = HOP_BY_HOP | {"host", "content-length", KEY_HEADER, DESKTOP_HEADER}
 RESPONSE_DROP = HOP_BY_HOP | {"date", "server"}
 _HTTPX_DEFAULTS = ("accept", "accept-encoding", "user-agent")
 """Headers httpx adds on its own: removed again when the tool did not send them."""

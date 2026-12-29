@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,6 +23,7 @@ from evokai.api import (
     a2a_routes,
     admin_routes,
     agui_routes,
+    ai_use_routes,
     ask_routes,
     assistant_routes,
     capability_routes,
@@ -30,6 +32,7 @@ from evokai.api import (
     connection_routes,
     console_routes,
     cost_routes,
+    data_door_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
@@ -54,6 +57,7 @@ from evokai.api import (
     sso_routes,
     trace_routes,
     worker_routes,
+    workflow_examples,
     workflow_routes,
 )
 from evokai.api.console_static import mount_console
@@ -62,6 +66,7 @@ from evokai.core import modules
 from evokai.core.config import Settings, get_settings
 from evokai.core.errors import AppError
 from evokai.core.util import utcnow
+from evokai.data_door.server import DataDoor
 from evokai.db.engine import once_more_on_conflict
 from evokai.guard import identifiers
 from evokai.mcp_admin.server import AdminMcp
@@ -70,6 +75,8 @@ from evokai.observability.middleware import CorrelationMiddleware
 from evokai.observability.telemetry import setup_telemetry
 from evokai.privacy import purge_revocations
 from evokai.services import Services, build_services
+from evokai.updates import notice as updates_notice
+from evokai.updates import routes as updates_routes
 from evokai.version import __version__
 
 _STATUS_CODES = {
@@ -95,6 +102,7 @@ async def _housekeeping(svc: Services) -> None:
         with contextlib.suppress(Exception):
             await svc.store.credentials.purge()
             await svc.store.pending.purge()
+            await svc.store.door.purge()
             # A revocation matters only while a token minted before it could still be alive.
             horizon = svc.settings.session_token_max_ttl + 300
             await purge_revocations(svc.store, utcnow() - timedelta(seconds=horizon))
@@ -149,6 +157,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.workflows.purge():
                     state["workflowRunsDeleted"] = n
                     logger.info("workflow_runs_purged", extra={"count": n})
+                if n := await svc.store.mail.purge():
+                    state["mailActionsDeleted"] = n
+                    logger.info("mail_actions_purged", extra={"count": n})
             except Exception as e:
                 state["error"] = type(e).__name__
                 logger.warning("purge_failed", extra={"error_type": type(e).__name__})
@@ -190,6 +201,17 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.services = svc
+        if settings.desktop:
+            from evokai.desktop.service import Desktop
+            from evokai.desktop.window import Window
+
+            app.state.desktop = Desktop(
+                svc,
+                Path(settings.desktop_dir or "."),
+                str(settings.public_url),
+                window=getattr(app.state, "window", None) or Window(),
+            )
+            await app.state.desktop.prepare()
         on = await modules.enabled(svc)
         if not on:
             raise RuntimeError(modules.NONE_ON)
@@ -228,14 +250,21 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         # The model providers' modules, their HTTP client and the database connections the first
         # turn would otherwise wait for.
         ahead = asyncio.create_task(warmup.warm_up(svc))
+        if settings.desktop:
+            await app.state.desktop.start()
+        # Whether a newer version is published: the first look comes after a minute.
+        updates = asyncio.create_task(updates_notice.run(svc))
         try:
-            async with app.state.admin_mcp.lifespan():
+            async with app.state.admin_mcp.lifespan(), app.state.data_door.lifespan():
                 yield
         finally:
+            if settings.desktop:
+                await app.state.desktop.stop()
             task.cancel()
             refresh.cancel()
             warm.cancel()
             ahead.cancel()
+            updates.cancel()
             await svc.close()
 
     base = settings.base_path.rstrip("/")
@@ -257,6 +286,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         takes_files=lambda authorization: session_routes.takes_attachments(svc, authorization),
         transcribe_bytes=settings.transcribe_max_bytes,
     )
+    if settings.desktop:
+        from evokai.api.hardening import OwnHost
+
+        app.add_middleware(OwnHost, port=settings.port)
     app.add_middleware(CorrelationMiddleware)
 
     openai_prefix = f"{settings.base_path.rstrip('/')}/v1/openai/"
@@ -358,6 +391,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         knowledge_routes.router,
         knowledge_routes.files,
         file_routes.router,
+        workflow_examples.router,
         workflow_routes.admin,
         workflow_routes.server,
         workflow_routes.hooks,
@@ -369,6 +403,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     for r in (
         gateway_admin_routes.router,
         gateway_admin_routes.one,
+        data_door_routes.router,
         gateway_routes.router,
         proxy_routes.router,
         proxy_admin_routes.router,
@@ -376,7 +411,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         root.include_router(r, dependencies=gateway)
     # Core: console sign-in and shell (its applications' routes check the module themselves),
     # modules, users and roles, the system policy, policies, security, privacy, compliance,
-    # providers and the audit log.
+    # providers, the audit log and new versions.
     for r in (
         console_routes.router,
         module_routes.router,
@@ -385,12 +420,19 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         security_routes.router,
         policy_routes.router,
         settings_routes.router,
+        ai_use_routes.router,
         privacy_routes.router,
         sso_routes.router,
         preferences_routes.router,
         search_routes.router,
+        updates_routes.router,
     ):
         root.include_router(r)
+    if settings.desktop:
+        from evokai.api import desktop_routes
+
+        root.include_router(desktop_routes.public)
+        root.include_router(desktop_routes.router)
     if settings.voice_enabled:
         from evokai.api import speech_routes, voice_routes
 
@@ -401,6 +443,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     # The admin API as an MCP server, for AI agents acting with their caller's rights.
     app.state.admin_mcp = AdminMcp(app, settings)
     app.router.routes.append(Route(app.state.admin_mcp.path, app.state.admin_mcp))
+    # What the gateways share, as an MCP server for people's own AI apps, and their sign-in.
+    app.state.data_door = DataDoor(app, settings)
+    app.router.routes.extend(app.state.data_door.routes())
     if settings.admin_ui_enabled:
         mount_console(app, settings)
     setup_telemetry(

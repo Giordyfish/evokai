@@ -10,11 +10,11 @@ import hashlib
 import json
 from typing import Annotated, Any, Literal
 
-from jsonschema import Draft202012Validator
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.waiting import WaitPhrasesDef
+from evokai.core import schemas
 from evokai.guard.ask import AskRule
 from evokai.guard.ask import stored as ask_stored
 from evokai.llm.caching import PromptCache
@@ -66,8 +66,8 @@ class ClientToolDef(BaseModel):
         if len(json.dumps(v, separators=(",", ":"))) > MAX_CLIENT_TOOL_SCHEMA:
             raise ValueError("parameters: the schema is larger than 16 KB")
         try:
-            Draft202012Validator.check_schema(v)
-        except Exception as e:  # jsonschema's SchemaError
+            schemas.check(v)
+        except schemas.SchemaError as e:
             raise ValueError(f"parameters: not a valid JSON Schema ({clip_message(e)})") from e
         return v
 
@@ -533,7 +533,7 @@ class AgentDef(BaseModel):
     @classmethod
     def _schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
         if v is not None:
-            Draft202012Validator.check_schema(v)
+            schemas.check(v)
             if v.get("type") != "object":
                 raise ValueError("output_schema must describe an object")
         return v

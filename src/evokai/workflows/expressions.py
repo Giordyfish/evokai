@@ -6,9 +6,10 @@ evaluated over plain JSON values (objects, lists, strings, numbers, booleans and
 
 - **values**: numbers, ``'strings'`` or ``"strings"``, ``true``, ``false``, ``null``, lists
   ``[a, b]``;
-- **names**: the roots ``input``, ``steps``, ``run``, ``step``, ``trigger``, ``event`` and ``now``,
-  then ``.key`` or ``[index]`` on objects and lists only (a missing key or index is ``null``); a
-  name that starts with an underscore is refused, and nothing reaches a Python attribute;
+- **names**: the roots ``input``, ``steps``, ``run``, ``step``, ``trigger``, ``event``, ``now`` and
+  ``vars``, then ``.key`` or ``[index]`` on objects and lists only (a missing key or index is
+  ``null``); a name that starts with an underscore is refused, and nothing reaches a Python
+  attribute;
 - **operators**: ``== != < <= > >=``, ``in``, ``not in``, ``and``, ``or``, ``not``, ``+ - * / %``
   on numbers, ``+`` on strings and lists, parentheses;
 - **filters**: ``value | name`` or ``value | name(arg, ...)`` from a fixed list (``FILTERS``).
@@ -35,7 +36,7 @@ from typing import Any
 MAX_EXPRESSION = 500
 MAX_DEPTH = 24
 MAX_VALUE = 100_000
-ROOTS = frozenset({"input", "steps", "run", "step", "trigger", "event", "now"})
+ROOTS = frozenset({"input", "steps", "run", "step", "trigger", "event", "now", "vars"})
 """The names an expression may start from."""
 
 _TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
@@ -473,6 +474,26 @@ def _list_of_numbers(v: Any) -> list[float]:
     return v
 
 
+def _rows(v: Any) -> list[dict[str, Any]]:
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def _pluck(v: Any, *keys: Any) -> list[Any]:
+    """One column of a table as a list of values, or several as a table with only them.
+
+    Returns:
+        The list.
+
+    Raises:
+        ExpressionError: No column named.
+    """
+    if not keys:
+        raise ExpressionError("pluck names at least one key")
+    if len(keys) == 1:
+        return [_get(row, keys[0]) for row in _rows(v)]
+    return [{str(k): _get(row, k) for k in keys} for row in _rows(v)]
+
+
 FILTERS: dict[str, Any] = {
     "length": _length,
     "lower": lambda v: _string(v).lower(),
@@ -493,6 +514,8 @@ FILTERS: dict[str, Any] = {
     "max": lambda v: max(_list_of_numbers(v)) if v else None,
     "keys": lambda v: sorted(v) if isinstance(v, dict) else [],
     "date": _date,
+    "pluck": _pluck,
+    "where": lambda v, key, value: [row for row in _rows(v) if _get(row, key) == value],
 }
 """The only functions an expression can apply, as ``value | name(args)``."""
 

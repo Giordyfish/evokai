@@ -1,0 +1,13 @@
+{
+  "name": "evokai-desktop",
+  "private": true,
+  "description": "The Tauri command that builds Evokai Desktop's installers",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

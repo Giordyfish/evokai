@@ -7,7 +7,7 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 
-import { fieldControl, isText, nullable, propsOf, readJson, readNumber, shownValue, type Change } from '../correction'
+import { fieldControl, isText, labelsOf, nullable, propsOf, readJson, readNumber, shownValue, type Change } from '../correction'
 import { Field, Switch } from '../ui'
 import { t } from '../i18n'
 
@@ -68,6 +68,7 @@ function Group(p: {
   onValidity: (path: string, ok: boolean) => void
 }) {
   const set = (name: string, v: unknown) => p.onChange({ ...p.value, [name]: v })
+  const labels = labelsOf(p.schema)
   return (
     <div class="corr">
       {propsOf(p.schema).map(([name, prop]) => {
@@ -75,7 +76,7 @@ function Group(p: {
         const id = `${p.idPrefix}-${path.replace(/\./g, '-')}`
         const value = p.value[name]
         const before = p.proposal[name]
-        const label = <code>{name}</code>
+        const label = labels[name] ?? <code>{name}</code>
         const hint = typeof prop.description === 'string' ? prop.description : undefined
         const changed = JSON.stringify(value) !== JSON.stringify(before)
         const error = problemOf(p.problems, path)
@@ -105,7 +106,7 @@ function Group(p: {
         if (control === 'switch')
           return (
             <Field key={name} label={label} hint={hint} changed={changed} error={error}>
-              <Switch on={value === true} onChange={(v) => set(name, v)} aria={name} />
+              <Switch on={value === true} onChange={(v) => set(name, v)} aria={labels[name] ?? name} />
             </Field>
           )
         if (control === 'select') {
@@ -225,7 +226,8 @@ function JsonField(p: FieldProps) {
 }
 
 /** The changes, before and after, as the approver sees them before deciding and on a decided approval. */
-export function Changes({ changes }: { changes: Change[] }) {
+export function Changes({ changes, schema }: { changes: Change[]; schema?: unknown }) {
+  const labels = labelsOf(schema)
   if (!changes.length) return <p class="hint">{t('ap.noChanges')}</p>
   return (
     <>
@@ -233,7 +235,7 @@ export function Changes({ changes }: { changes: Change[] }) {
       <dl class="apdet corr-diff">
         {changes.map((c) => [
           <dt key={`k${c.field}`}>
-            <code>{c.field}</code>
+            {labels[c.field] ?? <code>{c.field}</code>}
           </dt>,
           <dd key={`v${c.field}`}>
             <del>{shownValue(c.before) || t('ap.emptyValue')}</del> <ins>{shownValue(c.after) || t('ap.emptyValue')}</ins>

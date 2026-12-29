@@ -179,7 +179,7 @@ def _workflow_steps(steps: Any) -> list[dict[str, Any]]:
 
 
 def _workflow_refs(kind: str, key: str, old: str, new: str, *, triggers: bool = False) -> Rewrite:
-    """Rename what workflow steps of ``kind`` name in ``key`` (and event triggers' agent).
+    """Rename what workflow steps of ``kind`` name in ``key`` (and triggers in the same key).
 
     Returns:
         The rewrite.
@@ -192,8 +192,8 @@ def _workflow_refs(kind: str, key: str, old: str, new: str, *, triggers: bool = 
                 step[key], hit = new, True
         if triggers:
             for trigger in d.get("triggers") or []:
-                if isinstance(trigger, dict) and trigger.get("agent") == old:
-                    trigger["agent"], hit = new, True
+                if isinstance(trigger, dict) and trigger.get(key) == old:
+                    trigger[key], hit = new, True
         return hit
 
     return change
@@ -410,7 +410,7 @@ async def rename_mcp_server(svc: Any, application_id: str, ref: str, name: str, 
             s, application_id, _list_field("mcp_servers", old, new), by
         )
         out.references += await _new_workflow_versions(
-            s, application_id, _workflow_refs("tool", "server", old, new), by
+            s, application_id, _workflow_refs("tool", "server", old, new, triggers=True), by
         )
         out.references += await _grants(s, application_id, "mcp", old, new)
         out.references += await _grants(s, application_id, "tool", old, new, prefix="/")

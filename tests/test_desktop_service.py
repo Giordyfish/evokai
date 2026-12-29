@@ -1,0 +1,419 @@
+"""Evokai Desktop in process: the person's choices, what their tools send, the record."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+import json
+import sqlite3
+import threading
+import time
+from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from evokai.core.state import apply_state
+from evokai.desktop import command, data, profile, service
+from evokai.desktop.command import restore
+from evokai.desktop.window import Window
+from evokai.gateway.proxy.texts import PERSONAL
+from evokai.guard import pii_files
+from evokai.guard.extras import EXTRA_TYPES
+from evokai.main import build_services, create_app
+
+PORT = 18787
+MAIL = "henry.marsh@example.com"
+
+
+@dataclass
+class Desk:
+    """A running Evokai Desktop, its person's tools and the provider they reach."""
+
+    client: httpx.AsyncClient
+    app: Any
+    home: Path
+    claude: Path
+    codex: Path
+    sent: list[httpx.Request]
+    operator: dict[str, str]
+
+    async def get(self, path: str) -> dict[str, Any]:
+        r = await self.client.get(f"/agent/v1/desktop{path}", headers=self.operator)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def put(self, path: str, body: dict[str, Any], status: int = 200) -> dict[str, Any]:
+        r = await self.client.put(f"/agent/v1/desktop{path}", headers=self.operator, json=body)
+        assert r.status_code == status, r.text
+        return r.json()
+
+    async def ask(self, text: str) -> httpx.Response:
+        """What Claude Code sends, with the address and the headers Evokai wrote for it."""
+        env = json.loads(self.claude.read_text())["env"]
+        written = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
+        return await self.client.post(
+            env["ANTHROPIC_BASE_URL"] + "/v1/messages",
+            headers={**written, "x-api-key": "sk-ant-own", "anthropic-version": "2023-06-01"},
+            json={
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": text}],
+            },
+        )
+
+    def tool(self, view: dict[str, Any], tool: str) -> dict[str, Any]:
+        return next(t for t in view["tools"] if t["id"] == tool)
+
+
+@contextlib.asynccontextmanager
+async def _running(app: Any) -> AsyncGenerator[None]:
+    """The app's lifespan, entered and left by one task (a fixture's two halves are two)."""
+    up, down = asyncio.Event(), asyncio.Event()
+
+    async def live() -> None:
+        async with app.router.lifespan_context(app):
+            up.set()
+            await down.wait()
+
+    task = asyncio.create_task(live())
+    ready = asyncio.create_task(up.wait())
+    await asyncio.wait({task, ready}, return_when=asyncio.FIRST_COMPLETED)
+    try:
+        if task.done():
+            await task
+        yield
+    finally:
+        ready.cancel()
+        down.set()
+        await task
+
+
+def _provider(sent: list[httpx.Request]) -> httpx.AsyncClient:
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        asked = json.loads(request.content)["messages"][-1]["content"]
+        message = {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
+            "content": [{"type": "text", "text": f"You said: {asked}"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 5, "output_tokens": 5},
+        }
+
+        async def body() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async]
+            yield json.dumps(message).encode()
+
+        return httpx.Response(200, headers={"content-type": "application/json"}, content=body())
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+
+@pytest.fixture
+async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Desk]:
+    home, claude, codex = (tmp_path / x for x in ("home", "claude", "codex"))
+    for folder in (home, claude, codex):
+        folder.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    monkeypatch.setattr(profile, "language", lambda: "en")
+    monkeypatch.setattr(pii_files, "fetch", _never)
+    (claude / "settings.json").write_text('{"model": "opus"}')
+    settings = apply_state(profile.settings(home, PORT)).settings
+    sent: list[httpx.Request] = []
+    provider = _provider(sent)
+    svc = build_services(settings, http=provider)
+    svc.gateway.client = provider  # nothing leaves this computer
+    await svc.db.create_all()
+    app = create_app(settings, svc)
+    async with _running(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url=f"http://127.0.0.1:{PORT}"
+        ) as client:
+            key = json.loads((home / "state" / "keys.json").read_text())["operatorKey"]
+            yield Desk(
+                client,
+                app,
+                home,
+                claude / "settings.json",
+                codex / "config.toml",
+                sent,
+                {"Authorization": f"Bearer {key}"},
+            )
+    assert (claude / "settings.json").read_text() == '{"model": "opus"}'
+
+
+def _never(*_: Any) -> None:
+    raise pii_files.FetchError("no network in tests")
+
+
+async def test_a_first_start_protects_what_is_installed(desk: Desk) -> None:
+    view = await desk.get("/protection")
+    assert view["paused"] is False and view["hide"]["level"] == "light"
+    assert view["hide"]["secrets"] is True
+    assert [(t["id"], t["choice"], t["state"]) for t in view["tools"]] == [
+        ("claude_code", "protect", "connected"),
+        ("codex", "protect", "connected"),
+    ]
+    me = (await desk.client.get("/agent/v1/console/modules", headers=desk.operator)).json()
+    assert "gateway" in str(me) and "# evokai desktop: begin" in desk.codex.read_text()
+
+
+async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -> None:
+    r = await desk.ask(f"Write to Mr. Henry Marsh, {MAIL}")
+    out = desk.sent[-1]
+    body = out.content.decode()
+    assert MAIL not in body and "Henry" not in body and "[EMAIL_" in body
+    assert out.headers["x-api-key"] == "sk-ant-own"
+    assert not [h for h in out.headers if "evokai" in h]
+    text = r.json()["content"][0]["text"]
+    assert MAIL in text and "Henry Marsh" in text
+    assert "e-mails: 1" in text and "names: 1" in text and "company" not in text
+
+
+async def test_block_let_through_and_protect_again(desk: Desk) -> None:
+    view = await desk.put("/tools/claude_code", {"choice": "block"})
+    assert desk.tool(view, "claude_code")["choice"] == "block"
+    r = await desk.ask("hello")
+    assert r.status_code == 451 and "you blocked this tool" in r.text and not desk.sent
+    view = await desk.put("/tools/claude_code", {"choice": "pass"})
+    assert desk.tool(view, "claude_code")["state"] == "disconnected"
+    assert desk.claude.read_text() == '{"model": "opus"}'
+    await desk.put("/tools/claude_code", {"choice": "protect"})
+    assert (await desk.ask("hello")).status_code == 200
+    await desk.put("/tools/word", {"choice": "pass"}, status=400)
+
+
+async def test_a_pause_disconnects_and_lets_open_sessions_through(desk: Desk) -> None:
+    connected = desk.claude.read_text()
+    view = await desk.put("/pause", {"paused": True, "minutes": 15})
+    assert view["paused"] and view["pausedUntil"] > time.time() + 800
+    assert desk.claude.read_text() == '{"model": "opus"}'
+    # A session that was already open keeps the address it started with.
+    restored = desk.claude.read_text()
+    desk.claude.write_text(connected)
+    assert (await desk.ask(f"to {MAIL}")).status_code == 200
+    assert MAIL in desk.sent[-1].content.decode()
+    desk.claude.write_text(restored)
+    view = await desk.put("/pause", {"paused": False})
+    assert not view["paused"] and desk.claude.read_text() == connected
+
+
+async def test_a_pause_ends_by_itself(desk: Desk) -> None:
+    desktop = service.of(desk.app)
+    await desktop._save(paused_until=time.time() + 0.05)
+    await desktop.apply()
+    assert desk.claude.read_text() == '{"model": "opus"}'
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if "ANTHROPIC_BASE_URL" in desk.claude.read_text():
+            break
+    assert not (await desk.get("/protection"))["paused"]
+
+
+async def test_what_to_hide_is_followed_at_once(desk: Desk) -> None:
+    view = await desk.put("/hide", {"level": "off", "secrets": False})
+    assert view["hide"]["level"] == "off" and not view["hide"]["secrets"]
+    await desk.ask(f"to {MAIL}")
+    assert MAIL in desk.sent[-1].content.decode()
+    await desk.put("/hide", {"level": "light", "keep": ["Henry Marsh"], "types": ["person_name"]})
+    await desk.ask("Write to Mr. Henry Marsh and to Mr. Peter Cole")
+    body = desk.sent[-1].content.decode()
+    assert "Henry Marsh" in body and "Cole" not in body
+    await desk.put("/hide", {"level": "light", "types": ["shoe_size"]}, status=400)
+
+
+async def test_strong_stays_light_until_its_model_is_there(desk: Desk) -> None:
+    await desk.put("/hide", {"level": "strong"})
+    task = service.of(desk.app).fetching.task
+    assert task is not None
+    await task
+    hide = (await desk.get("/protection"))["hide"]
+    assert (hide["level"], hide["active"]) == ("strong", "light")
+    assert hide["model"]["ready"] is False and "no network" in hide["model"]["error"]
+    await desk.ask(f"to {MAIL}")
+    assert MAIL not in desk.sent[-1].content.decode()
+
+
+async def test_the_sample_shows_what_an_ai_reads_and_keeps_nothing(desk: Desk) -> None:
+    r = await desk.client.post(
+        "/agent/v1/desktop/sample", headers=desk.operator, json={"text": f"Mail {MAIL}"}
+    )
+    assert "[EMAIL_" in r.json()["text"] and r.json()["counts"] == {"email": 1}
+    assert not desk.sent and (await desk.get("/activity"))["totals"]["hidden"] == 0
+
+
+async def test_the_activity_counts_and_never_repeats_a_text(desk: Desk) -> None:
+    await desk.ask(f"Write to {MAIL}")
+    await desk.put("/tools/claude_code", {"choice": "block"})
+    await desk.ask("hello")
+    for _ in range(100):
+        a = await desk.get("/activity?days=7")
+        if a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}:
+            break
+        await asyncio.sleep(0.02)
+    assert a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}
+    assert len(a["byDay"]) == 7 and a["hidden"] == [{"type": "email", "count": 1}]
+    assert a["byTool"][0]["name"] == "Claude Code" and MAIL not in json.dumps(a)
+    assert {x["kind"] for x in a["recent"]} == {"hidden", "blocked"}
+    r = await desk.client.delete("/agent/v1/desktop/activity", headers=desk.operator)
+    assert r.json()["deleted"] >= 2
+    assert (await desk.get("/activity"))["totals"]["requests"] == 0
+
+
+async def test_only_this_computer_and_its_person(desk: Desk) -> None:
+    door = "/agent/v1/desktop/protection"
+    assert (await desk.client.get(door)).status_code == 401
+    r = await desk.client.get(door, headers={**desk.operator, "host": "evil.example"})
+    assert r.status_code == 421
+    assert (await desk.client.get("/agent/v1/desktop/status")).json()["desktop"] is True
+    assert (await desk.client.get("/agent/v1/console/sso")).json()["desktop"] is True
+    code = await desk.client.post("/agent/v1/console/login-code", headers=desk.operator)
+    await desk.client.post(
+        "/agent/v1/console/login",
+        json={"code": code.json()["code"]},
+        headers={"x-evokai-console": "1"},
+    )
+    assert (await desk.client.get("/agent/v1/console/me")).json()["desktop"] is True
+
+
+async def test_restore_puts_the_tools_back_after_a_crash(desk: Desk) -> None:
+    assert (await desk.get("/protection"))["tools"]
+    before = desk.claude.read_text()
+    assert restore(desk.home) == ["claude_code", "codex"]
+    assert desk.claude.read_text() == '{"model": "opus"}'
+    desk.claude.write_text(before)
+
+
+def test_every_type_has_plain_words_in_both_languages() -> None:
+    for lang in ("en", "it"):
+        assert {f"type.{t}" for t in EXTRA_TYPES} <= set(PERSONAL[lang])
+    assert set(PERSONAL["en"]) == set(PERSONAL["it"])
+
+
+async def test_the_program_page_asks_the_window(desk: Desk) -> None:
+    page = await desk.get("/program")
+    assert page["window"] is False and page["folder"] == str(desk.home)
+    assert (await desk.put("/program", {"autostart": True}, status=409))["error"] == "no_window"
+
+    said: list[dict[str, Any]] = []
+    window = service.of(desk.app).window
+
+    class Pipe(io.StringIO):
+        def write(self, text: str) -> int:
+            said.append(json.loads(text))
+            if "set" in said[-1]:
+                window.program = {**window.program, **said[-1]["set"]}
+            return len(text)
+
+    window.out = Pipe()
+    page = await desk.put("/program", {"updates": "ask"})
+    assert page["window"] is True and page["updates"] == "ask"
+    r = await desk.client.post("/agent/v1/desktop/program/check", headers=desk.operator)
+    assert r.status_code == 200 and said[-1] == {"event": "ask", "do": "check"}
+    await desk.put("/pause", {"paused": True})
+    assert said[-1] == {
+        "event": "state",
+        "paused": True,
+        "until": None,
+        "protected": [],
+        "locked": False,
+    }
+    service.of(desk.app).hear({"do": "resume"})
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if said[-1].get("protected"):
+            break
+    assert said[-1]["protected"] == ["claude_code", "codex"]
+
+
+def test_the_window_closing_stops_the_service() -> None:
+    heard: list[dict[str, Any]] = []
+    stopped = threading.Event()
+    window = Window()
+    lines = '{"do": "pause", "minutes": 15}\nnot json\n[]\n{"program": {"version": "1", "x": 2}}\n'
+    window.listen(io.StringIO(lines), heard.append, stopped.set)
+    assert stopped.wait(5)
+    assert heard[0] == {"do": "pause", "minutes": 15} and window.program == {"version": "1"}
+
+
+def _notes(home: Path) -> list[str]:
+    with contextlib.closing(sqlite3.connect(home / data.DATABASE)) as db:
+        return [x for (x,) in db.execute("select t from notes")]
+
+
+def _note(home: Path, text: str) -> None:
+    with contextlib.closing(sqlite3.connect(home / data.DATABASE)) as db:
+        db.execute("create table if not exists notes (t text)")
+        db.execute("insert into notes values (?)", (text,))
+        db.commit()
+
+
+def test_a_version_that_fails_gives_the_data_back(tmp_path: Path) -> None:
+    assert data.prepare(tmp_path, "1.0.0") == "new"
+    _note(tmp_path, "mine")
+    data.settled(tmp_path)
+    assert data.prepare(tmp_path, "1.0.0") == "same"
+    assert data.prepare(tmp_path, "1.1.0") == "copied"
+    _note(tmp_path, "half migrated")
+    assert data.prepare(tmp_path, "1.0.0") == "restored"
+    assert _notes(tmp_path) == ["mine"]
+    # What the failed version left is set aside, not lost.
+    assert (tmp_path / "backups" / "data-1.1.0.db").exists()
+    assert data.prepare(tmp_path, "1.1.1") == "copied" and _notes(tmp_path) == ["mine"]
+
+
+def test_going_back_between_two_trial_versions_gives_the_data_back(tmp_path: Path) -> None:
+    data.prepare(tmp_path, "1.0.0-rc.1")
+    _note(tmp_path, "mine")
+    assert data.prepare(tmp_path, "1.0.0-rc.2") == "copied"
+    _note(tmp_path, "half migrated")
+    assert data.prepare(tmp_path, "1.0.0-rc.1") == "restored" and _notes(tmp_path) == ["mine"]
+
+
+async def test_settings_nobody_foresaw_do_not_stop_the_other_tool(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("unforeseen")
+
+    desktop = desk.app.state.desktop
+    monkeypatch.setattr(desktop.tools["codex"], "connect", broken)
+    await desktop.apply()
+    assert "codex" in desktop.problems and desktop.tools["claude_code"].state() == "connected"
+
+
+def test_the_key_is_given_only_to_this_persons_service(tmp_path: Path) -> None:
+    got: list[str | None] = []
+
+    class Stranger(BaseHTTPRequestHandler):
+        def _any(self) -> None:
+            got.append(self.headers["authorization"])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"code": "x", "proof": "guess"}')
+
+        do_GET = do_POST = _any
+
+        def log_message(self, format: str, *args: Any) -> None: ...
+
+    server = HTTPServer(("127.0.0.1", 0), Stranger)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        (tmp_path / "state").mkdir()
+        (tmp_path / "state" / "keys.json").write_text('{"operatorKey": "evk_op_x"}')
+        profile.write(tmp_path, port=server.server_address[1])
+        with pytest.raises(RuntimeError):
+            command.link(tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got == [None]

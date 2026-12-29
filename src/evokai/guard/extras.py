@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from itertools import pairwise
+from typing import Protocol
 
 from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
 from evokai.guard.written import (
@@ -148,7 +149,10 @@ _ROAD = (
 )
 _ROAD_WORD = r"v\.|corso|largo|strada(?:\s+(?:provinciale|statale|comunale))?|traversa|salita|borgo"
 """Road words that are also ordinary words («in corso», «strada»): a capital must follow."""
-_STOP = r"(?!(?i:e(?!\s+(?-i:[A-ZÀ-Þ]))|è|and|chiede|residente|intestat\w*|per|con|dal|alle|ore)\b)"
+_STOP = (
+    r"(?!(?i:for|the|with|from|to|of|by|on|e(?!\s+(?-i:[A-ZÀ-Þ]))|è|and|chiede|residente"
+    r"|intestat\w*|per|con|dal|alle|ore)\b)"
+)
 _HOUSE = (
     r"(?:\s*,?\s*(?:(?i:n\.?|nr\.?|numero|civico)\s*)?\d{1,4}(?:\s*/\s*\w{1,3}|\s?[A-Za-z]\b)?"
     r"|\s*,?\s*(?i:snc)\b)"
@@ -1000,6 +1004,18 @@ def _distinct(words: list[str]) -> bool:
 # one text, all sources
 
 
+_CAPITAL = re.compile(r"[A-ZÀ-ÖØ-Þ]")
+
+
+def _ordinary(value: str) -> bool:
+    """Whether a value is one short lower-case word.
+
+    Returns:
+        True for «hidden», False for «Olivia», «hunter2» and «olivia marsh».
+    """
+    return value.isalpha() and value.islower() and len(value) < 12
+
+
 def _plain(value: str) -> str:
     return " ".join(_words(value)).casefold()
 
@@ -1013,6 +1029,26 @@ class _Own:
     entities."""
     fields: list[Found]
     rules: list[Span]
+
+
+class Memory(Protocol):
+    """Remembers what texts already read hold, as positions (``evokai.gateway.levels.Memo``)."""
+
+    def get(
+        self, scope: str, text: str
+    ) -> tuple[Sequence[tuple[int, int, str, bool]], Sequence[tuple[int, int, str, bool]]] | None:
+        """The (start, end, type, known) of the fields and of the rules, or None."""
+        ...
+
+    def put(
+        self,
+        scope: str,
+        text: str,
+        fields: Sequence[tuple[int, int, str, bool]],
+        rules: Sequence[tuple[int, int, str, bool]],
+    ) -> None:
+        """Remember a text's findings."""
+        ...
 
 
 @dataclass
@@ -1037,10 +1073,17 @@ class Extras:
     """Texts it could not read."""
     positions: dict[str, list[Span]] = field(default_factory=dict)
     """What it found, by text, where it found it."""
+    memo: Memory | None = None
+    """What was found in texts read before this turn (a gateway's requests repeat them)."""
+    code: bool = False
+    """The texts are mostly a coding tool's: an ordinary word is hidden only where it was found
+    (``password: hidden`` must not hide every «hidden» of a program)."""
     _found: dict[tuple[str, str], _Own] = field(default_factory=dict)
     fields: Fields = field(init=False)
     wanted: frozenset[str] = field(init=False)
     """Every type the rules and the local model may return."""
+    _scope: str = field(init=False, default="")
+    """What the findings depend on beside the text: a memory never mixes two policies."""
 
     def __post_init__(self) -> None:
         """Compile the fields."""
@@ -1048,6 +1091,7 @@ class Extras:
         self.wanted = (self.types | (self.builtin & frozenset(PII_TYPES))) - self.allow
         declared = {k: v for k, v in (self.declared_fields or {}).items() if v not in self.allow}
         self.fields = Fields(declared, self.types - self.allow)
+        self._scope = repr((sorted(self.wanted), sorted(declared.items()), sorted(self.types)))
 
     def _own(self, text: str, tool: str | None) -> _Own:
         """What the fields and the rules find in a text (kept: a turn re-sends its history).
@@ -1063,11 +1107,31 @@ class Extras:
                 views.append((view, chain[n + 1 :]))
                 if (shown := plain(view)) is not view:
                     views.append((shown, ()))
-            own = _Own(views, self.fields.find(text, tool), [])
-            for view, deeper in views:
-                own.rules.extend(clipped(view, deeper, by_rules(view.text, self.wanted)))
-            self._found[at] = own
+            self._found[at] = self._remembered(text, tool, views) or self._read(text, tool, views)
         return self._found[at]
+
+    def _read(self, text: str, tool: str | None, views: list[Reading]) -> _Own:
+        own = _Own(views, self.fields.find(text, tool), [])
+        for view, deeper in views:
+            own.rules.extend(clipped(view, deeper, by_rules(view.text, self.wanted)))
+        # A value written with escapes is not the text at its position: it is read again.
+        if self.memo is not None and all(
+            text[s.start : s.end] == s.value for s in [*(f for f, _ in own.fields), *own.rules]
+        ):
+            self.memo.put(
+                self._scope + (tool or ""),
+                text,
+                [(s.start, s.end, s.type, known) for s, known in own.fields],
+                [(s.start, s.end, s.type, True) for s in own.rules],
+            )
+        return own
+
+    def _remembered(self, text: str, tool: str | None, views: list[Reading]) -> _Own | None:
+        seen = self.memo.get(self._scope + (tool or ""), text) if self.memo is not None else None
+        if seen is None:
+            return None
+        fields = [(Span(a, b, kind, text[a:b]), known) for a, b, kind, known in seen[0]]
+        return _Own(views, fields, [Span(a, b, kind, text[a:b]) for a, b, kind, _ in seen[1]])
 
     def _argument(self, text: str, tool: str | None, key: Sequence[str]) -> list[Found]:
         """The whole text when it is the value of a declared field (a tool's argument).
@@ -1082,11 +1146,15 @@ class Extras:
         """Learn what the fields and the rules find in a text."""
         own = self._own(text, tool)
         for s, known in [*self._argument(text, tool, key), *own.fields]:
-            if known and s.type not in NOT_LEARNED:
-                self.learned.add(s.type, s.value)
+            if known:
+                self._learn(s)
         for s in own.rules:
-            if s.type not in NOT_LEARNED:
-                self.learned.add(s.type, s.value)
+            self._learn(s)
+
+    def _learn(self, s: Span) -> None:
+        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value)):
+            return
+        self.learned.add(s.type, s.value)
 
     def model_found(self, text: str, part: View, hits: Iterable[tuple[int, int, str]]) -> None:
         """Learn what the local model found in a part of a text, and hide it there.
@@ -1102,11 +1170,13 @@ class Extras:
                 kind == "address" and not any(c.isalpha() for c in s.value)
             ):
                 continue
+            if self.code and _ordinary(s.value) and _CAPITAL.search(text):
+                continue  # «empty» read as a name, by a text that does write its capitals
             self.positions.setdefault(text, []).append(s)
             # One word read as a sensitive fact («Gas») is most often a mistake: hidden where it
             # was read, not in the whole conversation.
-            if kind not in NOT_LEARNED and (kind != "sensitive" or " " in s.value.strip()):
-                self.learned.add(kind, s.value)
+            if kind != "sensitive" or " " in s.value.strip():
+                self._learn(s)
 
     def spans(
         self, text: str, split: Split, tool: str | None = None, key: Sequence[str] = ()

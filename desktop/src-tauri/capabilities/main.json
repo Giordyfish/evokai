@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The window may ask the program for nothing: its page talks to the service on this computer.",
+  "windows": ["main"],
+  "permissions": []
+}

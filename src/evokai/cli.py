@@ -277,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
     keys = sub.add_parser("keygen", help="print a new key")
     keys.add_argument("kind", choices=["srv", "adm", "signing", "encryption"])
     sub.add_parser("selftest", help="import everything and exit")
+    sub.add_parser(
+        "updater",
+        help="install the versions the console asks for (a container apart, with the socket)",
+    )
     sub.add_parser("purge", help="delete conversations past their time to live (for cron)")
     rekey = sub.add_parser(
         "rekey",
@@ -330,12 +334,16 @@ def main(argv: list[str] | None = None) -> int:
     purge_mod.add_argument("--dry-run", action="store_true", help="count only, delete nothing")
     purge_mod.add_argument("--export", help="write the rows to this JSON file before deleting")
 
+    from evokai.desktop import command as desktop_command
     from evokai.gateway.proxy import run as proxy_run
 
     proxy_run.add_parser(sub)
+    desktop_command.add_parser(sub)
     spec = sub.add_parser("openapi", help="print the OpenAPI schema (voice routes included)")
     spec.add_argument("--out", help="write to this file instead of stdout")
     args = parser.parse_args(argv)
+    if args.cmd == "desktop":  # before the settings: a server's environment is not its own
+        return desktop_command.run(args)
     settings = get_settings()
 
     if args.cmd == "init":
@@ -369,6 +377,10 @@ def main(argv: list[str] | None = None) -> int:
             proxy_headers=True,
         )
         return 0
+    if args.cmd == "updater":
+        from evokai.updates import updater
+
+        return updater.main(settings.updates_dir, settings.update_releases_url)
     if args.cmd == "migrate":
         _migrate(settings)
         return 0

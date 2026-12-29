@@ -1,0 +1,56 @@
+# Optional: let the deployment's owners install a new version from the console (Administration, Health).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.updates.yml up -d
+#
+# or, to keep it, in the .env file next to docker-compose.yml:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.updates.yml
+#
+# What it adds is a second container, `updater`, that alone holds the Docker socket. Who holds that socket controls this
+# machine, so the updater listens on no port and the service cannot give it orders: it can only write down the version it
+# would like (evokai-update-requests, read-only for the updater). The updater installs published releases of its own
+# image repository, newer than the running one and signed by the release workflow, and nothing else. How it works, what
+# it needs and how to go back by hand: docs/deployment.md, "New versions".
+#
+# The service then runs a published image instead of one built here. Its tag must not name a version: the updater moves
+# the local tag to what it installed, so `docker compose up -d` keeps running it. Needs Docker 25 and Compose 2.24.4.
+services:
+  evokai:
+    build: !reset null
+    image: ${EVOKAI_IMAGE:-ghcr.io/giordyfish/evokai:latest}
+    environment:
+      EVOKAI_UPDATES_DIR: /updates
+    volumes:
+      - evokai-update-requests:/updates/requests
+      - evokai-update-status:/updates/status:ro
+
+  updater:
+    image: ${EVOKAI_IMAGE:-ghcr.io/giordyfish/evokai:latest}
+    command: ["updater"]
+    user: "0:0" # the socket belongs to root; every capability is dropped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EVOKAI_UPDATES_DIR: /updates
+      EVOKAI_UPDATER_PROJECT: ${COMPOSE_PROJECT_NAME}
+      # Which image of a release: empty (lite), voice or full.
+      EVOKAI_UPDATER_FLAVOUR: ${EVOKAI_UPDATER_FLAVOUR:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - evokai-update-requests:/updates/requests:ro
+      - evokai-update-status:/updates/status
+      - evokai-update-backups:/updates/backups
+    networks: [updater]
+    healthcheck: {disable: true}
+    stop_grace_period: 5s
+    restart: unless-stopped
+
+networks:
+  updater:
+
+volumes:
+  evokai-update-requests:
+  evokai-update-status:
+  evokai-update-backups:
