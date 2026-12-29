@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-29
+
 ### Added
 
 - Settings that inherit: the system and an application can set the model and its settings, client tools, attachments,
