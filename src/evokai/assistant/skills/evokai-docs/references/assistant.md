@@ -230,7 +230,8 @@ application or gateway that is open, else the first one listed.
 | Tour | Steps |
 | --- | --- |
 | `first-steps` | the applications, creating one (wizard), the agents of an application, a new agent's sections and summary, the playground |
-| `security` | the system policy (deployment owners), an application's Security page: the mode of each control, versions, policy tests, events |
+| `settings` | the system's settings (deployment owners) and how to find one, what an application gives its agents, an agent's own choices |
+| `security` | the system policy (deployment owners), an application's Security page: the mode of each control, personal data towards the model, an agent's own security, versions, policy tests, events |
 | `usage-traces` | the usage of every application, an application's forecast and views, its traces, filters and version comparison |
 | `gateway` | the gateways, creating one, a gateway's people and personal keys, its policy (controls, versions, tests), usage, events, the snippets that connect Claude Code and Codex, the notice to the people |
 

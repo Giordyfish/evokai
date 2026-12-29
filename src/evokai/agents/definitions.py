@@ -336,6 +336,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "reuse_read_only_answers": False,
     "batch_tool_calls": False,
     "azure_api": "chat",
+    "inherit": [],
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -471,6 +472,13 @@ class AgentDef(BaseModel):
     """Prompt modules rendered after the instructions, in this order (``evokai.agents.modules``):
     each names an application prompt, its default state and parameters, and whether a session
     token may change them."""
+    inherit: list[str] = Field(default_factory=list, max_length=200)
+    """The settings that follow the application (and, above it, the system) instead of this
+    definition's own fields: setting ids (``evokai.inheritance``: ``model``,
+    ``client_tools.chart``, ``capabilities.compaction``...), or ``"*"`` for every one an agent can
+    inherit, with ``"!model"`` for each exception. A setting left out applies as the definition
+    says. A map (``model_settings``) merges: the agent's own keys win. The own values of the
+    settings listed here stay saved, unused."""
     template_syntax: TemplateSyntax = "legacy"
     """The syntax of the instructions and the confirm labels. A definition without it was saved
     before Handlebars and stays ``legacy``; saving through the API or the YAML file makes it
@@ -484,6 +492,21 @@ class AgentDef(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("each module may be listed only once")
         return v
+
+    @field_validator("inherit")
+    @classmethod
+    def _inherit(cls, v: list[str]) -> list[str]:
+        from evokai.inheritance import EVERY, EXCEPT, settings
+
+        known = {k for k, s in settings().items() if s.scope == "agent"} if v else set()
+        if bad := [x for x in v if x != EVERY and x.removeprefix(EXCEPT) not in known]:
+            raise ValueError(f"not settings an agent can inherit: {', '.join(bad)}")
+        exceptions = [x for x in v if x.startswith(EXCEPT)]
+        if EVERY in v:
+            return [EVERY, *sorted(set(exceptions))]
+        if exceptions:
+            raise ValueError(f'an exception needs "{EVERY}" next to it: {", ".join(exceptions)}')
+        return list(dict.fromkeys(v))
 
     @field_validator("handoff_to", "subagents")
     @classmethod

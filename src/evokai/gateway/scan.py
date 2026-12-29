@@ -6,10 +6,12 @@ character. Every pattern here runs on RE2 (``google-re2``), whose matching time 
 text, and on the text's UTF-8 bytes (a ``str`` would be encoded again on every search).
 
 The detectors are the guard's own (``evokai.guard.secrets`` and ``evokai.guard.pii``), compiled for
-RE2. RE2 has no lookaround, so the guard's boundary conditions (``(?<![A-Za-z0-9])``, ``(?!\\w)``)
-are checked on each match instead: a match whose boundaries fail is cut back at a separator, as
-backtracking would, and the next search starts where a new match could begin, never inside the
-same run, so the scan stays linear. Checksums (codice fiscale, Luhn, IBAN mod 97) are the guard's.
+RE2, and a text with escapes (JSON in a tool's result) is scanned as it reads, as there
+(``evokai.guard.written``). RE2 has no lookaround, so the guard's boundary conditions
+(``(?<![A-Za-z0-9])``, ``(?!\\w)``) are checked on each match instead: a match whose boundaries
+fail is cut back at a separator, as backtracking would, and the next search starts where a new
+match could begin, never inside the same run, so the scan stays linear. Checksums (codice fiscale,
+Luhn, IBAN mod 97) are the guard's.
 
 The checks only need to know whether a text holds a secret or an identifier and which kinds
 (``find_secrets``, ``find_pii``). The gateway proxy's ``mask`` adapter (titles and other writes of
@@ -20,6 +22,8 @@ replaces them with placeholders it puts back in the answer (``spans``, ``evokai.
 from __future__ import annotations
 
 import bisect
+import re
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
@@ -28,6 +32,7 @@ import re2
 
 from evokai.guard import pii
 from evokai.guard import secrets as guard_secrets
+from evokai.guard.written import Reading, Span, escaped, gather
 
 _OPTIONS = re2.Options()
 _OPTIONS.log_errors = False
@@ -62,7 +67,13 @@ def find_secrets(text: str, known: tuple[str, ...] = ()) -> list[str]:
     Returns:
         Rule names, ``deployment_secret`` for a known secret.
     """
-    data = text.encode("utf-8", "surrogatepass")
+    found: Counter[str] = Counter()
+    for t in [view.text for view, _ in escaped(text, as_is=True)] or [text]:
+        found |= Counter(_secrets(t.encode("utf-8", "surrogatepass"), known))
+    return list(found.elements())
+
+
+def _secrets(data: bytes, known: tuple[str, ...]) -> list[str]:
     out: list[str] = []
     for rule, pattern in SECRET_RULES:
         out.extend(rule for _ in _iter(pattern, data))
@@ -328,7 +339,13 @@ def find_pii(
         Type to count (types with none left out; with a limit, the counts are at least that).
     """
     counts: dict[str, int] = {}
-    for _, _, kind in _pii_spans(text.encode("utf-8", "surrogatepass"), types, limit, allow):
+
+    def scan(data: bytes) -> list[tuple[int, int, str]]:
+        return _pii_spans(data, types, limit, allow)
+
+    data = text.encode("utf-8", "surrogatepass")
+    ways = escaped(text, as_is=True)
+    for _, _, kind in _read(text, ways, scan, allow) if ways else scan(data):
         counts[kind] = counts.get(kind, 0) + 1
     return counts
 
@@ -392,6 +409,64 @@ def _pii_spans(
     return out
 
 
+_SIGN = re.compile(r"[^\w\x00-\x7f]")
+"""A character that is neither ASCII nor of a word: a no-break space, a quotation mark."""
+
+
+def _read(
+    text: str,
+    ways: list[Reading],
+    scan: Callable[[bytes], list[tuple[int, int, str]]],
+    allow: tuple[str, ...],
+) -> list[tuple[int, int, str]]:
+    """What a scan finds in the readings of a text with escapes.
+
+    Returns:
+        (start, end, rule or type) byte spans of the text as it is written.
+    """
+
+    def split(t: str) -> tuple[list[Span], list[Span]]:
+        if not t.isascii():
+            # Read as a sign: any byte of a character that is not ASCII counts as a letter's.
+            t = _SIGN.sub("\n", t)
+        data = t.encode("utf-8", "surrogatepass")
+        found = scan(data)
+        if len(data) != len(t):
+            at = _offsets(data, [x for a, b, _ in found for x in (a, b)])
+            found = [(at[a], at[b], kind) for a, b, kind in found]
+        return [Span(a, b, kind, "") for a, b, kind in found], []
+
+    own = {a.strip().lower() for a in allow if a.strip()}
+    found = [
+        s
+        for s in gather(text, ways, split)[0]
+        if not (own and s.type in pii.PII_TYPES and s.value.lower() in own)
+    ]
+    if text.isascii():
+        return [(s.start, s.end, s.type) for s in found]
+    at = _offsets(text, [x for s in found for x in (s.start, s.end)])
+    return [(at[s.start], at[s.end], s.type) for s in found]
+
+
+def _offsets(text: str | bytes, at: list[int]) -> dict[int, int]:
+    """Positions in characters as positions in UTF-8 bytes, or the other way round.
+
+    Returns:
+        Position to position.
+    """
+    out: dict[int, int] = {}
+    last = size = 0
+    for x in sorted(set(at)):
+        part = text[last:x]
+        size += len(
+            part.decode("utf-8", "surrogatepass")
+            if isinstance(part, bytes)
+            else part.encode("utf-8", "surrogatepass")
+        )
+        out[x], last = size, x
+    return out
+
+
 def spans(
     data: bytes,
     *,
@@ -412,6 +487,26 @@ def spans(
     Returns:
         (start, end, rule or type) byte spans; the earlier, longer one wins an overlap.
     """
+    if b"\\" in data:
+        text = data.decode("utf-8", "surrogatepass")
+        if ways := escaped(text, as_is=True):
+            return _read(
+                text,
+                ways,
+                lambda d: _spans(d, secrets=secrets, known=known, pii_types=pii_types, allow=allow),
+                allow,
+            )
+    return _spans(data, secrets=secrets, known=known, pii_types=pii_types, allow=allow)
+
+
+def _spans(
+    data: bytes,
+    *,
+    secrets: bool,
+    known: tuple[str, ...],
+    pii_types: frozenset[str] | set[str] | None,
+    allow: tuple[str, ...],
+) -> list[tuple[int, int, str]]:
     found: list[tuple[int, int, str]] = []
     if secrets:
         for rule, pattern in SECRET_RULES:

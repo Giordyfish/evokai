@@ -50,6 +50,7 @@ from evokai.api import (
     security_routes,
     server_routes,
     session_routes,
+    settings_routes,
     sso_routes,
     trace_routes,
     worker_routes,
@@ -223,7 +224,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         task = asyncio.create_task(_housekeeping(svc))
         refresh = asyncio.create_task(_refresh_system_policy(svc))
         # A local classifier model loads now, not on the first turn that needs it.
-        warm = asyncio.create_task(svc.guard.classifiers.warm_up())
+        warm = asyncio.create_task(svc.guard.warm_up())
         # The model providers' modules, their HTTP client and the database connections the first
         # turn would otherwise wait for.
         ahead = asyncio.create_task(warmup.warm_up(svc))
@@ -383,6 +384,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         compliance_routes.router,
         security_routes.router,
         policy_routes.router,
+        settings_routes.router,
         privacy_routes.router,
         sso_routes.router,
         preferences_routes.router,

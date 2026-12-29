@@ -603,6 +603,63 @@ async def test_slack_confirmations_are_buttons_only_their_person_can_press(
     assert fx.slack_calls[-1][1]["text"] == "Done: classified."
 
 
+async def test_slack_takes_a_long_confirmation_in_sections_with_the_full_text(
+    env: Env, fx: Fakes
+) -> None:
+    await _channel(env, "slack", "team", SLACK)
+    period = "2026-10 " + "and the month before, " * 300
+    env.script.add("function:primary", [Tool("order_refund", {"period": period})])
+    await _slack(env, "events", _event("Classify October"))
+    post = [c for c in fx.slack_calls if c[0] == "chat.postMessage"][-1][1]
+    texts = [b["text"]["text"] for b in post["blocks"] if b["type"] == "section"]
+    assert all(len(t) <= 3_000 for t in texts)
+    assert "more characters" in texts[1]
+    assert period in "".join(texts)
+    assert any(b["type"] == "actions" for b in post["blocks"])
+
+
+def _slack_and_teams(confirm: dict[str, Any]) -> tuple[list[dict[str, Any]], str, str]:
+    from types import SimpleNamespace
+
+    from evokai.channels.service import ChannelService, Outcome
+
+    app: Any = SimpleNamespace(name="Inkwell Books", defaults={"locale": "en"})
+    outcome = Outcome(confirm={"actionId": "a1", **confirm})
+    ((text, blocks),) = ChannelService.slack_replies(app, outcome)
+    return blocks or [], text, json.dumps(ChannelService.teams_replies(app, outcome))
+
+
+def test_many_long_calls_still_fit_a_slack_message() -> None:
+    items = [f"Call {n}: " + "x" * 1_900 for n in range(60)]
+    details = [[{"name": f"f{m}", "value": "y" * 900} for m in range(10)] for _ in items]
+    blocks, _, _ = _slack_and_teams({"items": items, "details": details})
+    assert len(blocks) <= 50
+    assert all(len(b["text"]["text"]) <= 3_000 for b in blocks if b["type"] == "section")
+    shown = "".join(b["text"]["text"] for b in blocks if b["type"] == "section")
+    assert all(f"Call {n}: " in shown for n in range(60))
+    assert "more characters" in shown
+
+
+def test_a_value_is_never_read_as_markup_on_a_card() -> None:
+    value = "[the shop](https://evil.example) <https://evil.example|the shop> <!channel>"
+    blocks, text, teams = _slack_and_teams({
+        "items": [f"Send {value}", "Send b"],
+        "details": [[{"name": "body", "value": value}], [{"name": "body", "value": "b"}]],
+    })
+    sections = [b["text"] for b in blocks if b["type"] == "section"]
+    assert all(t["type"] == "plain_text" for t in sections if "evil" in t["text"])
+    assert "<https" not in text and "&lt;!channel&gt;" in text
+    # Teams' TextBlock reads Markdown; a RichTextBlock does not.
+    assert not any(
+        b["type"] == "TextBlock" and "evil" in b["text"]
+        for a in json.loads(teams)
+        for b in a["attachments"][0]["content"]["body"]
+    )
+    assert "https://evil.example" in teams
+    # Two calls: each field says which one it is of.
+    assert "1. body: " in teams and "2. body: b" in teams
+
+
 async def test_a_channel_not_granted_does_not_run_the_agent(env: Env, fx: Fakes) -> None:
     await _channel(env, "slack", "team", SLACK)
     await env.client.patch(

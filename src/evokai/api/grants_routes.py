@@ -59,7 +59,8 @@ def capability_items(
     Returns:
         One item per capability: ``group``, ``offered`` (by the deployment), ``installed``,
         ``credentials`` (the provider whose keys the application sets), ``missingCredentials``,
-        ``host``, ``wiring`` and the agents that turn it on.
+        ``host``, ``wiring``, ``inert`` (turning it on changes nothing) and the agents that
+        turn it on.
     """
     from evokai import capabilities as caps
     from evokai.capabilities.catalog import ENTRIES
@@ -86,6 +87,7 @@ def capability_items(
                 missingCredentials=caps.missing_credentials(e.id, stored=stored),
                 host=e.host,
                 wiring=e.wiring or None,
+                inert=e.inert or None,
                 usedBy=sorted(
                     a.name
                     for a in agents
@@ -97,8 +99,7 @@ def capability_items(
 
 
 def _flag(grants: Grants, kind: str, name: str) -> bool:
-    ov = grants.override(kind, name)
-    return bool(grants.default(kind, name) if ov is None else ov)
+    return bool(grants.value(kind, name))
 
 
 def _app_allows(app: m.Application, model: str) -> bool:
@@ -116,7 +117,7 @@ async def grant_view(svc: Services, app: m.Application) -> dict[str, Any]:
     """
     rows = await svc.store.grants.all(app.id)
     grants = Grants.of(rows, app.storage_mode)
-    agents = await svc.store.agents.active_all(app.id)
+    agents = await svc.agents.effective_all(app.id)
     servers = await svc.store.mcp_servers.all(app.id)
     skills = await svc.store.skills.all(app.id)
     voices = await svc.store.voices.all()
@@ -136,7 +137,7 @@ async def grant_view(svc: Services, app: m.Application) -> dict[str, Any]:
             grants,
             g.MODEL,
             n,
-            grants.model(n) if not any(c in n for c in "*?[") else grants.override(g.MODEL, n),
+            grants.model(n),
             pattern=any(c in n for c in "*?["),
             allowed=svc.catalog.allowed(n)
             and _app_allows(app, n)

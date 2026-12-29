@@ -282,8 +282,13 @@ export interface ConfirmReason {
   level?: 'deployment' | 'application' | 'agent'
   label?: string
 }
-/** `why[i]` says why `items[i]` waits (absent from services before ask rules). */
-export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[] }
+/** A field of a call in full, when the label of its confirmation shortens it. */
+export interface ConfirmField { name: string; value: string }
+/**
+ * `why[i]` says why `items[i]` waits (absent from services before ask rules). `details[i]` holds the fields `items[i]`
+ * shortens, in full: show them on demand (absent when every label is whole).
+ */
+export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -527,7 +532,7 @@ export interface StoredMessage {
   attachments?: AttachmentRef[]
 }
 
-export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[] }
+export interface PendingConfirmation { actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
 
 export interface SessionConversation {
   messages: StoredMessage[]
@@ -1220,6 +1225,8 @@ export interface GrantItem {
   missingCredentials?: string[]
   host?: 'local' | 'workspace' | 'remote' | null
   wiring?: string | null
+  /** Capabilities: turning it on changes nothing (Evokai already does it, or it is never built). */
+  inert?: boolean
   children?: GrantItem[]
 }
 export interface GrantGroup {
@@ -1397,6 +1404,8 @@ export interface SecurityControl {
   /** What enforce does. */
   enforce: string
 }
+/** The scope that decided the mode of a control. */
+export type SecuritySource = 'default' | 'system' | 'application' | 'agent'
 export interface SecurityView {
   /** False when the deployment turned the security layer off (`EVOKAI_GUARD_ENABLED=false`). */
   enabled: boolean
@@ -1404,14 +1413,35 @@ export interface SecurityView {
   policy: SecurityPolicy
   /**
    * What applies to the application (before agent overrides). `floors`: the deployment's system policy's minimum mode
-   * per control (only the controls it raises); the modes already include them.
+   * per control (only the controls it raises); the modes already include them. `sources`: which scope decided each
+   * mode. `locked`: the controls agents may only make stricter, their settings included (the application's locks and the
+   * system policy's together, `*` expanded).
    */
-  effective: { modes: Record<string, SecurityMode>; settings: Record<string, unknown>; floors?: Record<string, SecurityMode> }
+  effective: {
+    modes: Record<string, SecurityMode>
+    settings: Record<string, unknown>
+    floors?: Record<string, SecurityMode>
+    sources?: Record<string, Exclude<SecuritySource, 'agent'>>
+    locked?: string[]
+  }
+  /** The settings the application has without its own; `sources`: the paths (`tools.deny`) the system gives, the others are defaults. */
+  above?: { settings: Record<string, unknown>; sources: Record<string, 'system'> }
   /** The number of the application's current policy version (security and data protection together). */
   version?: number
   controls: SecurityControl[]
-  /** Each agent's own policy and the modes that apply to it. */
-  agents: Array<{ name: string; security: SecurityPolicy | null; modes: Record<string, SecurityMode> }>
+  /**
+   * Each agent's own policy and the modes that apply to it. `inherited`: the modes it would have without its own policy.
+   * `sources`: which scope decided each mode. `ignored`: the controls and the settings (`settings.pii.allow`) of its own policy
+   * that a lock or a system minimum leaves without effect, or not in full.
+   */
+  agents: Array<{
+    name: string
+    security: SecurityPolicy | null
+    modes: Record<string, SecurityMode>
+    inherited?: Record<string, SecurityMode>
+    sources?: Record<string, SecuritySource>
+    ignored?: string[]
+  }>
   eventTtlDays: number | null
   defaultEventTtlDays: number | null
   /** The prompt-injection classifiers and whether this deployment can use each (with the reason when not). */
@@ -1420,6 +1450,18 @@ export interface SecurityView {
   defaultClassifier: SecurityClassifierId | null
   /** The moderation classifiers (`input.moderation`) and whether this deployment can use each. */
   moderationClassifiers?: Array<{ id: ModerationClassifierId; available: boolean; reason: string | null }>
+  /** Whether this deployment has the local model of `pii.model.level: strong`, and why not. */
+  piiModel?: { id: string; available: boolean; reason: string | null }
+  /** The types the levels of `pii.model` add to the identifiers. */
+  piiExtraTypes?: SecurityPiiType[]
+}
+/** A type of personal data a level of `pii.model` can hide from the model provider. */
+export interface SecurityPiiType {
+  id: string
+  /** Looked for only when `pii.model.types` names it. */
+  optIn: boolean
+  /** Found only by the local model (`strong`). */
+  strongOnly: boolean
 }
 export type SecurityClassifierId =
   | 'bedrock_guardrails'
@@ -2637,4 +2679,84 @@ export interface ChannelCheck {
   check: string
   ok: boolean
   detail: string
+}
+
+/** Where the value that applies comes from, the most general first. */
+export type SettingSource = 'default' | 'deployment' | 'system' | 'application' | 'agent'
+/** `fixed`: lower levels cannot change it; `lower`: they can only lower it or switch it off. */
+export type SettingLock = 'fixed' | 'lower' | 'none'
+
+/** One setting that inherits, as a level (the system or an application) sees it. */
+export interface SettingItem {
+  /** An agent setting's id is its path in `AgentDef`; a permission's default is `grants.<kind>:<name>`. */
+  id: string
+  group: string
+  scope: 'agent' | 'application'
+  kind: 'bool' | 'int' | 'number' | 'enum' | 'text' | 'list' | 'map'
+  options?: string[]
+  min?: number
+  max?: number
+  unit?: string
+  /** A map's JSON Schema (of `config` for a capability). */
+  schema?: Record<string, unknown>
+  merge: 'replace' | 'merge'
+  lock: SettingLock
+  /** Evokai's value, or the deployment's (`EVOKAI_*`). */
+  default: unknown
+  /** What the system sets; null: nothing. */
+  system: unknown
+  /** What the application sets; null: nothing. */
+  application: unknown
+  /** What would apply here without this level's own value. */
+  inherited: unknown
+  effective: unknown
+  source: Exclude<SettingSource, 'agent'>
+  /** The level that locks it for the ones below: above this one, or this one. */
+  lockedBy: 'system' | 'application' | null
+  /** What else this level sets that decides the same thing and does not count, because of a lock. */
+  held?: string[]
+}
+
+/** A setting of an agent. */
+export interface SettingValue {
+  /** The agent's own value; null when it inherits and says nothing. */
+  own: unknown
+  inherits: boolean
+  inherited: unknown
+  effective: unknown
+  source: SettingSource
+  lockedBy: 'system' | 'application' | null
+  /** Its own value does not count, or not in full, because of a lock. */
+  ignored: boolean
+  /** Its other fields that decide the same thing and do not count (`models`, `model_settings.max_tokens`...). */
+  held?: string[]
+}
+
+/** `GET /v1/admin/settings` and, with no agents, `GET /v1/console/system-settings`. */
+export interface SettingsView {
+  /** The version of the policy these are a part of. */
+  version: number
+  /** The settings this level locks. */
+  locked: string[]
+  items: SettingItem[]
+  agents: { name: string; inherit: string[]; items: Record<string, SettingValue> }[]
+}
+
+/** A change of what a level sets: null goes back to inheriting, `locked` is the whole list. */
+export interface SettingsChange {
+  values?: Record<string, unknown>
+  locked?: string[]
+  note?: string
+}
+
+/** One row of a preview: what a change would do before it is saved. */
+export interface SettingsPreviewRow {
+  scope: 'application' | 'agent'
+  /** The application's slug. */
+  application: string
+  name: string
+  /** A setting's id, `security.<control or setting>` or `data_protection.<path>`. */
+  id: string
+  before: unknown
+  after: unknown
 }

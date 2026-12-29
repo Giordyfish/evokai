@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import time
 from dataclasses import dataclass, field
@@ -44,14 +45,15 @@ from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFou
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
 from evokai.grants import NotGranted, grants_of
-from evokai.guard import pii
+from evokai.guard import credentials, pii, secrets
 from evokai.i18n import message
 from evokai.identity.roles import at_least
+from evokai.inheritance import defaults_of
 from evokai.knowledge.fetch import FetchRefused
 from evokai.llm.catalog import bare
 from evokai.observability.tracing import Span, Trace, content_mode
 from evokai.privacy import subject_key
-from evokai.tools.labels import render_label
+from evokai.tools.labels import clip_text, describe_call, render_label
 from evokai.workflows import expressions as ex
 from evokai.workflows import webhooks
 from evokai.workflows.corrections import TEXT_SCHEMA, apply_correction
@@ -82,6 +84,11 @@ DEFAULT_TIMEOUT = {"agent": 300, "tool": 120, "notify": 30}
 RETRIED = frozenset({"agent", "tool", "notify"})
 """Kinds retried by default (three attempts); the others run once unless they set ``retry``."""
 NEVER = timedelta(days=36_500)
+_STEP_READ = re.compile(r"\bsteps\.([A-Za-z_][\w-]*)")
+_OWN_STEP = re.compile(r"\{\{[^}]*\bstep\.")
+"""What an argument reads: other steps, and the tool step itself, unknown before it runs."""
+SUMMARY_MAX = 100_000
+"""The longest line of an approval: over it the long values are shortened, and say so."""
 SCHEDULE_CATCH_UP = timedelta(hours=24)
 """A missed occurrence (the service was down) still fires when it is at most this old."""
 
@@ -295,7 +302,7 @@ class WorkflowService:
             Its own, else the application's, else UTC.
         """
         try:
-            return zone(defn.timezone or (app.defaults or {}).get("timezone") or "UTC")
+            return zone(defn.timezone or defaults_of(app).get("timezone") or "UTC")
         except CronError:
             return zone("UTC")
 
@@ -1335,33 +1342,67 @@ class WorkflowService:
             raise StepFailed(f"The tool answered with an error: {text[:200]}", code="tool_error")
         return Outcome(output=_json_or_text(text), input=args, meta={**meta, "mutating": mutating})
 
+    @staticmethod
+    def _known_args(app: m.Application, arguments: Any, ctx: dict[str, Any]) -> dict[str, Any]:
+        """A tool step's arguments as far as they are known before it runs.
+
+        An argument that reads a step still to run is shown as not known yet, never left out.
+
+        Returns:
+            The arguments by name.
+        """
+        unknown = message(app, "confirm.unknown")
+
+        def known(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {k: known(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [known(v) for v in value]
+            if not isinstance(value, str):
+                return value
+            used = _STEP_READ.findall(value)
+            if _OWN_STEP.search(value) or any(s not in ctx["steps"] for s in used):
+                return unknown
+            try:
+                return ex.render(value, ctx)
+            except ex.ExpressionError:
+                return unknown
+
+        args = known(arguments)
+        return args if isinstance(args, dict) else {"arguments": args}
+
+    def _hide_secrets(self, text: str) -> str:
+        return secrets.redact(text, known=self.svc.guard.known_secrets)
+
     def _summary(
         self, app: m.Application, defn: WorkflowDef, sdef: ApprovalStep, ctx: dict[str, Any]
     ) -> list[str]:
         if sdef.summary is not None:
+            hide = self._hide_secrets
             items = sdef.summary if isinstance(sdef.summary, list) else [sdef.summary]
-            return [ex.render_text(x, ctx)[:500] for x in items]
+            return [
+                clip_text(credentials.hide(ex.render_text(x, ctx), hide), SUMMARY_MAX, app)
+                for x in items
+            ]
+        guard = self.svc.guard.turn(
+            app, None, subject=None, session_id=None, turn_id=None, channel="server"
+        )
         out = []
         for t in defn.all_steps():
             if not isinstance(t, ToolStep) or t.approval != sdef.id:
                 continue
-            try:
-                args = ex.render(t.arguments, ctx)
-            except ex.ExpressionError:
-                args = {}
-            templates = [t.label] if isinstance(t.label, str) else t.label
-            label = next(
-                (
-                    x
-                    for x in (
-                        render_label(tpl, args if isinstance(args, dict) else {}, t.label_values)
-                        for tpl in templates
-                    )
-                    if x
-                ),
-                None,
+            card = describe_call(
+                t.tool,
+                self._known_args(app, t.arguments, ctx),
+                [t.label] if isinstance(t.label, str) else list(t.label),
+                t.label_values,
+                render=render_label,
+                app=app,
+                hide=guard.hide_secrets,
+                mask=guard.card_mask,
+                limit=SUMMARY_MAX,
             )
-            out.append((label or message(app, "confirm.default", tool=t.tool))[:500])
+            out.append(card["label"])
         return out
 
     async def _approval(
@@ -1384,9 +1425,9 @@ class WorkflowService:
             )
             row = (await s.execute(q)).scalar_one_or_none()
             if row is None:
-                question = ex.render_text(sdef.question, ctx)[:1000]
+                question = clip_text(ex.render_text(sdef.question, ctx), 900, app)
                 summary = self._summary(app, defn, sdef, ctx)
-                details = ex.render(sdef.details, ctx)
+                details = credentials.hide(ex.render(sdef.details, ctx), self._hide_secrets)
                 expires = now + timedelta(seconds=sdef.timeout_seconds or 7 * 86_400)
                 edit = await self._edit(app, defn, sdef, ctx)
                 row = a(

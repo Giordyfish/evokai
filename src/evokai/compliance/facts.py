@@ -22,7 +22,6 @@ from urllib.parse import urlsplit
 import sqlalchemy as sa
 
 from evokai import policies
-from evokai.agents.definitions import AgentDef
 from evokai.agents.skills import kind_of
 from evokai.core.caps import caps_of, currency_of
 from evokai.core.util import utcnow
@@ -30,6 +29,7 @@ from evokai.db import models as m
 from evokai.grants import grants_of
 from evokai.guard import identifiers
 from evokai.guard.config import CONTROLS
+from evokai.inheritance import column_of, defaults_of
 from evokai.llm.catalog import normalize
 from evokai.privacy import model_geography
 from evokai.protection import report as protection_report
@@ -206,7 +206,7 @@ def _scores(runs: list[m.EvalRun], key: str) -> dict[str, Any] | None:
 async def _agents(svc: Services, app: m.Application) -> list[dict[str, Any]]:
     out = []
     for rec in await svc.store.agents.active_all(app.id):
-        d = AgentDef.model_validate({**rec.definition, "version": rec.version})
+        d = await svc.agents.effective(app.id, rec)
         policy = svc.guard.policy(app, d)
         versions = await svc.store.agents.versions(app.id, d.name)
         redteam = await svc.store.evals.runs(app.id, d.name, TREND_RUNS * 2, suite="redteam")
@@ -300,7 +300,8 @@ async def _gateways(svc: Services) -> dict[str, Any]:
             "status": gw.status,
             "providers": sorted((gw.gateway or {}).get("providers") or []),
             "people": sum(1 for k in keys if k.revoked_at is None),
-            "retentionDays": gw.security_event_ttl_days or st.security_event_ttl_days,
+            "retentionDays": column_of("security_event_ttl_days", gw.security_event_ttl_days)
+            or st.security_event_ttl_days,
         })
     try:
         beats = await status.heartbeats(svc.db)
@@ -337,7 +338,7 @@ async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) ->
         The facts (JSON-able).
     """
     st = svc.settings
-    d = app.defaults or {}
+    d = defaults_of(app)
     grants = await grants_of(svc.store, app)
     agents = await _agents(svc, app)
     region = st.aws_region
@@ -446,9 +447,11 @@ async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) ->
             "name": app.name,
             "createdAt": _iso(app.created_at),
             "storageMode": app.storage_mode,
-            "conversationTtlDays": app.conversation_ttl_days,
-            "auditTtlDays": app.audit_ttl_days,
-            "securityEventTtlDays": app.security_event_ttl_days,
+            "conversationTtlDays": column_of("conversation_ttl_days", app.conversation_ttl_days),
+            "auditTtlDays": column_of("audit_ttl_days", app.audit_ttl_days),
+            "securityEventTtlDays": column_of(
+                "security_event_ttl_days", app.security_event_ttl_days
+            ),
             "residency": app.residency,
             "allowedModels": list(app.allowed_models or []),
             "allowedOrigins": [_host(o) or o for o in app.allowed_origins or []],

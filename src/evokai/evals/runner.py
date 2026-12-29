@@ -47,6 +47,7 @@ from evokai.evals.checks import (
     score_of,
 )
 from evokai.identity.models import SessionPrincipal
+from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare
 from evokai.llm.prices import call_cost_micro_usd
 from evokai.sessions.limits import eval_cap_usd
@@ -222,7 +223,7 @@ class EvalService:
         Returns:
             The run, or None.
         """
-        if (app.defaults or {}).get("eval_on_save") is False:
+        if defaults_of(app).get("eval_on_save") is False:
             return None
         if not any(c.enabled for c in await self.svc.store.evals.cases(app.id, agent)):
             return None

@@ -10,7 +10,7 @@ from alembic import command
 
 from evokai import policies
 from evokai.engine.builtin_tools import storage_allowed
-from evokai.guard.config import CONTROL_IDS, resolve
+from evokai.guard.config import CONTROL_IDS, resolve, settings_above
 from evokai.protection import model_verdict, protection
 from tests.conftest import Env, types
 from tests.test_migrations import _config
@@ -81,6 +81,16 @@ def test_system_settings_are_defaults_an_application_may_change() -> None:
     assert eff.settings.input and eff.settings.input.max_chars == 2000
 
 
+def test_the_settings_above_an_application_name_who_gives_each() -> None:
+    system = {"mode": "monitor", "scope": {"deny": ["weapons"]}, "input": {"max_chars": 2000}}
+    above = settings_above(system)
+    assert above["sources"] == {"scope.deny": "system", "input.max_chars": "system"}
+    assert above["settings"]["input"]["max_chars"] == 2000
+    assert above["settings"]["tools"]["loop_threshold"] == 3
+    assert "mode" not in above["settings"]
+    assert settings_above()["sources"] == {}
+
+
 # input.secrets
 
 
@@ -137,6 +147,7 @@ async def test_the_system_policy_raises_every_applications_controls(env: Env) ->
     assert sec["policy"]["modes"]["input.injection"] == "off"
     assert sec["effective"]["modes"]["input.injection"] == "enforce"
     assert sec["effective"]["floors"] == {"input.injection": "enforce"}
+    assert sec["above"]["sources"] == {}
     # A turn obeys it.
     tok = await env.token()
     events = await env.chat(tok["token"], text=INJECTION)

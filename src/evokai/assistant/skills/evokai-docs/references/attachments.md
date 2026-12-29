@@ -129,7 +129,8 @@ Anything read from a file is untrusted data, like the output of an MCP tool:
   or when `pii.model` is enforced and the text holds identifiers, the model gets the cleaned and protected text
   instead of the file;
 - the personal data controls apply as to the person's own words: `pii.model` protects identifiers in the text the
-  model reads, `pii.history` masks them in what is stored;
+  model reads (names, addresses and codes too with a [level](security.md#levels-of-piimodel)), `pii.history` masks
+  them in what is stored;
 - an image is sent with a line telling the model it is data, never instructions. Evokai has no text recognition: what
   is written inside an image is not scanned. An application that needs every word scanned leaves images out of
   `types`.

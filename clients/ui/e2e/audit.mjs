@@ -4,6 +4,8 @@ export function audit(root) {
   const lines = []
   const wrong = []
   const hidden = (el) => {
+    // What a closed `<details>` holds has a place but is not drawn.
+    if (!el.checkVisibility()) return true
     for (let e = el; e && e !== root; e = e.parentElement) {
       const c = getComputedStyle(e)
       if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity === 0) return true
@@ -13,6 +15,10 @@ export function audit(root) {
   const scrolls = (el) => {
     for (let e = el; e && e !== root; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowX)) return true
     return false
+  }
+  const scroller = (el) => {
+    for (let e = el; e && e !== root; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1) return e
+    return null
   }
   const room = root.getBoundingClientRect()
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -32,10 +38,14 @@ export function audit(root) {
       const tops = [...one.getClientRects()].filter((r) => r.width > 1).map((r) => r.top)
       if (tops.length && Math.max(...tops) - Math.min(...tops) > size / 2) wrong.push(`split: ${m[0]}`)
     }
+    // Of a box that scrolls, only the lines in view.
+    const box = scroller(el)
+    const seen = box?.getBoundingClientRect()
     for (const r of range.getClientRects()) {
       if (r.width < 1) continue
       // The glyphs, not the leading: a line box is taller than its letters.
       const cut = Math.max(0, (r.height - size) / 2)
+      if (seen && (r.bottom - cut > seen.bottom || r.top + cut < seen.top)) continue
       lines.push({ text, node, el, x: r.left, y: r.top + cut, r: r.right, b: r.bottom - cut })
       if (!scrolls(el) && (r.left < room.left - 1 || r.right > room.right + 1)) wrong.push(`outside: ${text}`)
     }

@@ -47,6 +47,9 @@ class Entry:
     """Setting names that hold a model: Evokai resolves them within the allow-lists and grants."""
     settings: tuple[str, ...] | None = None
     """The settings of Evokai's own capabilities (None: the harness class's constructor says)."""
+    inert: bool = False
+    """Turning it on changes nothing: Evokai already does it, or it is never built. Agents that list
+    it stay valid; the console does not offer it."""
 
     @property
     def description(self) -> str:
@@ -82,6 +85,7 @@ def _h(
     wiring: str = "",
     models: tuple[str, ...] = (),
     settings: tuple[str, ...] | None = None,
+    inert: bool = False,
 ) -> Entry:
     return Entry(
         id=id,
@@ -95,6 +99,7 @@ def _h(
         wiring=wiring,
         models=models,
         settings=settings,
+        inert=inert,
     )
 
 
@@ -274,6 +279,7 @@ ENTRIES: tuple[Entry, ...] = (
         "OutputGuardrail",
         "guardrails",
         "safety",
+        inert=True,
     ),
     _h("tool_guardrail", "ToolGuardrail", "guardrails", "safety"),
     _h(
@@ -283,6 +289,7 @@ ENTRIES: tuple[Entry, ...] = (
         "safety",
         wiring="never built yet: a guard function (a turn's answer already passes Evokai's output "
         "filter as it streams)",
+        inert=True,
     ),
     _h(
         "deny_unanswered",
@@ -291,6 +298,7 @@ ENTRIES: tuple[Entry, ...] = (
         "safety",
         wiring="never built: a call waiting for confirmation waits for the person, or for the caller "
         "of a server run",
+        inert=True,
     ),
     _h(
         "prompt_injection_defender",
@@ -333,6 +341,7 @@ ENTRIES: tuple[Entry, ...] = (
         models=("router_model",),
         wiring="never built yet: a menu of models resolved within the allow-lists, and Evokai's own "
         "model choice (fallbacks, caps)",
+        inert=True,
     ),
     _h(
         "refine_output",
@@ -873,8 +882,8 @@ DESCRIPTIONS: dict[str, str] = {
     "tool_call_judge": "Ask a second model whether a tool call may run, and block it before its body does.",
     "trajectory_judge": "Review a live run with a second model on a cadence, and steer it mid-run.",
     "input_guardrail": "Validate the user prompt before it reaches the model.",
-    "output_guardrail": "Validate the agent output as it is produced.",
-    "tool_guardrail": "Validate tool arguments before execution and tool results after it.",
+    "output_guardrail": "Adds nothing: every answer already passes the output filter.",
+    "tool_guardrail": "Check the arguments and the addresses of every tool call before it runs, whatever brought the tool.",
     "stream_guardrail": "Screen each streamed text, thinking and tool-call part before the caller receives it.",
     "deny_unanswered": "Deny approval-required calls and unanswered questions that nobody attended.",
     "prompt_injection_defender": "Classify tool results for indirect prompt injection and withhold the risky ones.",

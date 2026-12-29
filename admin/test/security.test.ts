@@ -1,4 +1,4 @@
-import { classifierIn, gatewayActionIn, policyFrom, settingsOf, UNSET, withClassifier, withGatewayAction } from '../src/security'
+import { classifierIn, defaultPiiTypes, gatewayActionIn, piiModelIn, policyFrom, settingsOf, UNSET, withClassifier, withGatewayAction, withPiiModel } from '../src/security'
 
 test('the policy keeps only what was chosen', () => {
   expect(policyFrom('default', { 'input.injection': 'default', 'output.secrets': 'enforce' }, {})).toEqual({
@@ -9,6 +9,12 @@ test('the policy keeps only what was chosen', () => {
 
 test('the settings are the policy without its modes', () => {
   expect(settingsOf({ mode: 'enforce', modes: { scope: 'off' }, links: { allow: ['example.org'] } })).toEqual({ links: { allow: ['example.org'] } })
+})
+
+test('the locks are kept apart from the settings', () => {
+  const policy = { locked: ['scope'], links: { allow: [] } } as unknown as Parameters<typeof settingsOf>[0]
+  expect(settingsOf(policy)).toEqual({ links: { allow: [] } })
+  expect(policyFrom('default', {}, {}, ['scope'])).toEqual({ locked: ['scope'] })
 })
 
 test('the classifier is read from the settings, the old boolean included', () => {
@@ -45,4 +51,42 @@ test("a gateway's action is read from the settings and changes only its own fiel
   expect(JSON.parse(next!)).toEqual({ input: { max_chars: 400000 }, gateway: { action: 'mask' } })
   expect(JSON.parse(withGatewayAction(next!, UNSET)!)).toEqual({ input: { max_chars: 400000 } })
   expect(withGatewayAction('{oops', 'refuse')).toBeNull()
+})
+
+test('the personal data level is read from the settings', () => {
+  expect(piiModelIn('{}')).toEqual({ level: null, types: null, fields: {}, keep: [], onError: null })
+  expect(piiModelIn('{"pii": {"model": {"level": "strong", "types": ["place"], "fields": {"customer": "person_name", "x": 3}, "keep": ["Inkwell"], "on_error": "closed"}}}')).toEqual({
+    level: 'strong',
+    types: ['place'],
+    fields: { customer: 'person_name' },
+    keep: ['Inkwell'],
+    onError: 'closed',
+  })
+  expect(piiModelIn('{"pii": {"model": {"level": "extreme"}}}')?.level).toBeNull()
+  expect(piiModelIn('{"pii": []}')?.level).toBeNull()
+  expect(piiModelIn('{oops')).toBeNull()
+})
+
+test('changing the personal data level leaves every other setting as it was', () => {
+  const next = withPiiModel('{"pii": {"types": ["email"], "allow": ["*@example.org"]}, "links": {"allow": ["example.org"]}}', { level: 'light', fields: { customer: 'person_name' } })
+  expect(JSON.parse(next!)).toEqual({
+    pii: { types: ['email'], allow: ['*@example.org'], model: { level: 'light', fields: { customer: 'person_name' } } },
+    links: { allow: ['example.org'] },
+  })
+  expect(JSON.parse(withPiiModel(next!, { level: null, fields: {} })!)).toEqual({ pii: { types: ['email'], allow: ['*@example.org'] }, links: { allow: ['example.org'] } })
+  expect(JSON.parse(withPiiModel('{"pii": {"model": {"keep": ["Inkwell"]}}}', { keep: [] })!)).toEqual({})
+  // No type at all is a choice, not the default list.
+  expect(JSON.parse(withPiiModel('{}', { types: [] })!)).toEqual({ pii: { model: { types: [] } } })
+  expect(withPiiModel('{oops', { level: 'light' })).toBeNull()
+})
+
+test('a level looks for its default types', () => {
+  const extra = [
+    { id: 'person_name', optIn: false, strongOnly: false },
+    { id: 'sensitive', optIn: false, strongOnly: true },
+    { id: 'place', optIn: true, strongOnly: false },
+  ]
+  expect(defaultPiiTypes(extra, 'basic')).toEqual([])
+  expect(defaultPiiTypes(extra, 'light')).toEqual(['person_name'])
+  expect(defaultPiiTypes(extra, 'strong')).toEqual(['person_name', 'sensitive'])
 })

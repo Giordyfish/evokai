@@ -41,6 +41,7 @@ from evokai.grants import YAML_SECTIONS
 from evokai.identity import console
 from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
+from evokai.inheritance import column_of, defaults_of
 from evokai.llm.suggestions import suggestions
 from evokai.mcp.client import McpClient
 from evokai.mcp.registry import status_of, tool_info
@@ -797,7 +798,7 @@ async def _card(svc: Services, app: m.Application, now: datetime) -> dict[str, A
     subjects, _ = await svc.store.usage.subjects_and_tags(
         app.id, start=_month(now), end=now + timedelta(seconds=1)
     )
-    defaults = app.defaults or {}
+    defaults = defaults_of(app)
     statuses = [s.status for s in servers if s.status]
     return {
         "id": app.id,
@@ -809,7 +810,7 @@ async def _card(svc: Services, app: m.Application, now: datetime) -> dict[str, A
         "voiceEngine": defaults.get("voice_engine", "browser"),
         "locale": defaults.get("locale", "en"),
         "timezone": defaults.get("timezone", "UTC"),
-        "conversationTtlDays": app.conversation_ttl_days,
+        "conversationTtlDays": column_of("conversation_ttl_days", app.conversation_ttl_days),
         "caps": caps_set(app),
         "usage": await app_shares(svc.store, app, now),
         "turnsMonth": turns["turns"],
@@ -985,7 +986,9 @@ async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> d
         "otel": svc.settings.otel_enabled,
         "purge": {
             **svc.housekeeping,
-            "ttlApplications": sum(1 for a in apps if a.conversation_ttl_days),
+            "ttlApplications": sum(
+                1 for a in apps if column_of("conversation_ttl_days", a.conversation_ttl_days)
+            ),
         },
         "build": {
             "version": __version__,
@@ -1119,6 +1122,8 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("storage_mode", app.storage_mode),
         ("conversation_ttl_days", app.conversation_ttl_days),
         ("security_event_ttl_days", app.security_event_ttl_days),
+        ("audit_ttl_days", app.audit_ttl_days),
+        ("settings", app.settings),
         ("security", app.security or None),
         ("residency", app.residency or None),
         ("voice_engine", d.get("voice_engine")),
@@ -1129,6 +1134,7 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("tracing", {"content": d["tracing_content"]} if d.get("tracing_content") else None),
         ("stt_filter", d.get("stt_filter")),
         ("speech_redaction", d.get("speech_redaction")),
+        ("eval_on_save", d.get("eval_on_save")),
         ("max_output_tokens", d.get("max_output_tokens")),
         ("wait_phrases", d.get("wait_phrases") or None),
     )

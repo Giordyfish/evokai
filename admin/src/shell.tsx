@@ -28,6 +28,7 @@ import { Connections } from './pages/Connections'
 import { Channels } from './pages/Channels'
 import { NotFound } from './pages/NotFound'
 import { General } from './pages/General'
+import { Defaults } from './pages/Defaults'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
 import { Evals } from './pages/Evals'
@@ -95,6 +96,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
         return <Approvals app={app} />
       case 'keys':
         return <Keys app={app} />
+      case 'defaults':
+        return <Defaults app={app} q={route.q} />
       case 'limits':
         return <Limits app={app} />
       case 'usage':
@@ -130,7 +133,7 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
     case 'access':
       return <Access />
     case 'policy':
-      return <SystemPolicy />
+      return <SystemPolicy q={route.q} />
     case 'modules':
       return me.deploymentOwner ? <Modules /> : <NotFound />
     case 'proxy':

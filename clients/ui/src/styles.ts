@@ -435,8 +435,10 @@ div.mstate[role=status]{flex-direction:row;align-items:center}
 .confirm[data-state=approved] .ct i{background:var(--ek-brand);color:var(--ek-on-brand);animation:ekpop .25s ease-out}
 .confirm .end{justify-content:flex-end;flex-direction:row-reverse}.confirm .end .chip{min-height:36px;padding:0 14px;font-size:14px;font-weight:500}
 .confirm ul{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.45}
-.confirm li{border-top:1px solid var(--ek-border);padding:8px 0}.confirm li:first-child{border-top:0}
+.confirm li{border-top:1px solid var(--ek-border);padding:8px 0;white-space:pre-line;overflow-wrap:anywhere}.confirm li:first-child{border-top:0}
 .confirm li small{display:block;color:var(--ek-subtle);font-size:12px;margin-top:2px}
+.confirm .full{margin-top:6px}.confirm .full dl{margin:6px 0 0;padding:10px 12px;max-height:260px;overflow:auto;scrollbar-width:thin;scrollbar-color:color-mix(in oklab,var(--ek-text) 30%,transparent) transparent;border-radius:10px;background:color-mix(in oklab,var(--ek-text) 5%,transparent);font-size:13px}
+.confirm .full div+div{margin-top:10px}.confirm .full dt{color:var(--ek-subtle);font-size:12px}.confirm .full dd{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.user .fb{justify-content:flex-end}
 .confirm:not([data-state=open]) li{color:var(--ek-subtle)}
 

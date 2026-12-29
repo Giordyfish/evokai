@@ -46,6 +46,8 @@ import { go, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Seg, Switch, Tabs, Tag } from '../ui'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
+import { ProfileFields } from './Protection'
+import type { DataProtection } from '@client/core/types'
 import { Desc, RenameButton, useNaming } from './Naming'
 import { CopyPolicy, PolicyHistory, PolicyTests } from './PolicyTools'
 import { Events, Policy, type PolicyOwner } from './Security'
@@ -571,7 +573,7 @@ function GatewayPolicy({ g, owner, reload }: { g: Gateway; owner: PolicyOwner; r
     <>
       <GatewaySettings g={g} reload={reload} options={others.data?.providers ?? PROVIDERS} />
       <Loads load={load} what={t('what.securityPolicy')}>
-        {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} onReload={load.reload} />}
+        {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} />}
       </Loads>
       <div class="grid g2" style="margin-top:16px">
         <PolicyHistory api={policy} canEdit={isOwner} onChanged={load.reload} stamp={load.data?.version} />
@@ -595,7 +597,7 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
   const [perDay, setPerDay] = useState(g.tokensPerDay ? String(g.tokensPerDay) : '')
   const [perMonth, setPerMonth] = useState(g.tokensPerMonth ? String(g.tokensPerMonth) : '')
   const [active, setActive] = useState(g.status === 'active')
-  const [dp, setDp] = useState(JSON.stringify(g.dataProtection ?? {}, null, 2))
+  const [dp, setDp] = useState<DataProtection>((g.dataProtection ?? {}) as DataProtection)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const saved = {
@@ -604,7 +606,7 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
     perDay: g.tokensPerDay ? String(g.tokensPerDay) : '',
     perMonth: g.tokensPerMonth ? String(g.tokensPerMonth) : '',
     active: g.status === 'active',
-    dp: JSON.stringify(g.dataProtection ?? {}, null, 2),
+    dp: (g.dataProtection ?? {}) as DataProtection,
   }
   const changed = isOwner && differs({ providers, models, perDay, perMonth, active, dp }, saved)
   const discard = () => {
@@ -628,13 +630,6 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
       setError(t('gw.capInvalid'))
       return false
     }
-    let protection: Record<string, unknown>
-    try {
-      protection = dp.trim() ? (JSON.parse(dp) as Record<string, unknown>) : {}
-    } catch {
-      setError(t('gw.dpInvalid'))
-      return false
-    }
     setBusy(true)
     setError(null)
     try {
@@ -644,7 +639,7 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
         tokens_per_day: day,
         tokens_per_month: month,
         status: active ? 'active' : 'disabled',
-        data_protection: protection,
+        data_protection: dp as Record<string, unknown>,
       })
       sparkle(btn)
       toast(t('gw.saved'), g.name)
@@ -713,7 +708,7 @@ function GatewaySettings({ g, reload, options }: { g: Gateway; reload: () => Pro
         </Field>
       </div>
       <Field label={t('gw.dp')} hint={t('gw.dpHint')}>
-        <textarea class="in mono" value={dp} disabled={!isOwner} spellcheck={false} onInput={(e) => setDp(e.currentTarget.value)} />
+        <ProfileFields value={dp} onChange={setDp} disabled={!isOwner} />
       </Field>
       {error ? (
         <p class="hint" style="color:var(--s-bad)">

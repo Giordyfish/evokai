@@ -2,8 +2,8 @@
  * Small presentational components. Pages compose these and never style by themselves, so the look lives in
  * styles.css (its tokens) and here.
  */
-import { cloneElement, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
-import { useEffect, useId, useLayoutEffect, useRef } from 'preact/hooks'
+import { cloneElement, createContext, isValidElement, type ComponentChildren, type TargetedMouseEvent, type VNode } from 'preact'
+import { useContext, useEffect, useId, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { appColor } from './format'
 import { t } from './i18n'
@@ -67,6 +67,7 @@ export const ICONS = {
   providers: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2 2.2 3 4.5 3 7s-1 4.8-3 7c-2-2.2-3-4.5-3-7s1-4.8 3-7z"/></svg>',
   overview: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.5"/></svg>',
   chev: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>',
+  lock: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="7" width="10" height="6.5" rx="1.5"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></svg>',
   undo: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5.5 3L2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7"/></svg>',
   sun: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 12.5A6.5 6.5 0 0 1 7.5 4a6.5 6.5 0 1 0 8.5 8.5z"/></svg>',
@@ -143,15 +144,30 @@ export function Btn(p: BtnProps) {
   )
 }
 
+const Off = createContext(false)
+
+/** Everything inside can be read and not changed (`when`): who may only look sees the same page. */
+export function ReadOnly({ when, children }: { when: boolean; children: ComponentChildren }) {
+  return (
+    <Off.Provider value={when}>
+      <fieldset class="bare" disabled={when}>
+        {children}
+      </fieldset>
+    </Off.Provider>
+  )
+}
+
 /** A switch with its glowing orb. */
 export function Switch(p: { on: boolean; onChange?: (v: boolean) => void; label?: string; disabled?: boolean; aria?: string }) {
-  const flip = () => !p.disabled && p.onChange?.(!p.on)
+  // Not a form control: a disabled fieldset does not reach it by itself.
+  const disabled = useContext(Off) || p.disabled
+  const flip = () => !disabled && p.onChange?.(!p.on)
   return (
     <span
       role="switch"
-      tabIndex={p.disabled ? -1 : 0}
+      tabIndex={disabled ? -1 : 0}
       aria-checked={p.on}
-      aria-disabled={p.disabled ? 'true' : undefined}
+      aria-disabled={disabled ? 'true' : undefined}
       aria-label={p.aria ?? p.label}
       onClick={flip}
       onKeyDown={(e) => {
@@ -168,11 +184,23 @@ export function Switch(p: { on: boolean; onChange?: (v: boolean) => void; label?
 }
 
 /** A segmented control. */
-export function Seg<T extends string>(p: { options: readonly T[]; value: T; onChange: (v: T) => void; labels?: Partial<Record<T, string>>; disabled?: boolean }) {
+export function Seg<T extends string>(p: {
+  options: readonly T[]
+  value: T
+  onChange: (v: T) => void
+  labels?: Partial<Record<T, string>>
+  disabled?: boolean
+  /** Choices that cannot be made here, each with the reason. */
+  off?: Partial<Record<T, string>>
+  /** What is being chosen, for screen readers (when no label beside it says so). */
+  label?: string
+  /** The value is inherited, not chosen here: it reads lighter. */
+  soft?: boolean
+}) {
   return (
-    <span class="seg" data-seg>
+    <span class={`seg ${p.soft ? 'soft' : ''}`} data-seg role={p.label ? 'group' : undefined} aria-label={p.label}>
       {p.options.map((o) => (
-        <button key={o} type="button" data-v={o} aria-pressed={o === p.value} disabled={p.disabled} onClick={() => p.onChange(o)}>
+        <button key={o} type="button" data-v={o} aria-pressed={o === p.value} disabled={p.disabled || !!p.off?.[o]} title={p.off?.[o]} onClick={() => p.onChange(o)}>
           {p.labels?.[o] ?? o}
         </button>
       ))}

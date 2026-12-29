@@ -35,6 +35,7 @@ OWNER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("PUT", "/v1/admin/proxy/legal"),
     ("DELETE", "/v1/admin/proxy/legal"),
     ("PUT", "/v1/admin/security"),
+    ("PUT", "/v1/admin/settings"),
     ("POST", "/v1/admin/policy/versions/{number}/restore"),
     ("POST", "/v1/admin/policy/copy"),
     ("POST", "/v1/admin/policy/tests"),
@@ -62,6 +63,7 @@ READ_ONLY_POSTS: frozenset[str] = frozenset({
     "/v1/console/assistant/session",
     "/v1/console/assistant/privacy",
     "/v1/admin/policy/tests/run",
+    "/v1/admin/settings/preview",
 })
 """POST routes that change nothing of the application (they parse what they are sent, open the
 console assistant's own session, which acts with the caller's role, or try an agent in a

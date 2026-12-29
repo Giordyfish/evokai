@@ -10,6 +10,7 @@ import type {
   CapShare,
   Chart,
   Citation,
+  ConfirmField,
   ConfirmReason,
   Diagram,
   DoneEvent,
@@ -65,7 +66,7 @@ export type Part =
     }
   | { kind: 'navigate'; path: string }
   | { kind: 'connect'; provider: string; title: string }
-  | { kind: 'confirm'; actionId: string; items: string[]; state: ConfirmState; why?: ConfirmReason[] }
+  | { kind: 'confirm'; actionId: string; items: string[]; state: ConfirmState; why?: ConfirmReason[]; details?: ConfirmField[][] }
   | { kind: 'error'; code: string; message: string }
 
 export interface ChatMessage {
@@ -301,6 +302,7 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
         items: Array.isArray(e.items) ? e.items.map(String) : [],
         state: 'open',
         ...(Array.isArray(e.why) ? { why: e.why } : {}),
+        ...(Array.isArray(e.details) ? { details: e.details } : {}),
       })
     case 'citation':
       return addCitation(citationOf(e as unknown as Record<string, unknown>))
@@ -330,8 +332,9 @@ function applyEvent(state: SessionState, e: EvokaiEvent): SessionState {
     }
     case 'confirm': {
       const why = Array.isArray(e.why) ? { why: e.why } : {}
+      const details = Array.isArray(e.details) ? { details: e.details } : {}
       const s = withTurnMessage(state, turnId, partUpdate(e) as (m: ChatMessage) => ChatMessage)
-      return { ...s, pendingConfirm: { actionId: e.actionId, items: e.items, ...why } }
+      return { ...s, pendingConfirm: { actionId: e.actionId, items: e.items, ...why, ...details } }
     }
     case 'rewritten':
       return applyRewritten(state, e)

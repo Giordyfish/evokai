@@ -133,8 +133,9 @@ agents:
           description: >-
             Start one of the console's guided tours in front of the person: it dims the page except the place each
             step points at and shows a card with Back, Next and Exit. Tours: first-steps (applications, creating
-            one, an agent, the playground), security (system policy, an application's modes, versions, policy
-            tests, events), usage-traces (usage, forecast, traces), gateway (gateways for Claude Code and Codex:
+            one, an agent, the playground), settings (what the system, an application and an agent choose, and
+            how they inherit), security (system policy, an application's modes, personal data towards the model,
+            an agent's own security, versions, policy tests, events), usage-traces (usage, forecast, traces), gateway (gateways for Claude Code and Codex:
             creating one, people and their keys, policy, usage, events, connecting the tools, the notice). It
             resumes where the person left it unless
             restart is true. Returns the tour's steps (title and page) and the step it starts at, or an error

@@ -113,6 +113,7 @@ Put the variables in a `.env` file next to `docker-compose.yml` to keep them acr
 
 ## From here
 
+- [Set something once](settings.md): settings for every application, one application or one agent.
 - [Configuration](configuration.md): the same application as a YAML file for infrastructure as code.
 - [Deployment](deployment.md): production images, read-only containers, a separate database role.
 - [Connectors](connectors/README.md): ready MCP servers for SQL, REST APIs, Google Drive, SharePoint and mailboxes.

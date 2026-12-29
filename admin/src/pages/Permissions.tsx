@@ -17,6 +17,7 @@ import { AskRulesPanel } from './AskRules'
 import { Summary } from './summary'
 import { CapabilityCredentials } from './CapabilityCredentials'
 import { capDescription, capWiring } from '../capabilityText'
+import { capabilityOffered, isSafety } from '../grants'
 import { t, type TextKey } from '../i18n'
 
 const GROUPS: Record<string, { title: TextKey; note: TextKey }> = {
@@ -136,6 +137,7 @@ function sub(x: GrantItem, appName: string): string {
     case 'capability':
       return [
         capDescription(x),
+        isSafety(x.name) ? t('perms.capSafety') : '',
         x.offered === false ? t('perms.capNotOffered') : '',
         x.installed === false
           ? t((x as GrantItem & { notInstalled?: string | null }).notInstalled === 'lite' ? 'perms.capNotInLite' : 'perms.capNotInstalled')
@@ -143,7 +145,7 @@ function sub(x: GrantItem, appName: string): string {
         x.missingCredentials?.length ? t('perms.capMissingCredentials', { names: x.missingCredentials.join(', ') }) : '',
         (x as GrantItem & { actsAs?: string | null }).actsAs === 'person' ? t('perms.capActsAsPerson') : '',
         x.host === 'local' ? t('perms.capLocal') : x.host === 'workspace' ? t('perms.capWorkspace') : '',
-        x.wiring ? t('perms.capWiring', { what: capWiring(x) }) : '',
+        x.inert ? t('ag.capInert') : x.wiring ? t('perms.capWiring', { what: capWiring(x) }) : '',
         x.usedBy?.length ? t('perms.usedBy', { agents: x.usedBy.join(', ') }) : '',
       ]
         .filter(Boolean)
@@ -195,7 +197,7 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
     setStaged(next)
   }
   const all = (g: { items: GrantItem[] }): Array<[GrantItem | null, GrantItem]> =>
-    g.items.flatMap((x): Array<[GrantItem | null, GrantItem]> => (x.children?.length ? x.children.map((k) => [x, k]) : [[null, x]]))
+    g.items.filter((x) => x.kind !== 'capability' || capabilityOffered(x)).flatMap((x): Array<[GrantItem | null, GrantItem]> => (x.children?.length ? x.children.map((k) => [x, k]) : [[null, x]]))
   const count = (g: { items: GrantItem[] }) => {
     const items = all(g)
     return `${items.filter(([p, x]) => on(x) && (!p || on(p))).length}/${items.length}`
@@ -248,7 +250,7 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
       <Switch on={on(x)} aria={label(x)} disabled={blocked} onChange={(v) => stage(x, v)} />
     )
 
-  const visible = (x: GrantItem) => filter === 'all' || isSet(x) || (x.children ?? []).some(isSet)
+  const visible = (x: GrantItem) => (x.kind !== 'capability' || capabilityOffered(x)) && (filter === 'all' || isSet(x) || (x.children ?? []).some(isSet))
   const items = cur.items.filter(visible)
   const body = items.length ? (
     items.map((x) =>

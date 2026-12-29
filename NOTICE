@@ -28,3 +28,7 @@ admin/src/orb.tsx, used under the MIT License:
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+The local personal data model of the "strong" level (security.pii.model) is not part of this product: an operator
+downloads it with scripts/fetch-pii-model.py. It is EU PII Anonimization Multilingual Detector v3 by bards.ai
+(https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3), under the Apache License 2.0.

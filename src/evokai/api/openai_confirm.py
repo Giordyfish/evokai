@@ -31,6 +31,7 @@ from evokai.grants import Grants
 from evokai.guard.ask import REASON_WRITES
 from evokai.i18n import locale_of, message, speech_rules
 from evokai.sessions.runs import Resume, RunResult
+from evokai.tools.labels import waiting_details
 
 TTL_SECONDS = 600
 """How long a pending action waits for its yes."""
@@ -186,5 +187,10 @@ async def ask(
     return {
         "content": content,
         "question": question,
-        "confirm": {"actionId": action, "items": items, "why": why},
+        "confirm": {
+            "actionId": action,
+            "items": items,
+            "why": why,
+            **waiting_details(result.waiting),
+        },
     }

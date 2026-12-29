@@ -289,6 +289,7 @@ The guides are also published as a website: [giordyfish.github.io/evokai](https:
 | [Architecture](docs/architecture.md) | Concepts, the protocol, voice, limits, storage and the hard rules |
 | [Configuration](docs/configuration.md) | Environment variables, application YAML, bootstrap, keys, time to live |
 | [Deployment](docs/deployment.md) | Running it, Docker, database setup, CI gates, images, SBOMs and signing |
+| [Set something once](docs/settings.md) | A setting for every application, for one, or for one agent: inheritance, locks, who changes |
 | [Security](docs/security.md) | Threat model, the security layer's controls (OWASP LLM Top 10), configuration, events |
 | [Data protection](docs/data-protection.md) | The data protection profile: residency, jurisdiction and retention rules for every processor, and the provider catalog |
 | [Privacy](docs/privacy.md) | What is stored, where, for how long; export and erase; residency; sub-processors |

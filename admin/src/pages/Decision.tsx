@@ -16,7 +16,7 @@ import { appHref, useConsole } from '../state'
 import { Btn, Icon, Tag } from '../ui'
 import { runHref, stepDetail } from '../workflows'
 import { Changes, CorrectionForm } from './CorrectionForm'
-import { t, type TextKey } from '../i18n'
+import { num, t, type TextKey } from '../i18n'
 
 /** How long is left before a decision expires, and whether that is soon. Null without an end. */
 export function left(iso: string | null): { text: string; soon: boolean } | null {
@@ -54,6 +54,23 @@ function useRun(app: ConsoleApplication, a: WorkflowApproval): WorkflowRunDetail
     }
   }, [a.id])
   return run
+}
+
+/** A line of what will run: a long one starts short, says how much is left and opens whole. */
+const LINE = 400
+function RunItem({ text }: { text: string }) {
+  if (text.length <= LINE) return <span>{text}</span>
+  return (
+    <span>
+      {text.slice(0, LINE - 100).trimEnd()} [... {t('td.moreChars', { n: num(text.length - LINE + 100) })}]
+      <details class="pgreason">
+        <summary>{t('pg.confirmAll')}</summary>
+        <div class="fulltext" tabIndex={0} role="group" aria-label={t('pg.confirmAll')}>
+          {text}
+        </div>
+      </details>
+    </span>
+  )
 }
 
 export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication; a: WorkflowApproval; onDecided: () => void; back: () => void }) {
@@ -176,10 +193,10 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
         {a.summary.length ? (
           <Part title={t('td.willRun')}>
             <ul class="steps card">
-              {a.summary.map((s) => (
-                <li key={s}>
+              {a.summary.map((s, i) => (
+                <li key={i}>
                   <StepMark state="pending" />
-                  <span>{s}</span>
+                  <RunItem text={s} />
                 </li>
               ))}
             </ul>

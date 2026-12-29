@@ -292,12 +292,12 @@ class GuardedToolset(WrapperToolset[RunState]):
                     r = ToolResult(ok=False, text=NEEDS_CONFIRM_TEXT)
                 else:
                     ts.set(outcome="confirm")
-                    label = st.label(name, args) if st.label is not None else name
+                    card = st.label(name, args) if st.label is not None else {"label": name}
                     st.waiting.append({
                         "toolUseId": cid,
                         "name": name,
                         "input": args,
-                        "label": label,
+                        **card,
                         "why": confirm_reason(guard, name, asked, st.locale),
                     })
                     raise ApprovalRequired()

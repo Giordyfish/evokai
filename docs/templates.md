@@ -46,9 +46,27 @@ confirm_values:
 - `{{count field}}` is the length of a list (1 for a single value).
 - `{{map field "table"}}` passes the value through a table of `confirm_values`, item by item for a list; a value the
   table does not have is printed as it is.
-- A tool may have several templates: the **first one whose fields are all present and not empty** wins (an empty text
-  or list counts as missing), so put the most specific one first. Without a complete template the card names the tool,
-  in the application's language.
+- An object prints as JSON, whole.
+- A tool may have several templates: the **first one whose fields are all present and not empty** wins (a null and an
+  empty text, list or object count as missing), so put the most specific one first. Without a complete template the card names the
+  tool and lists the call's arguments, in the application's language.
+
+The card never hides what will change:
+
+- a label longer than 2,000 characters keeps its words and gets its **long values shortened**: the beginning and the
+  end stay, and in between it says how many characters are left out (`[... 1240 more characters ...]`, a long list
+  `and 37 more`). A value of up to 120 characters, such as a recipient, stays whole;
+- the fields left out go with the card in full (`details`), and the person opens them with **Show everything**;
+- when the card lists the arguments by itself, values go through the table their field uses in `confirm_values`, and a
+  field sent as null, or as an empty text, list or object, reads `empty`: the call erases it. An argument that is not
+  sent is not listed;
+- credentials never show, in any label ([Security](security.md#personal-data-and-credentials-on-a-confirmation-card));
+- in a voice conversation a long label is said in short, and the voice says that there is more on the card.
+
+What an authored label leaves out is its author's decision: `Update customer {{id}}` does not say that the call also
+changes the e-mail, and nothing on the card tells. Write in the label every field that matters, or write no label and let
+the card list them all. With several templates the last ones are the ones to check: when a field is emptied the first
+template is incomplete, and a shorter one that does not name the field wins.
 
 When the agent is saved each template is checked: it must parse, call only `count`, `map` and the block helpers, and
 `map` must name a table of `confirm_values` in quotes; otherwise 400 `label_template`. A helper's name alone calls the

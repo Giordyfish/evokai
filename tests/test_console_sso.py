@@ -408,8 +408,9 @@ async def test_a_viewer_is_refused_on_every_change(env: Env, idp: FakeIdp) -> No
             "/agent/v1/admin/workflows/validate",
             "/agent/v1/admin/agents/{agent}/try",
             "/agent/v1/admin/policy/tests/run",
+            "/agent/v1/admin/settings/preview",
         }:
-            continue  # parses text, tries a search, an agent or policy tests: changes nothing
+            continue  # parses text, tries a search, an agent or policy tests, previews: no change
         if path.startswith(("/agent/v1/workflow-hooks/", "/agent/v1/channels/")):
             continue  # an outside system's signed webhook or channel delivery, not a console route
         if path == "/agent/v1/console/me/preferences":
@@ -423,6 +424,18 @@ async def test_a_viewer_is_refused_on_every_change(env: Env, idp: FakeIdp) -> No
             assert r.status_code in {401, 403}, (method, path, r.status_code, r.text)
             checked += 1
     assert checked >= 25
+
+
+async def test_a_viewer_previews_settings_but_cannot_save_them(env: Env, idp: FakeIdp) -> None:
+    await _sign_in(env, idp, _person("ada@inkwell-books.example", ["test-viewers"]))
+    path, body = "/agent/v1/admin/settings", {"values": {"show_reasoning": True}}
+    before = (await env.client.get(path, headers=_app(env))).json()
+    r = await env.client.post(f"{path}/preview", json=body, headers=_app(env))
+    assert r.status_code == 200, r.text
+    assert (await env.client.put(path, json=body, headers=_app(env))).status_code == 403
+    r = await env.client.post(f"{path}/follow", json={"agents": "*", "ids": "*"}, headers=_app(env))
+    assert r.status_code == 403
+    assert (await env.client.get(path, headers=_app(env))).json() == before
 
 
 async def test_an_admin_key_login_is_the_owner_of_its_application(env: Env) -> None:
