@@ -9,6 +9,7 @@ checks run on the whole answer at the end of the step (monitor costs no latency)
 from __future__ import annotations
 
 import functools
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -427,8 +428,8 @@ class OutputFilter:
         if r.secrets:
             spans += [(f.start, f.end) for f in secrets.find(buf, r.known_secrets)]
             word = _LAST_WORD.search(buf)
-            if word and _may_start_secret(word.group(0), r.known_secrets) and not over:
-                cut = min(cut, word.start())
+            if word and not over:
+                cut = min(cut, word.start() + _secret_start(word.group(0), r.known_secrets))
             tail = len(buf) - HOLD
             hint = max((m.start() for m in _SECRET_HINT.finditer(buf, max(0, tail))), default=-1)
             if hint >= 0 and not over:
@@ -444,6 +445,10 @@ class OutputFilter:
             spans += identifiers.placeholders(buf)
         if r.links:
             spans += [(x.start, x.end) for x in content.links(buf)]
+        if r.secrets or heavy:
+            # An escape cut in two would leave its letter stuck to the value after it (``\\nAKIA``).
+            near = _ESCAPE.finditer(buf, max(0, cut - ESCAPE), cut + ESCAPE)
+            spans += [m.span() for m in near if m["open"] is not None or m.end() > cut]
         for start, end in spans:
             if start < cut < end or (end == len(buf) and not over):
                 cut = min(cut, start)
@@ -519,18 +524,43 @@ _SECRET_PREFIXES = (
 )
 
 
-def _may_start_secret(word: str, known: tuple[str, ...]) -> bool:
-    """Whether a word still being written could become a secret.
+ESCAPE = 24
+"""How far from a cut an escape is looked for (JSON in a string of JSON: ``\\\\\\\\n``)."""
+_ESCAPE = re.compile(
+    r"\\{1,16}(?:(?P<open>(?:u[0-9a-fA-F]{0,3}|x[0-9a-fA-F]?)?\Z)"
+    r"|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[^ux\\]|)"
+)
+"""A backslash and what it stands for with it; ``open``: the rest has not come yet."""
+_WORD_PART = re.compile(r"\A|\\+(?P<sign>u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[bfnrt])?|[^A-Za-z0-9\\]")
+"""What a secret may come after in a word."""
+
+
+@functools.lru_cache(maxsize=8)
+def _as_written(known: tuple[str, ...]) -> tuple[str, ...]:
+    """The deployment's secrets, and how JSON writes the ones it escapes.
 
     Returns:
-        True when it is the start of a known secret format or of a deployment secret.
+        The texts.
     """
-    w = word.lstrip("([\"'`<")
-    if not w:
-        return False
-    if any(w.startswith(p) or p.startswith(w) for p in _SECRET_PREFIXES):
-        return True
-    return len(w) >= 4 and any(k.startswith(w) or w.startswith(k[:8]) for k in known)
+    found = [k for k in known if len(k) >= secrets.LEAST]
+    return tuple(dict.fromkeys(t for k in found for t in (k, json.dumps(k)[1:-1])))
+
+
+def _secret_start(word: str, known: tuple[str, ...]) -> int:
+    """Where a word still being written could become a secret.
+
+    A secret starts at the word's start or after a sign or an escape in it (``{"key":"AKIA``).
+
+    Returns:
+        Where a known secret format or a deployment secret may start (the word's length: nowhere).
+    """
+    starts = (*_SECRET_PREFIXES, *(k[:8] for k in _as_written(known)))
+    for m in _WORD_PART.finditer(word):
+        for i in sorted({m.end(), m.start("sign") if m["sign"] else m.end()}):
+            rest = len(word) - i
+            if rest and any(word.startswith(p[:rest], i) for p in starts):
+                return i
+    return len(word)
 
 
 def restore_output(value: Any, vault: identifiers.Vault | None) -> Any:

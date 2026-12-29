@@ -180,7 +180,9 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   country), e-mail, phones (Italian mobile, landline with a
   separator, international), payment cards (Luhn and an issuer prefix), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
-  conversation, stable across turns. Masks are `[CODICE_FISCALE]`.
+  conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
+  (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like
+  anywhere else, an escape is never cut in two, and what is left is still JSON.
 - **Secrets** (`secrets.py`): shapes only (Evokai keys, AWS keys, JWTs, GitHub, Slack, OpenAI, Anthropic, Google,
   Stripe, bearer tokens, private key blocks, passwords in URLs and assignments) plus the deployment's own signing,
   encryption and operator keys by value. No entropy guessing (it flags every id).

@@ -30,7 +30,19 @@ from fnmatch import fnmatchcase
 from itertools import pairwise
 
 from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
-from evokai.guard.written import DEPTH, View, is_json, plain, readings, unescaped
+from evokai.guard.written import (
+    DEPTH,
+    Reading,
+    Split,
+    View,
+    clipped,
+    gather,
+    is_json,
+    merge,
+    plain,
+    readings,
+    unescaped,
+)
 
 OPT_IN = frozenset({"place", "attribute", "organization"})
 """Types looked for only when ``pii.model.types`` names them: hiding every city, age or company
@@ -988,66 +1000,17 @@ def _distinct(words: list[str]) -> bool:
 # one text, all sources
 
 
-def merge(
-    text: str, base: list[Span], kept: list[Span], extra: Iterable[Span], view: View | None = None
-) -> list[Span]:
-    """The built-in spans, then what the extra ones add where nothing is covered yet.
-
-    An allowed value (``kept``) stays as written and a built-in identifier keeps its type; an
-    extra span that runs over one of them gives its remaining pieces, so that nothing found is
-    left half visible. Earlier extras win over later ones.
-
-    Args:
-        text: The text.
-        base: The built-in spans.
-        kept: The allowed ones.
-        extra: The others.
-        view: The text with its escapes decoded: a piece never starts in the middle of one.
-
-    Returns:
-        Spans in text order, without overlaps.
-    """
-    view = view or View(text)
-    covered = bytearray(len(text))
-    for s in [*base, *kept]:
-        covered[s.start : s.end] = b"\x01" * (s.end - s.start)
-    out = list(base)
-    for s in extra:
-        at = s.start
-        while (a := covered.find(0, at, s.end)) >= 0:
-            b = covered.find(1, a, s.end)
-            b = at = s.end if b < 0 else b
-            if (a, b) == (s.start, s.end):
-                out.append(s)
-                break
-            x, y = view.here(a), view.here(b)
-            while x < y and not view.text[x].isalnum():
-                x += 1
-            while y > x and not view.text[y - 1].isalnum():
-                y -= 1
-            if x < y:
-                out.append(view.span(x, y, s.type))
-        covered[s.start : s.end] = b"\x01" * (s.end - s.start)
-    return sorted(out, key=lambda s: s.start)
-
-
 def _plain(value: str) -> str:
     return " ".join(_words(value)).casefold()
-
-
-Split = Callable[[str], tuple[list[Span], list[Span]]]
-"""What finds the built-in types in a text: (spans to hide, allowed spans)."""
 
 
 @dataclass(frozen=True)
 class _Own:
     """What a text holds by itself, whatever else the turn has learned."""
 
-    views: list[View]
-    """The text as it can be read (:func:`~evokai.guard.written.readings`), then without
+    views: list[Reading]
+    """The ways to read the text (:func:`~evokai.guard.written.readings`), each then without
     entities."""
-    inner: list[View]
-    """Of each view, the next one decoded (itself for the last)."""
     fields: list[Found]
     rules: list[Span]
 
@@ -1094,16 +1057,15 @@ class Extras:
         """
         at = (tool or "", text)
         if at not in self._found:
-            views, inner = [], []
+            views: list[Reading] = []
             chain = readings(text)
             for n, view in enumerate(chain):
-                after = chain[min(n + 1, len(chain) - 1)]
-                shown = plain(view)
-                views += [view] if shown is view else [view, shown]
-                inner += [after] if shown is view else [after, shown]
-            own = _Own(views, inner, self.fields.find(text, tool), [])
-            for view, after in zip(views, inner, strict=True):
-                own.rules.extend(_clipped(view, after, by_rules(view.text, self.wanted)))
+                views.append((view, chain[n + 1 :]))
+                if (shown := plain(view)) is not view:
+                    views.append((shown, ()))
+            own = _Own(views, self.fields.find(text, tool), [])
+            for view, deeper in views:
+                own.rules.extend(clipped(view, deeper, by_rules(view.text, self.wanted)))
             self._found[at] = own
         return self._found[at]
 
@@ -1161,15 +1123,8 @@ class Extras:
             Spans in text order, without overlaps.
         """
         own = self._own(text, tool)
-        base: list[Span] = []
-        kept: list[Span] = []
-        others: list[Span] = []
-        for n, (view, after) in enumerate(zip(own.views, own.inner, strict=True)):
-            hide, allowed = split(view.text)
-            (base if not n else others).extend(_clipped(view, after, hide))
-            kept += _clipped(view, after, allowed)
-        extra = [*others, *self.find(text, tool, key)]
-        return merge(text, base, kept, extra, own.views[-1])
+        hide, kept = gather(text, own.views, split)
+        return merge(text, hide, kept, self.find(text, tool, key), own.views[-1][0])
 
     def find(self, text: str, tool: str | None = None, key: Sequence[str] = ()) -> list[Span]:
         """Every extra span of a text, the ones that win first (overlaps included).
@@ -1181,23 +1136,9 @@ class Extras:
             return [s for s, _known in whole]
         own = self._own(text, tool)
         rest = [*own.rules, *self.positions.get(text, ())]
-        for view in own.views:
+        for view, _deeper in own.views:
             rest += self.learned.find(view)
         if self._keep:
             rest = [s for s in rest if _plain(s.value) not in self._keep]
         rest.sort(key=lambda s: s.start - s.end)
         return [*(s for s, _known in own.fields), *rest]
-
-
-def _clipped(view: View, after: View, spans: list[Span]) -> list[Span]:
-    """Spans of a view as spans of the text as it is written.
-
-    Returns:
-        The spans, without the half of an escape they may start or end with.
-    """
-    out = []
-    for s in spans:
-        a, b = view.clip(after, s.start, s.end)
-        if a < b:
-            out.append(view.span(a, b, s.type))
-    return out

@@ -124,7 +124,8 @@ class Masker:
         """Mask many texts with one scan of their bytes (joined by a separator).
 
         A match that runs across the separator (a private key without its end line) is dropped
-        and the texts it touched are scanned again alone, as if each were scanned by itself.
+        and the texts it touched are scanned again alone, as if each were scanned by itself. A
+        text with a backslash is scanned alone: its escapes are read as JSON's if it is JSON.
 
         Returns:
             The texts, masked (the same objects when unchanged).
@@ -133,20 +134,21 @@ class Masker:
             return []
         p = self.plan
         encoded = [t.encode("utf-8", "surrogatepass") for t in texts]
+        again = {i for i, e in enumerate(encoded) if b"\\" in e}
+        together = [b"" if i in again else e for i, e in enumerate(encoded)]
         starts: list[int] = []
         at = 0
-        for e in encoded:
+        for e in together:
             starts.append(at)
             at += len(e) + len(_SEP)
-        data = _SEP.join(encoded)
+        data = _SEP.join(together)
         found = scan.spans(
             data, secrets=p.secrets, known=p.known, pii_types=p.pii_types or None, allow=p.own
         )
         per: list[list[tuple[int, int, str]]] = [[] for _ in texts]
-        again: set[int] = set()
         for start, end, kind in found:
             i = bisect.bisect_right(starts, start) - 1
-            limit = starts[i] + len(encoded[i])
+            limit = starts[i] + len(together[i])
             if end <= limit:
                 per[i].append((start - starts[i], end - starts[i], kind))
                 continue

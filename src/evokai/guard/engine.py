@@ -1013,7 +1013,7 @@ class TurnGuard:
             return self._find(text)
         types, allow = self._types(), self._allow()
         return self.extras.spans(
-            text, lambda t: pii.split(t, types, self.declared, allow), tool, key
+            text, lambda t: pii.split_as_is(t, types, self.declared, allow), tool, key
         )
 
     def shown_name(self, name: str) -> str:

@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, Literal
 
+from evokai.guard.written import Span, escaped, gather
+
 PII_TYPES = (
     "codice_fiscale",
     "partita_iva",
@@ -190,16 +192,6 @@ def iban_ok(value: str) -> bool:
     moved = v[4:] + v[:4]
     number = "".join(str(int(c, 36)) for c in moved)
     return int(number) % 97 == 1
-
-
-@dataclass(frozen=True)
-class Span:
-    """A personal identifier found in a text."""
-
-    start: int
-    end: int
-    type: str
-    value: str
 
 
 SpeechRead = Literal["word", "spell", "group", "omit", "verbatim"]
@@ -406,10 +398,7 @@ def find(
     Returns:
         Spans in text order.
     """
-    identifiers = known() if declared is None else declared
-    if not allow:
-        return _resolve(_ranked(text, None if types is None else set(types), identifiers))
-    return _split(text, types, identifiers, allow)[0]
+    return split(text, types, known() if declared is None else declared, allow or frozenset())[0]
 
 
 def allowed(
@@ -425,7 +414,7 @@ def allowed(
     """
     if not allow:
         return []
-    return _split(text, types, known() if declared is None else declared, allow)[1]
+    return split(text, types, known() if declared is None else declared, allow)[1]
 
 
 def split(
@@ -434,13 +423,35 @@ def split(
     declared: Sequence[Identifier],
     allow: frozenset[str] | set[str],
 ) -> tuple[list[Span], list[Span]]:
-    """What :func:`find` and :func:`allowed` return, in one pass.
+    r"""What :func:`find` and :func:`allowed` return, in one pass.
+
+    A value is found where it reads as one: in ``a\\nolivia@example.com`` of a JSON text the
+    address starts at its ``o``, after the escaped line end (:mod:`evokai.guard.written`).
+
+    Returns:
+        (spans to hide, allowed spans), each in text order.
+    """
+
+    def once(t: str) -> tuple[list[Span], list[Span]]:
+        return split_as_is(t, types, declared, allow)
+
+    ways = escaped(text)
+    return gather(text, ways, once) if ways else once(text)
+
+
+def split_as_is(
+    text: str,
+    types: frozenset[str] | set[str] | None,
+    declared: Sequence[Identifier],
+    allow: frozenset[str] | set[str],
+) -> tuple[list[Span], list[Span]]:
+    """:func:`split` for a text whose escapes are already read.
 
     Returns:
         (spans to hide, allowed spans), each in text order.
     """
     if not allow:
-        return find(text, types, declared), []
+        return _resolve(_ranked(text, None if types is None else set(types), declared)), []
     return _split(text, types, declared, allow)
 
 
@@ -674,25 +685,31 @@ class Vault:
         return _TOKEN.sub(lambda m: self.values.get(m.group(0), m.group(0)), text)
 
     def _restore_json(self, text: str) -> str:
-        """Put the values back in a text that may be JSON.
+        """Put the values back in a text that may be JSON, or hold JSON in its strings.
 
         Returns:
-            The text; in JSON a line end or a quote of a value is written escaped, so that it is
-            still JSON.
+            The text; in JSON a line end or a quote of a value is written escaped, as many times
+            as its depth asks, so that it is still JSON. What holds no value stays as it is.
         """
         out = self.restore(text)
-        if out != text and _ESCAPABLE.search(out):
-            try:
-                json.loads(text)
-            except ValueError:
-                return out
-            return _TOKEN.sub(
-                lambda m: json.dumps(self.values.get(m.group(0), m.group(0)), ensure_ascii=False)[
-                    1:-1
-                ],
-                text,
-            )
-        return out
+        if out == text or not _ESCAPABLE.search(out):
+            return out
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            return out
+
+        def string(m: re.Match[str]) -> str:
+            raw = m.group(0)
+            if self.restore(raw) == raw:
+                return raw
+            if "\\" in raw and _HOLDS_JSON.match(raw):
+                inner = json.loads(raw, strict=False)
+                if (back := self._restore_json(inner)) != self.restore(inner):
+                    return _quoted(back)
+            return _TOKEN.sub(lambda t: _quoted(self.values.get(t[0], t[0]))[1:-1], raw)
+
+        return _STRING.sub(string, text)
 
     def restore_any(self, value: Any) -> Any:
         """Put values back everywhere in a JSON-like value (tool arguments, structured output).
@@ -717,6 +734,20 @@ class Vault:
 
 
 _ESCAPABLE = re.compile(r"[\x00-\x1f\"\\]")
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*+"', re.S)
+_HOLDS_JSON = re.compile(r'"(?:\s|\\[nrt])*[{\[]')
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _quoted(text: str) -> str:
+    """A text as a JSON string (a half of a surrogate pair stays escaped: it cannot be sent).
+
+    Returns:
+        The string, with its quotes.
+    """
+    return json.dumps(text, ensure_ascii=_SURROGATE.search(text) is not None)
+
+
 _WRITTEN_ALIKE = frozenset({"person_name", "address", "place", "organization"})
 
 

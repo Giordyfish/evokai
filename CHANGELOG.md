@@ -64,6 +64,18 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **Personal data and secrets could pass in JSON, in every version so far.** In a JSON text (most tool results), a
+  value written right after an escaped line end, tab or `\uXXXX` character was read together with the letter of the
+  escape. An IBAN, a codice fiscale, a partita IVA, a card, a phone number, an identifier declared by the application
+  or an API key there was not recognised (a phone number sometimes in part): it reached the model's provider, the
+  stored history, the logs, the traces, the confirmation card and the answer as it was, whatever the policy said. An
+  e-mail address was hidden with one letter too many, which left JSON that could not be read. These values are now found
+  wherever they are written, also in JSON inside JSON, and what is left is valid JSON. The gateway had the same defect
+  and is fixed too. Outside escapes nothing changes: the same values are found, with the same placeholders. Data already
+  stored is not masked again.
+- A streamed answer could show a key that came after a sign in the same word (`{"key":"AKIA...`) when it arrived in
+  small pieces and `output.secrets` was the only control rewriting the answer.
+- A value put back in JSON inside JSON is escaped as many times as its depth asks, so a tool receives JSON it can read.
 - The description of `tool_guardrail` said that it also checks tool results. It checks the arguments and the addresses
   of a call before it runs.
 - Console: the last sections of an agent's page (Voice, Versions) could be out of sight with nothing to show that they
