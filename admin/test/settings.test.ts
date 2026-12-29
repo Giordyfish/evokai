@@ -67,7 +67,10 @@ describe('an agent', () => {
 
   it('a choice leaves the list, following goes back to it', () => {
     const own = decide(agent({ inherit: ['*'] }), 'show_reasoning', false, items)
-    expect(own).toMatchObject({ show_reasoning: false, inherit: ['max_tool_calls_per_turn', 'model_settings'] })
+    expect(own).toMatchObject({ show_reasoning: false, inherit: ['*', '!show_reasoning'] })
+    expect(follows(own, 'show_reasoning')).toBe(false)
+    expect(follows(own, 'a_setting_added_later')).toBe(true)
+    expect(decide(own, 'max_tool_calls_per_turn', 3, items).inherit).toEqual(['*', '!max_tool_calls_per_turn', '!show_reasoning'])
     expect(follow(own, ['show_reasoning'], items).inherit).toEqual(['*'])
     expect(follow(agent(), ['*'], items).inherit).toEqual(['*'])
   })

@@ -44,7 +44,9 @@ Merge = Literal["replace", "merge"]
 Lock = Literal["fixed", "lower", "none"]
 Source = Literal["default", "deployment", "system", "application", "agent"]
 EVERY = "*"
-"""In ``AgentDef.inherit``: every setting an agent can inherit."""
+"""In ``AgentDef.inherit``: every setting an agent can inherit, those added later included."""
+EXCEPT = "!"
+"""Before a setting id, next to ``EVERY``: every setting but this one."""
 CAPABILITY = "capabilities."
 GRANT = "grants."
 """``grants.<kind>:<name>``: the system's default of a permission."""
@@ -826,7 +828,8 @@ def follows(agent: AgentDef, s: Setting) -> bool:
     Returns:
         True when it says so, and for the settings that always inherited while it sets none.
     """
-    if EVERY in agent.inherit or s.id in agent.inherit:
+    listed = EVERY in agent.inherit and f"{EXCEPT}{s.id}" not in agent.inherit
+    if listed or s.id in agent.inherit:
         return True
     return s.by_itself and own_of(agent, s) is None
 
@@ -835,10 +838,12 @@ def without(inherit: list[str], *ids: str) -> list[str]:
     """What a definition follows once it chooses some settings itself.
 
     Returns:
-        ``inherit`` without them (``"*"`` becomes every other setting).
+        ``inherit`` without them. ``"*"`` stays, with each of them as an exception, so a setting
+        added later is still followed.
     """
-    named = [s.id for s in agent_settings()] if EVERY in inherit else inherit
-    return [x for x in named if x not in ids]
+    if EVERY in inherit:
+        return list(dict.fromkeys([*inherit, *(f"{EXCEPT}{i}" for i in ids)]))
+    return [x for x in inherit if x not in ids]
 
 
 def for_agent(agent: AgentDef, s: Setting, inherited: Resolved) -> Resolved:

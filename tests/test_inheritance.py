@@ -9,7 +9,8 @@ import pytest
 from evokai import inheritance as inh
 from evokai.agents.definitions import AgentDef
 from evokai.api.admin_routes import AppPatch
-from evokai.inheritance import EMPTY, Level, at_application, find, resolve_agent
+from evokai.inheritance import EMPTY, Level, at_application, find, resolve_agent, without
+from evokai.settings_views import followed
 from tests.conftest import Env, types
 
 ADMIN = "/agent/v1/admin"
@@ -421,7 +422,7 @@ async def test_choosing_a_model_stops_following_it(env: Env) -> None:
     assert r.status_code == 200, r.text
     agent = await env.svc.agents.active(env.app_id, "helper")
     assert agent.model == "function:other"
-    assert "model" not in agent.inherit and "temperature" in agent.inherit
+    assert agent.inherit == ["*", "!fallbacks", "!model"]
 
 
 async def test_a_refused_change_writes_nothing(env: Env) -> None:
@@ -486,3 +487,17 @@ def test_the_console_has_words_for_every_setting():
         text = (root / f"settings.{lang}.ts").read_text(encoding="utf-8")
         wanted = [k for s in _DECLARED for k in (f"set.{s.id}", f"set.{s.id}.help")]
         assert [k for k in wanted if f'"{k}":' not in text] == [], lang
+
+
+def test_everything_but_one_setting_keeps_following_what_comes_later() -> None:
+    agent = _agent(inherit=["*"], temperature=0.3, max_tool_calls_per_turn=9)
+    chosen = agent.model_copy(update={"inherit": without(agent.inherit, "temperature")})
+    assert chosen.inherit == ["*", "!temperature"]
+    out = resolve_agent(chosen, EMPTY)
+    assert (out.temperature, out.max_tool_calls_per_turn) == (0.3, 6)
+    assert followed(chosen, ["temperature"]).inherit == ["*"]
+    assert followed(chosen, ["model"]).inherit == ["*", "!temperature"]
+    with pytest.raises(ValueError, match="not settings"):
+        _agent(inherit=["*", "!instructions"])
+    with pytest.raises(ValueError, match="needs"):
+        _agent(inherit=["!model"])

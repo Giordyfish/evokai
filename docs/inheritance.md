@@ -20,7 +20,7 @@ With nothing set on the system or the application, everything behaves as without
 ## Which agents follow
 
 An agent follows the settings its definition lists in `inherit`: setting ids, or `"*"` for every one an agent can
-inherit. A setting that is not listed applies as the definition says. Definitions without `inherit` follow nothing and
+inherit, those of later versions included. `["*", "!model"]` follows everything but the model. A setting that is not listed applies as the definition says. Definitions without `inherit` follow nothing and
 keep their version. The own value of a followed setting stays in the definition, unused.
 
 - `max_output_tokens`, `markup` and `voice.wait_phrases` are followed by an agent that sets none, with or without

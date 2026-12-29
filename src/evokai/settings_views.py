@@ -22,6 +22,7 @@ from evokai.guard.config import SecurityPolicy, resolve
 from evokai.inheritance import (
     CAPABILITY,
     EVERY,
+    EXCEPT,
     GRANT,
     Level,
     Resolved,
@@ -727,6 +728,12 @@ def followed(agent: AgentDef, ids: list[str] | Literal["*"]) -> AgentDef:
     Returns:
         The definition (without its new version's hash).
     """
-    inherit = [EVERY] if ids == EVERY else [*agent.inherit, *ids]
+    if ids == EVERY:
+        inherit = [EVERY]
+    elif EVERY in agent.inherit:
+        again = {f"{EXCEPT}{i}" for i in ids}
+        inherit = [x for x in agent.inherit if x not in again]
+    else:
+        inherit = [*agent.inherit, *ids]
     data = agent.model_dump(exclude={"version"})
     return AgentDef.model_validate({**data, "inherit": inherit})
