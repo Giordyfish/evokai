@@ -563,7 +563,9 @@ def _security(raw: Any) -> dict[str, Any] | None:
     try:
         return SecurityPolicy.model_validate(raw or {}).stored()
     except ValidationError as e:
-        raise ConfigError(f"bootstrap: invalid security policy: {e.errors()[0]['msg']}") from e
+        first = e.errors()[0]
+        where = ".".join(str(x) for x in first["loc"])
+        raise ConfigError(f"bootstrap: invalid security policy: {where}: {first['msg']}") from e
 
 
 def _identifiers(raw: Any) -> list[identifiers.IdentifierSpec]:
