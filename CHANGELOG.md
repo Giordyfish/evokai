@@ -8,6 +8,18 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- New versions: the service reads the list of published releases every few hours, and Administration, Health tells the
+  deployment's owners when a newer one exists, with its notes, its page and the choice to skip it. The request says
+  nothing about the install. `EVOKAI_UPDATE_CHECK=false`, or the switch on that page, turns it off.
+- Updates from the console, optional, for an install on one server with Docker Compose: `docker-compose.updates.yml` adds
+  an updater in its own container (`evokai updater`), the only one with the Docker socket. It verifies the image's
+  signature, copies the database, replaces the service and puts the old version and its data back when the new one does
+  not answer. See [New versions](docs/deployment.md#new-versions).
+- `GET` and `PUT /v1/console/updates`, `POST /v1/console/updates/install` (deployment owners); the settings
+  `EVOKAI_UPDATE_CHECK`, `EVOKAI_UPDATE_RELEASES_URL`, `EVOKAI_UPDATES_DIR` and those of the updater, `EVOKAI_UPDATER_*`.
+
 ## [0.20.0] - 2026-12-29
 
 ### Added
