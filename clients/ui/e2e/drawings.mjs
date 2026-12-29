@@ -30,7 +30,15 @@ await Promise.all(
             window.draw(w, font)
             for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r))
             const at = document.getElementById('at').shadowRoot.querySelector('.msg')
-            return [...at.children].map((el) => ({ ...window.audit(el), what: el.querySelector('.vt,.q,.ct')?.textContent ?? el.className }))
+            const read = (els, how) => els.map((el) => ({ ...window.audit(el), what: (el.querySelector('.vt,.q,.ct')?.textContent ?? el.className) + how }))
+            const closed = read([...at.children], '')
+            // The cards with something to open, once more with it open.
+            const folds = [...at.querySelectorAll('details:not([open])')]
+            for (const d of folds) d.open = true
+            await new Promise((r) => requestAnimationFrame(r))
+            const opened = read([...at.children].filter((el) => folds.some((d) => el.contains(d))), ' (open)')
+            for (const d of folds) d.open = false
+            return [...closed, ...opened]
           },
           [w, font],
         )
