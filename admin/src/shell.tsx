@@ -53,6 +53,7 @@ import { appHref, go, type Route, type Tab, useConsole } from './state'
 import { adminLabel, adminPages, areaLabel, areaOf, AREAS, type AreaId, isAdmin, LISTED, SETTINGS, tabCounts, tabLabel, workspace } from './nav'
 import { t, tn } from './i18n'
 import { toggleTheme, useDark } from './theme'
+import { useUpdateMark } from './updatesLive'
 import { AppAvatar, Btn, Icon, type IconName } from './ui'
 import { Menu, type MenuItem, Tip, TipGroup } from './pop'
 import { GuidesMenu, TourInvite, TourOverlay } from './tours/Tour'
@@ -210,6 +211,8 @@ export function Shell({ route }: { route: Route }) {
   const [pal, setPal] = useState(false)
   const dark = useDark()
   const alerts = useCostAlerts(app)
+  const newVersion = useUpdateMark(!!c.me.deploymentOwner)
+  const updateMark = newVersion ? <span class="updmark" role="img" aria-label={t('updates.mark')} title={t('updates.mark')} /> : null
   const assistant = useAssistantState(route.view === 'assistant')
   const assistantOn = assistantActive(assistant)
   const ws = app || route.view === 'playground' ? workspace(route) : 'no'
@@ -339,6 +342,7 @@ export function Shell({ route }: { route: Route }) {
           ...g.views.map((v) => [
             <a key={v} href={`#/${v}`} aria-current={route.view === v ? 'page' : undefined}>
               {adminLabel(v)}
+              {v === 'health' ? updateMark : null}
             </a>,
             route.view === v ? <PageParts key={`${v}-parts`} of={key} /> : null,
           ]),
@@ -385,7 +389,7 @@ export function Shell({ route }: { route: Route }) {
             {appsOn && !navApp ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
             {gatewayOn ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy') : null}
-            {nav('#/health', t('admin.title'), 'admin', admin)}
+            {nav('#/health', t('admin.title'), 'admin', admin, updateMark)}
           </nav>
           <div class="foot">
             <Menu
