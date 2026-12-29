@@ -284,6 +284,8 @@ export const settingsIt: { [K in keyof typeof settingsEn]: (typeof settingsEn)[K
   "inh.appHas": "L’applicazione ha: {value}",
   "inh.sameAsApp": "Deciso qui, oggi uguale all’applicazione",
   "inh.ignored": "La scelta salvata qui non vale, per via del blocco",
+  "inh.heldAgent": "{fields}, in questo agente, decide la stessa cosa e non vale, per via del blocco",
+  "inh.heldHere": "{fields}, impostato qui, decide la stessa cosa e non vale, per via del blocco",
   "inh.changeIn": "Si cambia in {page}",
   "inh.v.on": "Acceso",
   "inh.v.off": "Spento",

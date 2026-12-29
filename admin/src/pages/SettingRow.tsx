@@ -34,6 +34,10 @@ const lockRule = (i: Pick<Item, 'lock' | 'kind' | 'id'>): 'fixed' | 'lower' | 'o
 const heldText = (item: Pick<Item, 'lock' | 'kind' | 'id'>, by: 'system' | 'application', up: Upstairs): ComponentChildren =>
   rich(`inh.held.${lockRule(item)}`, { who: link(t(by === 'system' ? 'inh.who.system' : 'inh.who.application'), up[by]) })
 
+/** What is said of a choice a lock holds: the setting's own, or other fields that decide the same thing. */
+const ignoredText = (ignored: boolean, held: readonly string[] | undefined, key: 'inh.heldAgent' | 'inh.heldHere'): ComponentChildren =>
+  ignored ? t('inh.ignored') : held?.length ? rich(key, { fields: <code>{held.join(', ')}</code> }) : undefined
+
 const lockText = (item: Item, level: Level): string => {
   const who = item.scope === 'application' ? 'apps' : level === 'system' ? 'all' : 'agents'
   return t(`inh.lock.${lockRule(item)}.${who}`)
@@ -69,7 +73,7 @@ export function LevelRow(p: {
       source={row.source === level ? sourceText(row.source, level) : link(sourceText(row.source, level), row.source === 'system' ? p.up.system : null)}
       above={row.own ? t('inh.without', { value: valueText(item, row.inherited), source: inWords(sourceText(row.from, level)) }) : undefined}
       onInherit={p.readOnly ? undefined : () => p.onChoose(null)}
-      ignored={row.ignored ? t('inh.ignored') : undefined}
+      ignored={ignoredText(row.ignored, item.held, 'inh.heldHere')}
       reason={row.heldBy ? heldText(item, row.heldBy, p.up) : undefined}
       lock={item.lock === 'none' || (level === 'application' && item.scope === 'application') ? undefined : { on: row.locked, label: lockText(item, level), onChange: p.readOnly || fixed ? undefined : p.onLock }}
     >
@@ -92,6 +96,8 @@ export function AgentSettingRow(p: {
   changed?: boolean
   /** The application is not given this: why, with a link to Permissions. */
   blocked?: ComponentChildren
+  /** Other fields of the saved agent that decide the same thing and do not count, because of a lock. */
+  held?: readonly string[]
   /** A caution about the value. */
   warn?: ComponentChildren
   onChoose: (v: unknown) => void
@@ -112,7 +118,7 @@ export function AgentSettingRow(p: {
       source={row.source === 'agent' ? (row.differs || !row.own ? sourceText('agent', 'agent') : t('inh.sameAsApp')) : link(sourceText(row.source, 'agent'), row.source === 'application' ? p.up.application : row.source === 'system' ? p.up.system : null)}
       above={item.id === 'model' && row.inherited == null ? t('inh.appNoModel') : row.own && row.differs ? t('inh.appHas', { value: valueText(item, row.inherited) }) : undefined}
       onInherit={p.readOnly ? undefined : p.onFollow}
-      ignored={row.ignored ? t('inh.ignored') : undefined}
+      ignored={ignoredText(row.ignored, p.held, 'inh.heldAgent')}
       reason={p.blocked ?? (row.heldBy ? heldText(item, row.heldBy, p.up) : undefined)}
     >
       <SettingControl item={item} value={row.value} inherited={row.inherited} disabled={p.readOnly || fixed || !!p.blocked} onChange={p.onChoose} />

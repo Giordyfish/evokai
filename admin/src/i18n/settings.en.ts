@@ -282,6 +282,8 @@ export const settingsEn = {
   "inh.appHas": "The application has: {value}",
   "inh.sameAsApp": "Chosen here, today the same as the application",
   "inh.ignored": "The choice saved here does not apply, because of the lock",
+  "inh.heldAgent": "{fields} of this agent decides the same thing and does not apply, because of the lock",
+  "inh.heldHere": "{fields} set here decides the same thing and does not apply, because of the lock",
   "inh.changeIn": "Change it in {page}",
   "inh.v.on": "On",
   "inh.v.off": "Off",

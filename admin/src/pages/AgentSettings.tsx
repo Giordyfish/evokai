@@ -25,6 +25,8 @@ export interface AgentCtx {
   put: (next: AgentDef) => void
   up: Upstairs
   readOnly: boolean
+  /** What else the saved agent sets that a lock holds, by setting. */
+  held: (id: string) => readonly string[] | undefined
   /** Why the application may not use a setting, with the way to Permissions. */
   blocked: (id: string) => ComponentChildren
 }
@@ -56,6 +58,7 @@ export function AgentRowOf(p: { ctx: AgentCtx; row: AgentRow; warn?: ComponentCh
       changed={changed(ctx, row.item)}
       blocked={ctx.blocked(id) || undefined}
       warn={p.warn}
+      held={ctx.held(id)}
       onChoose={(v) => ctx.put(decide(ctx.draft, id, v, ctx.items))}
       onFollow={() => ctx.put(follow(ctx.draft, [id], ctx.items))}
     />
@@ -115,7 +118,7 @@ export function AgentGroup({ ctx, belongs, perms }: { ctx: AgentCtx; belongs: (i
         </details>
       </>
     )
-  return <FewFirst rows={rows} idOf={(r) => r.item.id} keep={(r) => r.differs || r.ignored} draw={(r) => <AgentRowOf key={r.item.id} ctx={ctx} row={r} />} />
+  return <FewFirst rows={rows} idOf={(r) => r.item.id} keep={(r) => r.differs || r.ignored || !!ctx.held(r.item.id)?.length} draw={(r) => <AgentRowOf key={r.item.id} ctx={ctx} row={r} />} />
 }
 
 /** How the agent stands against its application, in a line. */
