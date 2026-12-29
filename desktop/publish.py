@@ -3,6 +3,7 @@
 
     publish.py gather linux-x86_64 out/      # one system's installers, with their update signatures
     publish.py index 0.21.0 dir/             # over every system's: evokai-desktop.json and SHA256SUMS
+    publish.py notes 0.21.0 notes.md         # the version's part of CHANGELOG.md
 
 Standard library only.
 """
@@ -87,7 +88,16 @@ def index(version: str, folder: Path) -> None:
     (folder / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
 
 
+def notes(version: str, out: Path) -> None:
+    text = (HERE.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    _, found, rest = text.partition(f"\n## [{version}]")
+    if not found:
+        sys.exit(f"CHANGELOG.md has no section [{version}]")
+    out.write_text(rest.partition("\n")[2].partition("\n## [")[0].strip() + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] not in ("gather", "index"):
+    actions = {"gather": gather, "index": index, "notes": notes}
+    if len(sys.argv) != 4 or sys.argv[1] not in actions:
         sys.exit(__doc__)
-    (gather if sys.argv[1] == "gather" else index)(sys.argv[2], Path(sys.argv[3]))
+    actions[sys.argv[1]](sys.argv[2], Path(sys.argv[3]))

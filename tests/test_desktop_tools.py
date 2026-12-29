@@ -137,7 +137,8 @@ def test_codex_gets_its_file_back_byte_for_byte(codex: Codex, before: str) -> No
     codex.connect(Door("http://127.0.0.1:20000/agent", "evk_gw_new"))
     assert codex.path.read_text().count("[model_providers.evokai]") == 1
     assert codex.disconnect() and codex.state() == "disconnected"
-    assert codex.path.read_bytes() == before.encode()
+    # An empty file is the same as none to Codex, and most often Evokai made it: it goes away.
+    assert (codex.path.read_bytes() if codex.path.exists() else b"") == before.encode()
 
 
 def test_what_the_person_adds_while_connected_stays(codex: Codex) -> None:

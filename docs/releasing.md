@@ -12,6 +12,8 @@ publishes:
 | `@evokai/evokai-client` and `@evokai/evokai-ui` | [npm](https://www.npmjs.com/org/evokai) | `npm publish --provenance` with the `NPM_TOKEN` secret |
 | The aliases `evokai` on PyPI (installs `evokai-client`) and `evokai` on npm (re-exports `@evokai/evokai-client`) | PyPI and npm | as above ([clients/aliases](../clients/aliases)) |
 
+| Evokai Desktop: installers for Linux, Windows and macOS, the list of updates and the checksums | a draft [GitHub release](https://github.com/Giordyfish/evokai/releases) | `desktop.yml`: each built and tried on its own system, the updates signed with Evokai's own key |
+
 The service itself is distributed as the image, not on PyPI: its migrations (`migrations/`, `alembic.ini`) and the
 built console (`admin/dist`) live outside the Python package, so a wheel of it would not run on its own. The capability
 worker (`workers/capability`) is built from its own Dockerfile and is not published by this workflow.
@@ -50,16 +52,18 @@ own: a failed build of one image does not hold back the others, and **Re-run fai
 
 1. Set the same version everywhere: `pyproject.toml`, `clients/python/pyproject.toml`,
    `workers/capability/pyproject.toml`, `clients/typescript/package.json`, `clients/ui/package.json` (its version and
-   its peer dependency on `@evokai/evokai-client`), `admin/package.json`, and the aliases in `clients/aliases` (their
+   its peer dependency on `@evokai/evokai-client`), `admin/package.json`, `desktop/src-tauri/Cargo.toml`, and the aliases in `clients/aliases` (their
    versions and their dependency on the client). Refresh the lockfiles (`uv lock`,
    `uv lock` in `clients/python` and `workers/capability`, `npm install --package-lock-only` in the three npm
-   folders). The workflow's first job refuses a tag that does not match.
+   folders, `cargo update -p evokai-desktop --offline` in `desktop/src-tauri`). The workflow's first job refuses a tag that does not match.
 2. Move the entries under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md) to a new section with the version and
    the date.
 3. Run `scripts/ci.sh`, commit to `develop`, then open a pull request from `develop` to `main` and merge it when CI
    is green.
 4. Tag and push the tag: `git tag -s vX.Y.Z -m "Evokai X.Y.Z" && git push origin vX.Y.Z`.
-5. When the workflow is green, create the GitHub release from the tag with the changelog section as its notes.
+5. When the workflow is green, read the draft GitHub release it wrote (the notes are the changelog's section, the files
+   are Evokai Desktop's) and publish it as the latest. Only then do the installs hear of the version: servers show the
+   notice, and the computers with Evokai Desktop update.
 
 ## One-time setup
 
@@ -67,7 +71,7 @@ own: a failed build of one image does not hold back the others, and **Re-run fai
 
 - **Settings, Actions, General, Workflow permissions**: read-only `GITHUB_TOKEN` is enough; the jobs ask for what
   they need (`packages: write`, `id-token: write`).
-- **Settings, Environments**: create `pypi`, `pypi-alias` and `npm`. Restrict all three to tags matching `v*`
+- **Settings, Environments**: create `pypi`, `pypi-alias`, `npm` and `desktop`. Restrict all four to tags matching `v*`
   (deployment branches and tags), and add yourself as a required reviewer if every publish should wait for a click.
 - **Settings, Code security**: enable private vulnerability reporting (it is how [SECURITY.md](../SECURITY.md) and
   the code of conduct receive reports), Dependabot alerts and secret scanning.
@@ -82,6 +86,19 @@ own: a failed build of one image does not hold back the others, and **Re-run fai
   `Quick start (Docker)` and `Workflow security (zizmor)`, plus `Pull request source` on `main`.
 - The actions in both workflows are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) keeps them current,
   and the CI job **Workflow security** runs zizmor on every change.
+
+### Evokai Desktop's update key
+
+An installed program accepts an update only when it is signed with Evokai's own key. The public half is in
+`desktop/src-tauri/tauri.conf.json`; the private half and its password are the secrets `DESKTOP_UPDATE_KEY` and
+`DESKTOP_UPDATE_KEY_PASSWORD` of the environment `desktop`, restricted to tags matching `v*`. Keep a copy of both outside
+GitHub: **a lost key means that no installed program can ever be updated again**, only installed anew by hand, and a
+stolen one lets its holder publish updates to whoever they can redirect.
+
+To make a new pair (only for a program with another public key): `npx tauri signer generate -w desktop-updater.key`.
+
+The installers carry no paid certificate from Microsoft or Apple, so the systems warn the person who downloads one with a
+browser ([Evokai Desktop](desktop.md#install)).
 
 ### GitHub Container Registry
 
