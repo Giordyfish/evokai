@@ -4,5 +4,5 @@
 - ``imap``: polling a folder from where the last poll stopped, folder names, finding a message;
 - ``smtp``: sending, telling a refusal from a message that may have left;
 - ``ledger``: what was already started or done, so nothing is done twice after a crash;
-- ``watch``: how each watched folder stands (its position, its health).
+- ``store``: the watched folders (their position, their health) and the ledger, in the database.
 """

@@ -149,6 +149,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.workflows.purge():
                     state["workflowRunsDeleted"] = n
                     logger.info("workflow_runs_purged", extra={"count": n})
+                if n := await svc.store.mail.purge():
+                    state["mailActionsDeleted"] = n
+                    logger.info("mail_actions_purged", extra={"count": n})
             except Exception as e:
                 state["error"] = type(e).__name__
                 logger.warning("purge_failed", extra={"error_type": type(e).__name__})

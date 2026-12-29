@@ -12,12 +12,13 @@ from evokai.connectors.delegated import DelegatedConnector
 from evokai.connectors.google_drive import GoogleDriveConnector
 from evokai.connectors.google_workspace import GoogleWorkspaceConnector
 from evokai.connectors.imap import ImapConnector
+from evokai.connectors.mailbox import MailboxConfig, MailboxConnector
 from evokai.connectors.microsoft_365 import Microsoft365Connector
 from evokai.connectors.microsoft_files import MicrosoftFilesConnector
 from evokai.connectors.microsoft_mail import MicrosoftMailConnector
 from evokai.connectors.openapi import OpenApiConnector
 from evokai.connectors.sql import SqlConnector
-from evokai.core.errors import BadRequest
+from evokai.core.errors import AppError, BadRequest
 
 KINDS: dict[str, type[Connector]] = {
     c.kind: c
@@ -34,6 +35,15 @@ KINDS: dict[str, type[Connector]] = {
 }
 URL_SCHEME = "connector://"
 """The URL a connector is registered under (``connector://<kind>``)."""
+
+
+def is_mailbox(kind: str | None) -> bool:
+    """Whether a connector kind is a mailbox a workflow can watch.
+
+    Returns:
+        True for ``imap`` and ``microsoft_mail``.
+    """
+    return issubclass(KINDS.get(kind or "", Connector), MailboxConnector)
 
 
 def validate(kind: str, config: dict[str, Any] | None) -> ConnectorConfig:
@@ -59,6 +69,21 @@ def validate(kind: str, config: dict[str, Any] | None) -> ConnectorConfig:
         raise BadRequest(
             f"The {kind} connector's configuration is not valid: {problems}.", code="connector"
         ) from e
+
+
+def mailbox_folders(kind: str | None, config: dict[str, Any] | None) -> list[str] | None:
+    """The folders a mailbox server lets a workflow watch.
+
+    Returns:
+        Them, or None when it is no mailbox (or its configuration is not valid any more).
+    """
+    if not is_mailbox(kind):
+        return None
+    try:
+        cfg = validate(kind or "", config)
+    except AppError:
+        return None
+    return list(cfg.folders) if isinstance(cfg, MailboxConfig) else None
 
 
 def build(

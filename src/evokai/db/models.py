@@ -1146,7 +1146,7 @@ class WorkflowRun(Base):
     """Whose data the run handles, when it has one (erased with them)."""
     tags: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
     trigger: Mapped[str] = mapped_column(sa.String(16), default="manual")
-    """``manual``, ``api``, ``schedule``, ``webhook`` or ``event``."""
+    """``manual``, ``api``, ``schedule``, ``webhook``, ``event`` or ``mail``."""
     trigger_key: Mapped[str | None] = mapped_column(sa.String(200))
     context: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
     """What started it (the trigger's payload), as the templates read it."""
@@ -1302,6 +1302,71 @@ class OAuthApp(Base):
     __table_args__ = (
         sa.UniqueConstraint("application_id", "provider", name="uq_evokai_oauth_app"),
     )
+
+
+class MailWatch(Base):
+    """A mailbox folder a workflow's mail trigger watches: where it is, and how it is.
+
+    ``state`` is the position the mailbox connector goes on from (the last IMAP UID, Graph's delta
+    link): no address and no text. It is written only once the messages before it have their run.
+    """
+
+    __tablename__ = "evokai_mail_watches"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    workflow_id: Mapped[str] = mapped_column(ID)
+    """The workflow's stable id."""
+    server_id: Mapped[str] = mapped_column(ID)
+    """The MCP server (a mailbox connector)."""
+    folder: Mapped[str] = mapped_column(sa.String(200))
+    fingerprint: Mapped[str] = mapped_column(sa.String(64), default="", server_default="")
+    """The mailbox it watches: another one under the same name starts from now."""
+    state: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    status: Mapped[str] = mapped_column(sa.String(16), default="new")
+    """``new``, ``ok``, ``held`` (over the trigger's hourly limit) or ``error``."""
+    error_code: Mapped[str | None] = mapped_column(sa.String(24))
+    last_error: Mapped[str | None] = mapped_column(sa.String(300))
+    failures: Mapped[int] = mapped_column(sa.Integer, default=0)
+    """Failed polls in a row."""
+    failing_since: Mapped[datetime | None] = mapped_column(TS)
+    notice: Mapped[str | None] = mapped_column(sa.String(16))
+    """``restarted``: the folder was rebuilt by its server and watching began again."""
+    notice_at: Mapped[datetime | None] = mapped_column(TS)
+    started: Mapped[int] = mapped_column(sa.Integer, default=0)
+    """Runs started."""
+    skipped: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """Messages left alone, by reason (``bulk``, ``auto_submitted``...)."""
+    checked_at: Mapped[datetime | None] = mapped_column(TS)
+    """The last poll that worked."""
+    last_message_at: Mapped[datetime | None] = mapped_column(TS)
+    next_at: Mapped[datetime | None] = mapped_column(TS)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "application_id", "workflow_id", "server_id", "folder", name="uq_evokai_mail_watch"
+        ),
+    )
+
+
+class MailAction(Base):
+    """What was seen or done of a mailbox's message, so it is never done twice.
+
+    ``key`` is a hash (of the workflow and the Message-ID for a message seen; of the mailbox, the
+    message and the address for a forward): no address and no text.
+    """
+
+    __tablename__ = "evokai_mail_actions"
+    application_id: Mapped[str] = mapped_column(ID, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    state: Mapped[str] = mapped_column(sa.String(16))
+    """``seen``, or a step of a forward or a draft (``drafting``, ``drafted``, ``sending``,
+    ``done``)."""
+    data: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """The id of the draft made."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_mail_actions_updated", "updated_at"),)
 
 
 class ChannelRecord(Base):
