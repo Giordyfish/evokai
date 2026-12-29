@@ -24,6 +24,9 @@ says it does not know the publisher (*More info*, then *Run anyway*), and macOS 
 Settings, Privacy & Security*. The terminal commands do not meet these warnings: they check the file's checksum instead.
 Updates are always checked against Evokai's own key.
 
+The Mac's installer may come some hours after the others of the same version. Until then a Mac keeps the version it has,
+and the terminal command says so.
+
 It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
 
 ## What it does

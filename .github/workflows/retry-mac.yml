@@ -1,0 +1,42 @@
+# GitHub has few Macs to lend: a job that finds none is given up after a quarter of an hour, without having started. This
+# asks again, for that job (and those that wait for it) and nothing else. A build that started and failed is a failure:
+# it stays red. It runs from main, checks nothing out and reads nothing a pull request wrote.
+name: Retry the Mac
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Desktop, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Ask for a Mac again
+    # About five hours of asking. A pull request that is closed no longer needs it.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 20
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event != 'pull_request' || github.event.workflow_run.pull_requests[0])
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # run the job again
+      checks: read     # why it ended
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]
+            | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.labels | any(startswith("macos")))) | .id')
+          for job in $jobs; do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q "not acquired by Runner"; then
+              echo "No Mac was free at attempt $ATTEMPT: asking again"
+              gh api -X POST "repos/$REPO/actions/jobs/$job/rerun"
+              exit 0
+            fi
+          done
+          echo "No job was left without a Mac: nothing to do"

@@ -5,7 +5,7 @@
 #   scripts/ci.sh            service + client + Python client + console gates
 #   scripts/ci.sh service    service only (both databases when EVOKAI_TEST_DATABASE_URL is set)
 #   scripts/ci.sh service-checks     repo checks, ruff, the docs skill, ty and the OpenAPI check (no pytest)
-#   scripts/ci.sh service-sqlite     the service suite on SQLite only
+#   scripts/ci.sh service-sqlite     the service suite on SQLite only (service-sqlite 1/3: the first of three parts)
 #   scripts/ci.sh service-postgres   the service suite on Postgres only (needs EVOKAI_TEST_DATABASE_URL; the tests of
 #                                    several instances use a real Redis or Valkey with EVOKAI_TEST_REDIS_URL)
 #   (service = service-checks + service-sqlite + service-postgres when the URL is set: CI runs them as separate jobs)
@@ -47,13 +47,20 @@ service_lint() {
 # A test stuck for 2 minutes prints every thread's stack (which test, where), and the suite is stopped after 20:
 # a hang fails the gate with its cause in the log instead of holding the build until its own timeout.
 # The suite runs on every core (pytest-xdist): each test has its own database schema and settings.
+# "2/3" runs the second of three parts: every third file, so that together they are all of them.
 service_pytest() {
-  timeout --kill-after=30 1200 uv run --no-sync pytest -q -o faulthandler_timeout=120 -n "${EVOKAI_TEST_WORKERS:-auto}"
+  local files=()
+  if [[ -n "${1:-}" ]]; then
+    [[ "$1" =~ ^([1-9])/([1-9])$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) || { echo "a part is like 1/3, not $1" >&2; return 2; }
+    mapfile -t files < <(find tests -name 'test_*.py' | LC_ALL=C sort | awk -v k="${1%/*}" -v n="${1#*/}" 'NR % n == k % n')
+    echo "part $1: ${#files[@]} files"
+  fi
+  timeout --kill-after=30 1200 uv run --no-sync pytest -q -o faulthandler_timeout=120 -n "${EVOKAI_TEST_WORKERS:-auto}" "${files[@]}"
 }
 
 service_sqlite() {
   echo "== service: pytest (SQLite)"
-  EVOKAI_TEST_DATABASE_URL= service_pytest
+  EVOKAI_TEST_DATABASE_URL= service_pytest "${1:-}"
 }
 
 service_postgres() {
@@ -62,7 +69,7 @@ service_postgres() {
     return 1
   fi
   echo "== service: pytest (Postgres)"
-  service_pytest
+  service_pytest "${1:-}"
 }
 
 service_openapi() {
@@ -139,8 +146,8 @@ case "$what" in
   all) repo; service; client; python_client; ui; console; worker ;;
   service) repo; service ;;
   service-checks) repo; service_sync; service_lint; service_openapi ;;
-  service-sqlite) service_sync; service_sqlite ;;
-  service-postgres) service_sync; service_postgres ;;
+  service-sqlite) service_sync; service_sqlite "${2:-}" ;;
+  service-postgres) service_sync; service_postgres "${2:-}" ;;
   client) client ;;
   python) python_client ;;
   ui) ui ;;

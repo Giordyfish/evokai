@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 use crate::program::{Program, engine_say, notify, stop_engine, tell};
 use crate::text::t;
@@ -55,7 +55,12 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
             }
         }
     }
-    let found = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let found = match builder.build().map_err(|e| e.to_string())?.check().await {
+        Ok(found) => found,
+        // A version that is out for the other systems and not for this one yet: the Mac's file may come later.
+        Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => None,
+        Err(e) => return Err(e.to_string()),
+    };
     let failed = app.state::<Program>().lock().remembered.failed.clone();
     Ok(found.filter(|u| !failed.contains(&u.version)))
 }
