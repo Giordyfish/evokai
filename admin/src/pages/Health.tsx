@@ -1,13 +1,15 @@
-/** Health: the database, the models, the MCP servers, voice, the purge job and the build. */
+/** Health: the database, the models, the MCP servers, voice, the purge job, the build and new versions. */
 import { useState } from 'preact/hooks'
 
 import type { ConsoleHealth } from '@client/core/types'
 import { describe, root } from '../api'
 import { ago, ms, modelName, pl } from '../format'
 import { HealthOrb, Skeleton, toast } from '../magic'
-import { setTitle, useLoad } from '../state'
+import { setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Panel, StatusTag, Tag } from '../ui'
+import { useUpdates } from '../updatesLive'
 import { Loads } from './common'
+import { UpdateCheck, UpdatePanel } from './Updates'
 import { t, tn } from '../i18n'
 
 interface Check {
@@ -92,6 +94,7 @@ export function Health() {
   setTitle(t('page.health'))
   const [checking, setChecking] = useState(false)
   const load = useLoad(() => root.health(false), [])
+  const updates = useUpdates(!!useConsole().me.deploymentOwner)
   const run = async () => {
     setChecking(true)
     try {
@@ -122,6 +125,7 @@ export function Health() {
                 </Btn>
               }
             />
+            {updates.view ? <UpdatePanel view={updates.view} away={updates.away} set={updates.set} /> : null}
             <div class="hstat">
               <HealthOrb ok={ok} />
               <span>
@@ -173,6 +177,7 @@ export function Health() {
                     evokai {h.build.version}
                     {h.build.commit ? `, ${t('health.commit', { commit: h.build.commit })}` : ''}, Python {h.build.python}, {h.models.region}
                   </p>
+                  {updates.view ? <UpdateCheck view={updates.view} set={updates.set} /> : null}
                 </div>
               </Panel>
             </div>

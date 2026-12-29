@@ -1108,6 +1108,38 @@ export interface ModulesView {
   /** Set by `EVOKAI_MODULES`: read-only. */
   pinned: boolean
 }
+/** A published release newer than the running version: its notes are plain text. */
+export interface NewerRelease { version: string; publishedAt: string | null; notes: string; url: string }
+/** An update from the console: in progress while `outcome` is null. */
+export interface ServerUpdate {
+  id: string | null
+  from: string | null
+  to: string | null
+  /** `asked`, `check`, `download`, `backup`, `replace`, `wait`, `finish` or `undo`. */
+  step: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  /** `installed`, `refused` (nothing was touched), `restored` (the old version is back) or `broken`. */
+  outcome: string | null
+  error: { code: string | null; detail: string | null } | null
+}
+/** Administration, Health: the versions (`GET`/`PUT /v1/console/updates`, deployment owners). */
+export interface UpdatesView {
+  /** False on an install that has nothing to do with updates; then there is nothing else. */
+  available: boolean
+  current: string
+  /** Whether the service looks for new versions, whether `EVOKAI_UPDATE_CHECK` sets that, and the last answer. */
+  check: { enabled: boolean; pinned: boolean; at: string | null }
+  /** The newer releases, the latest first. */
+  releases: NewerRelease[]
+  latest: string | null
+  skipped: string | null
+  /** Whether to tell the owner about `latest`. */
+  notice: boolean
+  guide: string
+  /** The updater of this install; null when it did not opt in. */
+  install: { ready: boolean; reason: string | null; update: ServerUpdate | null } | null
+}
 /**
  * One person's console preferences (version 1), kept per console identity (single sign-on user, admin key or the
  * operator). Every field is one of a few choices; the service refuses anything else.

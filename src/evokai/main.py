@@ -72,6 +72,8 @@ from evokai.observability.middleware import CorrelationMiddleware
 from evokai.observability.telemetry import setup_telemetry
 from evokai.privacy import purge_revocations
 from evokai.services import Services, build_services
+from evokai.updates import notice as updates_notice
+from evokai.updates import routes as updates_routes
 from evokai.version import __version__
 
 _STATUS_CODES = {
@@ -243,6 +245,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         ahead = asyncio.create_task(warmup.warm_up(svc))
         if settings.desktop:
             await app.state.desktop.start()
+        # Whether a newer version is published: the first look comes after a minute.
+        updates = asyncio.create_task(updates_notice.run(svc))
         try:
             async with app.state.admin_mcp.lifespan():
                 yield
@@ -253,6 +257,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             refresh.cancel()
             warm.cancel()
             ahead.cancel()
+            updates.cancel()
             await svc.close()
 
     base = settings.base_path.rstrip("/")
@@ -397,7 +402,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         root.include_router(r, dependencies=gateway)
     # Core: console sign-in and shell (its applications' routes check the module themselves),
     # modules, users and roles, the system policy, policies, security, privacy, compliance,
-    # providers and the audit log.
+    # providers, the audit log and new versions.
     for r in (
         console_routes.router,
         module_routes.router,
@@ -411,6 +416,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         sso_routes.router,
         preferences_routes.router,
         search_routes.router,
+        updates_routes.router,
     ):
         root.include_router(r)
     if settings.desktop:

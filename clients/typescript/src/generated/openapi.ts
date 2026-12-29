@@ -4705,6 +4705,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/console/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Updates
+         * @description The running version and the newer ones (deployment owners). Reads what the last check found.
+         *
+         *     Returns:
+         *         available, current, check, releases, latest, skipped, notice, guide, install.
+         */
+        get: operations["get_updates_agent_v1_console_updates_get"];
+        /**
+         * Put Updates
+         * @description Turn the check on or off, or skip a version (deployment owners), with an audit row.
+         *
+         *     Returns:
+         *         The same as ``GET``.
+         *
+         *     Raises:
+         *         Conflict: ``EVOKAI_UPDATE_CHECK`` sets the check (``update_check_pinned``).
+         *         BadRequest: ``skip`` is not a version (``version``).
+         */
+        put: operations["put_updates_agent_v1_console_updates_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/console/updates/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Update
+         * @description Ask the updater to install a newer release (deployment owners), with an audit row.
+         *
+         *     The updater checks the version again on its own, copies the database, replaces the service and
+         *     puts the old version back if the new one does not answer.
+         *
+         *     Returns:
+         *         The same as ``GET``, with the update in ``install.update``.
+         *
+         *     Raises:
+         *         NotFound: No updater on this install (``updates_not_installable``).
+         *         BadRequest: No confirmation (``confirm_required``) or not a newer release the last check
+         *             found (``unknown_version``).
+         *         Conflict: The updater cannot update now (``update_not_ready``).
+         *         AppError: The request could not be written (503 ``updater_unreachable``).
+         */
+        post: operations["install_update_agent_v1_console_updates_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/console/users": {
         parameters: {
             query?: never;
@@ -7400,6 +7467,19 @@ export interface components {
             reason: string;
         };
         /**
+         * InstallRequest
+         * @description The version to install.
+         */
+        InstallRequest: {
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm?: boolean;
+            /** Version */
+            version: string;
+        };
+        /**
          * KeyRequest
          * @description A new key.
          */
@@ -9002,6 +9082,16 @@ export interface components {
         UntrustedSettings: {
             /** Input */
             input?: ("auto" | "trusted" | "untrusted") | null;
+        };
+        /**
+         * UpdatesChoice
+         * @description What an owner chooses about new versions; only the fields given change.
+         */
+        UpdatesChoice: {
+            /** Check */
+            check?: boolean | null;
+            /** Skip */
+            skip?: string | null;
         };
         /**
          * UrlBody
@@ -15834,6 +15924,98 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_updates_agent_v1_console_updates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_updates_agent_v1_console_updates_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatesChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_update_agent_v1_console_updates_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

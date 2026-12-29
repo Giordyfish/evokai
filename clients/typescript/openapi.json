@@ -3640,6 +3640,27 @@
         "title": "Inspect",
         "type": "object"
       },
+      "InstallRequest": {
+        "additionalProperties": false,
+        "description": "The version to install.",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "version": {
+            "maxLength": 40,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "InstallRequest",
+        "type": "object"
+      },
       "KeyRequest": {
         "description": "A new key.",
         "properties": {
@@ -7838,6 +7859,37 @@
           }
         },
         "title": "UntrustedSettings",
+        "type": "object"
+      },
+      "UpdatesChoice": {
+        "additionalProperties": false,
+        "description": "What an owner chooses about new versions; only the fields given change.",
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "skip": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip"
+          }
+        },
+        "title": "UpdatesChoice",
         "type": "object"
       },
       "UrlBody": {
@@ -18407,6 +18459,116 @@
         "summary": "Preview System Settings",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/agent/v1/console/updates": {
+      "get": {
+        "description": "The running version and the newer ones (deployment owners). Reads what the last check found.\n\nReturns:\n    available, current, check, releases, latest, skipped, notice, guide, install.",
+        "operationId": "get_updates_agent_v1_console_updates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Updates Agent V1 Console Updates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Updates",
+        "tags": [
+          "updates"
+        ]
+      },
+      "put": {
+        "description": "Turn the check on or off, or skip a version (deployment owners), with an audit row.\n\nReturns:\n    The same as ``GET``.\n\nRaises:\n    Conflict: ``EVOKAI_UPDATE_CHECK`` sets the check (``update_check_pinned``).\n    BadRequest: ``skip`` is not a version (``version``).",
+        "operationId": "put_updates_agent_v1_console_updates_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatesChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Updates Agent V1 Console Updates Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Updates",
+        "tags": [
+          "updates"
+        ]
+      }
+    },
+    "/agent/v1/console/updates/install": {
+      "post": {
+        "description": "Ask the updater to install a newer release (deployment owners), with an audit row.\n\nThe updater checks the version again on its own, copies the database, replaces the service and\nputs the old version back if the new one does not answer.\n\nReturns:\n    The same as ``GET``, with the update in ``install.update``.\n\nRaises:\n    NotFound: No updater on this install (``updates_not_installable``).\n    BadRequest: No confirmation (``confirm_required``) or not a newer release the last check\n        found (``unknown_version``).\n    Conflict: The updater cannot update now (``update_not_ready``).\n    AppError: The request could not be written (503 ``updater_unreachable``).",
+        "operationId": "install_update_agent_v1_console_updates_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Install Update Agent V1 Console Updates Install Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Update",
+        "tags": [
+          "updates"
         ]
       }
     },

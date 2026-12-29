@@ -227,6 +227,9 @@ Who else may process personal data, depending on how the deployment is configure
   also carries the events of the answers being written, encrypted with the deployment's key: deleted when the turn
   ends (an erasure stops the person's turns first), and after 5 minutes in any case.
 - **The identity provider** of console sign-in (SSO), for the console's users only.
+- **GitHub**, no personal data: the service reads the list of Evokai's releases every few hours, with a request that
+  says nothing about the install, its people or its version; `EVOKAI_UPDATE_CHECK=false` turns it off
+  ([new versions](deployment.md#new-versions)).
 
 The application lists these in its own records of processing and its privacy notice; the GDPR pack
 ([compliance](compliance.md)) lists them from the live configuration.
