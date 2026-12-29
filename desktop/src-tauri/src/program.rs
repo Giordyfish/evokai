@@ -1,0 +1,343 @@
+//! The program: one service, one window, one icon. This module holds what they share and keeps the service alive.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::engine::{self, Engine};
+use crate::state::Remembered;
+use crate::text::t;
+use crate::{tray, update, window};
+
+#[derive(Clone, Default, PartialEq)]
+pub struct Policy {
+    pub company: String,
+    pub version: Option<String>,
+}
+
+pub struct Inner {
+    pub home: PathBuf,
+    pub archive: PathBuf,
+    pub version: String,
+    pub remembered: Remembered,
+    pub engine: Option<Engine>,
+    pub ready: bool,
+    pub paused: bool,
+    pub until: Option<f64>,
+    pub protected: usize,
+    pub update: Value,
+    pub used: Option<u64>,
+    pub policy: Option<Policy>,
+    /// The company does not let the person pause.
+    pub locked: bool,
+    /// Quitting or installing: the service's end is not a crash.
+    pub leaving: bool,
+}
+
+pub struct Program(Mutex<Inner>);
+
+impl Program {
+    pub fn new(home: PathBuf, archive: PathBuf, version: String) -> Self {
+        let remembered = Remembered::read(&home);
+        Self(Mutex::new(Inner {
+            home,
+            archive,
+            version,
+            remembered,
+            engine: None,
+            ready: false,
+            paused: false,
+            until: None,
+            protected: 0,
+            update: json!({"state": "none"}),
+            used: None,
+            policy: None,
+            locked: false,
+            leaving: false,
+        }))
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+}
+
+pub fn notify(app: &AppHandle, body: &str) {
+    let _ = app.notification().builder().title("Evokai").body(body).show();
+}
+
+pub fn engine_say(app: &AppHandle, message: &Value) {
+    if let Some(engine) = &mut app.state::<Program>().lock().engine {
+        engine.say(message);
+    }
+}
+
+/// Tell the service (its Program page) and the menu how things are.
+pub fn tell(app: &AppHandle) {
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let message = {
+        let program = app.state::<Program>();
+        let inner = program.lock();
+        json!({"program": {
+            "version": inner.version,
+            "autostart": autostart,
+            "updates": inner.remembered.updates,
+            "update": inner.update,
+            "managed": inner.policy.as_ref().map(|p| &p.company),
+        }})
+    };
+    engine_say(app, &message);
+    tray::refresh(app);
+}
+
+pub fn stop_engine(app: &AppHandle) {
+    let engine = app.state::<Program>().lock().engine.take();
+    if let Some(mut engine) = engine {
+        engine.stop();
+    }
+}
+
+pub fn quit(app: &AppHandle) {
+    app.state::<Program>().lock().leaving = true;
+    window::hide(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        stop_engine(&app);
+        app.exit(0);
+    });
+}
+
+/// Which service to run now: this version's, or the one before when this one does not start.
+fn choose(app: &AppHandle, tries: u32) -> Result<(PathBuf, String), String> {
+    let (home, archive, version, works) = {
+        let program = app.state::<Program>();
+        let inner = program.lock();
+        (inner.home.clone(), inner.archive.clone(), inner.version.clone(), inner.remembered.works.clone())
+    };
+    let known_bad = app.state::<Program>().lock().remembered.failed.contains(&version);
+    if (tries >= 2 || known_bad)
+        && let Some(folder) = engine::previous(&home, &version, works.as_deref())
+    {
+        return Ok((folder, works.unwrap_or_default()));
+    }
+    engine::unpack(&home, &archive, &version).map(|folder| (folder, version))
+}
+
+fn fell_back(app: &AppHandle, running: &str) {
+    let program = app.state::<Program>();
+    let mut inner = program.lock();
+    let version = inner.version.clone();
+    if running == version {
+        return;
+    }
+    let first = !inner.remembered.failed.contains(&version);
+    if first {
+        inner.remembered.failed.push(version.clone());
+        let home = inner.home.clone();
+        inner.remembered.write(&home);
+    }
+    inner.update = json!({"state": "back", "version": version});
+    drop(inner);
+    if first {
+        let body = t(
+            "Version {v} did not start. Evokai went back to the one before, with your data as it was.",
+            "La versione {v} non è partita. Evokai è tornato a quella di prima, con i tuoi dati com'erano.",
+        );
+        notify(app, &body.replace("{v}", &version));
+    }
+}
+
+fn worked(app: &AppHandle, running: &str) {
+    let program = app.state::<Program>();
+    let mut inner = program.lock();
+    let before = inner.remembered.works.clone();
+    if before.as_deref() != Some(running) {
+        // The one before stays until the next start proves this one.
+        inner.remembered.works = Some(running.to_owned());
+        let home = inner.home.clone();
+        inner.remembered.write(&home);
+    }
+    let home = inner.home.clone();
+    let version = inner.version.clone();
+    drop(inner);
+    let mut keep = vec![running, version.as_str()];
+    if let Some(before) = before.as_deref() {
+        keep.push(before);
+    }
+    engine::tidy(&home, &keep);
+}
+
+/// Start the service and keep it alive on a thread, until the program leaves.
+pub fn supervise(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut tries = 0;
+        let mut ends: VecDeque<Instant> = VecDeque::new();
+        loop {
+            if app.state::<Program>().lock().leaving {
+                return;
+            }
+            let mut error = String::new();
+            match choose(&app, tries).and_then(|(folder, version)| run(&app, &folder, &version).map(|()| folder)) {
+                Ok(folder) => {
+                    // It answered, then ended: a crash, unless the program is leaving.
+                    tries = 0;
+                    if app.state::<Program>().lock().leaving {
+                        return;
+                    }
+                    let home = app.state::<Program>().lock().home.clone();
+                    engine::restore(&folder, &home);
+                }
+                Err(why) => {
+                    tries += 1;
+                    error = why;
+                }
+            }
+            if app.state::<Program>().lock().leaving {
+                return;
+            }
+            ends.push_back(Instant::now());
+            while ends.front().is_some_and(|x| x.elapsed() > Duration::from_secs(600)) {
+                ends.pop_front();
+            }
+            if error == "running" || ends.len() >= 5 {
+                window::failed(&app, if error.is_empty() { "the service keeps stopping" } else { &error });
+                tray::refresh(&app);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(400 * ends.len() as u64));
+        }
+    });
+}
+
+/// One life of the service.
+fn run(app: &AppHandle, folder: &Path, version: &str) -> Result<(), String> {
+    let home = app.state::<Program>().lock().home.clone();
+    let (engine, messages) = engine::start(folder, &home)?;
+    app.state::<Program>().lock().engine = Some(engine);
+    let mut early = vec![];
+    let ready = engine::answer(&messages, |m| early.push(m));
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(why) => {
+            stop_engine(app);
+            if why != "running" {
+                engine::restore(folder, &home); // not of another program that is at work
+            }
+            return Err(why);
+        }
+    };
+    app.state::<Program>().lock().ready = true;
+    fell_back(app, version);
+    worked(app, version);
+    for m in early {
+        hear(app, &m);
+    }
+    tell(app);
+    if let Some(url) = ready["url"].as_str() {
+        window::ready(app, url);
+    }
+    while let Ok(m) = messages.recv() {
+        hear(app, &m);
+    }
+    let mut ended = app.state::<Program>().lock().engine.take();
+    if let Some(engine) = &mut ended {
+        engine.stop();
+    }
+    app.state::<Program>().lock().ready = false;
+    Ok(())
+}
+
+/// What the service says.
+fn hear(app: &AppHandle, m: &Value) {
+    match m["event"].as_str() {
+        Some("state") => {
+            {
+                let program = app.state::<Program>();
+                let mut inner = program.lock();
+                inner.paused = m["paused"] == true;
+                inner.locked = m["locked"] == true;
+                inner.until = m["until"].as_f64();
+                inner.protected = m["protected"].as_array().map_or(0, Vec::len);
+            }
+            tray::refresh(app);
+        }
+        Some("link") => {
+            if let Some(url) = m["url"].as_str() {
+                if m["to"] == "browser" {
+                    let _ = app.opener().open_url(url, None::<&str>);
+                } else {
+                    window::go(app, url);
+                }
+            }
+        }
+        Some("used") => app.state::<Program>().lock().used = m["secondsAgo"].as_u64(),
+        Some("policy") => {
+            let policy = m["company"].as_str().map(|company| Policy {
+                company: company.to_owned(),
+                version: m["version"].as_str().map(str::to_owned),
+            });
+            let changed = {
+                let program = app.state::<Program>();
+                let mut inner = program.lock();
+                let changed = inner.policy != policy;
+                inner.policy = policy;
+                changed
+            };
+            if changed {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    update::check(&app).await;
+                });
+            }
+        }
+        Some("ask") => asked(app, m),
+        Some("confirm") => notify(
+            app,
+            t(
+                "An AI program asks to change something. Open Evokai, page Data, to decide.",
+                "Un programma di IA chiede di modificare qualcosa. Apri Evokai, pagina Dati, per decidere.",
+            ),
+        ),
+        _ => {}
+    }
+}
+
+/// What the person chose on the Program page, or in the menu.
+pub fn asked(app: &AppHandle, m: &Value) {
+    if let Some(on) = m["set"]["autostart"].as_bool() {
+        let _ = if on { app.autolaunch().enable() } else { app.autolaunch().disable() };
+    }
+    if let Some(updates @ ("auto" | "ask")) = m["set"]["updates"].as_str() {
+        let program = app.state::<Program>();
+        let mut inner = program.lock();
+        inner.remembered.updates = updates.to_owned();
+        let home = inner.home.clone();
+        inner.remembered.write(&home);
+    }
+    match m["do"].as_str() {
+        Some("quit") => return quit(app),
+        Some("check") => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                update::check(&app).await;
+            });
+        }
+        Some("update") => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(found) = update::check(&app).await {
+                    update::install(&app, found).await;
+                }
+            });
+        }
+        _ => {}
+    }
+    tell(app);
+}

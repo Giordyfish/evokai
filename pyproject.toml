@@ -1,6 +1,6 @@
 [project]
 name = "evokai"
-version = "0.20.0"
+version = "0.21.0"
 description = "Agents runtime: any model provider, MCP tools, skills and voice sessions"
 authors = [
     { name = "Giordano Pescetelli", email = "giordano.pescetelli@gmail.com" }
@@ -17,7 +17,7 @@ dependencies = [
     "fastapi>=0.165.0",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.6,<4.3",
+    "fastmcp>=4.2.5,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
     "httpx2>=2.16.0",
@@ -27,15 +27,15 @@ dependencies = [
     # requirements and the extras below stay unversioned and follow it: Dependabot then has a single line to
     # move and cannot leave the two packages at different versions.
     "pydantic-ai-slim[bedrock,mistral,openai]",
-    "pydantic-ai-harness[codemode]==0.77.0",
+    "pydantic-ai-harness[codemode]==0.80.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
     "pypdf>=7.2.0",
     "pyyaml>=6.0.4",
     "redis>=8.2.0",
-    "sqlalchemy[asyncio]>=2.1.9",
-    "uvicorn[standard]>=0.55.0",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn[standard]>=0.56.0",
     "num2words>=0.5.14",
     "google-re2>=1.1.20251105",
 ]
@@ -58,16 +58,18 @@ azure = [
     # azure.identity.aio (the keyless credential) runs its HTTP calls on aiohttp, which azure-identity does not require.
     "aiohttp>=3.14.5",
     "azure-identity>=1.27.1",
-    "azure-monitor-opentelemetry-exporter>=1.0.0b59",
+    "azure-monitor-opentelemetry-exporter>=1.0.0b60",
     "pydantic-ai-slim[anthropic]",
 ]
 # Every pydantic-ai-harness capability's dependencies (the catalog, evokai.capabilities), in the
 # image: whether one is used stays the deployment's, the grant's and the agent's choice. Leaves out
 # browser-use (it drives a browser on the machine it runs on: a separate worker), kubernetes (its
-# grpc needs protobuf 7, the voice extra's Pipecat needs protobuf below 7) and prefect (its durability
-# runs only inside a Prefect flow, and it brings Prefect's own server stack). See docs/capabilities.md.
+# grpc needs protobuf 7, the voice extra's Pipecat needs protobuf below 7), prefect (its durability
+# runs only inside a Prefect flow, and it brings Prefect's own server stack) and boxlite (PyPI no longer
+# has the versions the harness accepts, and it runs on the server's own machine, which Evokai refuses).
+# See docs/capabilities.md.
 harness = [
-    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,boxlite,cdp-browser,cli,codemode,coder,day-ai,daytona,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,ipython,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,pixeltable,playwright,posthog,prompt-injection-defender,prompt-injection-defender-ml,pylon,render,repair-tool-arguments,researcher,skills,slack,smol,sprites,stackone,temporal,youdotcom]",
+    "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,cdp-browser,cli,codemode,coder,day-ai,daytona,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,ipython,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,pixeltable,playwright,posthog,prompt-injection-defender,prompt-injection-defender-ml,pylon,render,repair-tool-arguments,researcher,skills,slack,smol,sprites,stackone,temporal,youdotcom]",
 ]
 # The lite image (the default, IMAGE=lite in the Dockerfile): the harness core with Code Mode,
 # compaction and subagents, and every extra under 30 MB installed. Left out (measured on
@@ -95,7 +97,7 @@ proxy = [
 evokai = "evokai.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.10,<0.14.0"]
+requires = ["uv_build>=0.13.13,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]

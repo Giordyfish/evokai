@@ -36,7 +36,7 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
   const [mage, setMage] = useState(masSrc('combo', 200))
   const [link] = useState(() => codeFromHash(location.hash))
   const [opening, setOpening] = useState(() => link !== null && !spent.has(link))
-  const [sso, setSso] = useState<{ enabled: boolean; label: string | null } | null>(null)
+  const [sso, setSso] = useState<{ enabled: boolean; label: string | null; desktop?: boolean } | null>(null)
   const [ssoError] = useState(() => ssoErrorFromHash(location.hash))
   setTitle(t('page.signIn'))
 
@@ -45,6 +45,13 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
       .sso()
       .then(setSso)
       .catch(() => setSso(null))
+  }, [])
+
+  // A new sign-in link opened over this very page changes only the hash: load it as a page of its own.
+  useEffect(() => {
+    const on = () => codeFromHash(location.hash) && location.reload()
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
   }, [])
 
   useEffect(() => {
@@ -101,7 +108,7 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
         <h1>Evokai Console</h1>
         <p>
           {reason ??
-            (sso?.enabled ? t('login.withSso') : t('login.withKey'))}
+            (sso?.desktop ? null : sso?.enabled ? t('login.withSso') : t('login.withKey'))}
         </p>
         {ssoError ? (
           <p class="ssoerr" role="alert">
@@ -113,7 +120,13 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
             {sso.label ?? t('login.sso')}
           </Btn>
         ) : null}
-        <form class="panel card" onSubmit={submit}>
+        {sso?.desktop ? (
+          <p class="panel card">
+            {error ? <span role="alert">{error} </span> : null}
+            {t('dk.login')}
+          </p>
+        ) : null}
+        <form class="panel card" onSubmit={submit} hidden={sso?.desktop}>
           <Field label={t('login.key')} id="key" hint={error ? <span style="color:var(--s-bad)">{error}</span> : undefined}>
             <input
               id="key"
@@ -136,7 +149,7 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
             </Btn>
           </div>
         </form>
-        <p class="fine">{t('login.fine')}</p>
+        {sso?.desktop ? null : <p class="fine">{t('login.fine')}</p>}
       </div>
     </main>
   )

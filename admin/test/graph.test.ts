@@ -1,5 +1,5 @@
 import type { WorkflowDefinition, WorkflowOutlineStep } from '@client/core/types'
-import { END, START, addStep, cronText, draw, dropStep, patchStep, stepIn } from '../src/graph'
+import { END, START, addStep, cronText, draw, dropStep, patchStep, readCron, stepIn, writeCron } from '../src/graph'
 import { setLocale } from '../src/i18n'
 
 afterEach(() => setLocale('en'))
@@ -62,4 +62,14 @@ test('a plain schedule is written in words, any other as it is', () => {
   expect(cronText('0 7 1,15 * *')).toBe('0 7 1,15 * *')
   setLocale('it')
   expect(cronText('30 6 * * 1')).toMatch(/lunedì/)
+})
+
+test('a schedule goes from a cron line to a form and back', () => {
+  for (const cron of ['15 * * * *', '30 7 * * *', '0 8 * * 1', '0 8 * * 0', '5 23 28 * *', '0 8 * * 1-5', '*/5 * * * *', '0 0 1 1 *', 'nonsense'])
+    expect(writeCron(readCron(cron))).toBe(cron)
+  expect(readCron('0 8 * * 1')).toMatchObject({ every: 'week', weekday: 0, time: '08:00' })
+  expect(readCron('0 8 * * 1-5').every).toBe('custom')
+  expect(writeCron({ ...readCron('0 8 * * 1'), every: 'month', day: 3 })).toBe('0 8 3 * *')
+  // Sunday is written as 0, and 7 is read as Sunday as well.
+  expect(readCron('0 8 * * 7').weekday).toBe(6)
 })

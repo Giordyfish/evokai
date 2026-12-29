@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
-from jsonschema import Draft202012Validator
 from pydantic_ai import ModelRetry, StructuredDict, ToolOutput
 from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import (
@@ -54,6 +53,7 @@ from evokai.agents.definitions import AgentDef, ClientToolDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
 from evokai.agents.skills import load as load_skill
+from evokai.core import schemas
 from evokai.core.errors import AppError, BadRequest, Forbidden
 from evokai.core.util import clip, new_id
 from evokai.db import models as m
@@ -658,9 +658,7 @@ class AgentRunner:
 
             @runner.output_validator
             def valid(output: Any) -> Any:
-                errors = sorted(
-                    Draft202012Validator(schema).iter_errors(output), key=lambda e: list(e.path)
-                )
+                errors = schemas.errors(schema, output)
                 if errors:
                     feedback = "; ".join(
                         f"{'/'.join(map(str, e.path)) or '(root)'}: {e.message}"

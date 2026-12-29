@@ -32,6 +32,8 @@ class LogSettings(BaseSettings):
     enable_file_logging: bool = False
     dir: str = "./logs"
     rotation_interval: str = "midnight"
+    keep_files: int = 0
+    """Rotated files kept (0: all)."""
     model_config = SettingsConfigDict(
         env_prefix="LOG_", env_file=".env", extra="ignore", hide_input_in_errors=True
     )
@@ -205,6 +207,7 @@ def setup_logging(settings: LogSettings | None = None) -> None:
         file_handler = logging.handlers.TimedRotatingFileHandler(
             Path(settings.dir) / f"{settings.name}.log",
             when=settings.rotation_interval,
+            backupCount=settings.keep_files,
             encoding="utf-8",
         )
         file_handler.setFormatter(JsonLineFormatter())

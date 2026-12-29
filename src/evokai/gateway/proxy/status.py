@@ -27,6 +27,7 @@ import sqlalchemy as sa
 
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.gateway.tools import DATA
 
 log = logging.getLogger("evokai.gateway.proxy")
 
@@ -354,7 +355,7 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
     e = m.SecurityEvent
     i = m.ProxyIdentity
     async with db.session() as s:
-        proxied = sa.and_(r.surface.is_not(None), r.created_at >= since)
+        proxied = sa.and_(r.surface.is_not(None), r.provider != DATA, r.created_at >= since)
         requests = (await s.execute(sa.select(sa.func.count()).where(proxied))).scalar() or 0
         unidentified = sa.and_(proxied, r.person.like(f"{UNIDENTIFIED_PREFIX}%"))
         recorded = (await s.execute(sa.select(sa.func.count()).where(unidentified))).scalar() or 0

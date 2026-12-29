@@ -123,8 +123,8 @@ config:
   draft) for a person to review and send.
 
 What the owner registers: the mailbox and an app password (or an IMAP/SMTP account) in the secret store; for Graph,
-an Entra app registration with **application** permissions `Mail.Send` and `Mail.ReadWrite`, admin consent, and an
-application access policy that limits it to the agent's mailbox (`New-ApplicationAccessPolicy` in Exchange Online).
+an Entra app registration with **application** permissions `Mail.Send` and `Mail.ReadWrite`, admin consent, and a limit to
+the agent's mailbox in Exchange Online (RBAC for Applications, or the older application access policies).
 
 ## Microsoft Teams
 

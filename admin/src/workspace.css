@@ -556,3 +556,38 @@ body:has(.tour) evokai-chat{position:relative;z-index:70}
 .samel li{padding:3px 0;font-size:13.5px}
 @media(max-width:520px){.pvl dl>div{grid-template-columns:minmax(0,1fr);gap:1px}}
 .hint+.bare{margin-top:12px}
+
+.vals>div.wide{grid-column:1/-1}
+.stale{opacity:.55}
+
+/* a workflow without its text: options, triggers, examples (pages/ModuleParams.tsx, WorkflowTriggers.tsx, WorkflowNew.tsx) */
+.span2{grid-column:1/-1;min-width:0}
+.sheet.wf-opts{max-width:808px;width:100%;padding-top:20px}
+.prows{margin-bottom:26px}.fld+.prows{margin-top:26px}
+.prows>h3,.exam-h{font:600 15px var(--ui);margin:0 0 4px}
+.prows>.hint{margin:0 0 12px;max-width:68ch}
+.card.pad.prow{position:relative;margin-bottom:10px;padding-right:54px}
+.prow .fld{margin-bottom:12px}.card.pad.prow{padding-bottom:6px}
+.prow .fld .hint{overflow-wrap:anywhere}
+.prow>.btn.prow-x{position:absolute;top:10px;right:10px}
+.prow textarea.in{font-family:var(--ui);min-height:36px;field-sizing:content;resize:vertical}
+.trigs{margin-bottom:16px}
+.card.pad.trig{padding:12px 14px 2px;margin-bottom:10px}
+.trig header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.trig header svg{width:18px;height:18px;flex:none;color:var(--mu)}
+.trig header b{flex:1;font-weight:500;min-width:0}
+.trig>.hint:last-child{margin-bottom:12px}
+.trig code{overflow-wrap:anywhere}
+.trig .pick,.dlg .pick{width:100%}
+.wf-on{margin-bottom:16px}.wf-on .hint{margin-top:6px}
+.wf-h{font:600 13px var(--ui);margin:0 0 8px}
+.dlg .fld .hint{margin-bottom:0}
+.exams{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.exam-h{margin:24px 0 10px}
+.card.pad.exam{display:flex;gap:14px;align-items:flex-start;width:100%;text-align:left;border:0;color:inherit;font:inherit;text-decoration:none;cursor:pointer}
+.exam:hover:not(:disabled){box-shadow:var(--sh),0 0 0 1px var(--vi)}
+.exam:disabled{opacity:.6;cursor:default}
+.exam span{min-width:0}
+.exam b{display:block;font-weight:600}
+.exam small{display:block;margin-top:3px;font-size:13.5px;line-height:1.5;color:var(--mu)}
+.exam .exam-m{color:var(--vit)}

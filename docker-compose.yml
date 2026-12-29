@@ -47,6 +47,8 @@ services:
       EVOKAI_DATABASE_URL: postgres://evokai:${EVOKAI_POSTGRES_PASSWORD:-evokai-local}@postgres:5432/evokai
       EVOKAI_STATE_DIR: /data
       EVOKAI_AUTO_MIGRATE: "true"
+      # Set it to false to never look for new versions (else the console's switch decides).
+      EVOKAI_UPDATE_CHECK:
       EVOKAI_PUBLIC_URL: ${EVOKAI_PUBLIC_URL:-http://localhost:8787/agent}
       EVOKAI_MODEL_ALLOW: >-
         ${EVOKAI_MODEL_ALLOW:-["bedrock:eu.*","openai:*","mistral:*","ollama:*","test:*"]}

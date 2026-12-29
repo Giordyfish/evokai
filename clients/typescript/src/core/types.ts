@@ -985,6 +985,119 @@ export interface ConsoleMe {
   modules?: EvokaiModule[]
   /** Whether `EVOKAI_MODULES` sets them (the console shows them read-only). */
   modulesPinned?: boolean
+  /** Evokai Desktop: the service of one person's computer (the Protection and Activity pages). */
+  desktop?: boolean
+}
+/** What Evokai Desktop does with an AI tool: hide data, let it through, refuse it. */
+export type DesktopChoice = 'protect' | 'pass' | 'block'
+/** How much Evokai Desktop hides from the AI providers. */
+export type DesktopLevel = 'off' | 'basic' | 'light' | 'strong'
+/** Evokai Desktop's Protection page (`GET /v1/desktop/protection`). */
+export interface DesktopProtection {
+  paused: boolean
+  /** When it resumes by itself (seconds since 1970), or null. */
+  pausedUntil: number | null
+  tools: Array<{
+    id: string
+    name: string
+    choice: DesktopChoice
+    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, or it is not installed. */
+    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'absent'
+    /** The settings file Evokai changes. */
+    file: string
+    problem: string
+  }>
+  /** Claude, ChatGPT and GitHub Copilot, read on the way out of this computer. */
+  chats: {
+    on: boolean
+    running: boolean
+    /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
+    problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
+    detail: string
+    tools: Array<{ id: string; name: string; choice: DesktopChoice }>
+  }
+  hide: {
+    level: DesktopLevel
+    /** The level at work: `light` until the model of `strong` is downloaded. */
+    active: DesktopLevel
+    secrets: boolean
+    types: string[] | null
+    keep: string[]
+    available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
+    model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
+  }
+  /** The company whose rules hold here; `ended`: the name of one that has just let this computer go. */
+  company: DesktopCompany | { ended: string } | null
+}
+/** What a tool's requests hide, and whether they go with placeholders (`mask`) or are refused. */
+export interface GatewayHides {
+  level: DesktopLevel
+  secrets: boolean
+  action: 'mask' | 'refuse'
+}
+/** What a gateway decides for the computers with Evokai Desktop that join it. */
+export interface GatewayDesktop {
+  /** The company's name, as people read it on their computer. */
+  company: string
+  /** People may pause the protection, or let a tool through. */
+  pause: boolean
+  chats: 'choice' | 'on' | 'off'
+  /** `latest`, `hold`, or a version. */
+  version: string
+}
+/** The company this computer follows. */
+export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
+  name: string
+  group: string
+  person: string
+  contact: string
+  server: string
+  since: string
+  /** When its server last answered. */
+  seen: string
+  reached: boolean
+  hides: Record<string, GatewayHides>
+}
+/** Who a code is from, before joining (`POST /v1/desktop/company/look`). */
+export interface DesktopLook {
+  company: string
+  group: string
+  person: string
+  server: string
+  desktop: GatewayDesktop
+}
+/** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
+export interface DesktopActivity {
+  days: number
+  totals: DesktopCounts
+  byDay: Array<DesktopCounts & { day: string }>
+  byTool: Array<DesktopCounts & { tool: string; name: string }>
+  hidden: Array<{ type: string; count: number }>
+  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked'; control: string | null; types: Record<string, number> }>
+}
+/** Evokai Desktop's Program page (`GET /v1/desktop/program`). */
+export interface DesktopProgram {
+  /** False when Evokai was started from a terminal: there is no program to manage. */
+  window: boolean
+  version: string
+  /** Where the person's data is. */
+  folder: string
+  autostart: boolean | null
+  updates: 'auto' | 'ask' | null
+  update: {
+    state: 'none' | 'checking' | 'available' | 'downloading' | 'installing' | 'unknown' | 'back'
+    version?: string
+    done?: number
+    size?: number | null
+    error?: string
+  }
+  /** The company whose server decides the version, when the computer joined one. */
+  managed: string | null
+}
+export interface DesktopCounts {
+  requests: number
+  hidden: number
+  blocked: number
 }
 /** A module of Evokai: the applications (agents and everything around them) or the gateways of coding tools. */
 export type EvokaiModule = 'applications' | 'gateway'
@@ -994,6 +1107,38 @@ export interface ModulesView {
   enabled: EvokaiModule[]
   /** Set by `EVOKAI_MODULES`: read-only. */
   pinned: boolean
+}
+/** A published release newer than the running version: its notes are plain text. */
+export interface NewerRelease { version: string; publishedAt: string | null; notes: string; url: string }
+/** An update from the console: in progress while `outcome` is null. */
+export interface ServerUpdate {
+  id: string | null
+  from: string | null
+  to: string | null
+  /** `asked`, `check`, `download`, `backup`, `replace`, `wait`, `finish` or `undo`. */
+  step: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  /** `installed`, `refused` (nothing was touched), `restored` (the old version is back) or `broken`. */
+  outcome: string | null
+  error: { code: string | null; detail: string | null } | null
+}
+/** Administration, Health: the versions (`GET`/`PUT /v1/console/updates`, deployment owners). */
+export interface UpdatesView {
+  /** False on an install that has nothing to do with updates; then there is nothing else. */
+  available: boolean
+  current: string
+  /** Whether the service looks for new versions, whether `EVOKAI_UPDATE_CHECK` sets that, and the last answer. */
+  check: { enabled: boolean; pinned: boolean; at: string | null }
+  /** The newer releases, the latest first. */
+  releases: NewerRelease[]
+  latest: string | null
+  skipped: string | null
+  /** Whether to tell the owner about `latest`. */
+  notice: boolean
+  guide: string
+  /** The updater of this install; null when it did not opt in. */
+  install: { ready: boolean; reason: string | null; update: ServerUpdate | null } | null
 }
 /**
  * One person's console preferences (version 1), kept per console identity (single sign-on user, admin key or the
@@ -1096,6 +1241,8 @@ export interface McpServerInfo {
   connector?: string | null
   /** The connector's configuration (environment variable names for secrets, never secrets). */
   config?: Record<string, unknown> | null
+  /** A mailbox connector: the folders a workflow may watch; else null. */
+  folders?: string[] | null
   /** An Evokai capability worker: its calls carry the conversation, the person and the agent. */
   worker?: boolean
 }
@@ -1312,6 +1459,8 @@ export interface ConsoleHealth {
   sharedState?: { kind: 'memory' | 'redis'; ok: boolean; error: string | null }
   /** Whether traces are exported over OpenTelemetry. */
   otel?: boolean
+  /** The mailbox folders workflows watch. */
+  mailboxes?: Array<MailboxWatch & { application: string; applicationName: string; workflow: string; server: string | null; folder: string }>
   purge: { lastRunAt?: number; deleted?: number; nextRunAt?: number; error?: string | null; ttlApplications: number }
   build: { version: string; commit: string | null; python: string }
 }
@@ -1521,6 +1670,130 @@ export interface Gateway {
   /** People with an active key. */
   people?: number
   dataProtection?: Record<string, unknown> | null
+  /** Tools refused though their provider is on. */
+  blockedTools?: string[]
+  /** What holds for one tool, over the gateway's policy. */
+  toolRules?: Record<string, GatewayRules>
+  desktop?: GatewayDesktop
+}
+/** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
+export type DataConfirm = 'person' | 'manager' | 'none' | null
+export interface DataTool {
+  changes: boolean
+  confirm: DataConfirm
+}
+export interface DataLimits {
+  calls_per_minute: number
+  result_chars: number
+  timeout_seconds: number
+  pending: number
+}
+/** What a gateway shares with its people's AI apps (`GET /v1/admin/gateways/{id}/data`). */
+export interface GatewayData {
+  /** False when the deployment turned it off (`EVOKAI_DATA_DOOR`). */
+  on: boolean
+  address: string
+  /** How apps sign in: the person's key, the company's sign-in too, or keys alone on a computer. */
+  signIn: 'key' | 'sso' | 'local'
+  limits: DataLimits
+  sources: Array<{
+    application: string
+    applicationName: string
+    server: string | null
+    knowledge: string | null
+    name: string
+    tools: Record<string, DataTool>
+    /** Who shared it: when they lose the application, it stops. */
+    by: string
+    /** The caller owns the application, so they may change it. */
+    mine: boolean
+    /** Why it gives nothing now. */
+    problem: 'application' | 'gone' | 'owner' | 'silent' | null
+  }>
+  /** The tools as the apps see them now. */
+  tools: Array<{ name: string; title: string; server: string; source: string; changes: boolean; confirm: 'person' | 'manager' | null }>
+  connections: Array<{ id: string; person: string; app: string; known: boolean; host: string; createdAt: string; usedAt: string | null }>
+  /** The latest calls, never a text. */
+  calls: Array<{
+    at: string
+    person: string
+    app: string
+    tool: string
+    outcome: string
+    control: string | null
+    requestBytes: number | null
+    responseBytes: number | null
+    durationMs: number | null
+  }>
+}
+/** What the caller could share (`GET .../data/sources`). */
+export interface DataSources {
+  /** The applications module is on: without it there is nothing to share. */
+  applications: boolean
+  items: Array<{
+    application: string
+    name: string
+    servers: Array<{
+      id: string
+      name: string
+      description: string
+      connector: string | null
+      /** Why it can never be shared. */
+      never: 'worker' | 'unknown' | 'own_account' | 'own_rows' | 'own_credential' | null
+    }>
+    knowledge: Array<{ id: string; name: string; title: string }>
+  }>
+}
+export interface DataServerTools {
+  items: Array<{ name: string; description: string; readOnly: boolean | null; destructive: boolean | null; mutating: boolean }>
+  answered: boolean
+}
+/** A call that waits, or waited, for a yes (`GET .../data/requests`). */
+export interface DataRequest {
+  id: string
+  person: string
+  app: string
+  server: string
+  tool: string
+  confirm: 'person' | 'manager'
+  state: 'pending' | 'running' | 'done' | 'failed' | 'refused' | 'expired'
+  createdAt: string
+  expiresAt: string
+  decidedBy: string | null
+  /** Whether the caller decides it here. */
+  may: boolean
+  /** What its server says the tool does (`''` when the caller does not decide). */
+  about: string
+  /** Where the app signed in from; `''` when it uses the person's key. */
+  host: string
+  /** Whether Evokai recognises the app; else its name is the one it gave itself. */
+  known: boolean
+  /**
+   * What would be sent, to draw as it is: every character that does not show is a code already, a string is written as
+   * JSON, and a long run of empty lines or spaces is a count. `size`: of a long value.
+   */
+  arguments: Array<{
+    name: string
+    value: Array<{ text: string } | { empty: number; of: 'lines' | 'spaces' }>
+    size: { chars: number; lines: number } | null
+  }> | null
+}
+/** How the programs of a computer with Evokai Desktop reach what it shares (`GET /v1/desktop/data`). */
+export interface DesktopData {
+  gateway: string
+  address: string
+  key: string
+}
+/** What a tool or a person changes; what is left out stays as the gateway says. */
+export interface GatewayRules {
+  level?: DesktopLevel
+  secrets?: boolean
+}
+export interface GatewayPersonRules extends GatewayRules {
+  tools?: Record<string, 'allow' | 'block'>
+  /** 0: no cap. */
+  tokens_per_day?: number
+  tokens_per_month?: number
 }
 /** A person of a gateway: their personal key (`evk_gw_...`), never its secret. */
 export interface GatewayPerson {
@@ -1532,6 +1805,27 @@ export interface GatewayPerson {
   createdAt: string
   lastUsedAt: string | null
   revoked: boolean
+  rules?: GatewayPersonRules
+  /** What their requests hide, tool by tool. */
+  hides?: Record<string, GatewayHides & { blocked: boolean }>
+  /** Their computers with Evokai Desktop, the last seen first. */
+  computers?: Array<{ version: string; system: string; seenAt: string; paused?: boolean; chats?: boolean; tools?: string[] }>
+}
+/** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
+export interface AiUse {
+  days: number
+  tools: Array<AiUseCounts & { tool: string; name: string }>
+  people: Array<AiUseCounts & { person: string; group: string; slug: string; tools: string[] }>
+  groups: Array<AiUseCounts & { name: string; slug: string }>
+  agents: Array<{ agent: string; application: string; slug: string; requests: number; tokens: number; people: number; last: string | null }>
+  hidden: Array<{ type: string; count: number }>
+}
+export interface AiUseCounts {
+  requests: number
+  tokens: number
+  hidden: number
+  blocked: number
+  last?: string
 }
 /** Requests and tokens of a person or a model through a gateway (never an amount). */
 export interface GatewayTokens {
@@ -1860,7 +2154,12 @@ export interface EraseResult {
 
 // ── console sign-in and the audit log ──────────────────────────────────────────────────────────────────────────
 
-export interface SsoInfo { enabled: boolean; label: string | null }
+export interface SsoInfo {
+  enabled: boolean
+  label: string | null
+  /** Evokai Desktop: the program signs its person in, there is nothing to type. */
+  desktop?: boolean
+}
 /** The console's OpenID Connect provider; `client_secret` is write-only (left out: the stored one stays). */
 export type SsoConfig = Schemas['SsoConfigBody']
 export interface SsoConfigView {
@@ -2385,6 +2684,11 @@ export interface WorkflowDefinition {
   steps: Array<Record<string, unknown>>
   triggers?: Array<Record<string, unknown>>
   input_schema?: Record<string, unknown>
+  /** Off: no trigger and no call of the application starts it (default on). */
+  enabled?: boolean
+  /** Its options, read by the steps as `vars.<name>`, and the JSON Schema that describes them. */
+  vars?: Record<string, unknown>
+  vars_schema?: Record<string, unknown>
   output?: unknown
   timezone?: string
   retention_days?: number
@@ -2393,7 +2697,7 @@ export interface WorkflowDefinition {
 }
 
 export interface WorkflowTriggerInfo {
-  kind: 'schedule' | 'webhook' | 'event'
+  kind: 'schedule' | 'webhook' | 'event' | 'mail'
   cron?: string | null
   /** The next occurrence of a schedule (ISO time). */
   nextAt?: string | null
@@ -2401,6 +2705,33 @@ export interface WorkflowTriggerInfo {
   agent?: string | null
   status?: 'done' | 'failed' | 'any'
   secretEnv?: string | null
+  /** `mail`: the mailbox server and the folder watched. */
+  server?: string | null
+  folder?: string | null
+  /** `mail`: how the watched folder is; null until it is looked at for the first time. */
+  mailbox?: MailboxWatch | null
+}
+
+/** A mailbox folder a workflow watches: no text of a message, only how the reading goes. */
+export interface MailboxWatch {
+  /** `held`: more messages arrived than the trigger's hourly limit; they wait in the mailbox. */
+  status: 'new' | 'ok' | 'held' | 'error'
+  /** Why it is not read: `grant`, `config`, `login`, `folder`, `network` or `other`. */
+  errorCode: string | null
+  error: string | null
+  failingSince: string | null
+  checkedAt: string | null
+  lastMessageAt: string | null
+  /** The next attempt. */
+  nextAt: string | null
+  /** Messages that started a run. */
+  started: number
+  /** Messages that started nothing, by reason (`own`, `auto_submitted`, `list`, `bounce`...). */
+  skipped: Record<string, number>
+  /** `restarted`: the mailbox renumbered its messages, so watching began again from that moment. */
+  notice: string | null
+  noticeAt: string | null
+  since: string | null
 }
 
 /** A step as the console draws it (a vertical flow). */
@@ -2431,6 +2762,8 @@ export interface WorkflowSummary {
   title: string
   description: string
   version: string
+  /** Off: nothing starts it but a person, from the console. */
+  enabled?: boolean
   steps: number
   kinds: WorkflowStepKind[]
   triggers: WorkflowTriggerInfo[]
@@ -2451,7 +2784,35 @@ export interface WorkflowDetail extends WorkflowSummary {
   /** Where an outside system posts its signed calls, when the workflow has a webhook trigger. */
   hookPath: string | null
 }
-export interface WorkflowProblem { path: string; message: string; line: number | null }
+
+/** An example a workflow can start from (`src/evokai/workflows/examples`): texts per language. */
+export interface WorkflowExample {
+  id: string
+  title: Record<'en' | 'it', string>
+  description: Record<'en' | 'it', string>
+  agents: Array<{ title: Record<'en' | 'it', string> }>
+  /** How its runs start. */
+  triggers: WorkflowTriggerInfo['kind'][]
+  /** The connectors it works with, and the application's servers that fit each. */
+  needs: Array<{
+    id: string
+    title: Record<'en' | 'it', string>
+    connectors: string[]
+    tools: string[]
+    servers: Array<{ name: string; /** Tools its steps call that this server does not offer. */ missing: string[] }>
+  }>
+}
+/** `model`: what its agents would use; null when one must be chosen. */
+export interface WorkflowExamples { items: WorkflowExample[]; model: string | null }
+export interface FromExample { language?: 'en' | 'it'; servers?: Record<string, string>; model?: string }
+export interface WorkflowProblem {
+  path: string
+  message: string
+  line: number | null
+  /** On an option (`vars...`): `required`, `form`, `few`, `min`, `max` or `twice`; else empty. */
+  code?: string
+  value?: string
+}
 export interface WorkflowValidation {
   ok: boolean
   problems: WorkflowProblem[]
@@ -2468,7 +2829,7 @@ export interface WorkflowRun {
   status: WorkflowRunStatus
   reason: string | null
   error: string | null
-  trigger: 'manual' | 'api' | 'schedule' | 'webhook' | 'event'
+  trigger: 'manual' | 'api' | 'schedule' | 'webhook' | 'event' | 'mail'
   startedAt: string | null
   finishedAt: string | null
   durationMs: number
@@ -2535,6 +2896,13 @@ export interface WorkflowApprovalEdit {
   proposal: unknown
 }
 export interface WorkflowChange { field: string; before: unknown; after: unknown }
+/** What approving with a correction would do, before it is decided. */
+export interface WorkflowApprovalPreview {
+  question: string
+  summary: string[]
+  details: Record<string, unknown>
+  changes: WorkflowChange[]
+}
 export interface WorkflowRunDetail extends WorkflowRun {
   input: unknown
   output: unknown

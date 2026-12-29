@@ -154,6 +154,8 @@ class FakeUpstream:
     """Builds the chunks of a Messages answer from the request's body (default: the fixture)."""
     codex_answer: Any = None
     """Builds the events of a Codex WebSocket answer from the message (default: the fixture)."""
+    answers: dict[str, Any] = field(default_factory=dict)
+    """Path to a function that builds its answer (a ``Response``) from the request's body."""
     refused_auth: set[str] = field(default_factory=set)
     """``Authorization`` values the catch-all route answers with 401 (a forged login)."""
 
@@ -202,7 +204,9 @@ class FakeUpstream:
             return JSONResponse(fx.token_answer())
 
         async def completion(request: Request) -> Response:
-            await record(request)
+            sent = await record(request)
+            if own := self.answers.get(request.url.path):
+                return own(sent)
             body = gzip.compress(b"".join(fx.CHAT_SSE))
             return Response(
                 body,
@@ -229,7 +233,9 @@ class FakeUpstream:
             return StreamingResponse(gen(), media_type="text/event-stream")
 
         async def other(request: Request) -> Response:
-            await record(request)
+            sent = await record(request)
+            if own := self.answers.get(request.url.path):
+                return own(sent)
             if request.headers.get("authorization", "") in self.refused_auth:
                 return JSONResponse({"error": "invalid token"}, status_code=401)
             return JSONResponse({"ok": True})

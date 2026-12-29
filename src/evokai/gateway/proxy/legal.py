@@ -25,6 +25,7 @@ import sqlalchemy as sa
 
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.gateway.tools import DATA
 
 log = logging.getLogger("evokai.gateway.proxy")
 
@@ -137,7 +138,9 @@ async def ran_before(db: Any) -> bool:
         for q in (
             sa.select(m.ConsoleSetting.key).where(m.ConsoleSetting.key.like("proxy.status:%")),
             sa.select(m.ProxyIdentity.key_hash),
-            sa.select(m.GatewayRequest.id).where(m.GatewayRequest.surface.is_not(None)),
+            sa.select(m.GatewayRequest.id).where(
+                m.GatewayRequest.surface.is_not(None), m.GatewayRequest.provider != DATA
+            ),
         ):
             if (await s.execute(q.limit(1))).first() is not None:
                 return True

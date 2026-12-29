@@ -122,6 +122,111 @@ Tasks may start together on an empty deployment: with `EVOKAI_STATE_DIR` on a sh
 keys and the others read them, and with `EVOKAI_AUTO_MIGRATE` they prepare and migrate a Postgres database one after
 the other.
 
+## New versions
+
+A few hours apart, one instance reads the list of published releases on GitHub, and Administration, Health tells the
+deployment's owners when a newer one exists: what is new, the release's page, **Skip this version**. A dot in the side
+menu says the same. Nobody else sees it, pre-releases are ignored, and no network is not an error.
+
+The request carries nothing about your install: no version, no identifier, a fixed `User-Agent`. GitHub sees the
+address it comes from, as for any request. `EVOKAI_UPDATE_CHECK=false` turns the check off; without the variable an owner
+switches it on the same page. `EVOKAI_UPDATE_RELEASES_URL` reads a mirror of the list instead.
+
+How to update depends on how Evokai was installed:
+
+- **Kubernetes, Container Apps, ECS and the like**: deploy the new image the way you deploy the one you have, after a
+  copy of the database, and run its migrations ([images](#images-lite-lite-with-voice-full),
+  [signatures](#image-signing)). The console only shows the notice.
+- **Docker Compose, built from the repository**: `git pull`, then `docker compose up -d --build`.
+- **Docker Compose, with the published image**: `docker compose pull`, then `docker compose up -d`.
+- **Docker Compose on one server, from the console**: below.
+
+Copy the database first, whichever way: an older version does not run on a database that a newer one migrated.
+
+### Updating from the console
+
+Optional, for an install on one server with Docker Compose. It adds a second container, the **updater**:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.updates.yml up -d
+```
+
+To keep it, write `COMPOSE_FILE=docker-compose.yml:docker-compose.updates.yml` in the `.env` file next to them. The
+service then runs the published image, `ghcr.io/giordyfish/evokai:latest`, instead of one built on the server. Health
+gets an **Update** button, which asks for confirmation, shows each step and, once the service is back, how it ended.
+
+What happens after the confirmation:
+
+1. The updater reads the release list on its own, checks that the version is published and newer, takes the image's
+   digest from the registry and verifies its signature: it must be the one the release workflow made for that version.
+2. It downloads that image, while the service still runs.
+3. It stops the service and copies the database.
+4. It replaces the container: same configuration, same volumes, new image. The new version migrates the database.
+5. It waits for the service to answer as the new version, at most ten minutes (`EVOKAI_UPDATER_TIMEOUT_SECONDS`).
+
+The service is down from step 3, usually for less than a minute; a large database takes longer to copy. If step 4 or 5
+fails, the updater removes the new container, puts the copy of the database back and starts the old container again.
+Each step is written to disk before it begins, so an updater or a server that stops half way finishes the work, or
+undoes it, at the next start. Leave `docker compose` alone while an update runs. What was asked and how it ended are in the audit log (`deployment.update`,
+`deployment.update.result`).
+
+**Who can do what.** Who holds the Docker socket controls the server, so only the updater has it: the service never does.
+The two share two folders and no port. The service can write one file there, with the version it would like, which the
+updater reads and does not trust; the updater writes its progress in the other, read-only for the service. The image
+repository, the signer and the project are the updater's own configuration: whoever took over the service could at most
+ask for a published, signed and newer release of Evokai. If your rules do not allow a container with the Docker
+socket, leave the updater out: the notice works without it.
+
+**What it needs**, else the console says what is missing and the button stays off:
+
+- Docker 25 or later, and Compose 2.24.4 or later;
+- one container of the service, with `EVOKAI_AUTO_MIGRATE=true` and `EVOKAI_STATE_DIR` on a volume, as in
+  `docker-compose.yml`;
+- an image tag that does not name a version. The updater moves the tag on the server to the image it installed, so that
+  `docker compose up -d` keeps running it;
+- a database it can copy: a Postgres in the same Compose project, or SQLite on a volume. A managed database has backups
+  of its own: update such an install by hand;
+- access to the release list, the registry and Sigstore from the updater. Behind a proxy, give it `HTTPS_PROXY`.
+
+**The voice and the full image** are published with a version in every tag. Give the one you run a tag of your own, and
+tell the updater which it is:
+
+```bash
+docker pull ghcr.io/giordyfish/evokai:0.21.0-voice
+docker tag ghcr.io/giordyfish/evokai:0.21.0-voice ghcr.io/giordyfish/evokai:installed
+# in .env
+EVOKAI_IMAGE=ghcr.io/giordyfish/evokai:installed
+EVOKAI_UPDATER_FLAVOUR=voice
+```
+
+**Afterwards.** The updater itself, and any other container of the project that runs Evokai's image (a
+[gateway proxy](gateway-proxy.md), for example), stay at their version until the next `docker compose up -d`, which
+recreates them and leaves the service alone. `docker compose pull` moves the tag to the latest release without a copy
+of the database: use one way or the other.
+
+### Going back by hand
+
+The last three copies of the database are kept: a Postgres dump in the updater's volume (`/updates/backups`), a SQLite
+copy next to the database (`/data/evokai-backups`). The image that ran before the last update keeps the tag
+`before-update`. Going back loses what was written after the copy.
+
+```bash
+docker compose rm -sf evokai        # the container only: the volumes stay
+
+# Postgres
+docker compose exec updater ls /updates/backups
+docker compose exec -T updater cat /updates/backups/<copy>.dump | docker compose exec -T postgres \
+  pg_restore -U evokai --clean --if-exists --create --exit-on-error -d postgres
+
+# SQLite
+docker compose run --rm --no-deps --entrypoint sh evokai -c 'ls /data/evokai-backups'
+docker compose run --rm --no-deps --entrypoint sh evokai -c \
+  'rm -f /data/evokai.db-wal /data/evokai.db-shm && cp /data/evokai-backups/<copy>.db /data/evokai.db'
+
+docker tag ghcr.io/giordyfish/evokai:before-update ghcr.io/giordyfish/evokai:latest
+docker compose up -d
+```
+
 ## Commands
 
 | Command | What it does |
@@ -135,6 +240,7 @@ the other.
 | `evokai rekey [--check]` | Encrypts every stored secret again with the first key of `EVOKAI_ENCRYPTION_KEYS`; `--check` only counts; exits 1 when a value no configured key decrypts is found ([rotating keys](#rotating-keys)) |
 | `evokai openapi [--out F]` | The OpenAPI schema with the voice routes (input of the TypeScript client) |
 | `evokai connectors list\|check FILE\|serve FILE` | The ready connectors and their keys; check a connector's configuration and list its tools; or serve one as a standalone MCP server (`--port`, `--token-env`) |
+| `evokai updater` | Installs new versions of a Docker Compose install when an owner asks from the console; it runs in its own container (`docker-compose.updates.yml`, [new versions](#new-versions)) |
 | `evokai purge` | Deletes conversations past their application's time to live (the service also does it hourly) |
 | `evokai selftest` | Builds the app, imports the voice stack if installed and loads and runs the Prompt Guard model when `EVOKAI_PROMPT_GUARD_MODEL` is set, and the local personal data model when `EVOKAI_PII_MODEL` is (used on read-only images) |
 
@@ -167,7 +273,7 @@ Voice stays off until `EVOKAI_VOICE_ENABLED=true`, whatever the image: `<version
 
 The lite image leaves out the extras over 30 MB each, measured as their site-packages beyond Evokai's base: pixeltable
 (574 MB, with pyarrow, pandas and av), prompt-injection-defender-ml (186 MB, onnxruntime and numpy), playwright
-(168 MB), boxlite (115 MB), smol (93 MB), temporal (52 MB), ipython (49 MB) and daytona (38 MB). Their capabilities
+(168 MB), smol (93 MB), temporal (52 MB), ipython (49 MB) and daytona (38 MB). Their capabilities
 are listed there with `installed: false` and the reason «not in the lite image» (Permissions, Capabilities), and are
 left out of a run like any capability that is not installed. Every other extra is in both (the integrations about
 20 MB each, sharing their MCP client; e2b 27 MB; coder 27 MB; modal 26 MB; the rest smaller).

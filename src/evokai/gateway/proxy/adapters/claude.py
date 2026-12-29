@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, ClassVar
 
-from evokai.gateway import checks
+from evokai.gateway import chat_formats, checks
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     FormatUnknown,
@@ -117,6 +117,7 @@ class Chat(_ClaudeAi):
     """``POST claude.ai/api/organizations/{org}/chat_conversations/{id}/completion``."""
 
     name: ClassVar[str] = "claude.chat"
+    hides: ClassVar[str] = chat_formats.CLAUDE_CHAT
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.

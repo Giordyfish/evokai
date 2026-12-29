@@ -1,14 +1,17 @@
-/** Health: the database, the models, the MCP servers, voice, the purge job and the build. */
+/** Health: the database, the models, the MCP servers, voice, the purge job, the build and new versions. */
 import { useState } from 'preact/hooks'
 
 import type { ConsoleHealth } from '@client/core/types'
 import { describe, root } from '../api'
 import { ago, ms, modelName, pl } from '../format'
 import { HealthOrb, Skeleton, toast } from '../magic'
-import { setTitle, useLoad } from '../state'
+import { setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Panel, StatusTag, Tag } from '../ui'
+import { useUpdates } from '../updatesLive'
 import { Loads } from './common'
-import { t, tn } from '../i18n'
+import { UpdateCheck, UpdatePanel } from './Updates'
+import { mailboxText } from '../mailbox'
+import { num, t, tn } from '../i18n'
 
 interface Check {
   id: string
@@ -54,6 +57,18 @@ function checks(h: ConsoleHealth): Check[] {
       detail: `${m.applicationName}, ${m.tools != null ? pl(m.tools, 'n.tool') : t('health.toolsNotListed')}, ${m.auth}${m.error ? `; ${m.error}` : ''}${m.checkedAt ? `; ${t('health.checked', { when: ago(m.checkedAt) })}` : ''}`,
       metric: m.latencyMs != null ? ms(m.latencyMs) : t('health.notChecked'),
     })
+  for (const m of h.mailboxes ?? []) {
+    const s = mailboxText(m)
+    out.push({
+      id: `mail-${m.application}-${m.workflow}-${m.server}-${m.folder}`,
+      name: t('health.mailbox', { name: m.server }),
+      status: m.status === 'error' ? 'down' : m.status === 'held' ? 'slow' : m.status === 'ok' ? 'ok' : null,
+      detail: [t('health.mailboxDetail', { app: m.applicationName, workflow: m.workflow, folder: m.folder, state: s.text }), s.why?.replace(/\.$/, ''), m.checkedAt ? t('health.checked', { when: ago(m.checkedAt) }) : null]
+        .filter(Boolean)
+        .join('; '),
+      metric: m.status === 'error' && m.nextAt ? t('health.nextTry', { when: ago(m.nextAt) }) : t('mbx.started') + ': ' + num(m.started),
+    })
+  }
   out.push({
     id: 'voice',
     name: t('health.voice'),
@@ -92,6 +107,7 @@ export function Health() {
   setTitle(t('page.health'))
   const [checking, setChecking] = useState(false)
   const load = useLoad(() => root.health(false), [])
+  const updates = useUpdates(!!useConsole().me.deploymentOwner)
   const run = async () => {
     setChecking(true)
     try {
@@ -122,6 +138,7 @@ export function Health() {
                 </Btn>
               }
             />
+            {updates.view ? <UpdatePanel view={updates.view} away={updates.away} set={updates.set} /> : null}
             <div class="hstat">
               <HealthOrb ok={ok} />
               <span>
@@ -173,6 +190,7 @@ export function Health() {
                     evokai {h.build.version}
                     {h.build.commit ? `, ${t('health.commit', { commit: h.build.commit })}` : ''}, Python {h.build.python}, {h.models.region}
                   </p>
+                  {updates.view ? <UpdateCheck view={updates.view} set={updates.set} /> : null}
                 </div>
               </Panel>
             </div>

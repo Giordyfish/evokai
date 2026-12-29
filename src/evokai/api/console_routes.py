@@ -49,6 +49,7 @@ from evokai.naming import clean_description
 from evokai.services import Services
 from evokai.sessions.limits import app_shares, caps_set, month_cap_usd, share_pct
 from evokai.version import __version__
+from evokai.workflows.mail import watch_view
 
 router = APIRouter(tags=["console"])
 APPS = Depends(modules.require_module(modules.APPLICATIONS))
@@ -277,6 +278,7 @@ async def me(request: Request, svc: Svc) -> dict[str, Any]:
         "voiceEnabled": svc.settings.voice_enabled,
         "modules": sorted(await modules.enabled(svc)),
         "modulesPinned": modules.pinned(svc.settings) is not None,
+        "desktop": svc.settings.desktop,
     }
 
 
@@ -928,6 +930,34 @@ async def _test_server(svc: Services, server: m.McpServerRecord) -> None:
     )
 
 
+async def _mailboxes(svc: Services, apps: list[m.Application]) -> list[dict[str, Any]]:
+    """The mailbox folders the workflows of these applications watch, and how each one is.
+
+    Returns:
+        application, applicationName, workflow, server, folder and the watch.
+    """
+    out = []
+    for app in apps:
+        watches = await svc.store.mail.watches(app.id)
+        if not watches:
+            continue
+        servers = {s.id: s.name for s in await svc.store.mcp_servers.all(app.id)}
+        names = {r.workflow_id: r.name for r in await svc.store.workflows.active_all(app.id)}
+        out += [
+            {
+                "application": app.slug,
+                "applicationName": app.name,
+                "workflow": names[w.workflow_id],
+                "server": servers.get(w.server_id),
+                "folder": w.folder,
+                **watch_view(w),
+            }
+            for w in watches
+            if w.workflow_id in names
+        ]
+    return out
+
+
 @router.get("/v1/console/health")
 async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> dict[str, Any]:
     """The service's health as this login may see it.
@@ -971,6 +1001,7 @@ async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> d
             }
             for app, s in servers
         ],
+        "mailboxes": await _mailboxes(svc, apps),
         "voice": {
             "enabled": svc.settings.voice_enabled,
             "stt": svc.settings.voice_stt,

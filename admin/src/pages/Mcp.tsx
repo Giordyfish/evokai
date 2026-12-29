@@ -420,4 +420,19 @@ const CONNECTOR_EXAMPLES: Record<string, string> = {
   google_drive: JSON.stringify({ folders: ['<folder id>'], client_id_env: 'GOOGLE_CLIENT_ID', client_secret_env: 'GOOGLE_CLIENT_SECRET', refresh_token_env: 'GOOGLE_REFRESH_TOKEN' }, null, 2),
   microsoft_files: JSON.stringify({ tenant_id: '<tenant id>', client_id: '<app id>', client_secret_env: 'GRAPH_CLIENT_SECRET', site_id: '<site id>', folders: ['/Policies'] }, null, 2),
   imap: JSON.stringify({ host: 'imap.example.com', username_env: 'MAILBOX_USER', password_env: 'MAILBOX_PASSWORD', folders: ['INBOX'] }, null, 2),
+  // Written with writes on: without them a workflow can read messages, not sort them.
+  microsoft_mail: JSON.stringify(
+    {
+      tenant_id: '<tenant id>',
+      client_id: '<app id>',
+      client_secret_env: 'GRAPH_CLIENT_SECRET',
+      mailbox: 'support@example.com',
+      folders: ['Inbox'],
+      writes: true,
+      move_to: ['Billing', 'Repairs'],
+      forward_to: ['billing@example.com'],
+    },
+    null,
+    2,
+  ),
 }

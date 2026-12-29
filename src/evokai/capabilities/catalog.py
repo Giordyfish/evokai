@@ -215,8 +215,8 @@ ENTRIES: tuple[Entry, ...] = (
     ),
     _h(
         "current_time",
-        "CurrentTime",
-        "current_time",
+        "AnnounceCurrentTime",
+        "announce_current_time",
         "context",
         sample={"timezone": "Europe/Rome", "precision": "hour"},
     ),
@@ -779,11 +779,23 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_ID: dict[str, Entry] = {e.id: e for e in ENTRIES}
 
+NOT_OFFERED: dict[str, str] = {
+    "AdaptiveReasoning": "not tried with an agent's own model settings yet",
+    "ConvertFiles": "not tried with Evokai's attachments yet",
+    "DynamicOutput": "writes Python modules on the server",
+    "FirecrawlSearch": "its key is not kept per application yet",
+    "InContextCompaction": "Evokai's own compaction stores the summary",
+    "PlanMode": "covers file and shell tools only, not an application's",
+    "ResetCompaction": "needs a work log",
+    "Timers": "a turn ends with its answer: workflows wait and start again",
+    "WorkLog": "needs a store with Evokai's retention and erasure",
+}
+"""Harness capabilities the catalog leaves out for now, and why."""
+
 LITE_LEFT_OUT: frozenset[str] = frozenset({
     "pixeltable",
     "prompt-injection-defender-ml",
     "playwright",
-    "boxlite",
     "smol",
     "temporal",
     "ipython",

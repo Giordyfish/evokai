@@ -161,7 +161,11 @@ class Authenticator:
             if not app or app.kind != GATEWAY or app.status != "active":
                 raise Unauthorized("This gateway is not active.", code="gateway")
             hit = GatewayPerson(
-                application_id=app.id, key_id=row.id, label=row.label, email=row.email
+                application_id=app.id,
+                key_id=row.id,
+                label=row.label,
+                email=row.email,
+                rules=row.rules,
             )
             self._gateway_keys.set(presented, hit)
             await self.store.applications.touch_key(row.id)

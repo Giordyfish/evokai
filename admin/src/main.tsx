@@ -118,7 +118,7 @@ function App() {
         onIn={async () => {
           setWhy(null)
           await start()
-          go(route.view === 'login' ? '#/apps' : location.hash || '#/apps')
+          go(route.view === 'login' ? '#/' : location.hash || '#/apps')
         }}
       />
     )

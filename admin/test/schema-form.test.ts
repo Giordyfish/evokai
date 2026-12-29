@@ -11,6 +11,11 @@ describe('controlFor', () => {
     expect(controlFor({ type: 'array', items: { type: 'string', enum: ['poetry', 'crime'] }, maxItems: 2 })).toBe('multi')
   })
 
+  it('holds the options of a workflow too: a long text, a table of rows', () => {
+    expect(controlFor({ type: 'string', maxLength: 8000 })).toBe('area')
+    expect(controlFor({ type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } })).toBe('rows')
+  })
+
   it('renders no control for a type outside the subset', () => {
     expect(controlFor({ type: 'object', properties: {} })).toBeNull()
     expect(controlFor({ type: 'array', items: { type: 'object' } })).toBeNull()

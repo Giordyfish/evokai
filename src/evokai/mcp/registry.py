@@ -262,6 +262,7 @@ class McpRegistry:
 
     def _connector(self, server: m.McpServerRecord) -> tuple[ToolSource, str]:
         from evokai.connectors import build
+        from evokai.connectors.mailbox import MailboxConnector
 
         digest = _h(json.dumps([server.connector, server.config], sort_keys=True, default=str))
         held = self._connectors.get(server.id)
@@ -270,6 +271,9 @@ class McpRegistry:
                 connector = build(server.name, server.connector or "", server.config, self.http)
             except AppError as e:
                 raise ConfigError(f"connector {server.name}: {e.message}") from e
+            if isinstance(connector, MailboxConnector):
+                # A mailbox: what it forwards is written down, so it never leaves twice.
+                connector.ledger = self.store.mail.ledger(server.application_id)
             self._connectors[server.id] = (digest, connector)
             return connector, f"connector:{digest}"
         return held[1], f"connector:{digest}"

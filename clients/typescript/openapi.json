@@ -2563,6 +2563,28 @@
         "title": "CopyFrom",
         "type": "object"
       },
+      "CorrectionPreviewBody": {
+        "description": "A correction to look at before deciding.",
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "title": "CorrectionPreviewBody",
+        "type": "object"
+      },
       "CredentialValues": {
         "description": "A provider's values: a non-empty value replaces, an empty one keeps, null clears.",
         "properties": {
@@ -2770,6 +2792,41 @@
           "decision"
         ],
         "title": "DecisionBody",
+        "type": "object"
+      },
+      "DesktopRules": {
+        "additionalProperties": false,
+        "description": "What a gateway decides for the computers that join it (``evokai.gateway.desktops``).",
+        "properties": {
+          "chats": {
+            "default": "choice",
+            "enum": [
+              "choice",
+              "on",
+              "off"
+            ],
+            "title": "Chats",
+            "type": "string"
+          },
+          "company": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Company",
+            "type": "string"
+          },
+          "pause": {
+            "default": true,
+            "title": "Pause",
+            "type": "boolean"
+          },
+          "version": {
+            "default": "latest",
+            "pattern": "^(latest|hold|\\d{1,4}\\.\\d{1,4}\\.\\d{1,4})$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "title": "DesktopRules",
         "type": "object"
       },
       "DocumentPatch": {
@@ -3098,6 +3155,37 @@
         "title": "Follow",
         "type": "object"
       },
+      "FromExampleBody": {
+        "additionalProperties": false,
+        "description": "What to create an example with.",
+        "properties": {
+          "language": {
+            "default": "en",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          },
+          "servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 20,
+            "title": "Servers",
+            "type": "object"
+          }
+        },
+        "title": "FromExampleBody",
+        "type": "object"
+      },
       "GatewayChange": {
         "additionalProperties": false,
         "description": "A change of a gateway (unset fields stay as they are).",
@@ -3116,6 +3204,37 @@
               }
             ],
             "title": "Allowed Models"
+          },
+          "blocked_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Tools"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sharing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "data_protection": {
             "anyOf": [
@@ -3140,6 +3259,16 @@
               }
             ],
             "title": "Description"
+          },
+          "desktop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesktopRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "force": {
             "default": false,
@@ -3239,6 +3368,29 @@
               }
             ],
             "title": "Tokens Per Month"
+          },
+          "tool_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Rules"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Rules"
           }
         },
         "title": "GatewayChange",
@@ -3619,6 +3771,27 @@
         "title": "Inspect",
         "type": "object"
       },
+      "InstallRequest": {
+        "additionalProperties": false,
+        "description": "The version to install.",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "version": {
+            "maxLength": 40,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "InstallRequest",
+        "type": "object"
+      },
       "KeyRequest": {
         "description": "A new key.",
         "properties": {
@@ -3792,6 +3965,42 @@
           }
         },
         "title": "LegalRecord",
+        "type": "object"
+      },
+      "Limits": {
+        "additionalProperties": false,
+        "description": "How much one person's apps may ask.",
+        "properties": {
+          "calls_per_minute": {
+            "default": 60,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Calls Per Minute",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "result_chars": {
+            "default": 40000,
+            "maximum": 200000.0,
+            "minimum": 500.0,
+            "title": "Result Chars",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 60,
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "Limits",
         "type": "object"
       },
       "LinkSettings": {
@@ -4710,6 +4919,16 @@
               }
             ],
             "title": "Label"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PersonChange",
@@ -4747,6 +4966,93 @@
           }
         },
         "title": "PersonRequest",
+        "type": "object"
+      },
+      "PersonRules": {
+        "additionalProperties": false,
+        "description": "What holds for one person.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "basic",
+                  "light",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "secrets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          },
+          "tokens_per_day": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Day"
+          },
+          "tokens_per_month": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Month"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "allow",
+                    "block"
+                  ],
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "claude_code",
+                    "codex",
+                    "claude",
+                    "chatgpt",
+                    "copilot"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          }
+        },
+        "title": "PersonRules",
         "type": "object"
       },
       "PiiSettings": {
@@ -5702,6 +6008,42 @@
         "title": "RoleRule",
         "type": "object"
       },
+      "Rules": {
+        "additionalProperties": false,
+        "description": "What a tool or a person changes; what is left out stays as the gateway says.",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "basic",
+                  "light",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "secrets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
+          }
+        },
+        "title": "Rules",
+        "type": "object"
+      },
       "RunAgentInput": {
         "additionalProperties": true,
         "description": "AG-UI's run input.",
@@ -6533,6 +6875,54 @@
         "title": "SettingsPart",
         "type": "object"
       },
+      "SharedTool": {
+        "additionalProperties": false,
+        "description": "What the owner says of a tool.",
+        "properties": {
+          "changes": {
+            "default": false,
+            "title": "Changes",
+            "type": "boolean"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "manager",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          }
+        },
+        "title": "SharedTool",
+        "type": "object"
+      },
+      "Sharing": {
+        "additionalProperties": false,
+        "description": "What an owner saves.",
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "maxItems": 50,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "Sharing",
+        "type": "object"
+      },
       "SkillBody": {
         "description": "A skill: its description, the body of SKILL.md and, optionally, its files.",
         "properties": {
@@ -6633,6 +7023,57 @@
           }
         },
         "title": "SnapshotBody",
+        "type": "object"
+      },
+      "Source": {
+        "additionalProperties": false,
+        "description": "A server or a knowledge base of an application.",
+        "properties": {
+          "application": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Application",
+            "type": "string"
+          },
+          "knowledge": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server"
+          },
+          "tools": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SharedTool"
+            },
+            "maxProperties": 200,
+            "title": "Tools",
+            "type": "object"
+          }
+        },
+        "required": [
+          "application"
+        ],
+        "title": "Source",
         "type": "object"
       },
       "SourceDef": {
@@ -7819,6 +8260,37 @@
         "title": "UntrustedSettings",
         "type": "object"
       },
+      "UpdatesChoice": {
+        "additionalProperties": false,
+        "description": "What an owner chooses about new versions; only the fields given change.",
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "skip": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip"
+          }
+        },
+        "title": "UpdatesChoice",
+        "type": "object"
+      },
       "UrlBody": {
         "description": "A document to fetch by address.",
         "properties": {
@@ -8197,7 +8669,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.20.0"
+    "version": "0.21.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9623,6 +10095,54 @@
         "summary": "Patch Agent",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/ai-use": {
+      "get": {
+        "description": "Who uses which AI, and what the rules hid or refused.\n\nReturns:\n    days, tools, people and groups (requests, tokens, hidden, blocked, last of each), agents\n    (requests, tokens, people, last), hidden (per type).",
+        "operationId": "ai_use_agent_v1_admin_ai_use_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 400,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Ai Use Agent V1 Admin Ai Use Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Use",
+        "tags": [
+          "gateways"
         ]
       }
     },
@@ -11929,9 +12449,375 @@
         ]
       }
     },
+    "/agent/v1/admin/gateways/{gateway_id}/data": {
+      "get": {
+        "description": "What the gateway shares now, who connected which app, and the latest calls.\n\nReturns:\n    on (``EVOKAI_DATA_DOOR``), address, signIn (``key``, ``sso``, or ``local`` in Evokai\n    Desktop: keys only), limits, sources (each with its application's and its own name, the\n    chosen tools, who shared it, whether the caller may change it, and ``problem`` when it\n    gives nothing), tools (as the apps see them), connections, calls (never a text).",
+        "operationId": "data_view_agent_v1_admin_gateways__gateway_id__data_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data View Agent V1 Admin Gateways  Gateway Id  Data Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data View",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/connections/{connection_id}": {
+      "delete": {
+        "description": "Remove an app a person connected (operators): its tokens stop at once.\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: Not a connection of this gateway.",
+        "operationId": "remove_connection_agent_v1_admin_gateways__gateway_id__data_connections__connection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Remove Connection Agent V1 Admin Gateways  Gateway Id  Data Connections  Connection Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Connection",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests": {
+      "get": {
+        "description": "The calls that wait for a yes, and the latest ones decided.\n\nOperators see the values of the calls a manager decides; those a person decides show who and\nwhich tool alone. In Evokai Desktop the person decides both here.\n\nReturns:\n    items: id, person, app, server, tool, confirm, state, createdAt, expiresAt, decidedBy, may\n    (whether the caller decides it), about (what its server says of the tool),\n    host (where the app signed in from; empty with the person's key), known (whether Evokai\n    recognises the app; else its name is the one it gave itself), arguments (name, value: its\n    parts, each a text or how many empty lines or spaces are not drawn, and size for a long\n    one) or null.",
+        "operationId": "data_requests_agent_v1_admin_gateways__gateway_id__data_requests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Requests Agent V1 Admin Gateways  Gateway Id  Data Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Requests",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/confirm": {
+      "post": {
+        "description": "Say yes to a call that waits: it runs now, once, exactly as it was asked (operators).\n\nOnly with a console login: a key cannot confirm.\n\nReturns:\n    state (``done`` or ``failed``); the result goes to the app that asked, not here.",
+        "operationId": "confirm_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Confirm Request Agent V1 Admin Gateways  Gateway Id  Data Requests  Request Id  Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Request",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/requests/{request_id}/refuse": {
+      "post": {
+        "description": "Say no to a call that waits (operators): nothing is done.\n\nReturns:\n    state (``refused``).",
+        "operationId": "refuse_request_agent_v1_admin_gateways__gateway_id__data_requests__request_id__refuse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Refuse Request Agent V1 Admin Gateways  Gateway Id  Data Requests  Request Id  Refuse Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refuse Request",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources": {
+      "get": {
+        "description": "What the caller could share: the servers and knowledge bases of the applications they own.\n\nReturns:\n    applications (whether that module is on: without it there is nothing to share), items:\n    application, name, servers (id, name, description, connector, ``never``: why it can\n    not be shared), knowledge (id, name, title). Nothing for who does not own the gateway.",
+        "operationId": "data_sources_agent_v1_admin_gateways__gateway_id__data_sources_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Sources Agent V1 Admin Gateways  Gateway Id  Data Sources Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Sources",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/agent/v1/admin/gateways/{gateway_id}/data/sources/{application_id}/{server_id}": {
+      "get": {
+        "description": "The tools of a server the caller could share, as it lists them now.\n\nReturns:\n    items (name, description, readOnly, destructive, mutating), and whether it answered.\n\nRaises:\n    NotFound: Not a server of an application the caller owns, or one that is never shared.",
+        "operationId": "data_tools_agent_v1_admin_gateways__gateway_id__data_sources__application_id___server_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "title": "Server Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Data Tools Agent V1 Admin Gateways  Gateway Id  Data Sources  Application Id   Server Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Tools",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
     "/agent/v1/admin/gateways/{gateway_id}/people": {
       "get": {
-        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked.",
+        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for\n    them alone), hides (what their requests hide, tool by tool), computers (with Evokai\n    Desktop).",
         "operationId": "list_people_agent_v1_admin_gateways__gateway_id__people_get",
         "parameters": [
           {
@@ -12083,7 +12969,7 @@
         ]
       },
       "patch": {
-        "description": "Change a person's name or work e-mail (operators); their key stays the same.\n\nReturns:\n    id, label, email.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.",
+        "description": "Change a person's name, work e-mail or rules; their key stays the same.\n\nOperators change the name and the e-mail, owners the rules (a part of the policy).\n\nReturns:\n    id, label, email, rules.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.\n    Forbidden: An operator changing the rules.",
         "operationId": "change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch",
         "parameters": [
           {
@@ -13340,7 +14226,7 @@
     },
     "/agent/v1/admin/mcp-servers": {
       "get": {
-        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items.",
+        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items; ``folders`` are what a mailbox connector lets a workflow watch, else null.",
         "operationId": "list_mcp_agent_v1_admin_mcp_servers_get",
         "responses": {
           "200": {
@@ -15885,6 +16771,85 @@
         ]
       }
     },
+    "/agent/v1/admin/workflow-examples": {
+      "get": {
+        "description": "The examples, with the application's servers that fit each of their needs.\n\nReturns:\n    ``items`` (id, title and description per language, agents, triggers, needs) and ``model``,\n    what an agent that follows the application uses (null: one must be chosen).",
+        "operationId": "list_examples_agent_v1_admin_workflow_examples_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Examples Agent V1 Admin Workflow Examples Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Examples",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflow-examples/{example_id}": {
+      "post": {
+        "description": "Create an example's agents and its workflow, turned off.\n\nNames already taken get a number. Nothing is created when something is missing.\n\nReturns:\n    ``name`` (the workflow) and ``agents`` (their names).\n\nRaises:\n    NotFound: No such example.\n    BadRequest: A need without a server that fits (``needs_server``), or no model to use\n        (``needs_model``).",
+        "operationId": "create_from_example_agent_v1_admin_workflow_examples__example_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "example_id",
+            "required": true,
+            "schema": {
+              "title": "Example Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromExampleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create From Example Agent V1 Admin Workflow Examples  Example Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create From Example",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/agent/v1/admin/workflows": {
       "get": {
         "description": "The application's workflows, with their runs of the last 30 days per status.\n\nReturns:\n    ``items``, ``pendingApprovals``, ``notifyAllowed`` (whether notify steps can run here).",
@@ -16029,6 +16994,61 @@
           }
         },
         "summary": "Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/admin/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do; nothing is decided or kept.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "preview_decision_agent_v1_admin_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Decision Agent V1 Admin Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Decision",
         "tags": [
           "workflows"
         ]
@@ -17682,7 +18702,7 @@
     },
     "/agent/v1/console/sso": {
       "get": {
-        "description": "Whether the console offers single sign-on (for the sign-in page; no login needed).\n\nReturns:\n    enabled and the button's label.",
+        "description": "Whether the console offers single sign-on (for the sign-in page; no login needed).\n\nReturns:\n    enabled, the button's label, and whether this is Evokai Desktop (nothing to type there:\n    the program signs its person in).",
         "operationId": "sso_info_agent_v1_console_sso_get",
         "responses": {
           "200": {
@@ -18386,6 +19406,116 @@
         "summary": "Preview System Settings",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/agent/v1/console/updates": {
+      "get": {
+        "description": "The running version and the newer ones (deployment owners). Reads what the last check found.\n\nReturns:\n    available, current, check, releases, latest, skipped, notice, guide, install.",
+        "operationId": "get_updates_agent_v1_console_updates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Updates Agent V1 Console Updates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Updates",
+        "tags": [
+          "updates"
+        ]
+      },
+      "put": {
+        "description": "Turn the check on or off, or skip a version (deployment owners), with an audit row.\n\nReturns:\n    The same as ``GET``.\n\nRaises:\n    Conflict: ``EVOKAI_UPDATE_CHECK`` sets the check (``update_check_pinned``).\n    BadRequest: ``skip`` is not a version (``version``).",
+        "operationId": "put_updates_agent_v1_console_updates_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatesChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Updates Agent V1 Console Updates Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Updates",
+        "tags": [
+          "updates"
+        ]
+      }
+    },
+    "/agent/v1/console/updates/install": {
+      "post": {
+        "description": "Ask the updater to install a newer release (deployment owners), with an audit row.\n\nThe updater checks the version again on its own, copies the database, replaces the service and\nputs the old version back if the new one does not answer.\n\nReturns:\n    The same as ``GET``, with the update in ``install.update``.\n\nRaises:\n    NotFound: No updater on this install (``updates_not_installable``).\n    BadRequest: No confirmation (``confirm_required``) or not a newer release the last check\n        found (``unknown_version``).\n    Conflict: The updater cannot update now (``update_not_ready``).\n    AppError: The request could not be written (503 ``updater_unreachable``).",
+        "operationId": "install_update_agent_v1_console_updates_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Install Update Agent V1 Console Updates Install Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Update",
+        "tags": [
+          "updates"
         ]
       }
     },
@@ -20711,6 +21841,61 @@
           }
         },
         "summary": "Server Decide",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/agent/v1/workflows/approvals/{approval_id}/preview": {
+      "post": {
+        "description": "What approving with this correction would do, for the application's own interface.\n\nReturns:\n    ``question``, ``summary``, ``details`` and ``changes``.",
+        "operationId": "server_preview_agent_v1_workflows_approvals__approval_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionPreviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Server Preview Agent V1 Workflows Approvals  Approval Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Server Preview",
         "tags": [
           "workflows"
         ]

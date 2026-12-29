@@ -30,6 +30,7 @@ SSE and Codex's WebSocket events). A surface in another format refuses instead.
 
 from __future__ import annotations
 
+import asyncio
 import bisect
 import hashlib
 import hmac
@@ -39,10 +40,12 @@ import zlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from evokai.gateway import scan
+from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.guard import pii
+from evokai.guard.detector import PiiDetector
 
 HEX = 8
 """Hex characters of the hash in a placeholder (32 bits: a collision between two values of one
@@ -89,6 +92,8 @@ class Masker:
     """Placeholder to value (memory only)."""
     kinds: dict[str, str] = field(default_factory=dict)
     """Placeholder to the kind of its value (rule or type)."""
+    level: Level | None = None
+    """The ``light`` or ``strong`` level, when the policy has one (it finds the personal data)."""
     _by_value: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def token(self, kind: str, value: str) -> str:
@@ -103,7 +108,7 @@ class Masker:
         digest = hmac.new(
             self.plan.key, f"{kind}:{value}".encode("utf-8", "surrogatepass"), hashlib.sha256
         ).hexdigest()
-        label = pii._LABELS.get(kind) or kind.upper()
+        label = pii._LABELS.get(kind) or pii.EXTRA_LABELS.get(kind) or kind.upper()
         tok = f"[{label}_{digest[:HEX]}]"
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
@@ -120,7 +125,31 @@ class Masker:
         """
         return dict(Counter(self.kinds.values()))
 
-    def texts(self, texts: list[str]) -> list[str]:
+    def _levelled(self, text: str, name: str, level: Level) -> str:
+        """Mask one text at a level: its secrets, then the personal data outside them.
+
+        Returns:
+            The text.
+        """
+        spans = [(s.start, s.end, s.type) for s in level.spans(text, name)]
+        if self.plan.secrets:
+            data = text.encode("utf-8", "surrogatepass")
+            hard = scan.spans(data, secrets=True, known=self.plan.known)
+            if hard:
+                at = scan._offsets(data, [x for a, b, _ in hard for x in (a, b)])
+                hard = [(at[a], at[b], kind) for a, b, kind in hard]
+                spans = [s for s in spans if all(s[1] <= a or s[0] >= b for a, b, _ in hard)]
+                spans = sorted([*spans, *hard])
+        if not spans:
+            return text
+        parts: list[str] = []
+        pos = 0
+        for start, end, kind in spans:
+            parts += [text[pos:start], self.token(kind, text[start:end])]
+            pos = end
+        return "".join([*parts, text[pos:]])
+
+    def texts(self, texts: list[str], names: list[str] | None = None) -> list[str]:
         """Mask many texts with one scan of their bytes (joined by a separator).
 
         A match that runs across the separator (a private key without its end line) is dropped
@@ -132,6 +161,9 @@ class Masker:
         """
         if not texts:
             return []
+        if self.level is not None:
+            named = names or [""] * len(texts)
+            return [self._levelled(t, n, self.level) for t, n in zip(texts, named, strict=True)]
         p = self.plan
         encoded = [t.encode("utf-8", "surrogatepass") for t in texts]
         again = {i for i, e in enumerate(encoded) if b"\\" in e}
@@ -232,6 +264,8 @@ class _Texts:
 
     def __init__(self) -> None:
         self.refs: list[tuple[Any, Any]] = []
+        self.names: list[str] = []
+        """Beside each ref, the name of the tool argument it is the value of."""
         self.keys: list[tuple[dict[str, Any], str]] = []
         """Object keys: renamed when masked (after the values, before the groups are written)."""
         self.groups: list[tuple[int, int, int, int, Callable[[], None]]] = []
@@ -240,12 +274,13 @@ class _Texts:
         self.unread: Counter[str] = Counter()
         """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
-    def add(self, obj: Any, key: Any) -> None:
+    def add(self, obj: Any, key: Any, name: str = "", *, always: bool = False) -> None:
+        """Take a string or a number. ``always``: also one that says it is a data URL."""
         value = obj[key]
-        if isinstance(value, str) and value and not _binary(value):
+        text = isinstance(value, str) and value and (always or not _binary(value))
+        if text or (isinstance(value, int) and not isinstance(value, bool)):
             self.refs.append((obj, key))
-        elif isinstance(value, int) and not isinstance(value, bool):
-            self.refs.append((obj, key))
+            self.names.append(name)
 
     def walk(self, value: Any, where: str = "", *, free: bool = False) -> None:
         """Every string inside a JSON value: content blocks and items, tool call arguments.
@@ -280,7 +315,7 @@ class _Texts:
                 elif isinstance(v, dict | list):
                     self.walk(v, where, free=free or k in _ARGUMENTS)
                 else:
-                    self.add(value, k)
+                    self.add(value, k, k if free else "")
         elif isinstance(value, list):
             for i, v in enumerate(value):
                 if isinstance(v, dict | list):
@@ -316,6 +351,14 @@ class _Texts:
         """
         return [str(obj[key]) for obj, key in self.refs] + [k for _, k in self.keys]
 
+    def labels(self) -> list[str]:
+        """The argument name of each of :meth:`texts` (empty for the others).
+
+        Returns:
+            The names, in the same order.
+        """
+        return [*self.names, *("" for _ in self.keys)]
+
     def mask(self, masker: Masker) -> bool:
         """Mask every string found and write the changed ones back.
 
@@ -325,7 +368,7 @@ class _Texts:
         if not self.refs and not self.keys:
             return False
         old = self.texts()
-        new = masker.texts(old)
+        new = masker.texts(old, self.labels())
         n = len(self.refs)
         changed: set[int] = set()
         for i, ((obj, key), a, b) in enumerate(zip(self.refs, old[:n], new[:n], strict=True)):
@@ -396,11 +439,11 @@ def _strip_anthropic(message: dict[str, Any]) -> bool:
     return False
 
 
-def anthropic_body(body: dict[str, Any], masker: Masker) -> bool:
-    """Mask an Anthropic Messages request in place (and take the notices out of its history).
+def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
+    """The texts of an Anthropic Messages request, its history without the notices.
 
     Returns:
-        Whether it changed.
+        The texts, and whether a notice was taken out.
     """
     found = _Texts()
     stripped = False
@@ -415,7 +458,7 @@ def anthropic_body(body: dict[str, Any], masker: Masker) -> bool:
         if m.get("role") == "assistant":
             stripped = _strip_anthropic(m) or stripped
         found.walk(m)
-    return found.mask(masker) or stripped
+    return found, stripped
 
 
 _PARTS = ("input_text", "output_text", "text")
@@ -439,11 +482,11 @@ def _strip_responses(item: dict[str, Any]) -> bool:
     return False
 
 
-def responses_body(body: dict[str, Any], masker: Masker) -> bool:
-    """Mask an OpenAI Responses request in place (and take the notices out of its history).
+def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
+    """The texts of an OpenAI Responses request, its history without the notices.
 
     Returns:
-        Whether it changed.
+        The texts, and whether a notice was taken out.
     """
     found = _Texts()
     stripped = False
@@ -459,7 +502,7 @@ def responses_body(body: dict[str, Any], masker: Masker) -> bool:
         if it.get("type") in (None, "message") and it.get("role") == "assistant":
             stripped = _strip_responses(it) or stripped
         found.walk(it)
-    return found.mask(masker) or stripped
+    return found, stripped
 
 
 @dataclass
@@ -470,10 +513,12 @@ class Masked:
     """The new body, or None when nothing changed (the original bytes go)."""
     values: dict[str, str]
     counts: dict[str, int]
+    unchecked: bool = False
+    """A text could not be read and the policy holds it: the request must not go."""
 
 
 def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
-    """Mask a parsed request of a known format (``anthropic`` or ``responses``).
+    """Mask a parsed request of a known format (``FORMATS``).
 
     The body is changed in place.
 
@@ -481,8 +526,83 @@ def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
         The new bytes (when changed) and the placeholders' values.
     """
     masker = Masker(plan)
-    changed = (anthropic_body if kind == "anthropic" else responses_body)(body, masker)
+    found, stripped = FORMATS[kind].texts(body)
+    changed = found.mask(masker) or stripped
     data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode() if changed else None
+    return Masked(data, masker.values, masker.counts())
+
+
+async def mask(
+    kind: str, body: dict[str, Any], plan: Plan, level: Level | None, detector: PiiDetector
+) -> Masked:
+    """:func:`mask_request` at a level: the whole request is read first, then masked.
+
+    A name the last message introduces is hidden in the history too, so the provider's cached
+    prefix is lost once, on the request that introduces it.
+
+    Args:
+        kind: The request's format (``FORMATS``).
+        body: The parsed request, changed in place.
+        plan: What the policy masks.
+        level: The level of the request (None: identifiers with a checkable format only).
+        detector: The deployment's local model.
+
+    Returns:
+        The new bytes (when changed) and the placeholders' values.
+    """
+    if level is None:
+        return mask_request(kind, body, plan)
+    found, stripped = FORMATS[kind].texts(body)
+    return await _masked(found, body, plan, level, detector, stripped=stripped)
+
+
+async def mask_text(
+    text: str, plan: Plan, level: Level | None, detector: PiiDetector
+) -> tuple[str, Masked]:
+    """Mask one text, all of it: nothing it says of itself (``data:``) leaves it as it is.
+
+    Args:
+        text: The text (a tool's result).
+        plan: What the policy masks.
+        level: The level of the request (None: identifiers with a checkable format only).
+        detector: The deployment's local model.
+
+    Returns:
+        The text to send, and what was hidden.
+    """
+    body = {"text": text}
+    found = _Texts()
+    found.add(body, "text", always=True)
+    if level is None:
+        masker = Masker(plan)
+        found.mask(masker)
+        return body["text"], Masked(None, masker.values, masker.counts())
+    done = await _masked(found, body, plan, level, detector)
+    return body["text"], done
+
+
+async def _masked(
+    found: _Texts,
+    body: dict[str, Any],
+    plan: Plan,
+    level: Level,
+    detector: PiiDetector,
+    *,
+    stripped: bool = False,
+) -> Masked:
+    texts = found.texts()
+    await level.learn(texts, detector, found.labels())
+    if level.unchecked:
+        return Masked(None, {}, {}, unchecked=True)
+    masker = Masker(plan, level=level)
+
+    def write() -> bytes | None:
+        if not (found.mask(masker) or stripped):
+            return None
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+
+    long = sum(len(t) for t in texts) > THREAD_CHARS
+    data = await asyncio.to_thread(write) if long else write()
     return Masked(data, masker.values, masker.counts())
 
 
@@ -864,6 +984,19 @@ class ResponsesEvents:
         return new
 
 
+class _ResponsesStream:
+    """:class:`ResponsesEvents` on an SSE stream."""
+
+    def __init__(self, restore: Restore) -> None:
+        self.events = ResponsesEvents(restore)
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        events = self.events.event(payload)
+        if events is None:
+            return raw
+        return b"".join(_sse(e.get("type") if name else None, e) for e in events)
+
+
 def restore_response(data: Any, restore_: Restore) -> Any:
     """Put the values back in an OpenAI Responses answer (not streamed).
 
@@ -883,6 +1016,32 @@ def restore_response(data: Any, restore_: Restore) -> Any:
     return data
 
 
+class Events(Protocol):
+    """A stream's events with the values back."""
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        """What goes out for one event (``payload`` is None when its data is not JSON)."""
+        ...
+
+
+@dataclass(frozen=True)
+class Format:
+    """A request format masking knows: where its texts are, and its answers."""
+
+    texts: Callable[[dict[str, Any]], tuple[_Texts, bool]]
+    """The texts of a request, and whether a notice was taken out of its history."""
+    events: Callable[[Restore], Events]
+    whole: Callable[[Any, Restore], Any]
+    """An answer that is not streamed, with the values back."""
+
+
+FORMATS: dict[str, Format] = {
+    "anthropic": Format(_anthropic_texts, AnthropicEvents, restore_message),
+    "responses": Format(_responses_texts, _ResponsesStream, restore_response),
+}
+"""The chat apps' formats are added by ``evokai.gateway.chat_formats``."""
+
+
 # Answers as bytes
 
 
@@ -893,7 +1052,7 @@ class Transform:
         """Start.
 
         Args:
-            kind: ``anthropic`` or ``responses``.
+            kind: The answer's format (``FORMATS``).
             restore: The placeholders and the notice.
             sse: A stream of events, else a JSON body.
             encoding: ``gzip`` or ``deflate``: the provider's bytes are decompressed first (the
@@ -909,8 +1068,7 @@ class Transform:
             self._inflate = zlib.decompressobj()
         self._buf = b""
         self._too_long = False
-        self.anthropic = AnthropicEvents(restore) if kind == "anthropic" else None
-        self.responses = None if kind == "anthropic" else ResponsesEvents(restore)
+        self.events = FORMATS[kind].events(restore)
 
     @property
     def decompresses(self) -> bool:
@@ -964,11 +1122,7 @@ class Transform:
             except ValueError:
                 self.r.ended()
                 return body
-            fixed = (
-                restore_message(data, self.r)
-                if self.kind == "anthropic"
-                else restore_response(data, self.r)
-            )
+            fixed = FORMATS[self.kind].whole(data, self.r)
             self.r.ended()
             return json.dumps(fixed, ensure_ascii=False, separators=(",", ":")).encode()
         self._buf += tail
@@ -979,14 +1133,7 @@ class Transform:
 
     def _event(self, raw: bytes) -> bytes:
         name, payload = _sse_data(raw)
-        if payload is None:
-            return raw
-        if self.anthropic is not None:
-            return self.anthropic.event(name, payload, raw)
-        events = self.responses.event(payload) if self.responses is not None else None
-        if events is None:
-            return raw
-        return b"".join(_sse(e.get("type") if name else None, e) for e in events)
+        return self.events.event(name, payload, raw)
 
 
 def transform(kind: str, restore_: Restore, content_type: str, encoding: str) -> Transform | None:
@@ -1048,15 +1195,6 @@ class SocketRestore:
         if not events:
             return None
         return json.dumps(events[-1], ensure_ascii=False, separators=(",", ":")).encode()
-
-
-def notice_items(counts: dict[str, int]) -> str:
-    """The kinds and counts of a notice (``2 email, 1 aws_access_key``).
-
-    Returns:
-        The text.
-    """
-    return ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
 
 
 def notice_line(text: str) -> str:

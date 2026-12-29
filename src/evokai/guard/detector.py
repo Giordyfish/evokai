@@ -274,6 +274,12 @@ class PiiDetector:
         self._loader, self._backend, self._error = loader, None, None
         self._cache.clear()
 
+    def point_at(self, model: str | None) -> None:
+        """Use another model's folder from now on, or none (its memory is freed)."""
+        with self._lock:
+            self.model, self._backend, self._error = model, None, None
+        self._cache.clear()
+
     def _problem(self) -> str | None:
         if self._loader is not None:
             return None

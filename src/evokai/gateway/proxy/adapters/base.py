@@ -182,6 +182,17 @@ class Adapter:
     masks: ClassVar[str] = ""
     """The request format ``gateway.action: mask`` can mask and restore (``anthropic``,
     ``responses``); empty: this surface refuses instead."""
+    hides: ClassVar[str] = ""
+    """The format a proxy that keeps the values between requests can mask as well (Evokai
+    Desktop, ``evokai.gateway.chat_formats``)."""
+
+    def hides_as(self, req: Request) -> str:  # ruff: ignore[unused-method-argument] (most surfaces have one format)
+        """``hides`` for this request.
+
+        Returns:
+            The format, or an empty text.
+        """
+        return self.hides
 
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.

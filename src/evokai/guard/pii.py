@@ -596,8 +596,16 @@ def mask(
     types: frozenset[str] | set[str] | None = None,
     declared: Sequence[Identifier] | None = None,
     allow: frozenset[str] | set[str] | None = None,
+    keep: frozenset[str] = frozenset(),
 ) -> str:
     """Replace identifiers with their type, for good (allowed types are left as written).
+
+    Args:
+        text: The text.
+        types: The types to look for (None: every one).
+        declared: The application's own identifiers.
+        allow: Types left as written.
+        keep: Values left as written, lower case (an office's address the configuration names).
 
     Returns:
         The masked text.
@@ -605,6 +613,8 @@ def mask(
     identifiers = known() if declared is None else declared
     labels = _labels(identifiers)
     spans = find(text, types, identifiers, allow)
+    if keep:
+        spans = [s for s in spans if s.value.lower() not in keep]
     return _replace(text, spans, lambda s: f"[{labels[s.type]}]")
 
 

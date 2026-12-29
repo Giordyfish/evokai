@@ -63,6 +63,15 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_CONSOLE_SESSION_TTL` | `1800` | Lifetime of a console login, seconds |
 | `EVOKAI_OPERATOR_KEY` | none | Deployment-wide key: creates applications and logs in to the console over all of them |
 | `EVOKAI_BUILD_COMMIT` | set by the image | The commit shown on the console's health page |
+| `EVOKAI_UPDATE_CHECK` | unset | Look for a new version of Evokai every few hours and show it to the owners in Administration, Health. Set, it pins the choice; unset, an owner switches it there (on until then) ([new versions](deployment.md#new-versions)) |
+| `EVOKAI_UPDATE_RELEASES_URL` | GitHub's list of the releases | A mirror of the release list, in the same format |
+| `EVOKAI_UPDATES_DIR` | none | The folder shared with the updater: owners can then update from the console (set by `docker-compose.updates.yml`) |
+| `EVOKAI_UPDATER_FLAVOUR` | empty | Read by `evokai updater` only, as the next ones: the image to install, empty (lite), `voice` or `full` |
+| `EVOKAI_UPDATER_IMAGE` | `ghcr.io/giordyfish/evokai` | The repository of the images, without a tag: a mirror that keeps the digests and the signatures |
+| `EVOKAI_UPDATER_SIGNATURE` | `required` | `off` installs images whose signature is not checked: only for images you build yourself |
+| `EVOKAI_UPDATER_TIMEOUT_SECONDS` | `600` | How long the new version may take to migrate the database and answer before the old one is put back (30 to 7200) |
+| `EVOKAI_UPDATER_PROJECT` / `_SERVICE` | the Compose project / `evokai` | The Compose project and service to update |
+| `EVOKAI_UPDATER_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket inside the updater |
 | `EVOKAI_STATE_DIR` | none | A private, persistent directory for generated keys (`keys.json`): signing, encryption and operator keys are created on the first start when the environment does not give them ([quick start](quickstart.md)) |
 | `EVOKAI_AUTO_MIGRATE` | `false` | Apply the migrations when `serve` starts (as the URL's user; on Postgres the schema is created if missing) |
 | `EVOKAI_PUBLIC_URL` | `http://localhost:{port}{base}` | Where people reach the API, for the first-start message; also the base of the OAuth redirect URI of [connections](connectors/connections.md) (`/v1/oauth/callback`) and of the [channel](channels/README.md) endpoints |
@@ -127,6 +136,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_CODE_SESSION_COOLDOWN_SECONDS` | `600` | Azure sessions: the pool's cooldown. When the pool is full, the person's own least recently used kept session within it is ended to make room ([code](code.md#azure-container-apps-sessions)) |
 | `EVOKAI_FILE_LINK_TTL` | `300` | Seconds a download link of a file the agent made stays valid ([code](code.md#files-for-the-person)) |
 | `EVOKAI_SECURITY_EVENT_TTL_DAYS` | `180` | Security events are deleted after this many days unless the application sets `security_event_ttl_days` |
+| `EVOKAI_DATA_DOOR` | `true` | People's own AI apps may use what a gateway shares, at `{base}/mcp/data` ([company data](data-door.md)). Nothing is served until a gateway shares something; `false` turns it off for the deployment |
 | `EVOKAI_GATEWAY_ANTHROPIC_URL` | `https://api.anthropic.com` | Where a [gateway](gateway.md) forwards Anthropic Messages requests |
 | `EVOKAI_GATEWAY_CHATGPT_URL` | `https://chatgpt.com/backend-api/codex` | Where a gateway forwards Codex's requests made with a ChatGPT login |
 | `EVOKAI_GATEWAY_OPENAI_URL` | `https://api.openai.com/v1` | Where a gateway forwards Codex's requests made with an OpenAI API key |
