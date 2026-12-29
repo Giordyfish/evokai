@@ -1035,7 +1035,7 @@ export const it: Messages = {
   'sec.pii.t.location': 'Coordinate',
   'sec.pii.t.username': 'Nomi utente',
   'sec.pii.t.customer_code': 'Codici cliente',
-  'sec.pii.t.sensitive': 'Salute, religione, politica, sindacato',
+  'sec.pii.t.sensitive': 'Salute, religione, politica, sindacato (la maggior parte sfugge)',
   'sec.pii.t.place': 'Città e luoghi',
   'sec.pii.t.attribute': 'Età e genere',
   'sec.pii.t.organization': 'Aziende',
