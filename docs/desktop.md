@@ -13,7 +13,7 @@ there the server decides them, and [the computer follows](#in-a-company).
 | System | In a terminal (no warnings) | Or download |
 | --- | --- | --- |
 | Linux (x86-64, ARM) | `curl -fsSL https://github.com/Giordyfish/evokai/releases/latest/download/install.sh \| sh` | AppImage, `.deb`, `.rpm` |
-| macOS 11 or newer (Apple, Intel) | the same command | `.dmg` |
+| macOS 14 or newer, Apple processor (not Intel) | the same command | `.dmg` |
 | Windows 10 or 11 (64-bit) | `irm https://github.com/Giordyfish/evokai/releases/latest/download/install.ps1 \| iex` | `-setup.exe` |
 
 Everything is on the [releases page](https://github.com/Giordyfish/evokai/releases/latest), with the checksums. It

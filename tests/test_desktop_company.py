@@ -19,7 +19,7 @@ from tests.test_desktop_service import MAIL, Desk, desk  # ruff: ignore[unused-i
 from tests.test_gateway import Gate, Upstream, _gateway
 
 URL = "https://ai.acme.example/agent"
-KEY = "evk_gw_0123456789ab_acme"
+KEY = "evk_gw_0123456789ab_acme"  # gitleaks:allow (a fake key of the tests)
 SECRET = "AKIA" + "IOSFODNN7EXAMPLE"
 
 

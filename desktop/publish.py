@@ -51,7 +51,7 @@ def gather(name: str, out: Path) -> None:
 
 def index(version: str, folder: Path) -> None:
     platforms = {}
-    systems = ("linux-x86_64", "linux-aarch64", "windows-x86_64", "darwin-aarch64", "darwin-x86_64")
+    systems = ("linux-x86_64", "linux-aarch64", "windows-x86_64", "darwin-aarch64")
     for name in systems:
         for _, target, key in KINDS[name.split("-")[0]]:
             file = folder / f"evokai-desktop-{target.format(name=name)}"

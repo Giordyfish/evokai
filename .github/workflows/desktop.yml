@@ -45,8 +45,8 @@ jobs:
           - {name: linux-x86_64, runner: ubuntu-22.04, bundles: "deb,rpm,appimage"}
           - {name: linux-aarch64, runner: ubuntu-22.04-arm, bundles: "deb,rpm,appimage"}
           - {name: windows-x86_64, runner: windows-latest, bundles: nsis}
+          # No Intel: the library that finds names in a text (onnxruntime) is no longer made for those Macs.
           - {name: darwin-aarch64, runner: macos-15, bundles: "app,dmg"}
-          - {name: darwin-x86_64, runner: macos-15-intel, bundles: "app,dmg"}
     defaults:
       run:
         shell: bash

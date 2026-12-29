@@ -22,6 +22,7 @@ main() {
   esac
   # A shell under Rosetta says x86_64 on an Apple processor.
   if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then processor=aarch64; fi
+  [ "$system-$processor" != darwin-x86_64 ] || [ "${1:-}" = --remove ] || fail "there is no installer for a Mac with an Intel processor"
   if [ "${1:-}" = --remove ]; then remove_$system; return; fi
 
   tmp=$(mktemp -d)

@@ -75,7 +75,8 @@ async def test_the_person_s_own_name_is_left_as_written() -> None:
 
 
 async def test_secrets_and_identifiers_are_still_hidden_at_a_level() -> None:
-    out = await masked(body(f"key AKIAABCDEFGHIJKLMNOP mail {EMAIL}, dear Olivia Marsh"), of())
+    key = "AKIAABCDEFGHIJKLMNOP"  # gitleaks:allow (a fake key of the tests)
+    out = await masked(body(f"key {key} mail {EMAIL}, dear Olivia Marsh"), of())
     assert "AKIA" not in out and EMAIL not in out and "Olivia" not in out
 
 
@@ -178,7 +179,8 @@ async def test_the_door_hides_a_name_and_gives_it_back(gate: Gate) -> None:
 
 async def test_a_level_in_monitor_counts_and_changes_nothing(gate: Gate) -> None:
     await gate.policy({**LIGHT, "modes": {"input.secrets": "enforce"}})
-    await gate.send(message("dear Olivia Marsh, the key is AKIAABCDEFGHIJKLMNOP"))
+    key = "AKIAABCDEFGHIJKLMNOP"  # gitleaks:allow (a fake key of the tests)
+    await gate.send(message(f"dear Olivia Marsh, the key is {key}"))
     sent = gate.up.bodies[-1].decode()
     assert "Olivia Marsh" in sent and "AKIA" not in sent
 
