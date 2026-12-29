@@ -167,6 +167,15 @@ async function show(from: number, dir: Direction): Promise<void> {
   emit()
 }
 
+/** Points at the step's place again when the page drew it anew (or it was the page before's, with the same mark). */
+export function follow(): void {
+  if (!run || run.moving || !run.target || run.target.isConnected) return
+  const el = placeOf(run.steps[run.index]!.target)
+  if (!el) return
+  run = { ...run, target: el }
+  emit()
+}
+
 function end(): void {
   seq++
   run = null
