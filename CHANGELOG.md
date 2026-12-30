@@ -49,6 +49,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - The dependencies are up to date: fastapi 0.170, uvicorn 0.58, pipecat 1.19, pypdf 7.4, mitmproxy 12.3.2 and others, the
   console's fonts and the desktop's zstd.
 - Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.
+- The console's theme is a sun or a moon at the foot of the menu, one click away. *Preferences* is now *Look and language* and
+  opens from there too, no longer from the account's menu, which keeps the account and the way out. In Evokai Desktop
+  *Settings* is now *Status and modules*, what it holds. The addresses are the same, and *Go to* still finds the old names.
 
 ### Fixed
 

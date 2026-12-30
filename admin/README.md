@@ -28,7 +28,7 @@ own.
 ## Languages
 
 The console speaks English and Italian. It follows the browser (any `it*` language is Italian, anything else
-English) until the person picks a language in Preferences (`#/preferences`, from the signed-in identity at the
+English) until the person picks a language in **Look and language** (`#/preferences`, at the
 bottom of the sidebar or from «Go to»), or with the EN / IT choice on the sign-in page. Dates, numbers, shares and
 relative times follow the same language; the date order and the 12 or 24 hour clock can be chosen too.
 
@@ -51,7 +51,7 @@ sticky «Unsaved changes» bar with Save and Discard, marks nothing by itself (p
 `Panel`), and asks before the person leaves the page: a link, the application switcher, Back, Go to, signing out, or
 closing the tab. Navigation the console does after an action (`go` in `src/state.ts`) is never held.
 
-## Preferences
+## Look and language
 
 `src/prefs.ts` holds the signed-in person's preferences: language, date and time format, theme, density, reduced
 motion, the mascot (animated, still, hidden), text size, stronger contrast, always-visible focus and underlined links.

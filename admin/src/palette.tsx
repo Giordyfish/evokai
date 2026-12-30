@@ -17,10 +17,10 @@ import { appHref, go } from './state'
 import { Modal } from './ui'
 import { whenLeaving } from './unsaved'
 
-/** A row of the list: what it reads, where it opens, its kind and where it lives. */
-type Row = { key: string; label: string; detail: string; href: string; kind: string; where: string | null }
+/** A row of the list: what it reads, where it opens, its kind, where it lives and other words that find it. */
+type Row = { key: string; label: string; detail: string; href: string; kind: string; where: string | null; words?: string }
 
-/** The sections of Preferences the palette can open directly. */
+/** The sections of «Look and language» the palette can open directly. */
 const PREF_SECTIONS = (): Array<[string, string]> => [
   ['language', t('prefs.language')],
   ['appearance', t('prefs.appearance')],
@@ -46,7 +46,7 @@ function pages(apps: ConsoleApplication[], me: ConsoleMe): Row[] {
     ...(moduleOn(me, 'gateway') && proxyReader(me) ? [page(t('page.proxy'), '#/proxy')] : []),
     page(t('page.health'), '#/health'),
     ...(me.deploymentOwner ? [page(t('page.modules'), '#/modules')] : []),
-    page(t('page.preferences'), '#/preferences'),
+    { ...page(t('page.preferences'), '#/preferences'), words: t('prefs.words') },
     ...PREF_SECTIONS().map(([k, l]) => page(`${t('page.preferences')}: ${l}`, `#/preferences?s=${k}`)),
     ...apps.flatMap((a) => [
       page(a.name, appHref(a.slug), null, t('shell.kindApplication')),
@@ -78,7 +78,7 @@ const matching = (rows: Row[], q: string): Row[] => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return rows
   return rows.filter((r) => {
-    const text = `${r.label} ${r.where ?? ''}`.toLowerCase()
+    const text = `${r.label} ${r.where ?? ''} ${r.words ?? ''}`.toLowerCase()
     return words.every((w) => text.includes(w))
   })
 }
