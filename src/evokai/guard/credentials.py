@@ -59,7 +59,7 @@ _PLACE = frozenset(
 """Around ``pin``: a postal code."""
 
 _HEADER = re.compile(
-    r"(?im)^(\s*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]*(?:key|token|secret))\s*:\s*)"
+    r"(?im)^([^\S\n]*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]*(?:key|token|secret))\s*:\s*)"
     r"\S.*$"
 )
 _QUOTED_HEADER = re.compile(_HEADER.pattern.replace(r"\S.*$", r"[^\s\"][^\"\r\n]*"))

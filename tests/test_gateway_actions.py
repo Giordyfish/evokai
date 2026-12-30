@@ -357,7 +357,7 @@ def test_a_password_and_a_foreign_link_leave_the_answer() -> None:
     )
     events = through("anthropic", raw, watch)
     said = "".join(e["delta"]["text"] for e in events if "delta" in e)
-    assert key not in said and "evil.test" not in said and "a.example.com" in said
+    assert key not in said and "evil.test" not in said and "[docs](https://a.example.com)" in said
     assert said.startswith("the key is ") and "this" in said
     assert {(c, a) for c, _, a in notes.rows} == {
         ("output.secrets", "removed"),
