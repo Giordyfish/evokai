@@ -43,6 +43,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- A text made of tens of thousands of blank lines, dashes or equals signs could keep the guard busy for many seconds, and the
+  service with it. The patterns that read such texts now take a time that grows with the length only.
 - GitHub Copilot's requests over a WebSocket are refused by the proxy instead of passing unread: the editor asks over
   HTTP, which is read.
 - A gateway with a data protection profile judged GitHub Copilot as a service of Amazon in Europe. Its place is not

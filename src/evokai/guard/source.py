@@ -46,6 +46,12 @@ _TYPES = (
     rf"[&*]?(?:{_MODULE}(?:{_WRAP})[\[<])*{_MODULE}(?:{_TYPE})(?:[|,](?:{_TYPE}|{_LITERAL}))*"
     r"[\]>]*(?:\[\])?\??"
 )
+_TYPES_ONCE = (
+    rf"[&*]?(?:{_MODULE}(?:{_WRAP})[\[<])*{_MODULE}(?:{_TYPE})\b(?:[|,](?:{_TYPE}|{_LITERAL})\b)*+"
+    r"[\]>]*(?:\[\])?\??"
+)
+"""The same, read in one way only: in ``_LINE`` it is repeated, and «str|str|str...» could otherwise
+be divided in so many ways that a line made for it would never end."""
 _EXPRESSION = (
     # self.password, settings.database.password
     rf"(?:(?:{_HOLDER})(?:\??\.[A-Za-z_]{{1,40}})?\??\.(?i:{_NAME})"
@@ -65,19 +71,61 @@ _VALUE = re.compile(rf"=?(?:{_LITERALS}|{_EXPRESSION})(?:{_CLOSED}|{_NEXT})", re
 _ANNOTATION = re.compile(rf"{_TYPES}(?:={_LITERALS})?(?:{_CLOSED}|{_NEXT})", re.ASCII)
 _BARE = re.compile(rf"((?i:{_NAME}))([,)]?)(?:{_CLOSED}|(?<=,)[A-Za-z_]\w{{0,60}}=.*)", re.ASCII)
 _RUN = re.compile(rf"[^\s\"']{{0,{LONGEST + 1}}}")
-_ESCAPED = re.compile(r"\\+[nrt]|\\+\Z")
-"""Where a line ends in a text read with its escapes, or a quote after it is one."""
 _CLOSING = re.compile(r"\"\s*(?:[,}\]]|\Z)")
 """The end of a JSON text the line is in."""
 _LINE = re.compile(
-    rf"(?:{_TYPES}(?:\s?\|\s?(?:{_TYPES}|{_LITERALS}))*(?:\s?=\s?(?:{_LITERALS}|{_EXPRESSION}))?"
+    rf"(?:{_TYPES_ONCE}(?:\s?\|\s?(?:{_TYPES_ONCE}|{_LITERALS}))*(?:\s?=\s?(?:{_LITERALS}|{_EXPRESSION}))?"
     rf"|{_LITERALS}|{_EXPRESSION})"
     rf"\s?{_CLOSED}(?:\s?->\s?[A-Za-z_\[\]., |]{{1,80}}{_CLOSED})?\s*\{{?",
     re.ASCII,
 )
 _WORD = re.compile(rf"\W*(?:{_LITERAL}|{_TYPE})\W*")
 _ATTRIBUTE = re.compile(r"\b(?:self|this|cls)\.\w{1,60}\s?=\s?\Z", re.ASCII)
-_KEYWORD = re.compile(r"\s*\w+\s?=\s?", re.ASCII)
+
+
+def _line_end(text: str) -> int:
+    """Where a line ends in a text read with its escapes, or a quote after it is one.
+
+    Returns:
+        The first backslash of a run that ends the text or is before ``n``, ``r`` or ``t``; -1
+        without one.
+    """
+    at = text.find("\\")
+    while at >= 0:
+        end = at
+        while text[end : end + 1] == "\\":
+            end += 1
+        if end == len(text) or text[end] in "nrt":
+            return at
+        at = text.find("\\", end)
+    return -1
+
+
+def _is_keyword(line: str) -> bool:
+    """Whether a line is only ``name =``, with at most one space on each side of the sign.
+
+    Returns:
+        True for «    user = », False for «connect(user=».
+    """
+    name, sign, gap = line.partition("=")
+    name = name.lstrip()
+    if name[-1:].isspace():
+        name = name[:-1]
+    word = name.isascii() and name.replace("_", "a").isalnum()
+    return bool(sign) and word and (not gap or (len(gap) == 1 and gap.isspace()))
+
+
+def _next_line(rest: str) -> str | None:
+    """What comes after the end of the line.
+
+    Returns:
+        The lines after, None when something else is on this one.
+    """
+    rest = rest.lstrip(" \t")
+    for end in ("\r\n", "\n", "\\n"):
+        if rest.startswith(end):
+            return rest[len(end) :]
+    return None if rest else ""
 
 
 def is_word(value: str) -> bool:
@@ -95,8 +143,11 @@ def is_annotation(line: str) -> bool:
     Returns:
         True for ``str | None = None) -> bool:``, False for ``str = "a value"`` (hidden whole).
     """
-    if cut := _ESCAPED.search(line, 0, LONGEST) or _CLOSING.search(line, 0, LONGEST):
-        line = line[: cut.start()]
+    near = line[:LONGEST]
+    if (cut := _line_end(near)) >= 0:
+        line = line[:cut]
+    elif closing := _CLOSING.search(near):
+        line = line[: closing.start()]
     line = line.strip()
     return len(line) <= LONGEST and _LINE.fullmatch(line) is not None
 
@@ -119,8 +170,8 @@ def is_code(text: str, start: int, *, unfinished: bool = False) -> bool:
     run = found[0] if found else ""
     if len(run) > LONGEST or (unfinished and start + len(run) == len(text)):
         return False
-    if cut := _ESCAPED.search(run):
-        run = run[: cut.start()]
+    if (cut := _line_end(run)) >= 0:
+        run = run[:cut]
     if _VALUE.fullmatch(run):
         return True
     asked = before.rstrip()[-1:]
@@ -147,10 +198,11 @@ def _argument(before: str, after: str, rest: str) -> bool:
     line = re.split(r"\n|\\n", before)[-1]
     if _ATTRIBUTE.search(line):
         return True
-    if _KEYWORD.fullmatch(line):
+    if _is_keyword(line):
+        following = _next_line(rest)
         if after == ",":
-            return re.match(r"[ \t]*(?:\r?\n|\\n|\Z)", rest) is not None
-        return after == "" and re.match(r"[ \t]*(?:\r?\n|\\n)\s*\)", rest) is not None
+            return following is not None
+        return not after and following is not None and following.lstrip().startswith(")")
     if not after:
         return False
     depth = 0

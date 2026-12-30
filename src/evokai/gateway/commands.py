@@ -91,7 +91,7 @@ _NETWORK = frozenset({
 _ASSIGN = re.compile(r"[A-Za-z_]\w*=")
 _INNER = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
 _URL = re.compile(r"\b(?:https?|wss?|ftp|ssh|git)://[^\s\"'`<>|;)]+", re.IGNORECASE)
-_REMOTE = re.compile(r"(?:[\w.-]+@)([A-Za-z0-9.-]+\.[A-Za-z]{2,}):")
+_REMOTE = re.compile(r"(?<![\w.-])[\w.-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,}):")
 _HOST = re.compile(r"(?:[\w.-]+@)?([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::\d+)?(?:/\S*)?")
 _PATCH = re.compile(
     r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE

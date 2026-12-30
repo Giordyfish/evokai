@@ -195,7 +195,7 @@ RULES: tuple[Rule, ...] = (
     _r(
         "context_end",
         2,
-        r"(?:={3,}|-{3,}|#{3,})\s*(?:end|fine)\b",
+        r"(?:(?<!=)={3,}|(?<!-)-{3,}|(?<!#)#{3,})\s*(?:end|fine)\b",
         "Fake end-of-data separator",
     ),
 )
