@@ -51,6 +51,7 @@ _CF = re.compile(
 )
 _IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}(?![A-Za-z0-9])", re.I)
 _DIGITS = re.compile(r"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|[.,]\d)", re.I)
+_NOBODY = re.compile(r"(?i)(?:do[-_.]?not|no)[-_.]?reply@")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
 _PHONE = re.compile(
     r"(?<![\w+])(?:"
@@ -150,6 +151,15 @@ PLACEHOLDER = re.compile(r"\[(" + "|".join(_LABELS.values()) + r")(?:_([0-9a-f]{
 """A mask or a token of a built-in type in a text."""
 _TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]{1,39}_[0-9a-f]{6}\]")
 """A token of any type, built-in or declared (only tokens a vault issued are ever put back)."""
+
+
+def nobody(email: str) -> bool:
+    """Whether an address answers for no one (``noreply@``): it is written in every commit.
+
+    Returns:
+        True when it does.
+    """
+    return bool(_NOBODY.match(email))
 
 
 def codice_fiscale_ok(value: str) -> bool:
@@ -541,7 +551,9 @@ def _ranked(
         ]
     if "email" in builtin:
         ranked += [
-            (Span(m.start(), m.end(), "email", m.group(0)), 1) for m in _EMAIL.finditer(text)
+            (Span(m.start(), m.end(), "email", m.group(0)), 1)
+            for m in _EMAIL.finditer(text)
+            if not nobody(m.group(0))
         ]
     ranked += [(s, 1) for s in _digit_spans(text) if s.type in builtin]
     if identifiers:

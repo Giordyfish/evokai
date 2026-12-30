@@ -138,8 +138,13 @@ _NOT_A_ROAD = re.compile(
 _YEAR = re.compile(r"(?:19|20)\d{2}\Z")
 
 
+_GLUED = re.compile(r"[^\W\d]\d{1,4}\w?\Z")
+_TYPED = re.compile(r"[A-ZÀ-Þ].*\s[A-ZÀ-Þ][a-zà-ÿ]{2,}\d{1,4}\w?\Z")
+"""A house number stuck to its street is a slip of the keyboard; «via boto3» is a library."""
+
+
 def _address_ok(value: str) -> bool:
-    if _NOT_A_ROAD.match(value):
+    if _NOT_A_ROAD.match(value) or (_GLUED.search(value) and not _TYPED.match(value)):
         return False
     # «Via ... dicembre 2026»: a year is a house number only when it is written as one.
     return not _YEAR.search(value) or bool(
@@ -167,7 +172,7 @@ RULES: tuple[Rule, ...] = (
     (
         "person_name",
         _rx(
-            rf"\b(?i:{_TITLE}|mi chiamo|il mio nome è|my name is|firmato|signed(?: by)?)"
+            rf"\b(?i:{_TITLE}|mi chiamo|il mio nome è|my name is|firmato|signed(?: by|(?=\s*:)))"
             rf"\s*:?\s+(?:(?i:{_TITLE})\s+)?({_NAME}{{0,3}})"
         ),
         None,
@@ -258,7 +263,11 @@ RULES: tuple[Rule, ...] = (
         None,
     ),
     # bank and card details
-    ("bank_account", _cue(r"\bbic\b|\bswift\b", r"[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b"), None),
+    (
+        "bank_account",
+        _cue(r"\bbic\b|\bswift\b", r"(?-i:[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b"),
+        None,
+    ),
     ("bank_account", _cue(r"\babi\b|\bcab\b|sort code", r"\d{5}\b|\d{2}-\d{2}-\d{2}\b"), None),
     (
         "bank_account",
@@ -565,9 +574,12 @@ class Fields:
         for pattern in (_JSON, _PYTHON):
             read = 0
             for m in pattern.finditer(text):
-                kind = self.type_of(_read(view.part(*m.span(1))), tool)
+                name = _read(view.part(*m.span(1)))
+                kind = self.type_of(name, tool)
                 if not kind or kind == NONE:
                     continue
+                if kind == "address" and _NUMBER.fullmatch(m[2]) and not self._named(name, tool):
+                    continue  # the address of a program's memory, port or register
                 if m.group(2) in ("[", "{"):
                     # Each part of a value that is itself an object or a list, once.
                     if m.start() >= read:
@@ -588,6 +600,9 @@ class Fields:
                 stop = end.start() if end else len(text)
                 if source.is_annotation(text[m.end() : stop]) and not self._named(m[1], tool):
                     continue  # «address: str» in a program
+                bare = kind == "address" and _NUMBER.fullmatch(text, m.end(), stop)
+                if bare and not self._named(m[1], tool):
+                    continue
                 out += [(s, True) for s in _value(view, m.end(), stop, kind)]
         if depth and '"' in text:
             # A string may hold JSON, a table or lines of its own.
@@ -709,6 +724,7 @@ def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -
     return [view.span(start, end, kind)]
 
 
+_NUMBER = re.compile(r"\s*(?:0x[0-9A-Fa-f]+|\d+)\s*")
 _TWICE = re.compile(r'""')
 
 
@@ -1023,6 +1039,14 @@ def _distinct(words: list[str]) -> bool:
 _CAPITAL = re.compile(r"[A-ZÀ-ÖØ-Þ]")
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)*")
+_HANDLE = re.compile(
+    r"[a-z]+(?:[_-][a-z]+)*|(?:[a-z]+[_-])?(?=[a-z0-9_-]*[a-z])[a-z0-9]{6,}"
+    r"|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+)
+"""What programs call things: a name of a variable, a random id in small letters, a UUID."""
+
+
 def _ordinary(value: str) -> bool:
     """Whether a value is one short lower-case word.
 
@@ -1175,6 +1199,8 @@ class Extras:
             return
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them
+        if self.code and s.type in ("address", "customer_code") and _IDENTIFIER.fullmatch(s.value):
+            return  # one bare word: every «address» of a program is not a home
         self.learned.add(s.type, s.value)
 
     def model_found(self, text: str, part: View, hits: Iterable[tuple[int, int, str]]) -> None:
@@ -1193,6 +1219,8 @@ class Extras:
                 continue
             if source.is_word(s.value):
                 continue
+            if self.code and kind == "customer_code" and _HANDLE.fullmatch(s.value):
+                continue  # the id of a task, a commit, a session
             if self.code and _ordinary(s.value) and _CAPITAL.search(text):
                 continue  # «empty» read as a name, by a text that does write its capitals
             self.positions.setdefault(text, []).append(s)

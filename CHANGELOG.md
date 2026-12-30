@@ -42,6 +42,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   known to Evokai, so such a profile now refuses it.
 - Evokai Desktop on Linux, installed from the terminal: the applications menu showed a generic icon instead of Evokai's when
   another program had left an index of the icons. What to do: run the install command again.
+- Personal data: fewer false alarms in programs and technical texts. A library after «via», «signed URLs», a word after
+  «Swift», a bare number called `address`, the ids of tasks and commits, and `noreply@` addresses stay as written.
 - Personal data and secrets: source code is no longer taken for a password. In `connect(password=None)`, `password: str` or
   `password = settings.password` the literal, the type or the expression stays as written, there and in the rest of the
   conversation; real passwords are hidden as before, short and ordinary words included. The names Evokai and Evokai Desktop
