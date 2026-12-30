@@ -30,6 +30,7 @@ from fnmatch import fnmatchcase
 from itertools import pairwise
 from typing import Protocol
 
+from evokai.guard import source
 from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
 from evokai.guard.written import (
     DEPTH,
@@ -55,6 +56,8 @@ NOT_LEARNED = frozenset({"attribute"})
 EXTRA_TYPES = tuple(EXTRA_LABELS)
 NONE = "none"
 """In ``pii.model.fields``: the field is left as written."""
+PRODUCT = ("Evokai", "Evokai Desktop")
+"""The product's own names, never hidden, however they are joined (``evokai-desktop``)."""
 
 UNCHECKED = "[withheld by Evokai: this text could not be checked for personal data]"
 """In place of a text the local model could not read, with ``on_error: closed``."""
@@ -414,6 +417,8 @@ def by_rules(text: str, types: frozenset[str] | set[str]) -> list[Span]:
             continue
         for m in pattern.finditer(text):
             value = m.group(1)
+            if kind == "credential" and source.is_code(text, m.start(1)):
+                continue
             if check is None or check(value):
                 out.append(Span(m.start(1), m.end(1), kind, value))
     return out
@@ -518,6 +523,15 @@ class Fields:
         kind = DEFAULT_FIELDS.get(key)
         return kind if kind in self._types else None
 
+    def _named(self, name: str, tool: str | None) -> bool:
+        """Whether the policy itself names a field, by its name or a pattern.
+
+        Returns:
+            False for a field known only by default.
+        """
+        key = field_key(name)
+        return any(fnmatchcase(tool or "", t) and fnmatchcase(key, p) for t, p, _ in self._rules)
+
     def under(self, path: Sequence[str], tool: str | None = None) -> tuple[str | None, bool]:
         """The type of a value by the names it is under, the nearest first.
 
@@ -572,6 +586,8 @@ class Fields:
             if kind and kind != NONE:
                 end = _LINE_END.search(text, m.end())
                 stop = end.start() if end else len(text)
+                if source.is_annotation(text[m.end() : stop]) and not self._named(m[1], tool):
+                    continue  # «address: str» in a program
                 out += [(s, True) for s in _value(view, m.end(), stop, kind)]
         if depth and '"' in text:
             # A string may hold JSON, a table or lines of its own.
@@ -1020,6 +1036,9 @@ def _plain(value: str) -> str:
     return " ".join(_words(value)).casefold()
 
 
+_PRODUCT = frozenset(_plain(name) for name in PRODUCT)
+
+
 @dataclass(frozen=True)
 class _Own:
     """What a text holds by itself, whatever else the turn has learned."""
@@ -1154,6 +1173,8 @@ class Extras:
     def _learn(self, s: Span) -> None:
         if s.type in NOT_LEARNED or (self.code and _ordinary(s.value)):
             return
+        if source.is_word(s.value):
+            return  # a literal or a type: every program is full of them
         self.learned.add(s.type, s.value)
 
     def model_found(self, text: str, part: View, hits: Iterable[tuple[int, int, str]]) -> None:
@@ -1169,6 +1190,8 @@ class Extras:
             if kind not in self.wanted or (
                 kind == "address" and not any(c.isalpha() for c in s.value)
             ):
+                continue
+            if source.is_word(s.value):
                 continue
             if self.code and _ordinary(s.value) and _CAPITAL.search(text):
                 continue  # «empty» read as a name, by a text that does write its capitals
@@ -1210,5 +1233,8 @@ class Extras:
             rest += self.learned.find(view)
         if self._keep:
             rest = [s for s in rest if _plain(s.value) not in self._keep]
+        # The product's name written as a password is one, there.
+        mine = {(s.start, s.end) for s in own.rules if s.type == "credential"}
+        rest = [s for s in rest if (s.start, s.end) in mine or _plain(s.value) not in _PRODUCT]
         rest.sort(key=lambda s: s.start - s.end)
         return [*(s for s, _known in own.fields), *rest]

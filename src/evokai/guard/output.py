@@ -426,7 +426,7 @@ class OutputFilter:
                 cut = min(cut, bracket)
         spans: list[tuple[int, int]] = []
         if r.secrets:
-            spans += [(f.start, f.end) for f in secrets.find(buf, r.known_secrets)]
+            spans += [(f.start, f.end) for f in secrets.find(buf, r.known_secrets, unfinished=True)]
             word = _LAST_WORD.search(buf)
             if word and not over:
                 cut = min(cut, word.start() + _secret_start(word.group(0), r.known_secrets))

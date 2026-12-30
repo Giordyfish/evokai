@@ -13,6 +13,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evokai Desktop: the Mac's installer joins a release when it is ready, and nobody else waits for it. Until then a Mac says
   it is up to date, and the terminal command says that the file is not ready yet.
 
+### Fixed
+
+- Personal data and secrets: source code is no longer taken for a password. In `connect(password=None)`, `password: str` or
+  `password = settings.password` the literal, the type or the expression stays as written, there and in the rest of the
+  conversation; real passwords are hidden as before, short and ordinary words included. The names Evokai and Evokai Desktop
+  are never hidden as personal data.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added
