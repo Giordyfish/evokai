@@ -114,7 +114,7 @@ class EvokaiSubAgents(SubAgents[RunState]):
                     _Child(name, description, factory, template),
                     name=name,
                     max_calls=calls,
-                    timeout_seconds=timeout_seconds,
+                    timeout=timeout_seconds,
                 )
                 for name, description, factory, template in children
             ],

@@ -36,6 +36,7 @@ from evokai.capabilities.registry import (
     offered,
     schema,
 )
+from evokai.capabilities.upgrades import upgrade
 
 __all__ = [
     "SANDBOX_KEY",
@@ -52,4 +53,5 @@ __all__ = [
     "not_installed_reason",
     "offered",
     "schema",
+    "upgrade",
 ]

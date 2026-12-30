@@ -24,6 +24,8 @@ from evokai.capabilities.catalog import (
     HOST_WORKSPACE,
     LITE_LEFT_OUT,
     OWN_SETTINGS,
+    STRATEGIES,
+    THRESHOLD_SETTINGS,
     Entry,
 )
 
@@ -307,6 +309,15 @@ def build(
     if unknown:
         raise CapabilityError(f"{capability} has no setting {', '.join(unknown)}")
     args = {k: v for k, v in config.items() if k != SANDBOX_KEY}
+    threshold: dict[str, Any] = {}
+    if capability in STRATEGIES:
+        threshold = {k: v for k, v in args.items() if k in THRESHOLD_SETTINGS}
+        # A strategy may read a window of its own too (the size it compacts down to).
+        taken = inspect.signature(cls.__init__).parameters
+        args = {k: v for k, v in args.items() if k not in threshold or k in taken}
+    if capability == "summarizing_compaction" and not args.get("model"):
+        # The agent's own model, like any other: its calls are recorded and count against the caps.
+        args["model"] = "agent"
     for name in entry.models:
         if name in args:
             args[name] = model_of(str(args[name]))
@@ -317,6 +328,11 @@ def build(
     ):
         raise CapabilityError("ssh_workspace must reach another machine, never the service's own")
     try:
+        if capability in STRATEGIES:
+            from evokai.capabilities.thresholds import CompactPast
+
+            given = {k: v for k, v in threshold.items() if v is not None}
+            return CompactPast(cls(**args), **given)
         return cls(**args)
     except Exception as e:
         raise CapabilityError(f"{capability}: {type(e).__name__}: {e}") from e

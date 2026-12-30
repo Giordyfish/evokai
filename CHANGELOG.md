@@ -38,6 +38,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   asks, once, also where *Install by themselves* had been chosen by hand.
 - A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
   Computers with 0.22 or older still update by themselves until they have the new version.
+- **pydantic-ai-harness 1.1** (from 0.80), with pydantic-ai 2.85. Agents keep their capabilities' settings: the names that
+  changed are read as the new ones, with nothing to do. See
+  [Settings saved with older names](docs/capabilities.md#settings-saved-with-older-names). In Code Mode a program now awaits
+  each tool (`r = await orders_month(...)`): the model is told, but correct the examples you wrote in a prompt. `repo_context`
+  now also reads the instruction files up to the repository's root, unless `walk_up` says otherwise. `docker_sandbox`, which
+  could never be enabled, left the catalog: `docker_container` is the same.
+- A compaction strategy without a threshold (`max_tokens`, `max_fraction`, `max_messages`) runs past 0.85 of the model's
+  context window instead of failing the turn, and the summaries of `summarizing_compaction` count as usage, under the caps.
 - The dependencies are up to date: fastapi 0.170, uvicorn 0.58, pipecat 1.19, pypdf 7.4, mitmproxy 12.3.2 and others, the
   console's fonts and the desktop's zstd.
 - Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.

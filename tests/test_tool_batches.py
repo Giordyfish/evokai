@@ -411,7 +411,9 @@ async def test_code_mode_programs_are_unchanged_with_batches(env: Env) -> None:
     )
     assert r.status_code == 200, r.text
     await _helper(env, capabilities={"code_mode": {"enabled": True, "config": {}}})
-    program = "a = orders_month(period='2026-09')\nb = orders_month(period='2026-10')\n[a, b]"
+    program = (
+        "a = await orders_month(period='2026-09')\nb = await orders_month(period='2026-10')\n[a, b]"
+    )
     described = []
     for on in (False, True):
         if on:
@@ -517,7 +519,11 @@ async def test_a_program_in_a_step_runs_alone_between_the_reads(tmp_path: Path) 
         )
         assert r.status_code == 200, r.text
         await _batches(env, capabilities={"code_mode": {"enabled": True, "config": {}}})
-        program = "a = orders_month(period='2026-09')\nb = orders_month(period='2026-10')\n[a, b]"
+        program = (
+            "a = await orders_month(period='2026-09')\n"
+            "b = await orders_month(period='2026-10')\n"
+            "[a, b]"
+        )
         env.script.add(
             "function:primary",
             [

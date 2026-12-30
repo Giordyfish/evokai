@@ -2744,7 +2744,6 @@ export const it: Messages = {
   "cap.macroscope": "Esegue la revisione del codice della CLI macroscope e passa i risultati all’agente.",
   "cap.ipython_code_mode": "Dà al modello uno strumento run_code basato su un kernel IPython che resta attivo.",
   "cap.docker_container": "Usa un container Docker locale come spazio di lavoro dell’esecuzione, creato al primo uso.",
-  "cap.docker_sandbox": "Vecchio nome di docker_container.",
   "cap.bubblewrap_workspace": "Uno spazio di lavoro che esegue i comandi in una sandbox bubblewrap (bwrap).",
   "cap.boxlite_sandbox": "Usa una micro-VM BoxLite su questa macchina come spazio di lavoro dell’esecuzione.",
   "cap.smol_sandbox": "Usa una microVM smolvm su questa macchina come spazio di lavoro dell’esecuzione.",
