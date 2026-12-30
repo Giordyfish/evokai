@@ -1,6 +1,6 @@
 [project]
 name = "evokai"
-version = "0.22.0"
+version = "0.23.0"
 description = "Agents runtime: any model provider, MCP tools, skills and voice sessions"
 authors = [
     { name = "Giordano Pescetelli", email = "giordano.pescetelli@gmail.com" }
@@ -14,30 +14,31 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "cryptography>=50.0.2",
-    "fastapi>=0.165.0",
+    "fastapi>=0.169.0",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.5,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
+    "fastmcp>=4.2.11,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
-    "httpx2>=2.16.0",
+    "httpx2>=2.18.2",
     "jsonschema>=4.26.0",
     "packaging>=26.4",
     # pydantic-ai: one exact pin, on the harness. The harness pins pydantic-ai-slim exactly, so the slim
     # requirements and the extras below stay unversioned and follow it: Dependabot then has a single line to
     # move and cannot leave the two packages at different versions.
     "pydantic-ai-slim[bedrock,mistral,openai]",
-    "pydantic-ai-harness[codemode]==0.80.0",
+    "pydantic-ai-harness[codemode]==1.1.0",
     "pydantic-handlebars==0.2.1",  # labels call a private method of it (evokai.tools.labels): upgrade deliberately
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
-    "pypdf>=7.2.0",
-    "pyyaml>=6.0.4",
-    "redis>=8.2.0",
+    "pypdf>=7.4.2",
+    "pyyaml>=6.0.5",
+    "redis>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.10",
-    "uvicorn[standard]>=0.56.0",
+    "uvicorn[standard]>=0.58.0",
     "num2words>=0.5.14",
-    "google-re2>=1.1.20251105",
+    # Later releases have no ready package for macOS 14, which Evokai Desktop supports.
+    "google-re2>=1.1.20251105,<1.1.20261208",
 ]
 
 [project.optional-dependencies]
@@ -49,7 +50,7 @@ otel = [
   "opentelemetry-instrumentation-httpx>=0.60b1",
 ]
 voice = [
-    "pipecat-ai[silero,webrtc]>=1.17.0",
+    "pipecat-ai[silero,webrtc]>=1.19.0",
 ]
 # Azure without keys and Claude in Microsoft Foundry: a Microsoft Entra ID token from the managed
 # identity (evokai.core.azure), the anthropic SDK's Foundry client and the Azure Monitor
@@ -90,14 +91,14 @@ prompt-guard = [
     "tokenizers>=0.22",
 ]
 proxy = [
-    "mitmproxy==12.3.1",
+    "mitmproxy==12.3.2",
 ]
 
 [project.scripts]
 evokai = "evokai.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.13,<0.14.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -112,13 +113,13 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.17.6",
-    "ty>=1.0.0",
-    "onnx>=1.19",
-    "fakeredis>=2.41.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "onnx>=1.24.0",
+    "fakeredis>=2.42.0",
     "pytest-recording>=0.15",
     "vcrpy>=9.4",
-    "pytest-xdist>=3.8",
+    "pytest-xdist>=3.9.0",
     # The standard skills' scripts (src/evokai/skills_library), tested here: the versions of the Azure
     # Container Apps Python code interpreter they run on (read in a live session, 13/12/2026).
     "openpyxl==3.1.5",
@@ -128,7 +129,7 @@ dev = [
 ]
 # The documentation site (mkdocs.yml): never installed with the service.
 docs = [
-    "mkdocs-material>=9.8.2",
+    "mkdocs-material>=9.8.3",
 ]
 
 [tool.uv]
@@ -173,11 +174,11 @@ lint.select = [
 ]
 lint.extend-select = ["D", "FAST", "DOC"] # Enable docstring checks (D-series)
 lint.ignore = [
-  "D100", # Missing docstring in public module
-  "D104", # Missing docstring in public package
-  "D203", # 1 blank line required before class docstring
-  "D213", # Multi-line docstring summary should start at the first line
-  "UP045" # Non PEP 604 optional syntax (use X | Y instead of Optional[X])
+  "undocumented-public-module", # Missing docstring in public module
+  "undocumented-public-package", # Missing docstring in public package
+  "incorrect-blank-line-before-class-docstring", # 1 blank line required before class docstring
+  "multiline-docstring-summary-on-first-line", # Multi-line docstring summary should start at the first line
+  "non-pep604-annotation-optional" # Non PEP 604 optional syntax (use X | Y instead of Optional[X])
 ]
 
 # Italian copy uses typographic quotes, dashes and ellipses on purpose.
@@ -188,21 +189,21 @@ lint.allowed-confusables = ["’", "‘", "–", "−", "«", "»", "…", "×"]
 "tests/**" = [
   "D", # Ignore all docstring checks
   "DOC", # Ignore all other docstring related checks
-  "S101", # Ignore use of assert statements
-  "S105", # Ignore use of hardcoded secrets
-  "S106", # Ignore use of hardcoded passwords
+  "assert", # Ignore use of assert statements
+  "hardcoded-password-string", # Ignore use of hardcoded secrets
+  "hardcoded-password-argument", # Ignore use of hardcoded passwords
 ]
 "migrations/**" = ["D", "DOC"]
 # Detection rules are long regular expressions, one per line on purpose.
-"src/evokai/guard/{injection,secrets,text}.py" = ["E501"]
+"src/evokai/guard/{injection,secrets,text}.py" = ["line-too-long"]
 # Bilingual texts of the compliance packs: one English and one Italian sentence per entry.
-"src/evokai/compliance/texts.py" = ["E501"]
+"src/evokai/compliance/texts.py" = ["line-too-long"]
 # One line of description per capability of the catalog.
-"src/evokai/capabilities/catalog.py" = ["E501"]
+"src/evokai/capabilities/catalog.py" = ["line-too-long"]
 # Attack samples: long lines, look-alike letters and template-like text on purpose.
-"tests/test_guard_*.py" = ["E501", "RUF001", "RUF027", "S311"]
+"tests/test_guard_*.py" = ["line-too-long", "ambiguous-unicode-character-string", "possibly-missing-f-string-prefix", "suspicious-non-cryptographic-random-usage"]
 # The red team suite: attacks in nine languages and scripts, look-alike letters on purpose.
-"src/evokai/evals/redteam/attacks.py" = ["E501", "RUF001"]
+"src/evokai/evals/redteam/attacks.py" = ["line-too-long", "ambiguous-unicode-character-string"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

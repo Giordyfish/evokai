@@ -70,7 +70,7 @@ class _Child(WrapperAgent[RunState, Any]):
         return self._name
 
     @name.setter
-    def name(self, value: str | None) -> None:  # ruff: ignore[unused-method-argument]
+    def name(self, value: str | None) -> None:  # ruff: ignore[unused-method-parameter]
         """The name is fixed (the harness may try to set an inferred one)."""
         return
 
@@ -114,7 +114,7 @@ class EvokaiSubAgents(SubAgents[RunState]):
                     _Child(name, description, factory, template),
                     name=name,
                     max_calls=calls,
-                    timeout_seconds=timeout_seconds,
+                    timeout=timeout_seconds,
                 )
                 for name, description, factory, template in children
             ],

@@ -7480,7 +7480,7 @@ export interface components {
             pause?: boolean;
             /**
              * Version
-             * @default latest
+             * @default person
              */
             version?: string;
         };
@@ -7654,7 +7654,7 @@ export interface components {
             /** Allowed Models */
             allowed_models?: string[] | null;
             /** Blocked Tools */
-            blocked_tools?: ("claude_code" | "codex" | "opencode" | "gemini_cli" | "vibe" | "other" | "claude" | "chatgpt" | "copilot")[] | null;
+            blocked_tools?: ("claude_code" | "codex" | "opencode" | "gemini_cli" | "vibe" | "other" | "claude" | "chatgpt" | "copilot" | "m365_copilot" | "gemini" | "le_chat" | "grok" | "cursor" | "windsurf" | "amp" | "kiro")[] | null;
             data?: components["schemas"]["Sharing"] | null;
             /** Data Protection */
             data_protection?: {
@@ -7672,8 +7672,10 @@ export interface components {
             name?: string | null;
             /** Note */
             note?: string | null;
+            /** People Decide */
+            people_decide?: ("input.secrets" | "pii.model" | "input.unread" | "input.size" | "scope")[] | null;
             /** Providers */
-            providers?: ("anthropic" | "openai" | "google" | "mistral" | "github")[] | null;
+            providers?: ("anthropic" | "openai" | "google" | "mistral" | "github" | "microsoft" | "xai" | "cursor" | "windsurf" | "amp" | "kiro")[] | null;
             security?: components["schemas"]["SecurityPolicy"] | null;
             /** Status */
             status?: ("active" | "disabled") | null;
@@ -7698,7 +7700,7 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
             /** Notice */
-            notice?: ("off" | "mark" | "full") | null;
+            notice?: ("off" | "on") | null;
             supervisor?: components["schemas"]["SupervisorSettings"] | null;
         };
         /**
@@ -8239,7 +8241,7 @@ export interface components {
             /** Name */
             name: string;
             /** Providers */
-            providers: ("anthropic" | "openai" | "google" | "mistral" | "github")[];
+            providers: ("anthropic" | "openai" | "google" | "mistral" | "github" | "microsoft" | "xai" | "cursor" | "windsurf" | "amp" | "kiro")[];
             /** Slug */
             slug: string;
         };

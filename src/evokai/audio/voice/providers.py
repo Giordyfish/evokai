@@ -27,6 +27,7 @@ import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from pipecat.frames.frames import Frame, TranscriptionFrame, TTSAudioRawFrame
 from pipecat.services.stt_service import STTService
@@ -402,6 +403,13 @@ def elevenlabs_tts(
     return service
 
 
+OPENAI_VOICE_MODEL = "gpt-realtime-2.1-mini"
+OPENAI_TRANSCRIBE_MODEL = "gpt-transcribe"
+_OPENAI_VOICES = {"nova": "marin", "onyx": "cedar", "fable": "ballad"}
+"""OpenAI's realtime models do not have these voices of its speech API: the nearest ones."""
+_OPENAI_FASTEST = 1.5
+
+
 def openai_tts(
     *,
     voice: str | None = None,
@@ -411,24 +419,56 @@ def openai_tts(
 ) -> Any:
     """OpenAI speech (no word times: they are estimated).
 
-    The voice's settings choose the model, the speed and the instructions.
+    The voice's settings choose the model, the speed and the instructions. OpenAI ends its speech
+    API (``/v1/audio/speech``) on 6 January 2027, so its own addresses are reached over the realtime
+    API, also for a voice saved with one of the models that end. A server of one's own with the
+    speech API (``EVOKAI_OPENAI_SPEECH_URL``) is still reached as it is.
 
     Returns:
         The service.
     """
-    from pipecat.services.openai.tts import OpenAITTSService
-
     own = dict(settings or {})
     options = dict(own.get("openai") or {})
-    model = own.get("model") or os.environ.get("EVOKAI_OPENAI_TTS_MODEL") or "gpt-4o-mini-tts"
-    return OpenAITTSService(
+    model = own.get("model") or os.environ.get("EVOKAI_OPENAI_TTS_MODEL")
+    voice, speed = voice or "alloy", own.get("speed")
+    url = urlsplit(os.environ.get("EVOKAI_OPENAI_SPEECH_URL") or "https://api.openai.com/v1")
+    host = url.hostname or ""
+    if host != "openai.com" and not host.endswith(".openai.com"):
+        return _speech_api(url.geturl(), sample_rate, voice, model, speed, options)
+    from pipecat.services.openai.tts import OpenAIRealtimeTTSService
+
+    return OpenAIRealtimeTTSService(
         api_key=_env("OPENAI_API_KEY"),
-        base_url=os.environ.get("EVOKAI_OPENAI_SPEECH_URL") or None,
+        base_url=f"wss://{url.netloc}/v1/realtime",
         sample_rate=sample_rate,
-        settings=OpenAITTSService.Settings(
-            voice=voice or "alloy",
-            model=model,
-            speed=own.get("speed"),
+        settings=OpenAIRealtimeTTSService.Settings(
+            voice=_OPENAI_VOICES.get(voice, voice),
+            model=model if model and "realtime" in model else OPENAI_VOICE_MODEL,
+            speed=min(speed, _OPENAI_FASTEST) if speed else None,
+            instructions=options.get("instructions"),
+        ),
+    )
+
+
+def _speech_api(
+    url: str,
+    sample_rate: int | None,
+    voice: str,
+    model: str | None,
+    speed: float | None,
+    options: Mapping[str, Any],
+) -> Any:
+    from pipecat.services.openai import tts
+
+    service: Any = tts.OpenAITTSService  # ty: ignore[deprecated] (OpenAI ends it, other servers do not)
+    return service(
+        api_key=_env("OPENAI_API_KEY"),
+        base_url=url,
+        sample_rate=sample_rate,
+        settings=service.Settings(
+            voice=voice,
+            model=model or "gpt-4o-mini-tts",
+            speed=speed,
             instructions=options.get("instructions"),
         ),
     )
@@ -572,7 +612,7 @@ def openai_stt(
         api_key=_env("OPENAI_API_KEY"),
         sample_rate=sample_rate,
         settings=OpenAISTTService.Settings(
-            model=os.environ.get("EVOKAI_OPENAI_STT_MODEL") or "gpt-4o-mini-transcribe",
+            model=os.environ.get("EVOKAI_OPENAI_STT_MODEL") or OPENAI_TRANSCRIBE_MODEL,
             language=_language(language),
             prompt=hint or None,
         ),
@@ -597,7 +637,7 @@ def openai_realtime_stt(
         api_key=_env("OPENAI_API_KEY"),
         sample_rate=sample_rate,
         settings=OpenAIRealtimeSTTService.Settings(
-            model=os.environ.get("EVOKAI_OPENAI_STT_MODEL") or "gpt-4o-mini-transcribe",
+            model=os.environ.get("EVOKAI_OPENAI_STT_MODEL") or OPENAI_TRANSCRIBE_MODEL,
             language=_language(language),
             prompt=hint or None,
         ),

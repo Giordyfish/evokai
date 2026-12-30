@@ -47,7 +47,8 @@ sessions already open: the tools read their settings when they start. From then 
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
 lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
-were, and so does removing the program. If Evokai stops by accident, it starts again by itself.
+were, and so does removing the program. If Evokai stops by accident, it starts again by itself, and so does the page in
+its window. A window that cannot show its page says so, with *Try again* and *Open in the browser*.
 
 ### The tools
 
@@ -58,7 +59,7 @@ were, and so does removing the program. If Evokai stops by accident, it starts a
 | OpenCode | API keys of Anthropic, OpenAI, Google, Mistral | connected by itself; with a ChatGPT sign-in it goes straight to OpenAI whatever its settings say |
 | Gemini CLI | a Gemini API key | connected by itself; with a Google account it goes straight to Google |
 | Mistral Vibe | a Mistral API key | connected by itself; its web search and account services still go straight to Mistral |
-| Claude, ChatGPT, GitHub Copilot | their own accounts | a separate switch: see [below](#claude-chatgpt-and-github-copilot) |
+| Claude, ChatGPT, GitHub Copilot, Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp, Kiro | their own accounts | a separate switch: see [below](#chats-and-editors) |
 | Zed, Cline, Kilo Code, Goose, Crush, Aider, Qwen Code, Factory Droid and others | an API key | by hand: *Protection, Another tool?* gives the address and the key to copy |
 
 Gemini CLI reads one `.env` file. In a project that has its own (`.env` or `.gemini/.env`), it does not see the address
@@ -66,9 +67,6 @@ Evokai wrote in yours and goes straight to Google: copy the two lines there, or 
 
 A tool that cannot send an extra header can carry the key in the address. That address works on this computer only and is
 never written in Evokai's logs; treat it as a password all the same.
-
-Not possible today: Cursor, Windsurf, Amp and Kiro (they talk to their own servers), Microsoft 365 Copilot, and the sites of
-Gemini, Le Chat and Grok.
 
 ### What is hidden
 
@@ -84,15 +82,47 @@ default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the
 answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
 [Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
 
-An answer whose request had hidden data starts with a small `◈ Evokai`, once for each message you write. *Mark in the
-answers* turns it off, or into a line that says what was hidden and how many. The mark is never sent to the AI.
+**The mark** shows what Evokai touched, once for each message you write: 🔒 what it hid and the name the AI read instead,
+👀 what it only reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off,
+and it is never sent to the AI.
+
+| Where | In your message | In the answer |
+| --- | --- | --- |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath | the values put back are coloured |
+| Codex and the other tools | as you wrote it | a short list opens it |
+| Claude and ChatGPT | when you open the conversation again: a line beneath, while Evokai still knows the values | a short list opens it |
+
+In Claude Code it is a small component that Evokai writes in its own folder and names in `CLAUDE_CODE_PLUGIN_DIRS`, in the
+same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
+*Let through* and with *Quit*.
+
+### When a control stops a message
+
+If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
+*Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
+
+- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
+  it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
+  that took its place, never the value.
+- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the
+  tool adds is asked about again.
+- A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
+- With several questions about one message, the 55 seconds are for all of them.
+- *Ask me what to do*, on the *Protection* page, turns the window off: what you already chose still holds. It covers passwords, personal data, requests Evokai
+  cannot read, long texts and topics. A forbidden command, an address or a blocked tool is never asked about.
+- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. When it takes a control back, what
+  you chose about it no longer counts. Each time it gets the
+  kind of data, never the data.
+- An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
+- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped.
 
 ### Other controls and your instructions
 
 *Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
 forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
-how much text at once. Each one is `off`, `monitor` (it records, and lets through) or `enforce` (it steps in), and they
-are off until you choose them, except the limits, which only record. *Your instructions* are added to every conversation.
+how much text at once, and the requests Evokai cannot read. Each one is `off`, `monitor` (it records, and lets through) or
+`enforce` (it steps in), and they are off until you choose them, except the limits and the unread requests, which only
+record. *Your instructions* are added to every conversation.
 
 *Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
 there. What each control does, and what it cannot see, is in
@@ -118,27 +148,39 @@ you forbid.
 When the computer follows a company that chose a model of its own server, the action goes to that server, with the data
 hidden, and is not kept there. The page says so.
 
-### Claude, ChatGPT and GitHub Copilot
+### Chats and editors
 
-The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you
-turn it on. Evokai then reads their messages on the way out, which needs two settings of yours: a certificate made on
-this computer, that works only for the AI sites, and the system's automatic proxy address, that sends only those sites to
-Evokai. The program sets both and puts both back. Reopen the apps afterwards.
+Claude, ChatGPT, GitHub Copilot, Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and Kiro cannot be
+pointed at another address, so protecting them is a separate switch, off until you turn it on. Evokai then reads their
+messages on the way out, which needs two settings of yours: a certificate made on this computer, that works only for the AI
+sites, and the system's automatic proxy address, that sends only those sites to Evokai. The program sets both and puts both
+back. Reopen the apps afterwards.
 
 What to know:
 
-- pictures, files and voice are not read;
+- **what Evokai cannot read** (pictures, files, voice, a message in a shape nobody knows) follows *Unread requests*, among
+  the other controls: with `monitor`, the default, it goes on and you see it in the record; with `enforce` it is not sent;
+- only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
+  opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
+  these apps are known to use, not with real accounts, plans, apps and versions;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
-- Claude's Cowork cannot be masked: a message with something to hide is stopped there;
-- GitHub Copilot's chat and suggestions are masked in the formats it publishes, tried without a real account. What it
-  sends to index a project, and Copilot on a company's own GitHub address (`*.ghe.com`), is not read;
-- it is a preview: tried with the formats these apps use, not with every plan, app and version;
-- these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
-  format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what
-  concerns your account, such as an invitation or a payment, goes as you wrote it;
+- Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
+  signature protects: changed, it would be refused;
+- an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
+  in the record;
+- only what concerns your account, such as an invitation or a payment, goes as you wrote it. Copilot on a company's own
+  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen;
+- the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
-- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). There the Copilot in an
-  editor is read only when the editor follows the system's proxy.
+- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Editors do not read the
+  browsers' certificates there, so Evokai names its own in the session's settings (`NODE_EXTRA_CA_CERTS`, in
+  `~/.config/environment.d`): sign out and in again once. A value already set is left alone, and an editor is read only when
+  it follows the system's proxy. Tried with VS Code 1.151: its own network and the extensions that use Node's `https` work;
+  an extension that uses `fetch`, and a program not made with Node (Windsurf's language server), trust only the
+  certificates of the whole computer. An administrator can add it there: copy
+  `~/.local/share/evokai-desktop/certificate/root.crt` to `/usr/local/share/ca-certificates/evokai-desktop.crt` and run
+  `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
+- after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
 
 ### Your agreement with the AI providers
 
@@ -157,11 +199,12 @@ This is not legal advice. A company should read its own contract.
 
 ## Updates
 
-The program looks for a new version every six hours, by reading one public file that says nothing about you. By
-default it installs it in a quiet moment (no tool used for ten minutes, the window out of sight); choose *Ask me first*
-to decide yourself. A version is accepted only with Evokai's signature. Your data is copied before the new version
-touches it: if the new version does not start twice, Evokai goes back to the one before, with your data as it was, and
-does not try that version again.
+The program looks for a new version every six hours, by reading one public file that says nothing about you. When there
+is one it tells you and waits: **Update now** or **Not now**. Tick *From now on, install new versions by themselves*
+(or choose it in **Program**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
+sight. A version is accepted only with Evokai's signature. Your data is copied before the new version touches it: if
+the new version does not start twice, Evokai goes back to the one before, with your data as it was, and does not try
+that version again.
 
 A `.deb` or `.rpm` install asks for the administrator's password at each update; the terminal command installs the
 AppImage, which does not.
@@ -188,7 +231,7 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Company name | what the person reads |
 | Pausing | whether the person may pause, or let a tool through |
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
-| Program version | the newest, stay as they are, or a given version |
+| Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
 A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
 change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.

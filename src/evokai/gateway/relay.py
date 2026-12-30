@@ -346,7 +346,7 @@ class Relay(Response):
                 drop.add(b"content-encoding")
             self.raw_headers = [(k, v) for k, v in self.raw_headers if k not in drop]
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # ruff: ignore[unused-method-argument]
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # ruff: ignore[unused-method-parameter]
         """Stream the answer."""
         outcome = "cancelled"
         try:
@@ -441,7 +441,7 @@ _GOOGLE_STATUS = {
 }
 
 
-def gemini_error(status: int, kind: str, message: str, **headers: str) -> JSONResponse:  # ruff: ignore[unused-function-argument]
+def gemini_error(status: int, kind: str, message: str, **headers: str) -> JSONResponse:  # ruff: ignore[unused-function-parameter]
     """An error in Google's shape, which Gemini's tools show the person.
 
     Returns:

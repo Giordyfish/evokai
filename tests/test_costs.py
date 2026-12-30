@@ -118,9 +118,9 @@ def test_webhook_addresses_must_be_https_and_allowed() -> None:
         "https://evil.example.net/a",
         "https://u:p@hooks.example.org",
     ):
-        with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception]
+        with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception]
             al.check_webhook(bad, allow)
-    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception]
+    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception]
         al.check_webhook("https://hooks.example.org/a", [])
 
 

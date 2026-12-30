@@ -281,7 +281,7 @@ class ExternalThreads:
         """
         return [*self.history, *self.added][-limit:]
 
-    async def add(self, message: ThreadMessage, turn_id: str) -> str | None:  # ruff: ignore[unused-method-argument]
+    async def add(self, message: ThreadMessage, turn_id: str) -> str | None:  # ruff: ignore[unused-method-parameter]
         """Keep a message to return to the application.
 
         Returns:

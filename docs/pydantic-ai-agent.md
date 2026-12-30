@@ -4,7 +4,7 @@ Until November 2026 Evokai drove its own loop: `sessions/turns.py` called
 `pydantic_ai.direct.model_request_stream` step by step and ran the tools itself, `sessions/runs.py` did the
 same with `model_request`. The loop was hand-written on day one, before pydantic-ai had deferred tool
 approvals, capabilities with per-attempt hooks and a fallback that can be steered from a hook. It now runs on
-pydantic-ai's `Agent` (2.77) and the [pydantic-ai-harness](https://github.com/pydantic/pydantic-ai)
+pydantic-ai's `Agent` (2.85) and the [pydantic-ai-harness](https://github.com/pydantic/pydantic-ai)
 capabilities plug into it, while everything an application sees stays the same: the session API, every event
 and field, replay, the clients and the console.
 
@@ -147,8 +147,9 @@ functions, loops, filters and returns only what matters (`evokai.engine.code_mod
   Tools that change data, client tools, knowledge search, handoff and code execution stay normal calls, with the
   usual confirmation.
 - Every call inside a program goes through the guarded toolset (policy, checks, MCP as the user), is a child span of
-  `run_code` in the trace, and is not counted against the turn's tool-call cap (`run_code` itself is). Tools run one
-  at a time, so a program calls them as plain functions (no `await`); a JSON answer reaches the program as data.
+  `run_code` in the trace, and is not counted against the turn's tool-call cap (`run_code` itself is). A program
+  awaits each call (`r = await orders_month(...)`), and the calls run one at a time; a JSON answer reaches the program
+  as data.
 - An MCP tool whose server declares an `outputSchema` in `tools/list` gets it as its return schema
   (`ToolDefinition.return_schema`), so the program sees its typed return instead of `-> Any`; the schema is not sent
   to the model with the tool's own definition. A call's `structuredContent`, when present and valid against that

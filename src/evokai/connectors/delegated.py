@@ -94,7 +94,7 @@ class DelegatedConnector(Connector):
             A JSON-able result.
         """
 
-    async def run(self, tool_name: str, args: dict[str, Any]) -> Any:  # ruff: ignore[unused-method-argument]
+    async def run(self, tool_name: str, args: dict[str, Any]) -> Any:  # ruff: ignore[unused-method-parameter]
         """Without a person there is no connection to act with.
 
         Raises:

@@ -31,7 +31,7 @@ import { NotFound } from './pages/NotFound'
 import { General } from './pages/General'
 import { Defaults } from './pages/Defaults'
 import { DesktopDataPage } from './pages/DataDoor'
-import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage } from './pages/Desktop'
+import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage, UpdateNotice } from './pages/Desktop'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
 import { Evals } from './pages/Evals'
@@ -311,9 +311,7 @@ export function Shell({ route }: { route: Route }) {
     }
   }
   const who =
-    c.me.desktop
-      ? t('dk.computer')
-      : c.me.kind === 'op'
+    c.me.kind === 'op'
       ? t('shell.operator')
       : c.me.kind === 'sso'
         ? (c.me.name || c.me.email || t('shell.signedIn'))
@@ -326,10 +324,11 @@ export function Shell({ route }: { route: Route }) {
     ...(c.canCreate ? [{ label: t('shell.newApp'), icon: 'plus' as IconName, href: '#/setup' }] : []),
   ]
   const account: MenuItem[] = [
-    { label: t('page.preferences'), icon: 'settings', href: '#/preferences' },
-    { label: t(dark ? 'shell.themeLight' : 'shell.themeDark'), icon: dark ? 'sun' : 'moon', onClick: () => toggleTheme() },
-    ...(c.me.desktop ? [] : (['-', { label: t('shell.signOut'), icon: 'out', onClick: signOut }] as MenuItem[])),
+    { label: t('shell.yourAccount'), icon: 'access', href: '#/preferences?s=account' },
+    '-',
+    { label: t('shell.signOut'), icon: 'out', onClick: signOut },
   ]
+  const themeTo = t(dark ? 'shell.themeLight' : 'shell.themeDark')
   // A page with its list beside the item keeps the list when another item is opened.
   const listed = route.view === 'app' && LISTED.has(route.tab)
   const key = route.view === 'app' ? `${route.app}/${route.tab}/${listed ? '' : route.id}` : route.view
@@ -353,7 +352,7 @@ export function Shell({ route }: { route: Route }) {
         ])}
       </nav>
     ) : admin ? (
-      <nav class="subnav" aria-label={t('admin.title')}>
+      <nav class="subnav" aria-label={t(c.me.desktop ? 'admin.computer' : 'admin.title')}>
         {adminPages(c.me).map((g) => [
           <h6 key={g.id}>{t(`admin.${g.id}`)}</h6>,
           ...g.views.map((v) => [
@@ -411,23 +410,31 @@ export function Shell({ route }: { route: Route }) {
             {appsOn && !navApp && !c.me.desktop ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
             {gatewayOn && !c.me.desktop ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') : null}
-            {nav('#/health', t(c.me.desktop ? 'area.settings' : 'admin.title'), 'admin', admin, updateMark)}
+            {nav('#/health', t(c.me.desktop ? 'admin.computer' : 'admin.title'), 'admin', admin, updateMark)}
           </nav>
           <div class="foot">
-            <Menu
+            <div class="look navs">
+              {nav('#/preferences', t('page.preferences'), 'settings', route.view === 'preferences')}
+              <Tip label={themeTo} side={rail ? 'right' : 'top'}>
+                <button class="btn ic sm ghost" type="button" aria-label={themeTo} onClick={() => toggleTheme()}>
+                  <Icon name={dark ? 'sun' : 'moon'} />
+                </button>
+              </Tip>
+            </div>
+            {c.me.desktop ? null : <Menu
               align="start"
               side="top"
               items={account}
               trigger={
-                <button class="me" type="button" title={t('shell.prefsTitle')}>
-                  <i>{c.me.desktop ? <Icon name="general" /> : c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
+                <button class="me" type="button" title={t('shell.yourAccount')}>
+                  <i>{c.me.kind === 'op' ? 'OP' : c.me.kind === 'sso' ? (c.me.name || c.me.email || '?').slice(0, 2).toUpperCase() : 'AD'}</i>
                   <span>
                     {who}
-                    <small>{c.me.desktop ? t('dk.product') : app?.role ?? (c.me.deploymentOwner ? 'owner' : t('shell.account'))}</small>
+                    <small>{app?.role ?? (c.me.deploymentOwner ? 'owner' : t('shell.account'))}</small>
                   </span>
                 </button>
               }
-            />
+            />}
           </div>
         </aside>
         <button class="veil" type="button" hidden={!open} aria-label={t('common.close')} onClick={() => setOpen(false)} />
@@ -441,7 +448,7 @@ export function Shell({ route }: { route: Route }) {
                 <Icon name="rail" />
               </button>
             </Tip>
-            <Crumbs route={route} app={app} gatewayPages={gatewayOn && proxyReader(c.me)} />
+            <Crumbs route={route} app={app} gatewayPages={gatewayOn && proxyReader(c.me)} desktop={!!c.me.desktop} />
             <span class="topslot" id="top-info" />
             <span class="sp" />
             <button class="cmdk" onClick={() => setPal(true)} aria-label={t('shell.goTo')}>
@@ -455,6 +462,7 @@ export function Shell({ route }: { route: Route }) {
           <div class={sub ? 'withsub' : 'nosub'}>
             {sub}
             <main class={`enter ${ws === 'no' ? 'page' : 'ws'} ${readOnly ? 'ro' : ''}`} key={key}>
+              {c.me.desktop && route.view !== 'program' ? <UpdateNotice /> : null}
               {c.me.desktop && !appsOn ? null : <TourInvite />}
               {readOnly ? (
                 <p class="hint rob" role="status">
@@ -532,7 +540,7 @@ function PageParts({ of }: { of: string }) {
 }
 
 /** Where the page is: its area with the area's other pages beside it, or the way back from one item to its list. */
-function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplication | null; gatewayPages: boolean }) {
+function Crumbs({ route, app, gatewayPages, desktop }: { route: Route; app: ConsoleApplication | null; gatewayPages: boolean; desktop: boolean }) {
   const path: Array<[string, string?]> = []
   let tabs: Array<{ label: string; href: string; on: boolean; n?: number }> = []
   if (route.view === 'app') {
@@ -562,7 +570,7 @@ function Crumbs({ route, app, gatewayPages }: { route: Route; app: ConsoleApplic
       ...(gatewayPages ? [{ label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' }] : []),
     ]
   } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
-  else if (isAdmin(route.view)) path.push([t('admin.title')])
+  else if (isAdmin(route.view)) path.push([t(desktop ? 'admin.computer' : 'admin.title')])
   else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), data: t('page.data'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])
   return (
     <>

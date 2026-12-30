@@ -686,10 +686,10 @@ async def test_a_detector_without_a_model_says_why() -> None:
     ],
 )
 def test_the_time_to_read_a_text_does_not_run_away(seed: str) -> None:
-    t0 = time.perf_counter()
+    t0 = time.process_time()  # a busy machine is not a slow pattern
     for text in (seed + " " * 50_000 + "!", seed + "a" * 50_000, seed * 5_000):
         hide(text, extras(types=frozenset(EXTRA_TYPES)))
-    assert time.perf_counter() - t0 < 5
+    assert time.process_time() - t0 < 5
 
 
 @pytest.mark.skipif(

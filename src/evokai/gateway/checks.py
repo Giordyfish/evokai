@@ -7,7 +7,7 @@ only**: every string of the last turn (the person's messages and the tool result
 last message before the person's newest one, and a message the tool put after it), what the person
 or their files add now. The history was checked when it was new; the tool's own system prompt is
 not the person's. Images and files sent as bytes cannot be read: they are recorded
-(``gateway.content``).
+(``input.unread``).
 
 The input checks are ``input.size`` (``input.max_chars``), ``input.secrets``, ``pii.model`` (the
 guard's personal data types, ``pii.types`` less ``pii.allow``) and ``scope`` (``scope.deny``), each
@@ -23,16 +23,21 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import logging
+from collections.abc import Container
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
 from evokai.gateway.actions import AGENT_CONTROLS, Watch
+from evokai.gateway.force import RULE, name_of
 from evokai.gateway.levels import Level, open_
-from evokai.gateway.masking import Plan, content_strings
-from evokai.guard.config import Effective, Notice
+from evokai.gateway.marks import Touched
+from evokai.gateway.masking import Masker, Plan, content_strings
+from evokai.guard import pii
+from evokai.guard.config import Effective, Mode, Notice
 from evokai.guard.pii import PII_TYPES
 
 log = logging.getLogger("evokai.gateway")
@@ -40,21 +45,60 @@ log = logging.getLogger("evokai.gateway")
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
 GITHUB = "github"
+MICROSOFT = "microsoft"
+XAI = "xai"
+CURSOR = "cursor"
+WINDSURF = "windsurf"
+AMP = "amp"
+KIRO = "kiro"
 GOOGLE = "google"
 MISTRAL = "mistral"
-PROVIDERS = (ANTHROPIC, OPENAI, GOOGLE, MISTRAL, GITHUB)
-"""A gateway's provider switches. ``github`` (GitHub Copilot) has no base URL door: only the gateway
-proxy serves it."""
+PROVIDERS = (
+    ANTHROPIC,
+    OPENAI,
+    GOOGLE,
+    MISTRAL,
+    GITHUB,
+    MICROSOFT,
+    XAI,
+    CURSOR,
+    WINDSURF,
+    AMP,
+    KIRO,
+)
+"""A gateway's provider switches. From ``github`` on they have no base URL door: only the gateway
+proxy serves them."""
+ProviderId = Literal[
+    "anthropic",
+    "openai",
+    "google",
+    "mistral",
+    "github",
+    "microsoft",
+    "xai",
+    "cursor",
+    "windsurf",
+    "amp",
+    "kiro",
+]
+"""``PROVIDERS``, for the API's types."""
 PROVIDER_NAMES = {
     ANTHROPIC: "Anthropic",
     OPENAI: "OpenAI",
     GOOGLE: "Google",
     MISTRAL: "Mistral",
     GITHUB: "GitHub Copilot",
+    MICROSOFT: "Microsoft 365 Copilot",
+    XAI: "Grok",
+    CURSOR: "Cursor",
+    WINDSURF: "Windsurf",
+    AMP: "Amp",
+    KIRO: "Kiro",
 }
 GATEWAY_CONTROLS = (
     "input.size",
     "input.secrets",
+    "input.unread",
     "pii.model",
     "scope",
     "abuse.rate",
@@ -91,6 +135,12 @@ class Block:
     """``invalid_request``, ``permission`` or ``rate_limit`` (the provider's error type)."""
     message: str
     retry_after: int | None = None
+    detail: str = ""
+    """What a control that finds no value stopped: the topics, or how many characters."""
+    names: tuple[str, ...] = ()
+    """What the person's answer about it is remembered under (``force.name_of``)."""
+    link: str = ""
+    """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
 
 
 @dataclass
@@ -104,8 +154,20 @@ class Checked:
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
     turn: str = ""
     """The person's last message, as a digest: the tool's steps that follow it share it."""
-    notice: Notice = "full"
-    """How the answer says that values were masked (``gateway.notice``)."""
+    notice: Notice = "on"
+    """Whether the answer says what was touched (``gateway.notice``)."""
+    text: str = ""
+    """The new text the controls read."""
+    tool: str = ""
+    """The tool it comes from (``tools.tool_of``)."""
+    structured: bool = False
+    """The answer must be JSON: nothing can be written before it."""
+    typed: str = ""
+    """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
+    seen: tuple[Touched, ...] = ()
+    """The values only reported (``monitor``): they went as they were."""
+    sent: tuple[Touched, ...] = ()
+    """The values the person chose to send, just now or some minutes ago."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
@@ -350,6 +412,78 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     return dict(content_strings(new)[1])
 
 
+def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
+    """What names each piece of a request's last turn that cannot be read, by its content.
+
+    Returns:
+        ``force.name_of`` each image, file or tool's result that holds one.
+    """
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        pieces: list[Any] = []
+        for m in _new_messages(messages, ("user", "tool")):
+            said = m.get("content")
+            pieces += said if isinstance(said, list) else [said]
+    else:
+        items = body.get("input")
+        pieces = items[_new_range(items)[0] :] if isinstance(items, list) else []
+
+    def plain(value: Any) -> Any:
+        # The tool moves its cache marks from one step to the next.
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+
+    held = [p for p in pieces if content_strings(p)[1]]
+    return tuple(
+        dict.fromkeys(name_of("input.unread", json.dumps(plain(p), sort_keys=True)) for p in held)
+    )
+
+
+def structured(body: dict[str, Any]) -> bool:
+    """Whether a request asks for JSON as its answer, in any of the providers' ways.
+
+    Returns:
+        True when it does.
+    """
+
+    def at(*path: str) -> Any:
+        value: Any = body
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+
+    kinds = (
+        at("output_config", "format", "type"),
+        at("output_format", "type"),
+        at("response_format", "type"),
+        at("text", "format", "type"),
+    )
+    mime = at("generationConfig", "responseMimeType") or at(
+        "generation_config", "response_mime_type"
+    )
+    return any(isinstance(k, str) and k.startswith("json") for k in kinds) or "json" in str(mime)
+
+
+def unread(policy: Effective, rule: str, record: Any, details: dict[str, Any]) -> bool:
+    """What the checks could not read, treated as ``input.unread`` says.
+
+    Args:
+        policy: The request's policy.
+        rule: What was not read: ``unread_content`` (images, files) or the surface.
+        record: Where the finding goes.
+        details: The event's.
+
+    Returns:
+        True when the request must not go (``enforce``).
+    """
+    if not policy.on("input.unread"):
+        return False
+    stops = policy.enforced("input.unread")
+    record("input.unread", rule, "blocked" if stops else "logged", details)
+    return stops
+
+
 # The controls
 
 
@@ -406,7 +540,6 @@ SEVERITY = {
     "pii.model": "medium",
     "scope": "medium",
     "input.size": "low",
-    "gateway.content": "low",
 }
 _HINT = (
     "Remove it from the prompt, or keep the file that holds it out of what the tool reads, "
@@ -422,6 +555,14 @@ UNCHECKED = Block(
     "data in time (control pii.model). What was read is remembered: try again in a moment.",
 )
 """A text the local model could not read, under ``pii.model.on_error: closed``."""
+UNREAD = Block(
+    "input.unread",
+    400,
+    "invalid_request",
+    "Evokai gateway: this request was not sent because it holds something the checks cannot read, "
+    "such as an image or a file (control input.unread). Send it as text, or take it out.",
+)
+"""Something that cannot be read, with ``input.unread`` enforced."""
 MASKED_CONTROLS = ("input.secrets", "pii.model")
 """The controls ``gateway.action: mask`` turns from refusing to masking."""
 
@@ -444,18 +585,85 @@ def mask_plan(
     Returns:
         The plan, or None (nothing to mask: the policy refuses, or neither control is enforced).
     """
-    if not masks(policy):
-        return None
-    secrets_on = policy.enforced("input.secrets")
+    return find_plan(policy, key=key, known=known, own=own) if masks(policy) else None
+
+
+def find_plan(
+    policy: Effective,
+    *,
+    key: bytes,
+    known: tuple[str, ...] = (),
+    own: tuple[str, ...] = (),
+    mode: Mode = "enforce",
+) -> Plan | None:
+    """What finds the values that ``input.secrets`` and ``pii.model`` act on in one mode.
+
+    Returns:
+        The plan, or None when neither control is in that mode.
+    """
+    secrets_on = policy.mode("input.secrets") == mode
     types: frozenset[str] = frozenset()
-    if policy.enforced("pii.model"):
+    personal = policy.mode("pii.model") == mode
+    if personal:
         s = policy.settings
         chosen = (s.pii.types if s.pii else None) or PII_TYPES
         allowed = set((s.pii.allow if s.pii else None) or ())
         types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
-    if not secrets_on and not types and not (policy.enforced("pii.model") and open_(policy)):
+    if not secrets_on and not types and not (personal and open_(policy)):
         return None
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
+
+
+def control_of(kind: str) -> str:
+    """The control that acts on a kind of value.
+
+    Returns:
+        ``pii.model`` for personal data, else ``input.secrets``.
+    """
+    personal = kind in pii._LABELS or kind in pii.EXTRA_LABELS
+    return "pii.model" if personal else "input.secrets"
+
+
+def values_in(
+    policy: Effective,
+    texts: list[str],
+    *,
+    key: bytes = b"",
+    known: tuple[str, ...] = (),
+    own: tuple[str, ...] = (),
+    level: Level | None = None,
+    mode: Mode = "enforce",
+) -> tuple[Touched, ...]:
+    """The values that ``input.secrets`` and ``pii.model`` find in some texts, in one mode.
+
+    Args:
+        policy: The request's policy.
+        texts: The texts.
+        key: The placeholders' key (``Plan.key``).
+        known: The deployment's own secrets.
+        own: The person's own identifiers.
+        level: The level of ``pii.model``, which has already read the texts.
+        mode: ``enforce``, or ``monitor`` for those only reported.
+
+    Returns:
+        Them, once each, with their placeholders.
+    """
+    plan = find_plan(policy, key=key, known=known, own=own, mode=mode)
+    if plan is None:
+        return ()
+    masker = Masker(plan, level=level if policy.mode("pii.model") == mode else None)
+    masker.texts(texts)
+    return tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
+
+
+def topics(policy: Effective, text: str) -> list[str]:
+    """The topics of ``scope`` a text mentions.
+
+    Returns:
+        Them, as the policy writes them.
+    """
+    scope = policy.settings.scope
+    return [t for t in (scope.deny if scope else None) or [] if scan.denied_topic(text, [t])]
 
 
 def text_checks(
@@ -468,6 +676,7 @@ def text_checks(
     own: tuple[str, ...] = (),
     mask: bool = False,
     personal: dict[str, int] | None = None,
+    skip: Container[str] = (),
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
 
@@ -483,6 +692,8 @@ def text_checks(
             enforce record ``tokenized`` and refuse nothing.
         personal: The personal data already counted in the text at a level (``Level.counts``);
             None: the identifiers with a checkable format are looked for here.
+        skip: What the person chose to send anyway: ``input.size``, or a topic of ``scope``
+            (``force.name_of``).
 
     Returns:
         The block of the first enforced control that acts, or None.
@@ -503,13 +714,14 @@ def text_checks(
     limit = (s.input.max_chars if s.input else None) or 0
     if policy.on("input.size") and limit and len(text) > limit:
         details = {"chars": len(text), "limit": limit}
-        if act("input.size", "too_long", details):
+        if "input.size" not in skip and act("input.size", "too_long", details):
             return Block(
                 "input.size",
                 400,
                 "invalid_request",
                 f"Evokai gateway: the new text in this request is {len(text):,} characters, over "
                 f"this gateway's limit of {limit:,} (input.size). Send less at once.",
+                detail=str(len(text)),
             )
     if policy.on("input.secrets") and (found := scan.find_secrets(text, known)):
         rules = sorted(set(found))
@@ -539,8 +751,10 @@ def text_checks(
                     f"({', '.join(kinds)}; control pii.model) and this gateway's policy does not "
                     f"let personal data reach {name}. {_HINT}",
                 )
-    deny = (s.scope.deny if s.scope else None) or []
-    if policy.on("scope") and deny and (hit := scan.denied_topic(text, deny)):
+    if policy.on("scope") and (
+        hits := [t for t in topics(policy, text) if name_of("scope", t) not in skip]
+    ):
+        hit = hits[0]
         if act("scope", "denied_topic", {"topic": hit[:80]}):
             refusal = s.scope.refusal if s.scope else None
             return Block(
@@ -550,6 +764,8 @@ def text_checks(
                 "Evokai gateway: "
                 + (refusal or "this request mentions a topic this gateway's policy denies.")
                 + f" (control scope: {hit[:80]})",
+                detail=", ".join(hits),
+                names=tuple(name_of("scope", t) for t in hits),
             )
     return None
 
@@ -608,7 +824,9 @@ def event_rows(
                 control,
                 rule,
                 action,
-                "enforce" if action in ("blocked", "tokenized", "removed") else "monitor",
+                "enforce"
+                if action in ("blocked", "tokenized", "removed") or rule == RULE
+                else "monitor",
                 {**details, "provider": provider, "model": model[:120]},
                 severity=SEVERITY.get(control, "medium"),
                 direction=_DIRECTIONS.get(control.partition(".")[0], "input"),

@@ -16,6 +16,7 @@ import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
+import { proposes } from '../updates'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
@@ -26,9 +27,10 @@ import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
+/** A placeholder as an answer shows it: without its brackets. */
+const inner = (name: string): string => name.replace(/^\[|\]$/g, '')
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
-const NOTICES = ['off', 'mark', 'full'] as const
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
 type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
@@ -174,6 +176,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} set={(decide) => set({ ...v, decide })} />
         <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
@@ -464,9 +467,56 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
         </>
       ) : null}
-      <Field label={t('dk.notice')} hint={t(`dk.notice.d.${hide.notice}`)}>
-        <Seg options={NOTICES} value={hide.notice} disabled={busy} label={t('dk.notice')} labels={{ off: t('dk.notice.off'), mark: t('dk.notice.mark'), full: t('dk.notice.full') }} onChange={(notice) => save({ notice })} />
-      </Field>
+      <div class="dkswitch">
+        <Switch on={hide.notice === 'on'} disabled={busy} aria={t('dk.notice')} onChange={(on) => save({ notice: on ? 'on' : 'off' })} />
+        <div>
+          <b>{t('dk.notice')}</b>
+          <p class="hint">{t('dk.noticeHint')}</p>
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
+/** Whether Evokai asks what to do with a message it would stop, and what goes as it is from now on. */
+function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (on: boolean) => void; set: (d: DesktopProtection['decide']) => void }) {
+  const [error, setError] = useState<string | null>(null)
+  const hide = (name: string) =>
+    consoleJson<DesktopProtection['decide']>('PUT', `${PATH}/sent`, { name, on: false }).then(set, (e) => setError(describe(e)))
+  return (
+    <Panel title={t('dk.decide')}>
+      {by ? (
+        <p class="hint">{d.on ? t('dk.decide.co', { company: by, what: listed(d.controls.map((x) => t(`dk.decide.${x}`))) }) : t('dk.decide.coNone', { company: by })}</p>
+      ) : (
+        <div class="dkswitch">
+          <Switch on={d.on} disabled={busy} aria={t('dk.decide.ask')} onChange={onChange} />
+          <div>
+            <b>{t('dk.decide.ask')}</b>
+            <p class="hint">{t(d.window ? 'dk.decide.hint' : 'dk.decide.noWindow')}</p>
+          </div>
+        </div>
+      )}
+      {d.sent.length ? (
+        <>
+          <h3 class="dksent">{t('dk.decide.sent')}</h3>
+          <ul class="dknamed">
+            {d.sent.map((x) => (
+              <li key={x.name}>
+                <code>{inner(x.name)}</code>
+                <small class="hint">{t('dk.decide.since', { when: ago(new Date(x.at * 1000).toISOString()) })}</small>
+                <Btn sm onClick={() => void hide(x.name)} label={t('dk.decide.hideAgainOf', { name: inner(x.name) })}>
+                  {t('dk.decide.hideAgain')}
+                </Btn>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {error ? (
+        <p class="hint bad" role="alert">
+          {error}
+        </p>
+      ) : null}
     </Panel>
   )
 }
@@ -574,8 +624,8 @@ export function DesktopActivityPage() {
   )
 }
 
-const ROW_TEXT = { blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
-const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
+const ROW_TEXT = { sent: 'dk.act.rowSent', blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
+const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { sent: 'warn', blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
 
 const why = (control: string | null): string => (control && has(`dk.why.${control}`) ? t(`dk.why.${control}` as TextKey) : t('dk.why.other'))
 
@@ -665,11 +715,14 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
                     <td>{toolName(x.tool, x.name)}</td>
                     <td>
                       {x.kind === 'hidden' ? (
-                        t('dk.act.rowHidden', {
-                          what: Object.entries(x.types)
-                            .map(([k, n]) => `${typeName(k)} (${num(n)})`)
-                            .join(', '),
-                        })
+                        <>
+                          {t('dk.act.rowHidden', {
+                            what: Object.entries(x.types)
+                              .map(([k, n]) => `${typeName(k)} (${num(n)})`)
+                              .join(', '),
+                          })}
+                          {x.names?.length ? <Hidden names={x.names} /> : null}
+                        </>
                       ) : (
                         <Tag tone={ROW_TONE[x.kind]} dot>
                           {t(ROW_TEXT[x.kind], { why: why(x.control) })}
@@ -686,6 +739,42 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
         )}
       </Panel>
     </div>
+  )
+}
+
+/** The placeholders of what was hidden in a message, each of which can go as it is from now on. */
+function Hidden({ names }: { names: string[] }) {
+  const [done, setDone] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const send = async (name: string) => {
+    setError(null)
+    try {
+      await consoleJson('PUT', `${PATH}/sent`, { name, on: true })
+      setDone((d) => [...d, name])
+      toast(t('dk.act.willSend', { name: inner(name) }), t('dk.act.willSendSub'))
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+  return (
+    <details class="dknames">
+      <summary>{t('dk.act.names')}</summary>
+      <ul class="dknamed">
+        {names.map((x) => (
+          <li key={x}>
+            <code>{inner(x)}</code>
+            <Btn sm kind="ghost" disabled={done.includes(x)} label={t('dk.act.sendOf', { name: inner(x) })} onClick={() => void send(x)}>
+              {t(done.includes(x) ? 'dk.act.willSendShort' : 'dk.act.send')}
+            </Btn>
+          </li>
+        ))}
+      </ul>
+      {error ? (
+        <p class="hint bad" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </details>
   )
 }
 
@@ -792,6 +881,86 @@ function updateLine(p: DesktopProgram): string {
   return t('dk.up.none')
 }
 
+const LATER = 'evk-update-later'
+
+/** The version the person said «not now» to: not proposed again, the next one is. */
+function later(): string {
+  try {
+    return localStorage.getItem(LATER) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** On every page: there is a new version, the person says whether to install it. */
+export function UpdateNotice() {
+  const [p, setP] = useState<DesktopProgram | null>(null)
+  const [put, setPut] = useState(later)
+  const [always, setAlways] = useState(false)
+  const [asked, setAsked] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const working = asked && ['checking', 'downloading', 'installing'].includes(p?.update.state ?? '')
+  useEffect(() => {
+    const look = () => !document.hidden && void consoleJson<DesktopProgram>('GET', `${PATH}/program`).then(setP, () => undefined)
+    look()
+    const id = setInterval(look, asked ? 700 : 30_000)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [asked])
+  if (!p || !(working || asked || proposes(p, put))) return null
+  const version = p.update.version ?? ''
+  const install = async () => {
+    setError(null)
+    setAsked(true)
+    try {
+      if (always) await consoleJson('PUT', `${PATH}/program`, { updates: 'auto' })
+      setP(await consoleJson<DesktopProgram>('POST', `${PATH}/program/update`))
+    } catch (e) {
+      setAsked(false)
+      setError(describe(e))
+    }
+  }
+  const notNow = () => {
+    try {
+      localStorage.setItem(LATER, version)
+    } catch {
+      /* storage blocked: proposed again at the next start */
+    }
+    setPut(version)
+    setAsked(false)
+  }
+  const failed = error ?? (p.update.state === 'available' ? p.update.error : undefined)
+  const going = asked && !failed
+  return (
+    <section class="tour-invite dkup" aria-label={t('dk.up.title')}>
+      <Icon name="download" />
+      <div>
+        <b role="status">{going ? updateLine(p) : t('dk.up.available', { version })}</b>
+        <p>{failed ? failed : t('dk.up.noticeHint')}</p>
+        {going ? null : (
+          <label class="check">
+            <input type="checkbox" checked={always} onChange={(e) => setAlways(e.currentTarget.checked)} /> {t('dk.up.always')}
+          </label>
+        )}
+        {p.update.state === 'downloading' ? <Bar value={p.update.size ? ((p.update.done ?? 0) / p.update.size) * 100 : 0} /> : null}
+      </div>
+      {going ? null : (
+        <span class="x">
+          <Btn sm kind="pri" onClick={() => void install()}>
+            {t('dk.up.now')}
+          </Btn>
+          <Btn sm kind="ghost" onClick={notNow}>
+            {t('dk.up.later')}
+          </Btn>
+        </span>
+      )}
+    </section>
+  )
+}
+
 function Program({ p, set, company }: { p: DesktopProgram; set: (p: DesktopProgram) => void; company: ComponentChildren }) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -833,8 +1002,8 @@ function Program({ p, set, company }: { p: DesktopProgram; set: (p: DesktopProgr
         {!p.window ? null : p.managed ? (
           <p class="hint">{t('dk.up.managed', { company: p.managed })}</p>
         ) : (
-          <Field label={t('dk.up.how')} hint={t(p.updates === 'ask' ? 'dk.up.askHint' : 'dk.up.autoHint')}>
-            <Seg options={['auto', 'ask'] as const} value={p.updates ?? 'auto'} disabled={sending} label={t('dk.up.how')} labels={{ auto: t('dk.up.auto'), ask: t('dk.up.ask') }} onChange={(updates) => void send('PUT', '/program', { updates })} />
+          <Field label={t('dk.up.how')} hint={t(p.updates === 'auto' ? 'dk.up.autoHint' : 'dk.up.askHint')}>
+            <Seg options={['ask', 'auto'] as const} value={p.updates ?? 'ask'} disabled={sending} label={t('dk.up.how')} labels={{ auto: t('dk.up.auto'), ask: t('dk.up.ask') }} onChange={(updates) => void send('PUT', '/program', { updates })} />
           </Field>
         )}
         <p class="hint">{t('dk.up.safe')}</p>

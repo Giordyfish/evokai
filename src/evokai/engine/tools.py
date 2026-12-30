@@ -186,7 +186,7 @@ class EvokaiToolset(AbstractToolset[RunState]):
         name: str,
         tool_args: dict[str, Any],
         ctx: RunContext[RunState],
-        tool: ToolsetTool[RunState],  # ruff: ignore[unused-method-argument]
+        tool: ToolsetTool[RunState],  # ruff: ignore[unused-method-parameter]
     ) -> Any:
         """Run a tool's handler (the guard has already let the call through).
 

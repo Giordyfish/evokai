@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Evokai Desktop</title>
+    <link rel="stylesheet" href="start.css" />
+    <link rel="stylesheet" href="decide.css" />
+    <script src="decide.js" defer></script>
+  </head>
+  <body>
+    <main role="alertdialog" aria-labelledby="title" aria-describedby="line">
+      <p class="who"><span aria-hidden="true">🪄</span> <b>Evokai</b> <span id="where"></span></p>
+      <h1 id="title"></h1>
+      <ul id="items"></ul>
+      <p id="line"></p>
+      <label id="lasting" hidden><input type="checkbox" id="always" /> <span id="alwaysText"></span></label>
+      <div id="answers">
+        <button id="hide" class="pri" hidden></button>
+        <button id="send"></button>
+        <button id="stop"></button>
+      </div>
+      <div id="left" aria-hidden="true"><i></i></div>
+    </main>
+  </body>
+</html>

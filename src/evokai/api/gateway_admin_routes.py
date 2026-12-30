@@ -28,10 +28,11 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, rules
+from evokai.gateway import desktops, force, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
-from evokai.gateway.checks import initial_policy
+from evokai.gateway.checks import ProviderId, initial_policy
+from evokai.gateway.force import ControlId
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
@@ -46,7 +47,7 @@ router = APIRouter(prefix="/v1/admin/gateways", tags=["gateways"])
 one = APIRouter(prefix="/v1/admin/gateways/{gateway_id}", tags=["gateways"])
 """The routes of one gateway (its id or slug in the path)."""
 Svc = Annotated[Services, Depends(services)]
-Provider = Literal["anthropic", "openai", "google", "mistral", "github"]
+Provider = ProviderId
 
 
 async def gateway_login(request: Request) -> console.ConsoleLogin:
@@ -141,6 +142,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "tokensPerMonth": g.get("tokens_per_month"),
         "toolRules": g.get("tool_rules") or {},
         "desktop": rules.of_desktops(g).model_dump(),
+        "peopleDecide": list(force.allowed(g)),
         "data": g.get(rules.SHARED) or {},
         "createdAt": gw.created_at.isoformat(),
     }
@@ -266,6 +268,9 @@ class GatewayChange(BaseModel):
     """What holds for one tool, over the gateway's policy (``evokai.gateway.rules``)."""
     desktop: rules.DesktopRules | None = None
     """What the gateway decides for the computers with Evokai Desktop that join it."""
+    people_decide: list[ControlId] | None = None
+    """The controls whose stopped messages the person may send anyway, after they are asked
+    (``evokai.gateway.force``). Each time is recorded, without the value."""
     data: sharing.Sharing | None = None
     """What the gateway shares with people's own AI apps, whole (``evokai.data_door``): only from
     applications the caller owns."""
@@ -311,6 +316,8 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         }
     if body.desktop is not None:
         settings["desktop"] = body.desktop.model_dump()
+    if body.people_decide is not None:
+        settings[force.SETTING] = [c for c in force.CONTROLS if c in body.people_decide]
     if body.data is not None:
         settings[rules.SHARED] = await sharing.saved(svc, a.login, settings, body.data)
     for name in ("tokens_per_day", "tokens_per_month"):
@@ -568,6 +575,7 @@ async def revoke_person(key_id: str, svc: Svc, a: Gw, request: Request) -> dict[
     if not await svc.store.applications.revoke_key(a.gateway.id, key_id):
         raise NotFound("Unknown key.", code="unknown_key")
     await svc.store.door.remove(gateway_id=a.gateway.id, key_id=key_id)
+    await svc.gateway.choices.forget(key_id)
     await svc.auth.forget_cached_keys()
     await audit.record(
         request,

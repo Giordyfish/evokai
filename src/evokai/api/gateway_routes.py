@@ -14,6 +14,8 @@
 - ``GET {base}/gw/desktop/rules``, ``POST .../desktop/activity``, ``DELETE .../desktop``: Evokai
   Desktop on the computer of one of the gateway's people (``evokai.gateway.desktops``).
 
+- ``POST {base}/gw/marks``: what the controls do to a message, for a tool that shows it there.
+
 A tool may say which one it is in ``x-evokai-tool``. The person's gateway key comes in
 ``x-evokai-key``; every other header, the query and the body go
 to the provider as they came (``evokai.gateway.relay``). Errors are the provider's own shape. These
@@ -34,6 +36,7 @@ from evokai import audit
 from evokai.core.errors import AppError, Unauthorized
 from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
+from evokai.db.engine import once_more_on_conflict
 from evokai.gateway import desktops, rules, supervisor
 from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
 from evokai.gateway.relay import gemini_error
@@ -298,6 +301,24 @@ async def desktop_judge(body: Question, request: Request, who: Member) -> dict[s
     return {"answer": answer}
 
 
+class Shown(BaseModel):
+    """A message, for the marks a tool shows in it."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=200_000)
+    shown: bool = False
+
+
+@router.post("/marks")
+async def marks(body: Shown, request: Request, who: Member) -> dict[str, Any]:
+    """What the controls do to a message of the person's (Evokai's component in Claude Code).
+
+    Returns:
+        ``GatewayService.marks``.
+    """
+    return await request.app.state.services.gateway.marks(*who, body.text, shown=body.shown)
+
+
 @router.post("/desktop/activity")
 async def desktop_activity(
     body: desktops.Delivery, request: Request, who: Member
@@ -315,9 +336,11 @@ async def desktop_activity(
     minute = int(time.time() // 60)
     if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
-    await svc.store.desktops.seen(person, body.state)
-    await svc.store.desktops.used(request.headers.get(KEY_HEADER, ""))
-    return {"new": await svc.store.desktops.take(person, body)}
+    computers = svc.store.desktops
+    # A computer may send twice at the same moment: the second finds what the first wrote.
+    await once_more_on_conflict(lambda: computers.seen(person, body.state))
+    await computers.used(request.headers.get(KEY_HEADER, ""))
+    return {"new": await once_more_on_conflict(lambda: computers.take(person, body))}
 
 
 @router.delete("/desktop")

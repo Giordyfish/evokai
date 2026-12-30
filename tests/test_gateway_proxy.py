@@ -26,7 +26,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from mitmproxy import certs
 
-from evokai.gateway import scan
+from evokai.gateway import scan, wire
 from evokai.gateway.proxy import ca, catalogue, identity
 from evokai.gateway.proxy.adapters import Answer, FormatUnknown, Request, Rewrite
 from evokai.gateway.proxy.adapters import anthropic as a_anthropic
@@ -344,7 +344,8 @@ def test_masking_replaces_secrets_and_leaves_credential_fields() -> None:
         return scan.mask(text, secrets=True)[0]
 
     body = json.dumps({"message_content": f"key {fx.SECRET} please", "csrf_token": fx.SECRET})
-    new = json.loads(a_claude.masked(body, True, mask))
+    read = wire.read(body.encode(), "application/json")
+    new = json.loads(read.write([mask(t) for t in read.texts]))
     assert new["message_content"] == "key [bloccato] please"
     assert new["csrf_token"] == fx.SECRET
     text, rules = scan.mask("mail ada@example.com", secrets=False, pii_types={"email"})
@@ -355,7 +356,7 @@ def test_refusals_speak_the_gateways_language_and_never_repeat_the_value() -> No
     en = Texts().refusal("input.secrets")
     assert "a secret or credential" in en and fx.SECRET not in en
     it = Texts(None, locale="it").refusal("input.secrets")
-    assert it.startswith("⛔ Richiesta bloccata dalla policy aziendale")
+    assert it.startswith("🪄 Evokai · ✋ Richiesta bloccata dalla policy aziendale")
 
     gw = SimpleNamespace(
         defaults={"locale": "it"},
@@ -532,9 +533,11 @@ async def test_a_learned_account_passes_and_its_secret_is_refused(gate: Gate) ->
     ok = await gate.send(cli_message("hello"))
     assert ok.verdict is None and ok.pending is not None
     assert ok.pending.surface == "claude_code" and ok.pending.person.label == "Ada"
-    # Monitor (the default): recorded, not refused.
+    # Monitor (the default): recorded, not refused; the answer is read to say so.
     seen = await gate.send(cli_message(f"key {fx.SECRET}"))
-    assert seen.verdict is None
+    assert isinstance(seen.verdict, Rewrite) and fx.SECRET.encode() in seen.verdict.body
+    assert seen.pending is not None and seen.pending.restore is not None
+    assert (seen.pending.restore[1].notice or "").startswith("> 🪄 **Evokai** · 1 value reported")
     await gate.policy({"modes": {"input.secrets": "enforce"}})
     refused = await gate.send(cli_message(f"key {fx.SECRET}"))
     assert refused.verdict is not None and refused.verdict.status == 200
@@ -701,14 +704,49 @@ async def test_a_title_write_is_masked_when_secrets_are_enforced(gate: Gate) -> 
     assert gate.proxy.adapter("POST", "claude.ai", "/api/auth/verify_google") is None
 
 
-async def test_a_changed_shape_is_refused_and_raises_an_alert(gate: Gate) -> None:
+async def test_a_changed_shape_is_read_all_the_same_and_raises_an_alert(gate: Gate) -> None:
     await gate.learn_desktop()
-    d = await gate.send(
-        req("POST", "claude.ai", chat_path(), {"message": "renamed"}, cookie=cookie())
-    )
-    assert d.verdict is not None and b"Format not recognised" in d.verdict.body
+
+    def renamed(text: str) -> Request:
+        return req("POST", "claude.ai", chat_path(), {"message": text}, cookie=cookie())
+
+    d = await gate.send(renamed("hello there"))
+    assert d.verdict is None and d.pending.surface == "web_chat"
     events = await gate.events()
-    assert [(e.control, e.rule) for e in events] == [("proxy.format_unknown", "claude.chat")]
+    assert [(e.control, e.rule, e.action) for e in events] == [
+        ("proxy.format_unknown", "claude.chat", "logged")
+    ]
+    await gate.policy({"modes": {"input.secrets": "enforce"}})
+    d = await gate.send(renamed(f"key {fx.SECRET}"))
+    assert d.verdict is not None and d.verdict.status == 403
+
+
+@pytest.mark.parametrize("mode", ["off", "monitor", "enforce"])
+async def test_what_cannot_be_read_follows_its_control(gate: Gate, mode: str) -> None:
+    await gate.learn_desktop()
+    if mode != "monitor":  # the default
+        await gate.policy({"modes": {"input.unread": mode}})
+    d = await gate.send(req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie()))
+    found = [(e.control, e.rule, e.action) for e in await gate.events()]
+    if mode == "enforce":
+        assert d.verdict is not None and b"Format not recognised" in d.verdict.body
+        assert found == [("input.unread", "claude.chat", "blocked")]
+    else:
+        assert d.verdict is None and d.pending is not None
+        assert found == ([] if mode == "off" else [("input.unread", "claude.chat", "logged")])
+
+
+async def test_an_unread_request_still_needs_a_person_and_an_allowed_tool(gate: Gate) -> None:
+    broken = req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie())
+    d = await gate.send(broken)
+    assert d.verdict is not None and b"does not recognise this account yet" in d.verdict.body
+    await gate.learn_desktop()
+    assert (await gate.send(broken)).verdict is None
+    url = f"{GW}/{gate.id}"
+    r = await gate.env.client.patch(url, json={"blocked_tools": ["claude"]}, headers=OP)
+    assert r.status_code == 200, r.text
+    gate.env.svc.gateway.forget(gate.id)
+    assert (await gate.send(broken)).verdict is not None
 
 
 async def test_the_pac_and_the_root_are_served_by_the_api(gate: Gate, tmp_path: Path) -> None:
@@ -1146,16 +1184,29 @@ async def test_the_gateway_module_off_turns_the_proxy_and_its_files_off(
     assert gate.proxy.providers == [] and gate.proxy.connect("claude.ai", 443) is None
 
 
-async def test_end_to_end_a_body_that_cannot_be_decoded_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["monitor", "enforce"])
+async def test_end_to_end_a_body_that_cannot_be_decoded_follows_the_control(
+    tmp_path: Path, mode: str
+) -> None:
     async with stack(tmp_path) as s, s.client() as pc:
-        await pc.get("https://api.anthropic.com/api/oauth/profile")
+        await s.gate.learn_cli()
+        await s.gate.policy({"modes": {"input.unread": mode}})
         r = await pc.post(
             "https://api.anthropic.com/v1/messages",
-            content=b"not gzip at all",
-            headers={"content-encoding": "gzip", "content-type": "application/json"},
+            content=b"not brotli at all",
+            headers={
+                "content-encoding": "br",
+                "content-type": "application/json",
+                "authorization": f"Bearer {fx.ACCESS_TOKEN}",
+            },
         )
-        assert r.status_code == 200 and b"Format not recognised" in r.content
-        assert not [x for x in s.up.seen if x.path == "/v1/messages"]
+        sent = [x.body for x in s.up.seen if x.path == "/v1/messages"]
+        if mode == "enforce":
+            assert r.status_code == 200 and b"Format not recognised" in r.content and not sent
+        else:
+            assert sent == [b"not brotli at all"] and r.content == b"".join(fx.ANTHROPIC_SSE)
+        found = [(e.control, e.details["why"]) for e in await s.gate.events()]
+        assert found == [("input.unread", "encoding")]
 
 
 # The legal checklist

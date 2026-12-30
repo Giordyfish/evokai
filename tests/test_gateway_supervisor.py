@@ -269,7 +269,7 @@ async def test_the_door_asks_with_the_data_hidden(env: Env) -> None:
     model = Model()
     env.svc.gateway.judge = lambda _tool, *said: model(*said)
     r = await gate.send(message(f"write to {EMAIL}"))
-    assert "Evokai stopped this action (Bash): the supervisor says: It touches" in r.text
+    assert "Action stopped (Bash): the supervisor says: It touches" in r.text
     assert '"Note"' in r.text and "rm production" not in r.text
     (read,) = model.read
     assert EMAIL not in json.dumps(read) and "[EMAIL_" in read["action"]

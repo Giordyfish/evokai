@@ -42,7 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from evokai.gateway import scan
+from evokai.gateway import marks, scan
 from evokai.gateway.actions import Action, Said, Watch
 from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
@@ -58,11 +58,6 @@ TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]{1,39}_(?:[0-9a-f]{8}|[0-9a-f]{16})\]")
 MAX_TOKEN = 1 + 40 + 1 + LONG_HEX + 1
 """The longest placeholder: an open ``[`` longer than this is not one."""
 _OPEN = re.compile(r"\[[A-Za-z0-9_]*")
-NOTICE_MARK = "[Evokai]"
-"""How the notice begins: an assistant text that starts with it loses the notice's line."""
-LIGHT_MARK = "◈ Evokai"
-"""The short notice, alone on its line (``gateway.notice: mark``)."""
-_NOTICE = re.compile(rf"\A(?:\[Evokai\][^\n]*|{LIGHT_MARK})\n\n")
 _SEP = b"\x00"
 """Between the texts of a request scanned at once: no detector matches across it."""
 MAX_VALUES = 50_000
@@ -85,6 +80,10 @@ class Plan:
     """The deployment's own secrets."""
     own: tuple[str, ...] = ()
     """The person's own e-mail and name: never masked in their own requests."""
+    sent: frozenset[str] = frozenset()
+    """Placeholders of the values the person chose to send as they are."""
+    only: frozenset[str] | None = None
+    """Mask these placeholders' values and no other (None: every value found)."""
 
 
 @dataclass
@@ -104,7 +103,8 @@ class Masker:
         """The placeholder of a value.
 
         Returns:
-            ``[LABEL_xxxxxxxx]`` (16 hex characters when the short one is another value's).
+            ``[LABEL_xxxxxxxx]`` (16 hex characters when the short one is another value's); the
+            value itself when the plan leaves it.
         """
         known = self._by_value.get((kind, value))
         if known is not None:
@@ -116,18 +116,14 @@ class Masker:
         tok = f"[{label}_{digest[:HEX]}]"
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
+        p = self.plan
+        if tok in p.sent or (p.only is not None and tok not in p.only):
+            self._by_value[kind, value] = value
+            return value
         self.values[tok] = value
         self.kinds[tok] = kind
         self._by_value[kind, value] = tok
         return tok
-
-    def counts(self) -> dict[str, int]:
-        """How many distinct values of each kind were masked.
-
-        Returns:
-            Kind to count.
-        """
-        return dict(Counter(self.kinds.values()))
 
     def _levelled(self, text: str, name: str, level: Level) -> str:
         """Mask one text at a level: its secrets, then the personal data outside them.
@@ -413,9 +409,7 @@ def strip_notice(text: str) -> str:
     Returns:
         The text (unchanged when it has no notice).
     """
-    if not text.startswith((NOTICE_MARK, LIGHT_MARK)):
-        return text
-    return _NOTICE.sub("", text, count=1)
+    return marks.strip(text)
 
 
 def _strip_anthropic(message: dict[str, Any]) -> bool:
@@ -516,9 +510,19 @@ class Masked:
     body: bytes | None
     """The new body, or None when nothing changed (the original bytes go)."""
     values: dict[str, str]
-    counts: dict[str, int]
+    kinds: dict[str, str]
+    """Placeholder to the kind of its value."""
     unchecked: bool = False
     """A text could not be read and the policy holds it: the request must not go."""
+
+    @property
+    def counts(self) -> dict[str, int]:
+        """How many distinct values of each kind were masked.
+
+        Returns:
+            Kind to count.
+        """
+        return dict(Counter(self.kinds.values()))
 
 
 def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
@@ -533,7 +537,16 @@ def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
     found, stripped = FORMATS[kind].texts(body)
     changed = found.mask(masker) or stripped
     data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode() if changed else None
-    return Masked(data, masker.values, masker.counts())
+    return Masked(data, masker.values, masker.kinds)
+
+
+def without_marks(kind: str, body: dict[str, Any]) -> bool:
+    """Take the gateway's marks out of the history of a request that is not masked, in place.
+
+    Returns:
+        Whether there was one.
+    """
+    return kind in FORMATS and FORMATS[kind].texts(body)[1]
 
 
 async def mask(
@@ -580,7 +593,7 @@ async def mask_text(
     if level is None:
         masker = Masker(plan)
         found.mask(masker)
-        return body["text"], Masked(None, masker.values, masker.counts())
+        return body["text"], Masked(None, masker.values, masker.kinds)
     done = await _masked(found, body, plan, level, detector)
     return body["text"], done
 
@@ -607,7 +620,7 @@ async def _masked(
 
     long = sum(len(t) for t in texts) > THREAD_CHARS
     data = await asyncio.to_thread(write) if long else write()
-    return Masked(data, masker.values, masker.counts())
+    return Masked(data, masker.values, masker.kinds)
 
 
 # Putting the values back
@@ -756,6 +769,7 @@ class Restore:
         notice: str | None = None,
         owe: Callable[[str], None] | None = None,
         watch: Watch | None = None,
+        kinds: dict[str, str] | None = None,
     ) -> None:
         """Hold a request's placeholders.
 
@@ -764,8 +778,10 @@ class Restore:
             notice: The notice line to put before the answer's text, if any.
             owe: Called with the notice when the answer had no text to carry it.
             watch: The agents' controls on the answer, if any is on.
+            kinds: Placeholder to kind, for the marks of a conversation opened again.
         """
         self.values = values
+        self.kinds = kinds or {}
         self.notice = notice
         self.owe = owe
         self.notice_used = False
@@ -1038,10 +1054,7 @@ class ResponsesEvents:
             ci = self.carrier[1] or 0
             if isinstance(content, list) and ci < len(content) and isinstance(content[ci], dict):
                 part = content[ci]
-                if isinstance(part.get("text"), str) and not part["text"].startswith((
-                    NOTICE_MARK,
-                    LIGHT_MARK,
-                )):
+                if isinstance(part.get("text"), str) and not marks.starts(part["text"]):
                     content[ci] = {**part, "text": (self.r.notice or "") + part["text"]}
         return new
 
@@ -1352,12 +1365,3 @@ class SocketRestore:
         if new is payload:
             return content
         return json.dumps(new, ensure_ascii=False, separators=(",", ":")).encode()
-
-
-def notice_line(text: str) -> str:
-    """The notice as it opens an answer: one line after the mark, then a blank line.
-
-    Returns:
-        The line.
-    """
-    return f"{NOTICE_MARK} {' '.join(text.split())}\n\n"

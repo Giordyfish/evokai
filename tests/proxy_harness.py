@@ -45,6 +45,14 @@ UPSTREAM_HOSTS = (
     "api.business.githubcopilot.com",
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
+    "gemini.google.com",
+    "chat.mistral.ai",
+    "grok.com",
+    "substrate.office.com",
+    "agentn.cursor.sh",
+    "server.codeium.com",
+    "ampcode.com",
+    "q.us-east-1.amazonaws.com",
     "pass.example.net",
 )
 
@@ -313,6 +321,7 @@ class FakeUpstream:
                 Route("/v1/code/sessions/{sid}/events", events, methods=["POST"]),
                 Route("/v1/code/sessions/{sid}/events/stream", stream, methods=["GET"]),
                 WebSocketRoute("/bridge", bridge),
+                WebSocketRoute("/m365Copilot/{path:path}", bridge),
                 Route("/{path:path}", other, methods=["GET", "POST", "PUT", "PATCH"]),
             ]
         )
@@ -350,6 +359,51 @@ async def serve_upstream(tmp: Path, up: FakeUpstream) -> AsyncGenerator[tuple[in
         server.force_exit = True
         with contextlib.suppress(Exception):
             await asyncio.wait_for(task, 5)
+
+
+@contextlib.asynccontextmanager
+async def serve_h2_echo(tmp: Path, seen: list[bytes]) -> AsyncGenerator[int]:
+    """An HTTP/2 upstream that answers each piece of a request with itself, before it ends.
+
+    Its certificate is the one ``serve_upstream`` made in the same folder.
+
+    Yields:
+        Its port.
+    """
+    import h2.config
+    import h2.connection
+    import h2.events
+
+    async def talk(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=False))
+        conn.initiate_connection()
+        writer.write(conn.data_to_send())
+        with contextlib.suppress(Exception):
+            while chunk := await reader.read(65536):
+                for ev in conn.receive_data(chunk):
+                    if isinstance(ev, h2.events.RequestReceived):
+                        kind = dict(ev.headers)[b"content-type"]
+                        conn.send_headers(
+                            ev.stream_id, [(":status", "200"), ("content-type", kind)]
+                        )
+                    elif isinstance(ev, h2.events.DataReceived) and ev.data:
+                        seen.append(ev.data)
+                        conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+                        conn.send_data(ev.stream_id, ev.data)
+                    elif isinstance(ev, h2.events.StreamEnded):
+                        conn.end_stream(ev.stream_id)
+                writer.write(conn.data_to_send())
+                await writer.drain()
+        writer.close()
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(tmp / "upstream" / "leaf.pem", tmp / "upstream" / "leaf.key")
+    ctx.set_alpn_protocols(["h2"])
+    server = await asyncio.start_server(talk, "127.0.0.1", 0, ssl=ctx)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
 
 
 def client_ssl(root: Path) -> ssl.SSLContext:

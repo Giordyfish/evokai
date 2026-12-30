@@ -1,0 +1,346 @@
+"""AI apps that publish no format: every write is read by what it is made of.
+
+``evokai.gateway.wire`` opens the parts of a request (JSON, forms, protobuf, the envelopes of gRPC
+and Connect) and finds its texts. These adapters serve the providers of ``catalogue.GENERIC``, and
+stand in for another surface's adapter when an app changes the shape it knows (:func:`stand_in`).
+A body that cannot be opened is a ``FormatUnknown``, a picture or a file inside one is in
+``Inspection.unread``: ``input.unread`` says what happens to both.
+
+A whole conversation often goes with each message, and nothing says which part is new: the service
+looks at the texts it has not seen yet (``ProxyService``).
+
+Nothing here was measured on a real account: the tests use what is known of each app's transport.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, ClassVar
+from urllib.parse import parse_qs, quote
+
+from evokai.gateway import tools, wire
+from evokai.gateway.proxy import catalogue
+from evokai.gateway.proxy.adapters.base import (
+    Adapter,
+    Answer,
+    FormatUnknown,
+    Frame,
+    FrameAdapter,
+    Inspection,
+    Request,
+    Verdict,
+    json_answer,
+)
+from evokai.gateway.proxy.adapters.claude import _AUTH_PATH, Mask
+from evokai.gateway.proxy.identity import Claims, Key, microsoft_identity
+from evokai.gateway.proxy.texts import Texts
+
+_MODEL = re.compile(
+    r"(?i)(?:chat|completion|streamgenerate|generateassistant|agentservice/run|bidiappend"
+    r"|streamcpp|/messages|/responses|conversations/new)"
+)
+"""Paths that ask a model something: the others (settings, telemetry, titles) are read the same
+way, and are no request in the usage."""
+_SURFACE = {catalogue.GOOGLE: "gemini", catalogue.MISTRAL: "le_chat"}
+"""Providers whose name alone is another tool's."""
+_AUTH_HOST = re.compile(r"^(?:auth|authentication|accounts?|login|sso)\.|\.auth\.")
+_OTHERS = Mask()
+_STREAMS = ("application/grpc", "application/connect+")
+
+
+def asks(path: str) -> bool:
+    """Whether a path asks a model something.
+
+    Returns:
+        True when it looks like it.
+    """
+    return not path.endswith("/batchexecute") and _MODEL.search(path) is not None
+
+
+def surface_of(host: str) -> str:
+    """The tool a host belongs to, as the usage and the rules name it.
+
+    Returns:
+        Its surface.
+    """
+    provider = catalogue.provider_of(host) or ""
+    return _SURFACE.get(provider) or tools.tool_of(provider)
+
+
+def streams(req: Request) -> bool:
+    """Whether a request's body may never end before its answer begins (gRPC, Connect).
+
+    Returns:
+        True for a stream of messages without a length.
+    """
+    kind = req.header("content-type").lower()
+    return kind.startswith(_STREAMS) and not req.header("content-length")
+
+
+def inner_encoding(req: Request) -> str:
+    """The compression of the messages in a gRPC or Connect stream.
+
+    Returns:
+        Its name, or an empty text.
+    """
+    return req.header("connect-content-encoding") or req.header("grpc-encoding")
+
+
+def signed(req: Request) -> bool:
+    """Whether the request's body is signed (Amazon's SigV4): changed, it would be refused.
+
+    Returns:
+        True when it is.
+    """
+    payload = req.header("x-amz-content-sha256")
+    return req.header("authorization").startswith("AWS4-") and payload != "UNSIGNED-PAYLOAD"
+
+
+def _inspection(body: wire.Body, surface: str, *, asks_: bool) -> Inspection:
+    data = {"texts": body.texts}
+
+    def write(changed: dict[str, Any]) -> bytes:
+        return body.write(changed["texts"])
+
+    # ``texts`` is changed in place: the body keeps the ones it was read with.
+    body.texts = list(body.texts)
+    return Inspection(
+        text="\n".join(body.texts),
+        check_model=False,
+        count=not asks_,
+        record=asks_,
+        surface=surface,
+        data=data,
+        write=write,
+        unread=body.unread,
+    )
+
+
+def stand_in(req: Request, surface: str) -> Inspection | None:
+    """Read a request whose adapter does not know its shape.
+
+    Returns:
+        What to check, or None when it cannot be read either.
+    """
+    try:
+        body = wire.read(req.body, req.header("content-type"), inner_encoding(req))
+    except wire.Unreadable:
+        return None
+    found = _inspection(body, surface, asks_=True)
+    model = _named_model(req.body)
+    found.model, found.check_model = model, bool(model)
+    return found
+
+
+def _named_model(body: bytes) -> str:
+    try:
+        model = json.loads(body).get("model")
+    except (ValueError, AttributeError):
+        return ""
+    return model if isinstance(model, str) else ""
+
+
+def nothing_read(surface: str, *, record: bool) -> Inspection:
+    """A request that goes on unread: everything but its texts is still checked.
+
+    Returns:
+        What to check.
+    """
+    return Inspection(text="", check_model=False, count=not record, record=record, surface=surface)
+
+
+class Anything(Adapter):
+    """Every write of an app whose format nobody published."""
+
+    name: ClassVar[str] = "anything"
+    hides: ClassVar[str] = wire.ANY
+    by_address: ClassVar[bool] = True
+
+    def hides_as(self, req: Request) -> str:
+        """The generic format, unless the body is signed.
+
+        Returns:
+            The format, or an empty text (what is found refuses the request).
+        """
+        return "" if signed(req) else wire.ANY
+
+    def matches(self, method: str, host: str, path: str) -> bool:
+        """Whether this adapter handles a request.
+
+        Returns:
+            True for a write outside the sign-in paths.
+        """
+        return (
+            method in ("POST", "PUT", "PATCH")
+            and catalogue.provider_of(host) in catalogue.GENERIC
+            and not _AUTH_PATH.search(path)
+            and not _AUTH_HOST.search(host)
+            and ((only := catalogue.ONLY.get(host)) is None or only.search(path) is not None)
+        )
+
+    def key(self, req: Request) -> Key | None:
+        """A Microsoft login's token; the other apps name nobody.
+
+        Returns:
+            The key, or None.
+        """
+        found = _microsoft(req)
+        return found[0] if found else None
+
+    def claims(self, req: Request) -> Claims | None:
+        """The account a Microsoft login states.
+
+        Returns:
+            The claims, or None.
+        """
+        found = _microsoft(req)
+        return found[1] if found else None
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """Every text of the body.
+
+        Returns:
+            What to check, or None for an empty body.
+
+        Raises:
+            FormatUnknown: It cannot be opened.
+        """
+        if not req.body:
+            return None
+        try:
+            body = wire.read(req.body, req.header("content-type"), inner_encoding(req))
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        return _inspection(body, surface_of(req.host), asks_=asks(req.path))
+
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+        """An error with the refusal, in the transport's own shape.
+
+        Returns:
+            The answer.
+        """
+        return self.failed(req, refusal)
+
+    def failed(self, req: Request, message: str) -> Answer:
+        """An error the app can show.
+
+        Returns:
+            The answer.
+        """
+        kind = req.header("content-type").lower()
+        if kind.startswith("application/grpc"):
+            return Answer(
+                200,
+                {"content-type": kind, "grpc-status": "7", "grpc-message": quote(message)},
+                b"",
+            )
+        if "proto" in kind or req.header("connect-protocol-version"):
+            return json_answer(403, {"code": "permission_denied", "message": message})
+        if "amz" in kind or req.host.endswith((".amazonaws.com", ".kiro.dev")):
+            return json_answer(
+                403,
+                {"__type": "AccessDeniedException", "message": message},
+                **{"x-amzn-errortype": "AccessDeniedException"},
+            )
+        return json_answer(
+            403, {"message": message, "error": {"type": "permission_error", "message": message}}
+        )
+
+
+class PartOfStream(Anything):
+    """One message of a request that is a stream: the request itself was counted when it began."""
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """Every text of the message.
+
+        Returns:
+            What to check, or None for an empty one.
+        """
+        found = super().inspect(req)
+        if found is not None:
+            found.count, found.record = True, False
+        return found
+
+
+def _microsoft(req: Request) -> tuple[Key, Claims | None] | None:
+    if catalogue.provider_of(req.host) != catalogue.MICROSOFT:
+        return None
+    # A browser cannot set a header on a WebSocket: the token is then in its address.
+    in_address = (parse_qs(req.query).get("access_token") or [""])[0]
+    return microsoft_identity(req.header("authorization") or f"Bearer {in_address}")
+
+
+class AnySocket(FrameAdapter):
+    """A WebSocket of an intercepted host no other adapter reads."""
+
+    name: ClassVar[str] = "anything"
+    by_address: ClassVar[bool] = True
+    hides: ClassVar[str] = wire.ANY
+
+    def matches(self, host: str, path: str) -> bool:
+        """Whether this adapter reads a WebSocket.
+
+        Returns:
+            True on every host that is read, but for the paths other apps share.
+        """
+        only = catalogue.ONLY.get(host)
+        return catalogue.provider_of(host) is not None and (only is None or bool(only.search(path)))
+
+    def provider_on(self, host: str) -> str:
+        """The provider of a host.
+
+        Returns:
+            Its id.
+        """
+        return catalogue.provider_of(host) or ""
+
+    def key(self, upgrade: Request) -> Key | None:
+        """A Microsoft login's token, or the session of the site the WebSocket is on.
+
+        Returns:
+            The key, or None.
+        """
+        found = _microsoft(upgrade)
+        return found[0] if found else _OTHERS.key(upgrade)
+
+    def claims(self, upgrade: Request) -> Claims | None:
+        """The account the login states.
+
+        Returns:
+            The claims, or None.
+        """
+        found = _microsoft(upgrade)
+        return found[1] if found else _OTHERS.claims(upgrade)
+
+    def read(self, upgrade: Request, content: bytes) -> Inspection | None:
+        """Every text of a message.
+
+        Returns:
+            What to check, or None when it holds no text.
+
+        Raises:
+            FormatUnknown: It cannot be opened.
+        """
+        try:
+            body = wire.read(content)
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        if not body.texts and not body.unread:
+            return None
+        found = _inspection(body, surface_of(upgrade.host), asks_=False)
+        # A message with something written in it is a request; a ping or a receipt is not.
+        found.record = any(" " in t.strip() for t in body.texts)
+        return found
+
+    def inspect(self, content: bytes) -> Inspection | None:
+        """Never called: ``read`` knows the host."""
+        raise NotImplementedError
+
+    def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:  # ruff: ignore[unused-method-parameter]
+        """The message is not sent: nobody knows how this app would show a refusal.
+
+        Returns:
+            What to do with it.
+        """
+        return Frame(drop=True)

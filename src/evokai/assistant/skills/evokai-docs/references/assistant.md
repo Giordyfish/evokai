@@ -166,7 +166,7 @@ console path and title, never its text), so "this application" is the one in vie
 voice cannot be started from the launcher.
 
 The mascot is the only one on screen: the sidebar's header shows Evokai's logo while the assistant is active, whatever
-the person chose in Preferences (Mascot: animated, still, or off, the default, which is the logo; the choice applies
+the person chose in Look and language (Mascot: animated, still, or off, the default, which is the logo; the choice applies
 while the assistant is not active). Empty states keep their illustrations. The mascot follows `data-state`, the
 conversation's state the component exposes to slotted content:
 

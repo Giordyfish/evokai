@@ -155,6 +155,7 @@ class Chat(Adapter):
     name: ClassVar[str] = "github.copilot_chat"
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
+    surface: ClassVar[str] = "copilot"
 
     def hides_as(self, req: Request) -> str:
         """The format of the path: three providers' formats behind one host.
@@ -213,7 +214,7 @@ class Chat(Adapter):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """A synthetic answer saying the refusal, in the request's format.
 
         Returns:
@@ -253,6 +254,7 @@ class Completions(Adapter):
     name: ClassVar[str] = "github.copilot_completions"
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
+    surface: ClassVar[str] = "copilot"
     hides: ClassVar[str] = chat_formats.COMPLETIONS
 
     def matches(self, method: str, host: str, path: str) -> bool:
@@ -304,7 +306,7 @@ class Completions(Adapter):
             fingerprint="completion:" + hashlib.sha256(head).hexdigest()[:24],
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """An empty completion: no suggestion.
 
         Returns:
@@ -313,7 +315,7 @@ class Completions(Adapter):
         body = found.data if isinstance(found.data, dict) else {}
         return empty_completion(found.model, stream=bool(body.get("stream")))
 
-    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-argument]
+    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter]
         """No suggestion either (a suggestion has nowhere to show a message).
 
         Returns:

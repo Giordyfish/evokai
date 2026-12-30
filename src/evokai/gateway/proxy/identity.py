@@ -271,6 +271,28 @@ def openai_identity(authorization: str) -> tuple[Key, Claims | None] | None:
     )
 
 
+def microsoft_identity(authorization: str) -> tuple[Key, Claims | None] | None:
+    """The key and the stated account of a Microsoft 365 Copilot request.
+
+    Its token names the person (``upn``, else ``preferred_username`` or ``unique_name``) and the
+    tenant (``tid``): claims, read and never verified.
+
+    Returns:
+        (key, claims or None), or None when the request carries no such token.
+    """
+    token = bearer_token(authorization)
+    claims = jwt_claims(token) if token else None
+    if claims is None:
+        return None
+    names = (_str(claims.get(k)) for k in ("upn", "preferred_username", "unique_name"))
+    email = next((n.lower() for n in names if n and "@" in n), None)
+    org, user = _str(claims.get("tid")), _str(claims.get("oid"))
+    return (
+        Key("microsoft", "jwt", token, org),
+        Claims(email, user[:80] if user else None, org[:80] if org else None),
+    )
+
+
 def copilot_key(authorization: str) -> Key | None:
     """The key of a Copilot chat or completion request: its whole Copilot token.
 

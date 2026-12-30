@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
-from evokai.gateway import checks, masking
+from evokai.gateway import checks, marks, masking
 from evokai.gateway.proxy.adapters import Rewrite
 from evokai.guard.config import resolve
 from tests import proxy_fixtures as fx
@@ -31,6 +31,7 @@ from tests.test_gateway_proxy import cli_message, cookie, req
 EMAIL = "bob@example.org"
 IBAN = "IT60X0542811101000000123456"
 SECRET = "AKIA" + "ABCDEFGHIJKLMNOP"
+NOTICE = f"{marks.HEAD} · 1 value hidden  \n> 🔒 Ada → `NAME_0a1b2c3d`\n\n"
 MASK = {
     "modes": {"pii.model": "enforce", "input.secrets": "enforce"},
     "gateway": {"action": "mask"},
@@ -133,7 +134,7 @@ def test_the_same_value_gets_the_same_placeholder_and_never_shows_it() -> None:
     # Another person (another key) gets another placeholder for the same value.
     other = masking.Masker(plan(key=b"o" * 32)).texts([EMAIL])[0]
     assert other != tok[0]
-    assert a.values[tok[0]] == EMAIL and a.counts() == {"email": 1, "iban": 1}
+    assert a.values[tok[0]] == EMAIL and sorted(a.kinds.values()) == ["email", "iban"]
 
 
 def test_the_whole_history_is_masked_the_same_way_on_every_request() -> None:
@@ -206,7 +207,7 @@ def test_responses_arguments_and_outputs_are_masked() -> None:
 
 
 def test_the_notice_is_taken_out_of_the_history() -> None:
-    notice = masking.notice_line("The model saw placeholders instead of 1 email.")
+    notice = NOTICE
     body = fx.messages_body("next")
     body["messages"][1]["content"][0]["text"] = notice + "earlier answer"
     out = json.loads(masking.mask_request("anthropic", body, plan()).body or b"")
@@ -229,14 +230,14 @@ def test_anthropic_text_and_tool_arguments_get_the_values_back_across_chunks() -
     mail, key = TOKEN.findall(masked)
     m.values["[SECRET_00000000]"] = 'quote " and\nnew line'
     owed: list[str] = []
-    r = masking.Restore(m.values, masking.notice_line("Masked 2 values."), owed.append)
+    r = masking.Restore(m.values, NOTICE, owed.append)
     t = masking.transform("anthropic", r, "text/event-stream", "")
     assert t is not None
     text = f"Sent to {mail}, key {key}. Odd [README and [SECRET_00000000]"
     tool = json.dumps({"file_path": "a.txt", "content": f"{mail} {key} [SECRET_00000000]"})
     out = b"".join(t.feed(c) for c in anthropic_answer(text, tool)) + t.finish()
     said, args = read_anthropic(out)
-    assert said.startswith("[Evokai] Masked 2 values.\n\n")
+    assert said.startswith(NOTICE)
     assert said.endswith(f'Sent to {EMAIL}, key {SECRET}. Odd [README and quote " and\nnew line')
     assert json.loads(args)["content"] == f'{EMAIL} {SECRET} quote " and\nnew line'
     assert mail.encode() not in out and owed == []
@@ -244,7 +245,7 @@ def test_anthropic_text_and_tool_arguments_get_the_values_back_across_chunks() -
 
 def test_an_answer_without_text_owes_the_notice_to_the_next_one() -> None:
     owed: list[str] = []
-    r = masking.Restore({}, "[Evokai] n\n\n", owed.append)
+    r = masking.Restore({}, NOTICE, owed.append)
     t = masking.transform("anthropic", r, "text/event-stream", "")
     assert t is not None
     tool_only = sse(
@@ -254,7 +255,7 @@ def test_an_answer_without_text_owes_the_notice_to_the_next_one() -> None:
     )
     t.feed(tool_only)
     t.finish()
-    assert owed == ["[Evokai] n\n\n"]
+    assert owed == [NOTICE]
 
 
 def test_thinking_deltas_keep_the_models_placeholders() -> None:
@@ -271,7 +272,7 @@ def test_thinking_deltas_keep_the_models_placeholders() -> None:
 
 def test_a_json_answer_gets_the_values_back() -> None:
     values = {"[EMAIL_0000abcd]": EMAIL}
-    r = masking.Restore(values, masking.notice_line("n"))
+    r = masking.Restore(values, NOTICE)
     t = masking.transform("anthropic", r, "application/json", "")
     assert t is not None
     body = {
@@ -282,7 +283,7 @@ def test_a_json_answer_gets_the_values_back() -> None:
     }
     out = t.feed(json.dumps(body).encode()) + t.finish()
     data = json.loads(out)
-    assert data["content"][0]["text"] == f"[Evokai] n\n\nto {EMAIL}"
+    assert data["content"][0]["text"] == f"{NOTICE}to {EMAIL}"
     assert data["content"][1]["input"] == {"to": EMAIL}
 
 
@@ -316,7 +317,7 @@ def responses_events(text: str, args: str, cut: int = 6) -> list[dict[str, Any]]
 
 def test_responses_events_get_the_values_back_in_text_arguments_and_the_end() -> None:
     values = {"[EMAIL_0000abcd]": EMAIL, "[SECRET_0000abcd]": 'a"b'}
-    r = masking.Restore(values, masking.notice_line("n"))
+    r = masking.Restore(values, NOTICE)
     t = masking.transform("responses", r, "text/event-stream", "")
     assert t is not None
     text = "Mailed [EMAIL_0000abcd] with [SECRET_0000abcd]."
@@ -328,7 +329,7 @@ def test_responses_events_get_the_values_back_in_text_arguments_and_the_end() ->
     out = b"".join(t.feed(raw[i : i + 11]) for i in range(0, len(raw), 11)) + t.finish()
     events = [json.loads(b.split(b"data: ", 1)[1]) for b in out.split(b"\n\n") if b"data: " in b]
     said = "".join(e["delta"] for e in events if e["type"] == "response.output_text.delta")
-    expected = f'[Evokai] n\n\nMailed {EMAIL} with a"b.'
+    expected = f'{NOTICE}Mailed {EMAIL} with a"b.'
     assert said == expected
     done = next(e for e in events if e["type"] == "response.output_text.done")
     assert done["text"] == expected
@@ -449,9 +450,12 @@ async def test_the_door_masks_the_request_and_restores_the_answer(gate: Gate) ->
     assert EMAIL.encode() not in sent and SECRET.encode() not in sent
     assert gate.up.calls[0].headers["accept-encoding"] == "identity"
     said, tool = read_anthropic(r.content)
-    assert said.startswith(
-        "[Evokai] The model saw placeholders instead of 1 aws_access_key, 1 email"
-    )
+    block, answer = said.split("\n\n", 1)
+    first, *rest = block.split("  \n")
+    assert first == f"{marks.HEAD} · 2 values hidden" and len(rest) == 2
+    assert re.search(r"> 🔒 .+ → `EMAIL_[0-9a-f]{8}`", block) and EMAIL in block
+    # A key is shown by its ends only.
+    assert "> 🔒 AKIA…NOP → `" in block and SECRET not in block and SECRET in answer
     assert EMAIL in said and SECRET in said
     assert EMAIL in json.loads(tool)["content"] and SECRET in json.loads(tool)["content"]
     assert not TOKEN.search(r.content.decode())
@@ -470,10 +474,10 @@ async def test_the_door_masks_the_request_and_restores_the_answer(gate: Gate) ->
 
 
 async def test_the_short_mark_comes_once_for_each_message_of_the_person(gate: Gate) -> None:
-    await gate.policy({**MASK, "gateway": {"action": "mask", "notice": "mark"}})
+    await gate.policy({**MASK, "gateway": {"action": "mask", "notice": "on"}})
     body = message(f"write to {EMAIL}")
     said, _ = read_anthropic((await gate.send(body)).content)
-    assert said.startswith("◈ Evokai\n\n") and EMAIL in said
+    assert said.startswith(marks.HEAD) and EMAIL in said
     # The tool's steps bring new values: still the same message of the person.
     for n in range(3):
         body["messages"] += [
@@ -488,13 +492,13 @@ async def test_the_short_mark_comes_once_for_each_message_of_the_person(gate: Ga
         said, _ = read_anthropic((await gate.send(body)).content)
         assert "Evokai" not in said
         assert f"n{n}@example.org" not in gate.up.bodies[-1].decode()
-        assert "◈" not in json.dumps(json.loads(gate.up.bodies[-1]), ensure_ascii=False)
+        assert "🪄" not in json.dumps(json.loads(gate.up.bodies[-1]), ensure_ascii=False)
     body["messages"] += [
         {"role": "assistant", "content": [{"type": "text", "text": said}]},
         {"role": "user", "content": [{"type": "text", "text": "and to new@example.org"}]},
     ]
     said, _ = read_anthropic((await gate.send(body)).content)
-    assert said.startswith("◈ Evokai\n\n")
+    assert said.startswith(marks.HEAD)
 
 
 @pytest.mark.parametrize("shape", ["messages", "input"])
@@ -565,10 +569,10 @@ async def test_the_next_request_is_masked_identically_without_the_notice(gate: G
     one, two = json.loads(gate.up.bodies[0]), json.loads(gate.up.bodies[1])
     assert two["messages"][0] == one["messages"][0]
     assert two["system"] == one["system"]
-    assert "[Evokai]" not in json.dumps(two)  # the notice never reaches the model
+    assert "🪄" not in json.dumps(two, ensure_ascii=False)  # the notice never reaches the model
     assert EMAIL not in json.dumps(two)
     said2, _ = read_anthropic(r2.content)
-    assert not said2.startswith("[Evokai]")  # nothing new was masked: no notice
+    assert not said2.startswith(marks.HEAD)  # nothing new was masked: no notice
     assert EMAIL in said2
 
 
@@ -640,7 +644,7 @@ async def test_the_proxy_masks_claude_code_and_restores_its_answer(env: Env) -> 
     assert t is not None
     out = b"".join(t.feed(c) for c in anthropic_answer(" ".join(tokens))) + t.finish()
     said, _ = read_anthropic(out)
-    assert EMAIL in said and SECRET in said and said.startswith("[Evokai]")
+    assert EMAIL in said and SECRET in said and said.startswith(marks.HEAD)
     # An error answer passes as it came.
     assert gate.proxy.transform(d.pending, 400, "application/json", "") is None
 
@@ -684,7 +688,7 @@ async def test_codex_frames_are_masked_and_the_socket_restores_answers(env: Env)
     assert frame.restore is not None and frame.pending is not None
     values, notice, watch = frame.restore
     assert watch is None  # no control of the answer is on
-    assert notice is not None and notice.startswith("[Evokai]")
+    assert notice is not None and notice.startswith(marks.HEAD)
     sock = masking.SocketRestore()
     sock.add(values, notice)
     (tok,) = values
@@ -718,7 +722,7 @@ async def test_end_to_end_the_proxy_restores_a_streamed_answer(tmp_path: Any) ->
         assert EMAIL.encode() not in sent.body
         assert sent.headers.get("accept-encoding") == "identity"
         said, tool = read_anthropic(r.content)
-        assert said.startswith("[Evokai]") and said.endswith(f"Noted {EMAIL}")
+        assert said.startswith(marks.HEAD) and said.endswith(f"Noted {EMAIL}")
         assert json.loads(tool) == {"c": EMAIL}
         rows = await s.gate.records()
         assert [(x.outcome, x.output_tokens) for x in rows] == [("forwarded", 5)]
@@ -768,7 +772,7 @@ async def test_end_to_end_codex_websocket_answers_get_the_values_back(tmp_path: 
                 got.append(json.loads(await asyncio.wait_for(ws.recv(), 5)))
         assert all(EMAIL not in f for f in s.up.frames)
         said = "".join(e["delta"] for e in got if e["type"] == "response.output_text.delta")
-        assert said.startswith("[Evokai]") and said.endswith(f"to {EMAIL}.")
+        assert said.startswith(marks.HEAD) and said.endswith(f"to {EMAIL}.")
         done = next(e for e in got if e["type"] == "response.output_text.done")
         assert done["text"] == said
         assert got[-1]["response"]["output"][0]["content"][0]["text"] == said
@@ -908,5 +912,5 @@ async def test_content_the_gateway_cannot_read_is_recorded(gate: Gate) -> None:
     })
     r = await gate.send(body)
     assert r.status_code == 200
-    (e,) = [e for e in await gate.events() if e.control == "gateway.content"]
+    (e,) = [e for e in await gate.events() if e.control == "input.unread"]
     assert (e.rule, e.action, e.details["kinds"]) == ("unread_content", "logged", {"image": 1})

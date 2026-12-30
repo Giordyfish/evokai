@@ -1,7 +1,7 @@
 # Capabilities
 
 A capability adds something to an agent's runs on the pydantic-ai engine (pydantic-ai agent):
-Evokai's own Code Mode, compaction and subagents, and every capability of pydantic-ai-harness 0.77. The catalog is
+Evokai's own Code Mode, compaction and subagents, and every capability of pydantic-ai-harness 1.1. The catalog is
 `evokai.capabilities`; this page lists it.
 
 ## Three switches
@@ -174,6 +174,23 @@ Evokai provides cannot be set by an agent.
 
 Capabilities add system parts to a run (a reminder, a loop nudge, a review round): Evokai's view of the history,
 rebuilt before every request, carries them to the request they belong to.
+
+### When a strategy compacts
+
+`clear_tool_results`, `sliding_window_compaction`, `summarizing_compaction` and `relevance_compaction` say how older
+messages are reduced; these settings, read by Evokai, say when: `max_messages`, or `max_tokens` or `max_fraction` (a
+share of the model's context window; not both), with `context_window` to set the window and `fallback_context_window`
+(200,000) for a model whose window is not known. Without any, a strategy runs past 0.85 of the window. The history is
+reduced before Evokai builds what the model sees, so what is left is protected like any history, and what a strategy
+wrote in place of older messages reaches the model as data. A summary is written by `model`, or by the agent's own
+model, and counts against the caps.
+
+### Settings saved with older names
+
+pydantic-ai-harness 1.0 renamed and removed some settings. Evokai reads the old names as today's
+(`evokai.capabilities.upgrades`), so saved agents, configuration files and API clients keep working: `num_results` is
+`max_results`, `tool_filter` is `tools`, `timeout_ms` is `timeout` in seconds, and so on. The API and the console show
+the new ones.
 
 Three are in the catalog but never built yet: a run that enables one leaves it out (`capability_unavailable`, the
 reason in the log). `deny_unanswered` would deny every call waiting for confirmation, which in a turn waits for the
@@ -402,7 +419,6 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | Id | What it does | Extra | Credentials | Host | Still to wire |
 |---|---|---|---|---|---|
 | `docker_container` | Supply a local [Docker](https://www.docker.com/) container as the run's workspace, created on first use. |  |  | never (the server's machine) |  |
-| `docker_sandbox` | Deprecated name for `DockerContainer`. |  |  | never (the server's machine) |  |
 | `bubblewrap_workspace` | A [`Workspace`][pydantic_ai.workspaces.Workspace] that runs commands in a bubblewrap (`bwrap`) sandbox. |  |  | never (the server's machine) |  |
 | `boxlite_sandbox` | Supply a [BoxLite](https://github.com/boxlite-ai/boxlite) micro-VM on this machine as the run's workspace. | boxlite |  | never (the server's machine) |  |
 | `smol_sandbox` | Supply a [smolvm](https://github.com/smol-machines/smolvm) microVM on this machine as the run's workspace. | smol |  | never (the server's machine) |  |

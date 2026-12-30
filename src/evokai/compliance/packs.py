@@ -1442,6 +1442,12 @@ GATEWAY_PROVIDERS = {
     "google": "Google",
     "mistral": "Mistral",
     "github": "GitHub",
+    "microsoft": "Microsoft",
+    "xai": "xAI",
+    "cursor": "Anysphere (Cursor)",
+    "windsurf": "Cognition (Windsurf)",
+    "amp": "Amp",
+    "kiro": "Amazon Web Services (Kiro)",
 }
 
 

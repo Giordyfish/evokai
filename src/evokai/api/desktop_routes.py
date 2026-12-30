@@ -117,6 +117,43 @@ async def protection(desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+class Deciding(BaseModel):
+    """Whether Evokai asks the person about a message it would stop."""
+
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.put("/decide")
+async def decide_on_stopped(body: Deciding, desk: Desk) -> dict[str, Any]:
+    """Choose whether a message a control stops may be sent after the person says so.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.decide(on=body.on)
+    return await desk.view()
+
+
+class Through(BaseModel):
+    """A value, by its placeholder, that goes as it is or is hidden again."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=80)
+    on: bool
+
+
+@router.put("/sent")
+async def send_as_it_is(body: Through, desk: Desk) -> dict[str, Any]:
+    """Send a value as it is from now on, or hide it again.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.let_through(body.name, on=body.on)
+    return await desk.deciding()
+
+
 @router.get("/doors")
 async def doors(desk: Desk) -> dict[str, Any]:
     """How a tool Evokai does not connect by itself is pointed here by hand.

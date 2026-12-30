@@ -140,7 +140,7 @@ class ClientToolWait(AbstractCapability[RunState]):
 
     async def handle_deferred_tool_calls(
         self,
-        ctx: RunContext[RunState],  # ruff: ignore[unused-method-argument]
+        ctx: RunContext[RunState],  # ruff: ignore[unused-method-parameter]
         *,
         requests: DeferredToolRequests,
     ) -> DeferredToolResults | None:

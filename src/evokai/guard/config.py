@@ -24,9 +24,9 @@ import fnmatch
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 Mode = Literal["off", "monitor", "enforce"]
 PolicySource = Literal["default", "system", "application", "agent"]
@@ -42,8 +42,10 @@ ClassifierChoice = Literal[
     "custom",
 ]
 """What ``injection.classifier`` may say (see ``evokai.guard.classifiers``)."""
-Notice = Literal["off", "mark", "full"]
-"""What ``gateway.notice`` may say."""
+Notice = Annotated[
+    Literal["off", "on"], BeforeValidator(lambda v: "on" if v in ("mark", "full") else v)
+]
+"""What ``gateway.notice`` may say (``mark`` and ``full``, of versions before 0.23, are ``on``)."""
 MODES: tuple[Mode, ...] = ("off", "monitor", "enforce")
 RANK: dict[str, int] = {m: i for i, m in enumerate(MODES)}
 """off < monitor < enforce: the order a system policy's minimum compares modes in."""
@@ -93,6 +95,13 @@ CONTROLS: tuple[Control, ...] = (
         ("LLM02",),
         "monitor",
         "The turn is refused before the model sees it.",
+    ),
+    Control(
+        "input.unread",
+        "Requests and files the checks cannot read (AI tools only)",
+        ("LLM02",),
+        "monitor",
+        "The request is not sent.",
     ),
     Control(
         "untrusted.spotlight",
@@ -235,6 +244,8 @@ CONTROLS: tuple[Control, ...] = (
         "Longer conversations get 429; the user starts a new one.",
     ),
 )
+AI_TOOLS_ONLY = frozenset({"input.unread"})
+"""Controls of the gateway alone: what an application reads, it reads whole."""
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
 EVERY_CONTROL = "*"
@@ -248,6 +259,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "input.encoding": (),
     "input.size": ("input",),
     "input.secrets": (),
+    "input.unread": (),
     "untrusted.spotlight": ("untrusted",),
     "untrusted.injection": ("untrusted", "injection"),
     # The personal data settings are shared: one locked control holds them all.
@@ -518,9 +530,8 @@ class GatewaySettings(BaseModel):
     replaced by a placeholder that is stable for the person, and the real values are put back in
     the answer (``evokai.gateway.masking``)."""
     notice: Notice | None = None
-    """How an answer says that values were masked: not at all, with a short mark once for each
-    message of the person, or with a line that says what and how many. Not set: ``full``, and
-    ``mark`` on a computer of one person (Evokai Desktop)."""
+    """Whether an answer opens with what was hidden or reported in the person's message, once for
+    each message (``evokai.gateway.marks``). Not set: ``on``."""
     instructions: str | None = Field(default=None, max_length=8000)
     """What the model is told in every conversation of a coding tool, after the tool's own
     instructions (``evokai.gateway.instructions``)."""
@@ -898,8 +909,12 @@ def resolve(
     return Effective(settings, modes, low, sources, locked, (*ignored, *held))
 
 
-def catalogue() -> list[dict[str, Any]]:
+def catalogue(*, ai_tools: bool = True) -> list[dict[str, Any]]:
     """The controls, for the console and the docs.
+
+    Args:
+        ai_tools: False for an application and its agents: without the controls that only act on
+            people's AI tools (``AI_TOOLS_ONLY``).
 
     Returns:
         id, label, owasp, default, enforce of each control.
@@ -913,4 +928,5 @@ def catalogue() -> list[dict[str, Any]]:
             "enforce": c.enforce,
         }
         for c in CONTROLS
+        if ai_tools or c.id not in AI_TOOLS_ONLY
     ]

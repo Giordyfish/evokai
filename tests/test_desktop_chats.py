@@ -151,7 +151,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         r = await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
         sent = json.loads(pc.up.seen[-1].body)["prompt"]
         assert MAIL not in sent and re.search(r"\[EMAIL_[0-9a-f]{8}\]", sent)
-        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("◈ Evokai\n\n")
+        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("> 🪄 **Evokai**")
         # The next message hides nothing, but its answer repeats what the first one hid.
         token = masking.TOKEN.findall(sent)[0]
         pc.up.answers[CHAT + "/completion"] = lambda _: _claude(
@@ -166,11 +166,19 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
             "name": f"To {MAIL}",
             "chat_messages": [{"text": f"Write to {MAIL}"}],
         }
+        # The person's own message says what was hidden in it; edited and sent again, it does not.
+        said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
+        shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
+        assert shown == f"Write to {MAIL}\n\n🪄 Evokai · 🔒 {MAIL} → {token[1:-1]}"
+        pc.up.answers[CHAT + "/completion"] = _claude
+        await app.post(url + "/completion", json=fx.chat_body(shown))
+        assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
         await app.post(url + "/title", json={"message_content": f"about {MAIL}"})
         assert MAIL.encode() not in pc.up.seen[-1].body
     seen = await pc.desk.get("/activity?days=7")
     assert {t["tool"] for t in seen["byTool"]} == {"claude"}
-    assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 2
+    assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 3
 
 
 @pytest.mark.parametrize(
@@ -226,6 +234,7 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
         if line.startswith("data: {") and isinstance((e := json.loads(line[6:]))["v"], str)
     )
     assert said.endswith(f"Write to {MAIL} now") and r.text.rstrip().endswith("[DONE]")
+    assert said.startswith("> 🪄 **Evokai**") and said.count("🪄") == 1
 
 
 async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) -> None:
@@ -320,6 +329,32 @@ def test_copilot_tool_calls_get_the_values_back_escaped() -> None:
     assert out.endswith("data: [DONE]\n\n")
 
 
+def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
+    def said(text: str, **more: Any) -> dict[str, Any]:
+        return {"message": {"author": {"role": "assistant"}, "content": {"parts": [text]}} | more}
+
+    raw = _sse(said("{}", recipient="python"), said("He"), said("Hello"))
+    adapter = masking.FORMATS[chat_formats.CHATGPT]
+    out = adapter.events(masking.Restore({}, "MARK "))
+    got = b"".join(out.event(None, json.loads(x[6:]), x) for x in raw.split(b"\n\n") if x)
+    texts = [
+        json.loads(x[6:])["message"]["content"]["parts"][0]
+        for x in got.decode().splitlines()
+        if x.startswith("data: ")
+    ]
+    assert texts == ["{}", "MARK He", "MARK Hello"]
+    token = "[NAME_00000000]"
+    node = {"message": {"author": {"role": "user"}, "content": {"parts": [f"Hi {token}"]}}}
+    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
+    parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
+    assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
+    # Half an emoji, as in a title cut by the app: the conversation opens all the same.
+    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
+    assert json.loads(again.finish())["title"] == "x \ud83d"
+
+
 def test_an_unfinished_bracket_is_not_lost() -> None:
     path = "/message/content/parts/0"
     raw = _sse({"p": path, "o": "append", "v": "see [A"}, {"p": "/message/status", "v": "x"})
@@ -383,11 +418,33 @@ def test_the_certificate_goes_in_the_browsers_stores(
     def names(folder: Path) -> str:
         return system._must("certutil", "-L", "-d", f"sql:{folder}")
 
+    asked: list[tuple[str, ...]] = []
+    run = system._run
+
+    def quiet(*command: str, **kw: Any) -> Any:
+        """Never the real session's settings."""
+        if command[0] != "systemctl":
+            return run(*command, **kw)
+        asked.append(command[2:])
+        return None
+
+    monkeypatch.setattr(system, "_run", quiet)
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv(system.EditorsEnv.NAME, raising=False)
     store.add(certificate.root)
     store.add(certificate.root)  # twice is once
+    named = f"NODE_EXTRA_CA_CERTS={certificate.root}"
+    assert named in system.EditorsEnv.file().read_text().splitlines()
+    assert asked[-1] == ("set-environment", named)
     for folder in (firefox, tmp_path / ".pki" / "nssdb"):
         assert names(folder).count(system.NAME) == 1
     store.remove(certificate.root)
+    assert not system.EditorsEnv.file().exists()
+    assert asked[-1] == ("unset-environment", "NODE_EXTRA_CA_CERTS")
+    monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/etc/company.pem")
+    system.EditorsEnv().add(certificate.root)  # another's choice stays
+    assert not system.EditorsEnv.file().exists()
     with contextlib.suppress(system.NotPossible):
         assert system.NAME not in names(firefox)
 

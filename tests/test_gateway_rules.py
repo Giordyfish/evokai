@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from evokai.core.util import utcnow
 from evokai.gateway import desktops, rules
@@ -187,6 +188,33 @@ async def test_a_person_keeps_a_bounded_number_of_computers(gate: Gate) -> None:
     assert len((await store.of(gate.id))["k"]) == desktops.MAX_COMPUTERS
 
 
+async def test_a_computer_may_send_twice_at_the_same_moment(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = gate.env.svc.store.desktops
+    when = utcnow().isoformat()
+    row = {"id": "a" * 32, "at": when, "provider": "anthropic", "outcome": "forwarded"}
+    body = {"state": {"computer": "computer-0001"}, "rows": [row]}
+    real = {name: getattr(store, name) for name in ("seen", "take")}
+
+    def late(name: str) -> Any:
+        async def write(person: GatewayPerson, sent: Any) -> Any:
+            monkeypatch.setattr(store, name, real[name])
+            await real[name](person, sent)  # the other delivery, between this one's read and write
+            raise IntegrityError("insert", None, Exception("duplicate key"))
+
+        return write
+
+    for name in real:
+        monkeypatch.setattr(store, name, late(name))
+    r = await gate.env.client.post(
+        f"{DESK}/activity", headers={"x-evokai-key": gate.key}, json=body
+    )
+    assert (r.status_code, r.json()) == (200, {"new": 0}), r.text
+    (computers,) = (await store.of(gate.id)).values()
+    assert len(computers) == 1
+
+
 def test_a_rule_is_a_policy() -> None:
     said = rules.Rules(level="light", secrets=True).security()
     stored = SecurityPolicy.model_validate(said).stored()
@@ -222,3 +250,21 @@ def test_a_locked_control_may_only_get_stricter() -> None:
     told = rules.full(resolve(gateway, rule.security()))
     assert told["controls"]["tools.policy"] == "enforce"
     assert told["commands"] == ["*.env", "rm *"]
+
+
+async def test_the_person_decides_the_version_unless_the_company_does(gate: Gate) -> None:
+    http, head = gate.env.client, {"x-evokai-key": gate.key}
+
+    async def said() -> tuple[str, str]:
+        now = (await http.get(f"{DESK}/rules", headers=head)).json()
+        return now["updates"], now["desktop"]["version"]
+
+    # «latest» is what a computer up to 0.22 can read; the newer ones look at who decides.
+    assert await said() == ("person", "latest")
+    for version in ("latest", "hold", "0.22.0"):
+        r = await http.patch(f"{GW}/{gate.id}", headers=OP, json={"desktop": {"version": version}})
+        assert r.status_code == 200, r.text
+        assert await said() == ("company", version)
+    r = await http.patch(f"{GW}/{gate.id}", headers=OP, json={"desktop": {"version": "person"}})
+    assert r.json()["desktop"]["version"] == "person"
+    assert await said() == ("person", "latest")

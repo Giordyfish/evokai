@@ -19,6 +19,14 @@ ToolId = Literal[
     "claude",
     "chatgpt",
     "copilot",
+    "m365_copilot",
+    "gemini",
+    "le_chat",
+    "grok",
+    "cursor",
+    "windsurf",
+    "amp",
+    "kiro",
 ]
 TOOLS: tuple[str, ...] = get_args(ToolId)
 """Every tool, in the order the console shows them."""
@@ -32,6 +40,14 @@ NAMES = {
     "claude": "Claude",
     "chatgpt": "ChatGPT",
     "copilot": "GitHub Copilot",
+    "m365_copilot": "Microsoft 365 Copilot",
+    "gemini": "Gemini",
+    "le_chat": "Le Chat",
+    "grok": "Grok",
+    "cursor": "Cursor",
+    "windsurf": "Windsurf",
+    "amp": "Amp",
+    "kiro": "Kiro",
 }
 PROVIDERS_OF: dict[str, tuple[str, ...]] = {
     "claude_code": ("anthropic",),
@@ -43,6 +59,14 @@ PROVIDERS_OF: dict[str, tuple[str, ...]] = {
     "claude": ("anthropic",),
     "chatgpt": ("openai",),
     "copilot": ("github",),
+    "m365_copilot": ("microsoft",),
+    "gemini": ("google",),
+    "le_chat": ("mistral",),
+    "grok": ("xai",),
+    "cursor": ("cursor",),
+    "windsurf": ("windsurf",),
+    "amp": ("amp",),
+    "kiro": ("kiro",),
 }
 """The providers a tool talks to."""
 KEY_HEADER = "x-evokai-key"
@@ -63,12 +87,20 @@ _DOORS = {
     "github": "copilot",
     "google": "gemini_cli",
     "mistral": "vibe",
+    "microsoft": "m365_copilot",
+    "xai": "grok",
+    "cursor": "cursor",
+    "windsurf": "windsurf",
+    "amp": "amp",
+    "kiro": "kiro",
 }
 _SURFACES = {
     **{t: t for t in DOOR_TOOLS},
     "desktop_code": "claude_code",
     "chatgpt": "chatgpt",
     "copilot": "copilot",
+    "gemini": "gemini",
+    "le_chat": "le_chat",
 }
 
 

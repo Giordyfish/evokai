@@ -176,6 +176,7 @@ ENTRIES: tuple[Entry, ...] = (
         "compaction",
         "context",
         wiring="the summary lives in the run only: Evokai's own compaction stores it",
+        models=("model",),
     ),
     _h(
         "tiered_compaction",
@@ -611,7 +612,6 @@ ENTRIES: tuple[Entry, ...] = (
     ),
     # Sandboxes: local ones run on the service's machine and are never enabled
     _h("docker_container", "DockerContainer", "docker_container", "sandbox", host=HOST_LOCAL),
-    _h("docker_sandbox", "DockerSandbox", "docker_sandbox", "sandbox", host=HOST_LOCAL),
     _h(
         "bubblewrap_workspace",
         "BubblewrapWorkspace",
@@ -780,13 +780,17 @@ ENTRIES: tuple[Entry, ...] = (
 BY_ID: dict[str, Entry] = {e.id: e for e in ENTRIES}
 
 NOT_OFFERED: dict[str, str] = {
+    "Agent37Sandbox": "its key is not kept per application yet",
     "AdaptiveReasoning": "not tried with an agent's own model settings yet",
+    "BedrockAgentCoreSandbox": "its AWS credentials are not kept per application yet",
     "ConvertFiles": "not tried with Evokai's attachments yet",
     "DynamicOutput": "writes Python modules on the server",
     "FirecrawlSearch": "its key is not kept per application yet",
+    "Freehand": "a coding agent in one capability: coder is the one offered",
     "InContextCompaction": "Evokai's own compaction stores the summary",
     "PlanMode": "covers file and shell tools only, not an application's",
     "ResetCompaction": "needs a work log",
+    "RestateChangedInstructions": "not tried with an agent's own instructions yet",
     "Timers": "a turn ends with its answer: workflows wait and start again",
     "WorkLog": "needs a store with Evokai's retention and erasure",
 }
@@ -864,6 +868,60 @@ _ACTS_AS = {
 }
 for _id in ("google_workspace", "github", "linear", "notion", "slack"):
     OWN_SETTINGS[_id] = _ACTS_AS
+
+STRATEGIES = frozenset({
+    "clear_tool_results",
+    "sliding_window_compaction",
+    "summarizing_compaction",
+    "relevance_compaction",
+})
+"""The strategies that take a threshold in their settings."""
+
+THRESHOLD_FRACTION = 0.85
+THRESHOLD_WINDOW = 200_000
+
+THRESHOLD_SETTINGS: dict[str, dict[str, Any]] = {
+    "max_messages": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Compact when the conversation has more messages than this.",
+    },
+    "max_tokens": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Compact past this many tokens (not together with max_fraction).",
+    },
+    "max_fraction": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 1,
+        "description": "Compact past this share of the model's context window "
+        f"({THRESHOLD_FRACTION} when no threshold is set).",
+    },
+    "context_window": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The context window in tokens, in place of the model's own.",
+    },
+    "fallback_context_window": {
+        "type": "integer",
+        "minimum": 1,
+        "default": THRESHOLD_WINDOW,
+        "description": "The context window assumed when the model's is not known.",
+    },
+}
+"""The threshold's settings, read by Evokai and not by the strategy."""
+
+for _id in STRATEGIES:
+    OWN_SETTINGS[_id] = THRESHOLD_SETTINGS
+
+OWN_SETTINGS["advisor"] = {
+    "local": {
+        "type": "boolean",
+        "default": True,
+        "description": "false: only the provider's own advisor, never a separate call.",
+    }
+}
 
 
 DESCRIPTIONS: dict[str, str] = {
@@ -957,7 +1015,6 @@ DESCRIPTIONS: dict[str, str] = {
     "macroscope": "Runs the macroscope CLI code review and hands the findings to the agent.",
     "ipython_code_mode": "Capability that gives the model a run_code tool backed by a persistent IPython kernel.",
     "docker_container": "Supply a local Docker container as the run's workspace, created on first use.",
-    "docker_sandbox": "Deprecated name for DockerContainer.",
     "bubblewrap_workspace": "A [Workspace][pydantic_ai.workspaces.Workspace] that runs commands in a bubblewrap (bwrap) sandbox.",
     "boxlite_sandbox": "Supply a BoxLite micro-VM on this machine as the run's workspace.",
     "smol_sandbox": "Supply a smolvm microVM on this machine as the run's workspace.",

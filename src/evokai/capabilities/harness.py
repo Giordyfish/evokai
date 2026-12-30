@@ -590,7 +590,9 @@ def spend_limits(ctx: Context, config: dict[str, Any]) -> Any:
         )
 
     class EvokaiSpendLimits(SpendLimits[RunState]):
-        def _refuse(self, budget: Any, ctx: RunContext[RunState], detail: str) -> None:
+        def _refuse(
+            self, budget: Any, ctx: RunContext[RunState], detail: str, ceiling: Any
+        ) -> None:
             # A spent budget ends the turn like a cap: the person reads why, never an amount.
             st = ctx.deps
             st.guard.record(
@@ -604,7 +606,7 @@ def spend_limits(ctx: Context, config: dict[str, Any]) -> Any:
                 raise StopRun("limit")
             from evokai.sessions.runs import LimitReached
 
-            del detail
+            del detail, ceiling
             raise LimitReached(text)
 
     def price(response: Any) -> Decimal | None:
@@ -613,13 +615,13 @@ def spend_limits(ctx: Context, config: dict[str, Any]) -> Any:
 
     return caps.construct(
         "spend_limits",
-        {k: v for k, v in config.items() if k not in ("budgets", "expose_tools")},
+        {k: v for k, v in config.items() if k not in ("budgets", "expose_tools", "tools")},
         model_of=_no_model,
         provided={
             "budgets": budgets,
             "store": DbSpendStore(ctx.engine.store.capabilities, app.id),
             "price": price,
-            "expose_tools": False,
+            "tools": (),
         },
         own=("budgets",),
         cls=EvokaiSpendLimits,

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -19,12 +20,12 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import command, data, profile, service
+from evokai.desktop import ask, command, data, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
+from evokai.gateway.force import Question
 from evokai.gateway.proxy.texts import PERSONAL
 from evokai.guard import pii_files
-from evokai.guard.extras import EXTRA_TYPES
 from evokai.main import build_services, create_app
 
 PORT = 18787
@@ -179,21 +180,22 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     assert not [h for h in out.headers if "evokai" in h]
     text = r.json()["content"][0]["text"]
     assert MAIL in text and "Henry Marsh" in text
-    assert text.startswith("◈ Evokai\n\n") and "e-mails" not in text
+    assert text.startswith("> 🪄 **Evokai** · 2 ") and "🔒" in text
 
 
 async def test_the_mark_in_the_answers_is_the_persons_choice(desk: Desk) -> None:
-    assert (await desk.get("/protection"))["hide"]["notice"] == "mark"
-    view = await desk.put("/hide", {"level": "light", "notice": "full"})
-    assert view["hide"]["notice"] == "full"
-    text = (await desk.ask(f"Write to {MAIL}")).json()["content"][0]["text"]
-    assert text.startswith("[Evokai] ") and "e-mails: 1" in text and "company" not in text
-    # Another choice of the page leaves it as it is.
-    view = await desk.put("/hide", {"level": "basic"})
-    assert view["hide"]["notice"] == "full"
-    await desk.put("/hide", {"level": "light", "notice": "off"})
+    assert (await desk.get("/protection"))["hide"]["notice"] == "on"
+    view = await desk.put("/hide", {"level": "light", "notice": "off"})
+    assert view["hide"]["notice"] == "off"
     text = (await desk.ask(f"Now to {MAIL}")).json()["content"][0]["text"]
     assert MAIL in text and "Evokai" not in text
+    # Another choice of the page leaves it as it is.
+    view = await desk.put("/hide", {"level": "basic"})
+    assert view["hide"]["notice"] == "off"
+    # What a version before 0.23 saved.
+    for old in ("mark", "full"):
+        view = await desk.put("/hide", {"level": "light", "notice": old})
+        assert view["hide"]["notice"] == "on"
     await desk.put("/hide", {"level": "light", "notice": "loud"}, status=400)
 
 
@@ -311,9 +313,7 @@ async def test_restore_puts_the_tools_back_after_a_crash(desk: Desk) -> None:
     desk.claude.write_text(before)
 
 
-def test_every_type_has_plain_words_in_both_languages() -> None:
-    for lang in ("en", "it"):
-        assert {f"type.{t}" for t in EXTRA_TYPES} <= set(PERSONAL[lang])
+def test_the_wording_is_in_both_languages() -> None:
     assert set(PERSONAL["en"]) == set(PERSONAL["it"])
 
 
@@ -351,6 +351,93 @@ async def test_the_program_page_asks_the_window(desk: Desk) -> None:
         if said[-1].get("protected"):
             break
     assert said[-1]["protected"] == ["claude_code", "codex"]
+
+
+KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+
+def _window(desk: Desk, monkeypatch: pytest.MonkeyPatch, *answers: dict[str, Any]) -> list[Any]:
+    """A window that answers each question in turn, and closes over the pipe as the real one."""
+    mine = service.of(desk.app)
+    left, said = list(answers), []
+
+    def say(event: str, **values: Any) -> None:
+        said.append((event, values))
+        if event == "decide" and left:
+            mine.hear({"do": "decide", "id": values["id"], **left.pop(0)})
+
+    monkeypatch.setattr(mine.window, "out", io.StringIO())
+    monkeypatch.setattr(mine.asking, "say", say)
+    return said
+
+
+async def _topic(desk: Desk) -> None:
+    rule = {"controls": {"scope": "enforce"}, "topics": ["project falcon"]}
+    await desk.put("/rules/all", rule)
+
+
+async def test_the_window_decides_on_a_stopped_message(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _topic(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    assert (await desk.ask("about project falcon")).status_code == 200
+    asked = said[0][1]
+    assert (asked["control"], asked["tool"], asked["detail"]) == (
+        "scope",
+        "Claude Code",
+        "project falcon",
+    )
+    assert not asked["lasting"] and [e for e, _ in said] == ["decide", "decided"]
+    sent = [r for r in (await desk.get("/activity"))["recent"] if r["kind"] == "sent"]
+    assert [r["control"] for r in sent] == ["scope"]
+
+
+async def test_nobody_answers_and_it_stays_stopped(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _topic(desk)
+    said = _window(desk, monkeypatch)
+    service.of(desk.app).asking.seconds = 0.2
+    both = await asyncio.gather(desk.ask("project falcon"), desk.ask("project falcon"))
+    assert [r.status_code for r in both] == [451, 451] and not desk.sent
+    assert [e for e, _ in said] == ["decide", "decided"]  # one question for the two
+    # The tool tries again: the person is not asked twice in a row.
+    assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 2
+    # Another message is another question.
+    monkeypatch.setattr(ask, "ASIDE_SECONDS", 0)
+    service.of(desk.app).asking._refused.clear()
+    for _ in range(2):
+        assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 4
+    assert (await desk.ask("is project falcon late?")).status_code == 451 and len(said) == 6
+    # Told not to ask, it does not.
+    view = await desk.put("/decide", {"on": False})
+    assert view["decide"]["on"] is False
+    assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 6
+
+
+async def test_without_a_window_nobody_is_asked(desk: Desk) -> None:
+    await _topic(desk)
+    start = time.monotonic()
+    assert (await desk.ask("about project falcon")).status_code == 451
+    assert time.monotonic() - start < 5
+    assert (await desk.get("/protection"))["decide"]["window"] is False
+
+
+async def test_a_hidden_value_can_go_as_it_is_from_now_on(desk: Desk) -> None:
+    await desk.ask(f"the key is {KEY}")
+    assert KEY.encode() not in desk.sent[-1].content
+    row = next(r for r in (await desk.get("/activity"))["recent"] if r["kind"] == "hidden")
+    [name] = row["names"]
+    assert name.startswith("[AWS_ACCESS_KEY_") and KEY not in json.dumps(row)
+    decided = await desk.put("/sent", {"name": name, "on": True})
+    assert [s["name"] for s in decided["sent"]] == [name]
+    await desk.ask(f"again {KEY}")
+    assert KEY.encode() in desk.sent[-1].content
+    assert not (await desk.put("/sent", {"name": name, "on": False}))["sent"]
+    await desk.ask(f"and again {KEY}")
+    assert KEY.encode() not in desk.sent[-1].content
+    await desk.put("/sent", {"name": KEY, "on": True}, 400)
 
 
 def test_the_window_closing_stops_the_service() -> None:
@@ -555,3 +642,41 @@ async def test_the_activity_names_the_supervisor(desk: Desk) -> None:
         ("noted", "supervisor"),
         ("stopped", "supervisor"),
     ]
+
+
+async def test_claude_code_shows_the_marks_while_they_are_on(desk: Desk) -> None:
+    path = desk.claude
+
+    def loaded() -> str | None:
+        return json.loads(path.read_text())["env"].get("CLAUDE_CODE_PLUGIN_DIRS")
+
+    folder = desk.home / "evokai-in-claude-code"
+    assert loaded() == str(folder)
+    assert json.loads((folder / ".claude-plugin" / "plugin.json").read_text())["name"] == "evokai"
+    off = {"level": "light", "secrets": True, "types": None, "keep": [], "notice": "off"}
+    await desk.put("/hide", off)
+    assert loaded() is None
+    # A folder of the person's own stays.
+    said = json.loads(path.read_text())
+    said["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = "/home/ada/mine"
+    path.write_text(json.dumps(said))
+    await desk.put("/hide", {**off, "notice": "on"})
+    assert loaded() == os.pathsep.join(["/home/ada/mine", str(folder)])
+    await desk.put("/tools/claude_code", {"choice": "pass"})
+    assert json.loads(path.read_text())["env"] == {"CLAUDE_CODE_PLUGIN_DIRS": "/home/ada/mine"}
+    path.write_text('{"model": "opus"}')
+
+
+async def test_a_question_nobody_saw_is_not_a_no() -> None:
+    said: list[str] = []
+    asking = ask.Asking(lambda event, **_: said.append(event), lambda: True)
+    asking.seconds = 0.3
+    first, second = Question("scope", "codex", ("a",)), Question("scope", "codex", ("b",))
+    one = asyncio.create_task(asking.ask(first))
+    await asyncio.sleep(0.05)
+    assert (await asking.ask(second)).do == "stop" and (await one).do == "stop"
+    assert said.count("decide") == 1
+    assert (await asking.ask(second)).do == "stop" and said.count("decide") == 2
+    assert (await asking.ask(second)).do == "stop" and said.count("decide") == 2
+    late = Question("scope", "codex", ("c",), by=time.monotonic() - 1)
+    assert (await asking.ask(late)).do == "stop" and said.count("decide") == 2

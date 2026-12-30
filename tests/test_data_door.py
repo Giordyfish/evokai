@@ -699,3 +699,80 @@ def test_the_texts_say_the_same_things_in_both_languages() -> None:
 
     assert EN.keys() == IT.keys()
     assert all(holes(EN[k]) == holes(IT[k]) for k in EN)
+
+
+SECRET = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+
+async def _stopped(shop: Shop, *controls: str) -> tuple[str, str]:
+    """A request the policy stopped, with its link: (what the tool reads, the link's path)."""
+    env = shop.env
+    env.svc.settings.public_url = "https://evokai.test/agent"
+    policy = {"modes": {"input.secrets": "enforce"}}
+    change = {"security": policy, "people_decide": list(controls), "providers": ["anthropic"]}
+    r = await env.client.patch(f"{GW}/{shop.gw}", json=change, headers=OP)
+    assert r.status_code == 200, r.text
+    body = {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 9,
+        "messages": [{"role": "user", "content": f"the key is {SECRET}"}],
+    }
+    r = await env.client.post(
+        "/agent/gw/anthropic/v1/messages", json=body, headers={"x-evokai-key": shop.key}
+    )
+    found = re.search(r"https://evokai\.test(/agent/data/send/[0-9a-f]{32})", r.text)
+    return r.text, found.group(1) if found else ""
+
+
+async def test_a_stopped_message_is_sent_after_the_persons_yes(shop: Shop) -> None:
+    c = shop.env.client
+    assert not (await _stopped(shop))[1]  # the group lets nobody decide
+    text, at = await _stopped(shop, "input.secrets")
+    assert at and SECRET not in text
+    assert (await _stopped(shop, "input.secrets"))[1] == at  # the tool's other tries: one link
+    # The person signs in first, and comes back here.
+    c.cookies.clear()
+    r = await c.get(at)
+    assert r.status_code == 303 and at.replace("/", "%2F") in r.headers["location"]
+    # Somebody else's link opens nothing.
+    other, _ = await shop.person("Somebody")
+    await shop.sign_in(other)
+    assert (await c.get(at)).status_code == 409
+    await shop.sign_in()
+    page = await c.get(at)
+    assert page.status_code == 200 and SECRET not in page.text and "…" in page.text
+    # Only the page's own form answers.
+    assert (await c.post(at, data={"answer": "send"}, headers=HERE)).status_code == 403
+    form = {**hidden(page.text), "answer": "hide"}
+    r = await c.post(at, data=form, headers=HERE)
+    assert r.status_code == 200, r.text
+    assert (await c.get(at)).status_code == 409  # answered: the link is over
+    chosen = await shop.env.svc.gateway.choices.every(shop.key_id)
+    assert [x["do"] for x in chosen.values()] == ["hide"]
+    assert not (await _stopped(shop, "input.secrets"))[1]  # it goes, with the value hidden
+
+
+async def test_a_lasting_choice_can_be_taken_back(shop: Shop) -> None:
+    c = shop.env.client
+    _, at = await _stopped(shop, "input.secrets")
+    await shop.sign_in()
+    form = {**hidden((await c.get(at)).text), "answer": "send", "always": "yes"}
+    r = await c.post(at, data=form, headers=HERE)
+    assert r.status_code == 200 and "/agent/data/sent" in r.text
+    page = await c.get("/agent/data/sent")
+    assert "AWS_ACCESS_KEY_" in page.text and SECRET not in page.text
+    name = re.findall(r'name="name" value="([^"]+)"', page.text)[0]
+    r = await c.post("/agent/data/sent", data={**hidden(page.text), "name": name}, headers=HERE)
+    assert r.status_code == 303
+    assert "Evokai asks you every time" in (await c.get("/agent/data/sent")).text
+    assert not await shop.env.svc.gateway.choices.every(shop.key_id)
+
+
+async def test_a_link_is_worth_nothing_once_the_group_decides_again(shop: Shop) -> None:
+    c = shop.env.client
+    _, at = await _stopped(shop, "input.secrets")
+    await shop.sign_in()
+    form = {**hidden((await c.get(at)).text), "answer": "send"}
+    await c.patch(f"{GW}/{shop.gw}", json={"people_decide": []}, headers=OP)
+    assert (await c.post(at, data=form, headers=HERE)).status_code == 409
+    assert not await shop.env.svc.gateway.choices.every(shop.key_id)

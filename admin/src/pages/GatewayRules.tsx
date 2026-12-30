@@ -5,7 +5,7 @@
  */
 import { useState } from 'preact/hooks'
 
-import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, GatewayRules } from '@client/core/types'
+import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, GatewayRules, PeopleDecide } from '@client/core/types'
 import { describe } from '../api'
 import { ago } from '../format'
 import { gateways } from '../gateway'
@@ -28,6 +28,14 @@ export const TOOLS: ReadonlyArray<{ id: string; name: string; providers: readonl
   { id: 'vibe', name: 'Mistral Vibe', providers: ['mistral'] },
   { id: 'opencode', name: 'OpenCode', providers: ['anthropic', 'openai', 'google', 'mistral'] },
   { id: 'copilot', name: 'GitHub Copilot', providers: ['github'] },
+  { id: 'm365_copilot', name: 'Microsoft 365 Copilot', providers: ['microsoft'] },
+  { id: 'gemini', name: 'Gemini', providers: ['google'] },
+  { id: 'le_chat', name: 'Le Chat', providers: ['mistral'] },
+  { id: 'grok', name: 'Grok', providers: ['xai'] },
+  { id: 'cursor', name: 'Cursor', providers: ['cursor'] },
+  { id: 'windsurf', name: 'Windsurf', providers: ['windsurf'] },
+  { id: 'amp', name: 'Amp', providers: ['amp'] },
+  { id: 'kiro', name: 'Kiro', providers: ['kiro'] },
   { id: 'other', name: '', providers: ['anthropic', 'openai', 'google', 'mistral'] },
 ]
 /** A tool as people read it: the name of a product, or the words for all the others. */
@@ -194,13 +202,13 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
 /** What the gateway decides for the computers that join it. */
 export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
   const isOwner = g.role === 'owner'
-  const saved: GatewayDesktop = g.desktop ?? { company: '', pause: true, chats: 'choice', version: 'latest' }
+  const saved: GatewayDesktop = g.desktop ?? { company: '', pause: true, chats: 'choice', version: 'person' }
   const [d, setD] = useState(saved)
   const [own, setOwn] = useState(/^\d/.test(saved.version) ? saved.version : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const changed = isOwner && differs(d, saved)
-  const kind = d.version === 'latest' || d.version === 'hold' ? d.version : 'this'
+  const kind = d.version === 'person' || d.version === 'latest' || d.version === 'hold' ? d.version : 'this'
   const bad = kind === 'this' && !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(d.version)
   const save = async (e?: Event): Promise<boolean> => {
     if (bad) return false
@@ -248,11 +256,11 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
         <Field label={t('gwr.version')} hint={t(`gwr.version.d.${kind}`)} error={bad ? t('gwr.versionBad') : null}>
           <div class="gwrver">
             <Seg
-              options={['latest', 'hold', 'this'] as const}
+              options={['person', 'latest', 'hold', 'this'] as const}
               value={kind}
               disabled={!isOwner}
               label={t('gwr.version')}
-              labels={{ latest: t('gwr.version.latest'), hold: t('gwr.version.hold'), this: t('gwr.version.this') }}
+              labels={{ person: t('gwr.version.person'), latest: t('gwr.version.latest'), hold: t('gwr.version.hold'), this: t('gwr.version.this') }}
               onChange={(v) => setD({ ...d, version: v === 'this' ? own : v })}
             />
             {kind === 'this' ? (
@@ -271,6 +279,66 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
           </div>
         </Field>
       </div>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </Panel>
+  )
+}
+
+const DECIDE: readonly PeopleDecide[] = ['input.secrets', 'pii.model', 'input.unread', 'input.size', 'scope']
+
+/** For which controls a person may send a stopped message anyway, after they are asked. */
+export function Deciders({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  const isOwner = g.role === 'owner'
+  const saved = g.peopleDecide ?? []
+  const [on, setOn] = useState<PeopleDecide[]>(saved)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const changed = isOwner && differs(on, saved)
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      await gateways.patch(g.id, { people_decide: on })
+      sparkle(btn)
+      toast(t('gwr.decideSaved'))
+      await reload()
+      return true
+    } catch (err) {
+      setError(describe(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  useUnsaved(changed, { label: t('gwr.decide'), save: () => save(), discard: () => setOn(saved) })
+  return (
+    <Panel
+      title={t('gwr.decide')}
+      changed={changed}
+      style="margin-bottom:16px"
+      actions={
+        isOwner ? (
+          <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!changed} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+        ) : null
+      }
+    >
+      <p class="hint gwrlead">{t('gwr.decideSub')}</p>
+      <fieldset class="bare dktypes" disabled={!isOwner} aria-label={t('gwr.decide')}>
+        {DECIDE.map((c) => (
+          <label key={c}>
+            <input type="checkbox" checked={on.includes(c)} onChange={() => setOn(DECIDE.filter((x) => (x === c ? !on.includes(c) : on.includes(x))))} />
+            <span>{t(`dk.decide.${c}`)}</span>
+          </label>
+        ))}
+      </fieldset>
+      <p class="hint">{t('gwr.decideHow')}</p>
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>

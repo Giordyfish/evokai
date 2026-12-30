@@ -16,6 +16,10 @@ updates:
     directories: ["/", "/clients/python", "/workers/capability"]
     target-branch: develop
     schedule: {interval: weekly}
+    ignore:
+      # From this release there is no ready package for macOS 14, the oldest one Evokai Desktop supports.
+      - dependency-name: google-re2
+        versions: [">=1.1.20261208"]
     groups:
       python:
         patterns: ["*"]

@@ -14,7 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::engine::{self, Engine};
 use crate::state::Remembered;
 use crate::text::t;
-use crate::{tray, update, window};
+use crate::{decide, tray, update, window};
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Policy {
@@ -69,8 +69,11 @@ impl Program {
     }
 }
 
+/// What the program is called wherever the system shows it.
+pub const NAME: &str = "Evokai Desktop";
+
 pub fn notify(app: &AppHandle, body: &str) {
-    let _ = app.notification().builder().title("Evokai").body(body).show();
+    let _ = app.notification().builder().title(NAME).body(body).show();
 }
 
 pub fn engine_say(app: &AppHandle, message: &Value) {
@@ -298,6 +301,8 @@ fn hear(app: &AppHandle, m: &Value) {
             }
         }
         Some("ask") => asked(app, m),
+        Some("decide") => decide::open(app, m),
+        Some("decided") => decide::close(app, m["id"].as_str().unwrap_or_default()),
         Some("confirm") => notify(
             app,
             t(
@@ -318,6 +323,7 @@ pub fn asked(app: &AppHandle, m: &Value) {
         let program = app.state::<Program>();
         let mut inner = program.lock();
         inner.remembered.updates = updates.to_owned();
+        inner.remembered.chose = true;
         let home = inner.home.clone();
         inner.remembered.write(&home);
     }

@@ -21,7 +21,7 @@ from evokai.gateway.tools import TOOLS, ToolId
 from evokai.guard.config import Effective, Mode, SupervisorSettings, merge
 
 Hide = Literal["off", "basic", "light", "strong"]
-RULED = ("input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
+RULED = ("input.unread", "input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
 """The controls a rule can set, besides personal data and secrets."""
 SHARED = "data"
 """The gateway's setting with what it shares with people's AI apps (``evokai.data_door``)."""
@@ -137,8 +137,11 @@ class DesktopRules(BaseModel):
     """People may pause the protection, or let a tool through."""
     chats: Literal["choice", "on", "off"] = "choice"
     """The chat apps: the person chooses, always read, or never."""
-    version: str = Field(default="latest", pattern=r"^(latest|hold|\d{1,4}\.\d{1,4}\.\d{1,4})$")
-    """The version they install: the newest, none (``hold``: they stay as they are), or this."""
+    version: str = Field(
+        default="person", pattern=r"^(person|latest|hold|\d{1,4}\.\d{1,4}\.\d{1,4})$"
+    )
+    """Who decides the version: each person, or the company: the newest by itself (``latest``), none
+    (``hold``: they stay as they are), or this one."""
 
 
 def _of(raw: Any, kind: type[Rules]) -> Rules:

@@ -69,8 +69,8 @@ class _Shared(Middleware):
 
     async def on_list_tools(
         self,
-        context: MiddlewareContext[Any],  # ruff: ignore[unused-method-argument]
-        call_next: CallNext[Any, Sequence[Tool]],  # ruff: ignore[unused-method-argument]
+        context: MiddlewareContext[Any],  # ruff: ignore[unused-method-parameter]
+        call_next: CallNext[Any, Sequence[Tool]],  # ruff: ignore[unused-method-parameter]
     ) -> Sequence[Tool]:
         try:
             offers = await self.door.calls.tools(_caller())
@@ -92,7 +92,7 @@ class _Shared(Middleware):
     async def on_call_tool(
         self,
         context: MiddlewareContext[Any],
-        call_next: CallNext[Any, Any],  # ruff: ignore[unused-method-argument]
+        call_next: CallNext[Any, Any],  # ruff: ignore[unused-method-parameter]
     ) -> ToolResult:
         try:
             caller = _caller()

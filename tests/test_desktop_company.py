@@ -122,7 +122,12 @@ async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acm
         "level": "off",
         "secrets": True,
         "action": "refuse",
-        "controls": {"input.size": "monitor", "abuse.rate": "monitor", "tools.policy": "enforce"},
+        "controls": {
+            "input.unread": "monitor",
+            "input.size": "monitor",
+            "abuse.rate": "monitor",
+            "tools.policy": "enforce",
+        },
         "supervisor": None,
     }
     assert view["rules"]["all"]["instructions"] == "Answer briefly."
@@ -344,7 +349,7 @@ async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acm
 @pytest.mark.parametrize("kind", ["odd", "slow", "huge"])
 async def test_no_server_can_keep_a_person(
     desk: Desk,  # ruff: ignore[redefined-while-unused]
-    acme: Server,  # ruff: ignore[unused-function-argument] (its answers let the computer join)
+    acme: Server,  # ruff: ignore[unused-function-parameter] (its answers let the computer join)
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
 ) -> None:
@@ -431,3 +436,25 @@ async def test_the_companys_supervisor_is_asked_there_and_a_local_one_here(
     assert seen == [("codex", "t")]
     view = await desk.get("/protection")
     assert view["company"]["hides"]["codex"]["supervisor"] == "enforce"
+
+
+async def test_the_program_learns_who_decides_its_version(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    told: list[dict[str, Any]] = []
+    window = desk.app.state.desktop.window
+    monkeypatch.setattr(window, "say", lambda event, **v: told.append({"event": event, **v}))
+    here = {"company": "Acme", "pause": True, "chats": "choice", "version": "latest"}
+    acme.said = rules(desktop=here, updates="person")
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    decided = [x for x in told if x["event"] == "policy"]
+    assert decided[-1] == {"event": "policy", "company": None, "version": None}
+    # The company chooses; a server up to 0.22 does not say who, and its word holds.
+    for said in (rules(desktop=here, updates="company"), rules(desktop=here)):
+        told.clear()
+        acme.said = said
+        await pulse(desk)
+        decided = [x for x in told if x["event"] == "policy"]
+        assert decided[-1] == {"event": "policy", "company": "Acme", "version": "latest"}

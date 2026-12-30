@@ -49,6 +49,9 @@ MAX_SITE_KEYS = 2_000
 """Bound on the sites counted per day (the list holds at most 500; a changed list adds more)."""
 
 FORMAT_UNKNOWN = "proxy.format_unknown"
+UNREAD = "input.unread"
+UNREAD_CONTENT = "unread_content"
+"""The rule of a picture or a file in a request that was read: no format alert."""
 ORG_REFUSED = "proxy.org_refused"
 UNIDENTIFIED = "proxy.unidentified"
 UNIDENTIFIED_PREFIX = "unidentified "
@@ -393,7 +396,17 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
                 await s.execute(
                     sa
                     .select(e)
-                    .where(e.control == FORMAT_UNKNOWN, e.created_at >= week)
+                    .where(
+                        sa.or_(
+                            e.control == FORMAT_UNKNOWN,
+                            sa.and_(
+                                e.control == UNREAD,
+                                e.direction == "gateway",
+                                e.rule != UNREAD_CONTENT,
+                            ),
+                        ),
+                        e.created_at >= week,
+                    )
                     .order_by(e.created_at.desc())
                     .limit(20)
                 )
@@ -438,6 +451,7 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
                 "at": _aware(ev.created_at).isoformat(),
                 "gateway": gateway_names.get(ev.application_id, ""),
                 "adapter": ev.rule,
+                "action": ev.action,
                 "why": str((ev.details or {}).get("why") or "")[:200],
                 "host": str((ev.details or {}).get("host") or "")[:120],
             }

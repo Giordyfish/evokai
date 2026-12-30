@@ -1517,6 +1517,10 @@ _CTL = {
         "Secrets and credentials in the user's input",
         "Segreti e credenziali nel messaggio dell’utente",
     ),
+    "input.unread": (
+        "Requests and files the checks cannot read (AI tools only)",
+        "Richieste e file che i controlli non sanno leggere (solo strumenti AI)",
+    ),
     "input.moderation": (
         "Harmful content in the user's input (a moderation classifier)",
         "Contenuti dannosi nel messaggio dell’utente (un classificatore di moderazione)",
@@ -1582,6 +1586,7 @@ NIST: dict[str, tuple[str, ...]] = {
     "input.encoding": ("Information Security",),
     "input.size": ("Information Security",),
     "input.secrets": ("Information Security", "Data Privacy"),
+    "input.unread": ("Information Security", "Data Privacy"),
     "input.moderation": ("Dangerous, Violent, or Hateful Content",),
     "untrusted.spotlight": ("Information Security", "Information Integrity"),
     "untrusted.injection": ("Information Security", "Information Integrity"),

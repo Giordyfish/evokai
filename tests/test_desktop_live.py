@@ -159,7 +159,7 @@ async def test_a_server_that_does_not_wait_is_asked_as_before(
     asked: list[str] = []
     slept: list[float] = []
 
-    async def pulse(self: Any) -> None:  # ruff: ignore[unused-async, unused-function-argument]
+    async def pulse(self: Any) -> None:  # ruff: ignore[unused-async, unused-function-parameter]
         asked.append("pulse")
 
     async def sleep(seconds: float) -> None:  # ruff: ignore[unused-async]
@@ -193,7 +193,7 @@ async def test_a_proxy_that_cuts_the_open_request_is_noticed(
         did.append("pulse")
         self.reached = True
 
-    async def wait(self: Any, seconds: float) -> None:  # ruff: ignore[unused-async, unused-function-argument]
+    async def wait(self: Any, seconds: float) -> None:  # ruff: ignore[unused-async, unused-function-parameter]
         did.append("wait")
         self.reached = False
 

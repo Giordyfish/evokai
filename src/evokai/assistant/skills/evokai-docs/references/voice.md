@@ -26,12 +26,24 @@ protection checks.
 | Engine | Speech (`tts`) | Recognition (`stt`) | Install | Credentials and settings |
 |---|---|---|---|---|
 | `elevenlabs` | HTTP with timestamps: word and character times; speech tags with an `eleven_v3` or `eleven_v4` model | Scribe, one utterance at a time; Scribe realtime for streaming | nothing more | `ELEVENLABS_API_KEY`, `EVOKAI_ELEVENLABS_TTS_MODEL` (default `eleven_flash_v2_5`), `EVOKAI_ELEVENLABS_VOICE`, `EVOKAI_ELEVENLABS_URL` (the EU residency host) |
-| `openai` | `gpt-4o-mini-tts` (word times estimated) | transcription models; realtime transcription for streaming | nothing more | `OPENAI_API_KEY`, `EVOKAI_OPENAI_TTS_MODEL`, `EVOKAI_OPENAI_STT_MODEL`, `EVOKAI_OPENAI_SPEECH_URL` |
+| `openai` | `gpt-realtime-2.1-mini` over the realtime API (word times estimated); see [OpenAI's speech](#openais-speech) | `gpt-transcribe`; realtime transcription for streaming | nothing more | `OPENAI_API_KEY`, `EVOKAI_OPENAI_TTS_MODEL`, `EVOKAI_OPENAI_STT_MODEL`, `EVOKAI_OPENAI_SPEECH_URL` |
 | `azure` | Speech SDK: word boundaries and visemes | real-time recognition | `pipecat-ai[azure]` | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` |
 | `piper` | a Piper server of your own (times estimated) | | `pipecat-ai[piper]`, and a `piper-tts[http]` server | `EVOKAI_PIPER_URL` |
 | `kokoro` | in process (times estimated) | | `pipecat-ai[kokoro]` | |
 | `whisper` | | faster-whisper in process | `pipecat-ai[whisper]` | `EVOKAI_WHISPER_MODEL` |
 | `fake` | silence with word and character times and visemes | scripted phrases | | tests and local runs |
+
+### OpenAI's speech
+
+OpenAI ends its speech API (`/v1/audio/speech`, with `gpt-4o-mini-tts` and `tts-1`) on 6 January 2027, and its older
+transcription models on 26 February 2027. Evokai speaks over the realtime API instead, and nothing has to be changed:
+
+- a voice saved with one of the models that end is spoken by `gpt-realtime-2.1-mini`. To choose another one, name a
+  `gpt-realtime` model;
+- `nova`, `onyx` and `fable` do not exist there: `marin`, `cedar` and `ballad` speak for them. A speed over 1.5 counts as 1.5;
+- it costs more, about 28 USD per million characters by Evokai's estimate instead of 15. A cap on spending is reached sooner;
+- `EVOKAI_OPENAI_STT_MODEL`, when it names a model that ends, has to be changed by hand (to `gpt-transcribe`);
+- with a server of your own in `EVOKAI_OPENAI_SPEECH_URL`, the speech API is used as before.
 
 Any other Pipecat service is an engine too: give `module:factory` as its name. The deployment's default engines are
 `EVOKAI_VOICE_TTS` and `EVOKAI_VOICE_STT`; `EVOKAI_VOICE_TTS_ENGINES` and `EVOKAI_VOICE_STT_ENGINES` (JSON lists) add

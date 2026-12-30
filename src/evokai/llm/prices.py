@@ -165,7 +165,7 @@ def _providers() -> Any:
 
 
 @functools.lru_cache(maxsize=2048)
-def _price_of(model: str, catalog_id: int) -> ModelPrice:  # ruff: ignore[unused-function-argument] (the cache key)
+def _price_of(model: str, catalog_id: int) -> ModelPrice:  # ruff: ignore[unused-function-parameter] (the cache key)
     cat = _providers()
     name = normalize(model)
     provider = cat.provider_of(name)

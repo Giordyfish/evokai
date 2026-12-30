@@ -8,6 +8,74 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
+### Added
+
+- Evokai now sits in the middle of every main AI app: Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
+  Kiro, beside Claude, ChatGPT and GitHub Copilot, which Evokai Desktop now protects on Linux too. These apps publish no
+  format: Evokai opens the parts of what they send, finds the texts, hides the data and puts it back in the answers. Tried
+  with their known transports, not with real accounts. On a server, turn their providers on in the gateway and make a new CA:
+  the one you have does not cover the new sites, which go direct until then. See
+  [Chats and editors](docs/desktop.md#chats-and-editors) and [the proxy](docs/gateway-proxy.md#adapters-and-refusals).
+- *Unread requests* (`input.unread`), one more control for people's AI tools: pictures, files and requests in a shape Evokai
+  cannot read are let through (`off`), recorded (`monitor`, the default) or not sent (`enforce`), for every tool, for one, or
+  for one person.
+- **The Evokai mark** says what was touched, short but complete: 🪄 **Evokai**, then 🔒 what was hidden and the name the model
+  read instead, 👀 what was only reported, ⚠️ what the person chose to send, ✋ what was stopped. In Claude Code the data is
+  coloured in the message you wrote and in the answer; in the other tools and in the chats a short list opens the answer, and
+  Claude and ChatGPT show it beneath your message when you open the conversation again. It is on or off. See
+  [What is hidden](docs/desktop.md#what-is-hidden).
+- **A window asks what to do with a message a control would stop**: hide the data and send, send it as it is, or cancel. It can
+  remember the choice for that data. On your own computer you decide whether to be asked; in a company the gateway's owner
+  chooses for which controls (`people_decide`), none at first, and each time is recorded, never the data. Without Evokai
+  Desktop the refusal has a link to a page where the person signs in and decides. See
+  [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message) and
+  [on a gateway](docs/gateway.md#a-person-can-send-a-stopped-message).
+
+### Changed
+
+- **OpenAI's voice goes over its realtime API**, because OpenAI ends the speech API on 6 January 2027: until you update, an
+  application that speaks with the `openai` engine goes silent that day. Saved voices keep working; `nova`, `onyx` and `fable`
+  become `marin`, `cedar` and `ballad`. It costs more. Transcription starts from `gpt-transcribe`: if you set
+  `EVOKAI_OPENAI_STT_MODEL` to an older model, change it before 26 February 2027. See
+  [OpenAI's speech](docs/voice.md#openais-speech).
+- **The proxy no longer refuses by itself a request whose format it does not know.** It looks for its texts and checks them,
+  and what it cannot read at all follows `input.unread`, which records and lets through. To refuse as before, set
+  `input.unread` to `enforce` in the system policy or on the gateway.
+- Pictures and files in a gateway's requests are recorded as `input.unread` instead of `gateway.content`.
+- After the update Evokai Desktop makes a new certificate when the chats are protected, and the system may ask you to accept
+  it.
+- Evokai Desktop asks before it installs a new version: a notice with *Update now* and *Not now*, and a box to tick to have
+  them installed by themselves from then on. Until now that was the default, without asking: after this update every computer
+  asks, once, also where *Install by themselves* had been chosen by hand.
+- `gateway.notice` is `on` or `off`: `full` and `mark` are read as `on`, and the text of the old line (`proxy_messages`, key
+  `masked`) is no longer used. A stopped action and a refused request open with `🪄 Evokai · ✋`.
+- A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
+  Computers with 0.22 or older still update by themselves until they have the new version.
+- **pydantic-ai-harness 1.1** (from 0.80), with pydantic-ai 2.85. Agents keep their capabilities' settings: the names that
+  changed are read as the new ones, with nothing to do. See
+  [Settings saved with older names](docs/capabilities.md#settings-saved-with-older-names). In Code Mode a program now awaits
+  each tool (`r = await orders_month(...)`): the model is told, but correct the examples you wrote in a prompt. `repo_context`
+  now also reads the instruction files up to the repository's root, unless `walk_up` says otherwise. `docker_sandbox`, which
+  could never be enabled, left the catalog: `docker_container` is the same.
+- A compaction strategy without a threshold (`max_tokens`, `max_fraction`, `max_messages`) runs past 0.85 of the model's
+  context window instead of failing the turn, and the summaries of `summarizing_compaction` count as usage, under the caps.
+- The dependencies are up to date: fastapi 0.170, uvicorn 0.58, pipecat 1.19, pypdf 7.4, mitmproxy 12.3.2 and others, the
+  console's fonts and the desktop's zstd.
+- Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.
+- The console's theme is a sun or a moon at the foot of the menu, one click away. *Preferences* is now *Look and language* and
+  opens from there too, no longer from the account's menu, which keeps the account and the way out. In Evokai Desktop
+  *Settings* is now *Status and modules*, what it holds. The addresses are the same, and *Go to* still finds the old names.
+
+### Fixed
+
+- A computer that joined a company's gateway and sent its news twice at the same moment got an error the second time. It now
+  gets its answer, and each record is kept once.
+- Evokai Desktop on Linux: the window stayed empty until the program was quit, also when it was opened again, once the
+  process that draws its page had ended. The page now comes back by itself. If it keeps ending, the window says so, with
+  *Try again* and *Open in the browser*.
+
 ## [0.22.0] - 2026-12-30
 
 ### Added

@@ -260,7 +260,7 @@ class CodexSocket(FrameAdapter):
             parts=[t for _, _, t in items],
         )
 
-    def refuse(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> bytes:  # ruff: ignore[unused-method-argument]
+    def refuse(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> bytes:  # ruff: ignore[unused-method-parameter]
         """The offending items say the refusal; the real model repeats it.
 
         Returns:
@@ -269,7 +269,7 @@ class CodexSocket(FrameAdapter):
         new = rewrite_items(found.data, found.offending, texts, notice)
         return json.dumps(new, ensure_ascii=False).encode()
 
-    def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:  # ruff: ignore[unused-method-argument]
+    def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:  # ruff: ignore[unused-method-parameter]
         """The message is not sent: Codex gets the refusal as a whole synthetic answer.
 
         Returns:
@@ -302,6 +302,7 @@ class Responses(Adapter):
     name: ClassVar[str] = "openai.responses_http"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    surface: ClassVar[str] = "codex"
     masks: ClassVar[str] = "responses"
 
     def matches(self, method: str, host: str, path: str) -> bool:
@@ -346,7 +347,7 @@ class Responses(Adapter):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """A synthetic answer saying the refusal.
 
         Returns:
@@ -377,6 +378,7 @@ class ChatGPT(Adapter):
     name: ClassVar[str] = "openai.chatgpt"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    surface: ClassVar[str] = "chatgpt"
     hides: ClassVar[str] = chat_formats.CHATGPT
 
     def matches(self, method: str, host: str, path: str) -> bool:
@@ -454,7 +456,7 @@ class ChatGPT(Adapter):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """The newest message becomes the instruction to repeat the refusal; attachments go.
 
         Returns:
@@ -468,7 +470,7 @@ class ChatGPT(Adapter):
             meta.pop("attachments", None)
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
 
-    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-argument]
+    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter]
         """An error ChatGPT shows (its ``detail``).
 
         Returns:

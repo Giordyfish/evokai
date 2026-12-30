@@ -516,9 +516,11 @@ class AgentDef(BaseModel):
     @field_validator("capabilities")
     @classmethod
     def _capabilities(cls, v: dict[str, CapabilityUse]) -> dict[str, CapabilityUse]:
-        from evokai.capabilities import check_use
+        from evokai.capabilities import check_use, upgrade
 
         for name, use in v.items():
+            # Saved, or sent, with the names of an older harness: read as today's.
+            use.config = upgrade(name, use.config)
             check_use(name, use.config)
         return v
 
