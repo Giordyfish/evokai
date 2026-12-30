@@ -66,15 +66,8 @@ async def test_elevenlabs_speaks_with_word_times() -> None:
 
 @pytest.mark.vcr
 @pytest.mark.usefixtures("cassette", "keys")
-async def test_openai_speaks() -> None:
-    audio, _ = await _speak("openai", "Hello from Evokai.")
-    assert len(audio) > 4_800
-
-
-@pytest.mark.vcr
-@pytest.mark.usefixtures("cassette", "keys")
-async def test_openai_transcribes_what_it_said() -> None:
-    audio, _ = await _speak("openai", "Hello from Evokai.")
+async def test_openai_transcribes_what_was_said() -> None:
+    audio, _ = await _speak("elevenlabs", "Hello from Evokai.")
     stt = make_stt("openai", language="en", sample_rate=24_000)
     heard = await transcribe(stt, audio, sample_rate=24_000, segmented=True)
     assert "hello" in heard.text.lower()

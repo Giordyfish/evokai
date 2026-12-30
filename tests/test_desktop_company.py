@@ -349,7 +349,7 @@ async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acm
 @pytest.mark.parametrize("kind", ["odd", "slow", "huge"])
 async def test_no_server_can_keep_a_person(
     desk: Desk,  # ruff: ignore[redefined-while-unused]
-    acme: Server,  # ruff: ignore[unused-function-argument] (its answers let the computer join)
+    acme: Server,  # ruff: ignore[unused-function-parameter] (its answers let the computer join)
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
 ) -> None:

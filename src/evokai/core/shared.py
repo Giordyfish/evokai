@@ -174,7 +174,7 @@ class SharedState:
         """
         raise NotImplementedError
 
-    async def listeners(self, channel: str) -> int:  # ruff: ignore[unused-method-argument]
+    async def listeners(self, channel: str) -> int:  # ruff: ignore[unused-method-parameter]
         """How many listen to a channel.
 
         Returns:

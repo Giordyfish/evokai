@@ -22,6 +22,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Changed
 
+- **OpenAI's voice goes over its realtime API**, because OpenAI ends the speech API on 6 January 2027: until you update, an
+  application that speaks with the `openai` engine goes silent that day. Saved voices keep working; `nova`, `onyx` and `fable`
+  become `marin`, `cedar` and `ballad`. It costs more. Transcription starts from `gpt-transcribe`: if you set
+  `EVOKAI_OPENAI_STT_MODEL` to an older model, change it before 26 February 2027. See
+  [OpenAI's speech](docs/voice.md#openais-speech).
 - **The proxy no longer refuses by itself a request whose format it does not know.** It looks for its texts and checks them,
   and what it cannot read at all follows `input.unread`, which records and lets through. To refuse as before, set
   `input.unread` to `enforce` in the system policy or on the gateway.
@@ -33,6 +38,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   asks, once, also where *Install by themselves* had been chosen by hand.
 - A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
   Computers with 0.22 or older still update by themselves until they have the new version.
+- The dependencies are up to date: fastapi 0.170, uvicorn 0.58, pipecat 1.19, pypdf 7.4, mitmproxy 12.3.2 and others, the
+  console's fonts and the desktop's zstd.
 - Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.
 
 ### Fixed

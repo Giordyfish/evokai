@@ -70,7 +70,7 @@ class _Child(WrapperAgent[RunState, Any]):
         return self._name
 
     @name.setter
-    def name(self, value: str | None) -> None:  # ruff: ignore[unused-method-argument]
+    def name(self, value: str | None) -> None:  # ruff: ignore[unused-method-parameter]
         """The name is fixed (the harness may try to set an inferred one)."""
         return
 

@@ -119,7 +119,7 @@ def _processor_facts(cat: pc.ProviderCatalog, pid: str) -> dict[str, Any] | None
 
 
 @router.get("/providers")
-async def provider_catalog(svc: Svc, a: Admin) -> dict[str, Any]:  # ruff: ignore[unused-function-argument] (auth)
+async def provider_catalog(svc: Svc, a: Admin) -> dict[str, Any]:  # ruff: ignore[unused-function-parameter] (auth)
     """The provider catalog: who processes what, where, under whose control, and the sources.
 
     Returns:

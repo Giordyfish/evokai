@@ -216,7 +216,7 @@ class PgVectorIndex(Index):
         await s.flush()
         # Only trusted parts are formatted in: the schema name, integer sizes, fixed filters.
         stmt = sa.text(
-            f"UPDATE evokai_knowledge_chunks SET embedding_v = CAST(:v AS {self.ns}.vector), "  # ruff: ignore[hardcoded-sql-expression]
+            f"UPDATE evokai_knowledge_chunks SET embedding_v = CAST(:v AS {self.ns}.vector), "  # ruff: ignore[suspicious-sql-string-construction]
             "tsv = to_tsvector(CAST(:cfg AS regconfig), coalesce(section, '') || ' ' || text) "
             "WHERE id = :id"
         )
@@ -245,7 +245,7 @@ class PgVectorIndex(Index):
         vec = f"{self.ns}.vector({int(dims)})"
         # Only trusted parts are formatted in: the schema name, integer sizes, fixed filters.
         stmt = sa.text(
-            f"SELECT id, 1 - ((embedding_v::{vec}) OPERATOR({self.ns}.<=>) CAST(:q AS {vec})) "  # ruff: ignore[hardcoded-sql-expression]
+            f"SELECT id, 1 - ((embedding_v::{vec}) OPERATOR({self.ns}.<=>) CAST(:q AS {vec})) "  # ruff: ignore[suspicious-sql-string-construction]
             f"FROM evokai_knowledge_chunks WHERE dims = {int(dims)} AND kb_id = ANY(:kbs){extra} "
             f"ORDER BY (embedding_v::{vec}) OPERATOR({self.ns}.<=>) CAST(:q AS {vec}) LIMIT :n"
         )
@@ -276,7 +276,7 @@ class PgVectorIndex(Index):
         extra, params = self._filter(doc_ids)
         # Only trusted parts are formatted in: the schema name, integer sizes, fixed filters.
         stmt = sa.text(
-            "SELECT id, ts_rank_cd(tsv, q) AS r FROM evokai_knowledge_chunks, "  # ruff: ignore[hardcoded-sql-expression]
+            "SELECT id, ts_rank_cd(tsv, q) AS r FROM evokai_knowledge_chunks, "  # ruff: ignore[suspicious-sql-string-construction]
             "to_tsquery(CAST(:cfg AS regconfig), :q) AS q "
             f"WHERE kb_id = ANY(:kbs){extra} AND tsv @@ q ORDER BY r DESC LIMIT :n"
         )

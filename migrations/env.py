@@ -16,7 +16,7 @@ from evokai.db.setup import SETUP_LOCK
 target_metadata = Base.metadata
 
 
-def _include(obj: object, name: str | None, kind: str, reflected: bool, compare_to: object) -> bool:  # ruff: ignore[unused-function-argument]
+def _include(obj: object, name: str | None, kind: str, reflected: bool, compare_to: object) -> bool:  # ruff: ignore[unused-function-parameter]
     """Compare our tables only (the version table lives in the same schema).
 
     The pgvector columns and indexes of the knowledge passages exist on Postgres only (migration

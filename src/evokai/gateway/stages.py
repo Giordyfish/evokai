@@ -165,7 +165,7 @@ class AnthropicStage(Stage):
                 return sse(name, {**payload, "delta": {**delta, "stop_reason": "end_turn"}})
         return raw
 
-    def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-argument]
+    def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-parameter]
         """A text block with the same index.
 
         Returns:
@@ -321,7 +321,7 @@ class ResponsesStage(Stage):
         """
         return {**payload, "item": self.replace(payload["item"], self.w.say(stop, action))}
 
-    def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-argument]
+    def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-parameter]
         """A message with the same place in the answer.
 
         Returns:

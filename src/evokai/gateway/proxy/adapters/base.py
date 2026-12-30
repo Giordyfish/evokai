@@ -197,7 +197,7 @@ class Adapter:
     """The app names nobody: with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``, the identity seen last from
     the same PC."""
 
-    def hides_as(self, req: Request) -> str:  # ruff: ignore[unused-method-argument] (most surfaces have one format)
+    def hides_as(self, req: Request) -> str:  # ruff: ignore[unused-method-parameter] (most surfaces have one format)
         """``hides`` for this request.
 
         Returns:
@@ -221,7 +221,7 @@ class Adapter:
         """
         raise NotImplementedError
 
-    def claims(self, req: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
+    def claims(self, req: Request) -> Claims | None:  # ruff: ignore[unused-method-parameter] (most surfaces state none)
         """The account a request states itself (a ChatGPT JWT).
 
         Read, never verified: it stands for the request until the upstream accepts the key, and
@@ -232,7 +232,7 @@ class Adapter:
         """
         return None
 
-    def account_hint(self, req: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
+    def account_hint(self, req: Request) -> str | None:  # ruff: ignore[unused-method-parameter] (most surfaces state none)
         """An account id the request's body states (Claude Code's ``metadata.user_id``).
 
         Never a key: a request whose hint is not its key's account is unidentified.
@@ -267,7 +267,7 @@ class Adapter:
         """
         raise NotImplementedError
 
-    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-argument] (the default ignores the request)
+    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter] (the default ignores the request)
         """A refusal before any inspection (format, account, organisation, size).
 
         Returns:
@@ -293,7 +293,7 @@ class FrameAdapter:
     hides: ClassVar[str] = ""
     """The format a proxy that keeps the values between requests can mask as well."""
 
-    def provider_on(self, host: str) -> str:  # ruff: ignore[unused-method-argument] (most surfaces have one provider)
+    def provider_on(self, host: str) -> str:  # ruff: ignore[unused-method-parameter] (most surfaces have one provider)
         """The gateway provider of a WebSocket on a host.
 
         Returns:
@@ -301,7 +301,7 @@ class FrameAdapter:
         """
         return self.gateway_provider
 
-    def read(self, upgrade: Request, content: bytes) -> Inspection | None:  # ruff: ignore[unused-method-argument] (most surfaces know their format)
+    def read(self, upgrade: Request, content: bytes) -> Inspection | None:  # ruff: ignore[unused-method-parameter] (most surfaces know their format)
         """:meth:`inspect`, for a surface that depends on where the WebSocket goes.
 
         Returns:
@@ -325,7 +325,7 @@ class FrameAdapter:
         """
         raise NotImplementedError
 
-    def session(self, upgrade: Request) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces name none)
+    def session(self, upgrade: Request) -> str | None:  # ruff: ignore[unused-method-parameter] (most surfaces name none)
         """The Cowork session the opening request names (``by_address`` adapters).
 
         Returns:
@@ -333,7 +333,7 @@ class FrameAdapter:
         """
         return None
 
-    def claims(self, upgrade: Request) -> Claims | None:  # ruff: ignore[unused-method-argument] (most surfaces state none)
+    def claims(self, upgrade: Request) -> Claims | None:  # ruff: ignore[unused-method-parameter] (most surfaces state none)
         """The account the opening request states itself.
 
         Returns:
@@ -376,7 +376,7 @@ class FrameAdapter:
         """
         return Frame(replace=self.refuse(content, found, texts, notice))
 
-    def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:  # ruff: ignore[unused-method-argument] (the default drops the message)
+    def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:  # ruff: ignore[unused-method-parameter] (the default drops the message)
         """A refusal before the checks (format, account, organisation).
 
         Args:
@@ -390,7 +390,7 @@ class FrameAdapter:
         """
         return Frame(drop=True)
 
-    def ends(self, content: bytes) -> str | None:  # ruff: ignore[unused-method-argument] (most surfaces record nothing)
+    def ends(self, content: bytes) -> str | None:  # ruff: ignore[unused-method-parameter] (most surfaces record nothing)
         """Whether a message from the server ends a model answer (it is then recorded).
 
         Returns:

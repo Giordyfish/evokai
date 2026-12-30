@@ -108,7 +108,7 @@ class EvokaiCodeMode(CodeMode[RunState]):
         ctx: RunContext[RunState],
         *,
         call: ToolCallPart,
-        tool_def: ToolDefinition,  # ruff: ignore[unused-method-argument]
+        tool_def: ToolDefinition,  # ruff: ignore[unused-method-parameter]
         args: Any,
         handler: Any,
     ) -> Any:

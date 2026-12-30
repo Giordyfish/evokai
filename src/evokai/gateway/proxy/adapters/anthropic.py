@@ -181,7 +181,7 @@ class Messages(Adapter):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """A synthetic assistant answer saying the refusal.
 
         Returns:
@@ -224,7 +224,7 @@ class CountTokens(Messages):
         found.usage = False
         return found
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """An estimate, without forwarding the text.
 
         Returns:
@@ -232,7 +232,7 @@ class CountTokens(Messages):
         """
         return json_answer(200, {"input_tokens": max(1, len(req.body) // 4)})
 
-    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-argument]
+    def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter]
         """A count is never answered with text: an estimate, not forwarded.
 
         Returns:

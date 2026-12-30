@@ -6,7 +6,7 @@ engine-neutral core, ``model`` and ``speed``, and the engine's own options under
 
     {"model": "eleven_multilingual_v2", "speed": 1.05,
      "elevenlabs": {"stability": 0.4, "similarityBoost": 0.8, "style": 0.2, "speakerBoost": true}}
-    {"model": "gpt-4o-mini-tts", "openai": {"instructions": "Warm and unhurried."}}
+    {"model": "gpt-realtime-2.1-mini", "openai": {"instructions": "Warm and unhurried."}}
 
 Anything an engine does not take is refused. This module has no speech dependency: the admin API
 checks settings with it, and the engines (``evokai.audio.voice.providers``) apply them.

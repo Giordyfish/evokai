@@ -274,7 +274,7 @@ class BatchCapability(AbstractCapability[RunState]):
         self,
         ctx: RunContext[RunState],
         *,
-        call: ToolCallPart,  # ruff: ignore[unused-method-argument]
+        call: ToolCallPart,  # ruff: ignore[unused-method-parameter]
         tool_def: ToolDefinition,
         args: Any,
         handler: Any,

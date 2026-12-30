@@ -328,7 +328,7 @@ class Provider:
         )
         return value
 
-    # ruff: ignore[unused-method-argument] (the library passes it)
+    # ruff: ignore[unused-method-parameter] (the library passes it)
     async def load_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: str
     ) -> AuthorizationCode | None:
@@ -381,7 +381,7 @@ class Provider:
 
     # Tokens
 
-    # ruff: ignore[unused-method-argument] (the library passes it)
+    # ruff: ignore[unused-method-parameter] (the library passes it)
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshToken | None:
@@ -409,7 +409,7 @@ class Provider:
             subject=connection.key_id,
         )
 
-    # ruff: ignore[unused-method-argument] (the library passes it)
+    # ruff: ignore[unused-method-parameter] (the library passes it)
     async def exchange_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]
     ) -> OAuthToken:

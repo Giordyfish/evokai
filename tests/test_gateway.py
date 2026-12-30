@@ -562,7 +562,7 @@ async def test_gateways_are_never_applications(gate: Gate) -> None:
     token = delegation.mint_delegation(env.svc.keyring, login, delegation.ALL, "owner")
     names = [a["slug"] for a in await delegation.applications(env.svc, token)]
     assert "development" not in names and "test" in names
-    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception] (any refusal)
+    with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception] (any refusal)
         await delegation.principal(env.svc, token, "development")
     # Gateways are listed apart, and an application is not a gateway.
     r = await env.client.get(GW, headers=OP)

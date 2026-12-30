@@ -176,11 +176,11 @@ class EvokaiAddon:
 
     # Connections
 
-    def client_connected(self, client: Any) -> None:  # ruff: ignore[unused-method-argument]
+    def client_connected(self, client: Any) -> None:  # ruff: ignore[unused-method-parameter]
         """A PC connected (counted while open)."""
         telemetry.record("proxy_connections", 1)
 
-    def client_disconnected(self, client: Any) -> None:  # ruff: ignore[unused-method-argument]
+    def client_disconnected(self, client: Any) -> None:  # ruff: ignore[unused-method-parameter]
         """A PC's connection closed."""
         telemetry.record("proxy_connections", -1)
 

@@ -163,7 +163,7 @@ class Chat(_ClaudeAi):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """The prompt becomes the instruction to repeat the refusal; attachments are dropped.
 
         Returns:
@@ -233,7 +233,7 @@ class Cowork(_ClaudeAi):
             data=body,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """Rewrite the user events that break the policy (``found.offending``; None: every one).
 
         Returns:
@@ -276,7 +276,7 @@ class Bridge(FrameAdapter):
         """
         return session_in(upgrade.path, upgrade.query, *(v for _, v in upgrade.headers))
 
-    def matches(self, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument]
+    def matches(self, host: str, path: str) -> bool:  # ruff: ignore[unused-method-parameter]
         """Whether this adapter reads a WebSocket.
 
         Returns:
@@ -321,7 +321,7 @@ class Bridge(FrameAdapter):
             data=data,
         )
 
-    def notice(self, texts: Texts, control: str, model: str) -> str:  # ruff: ignore[unused-method-argument]
+    def notice(self, texts: Texts, control: str, model: str) -> str:  # ruff: ignore[unused-method-parameter]
         """A notice the agent relays (the file was blocked, and why).
 
         Returns:
@@ -329,7 +329,7 @@ class Bridge(FrameAdapter):
         """
         return texts.get("bridge", reason=texts.get(f"reason.{control}", model=""))
 
-    def refuse(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> bytes:  # ruff: ignore[unused-method-argument]
+    def refuse(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> bytes:  # ruff: ignore[unused-method-parameter]
         """The result's content replaced by the notice.
 
         Returns:
