@@ -31,7 +31,7 @@ from evokai.db.repositories import GATEWAY
 from evokai.gateway import desktops, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
-from evokai.gateway.checks import initial_policy
+from evokai.gateway.checks import ProviderId, initial_policy
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
@@ -46,7 +46,7 @@ router = APIRouter(prefix="/v1/admin/gateways", tags=["gateways"])
 one = APIRouter(prefix="/v1/admin/gateways/{gateway_id}", tags=["gateways"])
 """The routes of one gateway (its id or slug in the path)."""
 Svc = Annotated[Services, Depends(services)]
-Provider = Literal["anthropic", "openai", "google", "mistral", "github"]
+Provider = ProviderId
 
 
 async def gateway_login(request: Request) -> console.ConsoleLogin:

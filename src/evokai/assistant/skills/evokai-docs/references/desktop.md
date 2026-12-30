@@ -59,7 +59,7 @@ its window. A window that cannot show its page says so, with *Try again* and *Op
 | OpenCode | API keys of Anthropic, OpenAI, Google, Mistral | connected by itself; with a ChatGPT sign-in it goes straight to OpenAI whatever its settings say |
 | Gemini CLI | a Gemini API key | connected by itself; with a Google account it goes straight to Google |
 | Mistral Vibe | a Mistral API key | connected by itself; its web search and account services still go straight to Mistral |
-| Claude, ChatGPT, GitHub Copilot | their own accounts | a separate switch: see [below](#claude-chatgpt-and-github-copilot) |
+| Claude, ChatGPT, GitHub Copilot, Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp, Kiro | their own accounts | a separate switch: see [below](#chats-and-editors) |
 | Zed, Cline, Kilo Code, Goose, Crush, Aider, Qwen Code, Factory Droid and others | an API key | by hand: *Protection, Another tool?* gives the address and the key to copy |
 
 Gemini CLI reads one `.env` file. In a project that has its own (`.env` or `.gemini/.env`), it does not see the address
@@ -67,9 +67,6 @@ Evokai wrote in yours and goes straight to Google: copy the two lines there, or 
 
 A tool that cannot send an extra header can carry the key in the address. That address works on this computer only and is
 never written in Evokai's logs; treat it as a password all the same.
-
-Not possible today: Cursor, Windsurf, Amp and Kiro (they talk to their own servers), Microsoft 365 Copilot, and the sites of
-Gemini, Le Chat and Grok.
 
 ### What is hidden
 
@@ -92,8 +89,9 @@ answers* turns it off, or into a line that says what was hidden and how many. Th
 
 *Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
 forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
-how much text at once. Each one is `off`, `monitor` (it records, and lets through) or `enforce` (it steps in), and they
-are off until you choose them, except the limits, which only record. *Your instructions* are added to every conversation.
+how much text at once, and the requests Evokai cannot read. Each one is `off`, `monitor` (it records, and lets through) or
+`enforce` (it steps in), and they are off until you choose them, except the limits and the unread requests, which only
+record. *Your instructions* are added to every conversation.
 
 *Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
 there. What each control does, and what it cannot see, is in
@@ -119,27 +117,39 @@ you forbid.
 When the computer follows a company that chose a model of its own server, the action goes to that server, with the data
 hidden, and is not kept there. The page says so.
 
-### Claude, ChatGPT and GitHub Copilot
+### Chats and editors
 
-The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you
-turn it on. Evokai then reads their messages on the way out, which needs two settings of yours: a certificate made on
-this computer, that works only for the AI sites, and the system's automatic proxy address, that sends only those sites to
-Evokai. The program sets both and puts both back. Reopen the apps afterwards.
+Claude, ChatGPT, GitHub Copilot, Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and Kiro cannot be
+pointed at another address, so protecting them is a separate switch, off until you turn it on. Evokai then reads their
+messages on the way out, which needs two settings of yours: a certificate made on this computer, that works only for the AI
+sites, and the system's automatic proxy address, that sends only those sites to Evokai. The program sets both and puts both
+back. Reopen the apps afterwards.
 
 What to know:
 
-- pictures, files and voice are not read;
+- **what Evokai cannot read** (pictures, files, voice, a message in a shape nobody knows) follows *Unread requests*, among
+  the other controls: with `monitor`, the default, it goes on and you see it in the record; with `enforce` it is not sent;
+- only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
+  opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
+  these apps are known to use, not with real accounts, plans, apps and versions;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
-- Claude's Cowork cannot be masked: a message with something to hide is stopped there;
-- GitHub Copilot's chat and suggestions are masked in the formats it publishes, tried without a real account. What it
-  sends to index a project, and Copilot on a company's own GitHub address (`*.ghe.com`), is not read;
-- it is a preview: tried with the formats these apps use, not with every plan, app and version;
-- these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
-  format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what
-  concerns your account, such as an invitation or a payment, goes as you wrote it;
+- Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
+  signature protects: changed, it would be refused;
+- an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
+  in the record;
+- only what concerns your account, such as an invitation or a payment, goes as you wrote it. Copilot on a company's own
+  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen;
+- the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
-- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). There the Copilot in an
-  editor is read only when the editor follows the system's proxy.
+- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Editors do not read the
+  browsers' certificates there, so Evokai names its own in the session's settings (`NODE_EXTRA_CA_CERTS`, in
+  `~/.config/environment.d`): sign out and in again once. A value already set is left alone, and an editor is read only when
+  it follows the system's proxy. Tried with VS Code 1.151: its own network and the extensions that use Node's `https` work;
+  an extension that uses `fetch`, and a program not made with Node (Windsurf's language server), trust only the
+  certificates of the whole computer. An administrator can add it there: copy
+  `~/.local/share/evokai-desktop/certificate/root.crt` to `/usr/local/share/ca-certificates/evokai-desktop.crt` and run
+  `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
+- after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
 
 ### Your agreement with the AI providers
 

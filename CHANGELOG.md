@@ -8,8 +8,26 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Evokai now sits in the middle of every main AI app: Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
+  Kiro, beside Claude, ChatGPT and GitHub Copilot, which Evokai Desktop now protects on Linux too. These apps publish no
+  format: Evokai opens the parts of what they send, finds the texts, hides the data and puts it back in the answers. Tried
+  with their known transports, not with real accounts. On a server, turn their providers on in the gateway and make a new CA:
+  the one you have does not cover the new sites, which go direct until then. See
+  [Chats and editors](docs/desktop.md#chats-and-editors) and [the proxy](docs/gateway-proxy.md#adapters-and-refusals).
+- *Unread requests* (`input.unread`), one more control for people's AI tools: pictures, files and requests in a shape Evokai
+  cannot read are let through (`off`), recorded (`monitor`, the default) or not sent (`enforce`), for every tool, for one, or
+  for one person.
+
 ### Changed
 
+- **The proxy no longer refuses by itself a request whose format it does not know.** It looks for its texts and checks them,
+  and what it cannot read at all follows `input.unread`, which records and lets through. To refuse as before, set
+  `input.unread` to `enforce` in the system policy or on the gateway.
+- Pictures and files in a gateway's requests are recorded as `input.unread` instead of `gateway.content`.
+- After the update Evokai Desktop makes a new certificate when the chats are protected, and the system may ask you to accept
+  it.
 - Evokai Desktop asks before it installs a new version: a notice with *Update now* and *Not now*, and a box to tick to have
   them installed by themselves from then on. Until now that was the default, without asking: after this update every computer
   asks, once, also where *Install by themselves* had been chosen by hand.

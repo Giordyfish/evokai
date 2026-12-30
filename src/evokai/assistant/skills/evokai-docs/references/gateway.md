@@ -155,8 +155,8 @@ results, documents and their titles, search results, MCP results, and any block 
 message the tool put after it (a prefill). For Codex: the `user` messages and the tool outputs (every `*_output` item)
 since the model's last item before the person's newest one, and the model's items the tool put after it; its
 `instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images and
-files sent as bytes cannot be read: a request whose new text carries one records a `gateway.content` event
-(`unread_content`, with the kinds and counts). The conversation's history was checked when it was new and is not
+files sent as bytes cannot be read: what happens to a request whose new text carries one is the `input.unread`
+control's choice (below). The conversation's history was checked when it was new and is not
 checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked.
 A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
@@ -192,12 +192,14 @@ and nothing is stored. A control that masks gives `flagged`, not `blocked`.
 
 ### What a tool reads, does and answers
 
-These are the agents' controls, applied to the coding tools of a gateway. On a gateway they are **off** until its
+These are the agents' controls, applied to the coding tools of a gateway (`input.unread` is a gateway's own: an
+application reads what it receives whole). On a gateway they are **off**, but for `input.unread`, until its
 policy, a rule of a tool or a person, or the system policy's minimums turn them on. `monitor` records and changes
 nothing.
 
 | Control | With `enforce` | Setting |
 | --- | --- | --- |
+| `input.unread` | a request with an image, a file or a shape Evokai cannot read is not sent; on `monitor` by default: it goes on and is recorded (`unread_content`, with the kinds and counts) | |
 | `untrusted.injection` | the lines of a page, a file or a tool's result that try to command the model are taken out before it reads them | |
 | `input.encoding` | invisible characters are taken out | |
 | `tools.policy` | an action with a forbidden command or file is not given to the tool | `tools.commands`, one glob per entry: `git push --force*`, `rm -rf *`, `*.env` |
@@ -308,7 +310,7 @@ Limits:
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
 - Images, PDFs and files sent as bytes (or by a provider file id) are neither read nor masked: what they show reaches
-  the provider as it is. Each request whose new text carries one records a `gateway.content` event.
+  the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
   the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
   format cannot be masked.

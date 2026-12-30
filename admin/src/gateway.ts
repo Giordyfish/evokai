@@ -7,14 +7,20 @@ import type { Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, Gatew
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
-export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'google', 'mistral', 'github']
-/** The tools each provider serves (GitHub Copilot through the gateway proxy only: it has no door). */
+export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'google', 'mistral', 'github', 'microsoft', 'xai', 'cursor', 'windsurf', 'amp', 'kiro']
+/** The tools each provider serves (from GitHub Copilot on through the gateway proxy only: they have no door). */
 export const TOOL: Record<GatewayProvider, string> = {
   anthropic: 'Claude Code',
   openai: 'Codex',
-  google: 'Gemini CLI',
-  mistral: 'Mistral Vibe',
+  google: 'Gemini CLI, Gemini',
+  mistral: 'Mistral Vibe, Le Chat',
   github: 'GitHub Copilot',
+  microsoft: 'Microsoft 365 Copilot',
+  xai: 'Grok',
+  cursor: 'Cursor',
+  windsurf: 'Windsurf',
+  amp: 'Amp',
+  kiro: 'Kiro',
 }
 /** A provider's tool name, or the provider itself for one this console does not know. */
 export const toolOf = (p: string): string => TOOL[p as GatewayProvider] ?? p
@@ -23,9 +29,17 @@ export const PROXY_APPS: Record<string, string> = {
   anthropic: 'Claude Desktop, Claude Code',
   openai: 'ChatGPT, Codex',
   github: 'GitHub Copilot',
+  google: 'Gemini',
+  mistral: 'Le Chat',
+  microsoft: 'Microsoft 365 Copilot',
+  xai: 'Grok',
+  cursor: 'Cursor',
+  windsurf: 'Windsurf',
+  amp: 'Amp',
+  kiro: 'Kiro',
 }
 /** The guard's controls that act on a gateway; the policy's other controls do nothing there. */
-export const GATEWAY_CONTROLS = ['input.secrets', 'pii.model', 'untrusted.injection', 'input.encoding', 'scope', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links', 'input.size', 'abuse.rate'] as const
+export const GATEWAY_CONTROLS = ['input.secrets', 'pii.model', 'input.unread', 'untrusted.injection', 'input.encoding', 'scope', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links', 'input.size', 'abuse.rate'] as const
 /** The agents' controls on a gateway: off until its policy, or the system's, chooses them. */
 export const GATEWAY_CHOSEN: readonly string[] = ['untrusted.injection', 'input.encoding', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links']
 /** The tabs of a gateway's page, in their order. */

@@ -28,14 +28,14 @@ import re
 import socket
 import sys
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from evokai.db import models as m
 from evokai.desktop import profile
-from evokai.gateway import chat_formats, checks, masking
+from evokai.gateway import chat_formats, checks, masking, wire
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -46,11 +46,11 @@ from evokai.gateway.proxy.adapters import (
     Request,
     Rewrite,
     Verdict,
+    anything,
 )
-from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.engine import Engine
-from evokai.gateway.proxy.service import Decision, ProxyService, Who
+from evokai.gateway.proxy.service import Decision, ProxyService, Stream, Who
 from evokai.gateway.service import GatewayPerson
 
 log = logging.getLogger("evokai.desktop")
@@ -67,13 +67,23 @@ HOSTS: dict[str, tuple[Host, ...]] = {
     "copilot": tuple(
         h for h in catalogue.INTERCEPTED[catalogue.GITHUB] if h.name not in catalogue.IDENTITY_ONLY
     ),
+    "m365_copilot": catalogue.INTERCEPTED[catalogue.MICROSOFT],
+    "gemini": catalogue.INTERCEPTED[catalogue.GOOGLE],
+    "le_chat": catalogue.INTERCEPTED[catalogue.MISTRAL],
+    "grok": catalogue.INTERCEPTED[catalogue.XAI],
+    "cursor": catalogue.INTERCEPTED[catalogue.CURSOR],
+    "windsurf": catalogue.INTERCEPTED[catalogue.WINDSURF],
+    "amp": catalogue.INTERCEPTED[catalogue.AMP],
+    "kiro": catalogue.INTERCEPTED[catalogue.KIRO],
 }
 """Each chat tool's hosts. Not the ones that only name an account: there is one person here."""
 MAX_VALUES = 50_000
+MESSAGE_SECONDS = 30
+"""A message of a stream that nobody could check in this time ends its request."""
 RENEW_DAYS = 30
 SHORTEST = 4
 """Characters of a value looked for in the other texts of a conversation."""
-CHAT_FORMATS = (chat_formats.CLAUDE_CHAT, chat_formats.CHATGPT)
+CHAT_FORMATS = (chat_formats.CLAUDE_CHAT, chat_formats.CHATGPT, wire.ANY)
 
 _CONVERSATIONS = {
     "claude.ai": re.compile(r"^/api/organizations/[^/]+/(?:chat_conversations|projects)(?:/|$)"),
@@ -223,9 +233,11 @@ class OnePerson(ProxyService):
             The adapter, or None (the request goes on as it is).
         """
         found = super().adapter(method, host, path)
-        if found is not None and found.mask and not conversation(host, path):
-            return None if _ACCOUNT.search(path) else found
-        return found
+        writes = found is not None and (
+            (found.mask and not conversation(host, path))
+            or (found.hides == wire.ANY and not anything.asks(path))
+        )
+        return None if writes and _ACCOUNT.search(path) else found
 
     def masks(self, adapter: Adapter, req: Request) -> str:
         """The chats can be masked too: their values are kept.
@@ -234,6 +246,35 @@ class OnePerson(ProxyService):
             The format.
         """
         return adapter.masks or adapter.hides_as(req)
+
+    def generic(self, req: Request) -> str:
+        """A request of a known surface in a new shape is hidden and shown again all the same.
+
+        Returns:
+            The generic format.
+        """
+        del req
+        return wire.ANY
+
+    def frame_masks(self, adapter: FrameAdapter) -> str:
+        """The messages of a WebSocket can be masked too.
+
+        Returns:
+            The format.
+        """
+        return adapter.masks or adapter.hides
+
+    def keep(self, values: dict[str, str]) -> None:
+        """What a WebSocket's message hid comes back in its answers, and later."""
+        self.values.remember(values)
+
+    def joiner(self, adapter: FrameAdapter) -> wire.Joiner | None:
+        """What puts the values back in the server's messages.
+
+        Returns:
+            It, or None for the WebSockets that do it themselves.
+        """
+        return wire.Joiner(self.values) if adapter.hides == wire.ANY else None
 
     async def _at_home[T](self, work: Coroutine[Any, Any, T]) -> T:
         """Do something on the service's loop, where the database and the caches are.
@@ -269,30 +310,64 @@ class OnePerson(ProxyService):
         with contextlib.suppress(RuntimeError):  # the service is stopping
             self.home.call_soon_threadsafe(record)
 
-    async def decide(self, req: Request, adapter: Adapter) -> Decision:
+    async def decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         """Check a request; the values it hides are remembered for the conversation.
 
         Returns:
             The decision.
         """
-        return await self._at_home(self._decide(req, adapter))
+        return await self._at_home(self._decide(req, adapter, unreadable))
 
-    async def _decide(self, req: Request, adapter: Adapter) -> Decision:
-        decision = await super().decide(req, adapter)
+    async def stream(self, head: Request, adapter: Adapter) -> Stream | Answer:
+        """Check a request that is a stream before its first message.
+
+        Returns:
+            What reads its messages, or the refusal.
+        """
+        return await self._at_home(super().stream(head, adapter))
+
+    async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
+        decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
-        kind = self.masks(adapter, req)
-        if pending is None or kind not in CHAT_FORMATS:
+        if pending is None:
+            return decision
+        kind = pending.restore[0] if pending.restore is not None else self.masks(adapter, req)
+        if kind not in CHAT_FORMATS:
             return decision
         if pending.restore is not None:
             restore = pending.restore[1]
             self.values.remember(restore.values)
             restore.values = self.values
-        elif self.values:
+        elif self.values or kind == wire.ANY:
+            # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
         if pending.restore is not None and decision.verdict is None:
             # Nothing hidden now, but the answer may repeat what an earlier message hid.
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
+
+    def messages(self, head: Request, who: Who) -> Callable[[bytes], bytes | None]:
+        """The messages of a stream, masked one by one.
+
+        The engine lives in a thread of its own (:class:`Chats`): it waits here while the
+        service's loop decides.
+
+        Returns:
+            A message to what goes instead, or None when it must not go.
+        """
+        del who
+        adapter = anything.PartOfStream()
+
+        def read(message: bytes) -> bytes | None:
+            asked = asyncio.run_coroutine_threadsafe(
+                self._decide(replace(head, body=message), adapter), self.home
+            )
+            verdict = asked.result(MESSAGE_SECONDS).verdict
+            if isinstance(verdict, Answer):
+                return None
+            return message if verdict is None else verdict.body
+
+        return read
 
     async def _mask(
         self, req: Request, found: Inspection, who: Who, provider: str
@@ -313,13 +388,9 @@ class OnePerson(ProxyService):
         if plan is None:
             return None
         masker = masking.Masker(plan)
-        new = claude_adapters.masked(
-            found.text,
-            "json" in req.header("content-type").lower(),
-            lambda text: masker.texts([self.values.hide(text)])[0],
-        )
+        new = found.data.write(masker.texts([self.values.hide(t) for t in found.data.texts]))
         self.values.remember(masker.values)
-        return None if new == found.text else Rewrite(new.encode())
+        return None if new == req.body else Rewrite(new)
 
     def rereads(self, method: str, host: str, path: str) -> bool:
         """Conversations opened again, while some value is known.
@@ -328,15 +399,19 @@ class OnePerson(ProxyService):
             True for them.
         """
         del method
-        return bool(self.values) and conversation(host, path)
+        return bool(self.values) and (
+            conversation(host, path) or catalogue.provider_of(host) in catalogue.GENERIC
+        )
 
     def reread(self, content_type: str, encoding: str) -> Any:
         """The transform of a saved conversation.
 
         Returns:
-            It, or None for anything but JSON.
+            It, or None for anything but text.
         """
         enc = encoding.strip().lower()
+        if "json" not in content_type.lower() and wire.Answer.reads(content_type, encoding):
+            return wire.Answer(self.values, content_type, encoding)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
         return chat_formats.Reread(self.values, "" if enc == "identity" else enc)

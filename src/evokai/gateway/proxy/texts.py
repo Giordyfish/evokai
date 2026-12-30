@@ -50,6 +50,10 @@ TEXTS: dict[str, dict[str, str]] = {
             "⛔ The company policy does not recognise this account yet: restart the app (or "
             "sign out and in again). If it goes on, contact {contact}."
         ),
+        "unread_content": (
+            "⛔ This request holds an image or a file the company policy cannot read, so it was "
+            "not sent. Send it as text. If in doubt: {contact}."
+        ),
         "too_large": (
             "⛔ Request too large for the company policy (over {mb} MB): send less at once."
         ),
@@ -69,6 +73,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.pii.model": "personal data",
         "reason.scope": "a topic the policy does not allow",
         "reason.input.size": "too much text at once",
+        "reason.input.unread": "it holds an image or a file that cannot be read",
         "reason.gateway.model": "the model {model} is not allowed",
         "reason.gateway.provider": "this provider is not enabled",
         "reason.gateway.tool": "this tool is not allowed",
@@ -109,6 +114,10 @@ TEXTS: dict[str, dict[str, str]] = {
             "⛔ La policy aziendale non riconosce ancora questo account: riavvia l'app (o esci "
             "e rientra). Se continua, contatta {contact}."
         ),
+        "unread_content": (
+            "⛔ Questa richiesta contiene un'immagine o un file che la policy aziendale non sa "
+            "leggere, quindi non è stata inviata. Mandalo come testo. Per dubbi: {contact}."
+        ),
         "too_large": (
             "⛔ Richiesta troppo grande per la policy aziendale (oltre {mb} MB): inviane meno "
             "alla volta."
@@ -132,6 +141,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.pii.model": "dati personali",
         "reason.scope": "un argomento che la policy non consente",
         "reason.input.size": "troppo testo in una volta",
+        "reason.input.unread": "contiene un'immagine o un file che non si riesce a leggere",
         "reason.gateway.model": "il modello {model} non è consentito",
         "reason.gateway.provider": "questo provider non è abilitato",
         "reason.gateway.tool": "questo strumento non è consentito",
@@ -162,7 +172,11 @@ PERSONAL: dict[str, dict[str, str]] = {
         ),
         "format_unknown": (
             "⛔ Evokai could not read this request, so it was not sent. Update Evokai and the "
-            "app, or let this tool through in Evokai, Protection."
+            "app, or change it in Evokai, Protection."
+        ),
+        "unread_content": (
+            "⛔ This request holds an image or a file Evokai cannot read, so it was not sent. Send "
+            "it as text, or change it in Evokai, Protection."
         ),
         "too_large": "⛔ Request too large for Evokai (over {mb} MB): send less at once.",
         "masked": (
@@ -217,7 +231,11 @@ PERSONAL: dict[str, dict[str, str]] = {
         ),
         "format_unknown": (
             "⛔ Evokai non è riuscito a leggere questa richiesta, quindi non è stata inviata. "
-            "Aggiorna Evokai e l'app, oppure lascia passare questo strumento in Evokai, Protezione."
+            "Aggiorna Evokai e l'app, oppure cambialo in Evokai, Protezione."
+        ),
+        "unread_content": (
+            "⛔ Questa richiesta contiene un'immagine o un file che Evokai non sa leggere, quindi "
+            "non è stata inviata. Mandalo come testo, o cambialo in Evokai, Protezione."
         ),
         "too_large": (
             "⛔ Richiesta troppo grande per Evokai (oltre {mb} MB): inviane meno alla volta."

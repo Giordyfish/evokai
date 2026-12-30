@@ -7,7 +7,8 @@ synthetic answer, or the request rewritten so the real model says the refusal. T
 gateway's: an adapter never decides.
 
 A request on a known sensitive path whose body does not parse, or lacks the expected field, is a
-``FormatUnknown``: it is refused, never forwarded unread (fail closed).
+``FormatUnknown``: its texts are looked for all the same (``adapters.anything``), and what cannot be
+read at all is treated as ``input.unread`` says.
 
 Adapters see neutral values (``Request``), never the network engine's objects, so another engine
 plugs in unchanged.
@@ -16,6 +17,7 @@ plugs in unchanged.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -109,6 +111,10 @@ class Inspection:
     fingerprint: str = ""
     """What repeats of the same finding share (events are written once per fingerprint every few
     minutes); empty: a digest of ``text``."""
+    write: Callable[[dict[str, Any]], bytes] | None = None
+    """The request's bytes once ``data`` changed (a generic format, ``{"texts": [...]}``)."""
+    unread: dict[str, int] = field(default_factory=dict)
+    """Pictures and files the reader met and could not read, by kind."""
 
 
 @dataclass
@@ -177,6 +183,8 @@ class Adapter:
     """The catalogue provider (``evokai.gateway.proxy.catalogue``)."""
     gateway_provider: ClassVar[str] = ""
     """The gateway provider whose switch and checks apply (``anthropic``, ``openai``)."""
+    surface: ClassVar[str] = ""
+    """The surface of a request this adapter could not read (``Inspection.surface`` otherwise)."""
     mask: ClassVar[bool] = False
     """Matched values are masked instead of the request being refused."""
     masks: ClassVar[str] = ""
@@ -185,6 +193,9 @@ class Adapter:
     hides: ClassVar[str] = ""
     """The format a proxy that keeps the values between requests can mask as well (Evokai
     Desktop, ``evokai.gateway.chat_formats``)."""
+    by_address: ClassVar[bool] = False
+    """The app names nobody: with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``, the identity seen last from
+    the same PC."""
 
     def hides_as(self, req: Request) -> str:  # ruff: ignore[unused-method-argument] (most surfaces have one format)
         """``hides`` for this request.
@@ -279,6 +290,24 @@ class FrameAdapter:
     """The surface named in the security events (empty: the inspection's)."""
     masks: ClassVar[str] = ""
     """The message format ``gateway.action: mask`` can mask and restore; empty: refuse."""
+    hides: ClassVar[str] = ""
+    """The format a proxy that keeps the values between requests can mask as well."""
+
+    def provider_on(self, host: str) -> str:  # ruff: ignore[unused-method-argument] (most surfaces have one provider)
+        """The gateway provider of a WebSocket on a host.
+
+        Returns:
+            Its id.
+        """
+        return self.gateway_provider
+
+    def read(self, upgrade: Request, content: bytes) -> Inspection | None:  # ruff: ignore[unused-method-argument] (most surfaces know their format)
+        """:meth:`inspect`, for a surface that depends on where the WebSocket goes.
+
+        Returns:
+            What to check, or None.
+        """
+        return self.inspect(content)
 
     def matches(self, host: str, path: str) -> bool:
         """Whether this adapter reads a WebSocket.
@@ -339,6 +368,14 @@ class FrameAdapter:
         """
         raise NotImplementedError
 
+    def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:
+        """What to do with a message a check refuses.
+
+        Returns:
+            The message replaced (``refuse``).
+        """
+        return Frame(replace=self.refuse(content, found, texts, notice))
+
     def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:  # ruff: ignore[unused-method-argument] (the default drops the message)
         """A refusal before the checks (format, account, organisation).
 
@@ -368,7 +405,7 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
     Returns:
         (HTTP adapters, WebSocket adapters).
     """
-    from evokai.gateway.proxy.adapters import anthropic, claude, copilot, openai
+    from evokai.gateway.proxy.adapters import anthropic, anything, claude, copilot, openai
 
     return (
         [
@@ -380,9 +417,10 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
             openai.ChatGPT(),
             copilot.Chat(),
             copilot.Completions(),
+            anything.Anything(),
             claude.Mask(),
         ],
-        [claude.Bridge(), openai.CodexSocket()],
+        [claude.Bridge(), openai.CodexSocket(), anything.AnySocket()],
     )
 
 
@@ -392,5 +430,7 @@ def providers_with_adapters() -> set[str]:
     Returns:
         The providers.
     """
+    from evokai.gateway.proxy.catalogue import GENERIC
+
     http, ws = registry()
-    return {a.provider for a in http if not a.mask} | {a.provider for a in ws}
+    return ({a.provider for a in http if not a.mask} | {a.provider for a in ws} | GENERIC) - {""}

@@ -28,6 +28,14 @@ export const TOOLS: ReadonlyArray<{ id: string; name: string; providers: readonl
   { id: 'vibe', name: 'Mistral Vibe', providers: ['mistral'] },
   { id: 'opencode', name: 'OpenCode', providers: ['anthropic', 'openai', 'google', 'mistral'] },
   { id: 'copilot', name: 'GitHub Copilot', providers: ['github'] },
+  { id: 'm365_copilot', name: 'Microsoft 365 Copilot', providers: ['microsoft'] },
+  { id: 'gemini', name: 'Gemini', providers: ['google'] },
+  { id: 'le_chat', name: 'Le Chat', providers: ['mistral'] },
+  { id: 'grok', name: 'Grok', providers: ['xai'] },
+  { id: 'cursor', name: 'Cursor', providers: ['cursor'] },
+  { id: 'windsurf', name: 'Windsurf', providers: ['windsurf'] },
+  { id: 'amp', name: 'Amp', providers: ['amp'] },
+  { id: 'kiro', name: 'Kiro', providers: ['kiro'] },
   { id: 'other', name: '', providers: ['anthropic', 'openai', 'google', 'mistral'] },
 ]
 /** A tool as people read it: the name of a product, or the words for all the others. */

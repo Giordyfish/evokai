@@ -122,7 +122,12 @@ async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acm
         "level": "off",
         "secrets": True,
         "action": "refuse",
-        "controls": {"input.size": "monitor", "abuse.rate": "monitor", "tools.policy": "enforce"},
+        "controls": {
+            "input.unread": "monitor",
+            "input.size": "monitor",
+            "abuse.rate": "monitor",
+            "tools.policy": "enforce",
+        },
         "supervisor": None,
     }
     assert view["rules"]["all"]["instructions"] == "Answer briefly."

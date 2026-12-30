@@ -13,7 +13,6 @@ import getpass
 import json
 import logging
 import secrets as random
-import sys
 import time
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -50,7 +49,19 @@ SLUG = "desktop"
 SETTING = "desktop"
 Choice = Literal["protect", "pass", "block"]
 Hide = Literal["off", "basic", "light", "strong"]
-CHATS = ("claude", "chatgpt", "copilot")
+CHATS = (
+    "claude",
+    "chatgpt",
+    "copilot",
+    "m365_copilot",
+    "gemini",
+    "le_chat",
+    "grok",
+    "cursor",
+    "windsurf",
+    "amp",
+    "kiro",
+)
 """The tools read through the chats' proxy."""
 MAX_PAUSE_MINUTES = 24 * 60
 ACTIVITY_EVENTS = 20_000
@@ -324,25 +335,14 @@ class Desktop:
                 for t in self.tools.values()
                 if self._choice(state, t.id) == "protect" and t.state() == "connected"
             ]
-            + [t for t in self.chat_tools if chats and self._choice(state, t) == "protect"],
+            + [t for t in CHATS if chats and self._choice(state, t) == "protect"],
         }
 
     # The chats
 
-    @property
-    def chat_tools(self) -> tuple[str, ...]:
-        """The chat tools that can be read on this computer.
-
-        On Linux not GitHub Copilot: its editor does not read the person's certificate stores.
-
-        Returns:
-            Their ids.
-        """
-        return tuple(t for t in CHATS if t != "copilot" or not sys.platform.startswith("linux"))
-
     async def _apply_chats(self, state: dict[str, Any], *, paused: bool, gw: m.Application) -> None:
         """Read the chats as chosen, or put the computer's network settings back."""
-        read = [t for t in self.chat_tools if self._choice(state, t) != "pass"]
+        read = [t for t in CHATS if self._choice(state, t) != "pass"]
         self.chats_problem = self.chats_detail = ""
         if not state.get("chats") or paused or not read:
             await self._chats_off()
@@ -442,7 +442,7 @@ class Desktop:
         Raises:
             BadRequest: Not a tool of this computer.
         """
-        if tool not in self.tools and tool not in self.chat_tools:
+        if tool not in self.tools and tool not in CHATS:
             raise BadRequest("Unknown tool.", code="unknown_tool")
         if choice == "pass" and not self.company.desktop.pause:
             self.company.deciding()
@@ -603,7 +603,7 @@ class Desktop:
                 parts=("security",),
             )
         else:
-            if scope not in self.tools and scope not in self.chat_tools:
+            if scope not in self.tools and scope not in CHATS:
                 raise BadRequest("Unknown tool.", code="unknown_tool")
             if said.level == "strong" and not pii_files.present(self.model):
                 raise BadRequest("The local model is not on this computer.", code="model_missing")
@@ -631,8 +631,7 @@ class Desktop:
         return {
             "all": rules.full(self.svc.guard.policy(gw)),
             "tools": {
-                tool: rules.of_tool(settings, tool).stored()
-                for tool in (*self.tools, *self.chat_tools)
+                tool: rules.of_tool(settings, tool).stored() for tool in (*self.tools, *CHATS)
             },
         }
 
@@ -787,8 +786,7 @@ class Desktop:
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "tools": [
-                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)}
-                    for t in self.chat_tools
+                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)} for t in CHATS
                 ],
             },
             "hide": await self.hidden(),

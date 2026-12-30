@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, ClassVar
 
-from evokai.gateway import chat_formats, checks
+from evokai.gateway import chat_formats, checks, wire
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     FormatUnknown,
@@ -35,7 +35,7 @@ from evokai.gateway.proxy.adapters.base import (
     Rewrite,
     Verdict,
 )
-from evokai.gateway.proxy.catalogue import provider_of
+from evokai.gateway.proxy.catalogue import GENERIC, provider_of
 from evokai.gateway.proxy.identity import (
     Claims,
     Key,
@@ -94,6 +94,7 @@ def org_of(req: Request) -> tuple[str, ...]:
 class _ClaudeAi(Adapter):
     provider: ClassVar[str] = "anthropic"
     gateway_provider: ClassVar[str] = "anthropic"
+    surface: ClassVar[str] = "web_chat"
 
     def key(self, req: Request) -> Key | None:
         """The session cookie.
@@ -352,10 +353,6 @@ class Bridge(FrameAdapter):
 _AUTH_PATH = re.compile(
     r"(?i)/(?:oauth|auth|login|logout|signin|signup|sso|magic_link|token)(?:/|$|_)"
 )
-_CREDENTIAL_KEY = re.compile(
-    r"(?i)(token|secret|password|passwd|session|cookie|auth|signature|csrf|nonce|key$|^key|jwt|credential)"
-)
-_TEXTUAL = ("application/json", "text/", "application/x-www-form-urlencoded", "+json")
 MASKED = "[bloccato]"
 
 
@@ -371,9 +368,14 @@ class Mask(Adapter):
         """Whether this adapter handles a request.
 
         Returns:
-            True for a write outside the sign-in paths.
+            True for a write outside the sign-in paths (``anything`` reads the other apps').
         """
-        return method in ("POST", "PUT", "PATCH") and not _AUTH_PATH.search(path) and bool(host)
+        return (
+            method in ("POST", "PUT", "PATCH")
+            and not _AUTH_PATH.search(path)
+            and bool(host)
+            and provider_of(host) not in GENERIC
+        )
 
     def key(self, req: Request) -> Key | None:
         """The session's key on the request's provider.
@@ -408,59 +410,28 @@ class Mask(Adapter):
         return found[1] if found else None
 
     def inspect(self, req: Request) -> Inspection | None:
-        """The whole body, when it is text.
+        """Every text of the body, whatever it is made of.
 
         Returns:
-            What to check, or None for a binary body.
+            What to check, or None for an empty body.
+
+        Raises:
+            FormatUnknown: It cannot be opened.
         """
-        kind = req.header("content-type").lower()
-        if not req.body or not any(t in kind for t in _TEXTUAL):
+        if not req.body:
             return None
         try:
-            text = req.body.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-        return Inspection(text=text, check_model=False, record=False, surface="", data=text)
+            body = wire.read(req.body, req.header("content-type"))
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        return Inspection(
+            text="\n".join(body.texts),
+            check_model=False,
+            record=False,
+            data=body,
+            unread=body.unread,
+        )
 
     def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:
         """Never called: the service masks (``masked``)."""
         raise NotImplementedError
-
-
-def masked(text: str, is_json: bool, mask: Any) -> str:
-    """A body with the values ``mask`` changes masked.
-
-    Every string of a JSON body (but fields that hold credentials), or the whole text.
-
-    Args:
-        text: The body.
-        is_json: Whether to walk it as JSON (a body that does not parse is masked as text).
-        mask: ``mask(str) -> str``.
-
-    Returns:
-        The new body (the same text when nothing changed).
-    """
-    if is_json:
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return mask(text)
-        changed = [False]
-
-        def walk(v: Any, key: str = "") -> Any:
-            if isinstance(v, str):
-                if key and _CREDENTIAL_KEY.search(key):
-                    return v
-                out = mask(v)
-                if out != v:
-                    changed[0] = True
-                return out
-            if isinstance(v, list):
-                return [walk(x, key) for x in v]
-            if isinstance(v, dict):
-                return {k: walk(x, str(k)) for k, x in v.items()}
-            return v
-
-        new = walk(data)
-        return json.dumps(new, ensure_ascii=False) if changed[0] else text
-    return mask(text)

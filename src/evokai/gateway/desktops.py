@@ -38,6 +38,7 @@ from evokai.core.security import (
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.gateway import rules
+from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
 from evokai.i18n import locale_of
@@ -74,7 +75,7 @@ class Row(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Id
     at: AwareDatetime
-    provider: Literal["anthropic", "openai", "google", "mistral", "github"]
+    provider: ProviderId
     model: str = Field(default="", max_length=120)
     outcome: Literal["forwarded", "upstream_error", "blocked", "failed", "cancelled"]
     control: str | None = Field(default=None, max_length=40)
