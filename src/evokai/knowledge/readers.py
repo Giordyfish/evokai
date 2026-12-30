@@ -134,7 +134,7 @@ class DocumentIntelligence:
             self._token = token_provider(COGNITIVE_SERVICES)
         return {"Authorization": f"Bearer {await self._token()}"}
 
-    async def read(self, name: str, mime: str | None, data: bytes) -> Extracted:  # ruff: ignore[unused-method-argument]
+    async def read(self, name: str, mime: str | None, data: bytes) -> Extracted:  # ruff: ignore[unused-method-parameter]
         """Analyse the document, wait for the result, delete it, read its Markdown.
 
         Returns:

@@ -179,7 +179,7 @@ class Postgres:
 
     def _exists(self, database: str) -> bool:
         name = database.replace("'", "''")
-        return self._sql(f"SELECT count(*) FROM pg_database WHERE datname = '{name}'") == "1"  # ruff: ignore[hardcoded-sql-expression] (a quoted name of the deployment's own)
+        return self._sql(f"SELECT count(*) FROM pg_database WHERE datname = '{name}'") == "1"  # ruff: ignore[suspicious-sql-string-construction] (a quoted name of the deployment's own)
 
     def _alone(self, statement: str, database: str) -> None:
         """Run a statement that needs nobody connected to a database.
@@ -190,7 +190,7 @@ class Postgres:
         name = database.replace("'", "''")
         for wait in (0.5, 1, 2, 4, None):
             self._sql(
-                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity "  # ruff: ignore[hardcoded-sql-expression] (a quoted name of the deployment's own)
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity "  # ruff: ignore[suspicious-sql-string-construction] (a quoted name of the deployment's own)
                 f"WHERE datname = '{name}' AND pid <> pg_backend_pid()"
             )
             try:
@@ -262,7 +262,7 @@ class Sqlite:
         self._helper("backup", copy)
         return copy
 
-    def restore(self, copy: str, update: str) -> None:  # ruff: ignore[undocumented-public-method, unused-method-argument]
+    def restore(self, copy: str, update: str) -> None:  # ruff: ignore[undocumented-public-method, unused-method-parameter]
         self._helper("restore", copy)
 
 

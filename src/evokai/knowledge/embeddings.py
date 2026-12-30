@@ -94,7 +94,7 @@ class HashEmbedder:
         norm = math.sqrt(sum(x * x for x in v)) or 1.0
         return [x / norm for x in v]
 
-    async def embed(self, texts: Sequence[str], kind: InputType) -> Embedded:  # ruff: ignore[unused-method-argument]
+    async def embed(self, texts: Sequence[str], kind: InputType) -> Embedded:  # ruff: ignore[unused-method-parameter]
         """Embed texts.
 
         Returns:

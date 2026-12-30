@@ -214,7 +214,7 @@ class Anything(Adapter):
             raise FormatUnknown(str(e)) from e
         return _inspection(body, surface_of(req.host), asks_=asks(req.path))
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-argument]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """An error with the refusal, in the transport's own shape.
 
         Returns:
@@ -337,7 +337,7 @@ class AnySocket(FrameAdapter):
         """Never called: ``read`` knows the host."""
         raise NotImplementedError
 
-    def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:  # ruff: ignore[unused-method-argument]
+    def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:  # ruff: ignore[unused-method-parameter]
         """The message is not sent: nobody knows how this app would show a refusal.
 
         Returns:

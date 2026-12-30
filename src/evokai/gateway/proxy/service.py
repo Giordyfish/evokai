@@ -1068,7 +1068,7 @@ class ProxyService:
             )
         )
 
-    def generic(self, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
+    def generic(self, req: Request) -> str:  # ruff: ignore[unused-method-parameter] (Desktop's reads it)
         """The format a request read without knowing its shape can be masked in.
 
         Returns:
@@ -1076,7 +1076,7 @@ class ProxyService:
         """
         return ""
 
-    def masks(self, adapter: Adapter, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
+    def masks(self, adapter: Adapter, req: Request) -> str:  # ruff: ignore[unused-method-parameter] (Desktop's reads it)
         """The format a request can be masked in; empty: a finding refuses it instead.
 
         Returns:
@@ -1084,7 +1084,7 @@ class ProxyService:
         """
         return adapter.masks
 
-    def rereads(self, method: str, host: str, path: str) -> bool:  # ruff: ignore[unused-method-argument] (no value is kept here)
+    def rereads(self, method: str, host: str, path: str) -> bool:  # ruff: ignore[unused-method-parameter] (no value is kept here)
         """Whether an answer shows again texts sent before, whose placeholders are known.
 
         Never on a server: it keeps no value once an answer ended.
@@ -1094,7 +1094,7 @@ class ProxyService:
         """
         return False
 
-    def reread(self, content_type: str, encoding: str) -> Any:  # ruff: ignore[unused-method-argument] (as above)
+    def reread(self, content_type: str, encoding: str) -> Any:  # ruff: ignore[unused-method-parameter] (as above)
         """What puts the values back in such an answer (``feed`` and ``finish``).
 
         Returns:
@@ -1545,7 +1545,7 @@ class ProxyService:
     def keep(self, values: dict[str, str]) -> None:
         """The values a WebSocket's message hid (only Desktop hides them, and keeps them)."""
 
-    def joiner(self, adapter: FrameAdapter) -> wire.Joiner | None:  # ruff: ignore[unused-method-argument] (no value is kept here)
+    def joiner(self, adapter: FrameAdapter) -> wire.Joiner | None:  # ruff: ignore[unused-method-parameter] (no value is kept here)
         """What puts the values back in the server's messages of a generic WebSocket.
 
         Returns:

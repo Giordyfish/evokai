@@ -494,7 +494,9 @@ def test_word_document(tmp_path: Path) -> None:
     footer_xml = doc.sections[0].footer._element.xml
     assert "PAGE" in footer_xml and "NUMPAGES" in footer_xml and "Pagina" in footer_xml
     assert doc.core_properties.title == "Rapporto vendite"
-    assert doc.sections[0].page_width.cm == pytest.approx(21.0, abs=0.01)
+    width = doc.sections[0].page_width
+    assert width is not None
+    assert width.cm == pytest.approx(21.0, abs=0.01)
 
 
 def test_word_chart_needs_matplotlib(tmp_path: Path) -> None:
@@ -730,7 +732,7 @@ def test_powerpoint_deck(tmp_path: Path) -> None:
     }
     out = _build("powerpoint", tmp_path, args)
     prs = pptx.Presentation(str(out))
-    assert prs.slide_width == pptx.util.Inches(13.333)
+    assert prs.slide_width == round(13.333 * 914_400)
     slides = list(prs.slides)
     assert len(slides) == 9
 
@@ -853,6 +855,7 @@ def test_pdf_report(tmp_path: Path) -> None:
     assert "Unità" in text and "Totale" in text and "100,0%" in text
     assert f"Pagina 1 di {len(pages)}" in pages[0]
     assert f"Pagina {len(pages)} di {len(pages)}" in pages[-1]
+    assert reader.metadata is not None
     assert reader.metadata.title == "Rapporto vendite"
 
 

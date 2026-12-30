@@ -311,7 +311,7 @@ class CostService:
         self,
         app: m.Application,
         view: dict[str, Any],
-        now: datetime | None = None,  # ruff: ignore[unused-method-argument]
+        now: datetime | None = None,  # ruff: ignore[unused-method-parameter]
     ) -> list[m.CostAlert]:
         """Fire the alerts a forecast crosses for the first time in a cap's window.
 

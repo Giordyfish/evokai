@@ -126,7 +126,7 @@ class AgentRegistry:
         self._versions.set((application_id, row.name, row.version), agent)
         return agent
 
-    def invalidate(self, application_id: str, name: str) -> None:  # ruff: ignore[unused-method-argument]
+    def invalidate(self, application_id: str, name: str) -> None:  # ruff: ignore[unused-method-parameter]
         """Forget which version is active, on every instance (after an admin change)."""
         self.drop(application_id)
         if self.announce is not None:
