@@ -3344,7 +3344,7 @@ export const en = {
   "tour.gateway.title": "Gateways",
   "tour.gateway.sub": "People and keys, policy, usage, events, connecting the tools and the company network, the notice, the proxy",
   "tour.gateway.list.title": "Gateways for coding tools",
-  "tour.gateway.list.body": "A gateway lets a group of people use tools such as Claude Code and Codex with their company accounts: Evokai checks each request and counts tokens, never keeping content.",
+  "tour.gateway.list.body": "A gateway lets a group use tools such as Claude Code with their company accounts: Evokai checks each request and counts tokens, never keeping content.",
   "tour.gateway.create.title": "Create a gateway",
   "tour.gateway.create.body": "Give it a name and choose the tools it serves: Claude Code, Codex, Gemini CLI, Mistral Vibe.",
   "tour.gateway.people.title": "People and their keys",

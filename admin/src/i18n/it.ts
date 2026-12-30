@@ -3342,7 +3342,7 @@ export const it: Messages = {
   "tour.gateway.title": "Gateway",
   "tour.gateway.sub": "Persone e chiavi, policy, uso, eventi, collegamento degli strumenti e rete aziendale, informativa, proxy",
   "tour.gateway.list.title": "Gateway per gli strumenti di sviluppo",
-  "tour.gateway.list.body": "Un gateway permette a un gruppo di persone di usare strumenti come Claude Code e Codex con l'account aziendale: Evokai controlla ogni richiesta e conta i token, senza conservare nulla.",
+  "tour.gateway.list.body": "Un gateway fa usare a un gruppo strumenti come Claude Code con l'account aziendale: Evokai controlla ogni richiesta e conta i token, senza conservare nulla.",
   "tour.gateway.create.title": "Creare un gateway",
   "tour.gateway.create.body": "Dagli un nome e scegli gli strumenti che serve: Claude Code, Codex, Gemini CLI, Mistral Vibe.",
   "tour.gateway.people.title": "Persone e chiavi",
