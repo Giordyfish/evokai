@@ -1044,6 +1044,8 @@ export interface GatewayHides {
   action: 'mask' | 'refuse'
   /** The other controls that are on. */
   controls: Record<string, SecurityMode>
+  /** Its mode, when a model is asked about the actions. */
+  supervisor?: 'monitor' | 'enforce' | null
 }
 /** What a gateway decides for the computers with Evokai Desktop that join it. */
 export interface GatewayDesktop {
@@ -1815,6 +1817,22 @@ export interface GatewayRules {
   requests_per_minute?: number
   /** Added to every conversation. */
   instructions?: string
+  supervisor?: GatewaySupervisor
+}
+/** A model asked about the actions the controls cannot decide: it can only stop. */
+export interface GatewaySupervisor {
+  mode?: SecurityMode
+  /** What to stop, in plain words. */
+  rules?: string
+  when?: 'risky' | 'every'
+  /** `provider:model`. */
+  model?: string
+}
+/** The models that can supervise on a computer. */
+export interface DesktopSupervisor {
+  local: Array<{ id: string; name: string; running: boolean; models: string[] }>
+  /** `key`: whether the person's key is kept here. */
+  providers: Array<{ id: string; name: string; key: boolean }>
 }
 export interface GatewayPersonRules extends GatewayRules {
   tools?: Record<string, 'allow' | 'block'>

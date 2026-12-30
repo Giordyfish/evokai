@@ -51,7 +51,7 @@ class Model:
 def supervised(model: Model, body: Any = None, **settings: Any) -> tuple[Any, Notes]:
     """A watch with the supervisor and the controls of ``RULES``."""
     watch, notes = watching(RULES, body)
-    chosen = SupervisorSettings(**{"mode": "enforce", "when": "every", **settings})
+    chosen = SupervisorSettings.model_validate({"mode": "enforce", "when": "every", **settings})
     supervisor.Supervisor(chosen, model, asked="tidy up").attach(watch, asyncio.get_running_loop())
     return watch, notes
 
@@ -267,7 +267,7 @@ async def test_the_door_asks_with_the_data_hidden(env: Env) -> None:
     gate: Gate = await _gateway(env, _answers(answer))
     await gate.policy(SUPERVISED)
     model = Model()
-    env.svc.gateway.judge = model
+    env.svc.gateway.judge = lambda _tool, *said: model(*said)
     r = await gate.send(message(f"write to {EMAIL}"))
     assert "Evokai stopped this action (Bash): the supervisor says: It touches" in r.text
     assert '"Note"' in r.text and "rm production" not in r.text
@@ -295,7 +295,8 @@ async def test_end_to_end_the_proxy_waits_for_the_supervisor(tmp_path: Any) -> N
 
     async with stack(tmp_path) as s, s.client() as pc:
         await s.gate.policy(SUPERVISED)
-        s.gate.env.svc.gateway.judge = Model()
+        model = Model()
+        s.gate.env.svc.gateway.judge = lambda _tool, *said: model(*said)
         auth = {"authorization": f"Bearer {fx.ACCESS_TOKEN}"}
         await pc.get("https://api.anthropic.com/api/oauth/profile", headers=auth)
         s.up.answer = lambda _: [

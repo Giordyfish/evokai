@@ -301,6 +301,15 @@ class Company:
         r.raise_for_status()
         return json.loads(body)
 
+    async def judge(self, tool: str, text: str) -> str:
+        """Ask the company's supervisor about an action, its data already hidden.
+
+        Returns:
+            The model's answer.
+        """
+        said = await self._call("POST", *self._link(), "/judge", json={"tool": tool, "text": text})
+        return str(said["answer"])
+
     async def look(self, url: str, key: str) -> tuple[str, dict[str, Any]]:
         """Ask a server for a person's rules, before anything changes here.
 

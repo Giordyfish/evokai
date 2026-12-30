@@ -123,6 +123,7 @@ async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acm
         "secrets": True,
         "action": "refuse",
         "controls": {"input.size": "monitor", "abuse.rate": "monitor", "tools.policy": "enforce"},
+        "supervisor": None,
     }
     assert view["rules"]["all"]["instructions"] == "Answer briefly."
     # What the person let through is protected: here they may not pause.
@@ -370,3 +371,63 @@ def test_a_computer_names_only_tools_there_are() -> None:
     assert said.tools == ["codex", "claude"]
     with pytest.raises(ValueError):
         State(computer="a" * 32, tools=["x" * 1000])
+
+
+async def test_the_companys_supervisor_is_asked_there_and_a_local_one_here(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,
+    env: Env,
+) -> None:
+    gate: Gate = await _gateway(env, Upstream())
+    sup = {"mode": "enforce", "model": "test:canned", "rules": "Never deploy."}
+    await gate.policy({"gateway": {"supervisor": sup}})
+    asked: list[tuple[str, ...]] = []
+
+    async def judge(*said: str) -> str:
+        await asyncio.sleep(0)
+        asked.append(said)
+        return '{"stop": true, "reason": "No."}'
+
+    env.svc.gateway.judge = judge
+    auth = {"x-evokai-key": gate.key}
+
+    async def question(tool: str = "claude_code") -> httpx.Response:
+        body = {"tool": tool, "text": '{"tool": "Bash"}'}
+        return await env.client.post("/agent/gw/desktop/judge", json=body, headers=auth)
+
+    r = await question()
+    assert r.status_code == 200 and "No." in r.json()["answer"]
+    tool, model, prompt, text = asked[0]
+    # The words of the rules are the server's own: a computer cannot send others.
+    assert (tool, model, text) == ("claude_code", "test:canned", '{"tool": "Bash"}')
+    assert "Never deploy." in prompt
+    env.svc.gateway.judge = None
+    await gate.policy({"gateway": {"supervisor": {**sup, "model": "nowhere:x"}}})
+    assert (await question()).status_code == 503
+    await gate.policy({})
+    assert (await question()).status_code == 409
+
+    # The computer: the company's model is asked through the server, a local one is not.
+    said = rules()
+    said["gateway"]["security"]["gateway"]["supervisor"] = sup
+    acme.said = said
+    await post(desk, "/company", {"address": URL, "key": KEY})
+    boss = desk.app.state.desktop.judge
+    seen: list[tuple[str, str]] = []
+
+    async def there(tool: str, text: str) -> str:
+        await asyncio.sleep(0)
+        seen.append((tool, text))
+        return "{}"
+
+    desk.app.state.desktop.company.judge = there
+    boss.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"choices": [{"message": {"content": "here"}}]})
+        )
+    )
+    assert await boss.ask("codex", "test:canned", "p", "t") == "{}"
+    assert await boss.ask("codex", "ollama:small", "p", "t") == "here"
+    assert seen == [("codex", "t")]
+    view = await desk.get("/protection")
+    assert view["company"]["hides"]["codex"]["supervisor"] == "enforce"

@@ -76,6 +76,26 @@ are off until you choose them, except the limits, which only record. *Your instr
 there. What each control does, and what it cannot see, is in
 [What a tool reads, does and answers](gateway.md#what-a-tool-reads-does-and-answers).
 
+### The supervisor
+
+Off until you turn it on, for what the controls cannot decide. A model reads the actions the controls let through and
+answers whether to stop them, following what you write in *What it must stop*. It can only stop: it never allows what
+you forbid.
+
+- `monitor` records what it would have stopped, and nothing waits. With `enforce` the action waits for the answer, 20
+  seconds at most. Without an answer the risky actions are stopped and the others go on.
+- *Risky actions* are those that delete, publish, send data out or use passwords. *Every action* asks every time.
+- *On this computer* uses Ollama or LM Studio, and nothing leaves it. *A provider of mine* uses an API key you write
+  there, kept in Evokai's own settings file, which only your user can read. It is never the login of Claude Code or
+  Codex, and the calls are paid to that provider.
+- It reads the action and your last message with your data and passwords already hidden. The record says that it stopped
+  something, never what it read or answered.
+- *Try it* asks about a command that nobody runs. A model can be wrong both ways, and a small local one more often: use
+  the forbidden commands for what must never happen.
+
+When the computer follows a company that chose a model of its own server, the action goes to that server, with the data
+hidden, and is not kept there. The page says so.
+
 ### Claude, ChatGPT and GitHub Copilot
 
 The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you

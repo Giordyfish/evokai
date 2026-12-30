@@ -29,9 +29,10 @@ from evokai.db.repositories import GATEWAY
 from evokai.desktop import profile, system
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
+from evokai.desktop.judge import Judge
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
-from evokai.gateway import rules
+from evokai.gateway import rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
@@ -55,6 +56,8 @@ ACTIVITY_EVENTS = 20_000
 """Events read for a summary (a person's own computer makes far fewer in a month)."""
 BY = "desktop"
 COUNTS = ("requests", "hidden", "blocked", "stopped")
+SHOWN = (*rules.RULED, supervisor.CONTROL)
+LIMITS = tuple(c for c in rules.RULED if c not in AGENT_CONTROLS)
 EVENT_KINDS = {"blocked": "stopped", "removed": "cleaned", "logged": "noted"}
 """What the record calls the outcomes of the other controls."""
 
@@ -93,6 +96,7 @@ class Desktop:
     """Why the chats are not protected though they should be (``system.NotPossible.code``)."""
     chats_detail: str = ""
     company: Company = field(init=False)
+    judge: Judge = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _key: str = ""
@@ -101,6 +105,8 @@ class Desktop:
     def __post_init__(self) -> None:
         """No company until one is read or joined."""
         self.company = Company(self)
+        self.judge = Judge(self)
+        self.svc.gateway.judge = self.judge.ask
 
     @property
     def model(self) -> Path:
@@ -138,6 +144,7 @@ class Desktop:
         if self._resume is not None:
             self._resume.cancel()
         await self.company.stop()
+        await self.judge.stop()
         self.fetching.stop = True
         async with self._lock:
             for tool in self.tools.values():
@@ -826,8 +833,8 @@ class Desktop:
                 })
         for e in events:
             details = e.details or {}
-            if e.control in rules.RULED and (kind := EVENT_KINDS.get(e.action)):
-                if kind == "stopped" and e.control not in AGENT_CONTROLS:
+            if e.control in SHOWN and (kind := EVENT_KINDS.get(e.action)):
+                if kind == "stopped" and e.control in LIMITS:
                     continue  # a refused request, already counted
                 name = tool_of(str(details.get("provider") or ""), details.get("surface"))
                 if kind == "stopped":

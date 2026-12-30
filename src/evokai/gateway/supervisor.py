@@ -160,6 +160,16 @@ class Opinion:
     reason: str = ""
 
 
+def prompt(settings: SupervisorSettings, language: str) -> str:
+    """The supervisor's instructions.
+
+    Returns:
+        The system prompt.
+    """
+    rules = (settings.rules or "").strip() or BY_DEFAULT
+    return PROMPT.format(rules=rules, language=LANGUAGES.get(language, "English"))
+
+
 def read_answer(text: str) -> Opinion:
     """A model's answer.
 
@@ -236,16 +246,12 @@ class Supervisor:
         """
         args = action.args
         text = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False, default=str)
-        prompt = PROMPT.format(
-            rules=(self.settings.rules or "").strip() or BY_DEFAULT,
-            language=LANGUAGES.get(self.language, "English"),
-        )
         said = {
             "tool": action.name[:200],
             "action": _both_ends(hide(text, watch.values, watch.known), MAX_ACTION),
             "asked": _both_ends(hide(self.asked, watch.values, watch.known), MAX_ASKED),
         }
-        return prompt, json.dumps(said, ensure_ascii=False)
+        return prompt(self.settings, self.language), json.dumps(said, ensure_ascii=False)
 
     async def opinion(self, action: Action, watch: Watch) -> Stop | None:
         """Ask about an action, and record what it would stop.
@@ -257,8 +263,8 @@ class Supervisor:
         details = {"tool": action.name[:80]}
         try:
             async with asyncio.timeout(self.seconds):
-                prompt, text = await asyncio.to_thread(self.question, action, watch)
-                found = read_answer(await self.ask(self.settings.model or "", prompt, text))
+                told, text = await asyncio.to_thread(self.question, action, watch)
+                found = read_answer(await self.ask(self.settings.model or "", told, text))
         except Exception as e:
             log.warning("supervisor_no_answer", extra={"error_type": type(e).__name__})
             stops = self.enforces and risky(action)

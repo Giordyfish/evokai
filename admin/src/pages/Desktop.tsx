@@ -10,14 +10,15 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, day as dayText } from '../format'
-import { ownCount, ruler, type RulesProps } from '../controlRules'
+import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
-import { ControlRules, Instructions } from './ControlRules'
+import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
 import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
@@ -188,6 +189,10 @@ function RulesPanels({ v, busy, put }: { v: DesktopProtection; busy: string | nu
       </Panel>
       <Panel title={t('dk.rules.notes')}>
         <Instructions key={scope} {...rules} />
+      </Panel>
+      <Panel title={t('gwc.sup')}>
+        <p class="hint">{t('gwc.sup.sub')}</p>
+        <Supervisor key={scope} {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={supervising(rules).now} />} />
       </Panel>
     </>
   )

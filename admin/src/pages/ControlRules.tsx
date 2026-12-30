@@ -3,9 +3,10 @@
  * takes them from above: Evokai Desktop's Protection page and a gateway's rules show the same rows.
  */
 import type { SecurityMode } from '@client/core/types'
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import { CONTROL_ROWS, controlName, linesOf, ruler, tidyRules, type Row, type RulesProps } from '../controlRules'
+import { CONTROL_ROWS, controlName, linesOf, ruler, supervising, tidyRules, type Row, type RulesProps } from '../controlRules'
 import { t, type TextKey } from '../i18n'
 import { MODES } from '../security'
 import { Seg } from '../ui'
@@ -108,6 +109,33 @@ export function Instructions(p: RulesProps) {
       <InheritRow wide name={t('gwc.notes')} help={t('gwc.notes.d')} {...r.row('instructions')}>
         <Draft class="in prose" rows={4} label={t('gwc.notes')} placeholder={t('gwc.notes.ex')} maxLength={8000} disabled={p.disabled} live={p.live} value={r.get('instructions') ?? ''} onValue={(instructions) => r.set({ instructions })} />
       </InheritRow>
+    </div>
+  )
+}
+
+/** A model asked about the actions the controls let through; `model` is the field that chooses it. */
+export function Supervisor({ model, ...p }: RulesProps & { model: (value: string, set: (v: string) => void) => ComponentChildren }) {
+  const s = supervising(p)
+  const { mode, rules, when } = s.now
+  const soft = (key: 'mode' | 'when') => !!p.own && p.own.supervisor?.[key] === undefined
+  return (
+    <div class="inhs">
+      <InheritRow name={t('gwc.sup.mode')} help={t(`gwc.sup.mode.${mode}`)} {...s.row('mode')}>
+        <Seg options={MODES} labels={{ off: modeName('off'), monitor: modeName('monitor'), enforce: modeName('enforce') }} value={mode} soft={soft('mode')} label={t('gwc.sup.mode')} disabled={p.disabled} onChange={(v) => s.set({ mode: v })} />
+      </InheritRow>
+      {mode === 'off' ? null : (
+        <>
+          <InheritRow wide name={t('gwc.sup.rules')} help={t('gwc.sup.rules.d')} {...s.row('rules')}>
+            <Draft class="in prose" rows={4} label={t('gwc.sup.rules')} placeholder={t('gwc.sup.rules.ex')} maxLength={4000} disabled={p.disabled} live={p.live} value={rules} onValue={(v) => s.set({ rules: v })} />
+          </InheritRow>
+          <InheritRow name={t('gwc.sup.when')} help={t(`gwc.sup.when.${when}.d`)} {...s.row('when')}>
+            <Seg options={['risky', 'every'] as const} labels={{ risky: t('gwc.sup.when.risky'), every: t('gwc.sup.when.every') }} value={when} soft={soft('when')} label={t('gwc.sup.when')} disabled={p.disabled} onChange={(v) => s.set({ when: v })} />
+          </InheritRow>
+          <InheritRow wide name={t('gwc.sup.model')} help={s.now.model ? undefined : t('gwc.sup.model.none')} {...s.row('model')}>
+            {model(s.now.model, (v) => s.set({ model: v }))}
+          </InheritRow>
+        </>
+      )}
     </div>
   )
 }

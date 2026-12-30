@@ -1,5 +1,5 @@
 /** What a gateway's rules hold for the controls of what AI tools read, do and say, and how one level changes them. */
-import type { GatewayRules } from '@client/core/types'
+import type { GatewayRules, GatewaySupervisor } from '@client/core/types'
 
 import { t, type TextKey } from './i18n'
 
@@ -41,13 +41,14 @@ export interface RulesProps {
 export function tidyRules<T extends GatewayRules>(r: T): T {
   const out = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as T
   if (out.controls && !Object.keys(out.controls).length) delete out.controls
+  if (out.supervisor && !Object.keys(out.supervisor).length) delete out.supervisor
   return out
 }
 
 /** How many choices a tool or a person has of its own. */
 export const ownCount = (r: GatewayRules | undefined): number => {
-  const { controls, ...rest } = tidyRules(r ?? {})
-  return Object.keys(controls ?? {}).length + Object.keys(rest).length
+  const { controls, supervisor, ...rest } = tidyRules(r ?? {})
+  return Object.keys(controls ?? {}).length + Object.keys(supervisor ?? {}).length + Object.keys(rest).length
 }
 
 export const linesOf = (text: string): string[] => [...new Set(text.split('\n').map((x) => x.trim()).filter(Boolean))]
@@ -63,5 +64,19 @@ export function ruler({ up, own, onChange, from }: RulesProps) {
     set: (patch: GatewayRules) => onChange(own ? tidyRules({ ...own, ...patch }) : patch),
     /** The texts of a row that can take its value from above. */
     row: (key: keyof GatewayRules) => (own ? { source: own[key] === undefined ? from : t('inh.src.here'), own: own[key] !== undefined, onInherit: () => drop(key) } : { source: null }),
+  }
+}
+
+/** Reads and changes one level's supervisor, field by field. */
+export function supervising({ up, own, onChange, from }: RulesProps) {
+  const mine = own?.supervisor
+  return {
+    now: { mode: 'off', rules: '', when: 'risky', model: '', ...up.supervisor, ...mine } as Required<GatewaySupervisor>,
+    set: (patch: GatewaySupervisor) => onChange(own ? tidyRules({ ...own, supervisor: { ...mine, ...patch } }) : { supervisor: patch }),
+    row: (key: keyof GatewaySupervisor) => {
+      if (!own) return { source: null }
+      const { [key]: chosen, ...rest } = mine ?? {}
+      return { source: chosen === undefined ? from : t('inh.src.here'), own: chosen !== undefined, onInherit: () => onChange(tidyRules({ ...own, supervisor: rest })) }
+    },
   }
 }

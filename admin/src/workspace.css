@@ -516,6 +516,8 @@ body:has(.tour) evokai-chat{position:relative;z-index:70}
 .inh.wide{grid-template-columns:minmax(0,1fr)}.inh.wide .inh-c{justify-self:stretch;width:100%;max-width:560px}
 .seg.soft [data-v][aria-pressed=true]{color:var(--tx);background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mu) 45%,transparent)}
 .inh textarea.in.mono{min-height:84px}
+.dksup{display:grid;gap:8px;justify-items:start}.dksup .hint{margin:0}.dksup>.in,.dksup>.inrow{width:100%}.dksup select.in{width:auto;max-width:100%}.dksup .inrow .in.mono{flex:1;min-width:0}
+@media(max-width:560px){.dksup .inrow{flex-wrap:wrap}.dksup .inrow .in{flex:1 1 100%}}
 .seg [data-v]:disabled:not([aria-pressed=true]){opacity:.45;cursor:not-allowed}.seg [data-v]:disabled{cursor:not-allowed}
 @container(max-width:440px){.inh{grid-template-columns:minmax(0,1fr)}.inh-c,.inh-k{justify-self:start;max-width:100%}}
 .ctls,.inhs{container-type:inline-size}

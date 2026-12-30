@@ -18,7 +18,7 @@ from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway.rules import Rules
-from evokai.guard.config import Notice
+from evokai.guard.config import Notice, SupervisorSettings
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -173,6 +173,52 @@ async def choose_rules(scope: str, body: Rules, desk: Desk) -> dict[str, Any]:
     """
     await desk.rule(scope, body)
     return await desk.view()
+
+
+@router.get("/supervisor")
+async def supervisor_models(desk: Desk) -> dict[str, Any]:
+    """The models that can supervise here: the local programs, and the providers with a key.
+
+    Returns:
+        local, providers.
+    """
+    return await desk.judge.view()
+
+
+class ProviderKey(BaseModel):
+    """The person's own key of a provider."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(max_length=500)
+
+
+@router.put("/supervisor/keys/{provider}")
+async def supervisor_key(provider: str, body: ProviderKey, desk: Desk) -> dict[str, Any]:
+    """Keep a provider's key on this computer, or forget it (an empty one). It is never shown.
+
+    Returns:
+        As ``GET /v1/desktop/supervisor``.
+    """
+    desk.judge.keep(provider, body.key)
+    return await desk.judge.view()
+
+
+class Attempt(BaseModel):
+    """A command to ask the supervisor about."""
+
+    model_config = ConfigDict(extra="forbid")
+    supervisor: SupervisorSettings
+    command: str = Field(min_length=1, max_length=2_000)
+
+
+@router.post("/supervisor/try")
+async def try_supervisor(body: Attempt, desk: Desk) -> dict[str, Any]:
+    """Ask the supervisor about a command that nobody runs.
+
+    Returns:
+        stop, reason, seconds; or error.
+    """
+    return await desk.judge.attempt(body.supervisor, body.command)
 
 
 class Sample(BaseModel):

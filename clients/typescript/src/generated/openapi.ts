@@ -7698,6 +7698,7 @@ export interface components {
             instructions?: string | null;
             /** Notice */
             notice?: ("off" | "mark" | "full") | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
         };
         /**
          * GdprAnswers
@@ -8379,6 +8380,7 @@ export interface components {
             requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
             /** Tokens Per Day */
             tokens_per_day?: number | null;
             /** Tokens Per Month */
@@ -8803,6 +8805,7 @@ export interface components {
             requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
             /** Topics */
             topics?: string[] | null;
         };
@@ -9346,6 +9349,20 @@ export interface components {
         SubjectRequest: {
             /** Subject */
             subject: string;
+        };
+        /**
+         * SupervisorSettings
+         * @description A model asked about the actions of a coding tool (``evokai.gateway.supervisor``).
+         */
+        SupervisorSettings: {
+            /** Mode */
+            mode?: ("off" | "monitor" | "enforce") | null;
+            /** Model */
+            model?: string | null;
+            /** Rules */
+            rules?: string | null;
+            /** When */
+            when?: ("risky" | "every") | null;
         };
         /**
          * Switch

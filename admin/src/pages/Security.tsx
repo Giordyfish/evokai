@@ -20,7 +20,8 @@ import { GATEWAY_CHOSEN, GATEWAY_CONTROLS } from '../gateway'
 import { aboveAgent, aboveApplication, type Inherited, locksOf, parseSettings, sameJson, summarise, systemLocks } from '../agentSecurity'
 import { appPolicy, type PolicyTestResult, testFailures } from '../policy'
 import { CONTROL_IDS, controlName } from '../controlRules'
-import { Draft } from './ControlRules'
+import { Draft, Supervisor } from './ControlRules'
+import { ServerModel } from './SupervisorModel'
 import { CopyPolicy, PolicyHistory, PolicyTests, TestFailures } from './PolicyTools'
 import {
   CLASSIFIER_CHOICES,
@@ -28,7 +29,9 @@ import {
   classifierIn,
   GATEWAY_ACTIONS,
   instructionsIn,
+  supervisorIn,
   withInstructions,
+  withSupervisor,
   type GatewayAction,
   gatewayActionIn,
   INHERIT,
@@ -362,6 +365,11 @@ function GatewayActionField({ view, json, setJson }: { view: SecurityView; json:
       {current === null ? null : (
         <Field label={t('gwc.notes')} hint={t('gwc.notes.d')}>
           <Draft live class="in prose" rows={4} label={t('gwc.notes')} placeholder={t('gwc.notes.ex')} maxLength={8000} value={instructionsIn(json)} onValue={(v) => setJson(withInstructions(json, v))} />
+        </Field>
+      )}
+      {current === null ? null : (
+        <Field label={t('gwc.sup')} hint={t('gwc.sup.sub')}>
+          <Supervisor up={{ supervisor: supervisorIn(json) }} own={null} from="" live onChange={(r) => setJson(withSupervisor(json, r.supervisor ?? {}))} model={(value, set) => <ServerModel value={value} onChange={set} />} />
         </Field>
       )}
       <p class="hint">{t('gw.neverMask')}</p>

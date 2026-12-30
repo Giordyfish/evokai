@@ -15,7 +15,8 @@ import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
 import { ownCount } from '../controlRules'
-import { ControlRules, Instructions } from './ControlRules'
+import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { ServerModel } from './SupervisorModel'
 
 export const TOOLS: ReadonlyArray<{ id: string; name: string; provider: string }> = [
   { id: 'claude_code', name: 'Claude Code', provider: 'anthropic' },
@@ -162,6 +163,9 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
           <ControlRules up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
           <h3>{t('gwr.notes')}</h3>
           <Instructions up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
+          <h3>{t('gwc.sup')}</h3>
+          <p class="hint">{t('gwc.sup.sub')}</p>
+          <Supervisor up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} model={(value, set) => <ServerModel value={value} onChange={set} disabled={!isOwner} />} />
           <div class="acts">
             <Btn kind="pri" onClick={() => setOpen(null)}>
               {t('common.close')}
@@ -355,6 +359,11 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
       <details class="more">
         <summary>{t('gwr.notes')}</summary>
         <Instructions up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} />
+      </details>
+      <details class="more">
+        <summary>{t('gwc.sup')}</summary>
+        <p class="hint">{t('gwc.sup.sub')}</p>
+        <Supervisor up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} model={(value, set) => <ServerModel value={value} onChange={set} />} />
       </details>
       <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
         <div class="gwrcaps">

@@ -201,6 +201,29 @@ order. What to know: only what is written is read. A command built while it runs
 now starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the
 Claude and ChatGPT chats are not read.
 
+### The supervisor
+
+`gateway.supervisor` asks a model about the actions these controls let through. It is off by default, and it can only
+stop an action.
+
+```json
+{"gateway": {"supervisor": {"mode": "enforce", "when": "risky", "model": "provider:model", "rules": "Stop what touches production."}}}
+```
+
+| Setting | |
+| --- | --- |
+| `mode` | `off`, `monitor` (the action goes on, the answer is recorded) or `enforce` (the action waits, 20 seconds at most) |
+| `when` | `risky` (deleting, publishing, sending data out, using passwords) or `every` |
+| `model` | one of the deployment's models. Its data protection rules hold, and its usage is recorded with the tag `evokai:supervisor` |
+| `rules` | what to stop, in plain words, at most 4000 characters. Empty: what deletes, publishes, sends data out or uses passwords when the person did not ask for it |
+
+The model reads the action and the person's last message, with personal data and secrets replaced by placeholders.
+Without an answer (no model, an error, too slow) the risky actions are stopped and the others go on. The events carry
+`supervisor` and `stopped` or `no_answer`, never the text. A rule of a tool or a person changes only the fields it sets.
+
+A computer that joined asks this server (`POST /gw/desktop/judge`), which uses its own rules and keeps no text. A model
+such as `ollama:name` is instead asked on the computer itself.
+
 ### Standing instructions
 
 `gateway.instructions` (at most 8000 characters) is added to every conversation, after the tool's own instructions. A

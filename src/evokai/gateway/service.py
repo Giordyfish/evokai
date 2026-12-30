@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
 from typing import Any
 
@@ -105,7 +105,7 @@ class GatewayService:
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
             max_items=1_000, ttl_seconds=APP_TTL
         )
-        self.judge: supervisor.Ask | None = None
+        self.judge: Callable[[str, str, str, str], Awaitable[str]] | None = None
         """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
         Desktop)."""
         self.paused: set[str] = set()
@@ -707,7 +707,7 @@ class GatewayService:
         if chosen is not None and out.watch is not None:
             supervisor.Supervisor(
                 chosen,
-                functools.partial(self.ask, gw, person),
+                functools.partial(self.ask, gw, person, tools.tool_of(provider, surface)),
                 asked=supervisor.last_asked(body),
                 language=locale_of(gw),
             ).attach(out.watch, loop)
@@ -715,7 +715,13 @@ class GatewayService:
             out.watch.stopped = self._owe_result
 
     async def ask(
-        self, gw: m.Application, person: GatewayPerson, model: str, prompt: str, text: str
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        tool: str,
+        model: str,
+        prompt: str,
+        text: str,
     ) -> str:
         """Ask the supervisor's model about an action.
 
@@ -726,7 +732,7 @@ class GatewayService:
             Unavailable: No model is chosen, or it may not be used here.
         """
         if self.judge is not None:
-            return await self.judge(model, prompt, text)
+            return await self.judge(tool, model, prompt, text)
         if not model or not self.svc.catalog.allowed(model):
             raise supervisor.Unavailable(model or "no model")
         verdict = protection.model_verdict(gw, model, self.svc.settings.aws_region)

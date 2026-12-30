@@ -17,17 +17,20 @@ routes are not in the OpenAPI document: their contract is the provider's API (``
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from evokai.core.errors import AppError, Unauthorized
 from evokai.db import models as m
-from evokai.gateway import desktops
+from evokai.gateway import desktops, rules, supervisor
 from evokai.gateway.checks import ANTHROPIC
 from evokai.gateway.service import KEY_HEADER
+from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 
 router = APIRouter(prefix="/gw", include_in_schema=False)
@@ -103,6 +106,51 @@ async def desktop_rules(request: Request, who: Member) -> dict[str, Any]:
         ``evokai.gateway.desktops.rules_for``.
     """
     return desktops.rules_for(request.app.state.services, *who)
+
+
+class Question(BaseModel):
+    """An action a person's computer asks the supervisor about, its data already hidden."""
+
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(max_length=40)
+    text: str = Field(max_length=16_000)
+
+
+@router.post("/desktop/judge")
+async def desktop_judge(body: Question, request: Request, who: Member) -> dict[str, str]:
+    """The supervisor's answer about an action on a computer; the action is not kept.
+
+    Returns:
+        answer.
+
+    Raises:
+        AppError: No supervisor is on for this person, or too many questions in a minute.
+    """
+    svc = request.app.state.services
+    gw, person = who
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:judge:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many questions. Wait a minute.", code="rate_limited", status=429)
+    chosen = supervisor.settings_of(rules.policy(svc.guard, gw, person, body.tool))
+    if chosen is None:
+        raise AppError("No supervisor is on.", code="no_supervisor", status=409)
+    try:
+        async with asyncio.timeout(supervisor.SECONDS):
+            answer = await svc.gateway.ask(
+                gw,
+                person,
+                body.tool,
+                chosen.model or "",
+                supervisor.prompt(chosen, locale_of(gw)),
+                body.text,
+            )
+    except Exception as e:
+        raise AppError(
+            f"The supervisor did not answer: {type(e).__name__}",
+            code="supervisor_unavailable",
+            status=503,
+        ) from e
+    return {"answer": answer}
 
 
 @router.post("/desktop/activity")

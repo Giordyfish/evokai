@@ -49,6 +49,7 @@ export function CompanyRules({ c, tools }: { c: DesktopCompany; tools: string[] 
                     .join(' · ')}
                 </span>
               ) : null}
+              {c.hides[id]?.supervisor ? <span class="dkline">{t('dk.co.sup', { mode: modeName(c.hides[id].supervisor) })}</span> : null}
             </div>
           </li>
         ))}

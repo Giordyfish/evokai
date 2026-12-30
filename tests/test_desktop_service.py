@@ -480,3 +480,75 @@ async def test_a_rule_that_cannot_hold_is_refused(desk: Desk) -> None:
     assert (await desk.put("/rules/codex", {"level": "strong"}, 400))["error"] == "model_missing"
     for body in ({"controls": {"memory.write": "enforce"}}, {"controls": {"scope": "maybe"}}):
         await desk.put("/rules/all", body, 400)
+
+
+async def test_the_supervisors_model_is_local_or_on_the_persons_key(desk: Desk) -> None:
+    calls: list[httpx.Request] = []
+
+    async def models(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.port == 1234:
+            raise httpx.ConnectError("closed")
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "small"}]})
+        if "refused" in (await request.aread()).decode():
+            return httpx.Response(401)
+        text = '{"stop": true, "reason": "It rewrites the history."}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    boss = desk.app.state.desktop.judge
+    boss.client = httpx.AsyncClient(transport=httpx.MockTransport(models))
+    v = await desk.get("/supervisor")
+    assert [(x["id"], x["running"], x["models"]) for x in v["local"]] == [
+        ("ollama", True, ["small"]),
+        ("lmstudio", False, []),
+    ]
+    assert not any(x["key"] for x in v["providers"])
+
+    async def attempt(model: str) -> dict[str, Any]:
+        body = {
+            "supervisor": {"mode": "enforce", "model": model, "rules": "Keep the history."},
+            "command": "git push --force",
+        }
+        path = "/agent/v1/desktop/supervisor/try"
+        return (await desk.client.post(path, headers=desk.operator, json=body)).json()
+
+    assert (await attempt("ollama:small"))["stop"] is True
+    assert "Keep the history." in calls[-1].content.decode()
+    assert calls[-1].url == "http://127.0.0.1:11434/v1/chat/completions"
+    assert await attempt("openai:gpt") == {"error": "key"}
+    v = await desk.put("/supervisor/keys/openai", {"key": " sk-own "})
+    assert [x["id"] for x in v["providers"] if x["key"]] == ["openai"] and "sk-own" not in str(v)
+    assert (await attempt("openai:gpt"))["reason"] == "It rewrites the history."
+    assert calls[-1].headers["authorization"] == "Bearer sk-own"
+    assert await attempt("openai:refused") == {"error": "refused"}
+    assert await attempt("lmstudio:x") == {"error": "offline"}
+    await desk.put("/supervisor/keys/openai", {"key": ""})
+    assert await attempt("openai:gpt") == {"error": "key"}
+    await desk.put("/supervisor/keys/nobody", {"key": "x"}, 400)
+
+    # One tool can have its own, and the way back is to leave it out.
+    all_ = {"supervisor": {"mode": "monitor", "model": "ollama:small"}}
+    v = await desk.put("/rules/all", all_)
+    assert v["rules"]["all"]["supervisor"]["model"] == "ollama:small"
+    v = await desk.put("/rules/codex", {"supervisor": {"mode": "enforce"}})
+    assert v["rules"]["tools"]["codex"] == {"supervisor": {"mode": "enforce"}}
+    v = await desk.put("/rules/codex", {})
+    assert v["rules"]["tools"]["codex"] == {}
+
+
+async def test_the_activity_names_the_supervisor(desk: Desk) -> None:
+    gw = await desk.app.state.desktop.gateway_id()
+    details = {"provider": "anthropic", "surface": "cli"}
+    row = {"application_id": gw, "control": "supervisor", "rule": "stopped", "details": details}
+    row |= {"mode": "enforce", "severity": "medium"}
+    await desk.app.state.services.guard.store_events([
+        {**row, "action": "blocked"},
+        {**row, "action": "logged"},
+    ])
+    a = await desk.get("/activity")
+    assert a["totals"]["stopped"] == 1
+    assert sorted((x["kind"], x["control"]) for x in a["recent"]) == [
+        ("noted", "supervisor"),
+        ("stopped", "supervisor"),
+    ]

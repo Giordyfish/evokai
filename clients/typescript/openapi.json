@@ -3442,6 +3442,16 @@
               }
             ],
             "title": "Notice"
+          },
+          "supervisor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupervisorSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "GatewaySettings",
@@ -5133,6 +5143,16 @@
             ],
             "title": "Secrets"
           },
+          "supervisor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupervisorSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tokens_per_day": {
             "anyOf": [
               {
@@ -6293,6 +6313,16 @@
               }
             ],
             "title": "Secrets"
+          },
+          "supervisor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupervisorSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "topics": {
             "anyOf": [
@@ -7801,6 +7831,69 @@
           "subject"
         ],
         "title": "SubjectRequest",
+        "type": "object"
+      },
+      "SupervisorSettings": {
+        "additionalProperties": false,
+        "description": "A model asked about the actions of a coding tool (``evokai.gateway.supervisor``).",
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "monitor",
+                  "enforce"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rules"
+          },
+          "when": {
+            "anyOf": [
+              {
+                "enum": [
+                  "risky",
+                  "every"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When"
+          }
+        },
+        "title": "SupervisorSettings",
         "type": "object"
       },
       "Switch": {

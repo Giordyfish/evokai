@@ -15,6 +15,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `off`, `monitor` or `enforce`. They are off until you choose them. A stopped action never reaches the tool, and the
   person reads why. See [What a tool reads, does and answers](docs/gateway.md#what-a-tool-reads-does-and-answers).
 - Standing instructions added to every conversation of a coding tool.
+- An optional supervisor, off by default: a model reads the actions the controls let through and can only stop them. On a
+  computer it is a local model (Ollama, LM Studio) or a provider with your own API key; on a server, one of its models.
+  It reads with the data hidden. See [The supervisor](docs/gateway.md#the-supervisor).
 - Every one of these, with the limits and the forbidden topics, for every tool or for one tool; on a gateway also for one
   person.
 

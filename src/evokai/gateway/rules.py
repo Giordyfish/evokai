@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from evokai.gateway.actions import AGENT_CONTROLS, mode_of
+from evokai.gateway.supervisor import settings_of as supervisor_of
 from evokai.gateway.tools import TOOLS, ToolId
 from evokai.guard.config import Effective, Mode, SupervisorSettings, merge
 
@@ -260,7 +261,8 @@ def shown(p: Effective) -> dict[str, Any]:
     """What a policy hides, in the words of a rule.
 
     Returns:
-        level, secrets, action (``mask`` or ``refuse``), controls (the others that are on).
+        level, secrets, action (``mask`` or ``refuse``), controls (the others that are on),
+        supervisor (its mode, when a model is asked about the actions).
     """
     model = p.settings.pii.model if p.settings.pii else None
     level = (model.level if model else None) or "basic"
@@ -270,6 +272,7 @@ def shown(p: Effective) -> dict[str, Any]:
         "secrets": p.enforced("input.secrets"),
         "action": action or "refuse",
         "controls": {c: mode for c in RULED if (mode := applied(p, c)) != "off"},
+        "supervisor": asked.mode if (asked := supervisor_of(p)) else None,
     }
 
 
