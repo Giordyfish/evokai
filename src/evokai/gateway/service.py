@@ -23,8 +23,17 @@ from evokai import protection
 from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
-from evokai.db.repositories import GATEWAY
-from evokai.gateway import actions, checks, instructions, levels, masking, rules, tools
+from evokai.db.repositories import GATEWAY, Who
+from evokai.gateway import (
+    actions,
+    checks,
+    instructions,
+    levels,
+    masking,
+    rules,
+    supervisor,
+    tools,
+)
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -36,7 +45,11 @@ from evokai.gateway.relay import (
     elapsed_ms,
     openai_error,
 )
+from evokai.gateway.stages import STAGES
+from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
+from evokai.llm.catalog import bare
+from evokai.llm.prices import call_cost_micro_usd
 
 log = logging.getLogger("evokai.gateway")
 
@@ -92,6 +105,9 @@ class GatewayService:
         self._verdicts: TtlCache[str, protection.Verdict] = TtlCache(
             max_items=1_000, ttl_seconds=APP_TTL
         )
+        self.judge: supervisor.Ask | None = None
+        """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
+        Desktop)."""
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
@@ -679,11 +695,57 @@ class GatewayService:
         def say(stop: actions.Stop, action: actions.Action) -> str:
             return Texts(gw).stopped(stop.control, stop.rule, action.name)
 
+        chosen = supervisor.settings_of(policy) if kind in STAGES else None
         out.watch = actions.watch_for(
-            policy, body, record=note, say=say, known=self.svc.guard.known_secrets
+            policy,
+            body,
+            record=note,
+            say=say,
+            known=self.svc.guard.known_secrets,
+            supervised=chosen is not None,
         )
+        if chosen is not None and out.watch is not None:
+            supervisor.Supervisor(
+                chosen,
+                functools.partial(self.ask, gw, person),
+                asked=supervisor.last_asked(body),
+                language=locale_of(gw),
+            ).attach(out.watch, loop)
         if out.watch is not None and kind == "responses":
             out.watch.stopped = self._owe_result
+
+    async def ask(
+        self, gw: m.Application, person: GatewayPerson, model: str, prompt: str, text: str
+    ) -> str:
+        """Ask the supervisor's model about an action.
+
+        Returns:
+            Its answer.
+
+        Raises:
+            Unavailable: No model is chosen, or it may not be used here.
+        """
+        if self.judge is not None:
+            return await self.judge(model, prompt, text)
+        if not model or not self.svc.catalog.allowed(model):
+            raise supervisor.Unavailable(model or "no model")
+        verdict = protection.model_verdict(gw, model, self.svc.settings.aws_region)
+        if verdict is not None and not verdict.allowed:
+            raise supervisor.Unavailable(f"{model}: data protection")
+        said, usage = await supervisor.asked(self.svc.catalog.get(model), prompt, text)
+        self._later(
+            self.svc.store.usage.record(
+                Who(gw.id, person.label),
+                ["evokai:supervisor"],
+                agent_name="supervisor",
+                kind="llm",
+                model=bare(model),
+                input_tokens=usage.input_tokens or 0,
+                output_tokens=usage.output_tokens or 0,
+                cost_micro_usd=call_cost_micro_usd(model, usage),
+            )
+        )
+        return said
 
     def _owe_result(self, response: str, result: dict[str, Any]) -> None:
         if response:

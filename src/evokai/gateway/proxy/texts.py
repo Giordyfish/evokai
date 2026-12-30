@@ -62,6 +62,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "stopped.tools.policy": "it matches the rule `{rule}`.",
         "stopped.tools.egress": "the address {rule} is not among the allowed ones.",
         "stopped.tools.loop": "the same action was asked {rule} times in a row.",
+        "stopped.supervisor": "the supervisor says: {rule}",
+        "stopped.silent": "it is risky, and the supervisor did not answer.",
         "mask_unsupported": "This app's format cannot be masked, so the request was not sent.",
         "reason.input.secrets": "a secret or credential",
         "reason.pii.model": "personal data",
@@ -120,6 +122,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "stopped.tools.policy": "corrisponde alla regola `{rule}`.",
         "stopped.tools.egress": "l'indirizzo {rule} non è tra quelli ammessi.",
         "stopped.tools.loop": "la stessa azione è stata chiesta {rule} volte di fila.",
+        "stopped.supervisor": "il supervisore dice: {rule}",
+        "stopped.silent": "è rischiosa e il supervisore non ha risposto.",
         "mask_unsupported": (
             "Il formato di questa app non consente di mascherare i dati, quindi la richiesta non "
             "è stata inviata."
@@ -316,7 +320,11 @@ class Texts:
         Returns:
             The text.
         """
-        return self.get("stopped", tool=tool, why=self.get(f"stopped.{control}", rule=rule))
+        return self.get(
+            "stopped",
+            tool=tool,
+            why=self.get(f"stopped.{control if rule else 'silent'}", rule=rule),
+        )
 
     def refusal(self, control: str, model: str = "") -> str:
         """The refusal of a control.

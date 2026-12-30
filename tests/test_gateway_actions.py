@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from evokai.gateway import actions, instructions, masking
-from evokai.gateway.stages import STAGES, whole
+from evokai.gateway.stages import STAGES, Whole
 from evokai.guard.config import resolve
 from tests import proxy_fixtures as fx
 from tests.conftest import Env
@@ -301,7 +301,7 @@ def test_answers_that_are_not_streamed(kind: str) -> None:
             "choices": [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]
         },
     }[kind]
-    out = json.dumps(whole(kind, data, watching(RULES)[0]))
+    out = json.dumps(Whole(kind, data, watching(RULES)[0]).answer())
     assert "cat .env" not in out and "tools.policy" in out and '"tool_use"' not in out
 
 

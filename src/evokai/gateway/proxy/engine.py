@@ -61,6 +61,8 @@ BODY_SLACK = 4
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
+HELD = "evokai_held"
+"""An answer read whole: its transform and its token reader."""
 WS_RESTORE = "evokai_ws_restore"
 """A WebSocket's masked placeholders, put back in the server's messages."""
 
@@ -334,6 +336,12 @@ class EvokaiAddon:
         if usage is not None:
             flow.metadata["evokai_usage"] = usage
         change = None if transform is None else self._changed(flow, transform)
+        if transform is not None and transform.may_wait:
+            # Nothing can be awaited while an answer streams here: the supervisor reads it whole,
+            # and the tool gets it at the end (``response``).
+            flow.metadata[HELD] = (transform, usage)
+            flow.response.stream = False
+            return
 
         def tap(chunk: bytes) -> bytes | list[bytes]:
             if chunk and usage is not None:
@@ -365,6 +373,13 @@ class EvokaiAddon:
         """An answer ended: learn an account, record a model request."""
         if flow.response is None:
             return
+        if held := flow.metadata.pop(HELD, None):
+            transform, usage = held
+            raw = flow.response.raw_content or b""
+            if usage is not None:
+                usage.feed(raw)
+            out = transform.feed(raw) + await transform.judged()
+            flow.response.content = out + transform.finish() + await transform.judged()
         learn = flow.metadata.get("evokai_learn")
         if learn and flow.response.status_code == 200 and not flow.response.stream:
             try:
@@ -421,7 +436,7 @@ class EvokaiAddon:
             content = msg.content
             restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)
             if restore is not None:
-                new = restore.message(content)
+                new = await restore.judged(content)
                 if new is None:
                     msg.drop()
                 elif new is not content:

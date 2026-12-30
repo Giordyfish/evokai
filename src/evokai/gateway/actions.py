@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -311,6 +311,12 @@ class Watch:
     """Told of each action stopped in a conversation the provider keeps (its answer's id, and the
     result the provider must get for it)."""
 
+    values: dict[str, str] = field(default_factory=dict)
+    """The request's placeholders and their values."""
+    asks: Callable[[Action], bool] | None = None
+    """Whether an action the controls let through waits for the supervisor."""
+    opinion: Callable[[Action], Awaitable[Stop | None]] | None = None
+    """The supervisor's answer about an action."""
     goes_on: bool = False
     """The request adds to a conversation the provider keeps, with no new message of the person:
     the actions before it are the ones of the last request."""
@@ -320,9 +326,9 @@ class Watch:
         """Whether actions are read.
 
         Returns:
-            True when a control of what the tool does is on.
+            True when a control of what the tool does, or the supervisor, is on.
         """
-        return any(mode_of(self.policy, c) != "off" for c in ACTS)
+        return self.asks is not None or any(mode_of(self.policy, c) != "off" for c in ACTS)
 
     @property
     def says(self) -> bool:
@@ -428,14 +434,15 @@ def watch_for(
     record: Record,
     say: Callable[[Stop, Action], str],
     known: tuple[str, ...] = (),
+    supervised: bool = False,
 ) -> Watch | None:
     """What reads a request's answer.
 
     Returns:
-        The watch, or None when no control of the answer is on.
+        The watch, or None when no control of the answer is on and nobody supervises it.
     """
     watch = Watch(policy, record, say, known)
-    if not watch.acts and not watch.says:
+    if not supervised and not watch.acts and not watch.says:
         return None
     if mode_of(policy, "tools.loop") != "off":
         watch.before = done_before(body)

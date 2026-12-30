@@ -363,7 +363,11 @@ class Relay(Response):
                 out = self.transform.feed(chunk) if self.transform is not None else chunk
                 if out:
                     await send({"type": "http.response.body", "body": out, "more_body": True})
-            tail = self.transform.finish() if self.transform is not None else b""
+                if self.transform is not None and (out := await self.transform.judged()):
+                    await send({"type": "http.response.body", "body": out, "more_body": True})
+            tail = b""
+            if self.transform is not None:
+                tail = self.transform.finish() + await self.transform.judged()
             await send({"type": "http.response.body", "body": tail, "more_body": False})
         except (httpx.HTTPError, OSError) as e:
             log.info("gateway_stream_ended", extra={"error_type": type(e).__name__})

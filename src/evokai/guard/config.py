@@ -491,6 +491,21 @@ class AbuseSettings(BaseModel):
     max_turns_per_conversation: int | None = Field(default=None, ge=1)
 
 
+class SupervisorSettings(BaseModel):
+    """A model asked about the actions of a coding tool (``evokai.gateway.supervisor``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Mode | None = None
+    """``off`` (the default); ``monitor`` records what it would stop; ``enforce`` stops it."""
+    rules: str | None = Field(default=None, max_length=4000)
+    """What to stop, in plain words. Empty: what deletes, publishes, sends data out or uses
+    credentials when the person did not ask for it."""
+    when: Literal["risky", "every"] | None = None
+    """Which actions it is asked about (default ``risky``)."""
+    model: str | None = Field(default=None, max_length=200)
+    """``provider:model``."""
+
+
 class GatewaySettings(BaseModel):
     """What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.
 
@@ -509,6 +524,7 @@ class GatewaySettings(BaseModel):
     instructions: str | None = Field(default=None, max_length=8000)
     """What the model is told in every conversation of a coding tool, after the tool's own
     instructions (``evokai.gateway.instructions``)."""
+    supervisor: SupervisorSettings | None = None
 
 
 class SecurityPolicy(BaseModel):

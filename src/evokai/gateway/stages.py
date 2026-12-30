@@ -49,7 +49,7 @@ class Stage:
     def __init__(self, watch: Watch) -> None:
         """Start an answer."""
         self.w = watch
-        self.asks: Callable[[Action], bool] | None = None
+        self.asks = watch.asks
         """Whether an action the controls let through waits for an opinion."""
         self.waiting: Held | None = None
         """The action that waits for one."""
@@ -307,8 +307,18 @@ class ResponsesStage(Stage):
         action = action_of(item)
         stop = self.w.judge(action)
         if stop is None:
+            if self.asks is not None and self.asks(action):
+                self.waiting = Held(None, action=action)
             return payload
-        return {**payload, "item": self.replace(item, self.w.say(stop, action))}
+        return self.without(payload, stop, action)
+
+    def without(self, payload: dict[str, Any], stop: Stop, action: Action) -> dict[str, Any]:
+        """A message with a text in the place of its action.
+
+        Returns:
+            The message.
+        """
+        return {**payload, "item": self.replace(payload["item"], self.w.say(stop, action))}
 
     def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-argument]
         """A message with the same place in the answer.
@@ -463,18 +473,54 @@ STAGES: dict[str, type[Stage]] = {
 # Answers that are not streamed
 
 
-def whole(kind: str, data: Any, watch: Watch) -> Any:
-    """Read the actions of an answer that is not streamed.
+class Whole:
+    """The actions of an answer that is not streamed."""
+
+    def __init__(self, kind: str, data: Any, watch: Watch) -> None:
+        """Read them, and judge each."""
+        self.kind, self.data, self.w = kind, data, watch
+        self.actions: list[Action] = []
+        _instead(kind, data, watch, self.actions.append)
+        self.stops: list[Stop | None] = [watch.judge(a) for a in self.actions]
+        self.open = [
+            i
+            for i, a in enumerate(self.actions)
+            if self.stops[i] is None and watch.asks is not None and watch.asks(a)
+        ]
+        """The actions that wait for an opinion."""
+
+    @property
+    def waiting(self) -> Action | None:
+        """The next action that waits for an opinion."""
+        return self.actions[self.open[0]] if self.open else None
+
+    def settle(self, stop: Stop | None) -> None:
+        """The opinion on the action that waits."""
+        self.stops[self.open.pop(0)] = stop
+
+    def answer(self) -> Any:
+        """The answer, the stopped actions replaced by a text.
+
+        Returns:
+            The answer.
+        """
+        stops = iter(self.stops)
+
+        def said(action: Action) -> str | None:
+            stop = next(stops)
+            return None if stop is None else self.w.say(stop, action)
+
+        return _instead(self.kind, self.data, self.w, said)
+
+
+def _instead(kind: str, data: Any, watch: Watch, said: Callable[[Action], str | None]) -> Any:
+    """An answer with a text in the place of the actions ``said`` gives one for.
 
     Returns:
-        The answer, the stopped actions replaced by a text.
+        The answer.
     """
     if not isinstance(data, dict):
         return data
-
-    def said(action: Action) -> str | None:
-        stop = watch.judge(action)
-        return None if stop is None else watch.say(stop, action)
 
     if kind == "anthropic" and isinstance(data.get("content"), list):
         blocks = []

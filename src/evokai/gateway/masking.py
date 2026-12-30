@@ -43,9 +43,9 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from evokai.gateway import scan
-from evokai.gateway.actions import Said, Watch
+from evokai.gateway.actions import Action, Said, Watch
 from evokai.gateway.levels import THREAD_CHARS, Level
-from evokai.gateway.stages import STAGES, ResponsesStage, Stage, whole
+from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
 from evokai.guard import pii
 from evokai.guard.detector import PiiDetector
 
@@ -770,6 +770,8 @@ class Restore:
         self.owe = owe
         self.notice_used = False
         self.watch = watch
+        if watch is not None:
+            watch.values = values
         self.said = Said(watch) if watch is not None and watch.says else None
 
     @property
@@ -1137,6 +1139,8 @@ class Transform:
         self.stage: Stage | None = None
         if restore.watch is not None and restore.watch.acts and kind in STAGES:
             self.stage = STAGES[kind](restore.watch)
+        self.whole: Whole | None = None
+        """An answer that is not streamed, while its actions wait."""
 
     @property
     def decompresses(self) -> bool:
@@ -1191,10 +1195,11 @@ class Transform:
                 self.r.ended()
                 return body
             fixed = FORMATS[self.kind].whole(data, self.r)
-            if self.stage is not None and self.r.watch is not None:
-                fixed = whole(self.kind, fixed, self.r.watch)
             self.r.ended()
-            return json.dumps(fixed, ensure_ascii=False, separators=(",", ":")).encode()
+            if self.stage is not None and self.r.watch is not None:
+                self.whole = Whole(self.kind, fixed, self.r.watch)
+                return self._answered()
+            return _json(fixed)
         self._buf += tail
         rest, self._buf = self._buf, b""
         out = self._event(rest) if rest.strip() else rest
@@ -1203,6 +1208,44 @@ class Transform:
                 out = b""  # an event cut half way: it may hold an action nobody has judged
             out += self.stage.finish()
         self.r.ended()
+        return out
+
+    def _answered(self) -> bytes:
+        if self.whole is None or self.whole.waiting is not None:
+            return b""
+        done, self.whole = self.whole, None
+        return _json(done.answer())
+
+    @property
+    def may_wait(self) -> bool:
+        """Whether an action of this answer may wait for the supervisor.
+
+        Returns:
+            True when one is asked.
+        """
+        return self.stage is not None and self.stage.asks is not None
+
+    def _waiting(self) -> Action | None:
+        if self.whole is not None:
+            return self.whole.waiting
+        held = self.stage.waiting if self.stage is not None else None
+        return held.action if held is not None else None
+
+    async def judged(self) -> bytes:
+        """Ask the supervisor about the actions that wait: after each ``feed`` and ``finish``.
+
+        Returns:
+            What goes out once it has answered.
+        """
+        out = b""
+        watch = self.r.watch
+        while watch is not None and (action := self._waiting()) is not None:
+            stop = await watch.opinion(action) if watch.opinion is not None else None
+            if self.whole is not None:
+                self.whole.settle(stop)
+                out += self._answered()
+            elif self.stage is not None:
+                out += self.stage.settle(stop)
         return out
 
     def _event(self, raw: bytes) -> bytes:
@@ -1217,6 +1260,10 @@ class Transform:
             one, out = out[: cut[1]], out[cut[1] :]
             done += self.stage.feed(*_sse_data(one), one)
         return done + out
+
+
+def _json(data: Any) -> bytes:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def transform(kind: str, restore_: Restore, content_type: str, encoding: str) -> Transform | None:
@@ -1255,6 +1302,8 @@ class SocketRestore:
         if watch is not None and before is not None and watch.goes_on:
             watch.before = before.before
         self.restore.watch = watch
+        if watch is not None:
+            watch.values = self.restore.values
         self.restore.said = Said(watch) if watch is not None and watch.says else None
         self.events.ch.said = self.restore.said
         self.stage = ResponsesStage(watch) if watch is not None and watch.acts else None
@@ -1266,6 +1315,20 @@ class SocketRestore:
             self.restore.notice = notice
             self.restore.notice_used = False
             self.events.carrier = None
+
+    async def judged(self, content: bytes) -> bytes | None:
+        """A message from the server, once the supervisor has answered about its action.
+
+        Returns:
+            As :meth:`message`.
+        """
+        new = self.message(content)
+        stage, watch = self.stage, self.restore.watch
+        if new is None or stage is None or watch is None or stage.waiting is None:
+            return new
+        action, stage.waiting = stage.waiting.action, None
+        stop = await watch.opinion(action) if watch.opinion is not None else None
+        return new if stop is None else _json(stage.without(json.loads(new), stop, action))
 
     def message(self, content: bytes) -> bytes | None:
         """A message from the server.

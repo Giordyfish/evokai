@@ -17,7 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from evokai.gateway.actions import AGENT_CONTROLS, mode_of
 from evokai.gateway.tools import TOOLS, ToolId
-from evokai.guard.config import Effective, Mode, merge
+from evokai.guard.config import Effective, Mode, SupervisorSettings, merge
 
 Hide = Literal["off", "basic", "light", "strong"]
 RULED = ("input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
@@ -66,6 +66,8 @@ class Rules(BaseModel):
     """Per person (``abuse.rate``)."""
     instructions: str | None = Field(default=None, max_length=8000)
     """What the model is told in every conversation."""
+    supervisor: SupervisorSettings | None = None
+    """The model asked about the tool's actions."""
 
     def security(self) -> dict[str, Any]:
         """The rules as a security policy's part.
@@ -93,6 +95,8 @@ class Rules(BaseModel):
         ):
             if value is not None:
                 out.setdefault(group, {})[key] = value
+        if self.supervisor and (said := self.supervisor.model_dump(exclude_none=True)):
+            out.setdefault("gateway", {})["supervisor"] = said
         return {**out, "modes": modes} if modes else out
 
     def stored(self) -> dict[str, Any]:
@@ -289,6 +293,7 @@ def full(p: Effective) -> dict[str, Any]:
     """
     s = p.settings
     hides = shown(p)
+    asked = s.gateway.supervisor if s.gateway else None
     return {
         "level": hides["level"],
         "secrets": hides["secrets"],
@@ -300,4 +305,11 @@ def full(p: Effective) -> dict[str, Any]:
         "max_chars": s.input.max_chars if s.input else None,
         "requests_per_minute": s.abuse.requests_per_minute if s.abuse else None,
         "instructions": (s.gateway.instructions if s.gateway else None) or "",
+        "supervisor": {
+            "mode": "off",
+            "rules": "",
+            "when": "risky",
+            "model": "",
+            **(asked.model_dump(exclude_none=True) if asked else {}),
+        },
     }
