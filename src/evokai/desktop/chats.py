@@ -35,7 +35,7 @@ from typing import Any
 
 from evokai.db import models as m
 from evokai.desktop import profile
-from evokai.gateway import chat_formats, checks, masking, wire
+from evokai.gateway import chat_formats, checks, force, masking, wire
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -358,10 +358,12 @@ class OnePerson(ProxyService):
         del who
         adapter = anything.PartOfStream()
 
+        async def decide(message: bytes) -> Decision:
+            force.can_wait.set(False)  # every other request waits with this one
+            return await self._decide(replace(head, body=message), adapter)
+
         def read(message: bytes) -> bytes | None:
-            asked = asyncio.run_coroutine_threadsafe(
-                self._decide(replace(head, body=message), adapter), self.home
-            )
+            asked = asyncio.run_coroutine_threadsafe(decide(message), self.home)
             verdict = asked.result(MESSAGE_SECONDS).verdict
             if isinstance(verdict, Answer):
                 return None

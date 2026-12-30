@@ -41,7 +41,7 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, levels, masking, rules, scan, wire
+from evokai.gateway import checks, force, levels, masking, rules, scan, wire
 from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -763,7 +763,7 @@ class ProxyService:
             details = {"why": e.why, "host": req.host, "surface": surface}
             if found is not None:
                 await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
-            elif await self._unread(who, provider, adapter.name, once, details):
+            elif await self._unread(who, provider, adapter.name, once, details, req.body):
                 self.refused("format_unknown", adapter.name)
                 decision.verdict = adapter.failed(
                     req, texts.get("format_unknown", contact=texts.contact)
@@ -778,7 +778,7 @@ class ProxyService:
             return decision
         if found.unread and (adapter.mask or found.write is not None):
             details = {"kinds": found.unread, "host": req.host, "surface": found.surface}
-            if await self._unread(who, provider, "unread_content", once, details):
+            if await self._unread(who, provider, "unread_content", once, details, req.body):
                 self.refused("unread_content", adapter.name)
                 decision.verdict = adapter.failed(
                     req, texts.get("unread_content", contact=texts.contact)
@@ -863,6 +863,8 @@ class ProxyService:
                 and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
             ):
                 refusal += " " + texts.get("mask_unsupported")
+            if block.link:
+                refusal += " " + texts.get("force.link", link=block.link)
             verdict = (
                 adapter.failed(req, refusal)
                 if generic
@@ -1023,9 +1025,17 @@ class ProxyService:
         return out
 
     async def _unread(
-        self, who: Who, provider: str, rule: str, once: str, details: dict[str, Any]
+        self,
+        who: Who,
+        provider: str,
+        rule: str,
+        once: str,
+        details: dict[str, Any],
+        body: bytes,
     ) -> bool:
         """Something the checks could not read, treated as ``input.unread`` says.
+
+        Where people decide about it (``evokai.gateway.force``) they are asked first.
 
         Returns:
             True when it must not go.
@@ -1037,6 +1047,16 @@ class ProxyService:
         stops = checks.unread(
             policy, rule, record, {k: v for k, v in details.items() if v and k != "provider"}
         )
+        control = checks.UNREAD.control
+        if stops and who.person is not None and control in force.allowed(gw.gateway, policy.floors):
+            name = force.name_of(control, hashlib.sha256(body).hexdigest())
+            tool = tool_of(provider, surface)
+            ask = force.Question(control, tool, (name,))
+            known = name in await self.gws.choices.every(who.person.key_id)
+            if known or await self.gws.decided(who.person, ask, checks.Checked()):
+                events.clear()
+                record(control, force.RULE, "logged", {})
+                stops = False
         if not events:
             return stops
         if not gw.id:
@@ -1114,7 +1134,7 @@ class ProxyService:
         """
         if checked.block or not kind:
             return None
-        acts = checked.mask or checked.changed or checked.watch or checked.seen
+        acts = checked.mask or checked.changed or checked.watch or checked.seen or checked.sent
         if not acts:
             return None
         if not isinstance(found.data, dict):
@@ -1405,7 +1425,7 @@ class ProxyService:
             details = {"why": e.why, "host": upgrade.host, "surface": surface}
             if found is not None:
                 await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
-            elif await self._unread(who, provider, adapter.name, once, details):
+            elif await self._unread(who, provider, adapter.name, once, details, content):
                 self.refused("format_unknown", adapter.name)
                 return adapter.failed(
                     content, None, texts, texts.get("format_unknown", contact=texts.contact)
@@ -1417,7 +1437,7 @@ class ProxyService:
             return Frame()
         if found.unread:
             details = {"kinds": found.unread, "host": upgrade.host, "surface": found.surface}
-            if await self._unread(who, provider, "unread_content", once, details):
+            if await self._unread(who, provider, "unread_content", once, details, content):
                 self.refused("unread_content", adapter.name)
                 return adapter.failed(
                     content, shown, texts, texts.get("unread_content", contact=texts.contact)

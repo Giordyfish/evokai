@@ -351,6 +351,87 @@ async def test_the_program_page_asks_the_window(desk: Desk) -> None:
     assert said[-1]["protected"] == ["claude_code", "codex"]
 
 
+KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+
+def _window(desk: Desk, monkeypatch: pytest.MonkeyPatch, *answers: dict[str, Any]) -> list[Any]:
+    """A window that answers each question in turn, and closes over the pipe as the real one."""
+    mine = service.of(desk.app)
+    left, said = list(answers), []
+
+    def say(event: str, **values: Any) -> None:
+        said.append((event, values))
+        if event == "decide" and left:
+            mine.hear({"do": "decide", "id": values["id"], **left.pop(0)})
+
+    monkeypatch.setattr(mine.window, "out", io.StringIO())
+    monkeypatch.setattr(mine.asking, "say", say)
+    return said
+
+
+async def _topic(desk: Desk) -> None:
+    rule = {"controls": {"scope": "enforce"}, "topics": ["project falcon"]}
+    await desk.put("/rules/all", rule)
+
+
+async def test_the_window_decides_on_a_stopped_message(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _topic(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    assert (await desk.ask("about project falcon")).status_code == 200
+    asked = said[0][1]
+    assert (asked["control"], asked["tool"], asked["detail"]) == (
+        "scope",
+        "Claude Code",
+        "project falcon",
+    )
+    assert not asked["lasting"] and [e for e, _ in said] == ["decide", "decided"]
+    sent = [r for r in (await desk.get("/activity"))["recent"] if r["kind"] == "sent"]
+    assert [r["control"] for r in sent] == ["scope"]
+
+
+async def test_nobody_answers_and_it_stays_stopped(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _topic(desk)
+    said = _window(desk, monkeypatch)
+    service.of(desk.app).asking.seconds = 0.2
+    both = await asyncio.gather(desk.ask("project falcon"), desk.ask("project falcon"))
+    assert [r.status_code for r in both] == [451, 451] and not desk.sent
+    assert [e for e, _ in said] == ["decide", "decided"]  # one question for the two
+    # The tool tries again: the person is not asked twice in a row.
+    assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 2
+    # Told not to ask, it does not.
+    view = await desk.put("/decide", {"on": False})
+    assert view["decide"]["on"] is False and view["decide"]["controls"] == []
+    assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 2
+
+
+async def test_without_a_window_nobody_is_asked(desk: Desk) -> None:
+    await _topic(desk)
+    start = time.monotonic()
+    assert (await desk.ask("about project falcon")).status_code == 451
+    assert time.monotonic() - start < 5
+    assert (await desk.get("/protection"))["decide"]["window"] is False
+
+
+async def test_a_hidden_value_can_go_as_it_is_from_now_on(desk: Desk) -> None:
+    await desk.ask(f"the key is {KEY}")
+    assert KEY.encode() not in desk.sent[-1].content
+    row = next(r for r in (await desk.get("/activity"))["recent"] if r["kind"] == "hidden")
+    [name] = row["names"]
+    assert name.startswith("[AWS_ACCESS_KEY_") and KEY not in json.dumps(row)
+    decided = await desk.put("/sent", {"name": name, "on": True})
+    assert [s["name"] for s in decided["sent"]] == [name]
+    await desk.ask(f"again {KEY}")
+    assert KEY.encode() in desk.sent[-1].content
+    assert not (await desk.put("/sent", {"name": name, "on": False}))["sent"]
+    await desk.ask(f"and again {KEY}")
+    assert KEY.encode() not in desk.sent[-1].content
+    await desk.put("/sent", {"name": KEY, "on": True}, 400)
+
+
 def test_the_window_closing_stops_the_service() -> None:
     heard: list[dict[str, Any]] = []
     stopped = threading.Event()

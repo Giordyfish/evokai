@@ -24,16 +24,19 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import logging
+from collections.abc import Container
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
 from evokai.gateway.actions import AGENT_CONTROLS, Watch
+from evokai.gateway.force import RULE, name_of
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.marks import Touched
 from evokai.gateway.masking import Masker, Plan, content_strings
-from evokai.guard.config import Effective, Notice
+from evokai.guard import pii
+from evokai.guard.config import Effective, Mode, Notice
 from evokai.guard.pii import PII_TYPES
 
 log = logging.getLogger("evokai.gateway")
@@ -131,6 +134,10 @@ class Block:
     """``invalid_request``, ``permission`` or ``rate_limit`` (the provider's error type)."""
     message: str
     retry_after: int | None = None
+    detail: str = ""
+    """What a control that finds no value stopped: the topic, or how many characters."""
+    link: str = ""
+    """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
 
 
 @dataclass
@@ -150,6 +157,10 @@ class Checked:
     """The new text the controls read."""
     seen: tuple[Touched, ...] = ()
     """The values only reported (``monitor``): they went as they were."""
+    forced: tuple[str, ...] = ()
+    """What the person has just been asked about and chose to send (``force.Question.names``)."""
+    sent: tuple[Touched, ...] = ()
+    """The values the person chose to send, just now or some minutes ago."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
@@ -514,51 +525,75 @@ def mask_plan(
     Returns:
         The plan, or None (nothing to mask: the policy refuses, or neither control is enforced).
     """
-    if not masks(policy):
-        return None
-    secrets_on = policy.enforced("input.secrets")
+    return find_plan(policy, key=key, known=known, own=own) if masks(policy) else None
+
+
+def find_plan(
+    policy: Effective,
+    *,
+    key: bytes,
+    known: tuple[str, ...] = (),
+    own: tuple[str, ...] = (),
+    mode: Mode = "enforce",
+) -> Plan | None:
+    """What finds the values that ``input.secrets`` and ``pii.model`` act on in one mode.
+
+    Returns:
+        The plan, or None when neither control is in that mode.
+    """
+    secrets_on = policy.mode("input.secrets") == mode
     types: frozenset[str] = frozenset()
-    if policy.enforced("pii.model"):
+    personal = policy.mode("pii.model") == mode
+    if personal:
         s = policy.settings
         chosen = (s.pii.types if s.pii else None) or PII_TYPES
         allowed = set((s.pii.allow if s.pii else None) or ())
         types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
-    if not secrets_on and not types and not (policy.enforced("pii.model") and open_(policy)):
+    if not secrets_on and not types and not (personal and open_(policy)):
         return None
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
 
 
-def seen_values(
+def control_of(kind: str) -> str:
+    """The control that acts on a kind of value.
+
+    Returns:
+        ``pii.model`` for personal data, else ``input.secrets``.
+    """
+    personal = kind in pii._LABELS or kind in pii.EXTRA_LABELS
+    return "pii.model" if personal else "input.secrets"
+
+
+def values_in(
     policy: Effective,
-    text: str,
+    texts: list[str],
     *,
+    key: bytes = b"",
     known: tuple[str, ...] = (),
     own: tuple[str, ...] = (),
     level: Level | None = None,
+    mode: Mode = "enforce",
 ) -> tuple[Touched, ...]:
-    """The values of a text that ``input.secrets`` and ``pii.model`` only report (``monitor``).
+    """The values that ``input.secrets`` and ``pii.model`` find in some texts, in one mode.
+
+    Args:
+        policy: The request's policy.
+        texts: The texts.
+        key: The placeholders' key (``Plan.key``).
+        known: The deployment's own secrets.
+        own: The person's own identifiers.
+        level: The level of ``pii.model``, which has already read the texts.
+        mode: ``enforce``, or ``monitor`` for those only reported.
 
     Returns:
-        Them, once each.
+        Them, once each, with their placeholders.
     """
-
-    def watched(control: str) -> bool:
-        return policy.on(control) and not policy.enforced(control)
-
-    secrets_on = watched("input.secrets")
-    types: frozenset[str] = frozenset()
-    if watched("pii.model"):
-        s = policy.settings
-        chosen = (s.pii.types if s.pii else None) or PII_TYPES
-        allowed = set((s.pii.allow if s.pii else None) or ())
-        types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
-    else:
-        level = None
-    if not secrets_on and not types and level is None:
+    plan = find_plan(policy, key=key, known=known, own=own, mode=mode)
+    if plan is None:
         return ()
-    masker = Masker(Plan(b"seen", secrets_on, types, known if secrets_on else (), own), level=level)
-    masker.texts([text])
-    return tuple(Touched(v, masker.kinds[t]) for t, v in masker.values.items())
+    masker = Masker(plan, level=level if policy.mode("pii.model") == mode else None)
+    masker.texts(texts)
+    return tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
 
 
 def text_checks(
@@ -571,6 +606,7 @@ def text_checks(
     own: tuple[str, ...] = (),
     mask: bool = False,
     personal: dict[str, int] | None = None,
+    skip: Container[str] = (),
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
 
@@ -586,6 +622,8 @@ def text_checks(
             enforce record ``tokenized`` and refuse nothing.
         personal: The personal data already counted in the text at a level (``Level.counts``);
             None: the identifiers with a checkable format are looked for here.
+        skip: What the person chose to send anyway: ``input.size``, or a topic of ``scope``
+            (``force.name_of``).
 
     Returns:
         The block of the first enforced control that acts, or None.
@@ -606,13 +644,14 @@ def text_checks(
     limit = (s.input.max_chars if s.input else None) or 0
     if policy.on("input.size") and limit and len(text) > limit:
         details = {"chars": len(text), "limit": limit}
-        if act("input.size", "too_long", details):
+        if "input.size" not in skip and act("input.size", "too_long", details):
             return Block(
                 "input.size",
                 400,
                 "invalid_request",
                 f"Evokai gateway: the new text in this request is {len(text):,} characters, over "
                 f"this gateway's limit of {limit:,} (input.size). Send less at once.",
+                detail=str(len(text)),
             )
     if policy.on("input.secrets") and (found := scan.find_secrets(text, known)):
         rules = sorted(set(found))
@@ -644,7 +683,7 @@ def text_checks(
                 )
     deny = (s.scope.deny if s.scope else None) or []
     if policy.on("scope") and deny and (hit := scan.denied_topic(text, deny)):
-        if act("scope", "denied_topic", {"topic": hit[:80]}):
+        if name_of("scope", hit) not in skip and act("scope", "denied_topic", {"topic": hit[:80]}):
             refusal = s.scope.refusal if s.scope else None
             return Block(
                 "scope",
@@ -653,6 +692,7 @@ def text_checks(
                 "Evokai gateway: "
                 + (refusal or "this request mentions a topic this gateway's policy denies.")
                 + f" (control scope: {hit[:80]})",
+                detail=hit,
             )
     return None
 
@@ -711,7 +751,9 @@ def event_rows(
                 control,
                 rule,
                 action,
-                "enforce" if action in ("blocked", "tokenized", "removed") else "monitor",
+                "enforce"
+                if action in ("blocked", "tokenized", "removed") or rule == RULE
+                else "monitor",
                 {**details, "provider": provider, "model": model[:120]},
                 severity=SEVERITY.get(control, "medium"),
                 direction=_DIRECTIONS.get(control.partition(".")[0], "input"),

@@ -80,6 +80,10 @@ class Plan:
     """The deployment's own secrets."""
     own: tuple[str, ...] = ()
     """The person's own e-mail and name: never masked in their own requests."""
+    sent: frozenset[str] = frozenset()
+    """Placeholders of the values the person chose to send as they are."""
+    only: frozenset[str] | None = None
+    """Mask these placeholders' values and no other (None: every value found)."""
 
 
 @dataclass
@@ -99,7 +103,8 @@ class Masker:
         """The placeholder of a value.
 
         Returns:
-            ``[LABEL_xxxxxxxx]`` (16 hex characters when the short one is another value's).
+            ``[LABEL_xxxxxxxx]`` (16 hex characters when the short one is another value's); the
+            value itself when the plan leaves it.
         """
         known = self._by_value.get((kind, value))
         if known is not None:
@@ -111,6 +116,10 @@ class Masker:
         tok = f"[{label}_{digest[:HEX]}]"
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
+        p = self.plan
+        if tok in p.sent or (p.only is not None and tok not in p.only):
+            self._by_value[kind, value] = value
+            return value
         self.values[tok] = value
         self.kinds[tok] = kind
         self._by_value[kind, value] = tok

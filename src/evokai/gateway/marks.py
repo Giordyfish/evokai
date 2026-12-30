@@ -1,9 +1,10 @@
 """How an answer shows what Evokai touched in the person's message.
 
 One short block opens the answer, once for each message of the person: the values that were hidden
-and the placeholder the model read instead (🔒), and those only reported, which went as they were
-(👀). It is markdown that also reads well as plain text, so coding tools and chats show the same.
-The block is taken out of the history on the next request: the model never reads it.
+and the placeholder the model read instead (🔒), those only reported, which went as they were (👀),
+and those the person chose to send (⚠️). It is markdown that also reads well as plain text, so coding
+tools and chats show the same. The block is taken out of the history on the next request: the model
+never reads it.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ HEAD = "> 🪄 **Evokai**"
 """How the block begins: an assistant text that starts with it loses the block."""
 HIDDEN = "🔒"
 SEEN = "👀"
+SENT = "⚠️"
 MOST = 3
 """Values named in a block; the others are counted."""
 LONGEST = 48
@@ -52,41 +54,69 @@ class Touched:
         return self.kind in _ENDS or not (self.kind in pii._LABELS or self.kind in pii.EXTRA_LABELS)
 
 
-def _shown(it: Touched) -> str:
-    """A value on one line; a secret by its ends only, or not at all when it is short.
+def ends(value: str) -> str:
+    """The ends of a value, enough for who wrote it to know which one it is.
 
     Returns:
-        Its markdown.
+        Four characters and three, or dots when it is short.
+    """
+    text = " ".join(value.split())
+    return f"{text[:4]}…{text[-3:]}" if len(text) >= 16 else "•••"
+
+
+def plain(it: Touched) -> str:
+    """A value on one line, short; a secret by its ends only.
+
+    Returns:
+        Its text.
     """
     text = " ".join(it.value.split())
     if it.secret:
-        text = f"{text[:4]}…{text[-3:]}" if len(text) >= 16 else "•••"
-    elif len(text) > LONGEST:
-        text = text[: LONGEST - 1] + "…"
-    return _MARKDOWN.sub(r"\\\1", text)
+        return ends(text)
+    return text[: LONGEST - 1] + "…" if len(text) > LONGEST else text
+
+
+def _shown(it: Touched) -> str:
+    """``plain``, as markdown.
+
+    Returns:
+        It.
+    """
+    return _MARKDOWN.sub(r"\\\1", plain(it))
 
 
 def _lines(mark: str, items: list[Touched]) -> list[str]:
     named = items if len(items) == MOST + 1 else items[:MOST]
     lines = [
-        f"{mark} {_shown(it)}" + (f" → `{it.token[1:-1]}`" if it.token else "") for it in named
+        f"{mark} {_shown(it)}" + (f" → `{it.token[1:-1]}`" if it.token and mark == HIDDEN else "")
+        for it in named
     ]
     more = len(items) - len(named)
     return [*lines, f"{mark} +{more}"] if more else lines
 
 
-def block(texts: Any, hidden: Iterable[Touched], seen: Iterable[Touched]) -> str:
+def block(
+    texts: Any,
+    hidden: Iterable[Touched],
+    seen: Iterable[Touched],
+    sent: Iterable[Touched] = (),
+) -> str:
     """What opens the answer.
 
     Args:
         texts: The gateway's wording (``Texts``).
         hidden: The values the model did not read.
         seen: The values only reported.
+        sent: The values the person chose to send.
 
     Returns:
         The block and the blank line after it; an empty text when nothing was touched.
     """
-    groups = [(HIDDEN, "hidden", list(hidden)), (SEEN, "seen", list(seen))]
+    groups = [
+        (HIDDEN, "hidden", list(hidden)),
+        (SEEN, "seen", list(seen)),
+        (SENT, "sent", list(sent)),
+    ]
     said = [
         texts.get(f"mark.{name}{'' if len(items) == 1 else '.n'}", n=len(items))
         for _, name, items in groups
