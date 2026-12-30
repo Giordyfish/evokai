@@ -23,7 +23,9 @@ export const PROXY_APPS: Record<string, string> = {
   github: 'GitHub Copilot',
 }
 /** The guard's controls that act on a gateway; the policy's other controls do nothing there. */
-export const GATEWAY_CONTROLS = ['input.size', 'input.secrets', 'pii.model', 'scope', 'abuse.rate'] as const
+export const GATEWAY_CONTROLS = ['input.secrets', 'pii.model', 'untrusted.injection', 'input.encoding', 'scope', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links', 'input.size', 'abuse.rate'] as const
+/** The agents' controls on a gateway: off until its policy, or the system's, chooses them. */
+export const GATEWAY_CHOSEN: readonly string[] = ['untrusted.injection', 'input.encoding', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links']
 /** The tabs of a gateway's page, in their order. */
 export const GW_TABS = ['people', 'policy', 'usage', 'events', 'data', 'connect', 'notice'] as const
 export type GwTab = (typeof GW_TABS)[number]

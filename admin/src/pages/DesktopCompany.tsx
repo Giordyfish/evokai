@@ -10,6 +10,8 @@ import { ago, day } from '../format'
 import { has, t, type TextKey } from '../i18n'
 import { toast } from '../magic'
 import { Btn, Field, Modal, Panel, Tag } from '../ui'
+import { CONTROL_IDS, controlName } from '../controlRules'
+import { modeName } from './SecurityControls'
 
 const PATH = '/v1/desktop/company'
 const TOOL_NAMES: Record<string, string> = { claude_code: 'Claude Code', codex: 'Codex', claude: 'Claude', chatgpt: 'ChatGPT', copilot: 'GitHub Copilot' }
@@ -39,6 +41,14 @@ export function CompanyRules({ c, tools }: { c: DesktopCompany; tools: string[] 
             <div>
               <b>{TOOL_NAMES[id] ?? id}</b>
               <span class="dkline">{c.hides[id] ? hides(c.hides[id]) : null}</span>
+              {c.hides[id] && Object.keys(c.hides[id].controls ?? {}).length ? (
+                <span class="dkline">
+                  {Object.entries(c.hides[id].controls)
+                    .filter(([k]) => CONTROL_IDS.includes(k))
+                    .map(([k, mode]) => `${controlName(k)}: ${modeName(mode)}`)
+                    .join(' · ')}
+                </span>
+              ) : null}
             </div>
           </li>
         ))}

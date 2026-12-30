@@ -150,6 +150,8 @@ export const settingsEn = {
   "set.security.tools.max_calls_per_turn.help": "Then the turn ends. Empty: no limit from here.",
   "set.security.tools.max_tokens_per_turn": "Tokens per turn, at most",
   "set.security.tools.max_tokens_per_turn.help": "What is read and written, together. Empty: no limit.",
+  "set.security.tools.commands": "Forbidden commands and files",
+  "set.security.tools.commands.help": "For the coding tools of a gateway: one per line, * stands for any text (git push --force*, *.env).",
   "set.security.tools.loop_threshold": "Identical calls that count as a loop",
   "set.security.tools.loop_threshold.help": "The same call this many times in a turn.",
   "set.security.tools.egress_allow": "Sites tools may reach",

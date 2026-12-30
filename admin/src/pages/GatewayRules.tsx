@@ -14,6 +14,8 @@ import { sparkle, toast } from '../magic'
 import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
+import { ownCount } from '../controlRules'
+import { ControlRules, Instructions } from './ControlRules'
 
 export const TOOLS: ReadonlyArray<{ id: string; name: string; provider: string }> = [
   { id: 'claude_code', name: 'Claude Code', provider: 'anthropic' },
@@ -56,12 +58,19 @@ function SecretsPick({ label, value, same, disabled, onChange }: { label: string
   )
 }
 
+/** How many choices a level has besides personal data and secrets. */
+const others = (r: GatewayRules | undefined): number => {
+  const { level: _, secrets: __, ...rest } = r ?? {}
+  return ownCount(rest)
+}
+
 /** The gateway's rules tool by tool. */
 export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
   const isOwner = g.role === 'owner'
   const saved = { rules: g.toolRules ?? {}, blocked: g.blockedTools ?? [] }
   const [rules, setRules] = useState<Record<string, GatewayRules>>(saved.rules)
   const [blocked, setBlocked] = useState<string[]>(saved.blocked)
+  const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const clean = Object.fromEntries(Object.entries(rules).filter(([, r]) => Object.keys(tidy(r)).length))
@@ -113,6 +122,7 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
               <th>{t('gwr.tool')}</th>
               <th>{t('gwr.personal')}</th>
               <th>{t('gwr.secrets')}</th>
+              <th>{t('gwr.others')}</th>
               <th class="r">{t('gwr.allowed')}</th>
             </tr>
           </thead>
@@ -130,6 +140,11 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
                   <td>
                     <SecretsPick label={t('gwr.secretsOf', { name: x.name })} value={rules[x.id]?.secrets} same={t('gwr.asGateway')} disabled={!isOwner || off} onChange={(secrets) => set(x.id, { secrets })} />
                   </td>
+                  <td>
+                    <Btn sm disabled={off} label={t('gwr.othersOf', { name: x.name })} onClick={() => setOpen(x.id)}>
+                      {others(rules[x.id]) ? tn('dk.rules.nHere', others(rules[x.id])) : t('gwr.asGateway')}
+                    </Btn>
+                  </td>
                   <td class="r">
                     <Switch on={!off} disabled={!isOwner} aria={t('gwr.allowedOf', { name: x.name })} onChange={(on) => setBlocked(on ? blocked.filter((b) => b !== x.id) : [...blocked, x.id])} />
                   </td>
@@ -140,6 +155,20 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
         </table>
       </div>
       <p class="hint">{t('gwr.minimums')}</p>
+      {open ? (
+        <Modal label={t('gwr.othersOf', { name: TOOLS.find((x) => x.id === open)!.name })} onClose={() => setOpen(null)} cls="dlg gwrdlg">
+          <h2>{t('gwr.othersOf', { name: TOOLS.find((x) => x.id === open)!.name })}</h2>
+          <p class="hint">{t('gwc.sub')}</p>
+          <ControlRules up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
+          <h3>{t('gwr.notes')}</h3>
+          <Instructions up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
+          <div class="acts">
+            <Btn kind="pri" onClick={() => setOpen(null)}>
+              {t('common.close')}
+            </Btn>
+          </div>
+        </Modal>
+      ) : null}
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>
@@ -319,6 +348,14 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
           ))}
         </ul>
       </Field>
+      <details class="more">
+        <summary>{t('gwc.title')}</summary>
+        <ControlRules up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} />
+      </details>
+      <details class="more">
+        <summary>{t('gwr.notes')}</summary>
+        <Instructions up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} />
+      </details>
       <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
         <div class="gwrcaps">
           {caps.map((c) => (

@@ -32,6 +32,7 @@ from evokai.desktop.company import Company
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
 from evokai.gateway import rules
+from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
@@ -53,7 +54,9 @@ MAX_PAUSE_MINUTES = 24 * 60
 ACTIVITY_EVENTS = 20_000
 """Events read for a summary (a person's own computer makes far fewer in a month)."""
 BY = "desktop"
-COUNTS = ("requests", "hidden", "blocked")
+COUNTS = ("requests", "hidden", "blocked", "stopped")
+EVENT_KINDS = {"blocked": "stopped", "removed": "cleaned", "logged": "noted"}
+"""What the record calls the outcomes of the other controls."""
 
 
 @dataclass
@@ -781,7 +784,8 @@ class Desktop:
         """What passed, what was hidden and what was blocked; never a text.
 
         Returns:
-            days, totals (requests, hidden, blocked), byDay, byTool, hidden (per type), recent.
+            days, totals (requests, hidden, blocked, stopped), byDay, byTool,
+            hidden (per type), recent.
         """
         gw = await self._gateway()
         zone = datetime.now().astimezone().tzinfo
@@ -821,9 +825,25 @@ class Desktop:
                     "types": {},
                 })
         for e in events:
+            details = e.details or {}
+            if e.control in rules.RULED and (kind := EVENT_KINDS.get(e.action)):
+                if kind == "stopped" and e.control not in AGENT_CONTROLS:
+                    continue  # a refused request, already counted
+                name = tool_of(str(details.get("provider") or ""), details.get("surface"))
+                if kind == "stopped":
+                    day(e.created_at)["stopped"] += 1
+                    tool(name)["stopped"] += 1
+                recent.append({
+                    "at": _aware(e.created_at).isoformat(),
+                    "tool": name,
+                    "name": NAMES.get(name, name),
+                    "kind": kind,
+                    "control": e.control,
+                    "types": {},
+                })
+                continue
             if e.action not in ("tokenized", "redacted"):
                 continue
-            details = e.details or {}
             types = details.get("types")
             if not isinstance(types, dict):
                 types = {"secret": int(details.get("count") or 1)}

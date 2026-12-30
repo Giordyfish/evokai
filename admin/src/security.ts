@@ -107,6 +107,22 @@ export function withGatewayAction(json: string, choice: GatewayAction | typeof U
   return JSON.stringify(out, null, 2)
 }
 
+/** The instructions a gateway adds to every conversation (`gateway.instructions`); valid JSON only. */
+export function instructionsIn(json: string): string {
+  const parsed = (json.trim() ? JSON.parse(json) : {}) as { gateway?: { instructions?: unknown } }
+  const text = parsed.gateway?.instructions
+  return typeof text === 'string' ? text : ''
+}
+
+/** The settings JSON with other instructions (an empty text removes them). */
+export function withInstructions(json: string, text: string): string {
+  const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
+  const { instructions: _, ...rest } = (settings.gateway as Record<string, unknown> | undefined) ?? {}
+  const gateway = text.trim() ? { ...rest, instructions: text } : rest
+  const { gateway: __, ...out } = settings
+  return JSON.stringify(Object.keys(gateway).length ? { ...out, gateway } : out, null, 2)
+}
+
 /** How much personal data `pii.model` hides from the model provider (`pii.model.level`). */
 export const PII_LEVELS = ['basic', 'light', 'strong'] as const
 export type PiiLevel = (typeof PII_LEVELS)[number]

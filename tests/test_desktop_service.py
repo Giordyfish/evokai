@@ -272,10 +272,10 @@ async def test_the_activity_counts_and_never_repeats_a_text(desk: Desk) -> None:
     await desk.ask("hello")
     for _ in range(100):
         a = await desk.get("/activity?days=7")
-        if a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}:
+        if a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1, "stopped": 0}:
             break
         await asyncio.sleep(0.02)
-    assert a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}
+    assert a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1, "stopped": 0}
     assert len(a["byDay"]) == 7 and a["hidden"] == [{"type": "email", "count": 1}]
     assert a["byTool"][0]["name"] == "Claude Code" and MAIL not in json.dumps(a)
     assert {x["kind"] for x in a["recent"]} == {"hidden", "blocked"}

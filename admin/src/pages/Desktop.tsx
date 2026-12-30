@@ -7,16 +7,19 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection } from '@client/core/types'
+import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, day as dayText } from '../format'
+import { ownCount, ruler, type RulesProps } from '../controlRules'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
+import { ControlRules, Instructions } from './ControlRules'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
+import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
@@ -147,11 +150,65 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         {c ? (
           <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
         ) : (
-          <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
+          <RulesPanels v={v} busy={busy} put={put} />
         )}
         <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
+  )
+}
+
+/** What holds for every tool, or for the one chosen: what is hidden, the other controls, the instructions. */
+function RulesPanels({ v, busy, put }: { v: DesktopProtection; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+  const [chosen, setScope] = useState('all')
+  const tools = [...v.tools.filter((x) => x.state !== 'absent'), ...(v.chats.on ? v.chats.tools : [])]
+  const names: Record<string, string> = Object.fromEntries([['all', t('dk.rules.all')], ...tools.map((x) => [x.id, x.name])])
+  const scope = chosen in names ? chosen : 'all'
+  const own = scope === 'all' ? null : (v.rules.tools[scope] ?? {})
+  const n = ownCount(own ?? undefined)
+  const rules: RulesProps = {
+    up: v.rules.all,
+    own,
+    from: t('dk.rules.from'),
+    disabled: busy === 'rules',
+    onChange: (next) => void put(`/rules/${scope}`, next, 'rules'),
+  }
+  return (
+    <>
+      <Panel title={t('dk.rules.of')} actions={n ? <Tag tone="gold">{tn('dk.rules.nHere', n)}</Tag> : null}>
+        <Seg options={Object.keys(names)} value={scope} label={t('dk.rules.of')} labels={names} onChange={setScope} />
+        <p class="hint" style="margin-top:10px">
+          {own ? t('dk.rules.toolSub', { name: names[scope]! }) : t('dk.rules.allSub')}
+        </p>
+      </Panel>
+      {own ? <ToolHide key={scope} rules={rules} hide={v.hide} /> : <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+      <Panel title={t('gwc.title')}>
+        <p class="hint">{t('gwc.sub')}</p>
+        <ControlRules key={scope} {...rules} />
+      </Panel>
+      <Panel title={t('dk.rules.notes')}>
+        <Instructions key={scope} {...rules} />
+      </Panel>
+    </>
+  )
+}
+
+/** What one tool hides, over what every tool does. */
+function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
+  const r = ruler({ ...rules, up: { level: hide.level, secrets: hide.secrets } as GatewayRules })
+  const level = r.get('level') ?? 'off'
+  const why = hide.model.ready ? undefined : { strong: t('dk.rules.strong') }
+  return (
+    <Panel title={t('dk.hide')}>
+      <div class="inhs">
+        <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
+          <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
+        </InheritRow>
+        <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
+          <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
+        </InheritRow>
+      </div>
+    </Panel>
   )
 }
 
@@ -440,6 +497,9 @@ export function DesktopActivityPage() {
   )
 }
 
+const ROW_TEXT = { blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
+const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
+
 const why = (control: string | null): string => (control && has(`dk.why.${control}`) ? t(`dk.why.${control}` as TextKey) : t('dk.why.other'))
 
 function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<void> }) {
@@ -458,7 +518,7 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
     <div class="grid">
       <Panel>
         <dl class="dktotals">
-          {(['requests', 'hidden', 'blocked'] as const).map((k) => (
+          {(['requests', 'hidden', 'blocked', ...(a.totals.stopped ? (['stopped'] as const) : [])] as const).map((k) => (
             <div key={k}>
               <dt>{t(`dk.act.${k}`)}</dt>
               <dd>
@@ -527,16 +587,16 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
                     <td title={clock(x.at)}>{ago(x.at)}</td>
                     <td>{x.name}</td>
                     <td>
-                      {x.kind === 'blocked' ? (
-                        <Tag tone="bad" dot>
-                          {t('dk.act.rowBlocked', { why: why(x.control) })}
-                        </Tag>
-                      ) : (
+                      {x.kind === 'hidden' ? (
                         t('dk.act.rowHidden', {
                           what: Object.entries(x.types)
                             .map(([k, n]) => `${typeName(k)} (${num(n)})`)
                             .join(', '),
                         })
+                      ) : (
+                        <Tag tone={ROW_TONE[x.kind]} dot>
+                          {t(ROW_TEXT[x.kind], { why: why(x.control) })}
+                        </Tag>
                       )}
                     </td>
                   </tr>

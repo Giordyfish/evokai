@@ -8,6 +8,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- Evokai Desktop and gateways: the agents' controls for the coding tools. Instructions hidden in what a tool reads, forbidden
+  commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers, each
+  `off`, `monitor` or `enforce`. They are off until you choose them. A stopped action never reaches the tool, and the
+  person reads why. See [What a tool reads, does and answers](docs/gateway.md#what-a-tool-reads-does-and-answers).
+- Standing instructions added to every conversation of a coding tool.
+- Every one of these, with the limits and the forbidden topics, for every tool or for one tool; on a gateway also for one
+  person.
+
 ### Changed
 
 - Evokai Desktop: an answer whose request had hidden data starts with a small `◈ Evokai`, once for each message, instead of

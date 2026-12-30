@@ -237,6 +237,7 @@ async def get_gateway(svc: Svc, a: Gw) -> dict[str, Any]:
     people = sum(1 for k in await _people(svc, a.gateway.id) if k.revoked_at is None)
     return {
         **gateway_view(a.gateway, a.role, people),
+        "rules": rules.full(svc.guard.policy(a.gateway)),
         "dataProtection": a.gateway.data_protection,
     }
 
@@ -367,7 +368,10 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         before=before,
         after={**(after or {}), **({"policy": list(parts)} if parts else {})},
     )
-    return gateway_view(fresh or gw, a.role)
+    return {
+        **gateway_view(fresh or gw, a.role),
+        "rules": rules.full(svc.guard.policy(fresh or gw)),
+    }
 
 
 @one.get("/people")

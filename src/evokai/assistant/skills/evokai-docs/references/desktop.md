@@ -38,7 +38,8 @@ sessions already open: the tools read their settings when they start. From then 
 
 - **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
   hidden, and a box where you can try a sentence and see what an AI would read.
-- **Activity** shows how many requests went through, and how many values of which kind were hidden. Only counts are
+- **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
+  stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
 - **Program** is where updates, starting with the computer and your company are.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
@@ -63,6 +64,17 @@ answer and in the commands and files the tool writes. How it works, and what it 
 
 An answer whose request had hidden data starts with a small `◈ Evokai`, once for each message you write. *Mark in the
 answers* turns it off, or into a line that says what was hidden and how many. The mark is never sent to the AI.
+
+### Other controls and your instructions
+
+*Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
+forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
+how much text at once. Each one is `off`, `monitor` (it records, and lets through) or `enforce` (it steps in), and they
+are off until you choose them, except the limits, which only record. *Your instructions* are added to every conversation.
+
+*Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
+there. What each control does, and what it cannot see, is in
+[What a tool reads, does and answers](gateway.md#what-a-tool-reads-does-and-answers).
 
 ### Claude, ChatGPT and GitHub Copilot
 

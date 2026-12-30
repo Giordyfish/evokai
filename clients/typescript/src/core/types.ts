@@ -1083,7 +1083,7 @@ export interface DesktopActivity {
   byDay: Array<DesktopCounts & { day: string }>
   byTool: Array<DesktopCounts & { tool: string; name: string }>
   hidden: Array<{ type: string; count: number }>
-  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked'; control: string | null; types: Record<string, number> }>
+  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked' | 'stopped' | 'cleaned' | 'noted'; control: string | null; types: Record<string, number> }>
 }
 /** Evokai Desktop's Program page (`GET /v1/desktop/program`). */
 export interface DesktopProgram {
@@ -1108,6 +1108,8 @@ export interface DesktopCounts {
   requests: number
   hidden: number
   blocked: number
+  /** Actions of a tool that were stopped. */
+  stopped: number
 }
 /** A module of Evokai: the applications (agents and everything around them) or the gateways of coding tools. */
 export type EvokaiModule = 'applications' | 'gateway'
@@ -1684,6 +1686,8 @@ export interface Gateway {
   blockedTools?: string[]
   /** What holds for one tool, over the gateway's policy. */
   toolRules?: Record<string, GatewayRules>
+  /** What holds for every tool of the gateway, in the words of a rule. */
+  rules?: GatewayRules
   desktop?: GatewayDesktop
 }
 /** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */

@@ -16,15 +16,19 @@ import type {
   SecurityView,
 } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
-import { GATEWAY_CONTROLS } from '../gateway'
+import { GATEWAY_CHOSEN, GATEWAY_CONTROLS } from '../gateway'
 import { aboveAgent, aboveApplication, type Inherited, locksOf, parseSettings, sameJson, summarise, systemLocks } from '../agentSecurity'
 import { appPolicy, type PolicyTestResult, testFailures } from '../policy'
+import { CONTROL_IDS, controlName } from '../controlRules'
+import { Draft } from './ControlRules'
 import { CopyPolicy, PolicyHistory, PolicyTests, TestFailures } from './PolicyTools'
 import {
   CLASSIFIER_CHOICES,
   type ClassifierChoice,
   classifierIn,
   GATEWAY_ACTIONS,
+  instructionsIn,
+  withInstructions,
   type GatewayAction,
   gatewayActionIn,
   INHERIT,
@@ -60,7 +64,7 @@ const sevTone = (s: string): Tone => (s === 'high' ? 'bad' : s === 'medium' ? 'w
 const ACTIONS = ['blocked', 'redacted', 'removed', 'tokenized', 'logged'] as const
 const SEVERITIES = ['high', 'medium', 'low'] as const
 /** The settings no gateway check reads. */
-const GATEWAY_SKIPS = ['injection.classifier', 'moderation', 'scope', 'links', 'tools', 'untrusted', 'input.max_run', 'abuse.max_turns', 'abuse.runs']
+const GATEWAY_SKIPS = ['injection.classifier', 'moderation', 'scope.topics', 'scope.refusal', 'tools.allow', 'tools.confirm', 'tools.rate_per_minute', 'tools.max_', 'tools.egress_tools', 'untrusted', 'input.max_run', 'abuse.max_turns', 'abuse.runs']
 /** An event's action or severity in the console's language (unknown values as the service sent them). */
 const actionLabel = (a: string): string => ((ACTIONS as readonly string[]).includes(a) ? t(`sec.a.${a}` as TextKey) : a)
 const sevLabel = (s: string): string => ((SEVERITIES as readonly string[]).includes(s) ? t(`sec.s.${s}` as TextKey) : s)
@@ -130,7 +134,9 @@ export function Policy({
   onSaved: (v: SecurityView) => void
   gateway?: boolean
 }) {
-  const controls = gateway ? view.controls.filter((c) => (GATEWAY_CONTROLS as readonly string[]).includes(c.id)) : view.controls
+  const controls = gateway
+    ? view.controls.filter((c) => (GATEWAY_CONTROLS as readonly string[]).includes(c.id)).map((c) => (GATEWAY_CHOSEN.includes(c.id) ? { ...c, default: 'off' as const } : c))
+    : view.controls
   /** The modes and the locks as edited; the settings are the JSON below, the one source of what is saved for them. */
   const saved = policyFrom(view.policy.mode ?? INHERIT, view.policy.modes ?? {}, {}, locksOf(view.policy))
   const [chosen, setChosen] = useState<SecurityPolicy | null>(saved)
@@ -232,6 +238,7 @@ export function Policy({
           onChange={setChosen}
           level="application"
           readOnly={app.role !== 'owner'}
+          words={gateway ? (id) => (CONTROL_IDS.includes(id) ? { name: controlName(id), help: t(`gwc.${id}.d` as TextKey) } : null) : undefined}
           locks={gateway ? undefined : { above: systemLocks(view) }}
         />
       </Panel>
@@ -259,7 +266,7 @@ export function Policy({
           above={aboveApplicationSettings(view.above)}
           level="application"
           disabled={app.role !== 'owner'}
-          skip={gateway ? GATEWAY_SKIPS : ['injection.classifier']}
+          skip={gateway ? GATEWAY_SKIPS : ['injection.classifier', 'tools.commands']}
         />
       </Panel>
       <div class={gateway ? undefined : 'sec-agents'}>
@@ -350,6 +357,11 @@ function GatewayActionField({ view, json, setJson }: { view: SecurityView; json:
               if (next !== null) setJson(next)
             }}
           />
+        </Field>
+      )}
+      {current === null ? null : (
+        <Field label={t('gwc.notes')} hint={t('gwc.notes.d')}>
+          <Draft live class="in prose" rows={4} label={t('gwc.notes')} placeholder={t('gwc.notes.ex')} maxLength={8000} value={instructionsIn(json)} onValue={(v) => setJson(withInstructions(json, v))} />
         </Field>
       )}
       <p class="hint">{t('gw.neverMask')}</p>

@@ -7694,6 +7694,8 @@ export interface components {
         GatewaySettings: {
             /** Action */
             action?: ("refuse" | "mask") | null;
+            /** Instructions */
+            instructions?: string | null;
             /** Notice */
             notice?: ("off" | "mark" | "full") | null;
         };
@@ -8357,8 +8359,24 @@ export interface components {
          * @description What holds for one person.
          */
         PersonRules: {
+            /** Commands */
+            commands?: string[] | null;
+            /** Controls */
+            controls?: {
+                [key: string]: "off" | "monitor" | "enforce";
+            } | null;
+            /** Hosts */
+            hosts?: string[] | null;
+            /** Instructions */
+            instructions?: string | null;
             /** Level */
             level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Links */
+            links?: string[] | null;
+            /** Max Chars */
+            max_chars?: number | null;
+            /** Requests Per Minute */
+            requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
             /** Tokens Per Day */
@@ -8369,6 +8387,8 @@ export interface components {
             tools?: {
                 [key: string]: "allow" | "block";
             } | null;
+            /** Topics */
+            topics?: string[] | null;
         };
         /**
          * PiiSettings
@@ -8763,10 +8783,28 @@ export interface components {
          * @description What a tool or a person changes; what is left out stays as the gateway says.
          */
         Rules: {
+            /** Commands */
+            commands?: string[] | null;
+            /** Controls */
+            controls?: {
+                [key: string]: "off" | "monitor" | "enforce";
+            } | null;
+            /** Hosts */
+            hosts?: string[] | null;
+            /** Instructions */
+            instructions?: string | null;
             /** Level */
             level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Links */
+            links?: string[] | null;
+            /** Max Chars */
+            max_chars?: number | null;
+            /** Requests Per Minute */
+            requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
+            /** Topics */
+            topics?: string[] | null;
         };
         /**
          * RunAgentInput
@@ -9445,6 +9483,8 @@ export interface components {
         ToolSettings: {
             /** Allow */
             allow?: string[] | null;
+            /** Commands */
+            commands?: string[] | null;
             /** Confirm */
             confirm?: string[] | null;
             /** Deny */

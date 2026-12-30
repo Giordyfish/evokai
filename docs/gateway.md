@@ -157,8 +157,8 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 - `input.size`: the new text is longer than `input.max_chars`;
 - `input.secrets`: API keys, tokens, private keys, passwords in URLs and the deployment's own keys (the detectors of
   `output.secrets`);
-- `pii.model`: the guard's personal data types (`pii.types` only, whatever its level: codice fiscale,
-  partita IVA, IBAN, e-mail, phone, card), with their checksums (the first 20 of each detector: the gateway needs which kinds a text holds). The
+- `pii.model`: personal data, as far as its [level](security.md#levels-of-piimodel) goes: `basic` finds
+  the identifiers of `pii.types`, `light` and `strong` also names, addresses, dates and documents. The
   person's own e-mail and name (their key's `email` and label) never count in their own requests: Claude Code puts
   the person's e-mail in its own context;
 - `scope`: a topic of `scope.deny` (its `refusal`, when set, is the message);
@@ -166,14 +166,46 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 
 In `monitor` a check records a security event and the request goes on; in `enforce` it refuses the request, unless
 the policy says `gateway.action: mask`: then `input.secrets` and `pii.model` [mask the request](#masking-instead-of-refusing)
-instead of refusing it. Without it a gateway never changes a request. The other controls do nothing on a gateway: the injection and moderation classifiers are off (their cost on bodies of
-hundreds of kilobytes), and tool controls, hidden-text cleaning and confirmations are the tool's own business.
+instead of refusing it. The controls of [what a tool reads, does and answers](#what-a-tool-reads-does-and-answers) are
+there too, off until you choose them. The injection and moderation classifiers do nothing on a gateway (their cost on
+bodies of hundreds of kilobytes), nor do the agents' confirmations.
 
 A new gateway starts with `input.max_chars: 400000` and `abuse.requests_per_minute: 120` (a coding tool and its
 subagents); every control keeps its default mode (`monitor`) until the policy or the system policy says otherwise.
 
 Policy tests of a gateway run the gateway's checks (so a test may expect `pii.model`), offline: no provider is called
 and nothing is stored. A control that masks gives `flagged`, not `blocked`.
+
+### What a tool reads, does and answers
+
+These are the agents' controls, applied to the coding tools of a gateway. On a gateway they are **off** until its
+policy, a rule of a tool or a person, or the system policy's minimums turn them on. `monitor` records and changes
+nothing.
+
+| Control | With `enforce` | Setting |
+| --- | --- | --- |
+| `untrusted.injection` | the lines of a page, a file or a tool's result that try to command the model are taken out before it reads them | |
+| `input.encoding` | invisible characters are taken out | |
+| `tools.policy` | an action with a forbidden command or file is not given to the tool | `tools.commands`, one glob per entry: `git push --force*`, `rm -rf *`, `*.env` |
+| `tools.egress` | an action towards an address that is not in the list is not given to the tool | `tools.egress_allow`; empty: only the computer itself |
+| `tools.loop` | the same action asked too many times in a row is not given to the tool | `tools.loop_threshold` (5) |
+| `output.secrets` | a password or a key in the answer becomes `[SECRET]`; those the person wrote come back as they are | |
+| `output.links` | a link or an image to a site that is not in the list keeps its text and loses its address | `links.allow` |
+
+A stopped action never reaches the tool: in its place the person reads `◈ Evokai stopped this action`, with the
+reason, and the model is told at the next step, so it can go another way. The gateway holds an action's bytes until it
+has read the whole of it; the text of the answer keeps flowing.
+
+Commands are read as a shell reads them: `sudo`, `env`, `bash -c`, several commands on one line, options in another
+order. What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and
+now starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the
+Claude and ChatGPT chats are not read.
+
+### Standing instructions
+
+`gateway.instructions` (at most 8000 characters) is added to every conversation, after the tool's own instructions. A
+rule of a tool or a person can have its own instead. It guides the model and forbids nothing: to forbid, use the
+controls. The Claude and ChatGPT chats have no place for it.
 
 ### Masking instead of refusing
 
@@ -261,8 +293,12 @@ system policy's minimums and locks hold whatever they say.
 
 | | What it can change |
 | --- | --- |
-| A tool (**Policy, Rules by tool**; `tool_rules`) | `level` of the personal data (`off`, `basic`, `light`, `strong`), `secrets` on or off; `blocked_tools` refuses it |
+| A tool (**Policy, Rules by tool**; `tool_rules`) | `level` of the personal data (`off`, `basic`, `light`, `strong`), `secrets` on or off, and the other fields below; `blocked_tools` refuses it |
 | A person (**People, Rules**; `rules` of the person) | the same, plus `tools` (`{"codex": "block"}`, or `allow` for one the gateway refuses) and their own `tokens_per_day` and `tokens_per_month` (0: no cap) |
+
+A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`, `scope`, `abuse.rate` and the controls of
+[what a tool reads, does and answers](#what-a-tool-reads-does-and-answers)), their lists `commands`, `hosts`, `links` and
+`topics`, `max_chars`, `requests_per_minute` and `instructions`. What a rule does not say comes from above.
 
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
