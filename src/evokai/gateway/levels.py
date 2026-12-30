@@ -38,7 +38,7 @@ NOT_ON_A_GATEWAY = frozenset({"username", "device"})
 (``pii.model.types``)."""
 NOT_PEOPLE = (
     "Anthropic", "Azure", "Bash", "Bedrock", "ChatGPT", "Claude", "Claude Code", "Code", "Codex",
-    "Copilot", "Cowork", "Docker", "Evokai", "Gemini", "Git", "GitHub", "Google", "Grep", "Java",
+    "Copilot", "Cowork", "Docker", "Gemini", "Git", "GitHub", "Google", "Grep", "Java",
     "JavaScript", "Linux", "Mac", "Markdown", "Microsoft", "Mistral", "Node", "Ollama", "OpenAI",
     "Postgres", "Python", "React", "Read", "Redis", "Rust", "Sonnet", "Opus", "Haiku", "Tauri",
     "Task", "TypeScript", "Ubuntu", "Windows", "Write", "Edit",

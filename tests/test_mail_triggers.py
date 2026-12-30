@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -188,7 +189,7 @@ async def test_a_message_starts_one_run_and_old_mail_none(office: Office) -> Non
     assert got["folder"] == "INBOX" and got["ref"] and not got["truncated"]
     # What started it is kept without the text; the person is a keyed hash, not the address.
     assert "text" not in run["context"] and run["context"]["kind"] == "mail"
-    assert run["subject"].startswith("email:") and "ada" not in run["subject"]
+    assert re.fullmatch(r"email:[0-9a-f]{32}", run["subject"])  # a digest, never the address
 
 
 async def test_the_same_message_seen_again_starts_nothing(office: Office) -> None:

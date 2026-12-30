@@ -35,6 +35,8 @@ export function SecurityControls(p: {
   readOnly?: boolean
   /** Whether this level locks controls for the ones below, and those a level above already locks. */
   locks?: { above?: Iterable<string> }
+  /** Other words for a control where it works on something else (a gateway: the actions of a coding tool). */
+  words?: (id: string) => { name: string; help: string } | null
   /** Other words for a mode (at the system level `off` is no minimum). */
   labels?: Partial<Record<SecurityMode, string>>
 }) {
@@ -63,14 +65,15 @@ export function SecurityControls(p: {
     const least = r.least
     const why = least ? t(least.by === 'lock' ? 'asec.least.lock' : 'asec.least.floor', { mode: name(least.mode) }) : undefined
     const off = least ? (Object.fromEntries(MODES.filter((m) => RANK[m] < RANK[least.mode]).map((m) => [m, why!])) as Partial<Record<SecurityMode, string>>) : undefined
-    const label = controlText('ctl', c.id, c.label)
+    const words = p.words?.(c.id)
+    const label = words?.name ?? controlText('ctl', c.id, c.label)
     const choose = (m: SecurityMode | null) => p.onChange(withMode(policy, c.id, m))
     return (
       <InheritRow
         key={c.id}
         name={label}
         code={[c.id, ...c.owasp].join(' · ')}
-        help={t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })}
+        help={words?.help ?? t('sec.enforceWith', { how: controlText('ctlx', c.id, c.enforce) })}
         source={p.level === 'agent' && r.own && r.source === 'own' && r.mode === r.inherited ? t('inh.sameAsApp') : origin(r, p.level)}
         own={r.own !== null}
         above={r.source === 'own' ? without(r, c.id) : undefined}

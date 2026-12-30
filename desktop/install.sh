@@ -30,9 +30,11 @@ main() {
   if [ "$system" = linux ]; then file="evokai-desktop-linux-$processor.AppImage"; else file="evokai-desktop-darwin-$processor.app.tar.gz"; fi
   say "Downloading $file"
   get "$from/SHA256SUMS" "$tmp/SHA256SUMS"
-  get "$from/$file" "$tmp/$file"
   expected=$(awk -v f="$file" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
+  # The Mac's file is built apart and may come some hours after the others.
+  [ -n "$expected" ] || [ "$system" != darwin ] || fail "the Mac's file of this version is not ready yet: try again later, or choose an earlier one with EVOKAI_VERSION"
   [ -n "$expected" ] || fail "the release does not list $file"
+  get "$from/$file" "$tmp/$file"
   if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$file"); else got=$(shasum -a 256 "$tmp/$file"); fi
   [ "${got%% *}" = "$expected" ] || fail "the file downloaded is not the one of the release: nothing was installed"
   install_$system "$tmp/$file"
@@ -68,7 +70,13 @@ install_linux() {
   # Taken out of the package: the icon and nothing else.
   (cd "$tmp" && "$1" --appimage-extract 'usr/share/icons/hicolor/256x256*/apps/*.png' >/dev/null 2>&1 || true)
   icon=$(find "$tmp/squashfs-root" -name '*.png' 2>/dev/null | head -n 1)
-  [ -z "$icon" ] || cp "$icon" "$data/icons/hicolor/256x256/apps/evokai-desktop.png"
+  if [ -n "$icon" ]; then
+    cp "$icon" "$data/icons/hicolor/256x256/apps/evokai-desktop.png"
+    # An index another program left here does not know the new icon, and the desktop would show a generic one. It is
+    # not used when the folder is newer; the command, where there is one, writes it again.
+    touch "$data/icons/hicolor"
+    gtk-update-icon-cache -q -f -t "$data/icons/hicolor" >/dev/null 2>&1 || true
+  fi
   [ ! -x "$app" ] || leave "$app"
   # A new file in place of the old one: a running program keeps the one it opened.
   mv -f "$1" "$app.new" && mv -f "$app.new" "$app"
@@ -80,6 +88,7 @@ Comment=Decide what your AI tools may see
 Comment[it]=Decidi cosa possono vedere i tuoi strumenti di IA
 Exec="$app"
 Icon=evokai-desktop
+StartupWMClass=evokai-desktop
 Categories=Utility;
 Terminal=false
 EOF

@@ -29,15 +29,18 @@ from evokai.db.repositories import GATEWAY
 from evokai.desktop import profile, system
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
+from evokai.desktop.judge import Judge
+from evokai.desktop.more_tools import Noting
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
-from evokai.gateway import rules
+from evokai.gateway import rules, supervisor
+from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
-from evokai.guard.config import GatewaySettings
+from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.version import __version__
 
@@ -53,7 +56,11 @@ MAX_PAUSE_MINUTES = 24 * 60
 ACTIVITY_EVENTS = 20_000
 """Events read for a summary (a person's own computer makes far fewer in a month)."""
 BY = "desktop"
-COUNTS = ("requests", "hidden", "blocked")
+COUNTS = ("requests", "hidden", "blocked", "stopped")
+SHOWN = (*rules.RULED, supervisor.CONTROL)
+LIMITS = tuple(c for c in rules.RULED if c not in AGENT_CONTROLS)
+EVENT_KINDS = {"blocked": "stopped", "removed": "cleaned", "logged": "noted"}
+"""What the record calls the outcomes of the other controls."""
 
 
 @dataclass
@@ -90,6 +97,7 @@ class Desktop:
     """Why the chats are not protected though they should be (``system.NotPossible.code``)."""
     chats_detail: str = ""
     company: Company = field(init=False)
+    judge: Judge = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _key: str = ""
@@ -98,6 +106,8 @@ class Desktop:
     def __post_init__(self) -> None:
         """No company until one is read or joined."""
         self.company = Company(self)
+        self.judge = Judge(self)
+        self.svc.gateway.judge = self.judge.ask
 
     @property
     def model(self) -> Path:
@@ -135,6 +145,7 @@ class Desktop:
         if self._resume is not None:
             self._resume.cancel()
         await self.company.stop()
+        await self.judge.stop()
         self.fetching.stop = True
         async with self._lock:
             for tool in self.tools.values():
@@ -164,6 +175,12 @@ class Desktop:
     async def _gateway(self) -> m.Application:
         gw = await self.svc.store.applications.one(SLUG, GATEWAY)
         if gw is not None:
+            own = gw.gateway or {}
+            if own.get("personal") and set(own.get("providers") or []) != set(PROVIDERS):
+                # Made before Evokai knew one of them. A tool is closed by blocking the tool.
+                own = {**own, "providers": sorted(PROVIDERS)}
+                gw = await self.svc.store.applications.update(gw.id, by=BY, gateway=own)
+                self.svc.gateway.forget(gw.id)
             if (gw.defaults or {}).get("locale") != profile.language():
                 locale = {**(gw.defaults or {}), "locale": profile.language()}
                 gw = await self.svc.store.applications.update(gw.id, by=BY, defaults=locale)
@@ -263,8 +280,10 @@ class Desktop:
                 try:
                     if paused or self._choice(state, tool.id) == "pass":
                         tool.disconnect(self.backups)
-                    elif tool.state() in ("connected", "disconnected"):
+                    elif (now := tool.state()) in ("connected", "disconnected"):
                         tool.connect(door, self.backups)
+                    elif now in ("login", "nokey"):
+                        tool.disconnect(self.backups)
                 except (ToolError, OSError) as e:
                     self.problems[tool.id] = str(e)
                     log.warning("tool_not_changed", extra={"tool": tool.id, "error": str(e)})
@@ -500,11 +519,12 @@ class Desktop:
         secrets: bool,
         types: list[str] | None,
         keep: list[str],
+        notice: Notice | None = None,
     ) -> None:
         """Choose what the tools' requests hide from the AI provider.
 
         ``strong`` starts the download of the local model when it is missing; until it is there
-        the ``light`` level applies.
+        the ``light`` level applies. ``notice`` is how an answer says it; left out, it stays.
 
         Raises:
             BadRequest: A type that does not exist.
@@ -531,7 +551,11 @@ class Desktop:
                 "input.secrets": "enforce" if secrets else "off",
                 "pii.model": "off" if level == "off" else "enforce",
             },
-            "gateway": {"action": "mask"},
+            "gateway": {
+                **(current.get("gateway") or {}),
+                "action": "mask",
+                **({"notice": notice} if notice else {}),
+            },
             "pii": {**(current.get("pii") or {}), "model": {**kept, **model}},
         }
         try:
@@ -544,11 +568,72 @@ class Desktop:
         )
         self.svc.gateway.forget(gw.id)
         await self._save(strong=level == "strong")
-        if level == "strong":
+        if await self._wants_strong():
             self._strong()
         else:
             self.fetching.stop = True
             self.svc.guard.detector.point_at(None)
+
+    async def rule(self, scope: str, said: rules.Rules) -> None:
+        """Choose the other controls and the instructions, for every tool or for one.
+
+        For every tool, what is left out stays as it is. For one tool the rules are whole: what is
+        left out goes back to what holds for every tool.
+
+        Args:
+            scope: ``all``, or a tool of this computer.
+            said: The rules (for ``all``, not the level nor the secrets: :meth:`hide` has them).
+
+        Raises:
+            BadRequest: Not a tool of this computer, or ``strong`` without its model.
+        """
+        self.company.deciding()
+        gw = await self._gateway()
+        if scope == "all":
+            said = said.model_copy(update={"level": None, "secrets": None})
+            current = SecurityPolicy.model_validate(gw.security or {}).stored() or {}
+            security = SecurityPolicy.model_validate(merge(current, said.security()))
+            await policies.save_application(
+                self.svc,
+                gw,
+                policies.PolicyContent(security=security, data_protection=None),
+                by=BY,
+                force=True,
+                parts=("security",),
+            )
+        else:
+            if scope not in self.tools and scope not in self.chat_tools:
+                raise BadRequest("Unknown tool.", code="unknown_tool")
+            if said.level == "strong" and not pii_files.present(self.model):
+                raise BadRequest("The local model is not on this computer.", code="model_missing")
+            settings = dict(gw.gateway or {})
+            every = {k: v for k, v in (settings.get("tool_rules") or {}).items() if k != scope}
+            if kept := said.stored():
+                every[scope] = kept
+            settings["tool_rules"] = every
+            await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
+        self.svc.gateway.forget(gw.id)
+        if await self._wants_strong():
+            self._strong()
+        else:
+            self.fetching.stop = True
+            self.svc.guard.detector.point_at(None)
+
+    async def ruled(self) -> dict[str, Any]:
+        """The rules of now, for the Protection page.
+
+        Returns:
+            all (every field of ``Rules``), tools (what each one changes).
+        """
+        gw = await self._gateway()
+        settings = gw.gateway or {}
+        return {
+            "all": rules.full(self.svc.guard.policy(gw)),
+            "tools": {
+                tool: rules.of_tool(settings, tool).stored()
+                for tool in (*self.tools, *self.chat_tools)
+            },
+        }
 
     async def sample(self, text: str, tool: str = "") -> dict[str, Any]:
         """What the AI would read of a text, with the choices of now. Nothing is kept or sent.
@@ -588,7 +673,10 @@ class Desktop:
     async def _wants_strong(self) -> bool:
         if self.company.rules is not None:
             return self.company.wants_strong()
-        return bool((await self._chosen()).get("strong"))
+        if (await self._chosen()).get("strong"):
+            return True
+        settings = (await self._gateway()).gateway or {}
+        return any(r.get("level") == "strong" for r in (settings.get("tool_rules") or {}).values())
 
     def _strong(self) -> None:
         """Use the local model, after downloading it when it is missing."""
@@ -622,6 +710,8 @@ class Desktop:
         if self.company.rules is not None:
             await self.company.refresh()
             return
+        if not (await self._chosen()).get("strong"):
+            return
         now = await self.hidden()
         await self.hide("strong", secrets=now["secrets"], types=now["types"], keep=now["keep"])
 
@@ -630,7 +720,7 @@ class Desktop:
 
         Returns:
             level (what the person asked for), active (what applies until the model is there),
-            secrets, types, keep, model (state of the download).
+            secrets, types, keep, notice, model (state of the download).
         """
         gw = await self._gateway()
         policy = SecurityPolicy.model_validate(gw.security or {})
@@ -639,13 +729,18 @@ class Desktop:
         active = (model.level if model else None) or "basic"
         if modes.get("pii.model") == "off":
             active = "off"
-        strong = await self._wants_strong()
+        strong = (
+            self.company.wants_strong()
+            if self.company.rules is not None
+            else bool((await self._chosen()).get("strong"))
+        )
         f = self.fetching
         return {
             "level": "strong" if strong else active,
             "active": active,
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
+            "notice": (policy.gateway.notice if policy.gateway else None) or "mark",
             "keep": list((model.keep if model else None) or []),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}
@@ -666,7 +761,7 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), hide, company (who decides instead of the person, if any).
+            problem, tools), hide, rules, company (who decides instead of the person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -681,6 +776,7 @@ class Desktop:
                     "state": t.state(),
                     "file": str(t.path),
                     "problem": self.problems.get(t.id, ""),
+                    "notes": t.notes() if isinstance(t, Noting) else [],
                 }
                 for t in self.tools.values()
             ],
@@ -695,6 +791,7 @@ class Desktop:
                 ],
             },
             "hide": await self.hidden(),
+            "rules": await self.ruled(),
             "company": await self.company.view(await self._gateway()),
         }
 
@@ -704,7 +801,8 @@ class Desktop:
         """What passed, what was hidden and what was blocked; never a text.
 
         Returns:
-            days, totals (requests, hidden, blocked), byDay, byTool, hidden (per type), recent.
+            days, totals (requests, hidden, blocked, stopped), byDay, byTool,
+            hidden (per type), recent.
         """
         gw = await self._gateway()
         zone = datetime.now().astimezone().tzinfo
@@ -744,9 +842,25 @@ class Desktop:
                     "types": {},
                 })
         for e in events:
+            details = e.details or {}
+            if e.control in SHOWN and (kind := EVENT_KINDS.get(e.action)):
+                if kind == "stopped" and e.control in LIMITS:
+                    continue  # a refused request, already counted
+                name = tool_of(str(details.get("provider") or ""), details.get("surface"))
+                if kind == "stopped":
+                    day(e.created_at)["stopped"] += 1
+                    tool(name)["stopped"] += 1
+                recent.append({
+                    "at": _aware(e.created_at).isoformat(),
+                    "tool": name,
+                    "name": NAMES.get(name, name),
+                    "kind": kind,
+                    "control": e.control,
+                    "types": {},
+                })
+                continue
             if e.action not in ("tokenized", "redacted"):
                 continue
-            details = e.details or {}
             types = details.get("types")
             if not isinstance(types, dict):
                 types = {"secret": int(details.get("count") or 1)}

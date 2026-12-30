@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import sys
 from pathlib import Path
@@ -369,14 +370,27 @@ def main(argv: list[str] | None = None) -> int:
 
         settings = _prepare(settings, rotate=False, migrate=settings.auto_migrate, show_key=False)
         setup_logging()
-        uvicorn.run(
-            create_app(settings),
-            host="0.0.0.0",  # ruff: ignore[hardcoded-bind-all-interfaces] (inside the container network)
-            port=settings.port,
-            log_config=None,
-            proxy_headers=True,
+        app = create_app(settings)
+
+        class Server(uvicorn.Server):
+            """Lets the waiting computers go before it waits for the open requests to end."""
+
+            def handle_exit(self, sig: int, frame: Any) -> None:
+                super().handle_exit(sig, frame)
+                app.state.services.changed.stop()
+
+        server = Server(
+            uvicorn.Config(
+                app,
+                host="0.0.0.0",  # ruff: ignore[hardcoded-bind-all-interfaces] (inside the container network)
+                port=settings.port,
+                log_config=None,
+                proxy_headers=True,
+            )
         )
-        return 0
+        with contextlib.suppress(KeyboardInterrupt):
+            server.run()
+        return 0 if server.started else 3
     if args.cmd == "updater":
         from evokai.updates import updater
 

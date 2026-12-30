@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from evokai.db import models as m
-from evokai.gateway.tools import NAMES, PROVIDER_OF
+from evokai.gateway.tools import NAMES, PROVIDERS_OF
 
 OTHER = "other"
 HOSTS = {"claude.ai": "claude", "claude.com": "claude", "chatgpt.com": "chatgpt"}
@@ -30,8 +30,9 @@ class AiApp:
 
     @property
     def provider(self) -> str:
-        """The AI provider that reads what the app gets; empty when unknown."""
-        return PROVIDER_OF.get(self.id, "")
+        """The AI provider that reads what the app gets; empty when unknown, or one of many."""
+        known = PROVIDERS_OF.get(self.id, ())
+        return known[0] if len(known) == 1 else ""
 
 
 def of_agent(user_agent: str) -> AiApp:

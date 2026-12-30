@@ -31,6 +31,7 @@ from typing import Any
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from evokai.core.util import TtlCache
+from evokai.gateway.tools import KEY_HEADER, TOOL_HEADER
 
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 HSTS = "max-age=31536000; includeSubDomains"
@@ -286,4 +287,32 @@ class OwnHost:
             own = ("/v1/console", "/v1/desktop", "/admin")
             if "app" in scope and not any(p in scope["path"] for p in own):
                 scope["app"].state.used_at = time.monotonic()
+        await self.app(scope, receive, send)
+
+
+class KeyInPath:
+    """The gateway's address for a tool that cannot send a header (Evokai Desktop).
+
+    ``{base}/gw/with/{key}/{tool}/...`` is read as ``{base}/gw/...`` with the key and the tool's
+    name in their headers. It comes before everything that writes a path in a log, and exists only
+    on a person's computer: on a server the address would pass through other people's logs.
+    """
+
+    def __init__(self, app: ASGIApp, *, base_path: str) -> None:
+        """Wrap the application."""
+        self.app = app
+        self.prefix = f"{base_path}/gw/with/"
+        self.gw = f"{base_path}/gw/"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Read the address of such a tool; pass anything else as it is."""
+        path = scope.get("path", "")
+        if scope["type"] == "http" and path.startswith(self.prefix):
+            key, _, rest = path.removeprefix(self.prefix).partition("/")
+            tool, _, rest = rest.partition("/")
+            names = (KEY_HEADER.encode(), TOOL_HEADER.encode())
+            headers = [(k, v) for k, v in scope["headers"] if k.lower() not in names]
+            said = zip(names, (key.encode(), tool.encode()), strict=True)
+            path = self.gw + rest
+            scope = {**scope, "path": path, "raw_path": path.encode(), "headers": [*headers, *said]}
         await self.app(scope, receive, send)

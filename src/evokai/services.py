@@ -11,6 +11,7 @@ from evokai.agents.registry import AgentRegistry
 from evokai.audio.speech.continuity import SpeechMemory
 from evokai.core import changes
 from evokai.core.bus import Bus
+from evokai.core.changes import Bell
 from evokai.core.config import Settings
 from evokai.core.security import Keyring
 from evokai.core.shared import SharedState, build_shared
@@ -46,6 +47,8 @@ class Services:
     shared: SharedState = field(default_factory=lambda: build_shared(None))
     """State every instance shares: rate counters, running turns, sign-in codes (Redis when
     ``EVOKAI_REDIS_URL`` is set, else this process's memory)."""
+    changed: Bell = field(default_factory=Bell)
+    """Rung when the gateways' rules change, on whichever instance (``evokai.core.changes``)."""
     bus: Any = None
     """Messages between the instances (``evokai.core.bus.Bus``)."""
     voice: Any = None

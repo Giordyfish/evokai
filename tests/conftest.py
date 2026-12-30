@@ -33,6 +33,7 @@ from sqlalchemy.exc import DBAPIError
 
 from evokai import policies
 from evokai.agents.bootstrap import bootstrap
+from evokai.core import outbound
 from evokai.core.config import Settings
 from evokai.core.security import generate_key
 from evokai.core.shared import RedisState
@@ -49,6 +50,12 @@ os.environ.setdefault("EVOKAI_CONNECTOR_SECRET_ENVS", '["*"]')
 ORIGIN = "http://app.test"
 OPERATOR_KEY = "evk_op_conftest_operator_key_0123456789"  # gitleaks:allow
 MCP_URL = "http://app.test/mcp"
+
+
+@pytest.fixture(autouse=True)
+def _outbound_policy_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Services built with a computer's settings set the process's policy: put back after."""
+    monkeypatch.setattr(outbound, "_policy", outbound._policy)
 
 
 class Tool:
@@ -664,3 +671,20 @@ async def _drop_schema(settings: Settings, schema: str) -> None:
                 await asyncio.sleep(0.2)
     finally:
         await db.close()
+
+
+@pytest.fixture(autouse=True)
+def own_tools_stay_out(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test reads or changes the settings of the AI tools of whoever runs it."""
+    home = tmp_path_factory.getbasetemp() / "no-tools"
+    for name in (
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "GEMINI_CLI_HOME",
+        "VIBE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ):
+        monkeypatch.setenv(name, str(home / name.lower()))

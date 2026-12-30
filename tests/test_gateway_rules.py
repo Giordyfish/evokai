@@ -192,3 +192,33 @@ def test_a_rule_is_a_policy() -> None:
     stored = SecurityPolicy.model_validate(said).stored()
     assert stored is not None and stored["modes"] == said["modes"]
     assert stored["pii"] == said["pii"]
+
+
+def test_a_rule_can_set_every_other_control() -> None:
+    rule = rules.Rules.model_validate({
+        "controls": {"tools.egress": "enforce"},
+        "hosts": ["github.com"],
+        "max_chars": 10,
+        "requests_per_minute": 5,
+        "links": ["a.test"],
+    })
+    p = resolve({"tools": {"commands": ["*.env"]}}, rule.security())
+    told = rules.full(p)
+    assert told["controls"]["tools.egress"] == "enforce"
+    assert told["controls"]["tools.policy"] == "off"
+    assert (told["hosts"], told["commands"]) == (["github.com"], ["*.env"])
+    assert (told["max_chars"], told["requests_per_minute"]) == (10, 5)
+    assert rules.shown(p)["controls"]["tools.egress"] == "enforce"
+    assert rules.Rules(controls={}).stored() == {}
+
+
+def test_a_locked_control_may_only_get_stricter() -> None:
+    gateway = {
+        "modes": {"tools.policy": "enforce"},
+        "locked": ["tools.policy"],
+        "tools": {"commands": ["*.env"]},
+    }
+    rule = rules.Rules.model_validate({"controls": {"tools.policy": "off"}, "commands": ["rm *"]})
+    told = rules.full(resolve(gateway, rule.security()))
+    assert told["controls"]["tools.policy"] == "enforce"
+    assert told["commands"] == ["*.env", "rm *"]

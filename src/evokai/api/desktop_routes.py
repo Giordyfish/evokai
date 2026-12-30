@@ -14,9 +14,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from evokai.api.deps import operator
+from evokai.data_door.texts import language
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway.rules import Rules
+from evokai.guard.config import Notice, SupervisorSettings
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -114,6 +117,21 @@ async def protection(desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.get("/doors")
+async def doors(desk: Desk) -> dict[str, Any]:
+    """How a tool Evokai does not connect by itself is pointed here by hand.
+
+    Returns:
+        base (the address each provider's path follows), key, keyed (the same address for a tool
+        that cannot send headers: it holds the key).
+    """
+    return {
+        "base": f"{desk.base}/gw",
+        "key": desk.key,
+        "keyed": f"{desk.base}/gw/with/{desk.key}/other",
+    }
+
+
 class ToolChoice(BaseModel):
     """What to do with a tool."""
 
@@ -143,6 +161,8 @@ class HideChoice(BaseModel):
     keep: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=200
     )
+    notice: Notice | None = None
+    """How an answer says that something was hidden; null: as it is now."""
 
 
 @router.put("/hide")
@@ -152,8 +172,69 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(body.level, secrets=body.secrets, types=body.types, keep=body.keep)
+    await desk.hide(
+        body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
+    )
     return await desk.view()
+
+
+@router.put("/rules/{scope}")
+async def choose_rules(scope: str, body: Rules, desk: Desk) -> dict[str, Any]:
+    """Choose the other controls and the instructions of every tool (``all``) or of one.
+
+    For one tool, what is left out goes back to what holds for every tool.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.rule(scope, body)
+    return await desk.view()
+
+
+@router.get("/supervisor")
+async def supervisor_models(desk: Desk) -> dict[str, Any]:
+    """The models that can supervise here: the local programs, and the providers with a key.
+
+    Returns:
+        local, providers.
+    """
+    return await desk.judge.view()
+
+
+class ProviderKey(BaseModel):
+    """The person's own key of a provider."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(max_length=500)
+
+
+@router.put("/supervisor/keys/{provider}")
+async def supervisor_key(provider: str, body: ProviderKey, desk: Desk) -> dict[str, Any]:
+    """Keep a provider's key on this computer, or forget it (an empty one). It is never shown.
+
+    Returns:
+        As ``GET /v1/desktop/supervisor``.
+    """
+    desk.judge.keep(provider, body.key)
+    return await desk.judge.view()
+
+
+class Attempt(BaseModel):
+    """A command to ask the supervisor about."""
+
+    model_config = ConfigDict(extra="forbid")
+    supervisor: SupervisorSettings
+    command: str = Field(min_length=1, max_length=2_000)
+
+
+@router.post("/supervisor/try")
+async def try_supervisor(body: Attempt, desk: Desk) -> dict[str, Any]:
+    """Ask the supervisor about a command that nobody runs.
+
+    Returns:
+        stop, reason, seconds; or error.
+    """
+    return await desk.judge.attempt(body.supervisor, body.command)
 
 
 class Sample(BaseModel):
@@ -225,13 +306,17 @@ class Invitation(BaseModel):
     code: str = Field(default="", max_length=4_000)
     address: str = Field(default="", max_length=500)
     key: str = Field(default="", max_length=200)
+    signed: bool = False
+    """The sign-in that has just come back from the browser."""
 
-    def link(self) -> tuple[str, str]:
+    def link(self, desk: Desktop) -> tuple[str, str]:
         """The server and the key.
 
         Returns:
             (address, key).
         """
+        if self.signed:
+            return desk.company.signed()
         return read_code(self.code) if self.code.strip() else (self.address, self.key.strip())
 
 
@@ -242,11 +327,111 @@ async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
     Returns:
         company, group, person, server, desktop (pause, chats, version).
     """
-    at, said = await desk.company.look(*body.link())
+    return _look(*await desk.company.look(*body.link(desk)))
+
+
+def _look(at: str, said: dict[str, Any]) -> dict[str, Any]:
     return {
         **{k: said[k] for k in ("company", "group", "person", "desktop")},
         "server": urlsplit(at).hostname,
     }
+
+
+class Server(BaseModel):
+    """Where a person signs in."""
+
+    model_config = ConfigDict(extra="forbid")
+    address: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/company/sign-in")
+async def sign_in_to_company(body: Server, desk: Desk) -> dict[str, Any]:
+    """Start joining with the work account: the person goes on in the browser.
+
+    Returns:
+        url (the page to open), opened (whether the program has already opened it).
+    """
+    url = await desk.company.sign_in(body.address)
+    desk.window.say("link", url=url, to="browser")
+    return {"url": url, "opened": desk.window.there}
+
+
+@router.get("/company/sign-in")
+async def company_signing(desk: Desk) -> dict[str, Any]:
+    """How the sign-in in the browser is going (nothing changes here until the person joins).
+
+    Returns:
+        state (``none``, ``waiting``, ``ready`` or ``failed``), look (when ready, as
+        ``/company/look``) and why (when failed).
+    """
+    said = await desk.company.signing()
+    if said["state"] != "ready":
+        return {"state": said["state"], "look": None, "why": said.get("why", "")}
+    return {"state": "ready", "look": _look(said["at"], said["rules"]), "why": ""}
+
+
+@router.delete("/company/sign-in")
+async def stop_signing_in(desk: Desk) -> dict[str, bool]:
+    """Give up the sign-in.
+
+    Returns:
+        stopped.
+    """
+    await desk.company.give_up()
+    return {"stopped": True}
+
+
+@public.get("/company/return", include_in_schema=False)
+async def signed_in_to_company(
+    request: Request,
+    desk: Desk,
+    state: Annotated[str, Query(max_length=100)] = "",
+    code: Annotated[str, Query(max_length=100)] = "",
+) -> Response:
+    """Where the company's page sends the browser back (``state`` says this program asked).
+
+    Returns:
+        A page that says to go back to Evokai.
+    """
+    done = await desk.company.returned(state, code)
+    lang = language(request.headers.get("accept-language", ""))
+    title, text = BACK[lang][done]
+    page = (
+        f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>Evokai</title>'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        "<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;"
+        "max-width:30rem;margin:20vh auto;padding:0 1.5rem}</style>"
+        f"<h1>{title}</h1><p>{text}</p></html>"
+    )
+    return Response(
+        page,
+        200 if done else 400,
+        media_type="text/html",
+        headers={
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; "
+            "frame-ancestors 'none'",
+        },
+    )
+
+
+BACK = {
+    "en": {
+        True: ("Go back to Evokai", "You can close this page: the program tells you the rest."),
+        False: (
+            "The sign-in did not work",
+            "Start again from Evokai Desktop: Program, Your company.",
+        ),
+    },
+    "it": {
+        True: ("Torna a Evokai", "Puoi chiudere questa pagina: il resto te lo dice il programma."),
+        False: (
+            "L'accesso non è riuscito",
+            "Ricomincia da Evokai Desktop: Programma, La tua azienda.",
+        ),
+    },
+}
 
 
 @router.post("/company")
@@ -256,7 +441,7 @@ async def join_company(body: Invitation, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.company.join(*body.link())
+    await desk.company.join(*body.link(desk))
     return await desk.view()
 
 

@@ -16,6 +16,7 @@ export const SECURITY_FIELDS: Record<SecurityGroup, SecurityField[]> = {
   topics: [field('scope.topics', 'list'), field('scope.deny', 'list'), field('scope.refusal', 'text')],
   links: [field('links.allow', 'list')],
   tools: [
+    field('tools.commands', 'list'),
     field('tools.deny', 'list'),
     field('tools.allow', 'list'),
     field('tools.confirm', 'list'),

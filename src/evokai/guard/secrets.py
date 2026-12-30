@@ -10,11 +10,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from evokai.guard import source
 from evokai.guard.written import Span, escaped, gather
 
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("private_key", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)")),
-    ("evokai_key", re.compile(r"\bevk_(?:srv|adm|gw)_[A-Za-z0-9]{6,24}_[A-Za-z0-9_-]{16,}")),
+    ("evokai_key", re.compile(r"\bevk_(?:srv|adm|gw|pc)_[A-Za-z0-9]{6,24}_[A-Za-z0-9_-]{16,}")),
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b")),
     ("aws_secret_key", re.compile(r"(?i)aws.{0,20}?(?:secret|private).{0,20}?[:=]\s*['\"]?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
@@ -26,9 +27,12 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
     ("stripe_key", re.compile(r"\b(?:sk|rk|whsec)_(?:live|test)?_?[A-Za-z0-9]{20,}")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{24,}=*")),
     ("url_password", re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{1,64}:[^\s/@]{3,128}@")),
-    ("assigned_secret", re.compile(r"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)\b\s*[:=]\s*['\"]?[^\s'\"<>]{8,}")),
+    ("assigned_secret", re.compile(r"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)\b\s*[:=]\s*['\"]?([^\s'\"<>]{8,})")),
 ]  # fmt: skip
 """(rule, pattern): the rule names a security event."""
+ASSIGNED = "assigned_secret"
+"""The rule told by a name alone: its group is the value, which in a program is often no secret
+(:mod:`evokai.guard.source`)."""
 
 LEAST = 12
 """Characters a secret of the deployment must have to be looked for."""
@@ -43,7 +47,7 @@ class Found:
     rule: str
 
 
-def find(text: str, known: tuple[str, ...] = ()) -> list[Found]:
+def find(text: str, known: tuple[str, ...] = (), *, unfinished: bool = False) -> list[Found]:
     r"""Every secret in a text, without overlaps.
 
     In JSON a key may come right after an escape (``\nAKIA...``) and a secret of the deployment may
@@ -52,23 +56,27 @@ def find(text: str, known: tuple[str, ...] = ()) -> list[Found]:
     Args:
         text: The text.
         known: Literal secrets of the deployment (at least 12 characters to count).
+        unfinished: More of the text may come (an answer while it streams).
 
     Returns:
         What was found, in text order.
     """
     ways = escaped(text, as_is=True)
     if not ways:
-        return _find(text, known)
+        return _find(text, known, unfinished)
 
     def split(t: str) -> tuple[list[Span], list[Span]]:
-        return [Span(f.start, f.end, f.rule, "") for f in _find(t, known)], []
+        return [Span(f.start, f.end, f.rule, "") for f in _find(t, known, unfinished)], []
 
     return [Found(s.start, s.end, s.type) for s in gather(text, ways, split)[0]]
 
 
-def _find(text: str, known: tuple[str, ...]) -> list[Found]:
+def _find(text: str, known: tuple[str, ...], unfinished: bool) -> list[Found]:
     found: list[Found] = []
     for rule, pattern in RULES:
+        if rule == ASSIGNED:
+            found += _assigned(text, pattern, unfinished)
+            continue
         found += [Found(m.start(), m.end(), rule) for m in pattern.finditer(text)]
     for secret in known:
         if len(secret) < LEAST:
@@ -83,6 +91,18 @@ def _find(text: str, known: tuple[str, ...]) -> list[Found]:
         if out and f.start < out[-1].end:
             continue
         out.append(f)
+    return out
+
+
+def _assigned(text: str, pattern: re.Pattern[str], unfinished: bool) -> list[Found]:
+    out: list[Found] = []
+    at = 0
+    while m := pattern.search(text, at):
+        if source.is_code(text, m.start(1), unfinished=unfinished):
+            at = m.start(1)  # what is written against it may hold another one
+            continue
+        out.append(Found(m.start(), m.end(), ASSIGNED))
+        at = m.end()
     return out
 
 

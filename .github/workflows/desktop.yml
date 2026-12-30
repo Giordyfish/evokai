@@ -1,6 +1,8 @@
 # Evokai Desktop: the service packed for each system, then the window around it, as installers (docs/desktop.md).
-#   - on a pull request that touches it: every installer is built and tried, and kept for a few days;
-#   - from the release workflow: the same build, handed to the job that signs the updates.
+#   - on a pull request that touches it: every installer is built and tried, and kept for a few days. Not again on the
+#     release pull request to main, which brings the same code: the release builds them once more;
+#   - from the release workflow: the same build, handed to the job that signs the updates. The Mac's apart, because
+#     GitHub often has no free Mac: nobody else waits for it (retry-mac.yml asks again).
 # Each installer is built on its own system. None carries a paid certificate: what an update must match is Evokai's own
 # key (the public half is in desktop/src-tauri/tauri.conf.json). The private one is never here, where the code of hundreds
 # of packages runs while they are built: this build signs with a key made on the spot and thrown away.
@@ -8,36 +10,41 @@ name: Desktop
 
 on:
   pull_request:
+    branches-ignore: [main]
     paths:
       - "desktop/**"
       - "src/evokai/desktop/**"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      systems:
+        description: The systems to build, a JSON list of their names; all of them when empty
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}-${{ github.workflow }}
+  group: desktop-${{ github.ref }}-${{ github.workflow }}-${{ inputs.systems }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: Installer (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    # The oldest Linux still supported: what is built there runs on the newer ones too. Any Mac will do:
+    # desktop/engine.py takes the parts made for the oldest macOS supported, and checks them.
+    runs-on: >-
+      ${{ fromJSON('{"linux-x86_64": "ubuntu-22.04", "linux-aarch64": "ubuntu-22.04-arm",
+      "windows-x86_64": "windows-latest", "darwin-aarch64": "macos-26"}')[matrix.name] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The oldest system still supported: what is built there runs on the newer ones too.
-          - {name: linux-x86_64, runner: ubuntu-22.04, bundles: "deb,rpm,appimage"}
-          - {name: linux-aarch64, runner: ubuntu-22.04-arm, bundles: "deb,rpm,appimage"}
-          - {name: windows-x86_64, runner: windows-latest, bundles: nsis}
-          # No Intel: the library that finds names in a text (onnxruntime) is no longer made for those Macs.
-          # Any Mac will do: desktop/engine.py takes the parts made for the oldest macOS supported, and checks them.
-          - {name: darwin-aarch64, runner: macos-26, bundles: "app,dmg"}
+        # No Intel Mac: the library that finds names in a text (onnxruntime) is no longer made for them.
+        name: >-
+          ${{ fromJSON(inputs.systems || '["linux-x86_64", "linux-aarch64", "windows-x86_64", "darwin-aarch64"]') }}
     defaults:
       run:
         shell: bash
@@ -72,7 +79,7 @@ jobs:
           cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml
       - name: Build the installers
         env:
-          BUNDLES: ${{ matrix.bundles }}
+          BUNDLES: ${{ fromJSON('{"Linux":"deb,rpm,appimage","Windows":"nsis","macOS":"app,dmg"}')[runner.os] }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: thrown-away
         run: |

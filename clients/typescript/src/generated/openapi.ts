@@ -2005,7 +2005,8 @@ export interface paths {
          *     Returns:
          *         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
          *         them alone), hides (what their requests hide, tool by tool), computers (with Evokai
-         *         Desktop).
+         *         Desktop; ``current``: whether each has
+         *         the rules of now, None when it does not say).
          */
         get: operations["list_people_agent_v1_admin_gateways__gateway_id__people_get"];
         put?: never;
@@ -7653,7 +7654,7 @@ export interface components {
             /** Allowed Models */
             allowed_models?: string[] | null;
             /** Blocked Tools */
-            blocked_tools?: ("claude_code" | "codex" | "claude" | "chatgpt" | "copilot")[] | null;
+            blocked_tools?: ("claude_code" | "codex" | "opencode" | "gemini_cli" | "vibe" | "other" | "claude" | "chatgpt" | "copilot")[] | null;
             data?: components["schemas"]["Sharing"] | null;
             /** Data Protection */
             data_protection?: {
@@ -7672,7 +7673,7 @@ export interface components {
             /** Note */
             note?: string | null;
             /** Providers */
-            providers?: ("anthropic" | "openai" | "github")[] | null;
+            providers?: ("anthropic" | "openai" | "google" | "mistral" | "github")[] | null;
             security?: components["schemas"]["SecurityPolicy"] | null;
             /** Status */
             status?: ("active" | "disabled") | null;
@@ -7694,6 +7695,11 @@ export interface components {
         GatewaySettings: {
             /** Action */
             action?: ("refuse" | "mask") | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Notice */
+            notice?: ("off" | "mark" | "full") | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
         };
         /**
          * GdprAnswers
@@ -8233,7 +8239,7 @@ export interface components {
             /** Name */
             name: string;
             /** Providers */
-            providers: ("anthropic" | "openai" | "github")[];
+            providers: ("anthropic" | "openai" | "google" | "mistral" | "github")[];
             /** Slug */
             slug: string;
         };
@@ -8355,10 +8361,27 @@ export interface components {
          * @description What holds for one person.
          */
         PersonRules: {
+            /** Commands */
+            commands?: string[] | null;
+            /** Controls */
+            controls?: {
+                [key: string]: "off" | "monitor" | "enforce";
+            } | null;
+            /** Hosts */
+            hosts?: string[] | null;
+            /** Instructions */
+            instructions?: string | null;
             /** Level */
             level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Links */
+            links?: string[] | null;
+            /** Max Chars */
+            max_chars?: number | null;
+            /** Requests Per Minute */
+            requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
             /** Tokens Per Day */
             tokens_per_day?: number | null;
             /** Tokens Per Month */
@@ -8367,6 +8390,8 @@ export interface components {
             tools?: {
                 [key: string]: "allow" | "block";
             } | null;
+            /** Topics */
+            topics?: string[] | null;
         };
         /**
          * PiiSettings
@@ -8761,10 +8786,29 @@ export interface components {
          * @description What a tool or a person changes; what is left out stays as the gateway says.
          */
         Rules: {
+            /** Commands */
+            commands?: string[] | null;
+            /** Controls */
+            controls?: {
+                [key: string]: "off" | "monitor" | "enforce";
+            } | null;
+            /** Hosts */
+            hosts?: string[] | null;
+            /** Instructions */
+            instructions?: string | null;
             /** Level */
             level?: ("off" | "basic" | "light" | "strong") | null;
+            /** Links */
+            links?: string[] | null;
+            /** Max Chars */
+            max_chars?: number | null;
+            /** Requests Per Minute */
+            requests_per_minute?: number | null;
             /** Secrets */
             secrets?: boolean | null;
+            supervisor?: components["schemas"]["SupervisorSettings"] | null;
+            /** Topics */
+            topics?: string[] | null;
         };
         /**
          * RunAgentInput
@@ -9308,6 +9352,20 @@ export interface components {
             subject: string;
         };
         /**
+         * SupervisorSettings
+         * @description A model asked about the actions of a coding tool (``evokai.gateway.supervisor``).
+         */
+        SupervisorSettings: {
+            /** Mode */
+            mode?: ("off" | "monitor" | "enforce") | null;
+            /** Model */
+            model?: string | null;
+            /** Rules */
+            rules?: string | null;
+            /** When */
+            when?: ("risky" | "every") | null;
+        };
+        /**
          * Switch
          * @description Switching the assistant on or off.
          */
@@ -9443,6 +9501,8 @@ export interface components {
         ToolSettings: {
             /** Allow */
             allow?: string[] | null;
+            /** Commands */
+            commands?: string[] | null;
             /** Confirm */
             confirm?: string[] | null;
             /** Deny */

@@ -1,16 +1,26 @@
 """Evokai Desktop on the computers of a gateway's people.
 
-A person joins with their gateway key. Their computer then asks for the rules every few minutes and
-applies them itself: their requests go straight from the computer to the AI provider, not through
-this server. It sends back what happened, never what was written: which tool and model, how much,
-what kinds of data were hidden, what was refused. So the usage pages show a person's work whichever
-way it went, and the company's rules are one set.
+A person joins with their gateway key, or by signing in with their work account. Their computer then
+keeps a request open that is answered as soon as the rules change, and applies them itself: their
+requests go straight from the computer to the AI provider, not through this server. It sends back
+what happened, never what was written: which tool and model, how much, what kinds of data were
+hidden, what was refused. So the usage pages show a person's work whichever way it went, and the
+company's rules are one set.
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
 import logging
+import random
+import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from secrets import token_urlsafe
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -18,6 +28,13 @@ import sqlalchemy as sa
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from evokai import policies
+from evokai.core.errors import Conflict, Unauthorized
+from evokai.core.security import (
+    GATEWAY_KIND,
+    generate_desktop_key,
+    parse_desktop_key,
+    secret_matches,
+)
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.gateway import rules
@@ -37,7 +54,15 @@ OLDEST = timedelta(days=90)
 PER_MINUTE = 120
 """Deliveries of a person's computers in a minute: ninety days of records come in many."""
 PULSE_SECONDS = 300
-"""How often a computer asks for the rules."""
+"""How often a computer sends what happened, and asks for the rules when it cannot wait for them."""
+UNUSED = timedelta(hours=1)
+"""How long the key of a computer that did not join after all is kept."""
+CODE_SECONDS = 120
+"""How long a computer has to trade the code its person's browser brought back."""
+WAIT_SECONDS = 25
+"""How long a computer's request waits for a change: less than any proxy on the way allows."""
+CROWD = 50
+"""Past this many waiting computers, a change is read by them over some seconds."""
 
 Id = Field(min_length=8, max_length=36, pattern=r"^[A-Za-z0-9_-]+$")
 Count = Field(default=0, ge=0, le=2_000_000_000)
@@ -49,7 +74,7 @@ class Row(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Id
     at: AwareDatetime
-    provider: Literal["anthropic", "openai", "github"]
+    provider: Literal["anthropic", "openai", "google", "mistral", "github"]
     model: str = Field(default="", max_length=120)
     outcome: Literal["forwarded", "upstream_error", "blocked", "failed", "cancelled"]
     control: str | None = Field(default=None, max_length=40)
@@ -92,6 +117,8 @@ class State(BaseModel):
     paused: bool = False
     chats: bool = False
     tools: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=20)
+    rules: str = Field(default="", max_length=64)
+    """The ``revision`` of the rules it applies (empty: a version that does not say it)."""
 
     @field_validator("tools")
     @classmethod
@@ -127,19 +154,21 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
     """Everything a person's computer applies.
 
     Returns:
-        company, group, person, contact, locale, every (seconds), desktop (what the company
-        decides there), system and gateway (their policies), settings, models, and own (the
-        person's rules).
+        company, group, person, contact, locale, every (seconds), wait (seconds a request may
+        wait for a change), desktop (what the company decides there), system and gateway (their
+        policies), settings, models, own (the person's rules), and revision (which rules these
+        are).
     """
     settings = gw.gateway or {}
     sp = policies.system()
-    return {
+    said = {
         "company": company(svc, gw),
         "group": gw.name,
         "person": person.label,
         "contact": Texts(gw, contact=svc.settings.proxy_contact).contact,
         "locale": locale_of(gw),
         "every": PULSE_SECONDS,
+        "wait": WAIT_SECONDS,
         "desktop": rules.of_desktops(settings).model_dump(),
         "system": {
             "security": sp.security.stored() if sp.security else None,
@@ -162,6 +191,46 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "models": gw.allowed_models or [],
         "own": rules.of_person(person.rules).stored(),
     }
+    whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
+    return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
+
+
+_waiting = 0
+
+
+async def next_rules(
+    svc: Any, look: Callable[[], Awaitable[dict[str, Any]]], have: str, wait: float
+) -> dict[str, Any] | None:
+    """The rules once they are not the ones a computer has.
+
+    Args:
+        svc: Services.
+        look: Reads the rules of now.
+        have: The revision the computer applies.
+        wait: For how many seconds at most.
+
+    Returns:
+        The rules; None when they did not change.
+    """
+    global _waiting
+    until = time.monotonic() + min(wait, WAIT_SECONDS)
+    while True:
+        change = svc.changed.next()  # before reading: a change meanwhile is not lost
+        said = await look()
+        if said["revision"] != have:
+            return said
+        left = until - time.monotonic()
+        if left <= 0 or svc.changed.stopped:
+            return None
+        _waiting += 1
+        try:
+            await asyncio.wait_for(change.wait(), left)
+            if _waiting > CROWD:
+                await asyncio.sleep(random.random() * min(5, _waiting / CROWD))  # ruff: ignore[suspicious-non-cryptographic-random-usage]
+        except TimeoutError:
+            return None
+        finally:
+            _waiting -= 1
 
 
 class Desktops:
@@ -179,6 +248,7 @@ class Desktops:
             "version": state.version,
             "system": state.system,
             "state": {"paused": state.paused, "chats": state.chats, "tools": state.tools},
+            "revision": state.rules,
             "seen_at": now,
         }
         async with self.db.session() as s:
@@ -203,6 +273,91 @@ class Desktops:
             if old:
                 await s.execute(sa.delete(c).where(c.id.in_(old)))
 
+    async def code(self, shared: Any, key_id: str, challenge: str) -> str:
+        """A code for the computer whose person has just signed in: one use, two minutes.
+
+        Args:
+            shared: The state every instance shares.
+            key_id: The person's gateway key.
+            challenge: What only that computer can answer (PKCE, S256).
+
+        Returns:
+            The code.
+        """
+        code = token_urlsafe(32)
+        await shared.set(_code(code), json.dumps([key_id, challenge]), CODE_SECONDS)
+        return code
+
+    async def enter(self, shared: Any, code: str, verifier: str) -> tuple[str, str] | None:
+        """Trade a code for the computer's own key.
+
+        Returns:
+            The key and the person's key id; None when the code is not good.
+
+        Raises:
+            Conflict: The person has ``MAX_COMPUTERS`` in use: none is put out for a new one.
+        """
+        kept = await shared.take(_code(code))
+        if kept is None:
+            return None
+        key_id, challenge = json.loads(kept)
+        digest = hashlib.sha256(verifier.encode()).digest()
+        said = base64.urlsafe_b64encode(digest).decode().rstrip("=")
+        if not hmac.compare_digest(said, challenge):
+            return None
+        key = generate_desktop_key()
+        g = m.DesktopLogin
+        now = utcnow()
+        mine = g.key_id == key_id
+        async with self.db.session() as s:
+            given_up = sa.and_(g.used_at.is_(None), g.created_at < now - UNUSED)
+            await s.execute(sa.delete(g).where(mine, given_up))
+            many = sa.select(sa.func.count()).select_from(g).where(mine)
+            if (await s.execute(many)).scalar_one() >= MAX_COMPUTERS:
+                await s.execute(sa.delete(g).where(mine, g.used_at < now - OLDEST))
+                if (await s.execute(many)).scalar_one() >= MAX_COMPUTERS:
+                    raise Conflict("Too many computers joined as this person.", code="computers")
+            s.add(g(prefix=key.prefix, secret_hash=key.secret_hash, key_id=key_id))
+        return key.value, key_id
+
+    async def used(self, presented: str) -> None:
+        """Note that a computer's own key is in use."""
+        parsed = parse_desktop_key(presented)
+        if parsed is not None:
+            g = m.DesktopLogin
+            async with self.db.session() as s:
+                await s.execute(sa.update(g).where(g.prefix == parsed[0]).values(used_at=utcnow()))
+
+    async def person(self, presented: str) -> GatewayPerson:
+        """Whose computer a key is.
+
+        Returns:
+            The person, as their gateway key is now.
+
+        Raises:
+            Unauthorized: An unknown key, or one of a person whose gateway key was revoked.
+        """
+        parsed = parse_desktop_key(presented)
+        if parsed is not None:
+            g, k = m.DesktopLogin, m.ApiKey
+            async with self.db.session() as s:
+                login = await s.get(g, parsed[0])
+                if login is not None and secret_matches(parsed[1], login.secret_hash):
+                    row = await s.get(k, login.key_id)
+                    if row is not None and row.revoked_at is None and row.kind == GATEWAY_KIND:
+                        return GatewayPerson(
+                            row.application_id, row.id, row.label, row.email, row.rules
+                        )
+        raise Unauthorized("Invalid key.", code="key")
+
+    async def forget(self, presented: str) -> None:
+        """Drop the key of a computer that left (a gateway key is the person's: it stays)."""
+        parsed = parse_desktop_key(presented)
+        if parsed is not None:
+            g = m.DesktopLogin
+            async with self.db.session() as s:
+                await s.execute(sa.delete(g).where(g.prefix == parsed[0]))
+
     async def left(self, person: GatewayPerson, computer: str) -> None:
         """Forget a computer that left."""
         c = m.DesktopComputer
@@ -213,7 +368,8 @@ class Desktops:
         """A gateway's computers, by the person's key.
 
         Returns:
-            Key id to version, system, paused, chats, tools, seenAt (the last seen first).
+            Key id to version, system, paused, chats, tools, revision (of the rules it applies),
+            seenAt (the last seen first).
         """
         c = m.DesktopComputer
         async with self.db.session() as s:
@@ -224,6 +380,7 @@ class Desktops:
                     "version": row.version,
                     "system": row.system,
                     "seenAt": row.seen_at.isoformat(),
+                    "revision": row.revision,
                     **(row.state or {}),
                 })
             return out
@@ -285,6 +442,15 @@ class Desktops:
                     )
                 )
         return new
+
+
+def _code(code: str) -> str:
+    """Where a code waits: the shared state never holds the code itself.
+
+    Returns:
+        The key in the shared state.
+    """
+    return f"desktop:code:{hashlib.sha256(code.encode()).hexdigest()}"
 
 
 def _counts(types: dict[str, int]) -> dict[str, int]:

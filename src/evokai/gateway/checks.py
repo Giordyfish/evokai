@@ -15,22 +15,24 @@ run with a linear-time matcher (``evokai.gateway.scan``). In ``monitor`` a check
 event; in ``enforce`` it refuses the request, unless the policy says ``gateway.action: mask``: then
 ``input.secrets`` and ``pii.model`` record a ``tokenized`` event and the whole request goes on with
 its values replaced by stable placeholders that the answer gets back (``evokai.gateway.masking``,
-``mask_plan``). The injection and moderation classifiers, hidden-text cleaning, tool controls and
-confirmations do not apply to a gateway.
+``mask_plan``). The agents' controls apply when the gateway's policy chooses them: what a tool
+reads, does and says (``evokai.gateway.actions``). The classifiers and confirmations do not.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
+from evokai.gateway.actions import AGENT_CONTROLS, Watch
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.masking import Plan, content_strings
-from evokai.guard.config import Effective
+from evokai.guard.config import Effective, Notice
 from evokai.guard.pii import PII_TYPES
 
 log = logging.getLogger("evokai.gateway")
@@ -38,11 +40,26 @@ log = logging.getLogger("evokai.gateway")
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
 GITHUB = "github"
-PROVIDERS = (ANTHROPIC, OPENAI, GITHUB)
+GOOGLE = "google"
+MISTRAL = "mistral"
+PROVIDERS = (ANTHROPIC, OPENAI, GOOGLE, MISTRAL, GITHUB)
 """A gateway's provider switches. ``github`` (GitHub Copilot) has no base URL door: only the gateway
 proxy serves it."""
-PROVIDER_NAMES = {ANTHROPIC: "Anthropic", OPENAI: "OpenAI", GITHUB: "GitHub Copilot"}
-GATEWAY_CONTROLS = ("input.size", "input.secrets", "pii.model", "scope", "abuse.rate")
+PROVIDER_NAMES = {
+    ANTHROPIC: "Anthropic",
+    OPENAI: "OpenAI",
+    GOOGLE: "Google",
+    MISTRAL: "Mistral",
+    GITHUB: "GitHub Copilot",
+}
+GATEWAY_CONTROLS = (
+    "input.size",
+    "input.secrets",
+    "pii.model",
+    "scope",
+    "abuse.rate",
+    *AGENT_CONTROLS,
+)
 """The guard's controls that apply on a gateway (the policy's other controls do nothing there)."""
 PII_LIMIT = 20
 """Matches per detector a gateway looks for: it needs which types a text holds, not all of them."""
@@ -85,10 +102,18 @@ class Checked:
     fingerprint: str = ""
     """What the controls looked at (the new text's digest, or the model): a tool that sends the
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
+    turn: str = ""
+    """The person's last message, as a digest: the tool's steps that follow it share it."""
+    notice: Notice = "full"
+    """How the answer says that values were masked (``gateway.notice``)."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
     """The ``light`` or ``strong`` level of ``pii.model``, with what the new text taught it."""
+    changed: bool = False
+    """The request was changed in place before masking (cleaned, or with instructions added)."""
+    watch: Watch | None = None
+    """The agents' controls that read the answer, when one is on."""
 
     @property
     def masked_new(self) -> bool:
@@ -130,13 +155,19 @@ def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]
     return rows[start:]
 
 
-def new_parts(body: dict[str, Any], provider: str) -> list[str]:
+def new_parts(body: dict[str, Any], kind: str) -> list[str]:
     """The strings of a request's new text, one by one, as masking finds them.
+
+    Args:
+        body: The request (``gemini.as_messages`` of a Gemini one).
+        kind: Its format (``masking.FORMATS``).
 
     Returns:
         The strings (joined, they are ``anthropic_new_text`` or ``openai_new_text``).
     """
-    if provider == ANTHROPIC:
+    if kind == "completions":
+        return chat_new_parts(body)
+    if kind in ("anthropic", "gemini"):
         return [
             s
             for m in _new_messages(body.get("messages"), ("user",))
@@ -144,6 +175,34 @@ def new_parts(body: dict[str, Any], provider: str) -> list[str]:
             for s in _strings(m.get("content"))
         ]
     return openai_new_parts(body)
+
+
+def turn_of(body: dict[str, Any]) -> str:
+    """The person's last message in a request, whose tool results are later steps of it.
+
+    Returns:
+        A digest of the message and its place, or an empty text when there is none.
+    """
+    rows = body.get("messages")
+    key = "content"
+    if not isinstance(rows, list):
+        rows = body.get("input")
+        if isinstance(rows, str):
+            rows = [{"role": "user", key: rows}]
+        elif not isinstance(rows, list):
+            return ""
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        said = row.get(key)
+        if isinstance(said, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in said
+        ):
+            continue
+        text = "\n".join(_strings(said))
+        return hashlib.sha256(f"{i}:{text}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
+    return ""
 
 
 def anthropic_new_text(body: dict[str, Any]) -> str:
@@ -256,13 +315,22 @@ def chat_new_text(body: dict[str, Any]) -> str:
     Returns:
         The text (parts joined by new lines).
     """
+    return "\n".join(chat_new_parts(body))
+
+
+def chat_new_parts(body: dict[str, Any]) -> list[str]:
+    """The new texts of a chat completions request (``chat_new_text``), one by one.
+
+    Returns:
+        The texts.
+    """
     parts: list[str] = []
     for m in _new_messages(body.get("messages"), ("user", "tool")):
         if m.get("role") in ("user", "tool", "assistant"):
             parts += _strings(m.get("content"))
             if m.get("role") == "assistant":
                 parts += _strings(m.get("tool_calls"))
-    return "\n".join(parts)
+    return parts
 
 
 def unread_content(body: dict[str, Any]) -> dict[str, int]:
@@ -513,6 +581,15 @@ def evaluate(policy: Effective, text: str, known: tuple[str, ...] = ()) -> dict[
     return {"outcome": outcome, "controls": controls}
 
 
+_DIRECTIONS = {
+    "abuse": "abuse",
+    "untrusted": "untrusted",
+    "tools": "tool",
+    "output": "output",
+    "supervisor": "tool",
+}
+
+
 def event_rows(
     gateway_id: str, person: str, provider: str, model: str
 ) -> tuple[list[dict[str, Any]], Any]:
@@ -531,10 +608,10 @@ def event_rows(
                 control,
                 rule,
                 action,
-                "enforce" if action in ("blocked", "tokenized") else "monitor",
+                "enforce" if action in ("blocked", "tokenized", "removed") else "monitor",
                 {**details, "provider": provider, "model": model[:120]},
                 severity=SEVERITY.get(control, "medium"),
-                direction="abuse" if control.startswith("abuse.") else "input",
+                direction=_DIRECTIONS.get(control.partition(".")[0], "input"),
             )
         )
 

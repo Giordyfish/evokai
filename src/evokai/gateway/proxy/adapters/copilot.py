@@ -2,7 +2,8 @@
 
 - ``github.copilot_chat``: ``POST *.githubcopilot.com/chat/completions`` (Copilot Chat in the IDEs
   and the Copilot CLI), and ``/responses`` and ``/v1/messages`` for the models Copilot serves in
-  those formats. Checked: the ``user`` and ``tool`` messages after the last ``assistant`` message
+  those formats. A WebSocket on these paths is refused, so that the editor asks over HTTP.
+  Checked: the ``user`` and ``tool`` messages after the last ``assistant`` message
   (the newest items, or the newest user turn, in the other two formats). A refusal is a
   **synthetic answer** in the request's own format: OpenAI chat completion chunks over SSE (JSON
   when not streaming), Responses events, or Anthropic Messages events.
@@ -58,6 +59,15 @@ def copilot_host(host: str) -> bool:
         True for ``*.githubcopilot.com`` and the completions proxy.
     """
     return host.endswith(".githubcopilot.com") or host == PROXY_HOST
+
+
+def unread_socket(host: str, path: str) -> bool:
+    """Whether a WebSocket would carry model requests no adapter reads.
+
+    Returns:
+        True for the paths of :class:`Chat`: the editors then ask over HTTP, which is read.
+    """
+    return copilot_host(host) and path in CHAT_PATHS
 
 
 def _sse_data(data: dict[str, Any]) -> bytes:
@@ -161,7 +171,7 @@ class Chat(Adapter):
         Returns:
             True when it does.
         """
-        return method == "POST" and host.endswith(".githubcopilot.com") and path in CHAT_PATHS
+        return method == "POST" and copilot_host(host) and path in CHAT_PATHS
 
     def key(self, req: Request) -> Key | None:
         """The Copilot token (keyed whole, never on the ``tid`` it states).

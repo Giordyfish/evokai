@@ -7,11 +7,13 @@ import type { Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, Gatew
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
-export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'github']
+export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'google', 'mistral', 'github']
 /** The tools each provider serves (GitHub Copilot through the gateway proxy only: it has no door). */
 export const TOOL: Record<GatewayProvider, string> = {
   anthropic: 'Claude Code',
   openai: 'Codex',
+  google: 'Gemini CLI',
+  mistral: 'Mistral Vibe',
   github: 'GitHub Copilot',
 }
 /** A provider's tool name, or the provider itself for one this console does not know. */
@@ -23,7 +25,9 @@ export const PROXY_APPS: Record<string, string> = {
   github: 'GitHub Copilot',
 }
 /** The guard's controls that act on a gateway; the policy's other controls do nothing there. */
-export const GATEWAY_CONTROLS = ['input.size', 'input.secrets', 'pii.model', 'scope', 'abuse.rate'] as const
+export const GATEWAY_CONTROLS = ['input.secrets', 'pii.model', 'untrusted.injection', 'input.encoding', 'scope', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links', 'input.size', 'abuse.rate'] as const
+/** The agents' controls on a gateway: off until its policy, or the system's, chooses them. */
+export const GATEWAY_CHOSEN: readonly string[] = ['untrusted.injection', 'input.encoding', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links']
 /** The tabs of a gateway's page, in their order. */
 export const GW_TABS = ['people', 'policy', 'usage', 'events', 'data', 'connect', 'notice'] as const
 export type GwTab = (typeof GW_TABS)[number]
@@ -111,6 +115,32 @@ export function codexConfig(): string {
     'requires_openai_auth = true',
     'env_http_headers = { "x-evokai-key" = "EVOKAI_GATEWAY_KEY" }',
   ].join('\n')
+}
+
+/** Gemini CLI: its two variables, in `~/.gemini/.env`. */
+export function geminiEnv(key = KEY_PLACEHOLDER): string {
+  return [`GOOGLE_GEMINI_BASE_URL="${doorUrl('google')}"`, `GEMINI_CLI_CUSTOM_HEADERS="x-evokai-key: ${key}, x-evokai-tool: gemini_cli"`].join('\n')
+}
+
+/** Mistral Vibe: its own provider, in `~/.vibe/config.toml`. */
+export function vibeConfig(key = KEY_PLACEHOLDER): string {
+  return ['[[providers]]', 'name = "mistral"', `api_base = "${doorUrl('mistral')}/v1"`, 'api_key_env_var = "MISTRAL_API_KEY"', 'backend = "mistral"', 'preserve_api_base = true', `extra_headers = { "x-evokai-key" = "${key}", "x-evokai-tool" = "vibe" }`].join('\n')
+}
+
+/** The path each provider's address ends with, as the tools that take one expect it. */
+export const DOORS: ReadonlyArray<{ provider: GatewayProvider; name: string; path: string }> = [
+  { provider: 'openai', name: 'OpenAI', path: '/openai/v1' },
+  { provider: 'anthropic', name: 'Anthropic', path: '/anthropic' },
+  { provider: 'google', name: 'Google Gemini', path: '/google' },
+  { provider: 'mistral', name: 'Mistral', path: '/mistral/v1' },
+]
+
+/** OpenCode: the address of each provider a gateway serves, in `opencode.json`. */
+export function opencodeConfig(providers: readonly string[], key = KEY_PLACEHOLDER): string {
+  const paths: Record<string, string> = { anthropic: '/v1', openai: '/v1', google: '/v1beta', mistral: '/v1' }
+  const headers = { 'x-evokai-key': key, 'x-evokai-tool': 'opencode' }
+  const provider = Object.fromEntries(DOORS.filter((d) => providers.includes(d.provider)).map((d) => [d.provider, { options: { baseURL: doorUrl(d.provider) + paths[d.provider], headers } }]))
+  return JSON.stringify({ provider }, null, 2)
 }
 
 /** The key Codex reads from the environment (its config names the variable, never the key). */

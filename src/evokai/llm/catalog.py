@@ -31,6 +31,7 @@ the whole history and ``openai_store`` is off (``evokai.llm.policy``): with the 
 reasoning of a step goes back to the model as its encrypted content, never by a stored id."""
 
 KNOWN_PROVIDERS = {
+    "github",
     "bedrock",
     "openai",
     "openai-chat",

@@ -469,6 +469,88 @@ async def test_the_door_masks_the_request_and_restores_the_answer(gate: Gate) ->
     assert row.outcome == "forwarded" and row.output_tokens == 5
 
 
+async def test_the_short_mark_comes_once_for_each_message_of_the_person(gate: Gate) -> None:
+    await gate.policy({**MASK, "gateway": {"action": "mask", "notice": "mark"}})
+    body = message(f"write to {EMAIL}")
+    said, _ = read_anthropic((await gate.send(body)).content)
+    assert said.startswith("◈ Evokai\n\n") and EMAIL in said
+    # The tool's steps bring new values: still the same message of the person.
+    for n in range(3):
+        body["messages"] += [
+            {"role": "assistant", "content": [{"type": "text", "text": said}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "t", "content": f"n{n}@example.org"}
+                ],
+            },
+        ]
+        said, _ = read_anthropic((await gate.send(body)).content)
+        assert "Evokai" not in said
+        assert f"n{n}@example.org" not in gate.up.bodies[-1].decode()
+        assert "◈" not in json.dumps(json.loads(gate.up.bodies[-1]), ensure_ascii=False)
+    body["messages"] += [
+        {"role": "assistant", "content": [{"type": "text", "text": said}]},
+        {"role": "user", "content": [{"type": "text", "text": "and to new@example.org"}]},
+    ]
+    said, _ = read_anthropic((await gate.send(body)).content)
+    assert said.startswith("◈ Evokai\n\n")
+
+
+@pytest.mark.parametrize("shape", ["messages", "input"])
+def test_the_steps_of_a_tool_belong_to_the_persons_message(shape: str) -> None:
+    asked = [{"role": "user", "content": "do it"}]
+    step: list[dict[str, Any]] = (
+        [{"role": "user", "content": [{"type": "tool_result", "content": "done"}]}]
+        if shape == "messages"
+        else [{"type": "function_call_output", "output": "done"}]
+    )
+    first = checks.turn_of({shape: asked})
+    assert first and checks.turn_of({shape: asked + step}) == first
+    assert checks.turn_of({shape: asked + step + asked}) != first  # the same words, later
+    assert not checks.turn_of({shape: step}) and not checks.turn_of({})
+
+
+@pytest.mark.parametrize("level", ["basic", "light", "strong"])
+async def test_source_code_in_a_tool_result_hides_no_word_of_the_conversation(
+    gate: Gate, level: str
+) -> None:
+    await gate.policy({**MASK, "pii": {"model": {"level": level}}})
+    code = (
+        "class Login:\n    password: string\n    address: str | None = None\n\n"
+        "def connect(user: str, password: Optional[str] = None) -> bool:\n"
+        "    if password is None:\n        password = get_password()\n"
+        "    return login(user, password=self.password, debug=True) or ask(password=None)\n"
+    )
+    real = "marigold77"
+    said = "It returns True, or None when the string is empty: a bool or a str, in evokai-desktop."
+    use = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "login.py"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": code}
+    history = [
+        {"role": "user", "content": [{"type": "text", "text": "Read login.py"}]},
+        {"role": "assistant", "content": [use]},
+        {"role": "user", "content": [result]},
+        {"role": "assistant", "content": [{"type": "text", "text": said}]},
+    ]
+    last = {
+        "role": "user",
+        "content": [{"type": "text", "text": f"The password is {real}. " + said}],
+    }
+    body = {**message(""), "messages": [*history, last]}
+    assert (await gate.send(body)).status_code == 200
+    sent = json.loads(gate.up.bodies[0])["messages"]
+    assert sent[:4] == history
+    new = sent[4]["content"][0]["text"]
+    assert new.endswith(said)
+    # The level finds a password in a sentence; with a sign of assignment every level does.
+    assert (real in new) == (level == "basic")
+    last["content"][0]["text"] = f"password={real}\n" + said
+    assert (await gate.send(body)).status_code == 200
+    sent = json.loads(gate.up.bodies[1])["messages"]
+    assert sent[:4] == history and real not in json.dumps(sent)
+    assert sent[4]["content"][0]["text"].endswith(said)
+
+
 async def test_the_next_request_is_masked_identically_without_the_notice(gate: Gate) -> None:
     await gate.policy(MASK)
     first = message(f"write to {EMAIL}")
@@ -600,7 +682,8 @@ async def test_codex_frames_are_masked_and_the_socket_restores_answers(env: Env)
     )
     assert frame.replace is not None and EMAIL.encode() not in frame.replace
     assert frame.restore is not None and frame.pending is not None
-    values, notice = frame.restore
+    values, notice, watch = frame.restore
+    assert watch is None  # no control of the answer is on
     assert notice is not None and notice.startswith("[Evokai]")
     sock = masking.SocketRestore()
     sock.add(values, notice)

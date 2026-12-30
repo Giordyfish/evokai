@@ -14,7 +14,7 @@ import { appHref, setTitle, useLoad } from '../state'
 import { Hero, Panel, Seg, Tag } from '../ui'
 import { Loads } from './common'
 import { typeName } from './Desktop'
-import { TOOLS } from './GatewayRules'
+import { toolName } from './GatewayRules'
 
 const DAYS = ['7', '30', '90'] as const
 
@@ -63,8 +63,6 @@ function Head({ first, second }: { first: string; second?: string }) {
     </thead>
   )
 }
-
-const toolName = (id: string): string => TOOLS.find((x) => x.id === id)?.name ?? id
 
 function Tables({ u }: { u: AiUse }) {
   if (!u.tools.length && !u.agents.length)
@@ -151,7 +149,7 @@ function Tables({ u }: { u: AiUse }) {
                         <a href={gwHref(r.slug, 'usage')}>{r.group}</a>
                       </div>
                     </td>
-                    <td class="s">{r.tools.map(toolName).join(', ')}</td>
+                    <td class="s">{r.tools.map((x) => toolName(x)).join(', ')}</td>
                     <Counts r={r} />
                   </tr>
                 ))}

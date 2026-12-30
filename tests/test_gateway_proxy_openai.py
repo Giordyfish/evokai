@@ -217,6 +217,14 @@ def test_chatgpt_rewrites_the_newest_message_and_drops_its_attachments() -> None
 # GitHub Copilot (best effort)
 
 
+def test_a_copilot_socket_no_adapter_reads_is_refused() -> None:
+    host = "api.individual.githubcopilot.com"
+    assert a_copilot.unread_socket(host, "/responses")
+    assert not a_copilot.unread_socket(host, "/models")
+    assert not a_copilot.unread_socket("chatgpt.com", "/responses")
+    assert a_copilot.Chat().matches("POST", a_copilot.PROXY_HOST, "/chat/completions")
+
+
 def test_copilot_chat_reads_user_and_tool_messages_and_answers_in_chunks() -> None:
     a = a_copilot.Chat()
     host = "api.business.githubcopilot.com"

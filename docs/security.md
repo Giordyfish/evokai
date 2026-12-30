@@ -333,6 +333,7 @@ application:
       refusal: "I can only help with Inkwell Books."
     tools:
       deny: [prices_set]
+      commands: ["git push --force*"]  # gateways only: with tools.policy, what a coding tool may not do
       confirm: [stock_reorder]
       rate_per_minute: {"*": 30, customer_search: 60}
       egress_allow: [api.example.com]   # unset: no egress check
@@ -340,7 +341,8 @@ application:
       max_tokens_per_turn: 200000
       loop_threshold: 3
     abuse: {requests_per_minute: 30, runs_per_minute: 120, concurrent_turns: 3, max_turns_per_conversation: 200}
-    gateway: {action: refuse}         # gateways only: or mask (input.secrets and pii.model mask instead of refusing)
+    gateway: {action: refuse}         # gateways only: or mask (input.secrets and pii.model mask instead of refusing);
+                                      # instructions: a text added to every conversation
   security_event_ttl_days: 90         # default EVOKAI_SECURITY_EVENT_TTL_DAYS (180)
 agents:
   - name: mail-triage
@@ -563,6 +565,10 @@ application:
   surname first and single names of a full name included. It is recognised however it is written: escaped in JSON (or in
   JSON inside JSON), with HTML entities or percent encoding, in a table, as a key. A declared field that holds an object
   or a list hides what is inside; a field declared `none` in it stays as written.
+- **Source code is read as code**: after `password` and a `=` or a `:`, a literal (`None`, `true`), the name of a type
+  (`str`, `Optional[str]`) or an expression that fetches the value (`self.password`, `get_password()`) stays as written, and is
+  never looked for elsewhere. It is a closed list, the same for `input.secrets` and `output.secrets`: a value in quotes and
+  any other word is hidden, ordinary ones included.
 - **One placeholder, one value**: two values that differ never share a placeholder. Names and addresses that differ only
   in capitals are one, and come back as written the last time.
 - **The model's answer** gets the real values back as it streams. Its prompt says how to use placeholders.
@@ -576,10 +582,10 @@ application:
 What `light` learned is kept for one turn: when the message that introduced a name has left the history, the name alone
 is no longer recognised (declare the field, or use `strong`). No level finds everything: rules miss what nothing
 introduces, the model misses some names and most sensitive facts, and both hide a harmless word now and then (`keep`
-leaves it as written). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
+leaves it as written; Evokai's own names always are). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
 covered: images and scanned pages, instructions and modules as written by their authors (the free text of module
-parameters is), the text sent to an embedding model or a speech service, what a capability worker sends on its own, and
-[gateways](gateway.md), which look for `pii.types` only.
+parameters is), the text sent to an embedding model or a speech service, and what a capability worker sends on its own.
+A [gateway](gateway.md#masking-instead-of-refusing) follows the same levels.
 
 Deployment: `EVOKAI_GUARD_ENABLED=false` turns every control off at once (an emergency switch); the classifiers'
 settings are below; `EVOKAI_SECURITY_EVENT_TTL_DAYS` (180) is the default retention of events.

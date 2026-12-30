@@ -7,26 +7,34 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection } from '@client/core/types'
+import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
 import { consoleJson, describe } from '../api'
-import { ago, bytes, clock, day as dayText } from '../format'
+import { ago, bytes, clock, copy, day as dayText } from '../format'
+import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
+import { DOORS } from '../gateway'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
+import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
+import { toolName } from './GatewayRules'
+import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
+const NOTICES = ['off', 'mark', 'full'] as const
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
 type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
 
 export const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${id}` as TextKey) : personalName(id))
+const listed = (names: string[]): string => new Intl.ListFormat(intlTag(), { type: 'conjunction' }).format(names)
 const levelName = (l: DesktopLevel): string => (l === 'off' ? t('dk.level.off') : t(`sec.pii.level.${l}`))
 
 export function DesktopProtectionPage() {
@@ -72,8 +80,12 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
     return () => clearInterval(id)
   }, [waiting, busy])
 
+  const [byHand, setByHand] = useState(false)
+  const here = v.tools.filter((x) => x.state !== 'absent')
+  const away = v.tools.filter((x) => x.state === 'absent')
+
   const c = deciding(v.company)
-  const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect')
+  const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect' && !c?.refuses?.[x.id])
   // Connected is not protected: with nothing to hide (the person's choice, or the company's) the page says so.
   const hiding = (id: string): boolean => {
     const h = c ? c.hides[id] : v.hide
@@ -132,25 +144,97 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
             </a>
           </span>
         </p>
+      ) : v.company && 'invited' in v.company ? (
+        <p class="callout" role="note">
+          <span>{t('dk.co.invited')}</span>
+          <span class="x">
+            <a class="btn sm pri" href="#/program">
+              {t('dk.co.signin')}
+            </a>
+          </span>
+        </p>
       ) : null}
       <div class="grid">
         <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
           <ul class="dktools">
-            {v.tools.map((x) => (
-              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
+            {here.map((x) => (
+              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} refused={c?.refuses?.[x.id]} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
             ))}
           </ul>
+          {away.length ? <p class="hint">{t('dk.st.absent', { names: listed(away.map((x) => x.name)) })}</p> : null}
           <p class="hint">{t('dk.toolsHint')}</p>
+          <button type="button" class="btn sm ghost dkmore" onClick={() => setByHand(true)}>
+            {t('dk.other')}
+          </button>
+          {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
         </Panel>
         <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
         {c ? (
           <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
         ) : (
-          <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />
+          <RulesPanels v={v} busy={busy} put={put} />
         )}
         <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
+  )
+}
+
+/** What holds for every tool, or for the one chosen: what is hidden, the other controls, the instructions. */
+function RulesPanels({ v, busy, put }: { v: DesktopProtection; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+  const [chosen, setScope] = useState('all')
+  const tools = [...v.tools.filter((x) => x.state !== 'absent'), ...(v.chats.on ? v.chats.tools : [])]
+  const names: Record<string, string> = Object.fromEntries([['all', t('dk.rules.all')], ...tools.map((x) => [x.id, x.name])])
+  const scope = chosen in names ? chosen : 'all'
+  const own = scope === 'all' ? null : (v.rules.tools[scope] ?? {})
+  const n = ownCount(own ?? undefined)
+  const rules: RulesProps = {
+    up: v.rules.all,
+    own,
+    from: t('dk.rules.from'),
+    disabled: busy === 'rules',
+    onChange: (next) => void put(`/rules/${scope}`, next, 'rules'),
+  }
+  return (
+    <>
+      <Panel title={t('dk.rules.of')} actions={n ? <Tag tone="gold">{tn('dk.rules.nHere', n)}</Tag> : null}>
+        <Seg options={Object.keys(names)} value={scope} label={t('dk.rules.of')} labels={names} onChange={setScope} />
+        <p class="hint" style="margin-top:10px">
+          {own ? t('dk.rules.toolSub', { name: names[scope]! }) : t('dk.rules.allSub')}
+        </p>
+      </Panel>
+      {own ? <ToolHide key={scope} rules={rules} hide={v.hide} /> : <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+      <Panel title={t('gwc.title')}>
+        <p class="hint">{t('gwc.sub')}</p>
+        <ControlRules key={scope} {...rules} />
+      </Panel>
+      <Panel title={t('dk.rules.notes')}>
+        <Instructions key={scope} {...rules} />
+      </Panel>
+      <Panel title={t('gwc.sup')}>
+        <p class="hint">{t('gwc.sup.sub')}</p>
+        <Supervisor key={scope} {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={supervising(rules).now} />} />
+      </Panel>
+    </>
+  )
+}
+
+/** What one tool hides, over what every tool does. */
+function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
+  const r = ruler({ ...rules, up: { level: hide.level, secrets: hide.secrets } as GatewayRules })
+  const level = r.get('level') ?? 'off'
+  const why = hide.model.ready ? undefined : { strong: t('dk.rules.strong') }
+  return (
+    <Panel title={t('dk.hide')}>
+      <div class="inhs">
+        <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
+          <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
+        </InheritRow>
+        <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
+          <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
+        </InheritRow>
+      </div>
+    </Panel>
   )
 }
 
@@ -231,28 +315,34 @@ function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
   if (x.problem) return { text: t('dk.st.problem', { why: x.problem }), tone: 'bad' }
   if (x.state === 'other') return { text: t('dk.st.other', { file: x.file }), tone: 'warn' }
   if (x.state === 'unreadable') return { text: t('dk.st.unreadable', { file: x.file }), tone: 'warn' }
-  if (x.state === 'absent') return { text: t('dk.st.absent'), tone: '' }
+  if (x.state === 'login' || x.state === 'nokey') return { text: t(`dk.st.${x.state}.${x.id}` as TextKey), tone: x.state === 'login' ? 'warn' : '' }
   if (paused) return { text: t('dk.st.paused'), tone: '' }
   return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
 }
 
-function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
+function ToolRow({ tool, bare, by, refused, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; refused?: 'tool' | 'provider'; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
   const usual = toolLine(tool, paused)
   const protects = tool.state === 'connected' && tool.choice === 'protect' && !paused && !tool.problem
-  const line = !protects ? usual : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
-  const fixed = tool.state === 'other' || tool.state === 'unreadable'
+  const line = !protects ? usual : refused && by ? { text: t(`dk.co.no.${refused}`, { company: by }), tone: 'warn' } : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
+  const fixed = tool.state !== 'connected' && tool.state !== 'disconnected'
+  const notes = tool.choice === 'protect' && !fixed && !paused ? (tool.notes ?? []).filter((n) => has(`dk.note.${n}`)) : []
   return (
-    <li class={tool.state === 'absent' ? 'off' : ''}>
+    <li>
       <div>
         <b>{tool.name}</b>
         <span class={`dkline ${line.tone}`}>{line.text}</span>
+        {notes.map((n) => (
+          <span key={n} class="dkline">
+            {t(`dk.note.${n}` as TextKey)}
+          </span>
+        ))}
       </div>
       {fixed ? null : (
         <Seg
           options={choices}
           value={tool.choice}
           disabled={busy}
-          soft={tool.state === 'absent' || paused}
+          soft={paused}
           label={t('dk.choice', { name: tool.name })}
           labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
           onChange={onChoice}
@@ -262,9 +352,54 @@ function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: To
   )
 }
 
+/** The address, the key and the header for a tool Evokai does not connect by itself. */
+function OtherTools({ onClose }: { onClose: () => void }) {
+  const load = useLoad(() => consoleJson<DesktopDoors>('GET', `${PATH}/doors`), [])
+  const [keyed, setKeyed] = useState(false)
+  return (
+    <Modal label={t('dk.other.title')} onClose={onClose} cls="dlg gwrdlg">
+      <h2>{t('dk.other.title')}</h2>
+      <p>{t('dk.other.sub')}</p>
+      <Loads load={load} what={t('dk.other.title')}>
+        {(d) => (
+          <>
+            <Seg options={['header', 'address'] as const} value={keyed ? 'address' : 'header'} label={t('dk.other.how')} labels={{ header: t('dk.other.header'), address: t('dk.other.address') }} onChange={(x) => setKeyed(x === 'address')} />
+            <p class="hint" style="margin-top:10px">
+              {keyed ? t('dk.other.addressHint') : t('dk.other.headerHint')}
+            </p>
+            <ul class="dkdoors">
+              {DOORS.map((x) => (
+                <Copied key={x.provider} name={x.name} text={(keyed ? d.keyed : d.base) + x.path} secret={keyed ? d.key : undefined} />
+              ))}
+              {keyed ? null : <Copied name={t('dk.other.extra')} text={`x-evokai-key: ${d.key}`} secret={d.key} />}
+            </ul>
+            <p class="hint">{t('dk.other.limits')}</p>
+          </>
+        )}
+      </Loads>
+      <div class="acts">
+        <Btn onClick={onClose}>{t('common.close')}</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+/** A line to copy; the key in it is not written on the screen. */
+function Copied({ name, text, secret }: { name: string; text: string; secret?: string }) {
+  return (
+    <li>
+      <b>{name}</b>
+      <code>{secret ? text.replace(secret, '••••••') : text}</code>
+      <Btn sm check label={t('dk.other.copy', { name })} onClick={async () => toast((await copy(text)) ? t('gw.copied') : t('common.copyByHand'), name, null)}>
+        {t('common.copy')}
+      </Btn>
+    </li>
+  )
+}
+
 function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
-  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep }
+  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep, notice: hide.notice }
   const save = (patch: Partial<typeof now>) => void put({ ...now, ...patch })
   const m = hide.model
   const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
@@ -329,6 +464,9 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
         </>
       ) : null}
+      <Field label={t('dk.notice')} hint={t(`dk.notice.d.${hide.notice}`)}>
+        <Seg options={NOTICES} value={hide.notice} disabled={busy} label={t('dk.notice')} labels={{ off: t('dk.notice.off'), mark: t('dk.notice.mark'), full: t('dk.notice.full') }} onChange={(notice) => save({ notice })} />
+      </Field>
     </Panel>
   )
 }
@@ -436,6 +574,9 @@ export function DesktopActivityPage() {
   )
 }
 
+const ROW_TEXT = { blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
+const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
+
 const why = (control: string | null): string => (control && has(`dk.why.${control}`) ? t(`dk.why.${control}` as TextKey) : t('dk.why.other'))
 
 function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<void> }) {
@@ -454,7 +595,7 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
     <div class="grid">
       <Panel>
         <dl class="dktotals">
-          {(['requests', 'hidden', 'blocked'] as const).map((k) => (
+          {(['requests', 'hidden', 'blocked', ...(a.totals.stopped ? (['stopped'] as const) : [])] as const).map((k) => (
             <div key={k}>
               <dt>{t(`dk.act.${k}`)}</dt>
               <dd>
@@ -495,7 +636,7 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
               <tbody>
                 {a.byTool.map((x) => (
                   <tr key={x.tool}>
-                    <td>{x.name}</td>
+                    <td>{toolName(x.tool, x.name)}</td>
                     <td class="r">{num(x.requests)}</td>
                     <td class="r">{num(x.hidden)}</td>
                     <td class="r">{num(x.blocked)}</td>
@@ -521,18 +662,18 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
                 {a.recent.map((x, i) => (
                   <tr key={`${x.at}${i}`}>
                     <td title={clock(x.at)}>{ago(x.at)}</td>
-                    <td>{x.name}</td>
+                    <td>{toolName(x.tool, x.name)}</td>
                     <td>
-                      {x.kind === 'blocked' ? (
-                        <Tag tone="bad" dot>
-                          {t('dk.act.rowBlocked', { why: why(x.control) })}
-                        </Tag>
-                      ) : (
+                      {x.kind === 'hidden' ? (
                         t('dk.act.rowHidden', {
                           what: Object.entries(x.types)
                             .map(([k, n]) => `${typeName(k)} (${num(n)})`)
                             .join(', '),
                         })
+                      ) : (
+                        <Tag tone={ROW_TONE[x.kind]} dot>
+                          {t(ROW_TEXT[x.kind], { why: why(x.control) })}
+                        </Tag>
                       )}
                     </td>
                   </tr>
