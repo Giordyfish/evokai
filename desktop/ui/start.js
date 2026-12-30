@@ -2,17 +2,17 @@
 const TEXT = {
   en: {
     starting: 'Getting ready. The first time takes a little longer.',
-    failed: 'Evokai did not start',
+    failed: 'Evokai Desktop did not start',
     sub: 'Your AI tools are back to how they were and work as usual, without protection.',
-    running: 'Evokai is already running, started from a terminal.',
+    running: 'Evokai Desktop is already running, started from a terminal.',
     again: 'Try again',
     logs: 'Open the logs',
   },
   it: {
     starting: 'Mi preparo. La prima volta ci vuole un po\' di più.',
-    failed: 'Evokai non è partito',
+    failed: 'Evokai Desktop non è partito',
     sub: 'I tuoi strumenti di IA sono tornati com\'erano e funzionano come sempre, senza protezione.',
-    running: 'Evokai è già in funzione, avviato da un terminale.',
+    running: 'Evokai Desktop è già in funzione, avviato da un terminale.',
     again: 'Riprova',
     logs: 'Apri i registri',
   },
@@ -34,6 +34,6 @@ if (why !== null) {
 at('again').addEventListener('click', () => {
   at('actions').hidden = true
   at('why').hidden = true
-  at('title').textContent = 'Evokai'
+  at('title').textContent = 'Evokai Desktop'
   at('line').textContent = say.starting
 })

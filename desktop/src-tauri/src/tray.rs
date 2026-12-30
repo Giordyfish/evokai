@@ -9,7 +9,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::program::{Program, asked, engine_say, quit};
+use crate::program::{NAME, Program, asked, engine_say, quit};
 use crate::text::t;
 use crate::window;
 
@@ -60,7 +60,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &item("status", &line, false)?,
             &rule()?,
-            &item("open", t("Open Evokai", "Apri Evokai"), true)?,
+            &item("open", t("Open Evokai Desktop", "Apri Evokai Desktop"), true)?,
             &item("browser", t("Open in the browser", "Apri nel browser"), ready)?,
         ],
     )?;
@@ -117,7 +117,7 @@ fn chosen(app: &AppHandle, event: &MenuEvent) {
 /// Add the icon. A desktop without a place for it (GNOME alone) still has the window, which has everything.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(ID)
-        .tooltip("Evokai")
+        .tooltip(NAME)
         .menu(&menu(app)?)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| chosen(app, &event))
@@ -143,6 +143,6 @@ pub fn refresh(app: &AppHandle) {
         }
         let (line, _, paused, _) = status(&handle);
         let _ = tray.set_icon(icon(paused));
-        let _ = tray.set_tooltip(Some(format!("Evokai: {line}")));
+        let _ = tray.set_tooltip(Some(format!("{NAME}: {line}")));
     });
 }

@@ -5,7 +5,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::program::{Program, engine_say, supervise};
+use crate::program::{NAME, Program, engine_say, supervise};
 use crate::text::language;
 
 fn ours(url: &Url) -> bool {
@@ -23,8 +23,8 @@ fn outside(app: &AppHandle, url: &Url) {
 pub fn create(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let (going, opening) = (app.clone(), app.clone());
     let start = format!("index.html#{}", language());
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App(start.into()))
-        .title("Evokai")
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(start.into()))
+        .title(NAME)
         .inner_size(1180.0, 800.0)
         .min_inner_size(380.0, 480.0)
         .center()
@@ -50,7 +50,10 @@ pub fn create(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
             outside(&opening, &url);
             NewWindowResponse::Deny
         })
-        .build()
+        .build()?;
+    #[cfg(target_os = "linux")]
+    crate::page::watch(&window);
+    Ok(window)
 }
 
 /// The service answered: the window goes in.
@@ -73,6 +76,8 @@ pub fn show(app: &AppHandle) {
     if signed_out {
         engine_say(app, &json!({"do": "link"}));
     }
+    #[cfg(target_os = "linux")]
+    crate::page::retry(app);
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

@@ -15,6 +15,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   asks, once, also where *Install by themselves* had been chosen by hand.
 - A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
   Computers with 0.22 or older still update by themselves until they have the new version.
+- Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.
+
+### Fixed
+
+- Evokai Desktop on Linux: the window stayed empty until the program was quit, also when it was opened again, once the
+  process that draws its page had ended. The page now comes back by itself. If it keeps ending, the window says so, with
+  *Try again* and *Open in the browser*.
 
 ## [0.22.0] - 2026-12-30
 

@@ -2,7 +2,8 @@
 """Start the program that was just built, on throwaway settings, and quit it: what a person does, without a person.
 
 Linux: the AppImage, on a virtual screen. Windows: the installer, silent, then what it installed. macOS: the app.
-The service must be unpacked, connect Claude Code, and leave its settings as they were when the program quits.
+The service must be unpacked, connect Claude Code, and leave its settings as they were when the program quits. On Linux
+the window must also come back when the process that draws its page ends.
 Standard library only.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +31,35 @@ def program() -> list[str]:
         app = next((BUNDLE / "macos").glob("*.app"))
         return [str(app / "Contents" / "MacOS" / "evokai-desktop")]
     return [str(next((BUNDLE / "appimage").glob("*.AppImage")))]
+
+
+def pages(program: int) -> set[int]:
+    """The processes that draw the window's page (Linux), among those the program started."""
+    parents: dict[int, tuple[int, str]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            pid, rest = stat.read_text().split(" (", 1)
+        except OSError:
+            continue  # it ended meanwhile
+        name, after = rest.rsplit(") ", 1)
+        parents[int(pid)] = (int(after.split()[1]), name)
+    found = set()
+    for pid, (parent, name) in parents.items():
+        while parent > 1 and parent != program:
+            parent = parents.get(parent, (0, ""))[0]
+        if parent == program and name.startswith("WebKitWebProc"):
+            found.add(pid)
+    return found
+
+
+def page_comes_back(program: int) -> None:
+    until("the window has no page", lambda: pages(program), 30)
+    time.sleep(3)  # the start page gives way to the console, in a process of its own
+    ended = pages(program)
+    for pid in ended:
+        os.kill(pid, signal.SIGKILL)
+    until("the window's page did not come back", lambda: pages(program) - ended, 20)
+    print("the window's page ended and came back")
 
 
 def until(what: str, true: object, seconds: float) -> None:
@@ -84,6 +115,8 @@ def main() -> int:
                 time.sleep(4)
                 if tool := shutil.which("import"):
                     subprocess.run([tool, "-window", "root", picture], check=False)
+            if sys.platform.startswith("linux"):
+                page_comes_back(running.pid)
             time.sleep(2)
             subprocess.run([*command, "--quit"], env=env, check=False, timeout=60)
             until("the program is still running", lambda: running.poll() is not None, 40)

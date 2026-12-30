@@ -951,6 +951,7 @@ dependencies = [
 name = "evokai-desktop"
 version = "0.22.0"
 dependencies = [
+ "gtk",
  "serde",
  "serde_json",
  "sys-locale",
@@ -963,6 +964,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "url",
+ "webkit2gtk",
  "zstd",
 ]
 
