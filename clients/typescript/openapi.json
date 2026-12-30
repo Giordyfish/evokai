@@ -2820,8 +2820,8 @@
             "type": "boolean"
           },
           "version": {
-            "default": "latest",
-            "pattern": "^(latest|hold|\\d{1,4}\\.\\d{1,4}\\.\\d{1,4})$",
+            "default": "person",
+            "pattern": "^(person|latest|hold|\\d{1,4}\\.\\d{1,4}\\.\\d{1,4})$",
             "title": "Version",
             "type": "string"
           }

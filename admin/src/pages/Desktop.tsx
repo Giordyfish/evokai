@@ -16,6 +16,7 @@ import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
+import { proposes } from '../updates'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
@@ -792,6 +793,86 @@ function updateLine(p: DesktopProgram): string {
   return t('dk.up.none')
 }
 
+const LATER = 'evk-update-later'
+
+/** The version the person said «not now» to: not proposed again, the next one is. */
+function later(): string {
+  try {
+    return localStorage.getItem(LATER) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** On every page: there is a new version, the person says whether to install it. */
+export function UpdateNotice() {
+  const [p, setP] = useState<DesktopProgram | null>(null)
+  const [put, setPut] = useState(later)
+  const [always, setAlways] = useState(false)
+  const [asked, setAsked] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const working = asked && ['checking', 'downloading', 'installing'].includes(p?.update.state ?? '')
+  useEffect(() => {
+    const look = () => !document.hidden && void consoleJson<DesktopProgram>('GET', `${PATH}/program`).then(setP, () => undefined)
+    look()
+    const id = setInterval(look, asked ? 700 : 30_000)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [asked])
+  if (!p || !(working || asked || proposes(p, put))) return null
+  const version = p.update.version ?? ''
+  const install = async () => {
+    setError(null)
+    setAsked(true)
+    try {
+      if (always) await consoleJson('PUT', `${PATH}/program`, { updates: 'auto' })
+      setP(await consoleJson<DesktopProgram>('POST', `${PATH}/program/update`))
+    } catch (e) {
+      setAsked(false)
+      setError(describe(e))
+    }
+  }
+  const notNow = () => {
+    try {
+      localStorage.setItem(LATER, version)
+    } catch {
+      /* storage blocked: proposed again at the next start */
+    }
+    setPut(version)
+    setAsked(false)
+  }
+  const failed = error ?? (p.update.state === 'available' ? p.update.error : undefined)
+  const going = asked && !failed
+  return (
+    <section class="tour-invite dkup" aria-label={t('dk.up.title')}>
+      <Icon name="download" />
+      <div>
+        <b role="status">{going ? updateLine(p) : t('dk.up.available', { version })}</b>
+        <p>{failed ? failed : t('dk.up.noticeHint')}</p>
+        {going ? null : (
+          <label class="check">
+            <input type="checkbox" checked={always} onChange={(e) => setAlways(e.currentTarget.checked)} /> {t('dk.up.always')}
+          </label>
+        )}
+        {p.update.state === 'downloading' ? <Bar value={p.update.size ? ((p.update.done ?? 0) / p.update.size) * 100 : 0} /> : null}
+      </div>
+      {going ? null : (
+        <span class="x">
+          <Btn sm kind="pri" onClick={() => void install()}>
+            {t('dk.up.now')}
+          </Btn>
+          <Btn sm kind="ghost" onClick={notNow}>
+            {t('dk.up.later')}
+          </Btn>
+        </span>
+      )}
+    </section>
+  )
+}
+
 function Program({ p, set, company }: { p: DesktopProgram; set: (p: DesktopProgram) => void; company: ComponentChildren }) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -833,8 +914,8 @@ function Program({ p, set, company }: { p: DesktopProgram; set: (p: DesktopProgr
         {!p.window ? null : p.managed ? (
           <p class="hint">{t('dk.up.managed', { company: p.managed })}</p>
         ) : (
-          <Field label={t('dk.up.how')} hint={t(p.updates === 'ask' ? 'dk.up.askHint' : 'dk.up.autoHint')}>
-            <Seg options={['auto', 'ask'] as const} value={p.updates ?? 'auto'} disabled={sending} label={t('dk.up.how')} labels={{ auto: t('dk.up.auto'), ask: t('dk.up.ask') }} onChange={(updates) => void send('PUT', '/program', { updates })} />
+          <Field label={t('dk.up.how')} hint={t(p.updates === 'auto' ? 'dk.up.autoHint' : 'dk.up.askHint')}>
+            <Seg options={['ask', 'auto'] as const} value={p.updates ?? 'ask'} disabled={sending} label={t('dk.up.how')} labels={{ auto: t('dk.up.auto'), ask: t('dk.up.ask') }} onChange={(updates) => void send('PUT', '/program', { updates })} />
           </Field>
         )}
         <p class="hint">{t('dk.up.safe')}</p>

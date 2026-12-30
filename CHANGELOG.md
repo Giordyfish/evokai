@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- Evokai Desktop asks before it installs a new version: a notice with *Update now* and *Not now*, and a box to tick to have
+  them installed by themselves from then on. Until now that was the default, without asking: after this update every computer
+  asks, once, also where *Install by themselves* had been chosen by hand.
+- A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
+  Computers with 0.22 or older still update by themselves until they have the new version.
+
 ## [0.22.0] - 2026-12-30
 
 ### Added

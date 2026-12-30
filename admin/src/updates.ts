@@ -1,5 +1,5 @@
 /** New versions of Evokai: how the console reads what the service says of them. */
-import type { ServerUpdate, UpdatesView } from '@client/core/types'
+import type { DesktopProgram, ServerUpdate, UpdatesView } from '@client/core/types'
 import { has, t } from './i18n'
 
 /** The steps a person sees, in order; `asked` and `finish` are the ends of the first and the last. */
@@ -26,3 +26,7 @@ const known = (key: string, fallback: 'updates.error.internal' | 'updates.reason
 export const errorText = (code: string | null | undefined): string => known(`updates.error.${code ?? ''}`, 'updates.error.internal')
 /** Why the updater cannot install now. */
 export const reasonText = (code: string | null | undefined): string => known(`updates.reason.${code ?? ''}`, 'updates.reason.other')
+
+/** Whether to propose the new version: not when it installs itself, a company decides or the person said «not now». */
+export const proposes = (p: DesktopProgram | null, put: string): boolean =>
+  Boolean(p?.window && !p.managed && p.updates !== 'auto' && p.update.state === 'available' && p.update.version && p.update.version !== put)

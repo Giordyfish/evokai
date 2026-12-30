@@ -157,11 +157,12 @@ This is not legal advice. A company should read its own contract.
 
 ## Updates
 
-The program looks for a new version every six hours, by reading one public file that says nothing about you. By
-default it installs it in a quiet moment (no tool used for ten minutes, the window out of sight); choose *Ask me first*
-to decide yourself. A version is accepted only with Evokai's signature. Your data is copied before the new version
-touches it: if the new version does not start twice, Evokai goes back to the one before, with your data as it was, and
-does not try that version again.
+The program looks for a new version every six hours, by reading one public file that says nothing about you. When there
+is one it tells you and waits: **Update now** or **Not now**. Tick *From now on, install new versions by themselves*
+(or choose it in **Program**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
+sight. A version is accepted only with Evokai's signature. Your data is copied before the new version touches it: if
+the new version does not start twice, Evokai goes back to the one before, with your data as it was, and does not try
+that version again.
 
 A `.deb` or `.rpm` install asks for the administrator's password at each update; the terminal command installs the
 AppImage, which does not.
@@ -188,7 +189,7 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Company name | what the person reads |
 | Pausing | whether the person may pause, or let a tool through |
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
-| Program version | the newest, stay as they are, or a given version |
+| Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
 A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
 change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.

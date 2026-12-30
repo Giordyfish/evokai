@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Remembered {
-    /// `auto`: a new version installs itself in a quiet moment; `ask`: the person says when.
+    /// `ask`: the person says when; `auto`: a new version installs itself in a quiet moment.
     pub updates: String,
+    /// The person chose `updates`. Up to 0.22 `auto` was written without asking: it does not count.
+    pub chose: bool,
     /// The version whose service last worked here.
     pub works: Option<String>,
     /// Versions that did not start: not installed again.
@@ -20,16 +22,18 @@ pub struct Remembered {
 
 impl Default for Remembered {
     fn default() -> Self {
-        Self { updates: "auto".into(), works: None, failed: vec![], welcomed: false }
+        Self { updates: "ask".into(), chose: false, works: None, failed: vec![], welcomed: false }
     }
 }
 
 impl Remembered {
     pub fn read(home: &Path) -> Self {
-        fs::read(home.join("program.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        let mut read: Self =
+            fs::read(home.join("program.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if !read.chose {
+            read.updates = "ask".into();
+        }
+        read
     }
 
     pub fn write(&self, home: &Path) {
@@ -59,4 +63,25 @@ pub fn folder() -> PathBuf {
     return var("XDG_DATA_HOME")
         .unwrap_or_else(|| var("HOME").unwrap_or_default().join(".local/share"))
         .join("evokai-desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_versions_install_themselves_only_when_the_person_said_so() {
+        let home = std::env::temp_dir().join(format!("evokai-state-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        assert_eq!(Remembered::read(&home).updates, "ask");
+        // As written up to 0.22, where nobody was asked; the rest stays.
+        fs::write(home.join("program.json"), r#"{"updates":"auto","works":"0.22.0","welcomed":true}"#).unwrap();
+        let mut old = Remembered::read(&home);
+        assert_eq!((old.updates.as_str(), old.works.as_deref(), old.welcomed), ("ask", Some("0.22.0"), true));
+        old.updates = "auto".into();
+        old.chose = true;
+        old.write(&home);
+        assert_eq!(Remembered::read(&home).updates, "auto");
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

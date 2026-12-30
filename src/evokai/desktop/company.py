@@ -268,7 +268,11 @@ class Company:
     @property
     def desktop(self) -> DesktopRules:
         """What the company decides for this program."""
-        return of_desktops({"desktop": (self.rules or {}).get("desktop")})
+        said = self.rules or {}
+        decided = of_desktops({"desktop": said.get("desktop")})
+        if said.get("updates") == "person":
+            return decided.model_copy(update={"version": "person"})
+        return decided
 
     def deciding(self) -> None:
         """Refuse a choice that is the company's.
