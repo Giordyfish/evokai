@@ -6,28 +6,39 @@
   with ``base_url = "{base}/gw/openai/v1"`` and ``wire_api = "responses"``). A ChatGPT login goes
   to ChatGPT's Codex backend, an API key to the OpenAI API. ``GET .../v1/models`` lists the
   models of that upstream, so Codex's model refresh works.
+- ``POST {base}/gw/openai/v1/chat/completions`` and ``.../gw/mistral/v1/chat/completions``: chat
+  completions, with the person's API key.
+- ``POST {base}/gw/google/v1beta/models/{model}:generateContent`` (and ``streamGenerateContent``,
+  ``countTokens``): the Gemini API, with the person's API key.
 
 - ``GET {base}/gw/desktop/rules``, ``POST .../desktop/activity``, ``DELETE .../desktop``: Evokai
   Desktop on the computer of one of the gateway's people (``evokai.gateway.desktops``).
 
-The person's gateway key comes in ``x-evokai-key``; every other header, the query and the body go
+A tool may say which one it is in ``x-evokai-tool``. The person's gateway key comes in
+``x-evokai-key``; every other header, the query and the body go
 to the provider as they came (``evokai.gateway.relay``). Errors are the provider's own shape. These
 routes are not in the OpenAPI document: their contract is the provider's API (``docs/gateway.md``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
+from evokai import audit
 from evokai.core.errors import AppError, Unauthorized
+from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
-from evokai.gateway import desktops
-from evokai.gateway.checks import ANTHROPIC
+from evokai.gateway import desktops, rules, supervisor
+from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
+from evokai.gateway.relay import gemini_error
 from evokai.gateway.service import KEY_HEADER
+from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 
 router = APIRouter(prefix="/gw", include_in_schema=False)
@@ -75,6 +86,83 @@ async def openai_models(request: Request) -> Response:
     return await request.app.state.services.gateway.openai_models(request)
 
 
+@router.post("/openai/v1/chat/completions")
+async def openai_completions(request: Request) -> Response:
+    """The chat completions of a tool that speaks OpenAI's older API.
+
+    Returns:
+        The provider's answer, streamed, or the gateway's refusal.
+    """
+    return await request.app.state.services.gateway.completions(request)
+
+
+@router.post("/mistral/v1/chat/completions")
+async def mistral_completions(request: Request) -> Response:
+    """The chat completions of Mistral's tools and models.
+
+    Returns:
+        The provider's answer, streamed, or the gateway's refusal.
+    """
+    return await request.app.state.services.gateway.relay(request, MISTRAL, "/chat/completions")
+
+
+@router.get("/mistral/v1/models")
+async def mistral_models(request: Request) -> Response:
+    """Mistral's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, MISTRAL, gateway.upstreams[MISTRAL], "/models")
+
+
+@router.get("/anthropic/v1/models")
+async def anthropic_models(request: Request) -> Response:
+    """Anthropic's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, ANTHROPIC, gateway.upstreams[ANTHROPIC], "/v1/models")
+
+
+GEMINI_CALLS = ("generateContent", "streamGenerateContent", "countTokens")
+
+
+@router.post("/google/{version}/models/{call}")
+async def gemini_call(
+    request: Request,
+    version: Annotated[str, Path(pattern=r"^v1(alpha|beta)?$")],
+    call: Annotated[str, Path(pattern=r"^[A-Za-z0-9._-]{1,120}:[A-Za-z]{1,40}$")],
+) -> Response:
+    """A Gemini API call: an answer, streamed or not, or a token count.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    model, _, method = call.partition(":")
+    if method not in GEMINI_CALLS:
+        return gemini_error(404, "not_found", f"Evokai gateway: {method} is not served here.")
+    return await request.app.state.services.gateway.relay(
+        request, GOOGLE, f"/{version}/models/{call}", model=model
+    )
+
+
+@router.get("/google/{version}/models")
+async def gemini_models(
+    request: Request, version: Annotated[str, Path(pattern=r"^v1(alpha|beta)?$")]
+) -> Response:
+    """The Gemini API's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, GOOGLE, gateway.upstreams[GOOGLE], f"/{version}/models")
+
+
 async def _member(request: Request) -> tuple[m.Application, GatewayPerson]:
     """The person whose computer calls, by their gateway key.
 
@@ -85,7 +173,11 @@ async def _member(request: Request) -> tuple[m.Application, GatewayPerson]:
         Unauthorized: No live key, or a gateway that is off: the computer leaves.
     """
     svc = request.app.state.services
-    person = await svc.auth.gateway(request.headers.get(KEY_HEADER, ""))
+    presented = request.headers.get(KEY_HEADER, "")
+    if parse_desktop_key(presented) is None:
+        person = await svc.auth.gateway(presented)
+    else:
+        person = await svc.store.desktops.person(presented)
     gw = await svc.gateway.gateway(person.application_id)
     if gw is None or gw.status != "active":
         raise Unauthorized("This gateway is not active.", code="gateway")
@@ -96,13 +188,114 @@ Member = Annotated[tuple[m.Application, GatewayPerson], Depends(_member)]
 
 
 @router.get("/desktop/rules")
-async def desktop_rules(request: Request, who: Member) -> dict[str, Any]:
+async def desktop_rules(
+    request: Request,
+    who: Member,
+    have: Annotated[str, Query(max_length=64)] = "",
+    wait: Annotated[float, Query(ge=0, le=60)] = 0,
+) -> dict[str, Any]:
     """The rules a person's Evokai Desktop applies on their computer.
 
+    With ``have`` (the revision it applies) and ``wait`` the answer comes when the rules change, or
+    after that many seconds.
+
     Returns:
-        ``evokai.gateway.desktops.rules_for``.
+        ``evokai.gateway.desktops.rules_for``, or ``same: true`` when they did not change.
     """
-    return desktops.rules_for(request.app.state.services, *who)
+    svc = request.app.state.services
+    if not have:
+        return desktops.rules_for(svc, *who)
+
+    async def look() -> dict[str, Any]:
+        return desktops.rules_for(svc, *await _member(request))
+
+    said = await desktops.next_rules(svc, look, have, wait)
+    return {"same": True} if said is None else said
+
+
+@router.get("/desktop")
+async def desktop_here(request: Request) -> dict[str, bool]:
+    """That a computer can join here with its person's work account (public, says nothing else).
+
+    Returns:
+        signIn.
+    """
+    return {"signIn": await request.app.state.data_door.signing()}
+
+
+class Entrance(BaseModel):
+    """What a computer has after its person signed in: the code, and what only it knows."""
+
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=20, max_length=100)
+    verifier: str = Field(min_length=43, max_length=128, pattern=r"^[A-Za-z0-9._~-]+$")
+
+
+@router.post("/desktop/enter")
+async def desktop_enter(body: Entrance, request: Request) -> dict[str, str]:
+    """Give a computer its own key: it opens these desktop routes only, as that person.
+
+    Returns:
+        key.
+
+    Raises:
+        Unauthorized: The code is not good any more, or was made for another computer.
+    """
+    svc = request.app.state.services
+    entered = await svc.store.desktops.enter(svc.shared, body.code, body.verifier)
+    if entered is None:
+        raise Unauthorized("This code is not valid any more.", code="code")
+    key, _ = entered
+    person = await svc.store.desktops.person(key)
+    await audit.record(
+        request, person, "desktop.join", application_id=person.application_id, target="sign-in"
+    )
+    return {"key": key}
+
+
+class Question(BaseModel):
+    """An action a person's computer asks the supervisor about, its data already hidden."""
+
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(max_length=40)
+    text: str = Field(max_length=16_000)
+
+
+@router.post("/desktop/judge")
+async def desktop_judge(body: Question, request: Request, who: Member) -> dict[str, str]:
+    """The supervisor's answer about an action on a computer; the action is not kept.
+
+    Returns:
+        answer.
+
+    Raises:
+        AppError: No supervisor is on for this person, or too many questions in a minute.
+    """
+    svc = request.app.state.services
+    gw, person = who
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:judge:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many questions. Wait a minute.", code="rate_limited", status=429)
+    chosen = supervisor.settings_of(rules.policy(svc.guard, gw, person, body.tool))
+    if chosen is None:
+        raise AppError("No supervisor is on.", code="no_supervisor", status=409)
+    try:
+        async with asyncio.timeout(supervisor.SECONDS):
+            answer = await svc.gateway.ask(
+                gw,
+                person,
+                body.tool,
+                chosen.model or "",
+                supervisor.prompt(chosen, locale_of(gw)),
+                body.text,
+            )
+    except Exception as e:
+        raise AppError(
+            f"The supervisor did not answer: {type(e).__name__}",
+            code="supervisor_unavailable",
+            status=503,
+        ) from e
+    return {"answer": answer}
 
 
 @router.post("/desktop/activity")
@@ -123,6 +316,7 @@ async def desktop_activity(
     if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
     await svc.store.desktops.seen(person, body.state)
+    await svc.store.desktops.used(request.headers.get(KEY_HEADER, ""))
     return {"new": await svc.store.desktops.take(person, body)}
 
 
@@ -135,5 +329,7 @@ async def desktop_left(
     Returns:
         ok.
     """
-    await request.app.state.services.store.desktops.left(who[1], computer)
+    computers = request.app.state.services.store.desktops
+    await computers.left(who[1], computer)
+    await computers.forget(request.headers.get(KEY_HEADER, ""))
     return {"ok": True}

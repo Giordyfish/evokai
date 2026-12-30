@@ -227,6 +227,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _compile(r"[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}"),
         _WORD | frozenset(b".+-"),
         lambda _d, _e: True,
+        valid=lambda v: not pii.nobody(v.decode("utf-8", "replace")),
     ),
     _Detector(
         "digits",

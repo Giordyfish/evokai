@@ -26,13 +26,14 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from evokai.gateway.relay import DESKTOP_HEADER, KEY_HEADER
 
-State = Literal["connected", "disconnected", "other", "unreadable", "absent"]
+State = Literal["connected", "disconnected", "other", "unreadable", "login", "nokey", "absent"]
 """``connected`` to this Evokai, ``disconnected``, set to an address of the person's (``other``),
-a file that does not parse, or a tool that is not on this computer (``absent``)."""
+a file that does not parse, signed in in a way that ignores the address (``login``), with no key
+to use it with (``nokey``), or a tool that is not on this computer (``absent``)."""
 
 _URL = "ANTHROPIC_BASE_URL"
 _HEADERS = "ANTHROPIC_CUSTOM_HEADERS"
@@ -54,7 +55,7 @@ class Door:
     """The person's gateway key."""
 
 
-def _write(path: Path, text: str, backups: Path | None) -> None:
+def write_text(path: Path, text: str, backups: Path | None) -> None:
     """Replace a file in one step, keeping its permissions, after a copy of the original.
 
     A link is followed: the file it points to changes, the link stays.
@@ -84,7 +85,15 @@ def _write(path: Path, text: str, backups: Path | None) -> None:
         raise
 
 
-def _read(path: Path) -> str:
+def read_text(path: Path) -> str:
+    """A settings file, its line breaks as they are.
+
+    Returns:
+        The text; empty when there is no file.
+
+    Raises:
+        ToolError: It cannot be read.
+    """
     try:
         with path.open(encoding="utf-8", newline="") as f:
             return f.read()
@@ -92,6 +101,61 @@ def _read(path: Path) -> str:
         return ""
     except (OSError, UnicodeDecodeError) as e:
         raise ToolError(f"{path} cannot be read ({type(e).__name__})") from e
+
+
+def read_json(path: Path) -> tuple[str, dict[str, Any]]:
+    """A JSON settings file.
+
+    Returns:
+        Its text and what it says; empty when there is no file.
+
+    Raises:
+        ToolError: It cannot be read, or it is not a JSON object.
+    """
+    text = read_text(path)
+    if not text.strip():
+        return text, {}
+    try:
+        data = json.loads(text.removeprefix(_BOM))
+    except ValueError as e:
+        raise ToolError(f"{path} is not valid JSON") from e
+    if not isinstance(data, dict):
+        raise ToolError(f"{path} has an unexpected shape")
+    return text, data
+
+
+def dump_like(before: str, data: dict[str, Any]) -> str:
+    """JSON with the indentation, the line breaks and the ending of the file it replaces.
+
+    Returns:
+        The text.
+    """
+    indent = re.search(r"\n([ \t]+)\"", before)
+    text = json.dumps(data, indent=indent[1] if indent else 2, ensure_ascii=False)
+    if not before or before.endswith("\n"):
+        text += "\n"
+    return text.replace("\n", "\r\n" if "\r\n" in before else "\n")
+
+
+def keep_original(backups: Path | None, name: str, text: str) -> None:
+    """Keep a file as it was before Evokai, spacing included."""
+    if backups is not None:
+        backups.mkdir(parents=True, exist_ok=True)
+        write_text(backups / name, text, None)
+
+
+def original(backups: Path | None, name: str, *same: dict[str, Any]) -> str | None:
+    """The file as it was before Evokai, when it says the same as one of ``same``.
+
+    Returns:
+        Its text, or None (the person changed something since).
+    """
+    if backups is not None:
+        with contextlib.suppress(ToolError):
+            text, was = read_json(backups / name)
+            if text.strip() and was in same:
+                return text
+    return None
 
 
 _ADDRESS = re.compile(r"http://127\.0\.0\.1:\d+/\S*gw/anthropic")
@@ -142,14 +206,8 @@ class ClaudeCode:
         return self.folder.is_dir() or shutil.which("claude") is not None
 
     def _load(self) -> tuple[str, dict[str, Any]]:
-        text = _read(self.path)
-        if not text.strip():
-            return text, {}
-        try:
-            data = json.loads(text.removeprefix(_BOM))
-        except ValueError as e:
-            raise ToolError(f"{self.path} is not valid JSON") from e
-        if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
+        text, data = read_json(self.path)
+        if not isinstance(data.get("env", {}), dict):
             raise ToolError(f"{self.path} has an unexpected shape")
         return text, data
 
@@ -173,15 +231,6 @@ class ClaudeCode:
             return "other"
         return "disconnected" if self.installed() else "absent"
 
-    def _save(self, before: str, data: dict[str, Any], backups: Path | None) -> None:
-        indent = re.search(r"\n([ \t]+)\"", before)
-        space: str | int = indent[1] if indent else 2
-        text = json.dumps(data, indent=space, ensure_ascii=False)
-        newline = "\r\n" if "\r\n" in before else "\n"
-        if not before or before.endswith("\n"):
-            text += "\n"
-        _write(self.path, text.replace("\n", newline), backups)
-
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Point the tool at the gateway.
 
@@ -196,10 +245,9 @@ class ClaudeCode:
         mine = (f"{KEY_HEADER}: {door.key}", f"{DESKTOP_HEADER}: 1")
         env[_HEADERS] = "\n".join([*_others(env.get(_HEADERS)), *mine])
         if data.get("env") != env:
-            if backups is not None and _URL not in (data.get("env") or {}):
-                backups.mkdir(parents=True, exist_ok=True)
-                _write(backups / _ORIGINAL, before, None)
-            self._save(before, {**data, "env": env}, backups)
+            if _URL not in (data.get("env") or {}):
+                keep_original(backups, _ORIGINAL, before)
+            write_text(self.path, dump_like(before, {**data, "env": env}), backups)
 
     def disconnect(self, backups: Path | None = None) -> bool:
         """Take the gateway out of the tool's settings.
@@ -219,27 +267,9 @@ class ClaudeCode:
         data = {**data, "env": env}
         if not env:
             del data["env"]
-        if (original := self._original(backups, data)) is not None:
-            _write(self.path, original, backups)
-        else:
-            self._save(before, data, backups)
+        was = original(backups, _ORIGINAL, data, {**data, "env": {}})
+        write_text(self.path, was or dump_like(before, data), backups)
         return True
-
-    @staticmethod
-    def _original(backups: Path | None, data: dict[str, Any]) -> str | None:
-        """The file as it was before Evokai, when it says the same as ``data``.
-
-        Returns:
-            Its text, spacing included, or None (the person changed something since).
-        """
-        if backups is None:
-            return None
-        with contextlib.suppress(ToolError, ValueError):
-            text = _read(backups / _ORIGINAL)
-            was = json.loads(text.removeprefix(_BOM)) if text.strip() else None
-            if was == data or (isinstance(was, dict) and was == {**data, "env": {}}):
-                return text
-        return None
 
 
 def _others(headers: Any) -> list[str]:
@@ -286,7 +316,7 @@ class Codex:
         return self.folder.is_dir() or shutil.which("codex") is not None
 
     def _load(self) -> tuple[str, dict[str, Any]]:
-        text = _read(self.path)
+        text = read_text(self.path)
         try:
             return text, tomllib.loads(text.removeprefix(_BOM))
         except tomllib.TOMLDecodeError as e:
@@ -360,7 +390,7 @@ class Codex:
         if got != want or _without(after) != text:
             raise ToolError(f"{self.path} cannot be changed safely")
         if mark + after != before:
-            _write(self.path, mark + after, backups)
+            write_text(self.path, mark + after, backups)
 
     def disconnect(self, backups: Path | None = None) -> bool:
         """Take the gateway out of the tool's settings.
@@ -368,11 +398,11 @@ class Codex:
         Returns:
             Whether something was removed.
         """
-        before = _read(self.path)
+        before = read_text(self.path)
         after = _without(before)
         if after == before:
             return False
-        _write(self.path, after, backups)
+        write_text(self.path, after, backups)
         if not after.strip() and not self.path.is_symlink():
             self.path.unlink(missing_ok=True)  # Evokai made it
         return True
@@ -415,7 +445,28 @@ _OURS = re.compile(
 """The lines of the block Evokai adds."""
 
 
-Tool = ClaudeCode | Codex
+class Tool(Protocol):
+    """A tool Evokai Desktop connects."""
+
+    id: str
+    provider: str
+    path: Path
+
+    def installed(self) -> bool:
+        """Whether the tool is on this computer."""
+        ...
+
+    def state(self) -> State:
+        """Where the tool points."""
+        ...
+
+    def connect(self, door: Door, backups: Path | None = None) -> None:
+        """Point the tool at the gateway."""
+        ...
+
+    def disconnect(self, backups: Path | None = None) -> bool:
+        """Take the gateway out of the tool's settings; whether something was removed."""
+        ...
 
 
 def tools(env: Mapping[str, str] | None = None) -> dict[str, Tool]:
@@ -424,4 +475,13 @@ def tools(env: Mapping[str, str] | None = None) -> dict[str, Tool]:
     Returns:
         By id.
     """
-    return {t.id: t for t in (ClaudeCode(env), Codex(env))}
+    from evokai.desktop.more_tools import GeminiCli, OpenCode, Vibe
+
+    every: tuple[Tool, ...] = (
+        ClaudeCode(env),
+        Codex(env),
+        GeminiCli(env),
+        OpenCode(env),
+        Vibe(env),
+    )
+    return {t.id: t for t in every}

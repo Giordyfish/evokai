@@ -569,9 +569,29 @@ class DesktopComputer(Base):
     """``linux``, ``windows`` or ``macos``."""
     state: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
     """What it says of itself: ``paused``, ``chats``, ``tools`` (the protected ones)."""
+    revision: Mapped[str] = mapped_column(sa.String(64), default="", server_default="")
+    """Which rules it applies (``desktops.rules_for``)."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     seen_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (sa.Index("ix_evokai_desktop_computers_key", "key_id"),)
+
+
+class DesktopLogin(Base):
+    """The key of a computer whose person joined with their work account.
+
+    It opens the desktop routes only (``/gw/desktop/*``), as the person of ``key_id`` and while that
+    key is live. The computer has the key; this row its hash.
+    """
+
+    __tablename__ = "evokai_desktop_logins"
+    prefix: Mapped[str] = mapped_column(sa.String(16), primary_key=True)
+    secret_hash: Mapped[str] = mapped_column(sa.String(64))
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    used_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+    """When the computer last sent what happened (None: it has not joined yet, or never did)."""
+    __table_args__ = (sa.Index("ix_evokai_desktop_logins_key", "key_id"),)
 
 
 class DataClient(Base):

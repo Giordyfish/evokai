@@ -705,3 +705,57 @@ async def test_live_local_model() -> None:
     people = [texts[0][a:b] for a, b, k in got.found[0] or [] if k == "person_name"]
     assert people and people[0].startswith("Margaret")
     d.close()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "AWS services via boto3 or botocore",
+        "uploads via S3 and presigned URLs",
+        "caching, signed URLs, DynamoDB",
+        "the AWS SDK for Swift packaged patterns",
+        '{"address": 443, "x": 1}',
+        "address: 0x7ffe10",
+        "Co-Authored-By: A tool <noreply@example.com>",
+        "from No-Reply@example.com",
+    ],
+)
+def test_the_words_of_a_program_are_not_personal_data(text: str) -> None:
+    assert hide(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Via Garibaldi12",
+        "via Garibaldi 12",
+        "signed by Jane Roe",
+        "Signed: Jane Roe",
+        "swift: DEUTDEFF",
+        '{"address": "12 Baker Street"}',
+        "12345+jane@users.noreply.example.com",
+    ],
+)
+def test_what_looks_alike_is_still_hidden(text: str) -> None:
+    assert hide(text) != text
+
+
+def test_the_ids_of_a_coding_tool_are_not_customer_codes() -> None:
+    kind = "customer" + "_code"
+
+    def found(value: str, *, code: bool) -> bool:
+        e = Extras("strong", default_types("strong") | {kind}, frozenset(), code=code)
+        text = f"see {value} again"
+        e.model_found(text, View(text), [(4, 4 + len(value), kind)])
+        return bool(e.find(text))
+
+    for value in (
+        "b1eytkjsq",
+        "toolu_01akmpba4",
+        "5d1f3c2e-0b7a-4c1d-9e2f-aabbccddeeff",
+        "session_id",
+    ):
+        assert not found(value, code=True)
+        assert found(value, code=False)
+    for value in ("C-20418", "AB12345678", "77120045"):
+        assert found(value, code=True)

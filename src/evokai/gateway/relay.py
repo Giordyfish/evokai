@@ -31,6 +31,8 @@ import httpx
 from starlette.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
+from evokai.gateway.tools import KEY_HEADER, TOOL_HEADER
+
 log = logging.getLogger("evokai.gateway")
 
 HOP_BY_HOP = frozenset({
@@ -45,14 +47,13 @@ HOP_BY_HOP = frozenset({
     "transfer-encoding",
     "upgrade",
 })
-KEY_HEADER = "x-evokai-key"
-"""The header that carries a person's gateway key; it never reaches the provider."""
 DESKTOP_HEADER = "x-evokai-desktop"
 """How Evokai Desktop knows its own lines in a tool's settings; it never reaches the provider."""
-REQUEST_DROP = HOP_BY_HOP | {"host", "content-length", KEY_HEADER, DESKTOP_HEADER}
+REQUEST_DROP = HOP_BY_HOP | {"host", "content-length", KEY_HEADER, DESKTOP_HEADER, TOOL_HEADER}
 RESPONSE_DROP = HOP_BY_HOP | {"date", "server"}
 _HTTPX_DEFAULTS = ("accept", "accept-encoding", "user-agent")
 """Headers httpx adds on its own: removed again when the tool did not send them."""
+_TELLS = (b'"usage"', b"message_stop", b"[DONE]", b'"usageMetadata"', b'"finishReason"')
 MAX_JSON_USAGE = 4_000_000
 """Bytes of a JSON (not streamed) answer read for its usage; a longer one is not parsed."""
 
@@ -178,7 +179,7 @@ class Usage:
             if cut is None:
                 break
             event, self._buf = self._buf[: cut[0]], self._buf[cut[1] :]
-            if b'"usage"' in event or b"message_stop" in event or b"[DONE]" in event:
+            if any(mark in event for mark in _TELLS):
                 self._event(event)
         if len(self._buf) > MAX_JSON_USAGE:
             # An event this long carries text, not usage: what is left of it is skipped.
@@ -193,11 +194,14 @@ class Usage:
                 data = json.loads(self._buf)
             except ValueError:
                 return
+            for piece in data if isinstance(data, list) else ():
+                self._gemini(piece)
             if isinstance(data, dict):
+                self._gemini(data)
                 self._usage(data.get("usage"))
                 if isinstance(data.get("response"), dict):
                     self._usage(data["response"].get("usage"))
-        elif self._buf and b'"usage"' in self._buf:
+        elif self._buf and any(mark in self._buf for mark in _TELLS):
             self._event(self._buf)
         self._buf = b""
 
@@ -214,8 +218,10 @@ class Usage:
             return
         if not isinstance(payload, dict):
             return
+        if self._gemini(payload):
+            return
         kind = payload.get("type")
-        if kind is None and str(payload.get("object", "")).startswith("chat.completion"):
+        if kind is None and "choices" in payload:
             self._usage(payload.get("usage"))
             return
         if kind == "message_start" and isinstance(payload.get("message"), dict):
@@ -228,6 +234,29 @@ class Usage:
             self._usage(payload["response"].get("usage"))
             self.complete = True
 
+    def _gemini(self, piece: Any) -> bool:
+        """Take the counts of a Gemini answer, or of a piece of it.
+
+        Returns:
+            Whether it was one.
+        """
+        if self.provider != "google" or not isinstance(piece, dict):
+            return False
+        u = piece.get("usageMetadata")
+        if isinstance(u, dict):
+
+            def num(*names: str) -> int:
+                found = [u.get(n) for n in names]
+                return sum(int(v) for v in found if isinstance(v, int) and v > 0)
+
+            self.input_tokens = num("promptTokenCount", "toolUsePromptTokenCount")
+            self.output_tokens = num("candidatesTokenCount", "thoughtsTokenCount")
+            self.cache_read = num("cachedContentTokenCount")
+        self.complete = self.complete or any(
+            isinstance(c, dict) and c.get("finishReason") for c in piece.get("candidates") or []
+        )
+        return True
+
     def _usage(self, u: Any) -> None:
         """Take the counts a usage object states (later events state the running totals)."""
         if not isinstance(u, dict):
@@ -237,7 +266,7 @@ class Usage:
             return int(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
 
         anthropic_shape = "cache_read_input_tokens" in u or "cache_creation_input_tokens" in u
-        if self.provider in ("openai", "github") and not anthropic_shape:
+        if self.provider in ("openai", "github", "mistral") and not anthropic_shape:
             # Responses (input_tokens) or chat completions (prompt_tokens) usage.
             details = u.get("input_tokens_details") or u.get("prompt_tokens_details")
             cached = num(details.get("cached_tokens")) if isinstance(details, dict) else None
@@ -363,7 +392,11 @@ class Relay(Response):
                 out = self.transform.feed(chunk) if self.transform is not None else chunk
                 if out:
                     await send({"type": "http.response.body", "body": out, "more_body": True})
-            tail = self.transform.finish() if self.transform is not None else b""
+                if self.transform is not None and (out := await self.transform.judged()):
+                    await send({"type": "http.response.body", "body": out, "more_body": True})
+            tail = b""
+            if self.transform is not None:
+                tail = self.transform.finish() + await self.transform.judged()
             await send({"type": "http.response.body", "body": tail, "more_body": False})
         except (httpx.HTTPError, OSError) as e:
             log.info("gateway_stream_ended", extra={"error_type": type(e).__name__})
@@ -394,6 +427,29 @@ def openai_error(
     """
     return JSONResponse(
         {"error": {"message": message, "type": f"{kind}_error", "code": code, "param": None}},
+        status_code=status,
+        headers=headers or None,
+    )
+
+
+_GOOGLE_STATUS = {
+    400: "INVALID_ARGUMENT",
+    401: "UNAUTHENTICATED",
+    403: "PERMISSION_DENIED",
+    404: "NOT_FOUND",
+    429: "RESOURCE_EXHAUSTED",
+}
+
+
+def gemini_error(status: int, kind: str, message: str, **headers: str) -> JSONResponse:  # ruff: ignore[unused-function-argument]
+    """An error in Google's shape, which Gemini's tools show the person.
+
+    Returns:
+        The response.
+    """
+    name = _GOOGLE_STATUS.get(status, "UNAVAILABLE")
+    return JSONResponse(
+        {"error": {"code": status, "message": message, "status": name}},
         status_code=status,
         headers=headers or None,
     )

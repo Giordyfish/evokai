@@ -291,6 +291,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
         app.add_middleware(OwnHost, port=settings.port)
     app.add_middleware(CorrelationMiddleware)
+    if settings.desktop:
+        from evokai.api.hardening import KeyInPath
+
+        app.add_middleware(KeyInPath, base_path=base)
 
     openai_prefix = f"{settings.base_path.rstrip('/')}/v1/openai/"
 

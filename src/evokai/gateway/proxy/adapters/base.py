@@ -143,8 +143,8 @@ class Frame:
     pending: Any = None
     """A model request to record when the server says its answer ended (``ProxyService``)."""
     restore: Any = None
-    """A masked message: (placeholder values, notice) for the server's answers on this
-    WebSocket (``masking.SocketRestore``)."""
+    """A message whose answers are changed: (placeholder values, notice, what reads the actions),
+    for this WebSocket (``masking.SocketRestore``)."""
 
 
 def json_answer(status: int, data: Any, **headers: str) -> Answer:

@@ -8,6 +8,31 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
+### Added
+
+- Evokai Desktop and gateways: the agents' controls for the coding tools. Instructions hidden in what a tool reads, forbidden
+  commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers, each
+  `off`, `monitor` or `enforce`. They are off until you choose them. A stopped action never reaches the tool, and the
+  person reads why. See [What a tool reads, does and answers](docs/gateway.md#what-a-tool-reads-does-and-answers).
+- More AI tools. Evokai Desktop now also connects OpenCode, Gemini CLI and Mistral Vibe by itself, and gives the address
+  and the key to copy for any other tool that lets you change its provider's address (Zed, Cline, Goose, Aider and
+  others). Gateways serve the Gemini API, Mistral and OpenAI's chat completions beside the Claude and Codex doors, with
+  the same masking, controls and counts; the `google` and `mistral` providers are off on a server until you turn them on.
+  They work with an API key: what each tool sends elsewhere is in [The tools](docs/desktop.md#the-tools).
+- Standing instructions added to every conversation of a coding tool.
+- An optional supervisor, off by default: a model reads the actions the controls let through and can only stop them. On a
+  computer it is a local model (Ollama, LM Studio) or a provider with your own API key; on a server, one of its models.
+  It reads with the data hidden. See [The supervisor](docs/gateway.md#the-supervisor).
+- The controls, the instructions and the supervisor, with the limits and the forbidden topics, hold for every tool or for
+  one tool; on a gateway also for one person.
+- Evokai Desktop in a company: a change of the rules on the server reaches the computers at once instead of within five
+  minutes, and the People page says how many already have it. A person joins by signing in with their work account, with
+  no code to copy, and a company can install the program with its server already set. See
+  [In a company](docs/desktop.md#in-a-company). A migration adds one table and one column: run `evokai migrate`.
+- Evokai Desktop says when the company does not allow a tool, or has not enabled its AI provider.
+
 ### Changed
 
 - Evokai Desktop: an answer whose request had hidden data starts with a small `◈ Evokai`, once for each message, instead of
@@ -18,8 +43,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- GitHub Copilot's requests over a WebSocket are refused by the proxy instead of passing unread: the editor asks over
+  HTTP, which is read.
+- A gateway with a data protection profile judged GitHub Copilot as a service of Amazon in Europe. Its place is not
+  known to Evokai, so such a profile now refuses it.
 - Evokai Desktop on Linux, installed from the terminal: the applications menu showed a generic icon instead of Evokai's when
   another program had left an index of the icons. What to do: run the install command again.
+- Personal data: fewer false alarms in programs and technical texts. A library after «via», «signed URLs», a word after
+  «Swift», a bare number called `address`, the ids of tasks and commits, and `noreply@` addresses stay as written.
 - Personal data and secrets: source code is no longer taken for a password. In `connect(password=None)`, `password: str` or
   `password = settings.password` the literal, the type or the expression stays as written, there and in the rest of the
   conversation; real passwords are hidden as before, short and ordinary words included. The names Evokai and Evokai Desktop

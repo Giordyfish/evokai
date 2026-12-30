@@ -29,6 +29,10 @@ PORT = 18787
 FILE = "desktop.json"
 SESSION_SECONDS = 30 * 24 * 3600
 
+UPSTREAMS = tuple(
+    f"gateway_{x}_url" for x in ("anthropic", "openai", "chatgpt", "google", "mistral")
+)
+
 
 def folder(env: Mapping[str, str] | None = None, platform: str = sys.platform) -> Path:
     """The person's Evokai Desktop folder.
@@ -178,9 +182,5 @@ def settings(home: Path, port: int) -> Settings:
     finally:
         os.environ.update(kept)
     # The upstreams are what a test replaces; anything else is the program's.
-    upstreams = {
-        name: kept[key]
-        for name in ("gateway_anthropic_url", "gateway_openai_url", "gateway_chatgpt_url")
-        if (key := f"EVOKAI_{name.upper()}") in kept
-    }
+    upstreams = {name: kept[key] for name in UPSTREAMS if (key := f"EVOKAI_{name.upper()}") in kept}
     return made.model_copy(update=upstreams)

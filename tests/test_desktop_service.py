@@ -162,6 +162,9 @@ async def test_a_first_start_protects_what_is_installed(desk: Desk) -> None:
     assert [(t["id"], t["choice"], t["state"]) for t in view["tools"]] == [
         ("claude_code", "protect", "connected"),
         ("codex", "protect", "connected"),
+        ("gemini_cli", "protect", "absent"),
+        ("opencode", "protect", "absent"),
+        ("vibe", "protect", "absent"),
     ]
     me = (await desk.client.get("/agent/v1/console/modules", headers=desk.operator)).json()
     assert "gateway" in str(me) and "# evokai desktop: begin" in desk.codex.read_text()
@@ -272,10 +275,10 @@ async def test_the_activity_counts_and_never_repeats_a_text(desk: Desk) -> None:
     await desk.ask("hello")
     for _ in range(100):
         a = await desk.get("/activity?days=7")
-        if a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}:
+        if a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1, "stopped": 0}:
             break
         await asyncio.sleep(0.02)
-    assert a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1}
+    assert a["totals"] == {"requests": 2, "hidden": 1, "blocked": 1, "stopped": 0}
     assert len(a["byDay"]) == 7 and a["hidden"] == [{"type": "email", "count": 1}]
     assert a["byTool"][0]["name"] == "Claude Code" and MAIL not in json.dumps(a)
     assert {x["kind"] for x in a["recent"]} == {"hidden", "blocked"}
@@ -432,3 +435,123 @@ def test_the_key_is_given_only_to_this_persons_service(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
     assert got == [None]
+
+
+# The other controls
+
+
+async def test_controls_and_instructions_for_every_tool_or_for_one(desk: Desk) -> None:
+    view = await desk.get("/protection")
+    every = view["rules"]["all"]
+    assert set(every["controls"].values()) == {"off", "monitor"}
+    assert every["controls"]["tools.policy"] == every["controls"]["scope"] == "off"
+    assert view["rules"]["tools"]["codex"] == {}
+
+    view = await desk.put(
+        "/rules/all",
+        {
+            "controls": {"tools.policy": "monitor", "scope": "enforce"},
+            "commands": [" *.env ", "", "*.env", "git push --force*"],
+            "topics": ["project falcon"],
+            "instructions": "Answer briefly.",
+        },
+    )
+    assert view["rules"]["all"]["commands"] == ["*.env", "git push --force*"]
+    assert view["hide"]["level"] == "light", "what is hidden has not changed"
+    await desk.ask("hello")
+    assert b"Answer briefly." in desk.sent[-1].content
+    refused = await desk.ask("tell me about Project Falcon")
+    assert refused.status_code == 451
+
+    own = {"controls": {"scope": "off"}, "instructions": "", "level": "off"}
+    view = await desk.put("/rules/claude_code", own)
+    assert view["rules"]["tools"]["claude_code"] == own
+    assert (await desk.ask(f"project falcon, {MAIL}")).status_code == 200
+    assert b"Answer briefly." not in desk.sent[-1].content
+    assert MAIL.encode() in desk.sent[-1].content
+    # What is left out goes back to what holds for every tool.
+    view = await desk.put("/rules/claude_code", {"instructions": "In French."})
+    assert view["rules"]["tools"]["claude_code"] == {"instructions": "In French."}
+    assert (await desk.ask("project falcon")).status_code == 451
+    await desk.ask(f"hello {MAIL}")
+    assert b"In French." in desk.sent[-1].content and MAIL.encode() not in desk.sent[-1].content
+    assert (await desk.put("/rules/claude_code", {}))["rules"]["tools"]["claude_code"] == {}
+
+
+async def test_a_rule_that_cannot_hold_is_refused(desk: Desk) -> None:
+    assert (await desk.put("/rules/nothing", {}, 400))["error"] == "unknown_tool"
+    assert (await desk.put("/rules/codex", {"level": "strong"}, 400))["error"] == "model_missing"
+    for body in ({"controls": {"memory.write": "enforce"}}, {"controls": {"scope": "maybe"}}):
+        await desk.put("/rules/all", body, 400)
+
+
+async def test_the_supervisors_model_is_local_or_on_the_persons_key(desk: Desk) -> None:
+    calls: list[httpx.Request] = []
+
+    async def models(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.port == 1234:
+            raise httpx.ConnectError("closed")
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "small"}]})
+        if "refused" in (await request.aread()).decode():
+            return httpx.Response(401)
+        text = '{"stop": true, "reason": "It rewrites the history."}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    boss = desk.app.state.desktop.judge
+    boss.client = httpx.AsyncClient(transport=httpx.MockTransport(models))
+    v = await desk.get("/supervisor")
+    assert [(x["id"], x["running"], x["models"]) for x in v["local"]] == [
+        ("ollama", True, ["small"]),
+        ("lmstudio", False, []),
+    ]
+    assert not any(x["key"] for x in v["providers"])
+
+    async def attempt(model: str) -> dict[str, Any]:
+        body = {
+            "supervisor": {"mode": "enforce", "model": model, "rules": "Keep the history."},
+            "command": "git push --force",
+        }
+        path = "/agent/v1/desktop/supervisor/try"
+        return (await desk.client.post(path, headers=desk.operator, json=body)).json()
+
+    assert (await attempt("ollama:small"))["stop"] is True
+    assert "Keep the history." in calls[-1].content.decode()
+    assert calls[-1].url == "http://127.0.0.1:11434/v1/chat/completions"
+    assert await attempt("openai:gpt") == {"error": "key"}
+    v = await desk.put("/supervisor/keys/openai", {"key": " sk-own "})
+    assert [x["id"] for x in v["providers"] if x["key"]] == ["openai"] and "sk-own" not in str(v)
+    assert (await attempt("openai:gpt"))["reason"] == "It rewrites the history."
+    assert calls[-1].headers["authorization"] == "Bearer sk-own"
+    assert await attempt("openai:refused") == {"error": "refused"}
+    assert await attempt("lmstudio:x") == {"error": "offline"}
+    await desk.put("/supervisor/keys/openai", {"key": ""})
+    assert await attempt("openai:gpt") == {"error": "key"}
+    await desk.put("/supervisor/keys/nobody", {"key": "x"}, 400)
+
+    # One tool can have its own, and the way back is to leave it out.
+    all_ = {"supervisor": {"mode": "monitor", "model": "ollama:small"}}
+    v = await desk.put("/rules/all", all_)
+    assert v["rules"]["all"]["supervisor"]["model"] == "ollama:small"
+    v = await desk.put("/rules/codex", {"supervisor": {"mode": "enforce"}})
+    assert v["rules"]["tools"]["codex"] == {"supervisor": {"mode": "enforce"}}
+    v = await desk.put("/rules/codex", {})
+    assert v["rules"]["tools"]["codex"] == {}
+
+
+async def test_the_activity_names_the_supervisor(desk: Desk) -> None:
+    gw = await desk.app.state.desktop.gateway_id()
+    details = {"provider": "anthropic", "surface": "cli"}
+    row = {"application_id": gw, "control": "supervisor", "rule": "stopped", "details": details}
+    row |= {"mode": "enforce", "severity": "medium"}
+    await desk.app.state.services.guard.store_events([
+        {**row, "action": "blocked"},
+        {**row, "action": "logged"},
+    ])
+    a = await desk.get("/activity")
+    assert a["totals"]["stopped"] == 1
+    assert sorted((x["kind"], x["control"]) for x in a["recent"]) == [
+        ("noted", "supervisor"),
+        ("stopped", "supervisor"),
+    ]

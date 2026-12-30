@@ -993,6 +993,15 @@ export type DesktopChoice = 'protect' | 'pass' | 'block'
 /** How much Evokai Desktop hides from the AI providers. */
 export type DesktopLevel = 'off' | 'basic' | 'light' | 'strong'
 /** Evokai Desktop's Protection page (`GET /v1/desktop/protection`). */
+/** How a tool Evokai does not connect by itself is pointed at it by hand. */
+export interface DesktopDoors {
+  /** Each provider's path follows it. */
+  base: string
+  key: string
+  /** The same address for a tool that cannot send headers: it holds the key. */
+  keyed: string
+}
+
 export interface DesktopProtection {
   paused: boolean
   /** When it resumes by itself (seconds since 1970), or null. */
@@ -1001,11 +1010,13 @@ export interface DesktopProtection {
     id: string
     name: string
     choice: DesktopChoice
-    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, or it is not installed. */
-    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'absent'
+    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, its sign-in ignores the address, it has no key yet, or it is not installed. */
+    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'login' | 'nokey' | 'absent'
     /** The settings file Evokai changes. */
     file: string
     problem: string
+    /** What it sends elsewhere whatever its settings say. */
+    notes?: string[]
   }>
   /** Claude, ChatGPT and GitHub Copilot, read on the way out of this computer. */
   chats: {
@@ -1028,14 +1039,24 @@ export interface DesktopProtection {
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
-  /** The company whose rules hold here; `ended`: the name of one that has just let this computer go. */
-  company: DesktopCompany | { ended: string } | null
+  rules: {
+    /** What holds for every tool, everything said. */
+    all: GatewayRules
+    /** What each tool changes. */
+    tools: Record<string, GatewayRules>
+  }
+  /** The company whose rules hold here; else `ended`: the name of one that has just let this computer go, and `invited`: the server of the company it belongs to, as its administrator said. */
+  company: DesktopCompany | { ended?: string; invited?: string } | null
 }
 /** What a tool's requests hide, and whether they go with placeholders (`mask`) or are refused. */
 export interface GatewayHides {
   level: DesktopLevel
   secrets: boolean
   action: 'mask' | 'refuse'
+  /** The other controls that are on. */
+  controls: Record<string, SecurityMode>
+  /** Its mode, when a model is asked about the actions. */
+  supervisor?: 'monitor' | 'enforce' | null
 }
 /** What a gateway decides for the computers with Evokai Desktop that join it. */
 export interface GatewayDesktop {
@@ -1058,7 +1079,17 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   /** When its server last answered. */
   seen: string
   reached: boolean
+  /** A change of the rules arrives at once (an older server is asked every few minutes). */
+  live?: boolean
   hides: Record<string, GatewayHides>
+  /** The tools its rules let through for nobody, or not for this person: the tool, or its provider, is not allowed. */
+  refuses?: Record<string, 'tool' | 'provider'>
+}
+/** Joining with the work account (`GET /v1/desktop/company/sign-in`). */
+export interface DesktopSignIn {
+  state: 'none' | 'waiting' | 'ready' | 'failed'
+  look: DesktopLook | null
+  why: '' | 'company_signin_failed' | 'company_computers'
 }
 /** Who a code is from, before joining (`POST /v1/desktop/company/look`). */
 export interface DesktopLook {
@@ -1075,7 +1106,7 @@ export interface DesktopActivity {
   byDay: Array<DesktopCounts & { day: string }>
   byTool: Array<DesktopCounts & { tool: string; name: string }>
   hidden: Array<{ type: string; count: number }>
-  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked'; control: string | null; types: Record<string, number> }>
+  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked' | 'stopped' | 'cleaned' | 'noted'; control: string | null; types: Record<string, number> }>
 }
 /** Evokai Desktop's Program page (`GET /v1/desktop/program`). */
 export interface DesktopProgram {
@@ -1100,6 +1131,8 @@ export interface DesktopCounts {
   requests: number
   hidden: number
   blocked: number
+  /** Actions of a tool that were stopped. */
+  stopped: number
 }
 /** A module of Evokai: the applications (agents and everything around them) or the gateways of coding tools. */
 export type EvokaiModule = 'applications' | 'gateway'
@@ -1653,7 +1686,7 @@ export interface SecurityEvent {
  * A gateway for coding tools (`/v1/admin/gateways`): Claude Code and Codex with people's own seats, GitHub Copilot
  * through the gateway proxy only.
  */
-export type GatewayProvider = 'anthropic' | 'openai' | 'github'
+export type GatewayProvider = 'anthropic' | 'openai' | 'google' | 'mistral' | 'github'
 export interface Gateway {
   id: string
   slug: string
@@ -1676,6 +1709,8 @@ export interface Gateway {
   blockedTools?: string[]
   /** What holds for one tool, over the gateway's policy. */
   toolRules?: Record<string, GatewayRules>
+  /** What holds for every tool of the gateway, in the words of a rule. */
+  rules?: GatewayRules
   desktop?: GatewayDesktop
 }
 /** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
@@ -1790,6 +1825,35 @@ export interface DesktopData {
 export interface GatewayRules {
   level?: DesktopLevel
   secrets?: boolean
+  /** The other controls a gateway applies, by id. */
+  controls?: Record<string, SecurityMode>
+  topics?: string[]
+  /** Commands and files a tool may not run or touch. */
+  commands?: string[]
+  /** The only addresses a tool's actions may reach. */
+  hosts?: string[]
+  /** The sites the links of an answer may point to. */
+  links?: string[]
+  max_chars?: number
+  requests_per_minute?: number
+  /** Added to every conversation. */
+  instructions?: string
+  supervisor?: GatewaySupervisor
+}
+/** A model asked about the actions the controls cannot decide: it can only stop. */
+export interface GatewaySupervisor {
+  mode?: SecurityMode
+  /** What to stop, in plain words. */
+  rules?: string
+  when?: 'risky' | 'every'
+  /** `provider:model`. */
+  model?: string
+}
+/** The models that can supervise on a computer. */
+export interface DesktopSupervisor {
+  local: Array<{ id: string; name: string; running: boolean; models: string[] }>
+  /** `key`: whether the person's key is kept here. */
+  providers: Array<{ id: string; name: string; key: boolean }>
 }
 export interface GatewayPersonRules extends GatewayRules {
   tools?: Record<string, 'allow' | 'block'>
@@ -1811,7 +1875,16 @@ export interface GatewayPerson {
   /** What their requests hide, tool by tool. */
   hides?: Record<string, GatewayHides & { blocked: boolean }>
   /** Their computers with Evokai Desktop, the last seen first. */
-  computers?: Array<{ version: string; system: string; seenAt: string; paused?: boolean; chats?: boolean; tools?: string[] }>
+  computers?: Array<{
+    version: string
+    system: string
+    seenAt: string
+    paused?: boolean
+    chats?: boolean
+    tools?: string[]
+    /** It applies the rules of now; null: its version does not say. */
+    current?: boolean | null
+  }>
 }
 /** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
 export interface AiUse {

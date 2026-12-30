@@ -9,19 +9,31 @@ import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, Gatewa
 import { describe } from '../api'
 import { ago } from '../format'
 import { gateways } from '../gateway'
-import { t, tn } from '../i18n'
+import { num, t, tn } from '../i18n'
 import { sparkle, toast } from '../magic'
 import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
+import { ownCount } from '../controlRules'
+import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { ServerModel } from './SupervisorModel'
 
-export const TOOLS: ReadonlyArray<{ id: string; name: string; provider: string }> = [
-  { id: 'claude_code', name: 'Claude Code', provider: 'anthropic' },
-  { id: 'claude', name: 'Claude', provider: 'anthropic' },
-  { id: 'codex', name: 'Codex', provider: 'openai' },
-  { id: 'chatgpt', name: 'ChatGPT', provider: 'openai' },
-  { id: 'copilot', name: 'GitHub Copilot', provider: 'github' },
+/** The tools a gateway knows, with the providers each talks to. */
+export const TOOLS: ReadonlyArray<{ id: string; name: string; providers: readonly string[] }> = [
+  { id: 'claude_code', name: 'Claude Code', providers: ['anthropic'] },
+  { id: 'claude', name: 'Claude', providers: ['anthropic'] },
+  { id: 'codex', name: 'Codex', providers: ['openai'] },
+  { id: 'chatgpt', name: 'ChatGPT', providers: ['openai'] },
+  { id: 'gemini_cli', name: 'Gemini CLI', providers: ['google'] },
+  { id: 'vibe', name: 'Mistral Vibe', providers: ['mistral'] },
+  { id: 'opencode', name: 'OpenCode', providers: ['anthropic', 'openai', 'google', 'mistral'] },
+  { id: 'copilot', name: 'GitHub Copilot', providers: ['github'] },
+  { id: 'other', name: '', providers: ['anthropic', 'openai', 'google', 'mistral'] },
 ]
+/** A tool as people read it: the name of a product, or the words for all the others. */
+export const toolName = (id: string, name?: string): string => (id === 'other' ? t('tool.other') : (TOOLS.find((x) => x.id === id)?.name ?? name ?? id))
+/** The tools of a gateway's providers. */
+export const toolsOf = (providers: readonly string[]): ReadonlyArray<{ id: string; name: string }> => TOOLS.filter((x) => x.providers.some((p) => providers.includes(p))).map((x) => ({ id: x.id, name: toolName(x.id) }))
 const LEVELS = ['off', 'basic', 'light', 'strong'] as const
 const levelName = (l: (typeof LEVELS)[number]): string => (l === 'off' ? t('gwr.notHidden') : t(`sec.pii.level.${l}`))
 
@@ -56,12 +68,19 @@ function SecretsPick({ label, value, same, disabled, onChange }: { label: string
   )
 }
 
+/** How many choices a level has besides personal data and secrets. */
+const others = (r: GatewayRules | undefined): number => {
+  const { level: _, secrets: __, ...rest } = r ?? {}
+  return ownCount(rest)
+}
+
 /** The gateway's rules tool by tool. */
 export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
   const isOwner = g.role === 'owner'
   const saved = { rules: g.toolRules ?? {}, blocked: g.blockedTools ?? [] }
   const [rules, setRules] = useState<Record<string, GatewayRules>>(saved.rules)
   const [blocked, setBlocked] = useState<string[]>(saved.blocked)
+  const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const clean = Object.fromEntries(Object.entries(rules).filter(([, r]) => Object.keys(tidy(r)).length))
@@ -113,11 +132,12 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
               <th>{t('gwr.tool')}</th>
               <th>{t('gwr.personal')}</th>
               <th>{t('gwr.secrets')}</th>
+              <th>{t('gwr.others')}</th>
               <th class="r">{t('gwr.allowed')}</th>
             </tr>
           </thead>
           <tbody>
-            {TOOLS.filter((x) => (g.providers as string[]).includes(x.provider)).map((x) => {
+            {toolsOf(g.providers).map((x) => {
               const off = blocked.includes(x.id)
               return (
                 <tr key={x.id}>
@@ -130,6 +150,11 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
                   <td>
                     <SecretsPick label={t('gwr.secretsOf', { name: x.name })} value={rules[x.id]?.secrets} same={t('gwr.asGateway')} disabled={!isOwner || off} onChange={(secrets) => set(x.id, { secrets })} />
                   </td>
+                  <td>
+                    <Btn sm disabled={off} label={t('gwr.othersOf', { name: x.name })} onClick={() => setOpen(x.id)}>
+                      {others(rules[x.id]) ? tn('dk.rules.nHere', others(rules[x.id])) : t('gwr.asGateway')}
+                    </Btn>
+                  </td>
                   <td class="r">
                     <Switch on={!off} disabled={!isOwner} aria={t('gwr.allowedOf', { name: x.name })} onChange={(on) => setBlocked(on ? blocked.filter((b) => b !== x.id) : [...blocked, x.id])} />
                   </td>
@@ -140,6 +165,23 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
         </table>
       </div>
       <p class="hint">{t('gwr.minimums')}</p>
+      {open ? (
+        <Modal label={t('gwr.othersOf', { name: toolName(open) })} onClose={() => setOpen(null)} cls="dlg gwrdlg">
+          <h2>{t('gwr.othersOf', { name: toolName(open) })}</h2>
+          <p class="hint">{t('gwc.sub')}</p>
+          <ControlRules up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
+          <h3>{t('gwr.notes')}</h3>
+          <Instructions up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} />
+          <h3>{t('gwc.sup')}</h3>
+          <p class="hint">{t('gwc.sup.sub')}</p>
+          <Supervisor up={g.rules ?? {}} own={rules[open] ?? {}} from={t('gwr.asGateway')} live disabled={!isOwner} onChange={(next) => setRules({ ...rules, [open]: next })} model={(value, set) => <ServerModel value={value} onChange={set} disabled={!isOwner} />} />
+          <div class="acts">
+            <Btn kind="pri" onClick={() => setOpen(null)}>
+              {t('common.close')}
+            </Btn>
+          </div>
+        </Modal>
+      ) : null}
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>
@@ -239,6 +281,19 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
 }
 
 /** A person's computers, in the People table: the version, and when it was last seen. */
+/** How many computers already apply the rules of now. */
+export function ComputersLine({ people }: { people: GatewayPerson[] }) {
+  const all = people.flatMap((k) => k.computers ?? [])
+  if (!all.length) return null
+  const current = all.filter((x) => x.current).length
+  const mute = all.filter((x) => x.current == null).length
+  return (
+    <p class="hint gwline">
+      {tn('gwr.nCurrent', all.length, { ok: num(current) })} {current + mute < all.length ? t('gwr.notCurrent') : ''} {mute ? tn('gwr.mute', mute) : ''}
+    </p>
+  )
+}
+
 export function Computers({ k }: { k: GatewayPerson }) {
   const [first, ...more] = k.computers ?? []
   if (!first) return <span class="s">-</span>
@@ -246,7 +301,7 @@ export function Computers({ k }: { k: GatewayPerson }) {
   return (
     <>
       <span>
-        {system} {first.version} {first.paused ? <Tag tone="warn">{t('gwr.paused')}</Tag> : null}
+        {system} {first.version} {first.paused ? <Tag tone="warn">{t('gwr.paused')}</Tag> : null} {first.current === false ? <Tag tone="gold">{t('gwr.late')}</Tag> : null}
       </span>
       <div class="s">
         {ago(first.seenAt)}
@@ -302,7 +357,7 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
       </Field>
       <Field label={t('gwr.toolsMay')}>
         <ul class="gwrtools">
-          {TOOLS.filter((x) => (g.providers as string[]).includes(x.provider)).map((x) => (
+          {toolsOf(g.providers).map((x) => (
             <li key={x.id}>
               <span>{x.name}</span>
               <Pick
@@ -319,6 +374,19 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
           ))}
         </ul>
       </Field>
+      <details class="more">
+        <summary>{t('gwc.title')}</summary>
+        <ControlRules up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} />
+      </details>
+      <details class="more">
+        <summary>{t('gwr.notes')}</summary>
+        <Instructions up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} />
+      </details>
+      <details class="more">
+        <summary>{t('gwc.sup')}</summary>
+        <p class="hint">{t('gwc.sup.sub')}</p>
+        <Supervisor up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} model={(value, set) => <ServerModel value={value} onChange={set} />} />
+      </details>
       <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
         <div class="gwrcaps">
           {caps.map((c) => (

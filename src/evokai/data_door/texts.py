@@ -12,6 +12,14 @@ EN = {
     "signin.or": "or",
     "signin.out": "Sign out",
     "signin.as": "Signed in as {name}, group {group}.",
+    "computer.signin": "Sign in to connect Evokai Desktop, on this computer, to your company.",
+    "computer.title": "Connect this computer to {company}?",
+    "computer.lead": "You join as {name}, group {group}.",
+    "computer.note": (
+        "Go on only if you have just pressed Sign in in Evokai Desktop on this computer. Before "
+        "anything changes, the program tells you what the company decides and sees."
+    ),
+    "computer.yes": "Connect this computer",
     "allow.title": "{app} asks to use the company's data",
     "allow.lead": "If you allow it, {app} can use these tools as you, until you remove it.",
     "allow.back": "The sign-in goes back to {host}.",
@@ -82,6 +90,7 @@ EN = {
     "error.client": "The app that sent you here is not known. Connect it again from the app.",
     "error.redirect": "The app asked to go back to an address it did not register.",
     "error.request": "The app sent a request that is not complete. Connect it again from the app.",
+    "error.computer": "Start again from Evokai Desktop, on the page Your company.",
     "error.resource": "The app asked for something that is not on this server.",
     "error.form": "The page was open for too long, or was not opened from here. Go back and retry.",
     "error.many": "Too many attempts. Try again in a few minutes.",
@@ -108,6 +117,14 @@ IT = {
     "signin.or": "oppure",
     "signin.out": "Esci",
     "signin.as": "Accesso come {name}, gruppo {group}.",
+    "computer.signin": "Accedi per collegare Evokai Desktop di questo computer alla tua azienda.",
+    "computer.title": "Collegare questo computer a {company}?",
+    "computer.lead": "Entri come {name}, gruppo {group}.",
+    "computer.note": (
+        "Continua solo se hai appena premuto Accedi in Evokai Desktop su questo computer. Prima "
+        "che cambi qualcosa, il programma ti dice cosa decide e cosa vede l'azienda."
+    ),
+    "computer.yes": "Collega questo computer",
     "allow.title": "{app} chiede di usare i dati aziendali",
     "allow.lead": "Se lo permetti, {app} usa questi strumenti a tuo nome, finché non la rimuovi.",
     "allow.back": "L'accesso torna a {host}.",
@@ -181,6 +198,7 @@ IT = {
     "error.client": "L'app da cui arrivi non è conosciuta. Collegala di nuovo dall'app.",
     "error.redirect": "L'app ha chiesto di tornare a un indirizzo che non ha registrato.",
     "error.request": "L'app ha mandato una richiesta incompleta. Collegala di nuovo dall'app.",
+    "error.computer": "Ricomincia da Evokai Desktop, alla voce La tua azienda.",
     "error.resource": "L'app ha chiesto qualcosa che non è su questo server.",
     "error.form": "La pagina è rimasta aperta troppo, o non è stata aperta da qui. Torna indietro "
     "e riprova.",

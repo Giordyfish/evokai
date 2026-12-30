@@ -67,7 +67,8 @@ def test_no_code_path_uses_provider_side_conversations() -> None:
     offenders = [
         f"{p.relative_to(SRC)}:{i}"
         for p in SRC.rglob("*.py")
-        if p.name != "policy.py"
+        # The gateway forwards the requests of other tools: it reads the field, and never sets it.
+        if p.name != "policy.py" and p.parent.name != "gateway"
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
         if pattern.search(line)
     ]

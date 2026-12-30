@@ -1,5 +1,5 @@
 /** The security policy as the console edits it: modes chosen per control, the rest as JSON settings. */
-import type { SecurityMode, SecurityPiiType, SecurityPolicy } from '@client/core/types'
+import type { GatewaySupervisor, SecurityMode, SecurityPiiType, SecurityPolicy } from '@client/core/types'
 
 export const MODES: readonly SecurityMode[] = ['off', 'monitor', 'enforce'] as const
 /** No choice here: the scope above (or the defaults) decides. */
@@ -105,6 +105,35 @@ export function withGatewayAction(json: string, choice: GatewayAction | typeof U
   if (Object.keys(gw).length) out.gateway = gw
   else delete out.gateway
   return JSON.stringify(out, null, 2)
+}
+
+/** The instructions a gateway adds to every conversation (`gateway.instructions`); valid JSON only. */
+export function instructionsIn(json: string): string {
+  const parsed = (json.trim() ? JSON.parse(json) : {}) as { gateway?: { instructions?: unknown } }
+  const text = parsed.gateway?.instructions
+  return typeof text === 'string' ? text : ''
+}
+
+/** The settings JSON with other instructions (an empty text removes them). */
+export function withInstructions(json: string, text: string): string {
+  const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
+  const { instructions: _, ...rest } = (settings.gateway as Record<string, unknown> | undefined) ?? {}
+  const gateway = text.trim() ? { ...rest, instructions: text } : rest
+  const { gateway: __, ...out } = settings
+  return JSON.stringify(Object.keys(gateway).length ? { ...out, gateway } : out, null, 2)
+}
+
+/** The supervisor of a gateway's policy (`gateway.supervisor`); valid JSON only. */
+export function supervisorIn(json: string): GatewaySupervisor {
+  const parsed = (json.trim() ? JSON.parse(json) : {}) as { gateway?: { supervisor?: GatewaySupervisor } }
+  return parsed.gateway?.supervisor ?? {}
+}
+
+/** The settings JSON with some of the supervisor's fields changed. */
+export function withSupervisor(json: string, patch: GatewaySupervisor): string {
+  const settings = (json.trim() ? JSON.parse(json) : {}) as Record<string, unknown>
+  const gateway = (settings.gateway as Record<string, unknown> | undefined) ?? {}
+  return JSON.stringify({ ...settings, gateway: { ...gateway, supervisor: { ...supervisorIn(json), ...patch } } }, null, 2)
 }
 
 /** How much personal data `pii.model` hides from the model provider (`pii.model.level`). */

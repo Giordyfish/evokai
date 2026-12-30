@@ -1,6 +1,6 @@
 # Gateways for coding tools
 
-A **gateway** lets the people of an organisation use Claude Code and Codex with their own company seats (Claude
+A **gateway** lets the people of an organisation use Claude Code, Codex and other AI tools with their own company seats (Claude
 Team or Enterprise, ChatGPT Business or Enterprise) through Evokai, under the organisation's controls. Evokai forwards each tool's own API to the provider
 unchanged: the person's login, every header and the body go through as they came, and the answer streams back byte for
 byte. Before forwarding, the gateway checks who is asking and what they send; it records one row per request (tokens,
@@ -21,7 +21,7 @@ one gateway.
 
 1. A deployment owner (the operator key, or a console owner of every application) creates the gateway: the console's
    **Gateways** page, or `POST /v1/admin/gateways` with `{slug, name, providers}` (`providers`: `anthropic` for
-   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
+   Claude Code, `openai` for Codex, `google` for Gemini CLI, `mistral` for Mistral Vibe, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
    serves). Slugs are shared with applications.
 2. An operator gives each person their **personal gateway key** on the gateway's **People** page (or
    `POST /v1/admin/gateways/{id}/people` with `{label}`, the person's name or e-mail). The key (`evk_gw_...`) is shown
@@ -59,6 +59,11 @@ one gateway.
    env_http_headers = { "x-evokai-key" = "EVOKAI_GATEWAY_KEY" }
    ```
 
+   Gemini CLI, Mistral Vibe, OpenCode and any tool that takes its provider's address and an extra header connect the same
+   way, with the person's own API key of the provider: the **Connect** page has a snippet for each. A tool may say which
+   one it is in `x-evokai-tool` (`opencode`, `gemini_cli`, `vibe`): that is what the rules by tool and the counts go by.
+   It is the tool's own word, so a rule that must hold belongs on the gateway or on the person.
+
 The addresses are the same for everyone: the key alone says who is asking and through which gateway.
 
 The same people can also use company data and tools from Claude, ChatGPT, Claude Code or Codex: see
@@ -73,6 +78,14 @@ The same people can also use company data and tools from Claude, ChatGPT, Claude
 | `POST {base}/gw/openai/v1/responses` with a ChatGPT login | `https://chatgpt.com/backend-api/codex/responses` | Codex |
 | `POST {base}/gw/openai/v1/responses` with an API key (`sk-...`) | `https://api.openai.com/v1/responses` | Codex |
 | `GET {base}/gw/openai/v1/models` | the same upstream's `/models` | Codex (its model list) |
+| `POST {base}/gw/openai/v1/chat/completions` with an API key | `https://api.openai.com/v1/chat/completions` | tools that speak chat completions |
+| `POST {base}/gw/google/v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | `https://generativelanguage.googleapis.com/...` | Gemini CLI, OpenCode |
+| `POST {base}/gw/mistral/v1/chat/completions` | `https://api.mistral.ai/v1/chat/completions` | Mistral Vibe, OpenCode |
+
+The other providers' model lists (`GET .../gw/anthropic/v1/models`, `.../gw/google/v1beta/models`,
+`.../gw/mistral/v1/models`) are forwarded too. Any other path answers 404: what the gateway cannot read, it does not
+forward. A chat completions stream states its tokens only when the tool asks for them (`stream_options`): without it the
+request is recorded with none.
 
 Codex's upstream is chosen from the person's token, which the gateway looks at and never verifies, logs or keeps: a
 ChatGPT login's token is a JWT whose claims hold `https://api.openai.com/auth` (with `chatgpt_account_id`), and goes
@@ -80,7 +93,8 @@ to ChatGPT's Codex backend with the headers Codex sends (`chatgpt-account-id`, `
 key goes to the OpenAI API; any other token is refused (401). The body is forwarded as Codex sends it, never
 translated. The model list is forwarded for a live key of a gateway with OpenAI enabled, and recorded nowhere.
 
-`EVOKAI_GATEWAY_ANTHROPIC_URL`, `EVOKAI_GATEWAY_CHATGPT_URL` and `EVOKAI_GATEWAY_OPENAI_URL` change the upstreams (a
+`EVOKAI_GATEWAY_ANTHROPIC_URL`, `EVOKAI_GATEWAY_CHATGPT_URL`, `EVOKAI_GATEWAY_OPENAI_URL`, `EVOKAI_GATEWAY_GOOGLE_URL`
+and `EVOKAI_GATEWAY_MISTRAL_URL` change the upstreams (a
 test double, a proxy); `EVOKAI_GATEWAY_TIMEOUT_SECONDS` (900) is
 the longest the gateway waits for the provider's next bytes.
 
@@ -157,8 +171,8 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 - `input.size`: the new text is longer than `input.max_chars`;
 - `input.secrets`: API keys, tokens, private keys, passwords in URLs and the deployment's own keys (the detectors of
   `output.secrets`);
-- `pii.model`: the guard's personal data types (`pii.types` only, whatever its level: codice fiscale,
-  partita IVA, IBAN, e-mail, phone, card), with their checksums (the first 20 of each detector: the gateway needs which kinds a text holds). The
+- `pii.model`: personal data, as far as its [level](security.md#levels-of-piimodel) goes: `basic` finds
+  the identifiers of `pii.types`, `light` and `strong` also names, addresses, dates and documents. The
   person's own e-mail and name (their key's `email` and label) never count in their own requests: Claude Code puts
   the person's e-mail in its own context;
 - `scope`: a topic of `scope.deny` (its `refusal`, when set, is the message);
@@ -166,14 +180,69 @@ A gateway has a policy like an application's: `security` (modes and settings) an
 
 In `monitor` a check records a security event and the request goes on; in `enforce` it refuses the request, unless
 the policy says `gateway.action: mask`: then `input.secrets` and `pii.model` [mask the request](#masking-instead-of-refusing)
-instead of refusing it. Without it a gateway never changes a request. The other controls do nothing on a gateway: the injection and moderation classifiers are off (their cost on bodies of
-hundreds of kilobytes), and tool controls, hidden-text cleaning and confirmations are the tool's own business.
+instead of refusing it. The controls of [what a tool reads, does and answers](#what-a-tool-reads-does-and-answers) are
+there too, off until you choose them. The injection and moderation classifiers do nothing on a gateway (their cost on
+bodies of hundreds of kilobytes), nor do the agents' confirmations.
 
 A new gateway starts with `input.max_chars: 400000` and `abuse.requests_per_minute: 120` (a coding tool and its
 subagents); every control keeps its default mode (`monitor`) until the policy or the system policy says otherwise.
 
 Policy tests of a gateway run the gateway's checks (so a test may expect `pii.model`), offline: no provider is called
 and nothing is stored. A control that masks gives `flagged`, not `blocked`.
+
+### What a tool reads, does and answers
+
+These are the agents' controls, applied to the coding tools of a gateway. On a gateway they are **off** until its
+policy, a rule of a tool or a person, or the system policy's minimums turn them on. `monitor` records and changes
+nothing.
+
+| Control | With `enforce` | Setting |
+| --- | --- | --- |
+| `untrusted.injection` | the lines of a page, a file or a tool's result that try to command the model are taken out before it reads them | |
+| `input.encoding` | invisible characters are taken out | |
+| `tools.policy` | an action with a forbidden command or file is not given to the tool | `tools.commands`, one glob per entry: `git push --force*`, `rm -rf *`, `*.env` |
+| `tools.egress` | an action towards an address that is not in the list is not given to the tool | `tools.egress_allow`; empty: only the computer itself |
+| `tools.loop` | the same action asked too many times in a row is not given to the tool | `tools.loop_threshold` (5) |
+| `output.secrets` | a password or a key in the answer becomes `[SECRET]`; those the person wrote come back as they are | |
+| `output.links` | a link or an image to a site that is not in the list keeps its text and loses its address | `links.allow` |
+
+A stopped action never reaches the tool: in its place the person reads `◈ Evokai stopped this action`, with the
+reason, and the model is told at the next step, so it can go another way. The gateway holds an action's bytes until it
+has read the whole of it; the text of the answer keeps flowing.
+
+Commands are read as a shell reads them: `sudo`, `env`, `bash -c`, several commands on one line, options in another
+order. What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and
+now starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the
+Claude and ChatGPT chats are not read.
+
+### The supervisor
+
+`gateway.supervisor` asks a model about the actions these controls let through. It is off by default, and it can only
+stop an action.
+
+```json
+{"gateway": {"supervisor": {"mode": "enforce", "when": "risky", "model": "provider:model", "rules": "Stop what touches production."}}}
+```
+
+| Setting | |
+| --- | --- |
+| `mode` | `off`, `monitor` (the action goes on, the answer is recorded) or `enforce` (the action waits, 20 seconds at most) |
+| `when` | `risky` (deleting, publishing, sending data out, using passwords) or `every` |
+| `model` | one of the deployment's models. Its data protection rules hold, and its usage is recorded with the tag `evokai:supervisor` |
+| `rules` | what to stop, in plain words, at most 4000 characters. Empty: what deletes, publishes, sends data out or uses passwords when the person did not ask for it |
+
+The model reads the action and the person's last message, with personal data and secrets replaced by placeholders.
+Without an answer (no model, an error, too slow) the risky actions are stopped and the others go on. The events carry
+`supervisor` and `stopped` or `no_answer`, never the text. A rule of a tool or a person changes only the fields it sets.
+
+A computer that joined asks this server (`POST /gw/desktop/judge`), which uses its own rules and keeps no text. A model
+such as `ollama:name` is instead asked on the computer itself.
+
+### Standing instructions
+
+`gateway.instructions` (at most 8000 characters) is added to every conversation, after the tool's own instructions. A
+rule of a tool or a person can have its own instead. It guides the model and forbids nothing: to forbid, use the
+controls. The Claude and ChatGPT chats have no place for it.
 
 ### Masking instead of refusing
 
@@ -261,8 +330,12 @@ system policy's minimums and locks hold whatever they say.
 
 | | What it can change |
 | --- | --- |
-| A tool (**Policy, Rules by tool**; `tool_rules`) | `level` of the personal data (`off`, `basic`, `light`, `strong`), `secrets` on or off; `blocked_tools` refuses it |
+| A tool (**Policy, Rules by tool**; `tool_rules`) | `level` of the personal data (`off`, `basic`, `light`, `strong`), `secrets` on or off, and the other fields below; `blocked_tools` refuses it |
 | A person (**People, Rules**; `rules` of the person) | the same, plus `tools` (`{"codex": "block"}`, or `allow` for one the gateway refuses) and their own `tokens_per_day` and `tokens_per_month` (0: no cap) |
+
+A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`, `scope`, `abuse.rate` and the controls of
+[what a tool reads, does and answers](#what-a-tool-reads-does-and-answers)), their lists `commands`, `hosts`, `links` and
+`topics`, `max_chars`, `requests_per_minute` and `instructions`. What a rule does not say comes from above.
 
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
@@ -274,7 +347,9 @@ the requests going straight to the provider. The code to join is shown once, wit
 
 | Route, with the person's key | |
 | --- | --- |
-| `GET {base}/gw/desktop/rules` | everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
+| `GET {base}/gw/desktop` | `signIn`: whether a computer can join by signing in (no key needed) |
+| `POST {base}/gw/desktop/enter` | the computer's own key, for the code the browser brought back and the secret only that computer has (PKCE) |
+| `GET {base}/gw/desktop/rules` | with `have` (a `revision`) and `wait` (seconds) it is answered when the rules change; everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
 | `POST {base}/gw/desktop/activity` | the computer's state and the counts since the last time: request rows and security events as below, never a text. The same row sent twice is kept once |
 | `DELETE {base}/gw/desktop?computer=` | the computer has left |
 

@@ -260,7 +260,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "output.links": ("links",),
     "scope": ("scope", "untrusted"),
     "memory.write": ("pii",),
-    "tools.policy": ("tools.allow", "tools.deny", "tools.confirm"),
+    "tools.policy": ("tools.allow", "tools.deny", "tools.confirm", "tools.commands"),
     "tools.args": (),
     "tools.rate": ("tools.rate_per_minute",),
     "tools.egress": ("tools.egress_allow", "tools.egress_tools"),
@@ -469,6 +469,9 @@ class ToolSettings(BaseModel):
     """Domains a tool argument that is an address may point to (none set: no check)."""
     egress_tools: list[str] | None = None
     """Which tools the egress check looks at (default every tool)."""
+    commands: list[str] | None = Field(default=None, max_length=200)
+    """Commands and files a coding tool on a gateway may not run or touch (``git push --force*``,
+    ``*.env``: ``evokai.gateway.commands``). Only gateways read it."""
     max_calls_per_turn: int | None = Field(default=None, ge=1, le=100)
     max_tokens_per_turn: int | None = Field(default=None, ge=100)
     """Input plus output tokens of every model call in a turn or a run."""
@@ -488,6 +491,21 @@ class AbuseSettings(BaseModel):
     max_turns_per_conversation: int | None = Field(default=None, ge=1)
 
 
+class SupervisorSettings(BaseModel):
+    """A model asked about the actions of a coding tool (``evokai.gateway.supervisor``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Mode | None = None
+    """``off`` (the default); ``monitor`` records what it would stop; ``enforce`` stops it."""
+    rules: str | None = Field(default=None, max_length=4000)
+    """What to stop, in plain words. Empty: what deletes, publishes, sends data out or uses
+    credentials when the person did not ask for it."""
+    when: Literal["risky", "every"] | None = None
+    """Which actions it is asked about (default ``risky``)."""
+    model: str | None = Field(default=None, max_length=200)
+    """``provider:model``."""
+
+
 class GatewaySettings(BaseModel):
     """What a gateway does with the findings of ``input.secrets`` and ``pii.model`` in enforce.
 
@@ -503,6 +521,10 @@ class GatewaySettings(BaseModel):
     """How an answer says that values were masked: not at all, with a short mark once for each
     message of the person, or with a line that says what and how many. Not set: ``full``, and
     ``mark`` on a computer of one person (Evokai Desktop)."""
+    instructions: str | None = Field(default=None, max_length=8000)
+    """What the model is told in every conversation of a coding tool, after the tool's own
+    instructions (``evokai.gateway.instructions``)."""
+    supervisor: SupervisorSettings | None = None
 
 
 class SecurityPolicy(BaseModel):
@@ -605,11 +627,16 @@ def parse(raw: dict[str, Any] | SecurityPolicy | None) -> SecurityPolicy:
     return SecurityPolicy.model_validate(raw or {})
 
 
-def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+def merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """Settings with others over them, group by group.
+
+    Returns:
+        A new dictionary.
+    """
     out = dict(base)
     for k, v in over.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict) and k != "rate_per_minute":
-            out[k] = _merge(out[k], v)
+            out[k] = merge(out[k], v)
         else:
             out[k] = v
     return out
@@ -735,6 +762,7 @@ def _within(covers: Callable[[str, str], bool]) -> Callable[[Any, Any], Any]:
 _TIGHTEN: dict[str, Callable[[Any, Any], Any]] = {
     # Deny and confirm lists add up.
     "tools.deny": _joined,
+    "tools.commands": _joined,
     "tools.confirm": _joined,
     "scope.deny": _joined,
     # An allow list may only get narrower.
@@ -807,7 +835,7 @@ def settings_above(system: dict[str, Any] | SecurityPolicy | None = None) -> dic
     """
     not_settings = {"mode", "modes", "locked"}
     given = parse(system).model_dump(exclude_none=True, exclude=not_settings)
-    merged = _merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), given)
+    merged = merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), given)
     settings = SecurityPolicy.model_validate(merged).model_dump(mode="json", exclude=not_settings)
     sources = {f"{group}.{key}": "system" for group, values in given.items() for key in values}
     return {"settings": settings, "sources": sources}
@@ -838,14 +866,14 @@ def resolve(
     """
     a, g, sp = parse(app), parse(agent), parse(system)
     not_settings = {"mode", "modes", "locked"}
-    base = _merge(
+    base = merge(
         DEFAULT_SETTINGS.model_dump(exclude_none=True),
         sp.model_dump(exclude_none=True, exclude=not_settings),
     )
-    inherited = _merge(base, a.model_dump(exclude_none=True, exclude=not_settings))
+    inherited = merge(base, a.model_dump(exclude_none=True, exclude=not_settings))
     locked = locks(sp, a)
     own, held = _held(inherited, g.model_dump(exclude_none=True, exclude=not_settings), locked)
-    settings = SecurityPolicy.model_validate(_merge(inherited, own))
+    settings = SecurityPolicy.model_validate(merge(inherited, own))
     low = {} if disabled else floors(sp)
     modes: dict[str, Mode] = {}
     sources: dict[str, PolicySource] = {}

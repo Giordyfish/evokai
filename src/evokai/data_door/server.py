@@ -268,6 +268,14 @@ class DataDoor:
             self._open.set("open", hit)
         return hit
 
+    async def signing(self) -> bool:
+        """Whether a person's computer can join from these pages, whatever the door shares.
+
+        Returns:
+            True when it can.
+        """
+        return self.browser and await modules.is_enabled(self.services, modules.GATEWAY)
+
     def changed(self) -> None:
         """Look again at what is shared, after a change on this instance."""
         self._open.clear()

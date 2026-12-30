@@ -33,12 +33,14 @@ It needs about 730 MB on disk and 300 MB of memory, more while the window is ope
 
 ## What it does
 
-When it starts it finds Claude Code and Codex on the computer and connects them by itself. Close and reopen the
+When it starts it finds the coding tools on the computer (Claude Code, Codex, Gemini CLI, Mistral Vibe, OpenCode) and
+connects them by itself. Close and reopen the
 sessions already open: the tools read their settings when they start. From then on:
 
 - **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
   hidden, and a box where you can try a sentence and see what an AI would read.
-- **Activity** shows how many requests went through, and how many values of which kind were hidden. Only counts are
+- **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
+  stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
 - **Program** is where updates, starting with the computer and your company are.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
@@ -46,6 +48,27 @@ sessions already open: the tools read their settings when they start. From then 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
 lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
 were, and so does removing the program. If Evokai stops by accident, it starts again by itself.
+
+### The tools
+
+| Tool | How it is signed in | |
+| --- | --- | --- |
+| Claude Code | any way | connected by itself |
+| Codex | ChatGPT or an API key | connected by itself |
+| OpenCode | API keys of Anthropic, OpenAI, Google, Mistral | connected by itself; with a ChatGPT sign-in it goes straight to OpenAI whatever its settings say |
+| Gemini CLI | a Gemini API key | connected by itself; with a Google account it goes straight to Google |
+| Mistral Vibe | a Mistral API key | connected by itself; its web search and account services still go straight to Mistral |
+| Claude, ChatGPT, GitHub Copilot | their own accounts | a separate switch: see [below](#claude-chatgpt-and-github-copilot) |
+| Zed, Cline, Kilo Code, Goose, Crush, Aider, Qwen Code, Factory Droid and others | an API key | by hand: *Protection, Another tool?* gives the address and the key to copy |
+
+Gemini CLI reads one `.env` file. In a project that has its own (`.env` or `.gemini/.env`), it does not see the address
+Evokai wrote in yours and goes straight to Google: copy the two lines there, or keep that project's key elsewhere.
+
+A tool that cannot send an extra header can carry the key in the address. That address works on this computer only and is
+never written in Evokai's logs; treat it as a password all the same.
+
+Not possible today: Cursor, Windsurf, Amp and Kiro (they talk to their own servers), Microsoft 365 Copilot, and the sites of
+Gemini, Le Chat and Grok.
 
 ### What is hidden
 
@@ -64,6 +87,37 @@ answer and in the commands and files the tool writes. How it works, and what it 
 An answer whose request had hidden data starts with a small `◈ Evokai`, once for each message you write. *Mark in the
 answers* turns it off, or into a line that says what was hidden and how many. The mark is never sent to the AI.
 
+### Other controls and your instructions
+
+*Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
+forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
+how much text at once. Each one is `off`, `monitor` (it records, and lets through) or `enforce` (it steps in), and they
+are off until you choose them, except the limits, which only record. *Your instructions* are added to every conversation.
+
+*Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
+there. What each control does, and what it cannot see, is in
+[What a tool reads, does and answers](gateway.md#what-a-tool-reads-does-and-answers).
+
+### The supervisor
+
+Off until you turn it on, for what the controls cannot decide. A model reads the actions the controls let through and
+answers whether to stop them, following what you write in *What it must stop*. It can only stop: it never allows what
+you forbid.
+
+- `monitor` records what it would have stopped, and nothing waits. With `enforce` the action waits for the answer, 20
+  seconds at most. Without an answer the risky actions are stopped and the others go on.
+- *Risky actions* are those that delete, publish, send data out or use passwords. *Every action* asks every time.
+- *On this computer* uses Ollama or LM Studio, and nothing leaves it. *A provider of mine* uses an API key you write
+  there, kept in Evokai's own settings file, which only your user can read. It is never the login of Claude Code or
+  Codex, and the calls are paid to that provider.
+- It reads the action and your last message with your data and passwords already hidden. The record says that it stopped
+  something, never what it read or answered.
+- *Try it* asks about a command that nobody runs. A model can be wrong both ways, and a small local one more often: use
+  the forbidden commands for what must never happen.
+
+When the computer follows a company that chose a model of its own server, the action goes to that server, with the data
+hidden, and is not kept there. The page says so.
+
 ### Claude, ChatGPT and GitHub Copilot
 
 The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you
@@ -75,7 +129,9 @@ What to know:
 
 - pictures, files and voice are not read;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
-- Claude's Cowork and GitHub Copilot cannot be masked: a message with something to hide is stopped there;
+- Claude's Cowork cannot be masked: a message with something to hide is stopped there;
+- GitHub Copilot's chat and suggestions are masked in the formats it publishes, tried without a real account. What it
+  sends to index a project, and Copilot on a company's own GitHub address (`*.ghe.com`), is not read;
 - it is a preview: tried with the formats these apps use, not with every plan, app and version;
 - these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
   format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what
@@ -112,10 +168,16 @@ AppImage, which does not.
 
 ## In a company
 
-A person of a [gateway](gateway.md) can join from their computer. On the gateway's **People** page, a new key comes with a
-**code** (`evokai-join:...`); the person pastes it in **Program, Your company**. The code holds the server's address and
-the person's key: treat it like a password. Before joining, the program says who the code is from and what the company
-will decide and see.
+A person of a [gateway](gateway.md) joins from their computer, in **Program, Your company**, in one of two ways:
+
+- **Sign in.** The person types the server's address and goes on in the browser: with their work account when the
+  console has [single sign-on](configuration.md#console-sign-in-and-roles) and their work e-mail is on the gateway's
+  **People** page, else with their gateway key. The computer gets a key of its own, which opens nothing but what
+  Evokai Desktop needs: nobody copies or sends anything.
+- **A code.** On the People page a new key comes with a code (`evokai-join:...`) to paste. The code holds the server's
+  address and the person's key: treat it like a password.
+
+Before joining, the program says who the company is and what it will decide and see.
 
 From then on the gateway's rules hold on that computer: what is hidden for each tool and person, which tools and models
 are allowed, the caps, and what the system policy locks. The requests go **straight from the computer to the AI
@@ -128,9 +190,14 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | the newest, stay as they are, or a given version |
 
-The server is asked for the rules every five minutes. When it does not answer, the last rules hold. The person can
+A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
+change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.
+When the server does not answer, the last rules hold and the computer tries again by itself. The person can
 leave whenever they want, and their own choices come back; the People page shows when each computer was last seen.
-Revoking the key gives the computer back to the person at the next contact.
+Revoking the key gives the computer back to the person, at once when it is on.
+
+A tool that the company does not allow, or whose AI provider it has not enabled, says so on the Protection page: its
+requests are refused.
 
 What to know:
 
@@ -139,6 +206,29 @@ What to know:
 - requests made while paused, or by a tool let through, are not counted;
 - the server's address must be `https` and reachable from the computer (a VPN is fine). The code holds the address the
   console was opened with: open it with the one people can reach.
+
+### Install it on the company's computers
+
+Install the program with what you already use (Intune, Jamf, a package manager), then write your server's address where
+only an administrator can. The program then opens with an invitation to sign in: the person types nothing, and joining
+stays their click.
+
+| System | Silent install, as the person | Where the address goes |
+| --- | --- | --- |
+| Windows | `evokai-desktop-windows-x86_64-setup.exe /S` (in Intune: install behaviour *User*) | registry, `HKLM\Software\Policies\Evokai`, text value `Server` |
+| macOS | the app from the `.dmg`, in *Applications* | a configuration profile for `io.github.giordyfish.evokai`, key `Server` |
+| Linux | the `.deb` or `.rpm` | `/etc/evokai/desktop.json`: `{"server": "https://evokai.example.com"}` |
+
+For example, on Windows as administrator:
+
+```powershell
+New-Item -Force HKLM:\Software\Policies\Evokai | Out-Null
+New-ItemProperty -Force HKLM:\Software\Policies\Evokai -Name Server -Value 'https://evokai-desktop.example.com'
+```
+
+With more than one instance of the server, joining by signing in needs the shared state (`EVOKAI_REDIS_URL`), which also
+tells every instance of a change at once. A reverse proxy must forward `/agent/gw/desktop*` and `/agent/data/*`, and allow an answer that takes 25
+seconds (the usual limit is 60). A server that goes to sleep when nobody uses it stays awake while a computer is on.
 
 ## Where things are
 

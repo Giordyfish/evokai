@@ -152,6 +152,8 @@ export const settingsIt: { [K in keyof typeof settingsEn]: (typeof settingsEn)[K
   "set.security.tools.max_calls_per_turn.help": "Poi il turno finisce. Vuoto: nessun limite da qui.",
   "set.security.tools.max_tokens_per_turn": "Token per turno, al massimo",
   "set.security.tools.max_tokens_per_turn.help": "Letti e scritti, insieme. Vuoto: nessun limite.",
+  "set.security.tools.commands": "Comandi e file vietati",
+  "set.security.tools.commands.help": "Per gli strumenti di programmazione di un gateway: uno per riga, * vale per qualsiasi testo (git push --force*, *.env).",
   "set.security.tools.loop_threshold": "Chiamate identiche che valgono come ciclo",
   "set.security.tools.loop_threshold.help": "La stessa chiamata per tante volte in un turno.",
   "set.security.tools.egress_allow": "Siti che gli strumenti possono raggiungere",

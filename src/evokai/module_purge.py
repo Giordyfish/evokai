@@ -90,7 +90,9 @@ def _statements(ids: list[str]) -> list[tuple[str, Any]]:
     """
     sessions = sa.select(m.Session.id).where(m.Session.application_id.in_(ids))
     runs = sa.select(m.EvalRun.id).where(m.EvalRun.application_id.in_(ids))
+    keys_of = sa.select(m.ApiKey.id).where(m.ApiKey.application_id.in_(ids))
     out: list[tuple[str, Any]] = [
+        (m.DesktopLogin.__tablename__, m.DesktopLogin.key_id.in_(keys_of)),
         (m.Event.__tablename__, m.Event.session_id.in_(sessions)),
         (m.Thread.__tablename__, m.Thread.session_id.in_(sessions)),
         (m.EvalResult.__tablename__, m.EvalResult.run_id.in_(runs)),
