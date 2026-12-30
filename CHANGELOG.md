@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
 ### Added
 
 - Evokai Desktop and gateways: the agents' controls for the coding tools. Instructions hidden in what a tool reads, forbidden
@@ -23,8 +25,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - An optional supervisor, off by default: a model reads the actions the controls let through and can only stop them. On a
   computer it is a local model (Ollama, LM Studio) or a provider with your own API key; on a server, one of its models.
   It reads with the data hidden. See [The supervisor](docs/gateway.md#the-supervisor).
-- Every one of these, with the limits and the forbidden topics, for every tool or for one tool; on a gateway also for one
-  person.
+- The controls, the instructions and the supervisor, with the limits and the forbidden topics, hold for every tool or for
+  one tool; on a gateway also for one person.
+- Evokai Desktop in a company: a change of the rules on the server reaches the computers at once instead of within five
+  minutes, and the People page says how many already have it. A person joins by signing in with their work account, with
+  no code to copy, and a company can install the program with its server already set. See
+  [In a company](docs/desktop.md#in-a-company). A migration adds one table and one column: run `evokai migrate`.
+- Evokai Desktop says when the company does not allow a tool, or has not enabled its AI provider.
 
 ### Changed
 

@@ -168,10 +168,16 @@ AppImage, which does not.
 
 ## In a company
 
-A person of a [gateway](gateway.md) can join from their computer. On the gateway's **People** page, a new key comes with a
-**code** (`evokai-join:...`); the person pastes it in **Program, Your company**. The code holds the server's address and
-the person's key: treat it like a password. Before joining, the program says who the code is from and what the company
-will decide and see.
+A person of a [gateway](gateway.md) joins from their computer, in **Program, Your company**, in one of two ways:
+
+- **Sign in.** The person types the server's address and goes on in the browser: with their work account when the
+  console has [single sign-on](configuration.md#console-sign-in-and-roles) and their work e-mail is on the gateway's
+  **People** page, else with their gateway key. The computer gets a key of its own, which opens nothing but what
+  Evokai Desktop needs: nobody copies or sends anything.
+- **A code.** On the People page a new key comes with a code (`evokai-join:...`) to paste. The code holds the server's
+  address and the person's key: treat it like a password.
+
+Before joining, the program says who the company is and what it will decide and see.
 
 From then on the gateway's rules hold on that computer: what is hidden for each tool and person, which tools and models
 are allowed, the caps, and what the system policy locks. The requests go **straight from the computer to the AI
@@ -184,9 +190,14 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | the newest, stay as they are, or a given version |
 
-The server is asked for the rules every five minutes. When it does not answer, the last rules hold. The person can
+A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
+change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.
+When the server does not answer, the last rules hold and the computer tries again by itself. The person can
 leave whenever they want, and their own choices come back; the People page shows when each computer was last seen.
-Revoking the key gives the computer back to the person at the next contact.
+Revoking the key gives the computer back to the person, at once when it is on.
+
+A tool that the company does not allow, or whose AI provider it has not enabled, says so on the Protection page: its
+requests are refused.
 
 What to know:
 
@@ -195,6 +206,29 @@ What to know:
 - requests made while paused, or by a tool let through, are not counted;
 - the server's address must be `https` and reachable from the computer (a VPN is fine). The code holds the address the
   console was opened with: open it with the one people can reach.
+
+### Install it on the company's computers
+
+Install the program with what you already use (Intune, Jamf, a package manager), then write your server's address where
+only an administrator can. The program then opens with an invitation to sign in: the person types nothing, and joining
+stays their click.
+
+| System | Silent install, as the person | Where the address goes |
+| --- | --- | --- |
+| Windows | `evokai-desktop-windows-x86_64-setup.exe /S` (in Intune: install behaviour *User*) | registry, `HKLM\Software\Policies\Evokai`, text value `Server` |
+| macOS | the app from the `.dmg`, in *Applications* | a configuration profile for `io.github.giordyfish.evokai`, key `Server` |
+| Linux | the `.deb` or `.rpm` | `/etc/evokai/desktop.json`: `{"server": "https://evokai.example.com"}` |
+
+For example, on Windows as administrator:
+
+```powershell
+New-Item -Force HKLM:\Software\Policies\Evokai | Out-Null
+New-ItemProperty -Force HKLM:\Software\Policies\Evokai -Name Server -Value 'https://evokai-desktop.example.com'
+```
+
+With more than one instance of the server, joining by signing in needs the shared state (`EVOKAI_REDIS_URL`), which also
+tells every instance of a change at once. A reverse proxy must forward `/agent/gw/desktop*` and `/agent/data/*`, and allow an answer that takes 25
+seconds (the usual limit is 60). A server that goes to sleep when nobody uses it stays awake while a computer is on.
 
 ## Where things are
 

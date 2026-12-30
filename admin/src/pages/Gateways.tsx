@@ -53,7 +53,7 @@ import { Btn, Field, Hero, Panel, Seg, Switch, Tabs, Tag } from '../ui'
 import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
 import { DataDoor } from './DataDoor'
-import { Computers, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
+import { Computers, ComputersLine, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
 import { Desc, RenameButton, useNaming } from './Naming'
@@ -440,6 +440,7 @@ function People({ g }: { g: Gateway }) {
         </Panel>
       ) : null}
       {ruling ? <PersonRulesDialog g={g} k={ruling} onClose={() => setRuling(null)} onSaved={load.reload} /> : null}
+      {load.data ? <ComputersLine people={load.data.items} /> : null}
       <Loads load={load} what={t('what.gatewayPeople')}>
         {({ items }) =>
           items.length ? (

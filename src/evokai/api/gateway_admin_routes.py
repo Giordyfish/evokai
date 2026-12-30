@@ -28,14 +28,15 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
+from evokai.gateway import desktops, rules
 from evokai.gateway import privacy as gateway_privacy
-from evokai.gateway import rules
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import initial_policy
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
 from evokai.identity import console
 from evokai.identity.auth import bearer
+from evokai.identity.models import GatewayPerson
 from evokai.identity.roles import authorize
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.protection import DataProtection
@@ -381,9 +382,26 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
     Returns:
         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
         them alone), hides (what their requests hide, tool by tool), computers (with Evokai
-        Desktop).
+        Desktop; ``current``: whether each has
+        the rules of now, None when it does not say).
     """
     computers = await svc.store.desktops.of(a.gateway.id)
+
+    def of(k: m.ApiKey) -> list[dict[str, Any]]:
+        mine = computers.get(k.id) if k.revoked_at is None else None
+        if not mine:
+            return []
+        person = GatewayPerson(k.application_id, k.id, k.label, k.email, k.rules)
+        now = desktops.rules_for(svc, a.gateway, person)["revision"]
+        # A version that does not say which rules it has: unknown, not late.
+        return [
+            {
+                **{x: v for x, v in c.items() if x != "revision"},
+                "current": c["revision"] == now if c["revision"] else None,
+            }
+            for c in mine
+        ]
+
     return {
         "items": [
             {
@@ -402,7 +420,7 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
                     }
                     for tool in TOOLS
                 },
-                "computers": computers.get(k.id, []) if k.revoked_at is None else [],
+                "computers": of(k),
             }
             for k in await _people(svc, a.gateway.id)
         ]

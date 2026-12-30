@@ -1,11 +1,13 @@
 """Evokai Desktop in a company: the rules come from its server, the work stays on the computer.
 
-The person joins with a code (or the server's address and their gateway key). From then on the
-company's policies are this computer's: the same documents the server applies to who goes through
-it (``evokai.gateway.desktops``), saved here in the same places, so one engine decides in both.
-Requests still go from this computer straight to the AI provider. The server gets what happened,
-from the moment the person joined, and never a text. When it cannot be reached the last rules hold
-and the records wait; when the key is revoked, or the person leaves, their own choices come back.
+The person signs in with their work account in the browser, or uses a code (the server's address and
+their gateway key). A change of the rules arrives at once: this computer keeps a request open. From
+then on the company's policies are this computer's: the same documents the server applies to who
+goes through it (``evokai.gateway.desktops``), saved here in the same places, so one engine decides
+in both. Requests still go from this computer straight to the AI provider. The server gets what
+happened, from the moment the person joined, and never a text. When it cannot be reached the last
+rules hold and the records wait; when the key is revoked, or the person leaves, their own choices
+come back.
 """
 
 from __future__ import annotations
@@ -14,14 +16,19 @@ import asyncio
 import base64
 import contextlib
 import copy
+import hashlib
 import json
 import logging
+import random
 import secrets
 import sys
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import sqlalchemy as sa
@@ -31,7 +38,7 @@ from evokai import policies
 from evokai.core.errors import BadRequest, Conflict
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.desktop import profile
+from evokai.desktop import managed, profile
 from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS
 from evokai.gateway.relay import KEY_HEADER
 from evokai.gateway.rules import (
@@ -39,11 +46,12 @@ from evokai.gateway.rules import (
     DesktopRules,
     PersonRules,
     Rules,
+    blocked,
     of_desktops,
     policy,
     shown,
 )
-from evokai.gateway.tools import DATA, DOOR, TOOLS
+from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
@@ -56,6 +64,13 @@ MARK = "evokai-join:"
 BY = "company"
 KEPT = ("security", "data_protection", "gateway", "allowed_models")
 """What of the person's own gateway is put aside while the company decides."""
+CUTS = 3
+"""Open requests cut one after the other before the rules are asked for now and then instead: a
+proxy on the way may not let a request wait."""
+RETRY_SECONDS = (5, 15, 60, 300)
+"""When the server cannot be reached: how long until the next tries, a little less or more each."""
+SIGN_IN_SECONDS = 600
+"""How long the person has to sign in, in the browser."""
 ANSWER_SECONDS = 30
 ANSWER_BYTES = 4_000_000
 """What a server's answer may take and weigh: whoever holds the address decides neither."""
@@ -65,8 +80,9 @@ SYSTEM = {"linux": "linux", "win32": "windows", "darwin": "macos"}
 class CannotJoin(BadRequest):
     """Why a computer cannot join.
 
-    Its code: ``company_code``, ``company_address``, ``company_key``, ``company_unreachable`` or
-    ``company_answer``.
+    Its code: ``company_code``, ``company_address``, ``company_key``, ``company_unreachable``,
+    ``company_answer`` or ``company_signin`` (the server has no sign-in for computers, or it was not
+    finished).
     """
 
 
@@ -99,6 +115,16 @@ def read_code(text: str) -> tuple[str, str]:
         return str(value["u"]), str(value["k"])
     except (ValueError, KeyError, TypeError) as e:
         raise CannotJoin("This is not a code to join a company.", code="company_code") from e
+
+
+def challenge(verifier: str) -> str:
+    """What a server sees of a sign-in's secret (PKCE, S256).
+
+    Returns:
+        The challenge.
+    """
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
 def address(url: str) -> str:
@@ -202,6 +228,19 @@ def checked(said: Any) -> dict[str, Any]:
     return said
 
 
+@dataclass
+class SignIn:
+    """A sign-in in the browser, from the click to the person's yes."""
+
+    server: str
+    state: str
+    verifier: str
+    until: float
+    key: str = ""
+    """This computer's key, once the browser came back."""
+    problem: str = ""
+
+
 class Company:
     """The company this computer follows, or none."""
 
@@ -215,6 +254,8 @@ class Company:
         """Whether the server answered the last time."""
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        self._signing: SignIn | None = None
+        self._cut = 0
 
     # What holds now
 
@@ -242,12 +283,20 @@ class Company:
 
         Returns:
             None when the person decides; else name, group, person, contact, server, since,
-            reached, seen, pause, chats, version, and hides (tool by tool). ``ended`` (a name)
-            alone when a company has just let this computer go.
+            reached, live (a change arrives at once), seen, pause, chats, version, hides (tool by
+            tool) and refuses (the tools it lets nobody or this person use: ``tool``, or
+            ``provider`` when it is their provider that is not enabled). While the person decides,
+            only ``ended`` (a name) when a company has just let this computer go, and ``invited``
+            (an address) when who manages this computer said which company it belongs to.
         """
         said = self.rules
         if said is None:
-            return {"ended": self.state["ended"]} if self.state.get("ended") else None
+            invited = managed.server()
+            out = {
+                **({"ended": self.state["ended"]} if self.state.get("ended") else {}),
+                **({"invited": invited} if invited else {}),
+            }
+            return out or None
         own = GatewayPerson(gw.id, "", "", rules=said["own"])
         return {
             "name": said["company"],
@@ -258,8 +307,10 @@ class Company:
             "since": self.state.get("since"),
             "seen": self.state.get("seen"),
             "reached": self.reached,
+            "live": self.reached and bool(said.get("wait")) and self._cut < CUTS,
             **{k: v for k, v in self.desktop.model_dump().items() if k != "company"},
             "hides": {t: shown(policy(self.svc.guard, gw, own, t)) for t in TOOLS},
+            "refuses": {t: why for t in TOOLS if (why := _refused(said, own, t))},
         }
 
     def wants_strong(self) -> bool:
@@ -278,13 +329,16 @@ class Company:
         return str(link.get("url") or ""), str(link.get("key") or "")
 
     async def _call(self, method: str, url: str, key: str, path: str, **more: Any) -> Any:
+        waiting = float((more.get("params") or {}).get("wait") or 0)
         if self.client is None:
             self.client = httpx.AsyncClient(timeout=20, follow_redirects=False)
+        if waiting:
+            more["timeout"] = httpx.Timeout(20, read=waiting + 15)
         body = bytearray()
         address = f"{url}/gw/desktop{path}"
         try:
             async with (
-                asyncio.timeout(ANSWER_SECONDS),
+                asyncio.timeout(ANSWER_SECONDS + waiting),
                 self.client.stream(method, address, headers={KEY_HEADER: key}, **more) as r,
             ):
                 async for piece in r.aiter_bytes():
@@ -340,6 +394,122 @@ class Company:
                 continue
         raise CannotJoin("There is no Evokai at this address.", code="company_answer")
 
+    # The sign-in, in the browser
+
+    async def sign_in(self, url: str) -> str:
+        """Start joining with the person's work account.
+
+        Args:
+            url: The server's address, as the person knows it.
+
+        Returns:
+            The page to open in the browser.
+
+        Raises:
+            CannotJoin: There is no Evokai there, or it has no sign-in for computers.
+        """
+        self.not_joined()
+        await self.give_up()
+        base = address(url)
+        for at in dict.fromkeys((base, f"{base}/agent")):
+            try:
+                said = await self._call("GET", at, "", "")
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code in (404, 405):  # 405: a version before this one
+                    continue
+                raise CannotJoin("The server refused.", code="company_answer") from e
+            except (Revoked, ValueError):
+                continue
+            except httpx.HTTPError as e:
+                raise CannotJoin(
+                    f"The server cannot be reached: {type(e).__name__}", code="company_unreachable"
+                ) from e
+            if isinstance(said, dict) and said.get("signIn") is True:
+                verifier = secrets.token_urlsafe(32)
+                self._signing = SignIn(
+                    at, secrets.token_urlsafe(32), verifier, time.monotonic() + SIGN_IN_SECONDS
+                )
+                q = {
+                    "port": self.svc.settings.port,
+                    "state": self._signing.state,
+                    "challenge": challenge(verifier),
+                }
+                return f"{at}/data/computer?{urlencode(q)}"
+        raise CannotJoin("This server has no sign-in for computers.", code="company_signin")
+
+    async def returned(self, state: str, code: str) -> bool:
+        """The browser came back from the company's page.
+
+        Returns:
+            Whether this computer had asked, and the server gave it its key.
+        """
+        s = self._signing
+        if s is None or s.key or time.monotonic() > s.until:
+            return False
+        if not secrets.compare_digest(s.state.encode(), state.encode()):
+            return False
+        s.state = secrets.token_urlsafe(32)  # once
+        try:
+            said = await self._call(
+                "POST", s.server, "", "/enter", json={"code": code, "verifier": s.verifier}
+            )
+            s.key = str(said["key"])
+        except (Revoked, httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            log.info("company_sign_in_failed", extra={"error": type(e).__name__})
+            full = isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 409
+            s.problem = "company_computers" if full else "company_signin_failed"
+        return bool(s.key)
+
+    async def signing(self) -> dict[str, Any]:
+        """How the sign-in in the browser is going.
+
+        Returns:
+            state (``none``, ``waiting``, ``ready`` or ``failed``), when ready the server's
+            address and its rules, and when failed why.
+        """
+        s = self._signing
+        if s is None or (not s.key and time.monotonic() > s.until):
+            self._signing = None
+            return {"state": "none"}
+        if s.problem:
+            self._signing = None
+            return {"state": "failed", "why": s.problem}
+        if not s.key:
+            return {"state": "waiting"}
+        at, said = await self.look(s.server, s.key)
+        return {"state": "ready", "at": at, "rules": said}
+
+    def signed(self) -> tuple[str, str]:
+        """The server and the key of the sign-in that is ready.
+
+        Returns:
+            (address, key).
+
+        Raises:
+            CannotJoin: There is none.
+        """
+        s = self._signing
+        if s is None or not s.key:
+            raise CannotJoin("Sign in again.", code="company_signin")
+        return s.server, s.key
+
+    async def give_up(self) -> None:
+        """The person changed their mind: the key they were given is dropped there too."""
+        s, self._signing = self._signing, None
+        if s is not None and s.key:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(3):
+                    await self._call("DELETE", s.server, s.key, "", params={"computer": "0" * 32})
+
+    def not_joined(self) -> None:
+        """Refuse a second company.
+
+        Raises:
+            Conflict: This computer already follows one.
+        """
+        if self.rules is not None:
+            raise Conflict("This computer already follows a company.", code="company_joined")
+
     # In and out
 
     async def start(self) -> None:
@@ -368,18 +538,23 @@ class Company:
         await self.svc.store.console_settings.put(SETTING, self.state, BY)
 
     async def join(self, url: str, key: str) -> None:
-        """Follow a company's rules from now on.
+        """Follow a company's rules from now on (one at a time: ``not_joined``)."""
+        self.not_joined()
+        # From here the key is this computer's: giving up the sign-in meanwhile does not drop it.
+        signing, self._signing = self._signing, None
+        try:
+            await self._join(url, key)
+        except BaseException:
+            self._signing = signing
+            raise
+        self._follow()
+        await self.desk.apply()
 
-        Raises:
-            Conflict: This computer already follows one.
-        """
-        if self.rules is not None:
-            raise Conflict("This computer already follows a company.", code="company_joined")
+    async def _join(self, url: str, key: str) -> None:
         at, said = await self.look(url, key)
         now = utcnow().isoformat()
         async with self._lock:
-            if self.rules is not None:  # another click, while the server answered
-                raise Conflict("This computer already follows a company.", code="company_joined")
+            self.not_joined()  # another click, while the server answered
             gw = await self.desk._gateway()
             profile.write(
                 self.desk.home,
@@ -398,8 +573,6 @@ class Company:
                 },
             )
             await self._apply()
-        self._follow()
-        await self.desk.apply()
 
     async def leave(self) -> None:
         """Go back to the person's own choices, telling the server when it can be reached."""
@@ -489,28 +662,79 @@ class Company:
             self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
+        failed, sent, asked = 0, 0.0, 0
+        self._cut = 0
         while self.rules is not None:
+            every = _seconds(self.rules.get("every"), PULSE_SECONDS, 60, 3600)
+            wait = _seconds(self.rules.get("wait"), 0, 0, 60) if self._cut < CUTS else 0
+            due = time.monotonic() - sent >= every
+            waiting = bool(wait) and not due and not failed
             try:
-                await self.pulse()
+                if waiting:
+                    await self.wait(wait)
+                else:
+                    await self.pulse()
+                    sent = time.monotonic()
             except Exception:
                 log.exception("company_pulse_failed")
-            every = (self.rules or {}).get("every")
-            every = every if isinstance(every, int) else PULSE_SECONDS
-            await asyncio.sleep(max(60, min(every, 3600)))
+                self.reached = False
+            if waiting:
+                self._cut = 0 if self.reached else self._cut + 1
+            elif self._cut >= CUTS:
+                asked += 1
+                if asked >= 12:  # an hour: the network may be another one
+                    asked = self._cut = 0
+            if not self.reached:
+                pause = RETRY_SECONDS[min(failed, len(RETRY_SECONDS) - 1)]
+                failed += 1
+                await asyncio.sleep(pause * random.uniform(0.8, 1.2))  # ruff: ignore[suspicious-non-cryptographic-random-usage] (not a secret)
+                continue
+            failed = 0
+            if not wait:  # a server that answers at once
+                await asyncio.sleep(every)
+
+    async def wait(self, seconds: float) -> None:
+        """Keep a request open until the rules change: they hold here at once.
+
+        Args:
+            seconds: How long the server may keep it.
+        """
+        asked = time.monotonic()
+        have = str((self.rules or {}).get("revision") or "")
+
+        async def follow(url: str, key: str) -> None:
+            said = await self._call(
+                "GET", url, key, "/rules", params={"have": have, "wait": seconds}
+            )
+            if said != {"same": True}:
+                await self._take(checked(said))
+                await self._send(url, key)  # the server learns that this computer has them
+
+        await self._reach(follow)
+        # Whatever a server answers, it is not asked more than once in two seconds.
+        await asyncio.sleep(max(0.0, 2 - (time.monotonic() - asked)))
 
     async def pulse(self) -> None:
         """Take the rules of now and send what happened since the last time."""
-        url, key = self._link()
-        try:
-            said = checked(await self._call("GET", url, key, "/rules"))
-            changed = said != self.rules
-            async with self._lock:
-                if changed:
-                    await self._save(rules=said)
-                await self._apply()  # a choice made here meanwhile gives way too
-            if changed:
-                await self.desk.apply()
+
+        async def follow(url: str, key: str) -> None:
+            await self._take(checked(await self._call("GET", url, key, "/rules")))
             await self._send(url, key)
+
+        await self._reach(follow)
+
+    async def _take(self, said: dict[str, Any]) -> None:
+        changed = said != self.rules
+        async with self._lock:
+            if changed:
+                await self._save(rules=said)
+            await self._apply()  # a choice made here meanwhile gives way too
+        if changed:
+            await self.desk.apply()
+
+    async def _reach(self, follow: Callable[[str, str], Awaitable[None]]) -> None:
+        try:
+            await follow(*self._link())
         except Revoked:
             name = str((self.rules or {}).get("company") or "")
             log.warning("company_key_revoked")
@@ -547,6 +771,7 @@ class Company:
             "computer": self._computer(),
             "version": __version__,
             "system": SYSTEM.get(sys.platform, ""),
+            "rules": str((self.rules or {}).get("revision") or ""),
             **protecting,
         }
         while True:
@@ -589,6 +814,28 @@ class Company:
                 .limit(MAX_ROWS)
             )
             return list((await s.execute(q)).scalars())
+
+
+def _refused(said: dict[str, Any], person: GatewayPerson, tool: str) -> str:
+    """Why a company's rules let no request of a tool through.
+
+    Returns:
+        ``tool``, ``provider`` (none of the tool's is enabled), or an empty text.
+    """
+    if blocked(said["settings"], person, tool):
+        return "tool"
+    enabled = said["settings"].get("providers") or []
+    return "" if any(p in enabled for p in PROVIDERS_OF.get(tool, ())) else "provider"
+
+
+def _seconds(value: Any, usual: float, least: float, most: float) -> float:
+    """A time a server says, within reason.
+
+    Returns:
+        The seconds.
+    """
+    ok = isinstance(value, int | float) and not isinstance(value, bool)
+    return max(least, min(value, most)) if ok else usual
 
 
 def _iso(at: datetime) -> str:

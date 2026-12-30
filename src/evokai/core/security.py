@@ -107,6 +107,33 @@ def parse_gateway_key(value: str) -> tuple[str, str] | None:
     return parts[2], parts[3]
 
 
+DESKTOP_KEY = "pc"
+"""The kind in the key of a computer whose person signed in to join (``evk_pc_...``)."""
+
+
+def generate_desktop_key() -> NewKey:
+    """Create the key of a person's computer (``evokai.gateway.desktops``).
+
+    Returns:
+        The key (``evk_pc_<prefix>_<secret>``): only that computer has it.
+    """
+    prefix, secret = secrets.token_hex(6), secrets.token_urlsafe(32)
+    value = f"evk_{DESKTOP_KEY}_{prefix}_{secret}"
+    return NewKey(value, DESKTOP_KEY, prefix, hash_secret(secret))
+
+
+def parse_desktop_key(value: str) -> tuple[str, str] | None:
+    """Split a computer's key into prefix and secret.
+
+    Returns:
+        (prefix, secret), or None if it is not one.
+    """
+    parts = value.strip().split("_", 3)
+    if len(parts) != 4 or parts[0] != "evk" or parts[1] != DESKTOP_KEY or not parts[3]:
+        return None
+    return parts[2], parts[3]
+
+
 def parse_key(value: str) -> tuple[str, str, str] | None:
     """Split a key into kind, prefix and secret.
 

@@ -9,7 +9,7 @@ import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, Gatewa
 import { describe } from '../api'
 import { ago } from '../format'
 import { gateways } from '../gateway'
-import { t, tn } from '../i18n'
+import { num, t, tn } from '../i18n'
 import { sparkle, toast } from '../magic'
 import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
@@ -281,6 +281,19 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
 }
 
 /** A person's computers, in the People table: the version, and when it was last seen. */
+/** How many computers already apply the rules of now. */
+export function ComputersLine({ people }: { people: GatewayPerson[] }) {
+  const all = people.flatMap((k) => k.computers ?? [])
+  if (!all.length) return null
+  const current = all.filter((x) => x.current).length
+  const mute = all.filter((x) => x.current == null).length
+  return (
+    <p class="hint gwline">
+      {tn('gwr.nCurrent', all.length, { ok: num(current) })} {current + mute < all.length ? t('gwr.notCurrent') : ''} {mute ? tn('gwr.mute', mute) : ''}
+    </p>
+  )
+}
+
 export function Computers({ k }: { k: GatewayPerson }) {
   const [first, ...more] = k.computers ?? []
   if (!first) return <span class="s">-</span>
@@ -288,7 +301,7 @@ export function Computers({ k }: { k: GatewayPerson }) {
   return (
     <>
       <span>
-        {system} {first.version} {first.paused ? <Tag tone="warn">{t('gwr.paused')}</Tag> : null}
+        {system} {first.version} {first.paused ? <Tag tone="warn">{t('gwr.paused')}</Tag> : null} {first.current === false ? <Tag tone="gold">{t('gwr.late')}</Tag> : null}
       </span>
       <div class="s">
         {ago(first.seenAt)}

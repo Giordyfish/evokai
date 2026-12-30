@@ -85,7 +85,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
   const away = v.tools.filter((x) => x.state === 'absent')
 
   const c = deciding(v.company)
-  const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect')
+  const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect' && !c?.refuses?.[x.id])
   // Connected is not protected: with nothing to hide (the person's choice, or the company's) the page says so.
   const hiding = (id: string): boolean => {
     const h = c ? c.hides[id] : v.hide
@@ -144,12 +144,21 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
             </a>
           </span>
         </p>
+      ) : v.company && 'invited' in v.company ? (
+        <p class="callout" role="note">
+          <span>{t('dk.co.invited')}</span>
+          <span class="x">
+            <a class="btn sm pri" href="#/program">
+              {t('dk.co.signin')}
+            </a>
+          </span>
+        </p>
       ) : null}
       <div class="grid">
         <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
           <ul class="dktools">
             {here.map((x) => (
-              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
+              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} refused={c?.refuses?.[x.id]} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
             ))}
           </ul>
           {away.length ? <p class="hint">{t('dk.st.absent', { names: listed(away.map((x) => x.name)) })}</p> : null}
@@ -311,10 +320,10 @@ function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
   return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
 }
 
-function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
+function ToolRow({ tool, bare, by, refused, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; refused?: 'tool' | 'provider'; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
   const usual = toolLine(tool, paused)
   const protects = tool.state === 'connected' && tool.choice === 'protect' && !paused && !tool.problem
-  const line = !protects ? usual : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
+  const line = !protects ? usual : refused && by ? { text: t(`dk.co.no.${refused}`, { company: by }), tone: 'warn' } : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
   const fixed = tool.state !== 'connected' && tool.state !== 'disconnected'
   const notes = tool.choice === 'protect' && !fixed && !paused ? (tool.notes ?? []).filter((n) => has(`dk.note.${n}`)) : []
   return (

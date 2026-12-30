@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import jwt
 from fastmcp.server.auth.redirect_validation import build_client_redirect, is_loopback_host
@@ -38,6 +38,7 @@ from evokai.data_door.shown import Shown, label, value
 from evokai.data_door.store import DONE, PENDING, REFUSED, REQUEST_ID
 from evokai.data_door.texts import language, say
 from evokai.db import models as m
+from evokai.gateway.desktops import company
 from evokai.identity import sso
 from evokai.identity.models import GatewayPerson
 
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from evokai.data_door.server import DataDoor
 
 COOKIE = "evokai_person"
+COMPUTER = "/data/computer"
 ISSUER = "evokai-door"
 SESSION_SECONDS = 3600
 FORM_SECONDS = 1800
@@ -175,21 +177,26 @@ class Pages:
             ("/data/sign-in", self.with_key, "POST"),
             ("/data/sign-in/sso", self.with_sso, "GET"),
             ("/data/sign-out", self.sign_out, "POST"),
+            ("/data/computer", self.computer, "GET"),
+            ("/data/computer", self.connect, "POST"),
             ("/data/remove", self.remove, "POST"),
             ("/data/confirm/{id}", self.confirm, "GET"),
             ("/data/confirm/{id}", self.decide, "POST"),
         ]
         return [
-            Route(self.base + path, endpoint=self._page(answer), methods=[method])
+            Route(self.base + path, endpoint=self._page(answer, path), methods=[method])
             for path, answer, method in table
         ]
 
     def _page(
-        self, answer: Callable[[Request], Awaitable[Response]]
+        self, answer: Callable[[Request], Awaitable[Response]], path: str
     ) -> Callable[[Request], Awaitable[Response]]:
         async def handle(request: Request) -> Response:
             lang = language(request.headers.get("accept-language", ""))
-            if not self.door.browser or not await self.door.open():
+            # A computer joins, and its person signs in, also where nothing is shared.
+            entrance = path == COMPUTER or path.startswith("/data/sign-")
+            open_ = await (self.door.signing() if entrance else self.door.open())
+            if not self.door.browser or not open_:
                 return self._error(lang, "not_found", 404)
             try:
                 return await answer(request)
@@ -220,7 +227,7 @@ class Pages:
         parts = urlsplit(wanted)
         if parts.scheme or parts.netloc or parts.fragment or not wanted.startswith("/"):
             return home
-        ours = parts.path in {home, f"{self.base}/oauth/authorize"} or (
+        ours = parts.path in {home, self.base + COMPUTER, f"{self.base}/oauth/authorize"} or (
             parts.path.startswith(f"{home}/confirm/")
             and REQUEST_ID.fullmatch(parts.path.removeprefix(f"{home}/confirm/"))
         )
@@ -300,7 +307,8 @@ class Pages:
 
     def _sign_in_page(self, lang: str, goto: str, error: str, label: str | None) -> Response:
         back = f'<input type="hidden" name="next" value="{_e(goto)}">'
-        body = f"<h1>{_t(lang, 'signin.title')}</h1><p>{_t(lang, 'signin.lead')}</p>"
+        lead = "computer.signin" if goto.startswith(self.base + COMPUTER) else "signin.lead"
+        body = f"<h1>{_t(lang, 'signin.title')}</h1><p>{_t(lang, lead)}</p>"
         if error:
             known = f"error.{error}" in _REASONS
             body += _alert(lang, f"error.{error}" if known else "error.provider")
@@ -539,6 +547,70 @@ class Pages:
             params["error"] = "access_denied"
         target = build_client_redirect(ask.redirect_uri, params, iss=self.door.public(request))
         return _popup(RedirectResponse(target, 303))
+
+    # A computer joins
+
+    def _computer(self, request: Request) -> tuple[int, str, str]:
+        """What a person's Evokai Desktop asks: where it listens, and how it proves it asked.
+
+        Returns:
+            (port, state, challenge).
+
+        Raises:
+            Refused: Something is missing.
+        """
+        q = request.query_params
+        port, state = q.get("port", ""), q.get("state", "")
+        ok = (
+            port.isascii()
+            and port.isdigit()
+            and len(port) <= 5
+            and 1024 <= int(port) <= 65535
+            and _CHALLENGE.fullmatch(state)
+            and _CHALLENGE.fullmatch(q.get("challenge", ""))
+        )
+        if not ok:
+            raise Refused("computer")
+        return int(port), state, q["challenge"]
+
+    async def computer(self, request: Request) -> Response:
+        """Ask the signed-in person whether this computer may join as them.
+
+        Returns:
+            The page.
+        """
+        port, _, _ = self._computer(request)
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        lang = language(request.headers.get("accept-language", ""))
+        said = company(self.svc, who.gateway)
+        body = (
+            f"<h1>{_t(lang, 'computer.title', company=said)}</h1>"
+            f"<p>{_t(lang, 'computer.lead', name=who.person.label, group=who.gateway.name)}</p>"
+            f'<p class="note">{_t(lang, "computer.note")}</p>'
+        )
+        body += self._send(
+            f"{COMPUTER}?{request.url.query}",
+            who.id,
+            f"computer:{request.url.query}",
+            f'<div class="acts"><button class="go">{_t(lang, "computer.yes")}</button></div>',
+        )
+        return self._html(lang, body, who=who, to=_back(port))
+
+    async def connect(self, request: Request) -> Response:
+        """Send the browser back to the computer it runs on, with a code only that one can use.
+
+        Returns:
+            The redirect.
+        """
+        port, state, challenge = self._computer(request)
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        await self._form(request, who.id, f"computer:{request.url.query}")
+        code = await self.svc.store.desktops.code(self.svc.shared, who.person.key_id, challenge)
+        return RedirectResponse(f"{_back(port)}?{urlencode({'state': state, 'code': code})}", 303)
 
     # The person's own page
 
@@ -821,6 +893,15 @@ class Pages:
                 },
             )
         )
+
+
+def _back(port: int) -> str:
+    """Where Evokai Desktop waits for the browser: always this computer, never another one.
+
+    Returns:
+        The address.
+    """
+    return f"http://127.0.0.1:{port}/agent/v1/desktop/company/return"
 
 
 def _target(uri: str | None) -> str:

@@ -30,7 +30,9 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
+from evokai import audit
 from evokai.core.errors import AppError, Unauthorized
+from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
 from evokai.gateway import desktops, rules, supervisor
 from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
@@ -171,7 +173,11 @@ async def _member(request: Request) -> tuple[m.Application, GatewayPerson]:
         Unauthorized: No live key, or a gateway that is off: the computer leaves.
     """
     svc = request.app.state.services
-    person = await svc.auth.gateway(request.headers.get(KEY_HEADER, ""))
+    presented = request.headers.get(KEY_HEADER, "")
+    if parse_desktop_key(presented) is None:
+        person = await svc.auth.gateway(presented)
+    else:
+        person = await svc.store.desktops.person(presented)
     gw = await svc.gateway.gateway(person.application_id)
     if gw is None or gw.status != "active":
         raise Unauthorized("This gateway is not active.", code="gateway")
@@ -182,13 +188,69 @@ Member = Annotated[tuple[m.Application, GatewayPerson], Depends(_member)]
 
 
 @router.get("/desktop/rules")
-async def desktop_rules(request: Request, who: Member) -> dict[str, Any]:
+async def desktop_rules(
+    request: Request,
+    who: Member,
+    have: Annotated[str, Query(max_length=64)] = "",
+    wait: Annotated[float, Query(ge=0, le=60)] = 0,
+) -> dict[str, Any]:
     """The rules a person's Evokai Desktop applies on their computer.
 
+    With ``have`` (the revision it applies) and ``wait`` the answer comes when the rules change, or
+    after that many seconds.
+
     Returns:
-        ``evokai.gateway.desktops.rules_for``.
+        ``evokai.gateway.desktops.rules_for``, or ``same: true`` when they did not change.
     """
-    return desktops.rules_for(request.app.state.services, *who)
+    svc = request.app.state.services
+    if not have:
+        return desktops.rules_for(svc, *who)
+
+    async def look() -> dict[str, Any]:
+        return desktops.rules_for(svc, *await _member(request))
+
+    said = await desktops.next_rules(svc, look, have, wait)
+    return {"same": True} if said is None else said
+
+
+@router.get("/desktop")
+async def desktop_here(request: Request) -> dict[str, bool]:
+    """That a computer can join here with its person's work account (public, says nothing else).
+
+    Returns:
+        signIn.
+    """
+    return {"signIn": await request.app.state.data_door.signing()}
+
+
+class Entrance(BaseModel):
+    """What a computer has after its person signed in: the code, and what only it knows."""
+
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=20, max_length=100)
+    verifier: str = Field(min_length=43, max_length=128, pattern=r"^[A-Za-z0-9._~-]+$")
+
+
+@router.post("/desktop/enter")
+async def desktop_enter(body: Entrance, request: Request) -> dict[str, str]:
+    """Give a computer its own key: it opens these desktop routes only, as that person.
+
+    Returns:
+        key.
+
+    Raises:
+        Unauthorized: The code is not good any more, or was made for another computer.
+    """
+    svc = request.app.state.services
+    entered = await svc.store.desktops.enter(svc.shared, body.code, body.verifier)
+    if entered is None:
+        raise Unauthorized("This code is not valid any more.", code="code")
+    key, _ = entered
+    person = await svc.store.desktops.person(key)
+    await audit.record(
+        request, person, "desktop.join", application_id=person.application_id, target="sign-in"
+    )
+    return {"key": key}
 
 
 class Question(BaseModel):
@@ -254,6 +316,7 @@ async def desktop_activity(
     if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
     await svc.store.desktops.seen(person, body.state)
+    await svc.store.desktops.used(request.headers.get(KEY_HEADER, ""))
     return {"new": await svc.store.desktops.take(person, body)}
 
 
@@ -266,5 +329,7 @@ async def desktop_left(
     Returns:
         ok.
     """
-    await request.app.state.services.store.desktops.left(who[1], computer)
+    computers = request.app.state.services.store.desktops
+    await computers.left(who[1], computer)
+    await computers.forget(request.headers.get(KEY_HEADER, ""))
     return {"ok": True}

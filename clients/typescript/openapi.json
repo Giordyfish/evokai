@@ -9063,7 +9063,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.21.0"
+    "version": "0.22.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13211,7 +13211,7 @@
     },
     "/agent/v1/admin/gateways/{gateway_id}/people": {
       "get": {
-        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for\n    them alone), hides (what their requests hide, tool by tool), computers (with Evokai\n    Desktop).",
+        "description": "The people of a gateway: one personal key each (never its secret).\n\nReturns:\n    items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for\n    them alone), hides (what their requests hide, tool by tool), computers (with Evokai\n    Desktop; ``current``: whether each has\n    the rules of now, None when it does not say).",
         "operationId": "list_people_agent_v1_admin_gateways__gateway_id__people_get",
         "parameters": [
           {

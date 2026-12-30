@@ -2005,7 +2005,8 @@ export interface paths {
          *     Returns:
          *         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
          *         them alone), hides (what their requests hide, tool by tool), computers (with Evokai
-         *         Desktop).
+         *         Desktop; ``current``: whether each has
+         *         the rules of now, None when it does not say).
          */
         get: operations["list_people_agent_v1_admin_gateways__gateway_id__people_get"];
         put?: never;

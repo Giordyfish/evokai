@@ -1045,8 +1045,8 @@ export interface DesktopProtection {
     /** What each tool changes. */
     tools: Record<string, GatewayRules>
   }
-  /** The company whose rules hold here; `ended`: the name of one that has just let this computer go. */
-  company: DesktopCompany | { ended: string } | null
+  /** The company whose rules hold here; else `ended`: the name of one that has just let this computer go, and `invited`: the server of the company it belongs to, as its administrator said. */
+  company: DesktopCompany | { ended?: string; invited?: string } | null
 }
 /** What a tool's requests hide, and whether they go with placeholders (`mask`) or are refused. */
 export interface GatewayHides {
@@ -1079,7 +1079,17 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   /** When its server last answered. */
   seen: string
   reached: boolean
+  /** A change of the rules arrives at once (an older server is asked every few minutes). */
+  live?: boolean
   hides: Record<string, GatewayHides>
+  /** The tools its rules let through for nobody, or not for this person: the tool, or its provider, is not allowed. */
+  refuses?: Record<string, 'tool' | 'provider'>
+}
+/** Joining with the work account (`GET /v1/desktop/company/sign-in`). */
+export interface DesktopSignIn {
+  state: 'none' | 'waiting' | 'ready' | 'failed'
+  look: DesktopLook | null
+  why: '' | 'company_signin_failed' | 'company_computers'
 }
 /** Who a code is from, before joining (`POST /v1/desktop/company/look`). */
 export interface DesktopLook {
@@ -1865,7 +1875,16 @@ export interface GatewayPerson {
   /** What their requests hide, tool by tool. */
   hides?: Record<string, GatewayHides & { blocked: boolean }>
   /** Their computers with Evokai Desktop, the last seen first. */
-  computers?: Array<{ version: string; system: string; seenAt: string; paused?: boolean; chats?: boolean; tools?: string[] }>
+  computers?: Array<{
+    version: string
+    system: string
+    seenAt: string
+    paused?: boolean
+    chats?: boolean
+    tools?: string[]
+    /** It applies the rules of now; null: its version does not say. */
+    current?: boolean | null
+  }>
 }
 /** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
 export interface AiUse {

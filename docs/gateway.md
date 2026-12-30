@@ -347,7 +347,9 @@ the requests going straight to the provider. The code to join is shown once, wit
 
 | Route, with the person's key | |
 | --- | --- |
-| `GET {base}/gw/desktop/rules` | everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
+| `GET {base}/gw/desktop` | `signIn`: whether a computer can join by signing in (no key needed) |
+| `POST {base}/gw/desktop/enter` | the computer's own key, for the code the browser brought back and the secret only that computer has (PKCE) |
+| `GET {base}/gw/desktop/rules` | with `have` (a `revision`) and `wait` (seconds) it is answered when the rules change; everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
 | `POST {base}/gw/desktop/activity` | the computer's state and the counts since the last time: request rows and security events as below, never a text. The same row sent twice is kept once |
 | `DELETE {base}/gw/desktop?computer=` | the computer has left |
 

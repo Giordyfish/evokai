@@ -949,6 +949,7 @@ tr.gone td code{text-decoration:line-through}
 .ddsnip .hint{margin:0 0 8px}
 .ddsnip ol{margin:0 0 12px;padding-left:20px;line-height:1.6}
 .ddsnip code{white-space:pre-wrap}
+.dkjoin{margin-top:14px}.gwline{margin:14px 0 10px}
 .dkacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .dkbul{margin:4px 0 14px;padding-left:20px;display:grid;gap:6px;max-width:72ch}
 .dkmodel{margin:-4px 0 14px;max-width:560px}
