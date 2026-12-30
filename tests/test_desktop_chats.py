@@ -166,11 +166,19 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
             "name": f"To {MAIL}",
             "chat_messages": [{"text": f"Write to {MAIL}"}],
         }
+        # The person's own message says what was hidden in it; edited and sent again, it does not.
+        said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
+        shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
+        assert shown == f"Write to {MAIL}\n\n🪄 Evokai · 🔒 {MAIL} → {token[1:-1]}"
+        pc.up.answers[CHAT + "/completion"] = _claude
+        await app.post(url + "/completion", json=fx.chat_body(shown))
+        assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
         await app.post(url + "/title", json={"message_content": f"about {MAIL}"})
         assert MAIL.encode() not in pc.up.seen[-1].body
     seen = await pc.desk.get("/activity?days=7")
     assert {t["tool"] for t in seen["byTool"]} == {"claude"}
-    assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 2
+    assert MAIL not in json.dumps(seen) and seen["totals"]["requests"] == 3
 
 
 @pytest.mark.parametrize(
@@ -226,6 +234,7 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
         if line.startswith("data: {") and isinstance((e := json.loads(line[6:]))["v"], str)
     )
     assert said.endswith(f"Write to {MAIL} now") and r.text.rstrip().endswith("[DONE]")
+    assert said.startswith("> 🪄 **Evokai**") and said.count("🪄") == 1
 
 
 async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) -> None:
@@ -318,6 +327,28 @@ def test_copilot_tool_calls_get_the_values_back_escaped() -> None:
                     got += t["function"]["arguments"]
     assert json.loads(got) == {"to": 'a"b@example.com'}
     assert out.endswith("data: [DONE]\n\n")
+
+
+def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
+    def said(text: str, **more: Any) -> dict[str, Any]:
+        return {"message": {"author": {"role": "assistant"}, "content": {"parts": [text]}} | more}
+
+    raw = _sse(said("{}", recipient="python"), said("He"), said("Hello"))
+    adapter = masking.FORMATS[chat_formats.CHATGPT]
+    out = adapter.events(masking.Restore({}, "MARK "))
+    got = b"".join(out.event(None, json.loads(x[6:]), x) for x in raw.split(b"\n\n") if x)
+    texts = [
+        json.loads(x[6:])["message"]["content"]["parts"][0]
+        for x in got.decode().splitlines()
+        if x.startswith("data: ")
+    ]
+    assert texts == ["{}", "MARK He", "MARK Hello"]
+    token = "[NAME_00000000]"
+    node = {"message": {"author": {"role": "user"}, "content": {"parts": [f"Hi {token}"]}}}
+    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
+    parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
+    assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
 
 
 def test_an_unfinished_bracket_is_not_lost() -> None:

@@ -29,6 +29,9 @@ _BLOCK = re.compile(
     rf"\A(?:{re.escape(HEAD)}[^\n]*\n(?:>[^\n]*\n)*|\[Evokai\][^\n]*\n|◈ Evokai\n)\n"
 )
 """The block, and the lines versions before 0.23 wrote."""
+_UNDER = "🪄 Evokai · "
+_BELOW = re.compile(rf"\n\n{_UNDER}{HIDDEN}[^\n]*(?:\n{HIDDEN}[^\n]*)*\s*\Z")
+"""What ``under`` wrote, at the end of a message."""
 _STARTS = (HEAD, "[Evokai]", "◈ Evokai")
 _ENDS = frozenset({"credential", "card", "card_detail"})
 _MARKDOWN = re.compile(r"([\\`*_\[\]<>|~#])")
@@ -129,6 +132,31 @@ def block(
         lines += _lines(mark, items)
     # Two spaces keep each line on its own in markdown.
     return "  \n".join([lines[0], *(f"> {line}" for line in lines[1:])]) + "\n\n"
+
+
+def under(hidden: Iterable[Touched]) -> str:
+    """What a chat shows beneath the person's own message, once it is saved: plain text.
+
+    Returns:
+        The lines, or an empty text when nothing was hidden.
+    """
+    items = list(hidden)
+    if not items:
+        return ""
+    named = items if len(items) == MOST + 1 else items[:MOST]
+    lines = [f"{HIDDEN} {plain(it)} → {it.token[1:-1]}" for it in named]
+    if more := len(items) - len(named):
+        lines.append(f"{HIDDEN} +{more}")
+    return f"\n\n{_UNDER}" + "\n".join(lines)
+
+
+def without_under(text: str) -> str:
+    """A message the person edited and sends again, without what ``under`` added to it.
+
+    Returns:
+        The text (unchanged when it has none).
+    """
+    return _BELOW.sub("", text) if _UNDER in text else text
 
 
 def starts(text: str) -> bool:

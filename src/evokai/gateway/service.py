@@ -455,7 +455,7 @@ class GatewayService:
         def owe(text: str) -> None:
             self._owed.set(person.key_id, text)
 
-        return masking.Restore(masked.values, notice, owe, found.watch)
+        return masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).

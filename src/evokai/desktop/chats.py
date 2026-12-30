@@ -127,6 +127,12 @@ _CHECK = {
 class Values(dict[str, str]):
     """Placeholder to value, while Evokai runs (the oldest are forgotten first)."""
 
+    def __init__(self) -> None:
+        """Start with none."""
+        super().__init__()
+        self.kinds: dict[str, str] = {}
+        """Placeholder to kind, of those shown beneath the messages they were hidden in."""
+
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
         for token, value in values.items():
@@ -337,6 +343,7 @@ class OnePerson(ProxyService):
         if pending.restore is not None:
             restore = pending.restore[1]
             self.values.remember(restore.values)
+            self.values.kinds |= restore.kinds
             restore.values = self.values
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
@@ -416,7 +423,7 @@ class OnePerson(ProxyService):
             return wire.Answer(self.values, content_type, encoding)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
-        return chat_formats.Reread(self.values, "" if enc == "identity" else enc)
+        return chat_formats.Reread(self.values, "" if enc == "identity" else enc, self.values.kinds)
 
 
 class Certificate:
