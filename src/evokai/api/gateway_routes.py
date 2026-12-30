@@ -6,11 +6,16 @@
   with ``base_url = "{base}/gw/openai/v1"`` and ``wire_api = "responses"``). A ChatGPT login goes
   to ChatGPT's Codex backend, an API key to the OpenAI API. ``GET .../v1/models`` lists the
   models of that upstream, so Codex's model refresh works.
+- ``POST {base}/gw/openai/v1/chat/completions`` and ``.../gw/mistral/v1/chat/completions``: chat
+  completions, with the person's API key.
+- ``POST {base}/gw/google/v1beta/models/{model}:generateContent`` (and ``streamGenerateContent``,
+  ``countTokens``): the Gemini API, with the person's API key.
 
 - ``GET {base}/gw/desktop/rules``, ``POST .../desktop/activity``, ``DELETE .../desktop``: Evokai
   Desktop on the computer of one of the gateway's people (``evokai.gateway.desktops``).
 
-The person's gateway key comes in ``x-evokai-key``; every other header, the query and the body go
+A tool may say which one it is in ``x-evokai-tool``. The person's gateway key comes in
+``x-evokai-key``; every other header, the query and the body go
 to the provider as they came (``evokai.gateway.relay``). Errors are the provider's own shape. These
 routes are not in the OpenAPI document: their contract is the provider's API (``docs/gateway.md``).
 """
@@ -21,14 +26,15 @@ import asyncio
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from evokai.core.errors import AppError, Unauthorized
 from evokai.db import models as m
 from evokai.gateway import desktops, rules, supervisor
-from evokai.gateway.checks import ANTHROPIC
+from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
+from evokai.gateway.relay import gemini_error
 from evokai.gateway.service import KEY_HEADER
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
@@ -76,6 +82,83 @@ async def openai_models(request: Request) -> Response:
         The provider's answer, or the gateway's refusal.
     """
     return await request.app.state.services.gateway.openai_models(request)
+
+
+@router.post("/openai/v1/chat/completions")
+async def openai_completions(request: Request) -> Response:
+    """The chat completions of a tool that speaks OpenAI's older API.
+
+    Returns:
+        The provider's answer, streamed, or the gateway's refusal.
+    """
+    return await request.app.state.services.gateway.completions(request)
+
+
+@router.post("/mistral/v1/chat/completions")
+async def mistral_completions(request: Request) -> Response:
+    """The chat completions of Mistral's tools and models.
+
+    Returns:
+        The provider's answer, streamed, or the gateway's refusal.
+    """
+    return await request.app.state.services.gateway.relay(request, MISTRAL, "/chat/completions")
+
+
+@router.get("/mistral/v1/models")
+async def mistral_models(request: Request) -> Response:
+    """Mistral's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, MISTRAL, gateway.upstreams[MISTRAL], "/models")
+
+
+@router.get("/anthropic/v1/models")
+async def anthropic_models(request: Request) -> Response:
+    """Anthropic's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, ANTHROPIC, gateway.upstreams[ANTHROPIC], "/v1/models")
+
+
+GEMINI_CALLS = ("generateContent", "streamGenerateContent", "countTokens")
+
+
+@router.post("/google/{version}/models/{call}")
+async def gemini_call(
+    request: Request,
+    version: Annotated[str, Path(pattern=r"^v1(alpha|beta)?$")],
+    call: Annotated[str, Path(pattern=r"^[A-Za-z0-9._-]{1,120}:[A-Za-z]{1,40}$")],
+) -> Response:
+    """A Gemini API call: an answer, streamed or not, or a token count.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    model, _, method = call.partition(":")
+    if method not in GEMINI_CALLS:
+        return gemini_error(404, "not_found", f"Evokai gateway: {method} is not served here.")
+    return await request.app.state.services.gateway.relay(
+        request, GOOGLE, f"/{version}/models/{call}", model=model
+    )
+
+
+@router.get("/google/{version}/models")
+async def gemini_models(
+    request: Request, version: Annotated[str, Path(pattern=r"^v1(alpha|beta)?$")]
+) -> Response:
+    """The Gemini API's list of models.
+
+    Returns:
+        The provider's answer, or the gateway's refusal.
+    """
+    gateway = request.app.state.services.gateway
+    return await gateway.models(request, GOOGLE, gateway.upstreams[GOOGLE], f"/{version}/models")
 
 
 async def _member(request: Request) -> tuple[m.Application, GatewayPerson]:

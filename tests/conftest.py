@@ -671,3 +671,20 @@ async def _drop_schema(settings: Settings, schema: str) -> None:
                 await asyncio.sleep(0.2)
     finally:
         await db.close()
+
+
+@pytest.fixture(autouse=True)
+def own_tools_stay_out(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test reads or changes the settings of the AI tools of whoever runs it."""
+    home = tmp_path_factory.getbasetemp() / "no-tools"
+    for name in (
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "GEMINI_CLI_HOME",
+        "VIBE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ):
+        monkeypatch.setenv(name, str(home / name.lower()))

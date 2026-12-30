@@ -45,7 +45,7 @@ router = APIRouter(prefix="/v1/admin/gateways", tags=["gateways"])
 one = APIRouter(prefix="/v1/admin/gateways/{gateway_id}", tags=["gateways"])
 """The routes of one gateway (its id or slug in the path)."""
 Svc = Annotated[Services, Depends(services)]
-Provider = Literal["anthropic", "openai", "github"]
+Provider = Literal["anthropic", "openai", "google", "mistral", "github"]
 
 
 async def gateway_login(request: Request) -> console.ConsoleLogin:

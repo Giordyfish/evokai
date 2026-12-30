@@ -48,6 +48,7 @@ from evokai.gateway import masking
 from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
 from evokai.gateway.proxy.adapters import claude as claude_adapters
+from evokai.gateway.proxy.adapters import copilot as copilot_adapters
 from evokai.gateway.proxy.ca import Authority
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
 from evokai.gateway.relay import elapsed_ms
@@ -234,6 +235,10 @@ class EvokaiAddon:
             flow.metadata["evokai_reread"] = True
             r.headers["accept-encoding"] = "gzip"
         adapter = self.proxy.adapter(r.method, host, path)
+        socket = "upgrade" in r.headers and copilot_adapters.unread_socket(host, path)
+        if adapter is None and socket:
+            flow.response = http.Response.make(426, b"", {"connection": "close"})
+            return
         if adapter is None:
             r.stream = True
             return

@@ -1436,7 +1436,13 @@ def gdpr(facts: dict[str, Any], tx: Tx, snapshot: dict[str, Any] | None = None) 
     return pk
 
 
-GATEWAY_PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "github": "GitHub"}
+GATEWAY_PROVIDERS = {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "google": "Google",
+    "mistral": "Mistral",
+    "github": "GitHub",
+}
 
 
 def _gateway_dpia_criteria(facts: dict[str, Any]) -> list[tuple[str, bool | None, list[str]]]:

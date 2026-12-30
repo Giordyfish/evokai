@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 import { differs, useUnsaved } from '../unsaved'
 
 import type { Gateway, GatewayPerson, GatewayProvider, GatewayUsage, ProxySetup } from '@client/core/types'
-import { describe, forApp } from '../api'
+import { baseUrl, describe, forApp } from '../api'
 import { ago, copy, day } from '../format'
 import {
   claudeCodeNetwork,
@@ -22,22 +22,27 @@ import {
   desktopLinux,
   desktopMac,
   desktopWindows,
+  DOORS,
   firefoxPolicy,
+  geminiEnv,
   gateways,
   GW_TABS,
   gwHref,
   type GwTab,
   isEmail,
   joinCode,
+  KEY_PLACEHOLDER,
   linuxShell,
   macProfile,
   netValues,
+  opencodeConfig,
   PROVIDERS,
   proxy,
   PROXY_APPS,
   ROOT_FILE,
   rootDer,
   toolOf,
+  vibeConfig,
   vscodeNetwork,
   windowsShell,
 } from '../gateway'
@@ -983,6 +988,16 @@ function DirectAddress({ g }: { g: Gateway }) {
           <Snippet title={t('gw.snip.codexKey')} hint={t('gw.snip.codexKeyHint')} text={codexShell()} />
         </div>
       ) : null}
+      <div class="grid g2" style="margin-top:16px">
+        {g.providers.includes('google') ? <Snippet title={t('gw.snip.gemini')} hint={t('gw.snip.geminiHint')} text={geminiEnv()} /> : null}
+        {g.providers.includes('mistral') ? <Snippet title={t('gw.snip.vibe')} hint={t('gw.snip.vibeHint')} text={vibeConfig()} /> : null}
+        <Snippet title={t('gw.snip.opencode')} hint={t('gw.snip.opencodeHint')} text={opencodeConfig(g.providers)} />
+        <Snippet
+          title={t('gw.snip.other')}
+          hint={t('gw.snip.otherHint')}
+          text={[...DOORS.filter((d) => g.providers.includes(d.provider)).map((d) => `${d.name}: ${baseUrl}/gw${d.path}`), `x-evokai-key: ${KEY_PLACEHOLDER}`].join('\n')}
+        />
+      </div>
     </>
   )
 }

@@ -305,11 +305,32 @@ def test_answers_that_are_not_streamed(kind: str) -> None:
     assert "cat .env" not in out and "tools.policy" in out and '"tool_use"' not in out
 
 
+def gemini(*calls: tuple[str, dict[str, Any]], text: str = "") -> bytes:
+    parts: list[dict[str, Any]] = [{"functionCall": {"name": n, "args": a}} for n, a in calls]
+    first = [{"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}}]}]
+    content = {"role": "model", "parts": parts}
+    last = {"candidates": [{"content": content, "finishReason": "STOP"}]}
+    events = [*(first if text else []), last]
+    return b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+def test_gemini_actions_are_judged_one_by_one() -> None:
+    raw = gemini(("sh", {"command": "cat .env"}), ("sh", {"command": "ls"}), text="Sure.")
+    out = through("gemini", raw, watching(RULES)[0])
+    parts = [p for e in out for p in e["candidates"][0]["content"]["parts"]]
+    assert parts[0] == {"text": "Sure."}
+    assert "tools.policy" in parts[1]["text"] and "cat .env" not in json.dumps(parts[1:])
+    assert parts[2] == {"functionCall": {"name": "sh", "args": {"command": "ls"}}}
+    whole = Whole("gemini", json.loads(raw.split(b"data: ")[-1]), watching(RULES)[0]).answer()
+    assert "cat .env" not in json.dumps(whole) and '"ls"' in json.dumps(whole)
+
+
 def test_an_answer_cut_half_way_never_lets_the_action_out() -> None:
     raws = {
         "anthropic": anthropic(("Bash", {"command": "cat .env"})),
         "responses": sse(*responses(shell(1, "cat .env"))),
         "completions": completion(("sh", json.dumps({"command": "cat .env"}))),
+        "gemini": gemini(("sh", {"command": "cat .env"})),
     }
     assert set(raws) == set(STAGES)
     for kind, raw in raws.items():

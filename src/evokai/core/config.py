@@ -407,6 +407,10 @@ class Settings(BaseSettings):
     gateway_chatgpt_url: str = "https://chatgpt.com/backend-api/codex"
     """``EVOKAI_GATEWAY_CHATGPT_URL``: where a gateway forwards Codex's requests made with a ChatGPT
     login (the token of a ChatGPT Business or Enterprise seat)."""
+    gateway_google_url: str = "https://generativelanguage.googleapis.com"
+    """``EVOKAI_GATEWAY_GOOGLE_URL``: where a gateway forwards Gemini API requests."""
+    gateway_mistral_url: str = "https://api.mistral.ai/v1"
+    """``EVOKAI_GATEWAY_MISTRAL_URL``: where a gateway forwards Mistral's chat completions."""
     gateway_timeout_seconds: float = 900.0
     """``EVOKAI_GATEWAY_TIMEOUT_SECONDS``: the longest a gateway waits for the provider's next
     bytes (a stream can think for minutes; the provider's pings keep it alive)."""

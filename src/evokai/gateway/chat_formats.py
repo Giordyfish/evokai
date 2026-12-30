@@ -205,10 +205,16 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for message in body.get("messages") or []:
         if not isinstance(message, dict):
             continue
-        if message.get("role") == "assistant" and isinstance(message.get("content"), str):
-            new = strip_notice(message["content"])
-            if new and new != message["content"]:
-                message["content"] = new
+        said, key = message, "content"
+        if isinstance(message.get("content"), list):  # typed parts: the notice is in the first text
+            texts = (
+                p for p in message["content"] if isinstance(p, dict) and p.get("type") == "text"
+            )
+            said, key = next(texts, {}), "text"
+        if message.get("role") == "assistant" and isinstance(said.get(key), str):
+            new = strip_notice(said[key])
+            if new and new != said[key]:
+                said[key] = new
                 stripped = True
         found.walk(message)
     for key in ("prompt", "suffix"):
@@ -241,7 +247,10 @@ class CompletionsEvents:
             ends = bool(choice.get("finish_reason"))
             delta = choice.get("delta")
             if isinstance(delta, dict):
-                self._text(delta, "content", (i, "content"), ends=ends, notice=True)
+                if isinstance(delta.get("content"), list):
+                    self._list(delta["content"], (i, "content"), ends=ends)
+                else:
+                    self._text(delta, "content", (i, "content"), ends=ends, notice=True)
                 calls = delta.get("tool_calls") or []
                 if ends:
                     calls = delta["tool_calls"] = [*calls, *self._left(i, calls)]
@@ -255,6 +264,17 @@ class CompletionsEvents:
             elif "text" in choice:
                 self._text(choice, "text", (i, "text"), ends=ends)
         return _sse(name, payload)
+
+    def _list(self, parts: list[Any], key: Any, *, ends: bool) -> None:
+        """A text in typed parts, as Mistral's reasoning models send it."""
+        if ends:
+            parts.append({"type": "text", "text": ""})
+        last = len(parts) - 1
+        for n, p in enumerate(parts):
+            if isinstance(p, dict) and p.get("type") == "text":
+                self._text(p, "text", key, ends=ends and n == last, notice=True)
+        if ends and not parts[-1]["text"]:
+            parts.pop()
 
     def _left(self, choice: Any, calls: list[Any]) -> list[dict[str, Any]]:
         """Tool calls that still hold the start of a placeholder when the answer ends.

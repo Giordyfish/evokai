@@ -3212,6 +3212,10 @@
                   "enum": [
                     "claude_code",
                     "codex",
+                    "opencode",
+                    "gemini_cli",
+                    "vibe",
+                    "other",
                     "claude",
                     "chatgpt",
                     "copilot"
@@ -3307,6 +3311,8 @@
                   "enum": [
                     "anthropic",
                     "openai",
+                    "google",
+                    "mistral",
                     "github"
                   ],
                   "type": "string"
@@ -3379,6 +3385,10 @@
                   "enum": [
                     "claude_code",
                     "codex",
+                    "opencode",
+                    "gemini_cli",
+                    "vibe",
+                    "other",
                     "claude",
                     "chatgpt",
                     "copilot"
@@ -4666,6 +4676,8 @@
               "enum": [
                 "anthropic",
                 "openai",
+                "google",
+                "mistral",
                 "github"
               ],
               "type": "string"
@@ -5191,6 +5203,10 @@
                   "enum": [
                     "claude_code",
                     "codex",
+                    "opencode",
+                    "gemini_cli",
+                    "vibe",
+                    "other",
                     "claude",
                     "chatgpt",
                     "copilot"

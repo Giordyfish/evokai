@@ -116,6 +116,21 @@ async def protection(desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.get("/doors")
+async def doors(desk: Desk) -> dict[str, Any]:
+    """How a tool Evokai does not connect by itself is pointed here by hand.
+
+    Returns:
+        base (the address each provider's path follows), key, keyed (the same address for a tool
+        that cannot send headers: it holds the key).
+    """
+    return {
+        "base": f"{desk.base}/gw",
+        "key": desk.key,
+        "keyed": f"{desk.base}/gw/with/{desk.key}/other",
+    }
+
+
 class ToolChoice(BaseModel):
     """What to do with a tool."""
 

@@ -528,6 +528,17 @@ class Company:
         link = profile.read(self.desk.home).get("company")
         return str(link.get("computer") or "") if isinstance(link, dict) else ""
 
+    def _known(self) -> list[str]:
+        """The providers whose requests are counted there.
+
+        An older server refuses a delivery that names a provider it does not know.
+
+        Returns:
+            The three every version knows, and those the company's gateway uses.
+        """
+        theirs = ((self.rules or {}).get("settings") or {}).get("providers") or []
+        return sorted({"anthropic", "openai", "github", *theirs} - {DATA})
+
     async def _send(self, url: str, key: str) -> None:
         await self.svc.gateway.idle(5)
         gw = await self.desk._gateway()
@@ -541,7 +552,7 @@ class Company:
         while True:
             # What this computer shares with its own apps is the person's own: neither its calls nor
             # what the rules found in them go to the company.
-            asked = m.GatewayRequest.provider != DATA
+            asked = m.GatewayRequest.provider.in_(self._known())
             rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
             noted = m.SecurityEvent.details[DOOR].as_boolean().is_(None)
             events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted)

@@ -7,10 +7,11 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
+import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
 import { consoleJson, describe } from '../api'
-import { ago, bytes, clock, day as dayText } from '../format'
+import { ago, bytes, clock, copy, day as dayText } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
+import { DOORS } from '../gateway'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
@@ -20,6 +21,7 @@ import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
+import { toolName } from './GatewayRules'
 import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
@@ -32,6 +34,7 @@ type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
 
 export const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${id}` as TextKey) : personalName(id))
+const listed = (names: string[]): string => new Intl.ListFormat(intlTag(), { type: 'conjunction' }).format(names)
 const levelName = (l: DesktopLevel): string => (l === 'off' ? t('dk.level.off') : t(`sec.pii.level.${l}`))
 
 export function DesktopProtectionPage() {
@@ -76,6 +79,10 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
     const id = setInterval(look, waiting ? 2_000 : 15_000)
     return () => clearInterval(id)
   }, [waiting, busy])
+
+  const [byHand, setByHand] = useState(false)
+  const here = v.tools.filter((x) => x.state !== 'absent')
+  const away = v.tools.filter((x) => x.state === 'absent')
 
   const c = deciding(v.company)
   const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect')
@@ -141,11 +148,16 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
       <div class="grid">
         <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
           <ul class="dktools">
-            {v.tools.map((x) => (
+            {here.map((x) => (
               <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
             ))}
           </ul>
+          {away.length ? <p class="hint">{t('dk.st.absent', { names: listed(away.map((x) => x.name)) })}</p> : null}
           <p class="hint">{t('dk.toolsHint')}</p>
+          <button type="button" class="btn sm ghost dkmore" onClick={() => setByHand(true)}>
+            {t('dk.other')}
+          </button>
+          {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
         </Panel>
         <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
         {c ? (
@@ -294,7 +306,7 @@ function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
   if (x.problem) return { text: t('dk.st.problem', { why: x.problem }), tone: 'bad' }
   if (x.state === 'other') return { text: t('dk.st.other', { file: x.file }), tone: 'warn' }
   if (x.state === 'unreadable') return { text: t('dk.st.unreadable', { file: x.file }), tone: 'warn' }
-  if (x.state === 'absent') return { text: t('dk.st.absent'), tone: '' }
+  if (x.state === 'login' || x.state === 'nokey') return { text: t(`dk.st.${x.state}.${x.id}` as TextKey), tone: x.state === 'login' ? 'warn' : '' }
   if (paused) return { text: t('dk.st.paused'), tone: '' }
   return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
 }
@@ -303,24 +315,75 @@ function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: To
   const usual = toolLine(tool, paused)
   const protects = tool.state === 'connected' && tool.choice === 'protect' && !paused && !tool.problem
   const line = !protects ? usual : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
-  const fixed = tool.state === 'other' || tool.state === 'unreadable'
+  const fixed = tool.state !== 'connected' && tool.state !== 'disconnected'
+  const notes = tool.choice === 'protect' && !fixed && !paused ? (tool.notes ?? []).filter((n) => has(`dk.note.${n}`)) : []
   return (
-    <li class={tool.state === 'absent' ? 'off' : ''}>
+    <li>
       <div>
         <b>{tool.name}</b>
         <span class={`dkline ${line.tone}`}>{line.text}</span>
+        {notes.map((n) => (
+          <span key={n} class="dkline">
+            {t(`dk.note.${n}` as TextKey)}
+          </span>
+        ))}
       </div>
       {fixed ? null : (
         <Seg
           options={choices}
           value={tool.choice}
           disabled={busy}
-          soft={tool.state === 'absent' || paused}
+          soft={paused}
           label={t('dk.choice', { name: tool.name })}
           labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
           onChange={onChoice}
         />
       )}
+    </li>
+  )
+}
+
+/** The address, the key and the header for a tool Evokai does not connect by itself. */
+function OtherTools({ onClose }: { onClose: () => void }) {
+  const load = useLoad(() => consoleJson<DesktopDoors>('GET', `${PATH}/doors`), [])
+  const [keyed, setKeyed] = useState(false)
+  return (
+    <Modal label={t('dk.other.title')} onClose={onClose} cls="dlg gwrdlg">
+      <h2>{t('dk.other.title')}</h2>
+      <p>{t('dk.other.sub')}</p>
+      <Loads load={load} what={t('dk.other.title')}>
+        {(d) => (
+          <>
+            <Seg options={['header', 'address'] as const} value={keyed ? 'address' : 'header'} label={t('dk.other.how')} labels={{ header: t('dk.other.header'), address: t('dk.other.address') }} onChange={(x) => setKeyed(x === 'address')} />
+            <p class="hint" style="margin-top:10px">
+              {keyed ? t('dk.other.addressHint') : t('dk.other.headerHint')}
+            </p>
+            <ul class="dkdoors">
+              {DOORS.map((x) => (
+                <Copied key={x.provider} name={x.name} text={(keyed ? d.keyed : d.base) + x.path} secret={keyed ? d.key : undefined} />
+              ))}
+              {keyed ? null : <Copied name={t('dk.other.extra')} text={`x-evokai-key: ${d.key}`} secret={d.key} />}
+            </ul>
+            <p class="hint">{t('dk.other.limits')}</p>
+          </>
+        )}
+      </Loads>
+      <div class="acts">
+        <Btn onClick={onClose}>{t('common.close')}</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+/** A line to copy; the key in it is not written on the screen. */
+function Copied({ name, text, secret }: { name: string; text: string; secret?: string }) {
+  return (
+    <li>
+      <b>{name}</b>
+      <code>{secret ? text.replace(secret, '••••••') : text}</code>
+      <Btn sm check label={t('dk.other.copy', { name })} onClick={async () => toast((await copy(text)) ? t('gw.copied') : t('common.copyByHand'), name, null)}>
+        {t('common.copy')}
+      </Btn>
     </li>
   )
 }
@@ -564,7 +627,7 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
               <tbody>
                 {a.byTool.map((x) => (
                   <tr key={x.tool}>
-                    <td>{x.name}</td>
+                    <td>{toolName(x.tool, x.name)}</td>
                     <td class="r">{num(x.requests)}</td>
                     <td class="r">{num(x.hidden)}</td>
                     <td class="r">{num(x.blocked)}</td>
@@ -590,7 +653,7 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
                 {a.recent.map((x, i) => (
                   <tr key={`${x.at}${i}`}>
                     <td title={clock(x.at)}>{ago(x.at)}</td>
-                    <td>{x.name}</td>
+                    <td>{toolName(x.tool, x.name)}</td>
                     <td>
                       {x.kind === 'hidden' ? (
                         t('dk.act.rowHidden', {

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from evokai.gateway import gemini
+
 HEAD = "Standing instructions for this conversation:\n\n"
 
 
@@ -50,6 +52,8 @@ def add(kind: str, body: dict[str, Any], text: str) -> bool:
         part = {"type": "input_text", "text": text}
         body["input"] = [{"type": "message", "role": "developer", "content": [part]}, *items]
         return True
+    if kind == gemini.GEMINI:
+        return gemini.add_instructions(body, text)
     if kind == "completions" and isinstance(body.get("messages"), list):
         rows = body["messages"]
         at = 0

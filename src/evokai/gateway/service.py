@@ -26,7 +26,9 @@ from evokai.db import models as m
 from evokai.db.repositories import GATEWAY, Who
 from evokai.gateway import (
     actions,
+    chat_formats,
     checks,
+    gemini,
     instructions,
     levels,
     masking,
@@ -34,7 +36,14 @@ from evokai.gateway import (
     supervisor,
     tools,
 )
-from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
+from evokai.gateway.checks import (
+    ANTHROPIC,
+    GOOGLE,
+    MISTRAL,
+    OPENAI,
+    PROVIDER_NAMES,
+    Block,
+)
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
@@ -43,6 +52,7 @@ from evokai.gateway.relay import (
     anthropic_error,
     build_request,
     elapsed_ms,
+    gemini_error,
     openai_error,
 )
 from evokai.gateway.stages import STAGES
@@ -97,6 +107,8 @@ class GatewayService:
             ANTHROPIC: s.gateway_anthropic_url.rstrip("/"),
             OPENAI: s.gateway_openai_url.rstrip("/"),
             CHATGPT: s.gateway_chatgpt_url.rstrip("/"),
+            GOOGLE: s.gateway_google_url.rstrip("/"),
+            MISTRAL: s.gateway_mistral_url.rstrip("/"),
         }
         self.announce: Callable[[str], None] | None = None
         """Tells the other instances that a gateway changed."""
@@ -217,21 +229,34 @@ class GatewayService:
     # The door
 
     async def relay(
-        self, request: Request, provider: str, path: str, *, upstream: str | None = None
+        self,
+        request: Request,
+        provider: str,
+        path: str,
+        *,
+        upstream: str | None = None,
+        kind: str | None = None,
+        model: str | None = None,
     ) -> Response:
         """Check a request and forward it, or refuse it in the provider's error shape.
 
         Args:
             request: The tool's request.
-            provider: ``anthropic`` or ``openai``.
+            provider: One of ``checks.PROVIDERS`` with a door.
             path: The provider's path (``/v1/messages``).
             upstream: The provider's base URL, when it is not the provider's default.
+            kind: The request's format, when it is not the provider's default.
+            model: The model, when the path names it and not the body.
 
         Returns:
             The provider's answer, streamed, or the refusal.
         """
         t0 = time.perf_counter()
-        error = anthropic_error if provider == ANTHROPIC else openai_error
+        kind = kind or format_of(provider)
+        error = ERRORS.get(kind, openai_error)
+        surface = tools.surface_of(request.headers.get(tools.TOOL_HEADER, ""))
+        if surface is None and provider == OPENAI and kind == "completions":
+            surface = "other"  # Codex speaks Responses only
         try:
             person = await self.svc.auth.gateway(request.headers.get(KEY_HEADER, ""))
         except Unauthorized as e:
@@ -247,9 +272,14 @@ class GatewayService:
             parsed = None
         if not isinstance(parsed, dict):
             return error(400, "invalid_request", "Evokai gateway: the request body is not JSON.")
-        model = str(parsed.get("model") or "")
-        count = path.endswith("/count_tokens")
-        found = await self._controls(gw, person, provider, model, parsed, count=count)
+        if kind == gemini.GEMINI and not gemini.readable(parsed):
+            return error(400, "invalid_request", "Evokai gateway: the request has no contents.")
+        if model is None:
+            model = str(parsed.get("model") or "")
+        count = path.endswith(("/count_tokens", ":countTokens"))
+        found = await self._controls(
+            gw, person, provider, model, parsed, count=count, kind=kind, surface=surface
+        )
         if events := await self._first_seen(person, found):
             self._later(self.svc.guard.store_events(events))
         if found.block is not None:
@@ -265,9 +295,9 @@ class GatewayService:
                     size,
                     t0,
                     control=b.control,
+                    surface=surface,
                 )
             return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
-        kind = format_of(provider)
         restore: masking.Restore | None = None
         if found.mask is not None or found.changed or found.watch is not None:
             masked = await self.masked(kind, parsed, found)
@@ -284,6 +314,7 @@ class GatewayService:
                         size,
                         t0,
                         control=b.control,
+                        surface=surface,
                     )
                 return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
             if masked.body is not None:
@@ -302,7 +333,9 @@ class GatewayService:
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
-                await self._record(gw, person, provider, model, "failed", 502, size, t0)
+                await self._record(
+                    gw, person, provider, model, "failed", 502, size, t0, surface=surface
+                )
             return error(
                 504 if isinstance(e, httpx.TimeoutException) else 502,
                 "api",
@@ -344,6 +377,7 @@ class GatewayService:
                 t0,
                 usage=usage,
                 first_byte_ms=first_byte,
+                surface=surface,
             )
 
         return Relay(answer, usage, done, transform)
@@ -421,32 +455,57 @@ class GatewayService:
         Returns:
             The provider's answer, or the gateway's refusal.
         """
+        kind = openai_login(request.headers.get("authorization", ""))
+        return await self.models(request, OPENAI, self.upstreams[kind] if kind else "", "/models")
+
+    async def models(self, request: Request, provider: str, upstream: str, path: str) -> Response:
+        """A provider's list of models, with the person's own login (no content, no record).
+
+        Returns:
+            The provider's answer, or the gateway's refusal.
+        """
+        error = ERRORS.get(format_of(provider), openai_error)
         try:
             person = await self.svc.auth.gateway(request.headers.get(KEY_HEADER, ""))
         except Unauthorized as e:
-            return openai_error(401, "authentication", _key_message(OPENAI, e.code))
+            return error(401, "authentication", _key_message(provider, e.code))
         gw = await self.gateway(person.application_id)
         if gw is None or gw.status != "active":
-            return openai_error(
-                401, "authentication", "Evokai gateway: this gateway is not active."
-            )
-        kind = openai_login(request.headers.get("authorization", ""))
-        if kind is None or OPENAI not in ((gw.gateway or {}).get("providers") or []):
-            return openai_error(404, "invalid_request", "Evokai gateway: no models here.")
+            return error(401, "authentication", "Evokai gateway: this gateway is not active.")
+        if not upstream or provider not in ((gw.gateway or {}).get("providers") or []):
+            return error(404, "invalid_request", "Evokai gateway: no models here.")
         query = request.url.query
-        url = f"{self.upstreams[kind]}/models" + (f"?{query}" if query else "")
+        url = f"{upstream}{path}" + (f"?{query}" if query else "")
         req = build_request(self.client, url, request.headers.raw, b"", method="GET")
         try:
             answer = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
-            return openai_error(
-                502, "api", f"Evokai gateway: OpenAI could not be reached ({type(e).__name__})."
+            return error(
+                502,
+                "api",
+                f"Evokai gateway: {PROVIDER_NAMES[provider]} could not be reached "
+                f"({type(e).__name__}).",
             )
 
         async def done(_outcome: str) -> None:  # ruff: ignore[unused-async] (no record)
             return None
 
-        return Relay(answer, Usage(OPENAI, "text/plain"), done)
+        return Relay(answer, Usage(provider, "text/plain"), done)
+
+    async def completions(self, request: Request) -> Response:
+        """A chat completions request to the OpenAI API, with the person's own API key.
+
+        Returns:
+            The provider's answer, streamed, or the gateway's refusal.
+        """
+        if openai_login(request.headers.get("authorization", "")) == CHATGPT:
+            return openai_error(
+                400,
+                "invalid_request",
+                "Evokai gateway: a ChatGPT login has no chat completions. Use the Responses API, "
+                "or an OpenAI API key.",
+            )
+        return await self.relay(request, OPENAI, "/chat/completions", kind="completions")
 
     async def openai(self, request: Request) -> Response:
         """Codex's Responses request: to ChatGPT's Codex backend or to the OpenAI API, by its token.
@@ -601,10 +660,23 @@ class GatewayService:
         # In monitor the level only counts: it must not change a request masked for its secrets.
         out.level = level if policy.enforced("pii.model") else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
-        parts = checks.new_parts(body, provider) if text is None else [text]
+        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        parts = checks.new_parts(view, kind or provider) if text is None else [text]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(
-                out, gw, person, provider, model, body, kind, policy, parts, record, count, surface
+                out,
+                gw,
+                person,
+                provider,
+                model,
+                body,
+                kind,
+                policy,
+                parts,
+                record,
+                count,
+                surface,
+                view,
             )
         if count and out.mask is not None and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
@@ -619,7 +691,7 @@ class GatewayService:
         if text is None:
             text = "\n".join(parts)
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
-        out.turn = checks.turn_of(body)
+        out.turn = checks.turn_of(view)
         personal = None
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
@@ -639,7 +711,7 @@ class GatewayService:
             mask=out.mask is not None,
             personal=personal,
         )
-        if out.block is None and (unread := checks.unread_content(body)):
+        if out.block is None and (unread := checks.unread_content(view)):
             # Images and files the checks cannot read, and masking cannot change: recorded.
             record("gateway.content", "unread_content", "logged", {"kinds": unread})
         out.events += events
@@ -659,6 +731,7 @@ class GatewayService:
         record: Any,
         count: bool,
         surface: str | None,
+        view: dict[str, Any],
     ) -> None:
         """What changes a request before it is masked, and what will read its answer.
 
@@ -677,6 +750,7 @@ class GatewayService:
                 texts=masking.FORMATS[kind].texts(body)[0],
                 new=parts,
                 record=None if count else record,
+                results=gemini.results if kind == gemini.GEMINI else lambda _: [],
             )
             out.changed = (await asyncio.to_thread(clean)) or out.changed
         said = policy.settings.gateway.instructions if policy.settings.gateway else None
@@ -698,7 +772,7 @@ class GatewayService:
         chosen = supervisor.settings_of(policy) if kind in STAGES else None
         out.watch = actions.watch_for(
             policy,
-            body,
+            view,
             record=note,
             say=say,
             known=self.svc.guard.known_secrets,
@@ -708,7 +782,7 @@ class GatewayService:
             supervisor.Supervisor(
                 chosen,
                 functools.partial(self.ask, gw, person, tools.tool_of(provider, surface)),
-                asked=supervisor.last_asked(body),
+                asked=supervisor.last_asked(view),
                 language=locale_of(gw),
             ).attach(out.watch, loop)
         if out.watch is not None and kind == "responses":
@@ -768,7 +842,8 @@ class GatewayService:
         key = f"{gw.id}:{provider}:{model}:{protection.system_profile()!r}:{gw.data_protection!r}"
         hit = self._verdicts.get(key)
         if hit is None:
-            hit = protection.model_verdict(gw, f"{provider}:{model}", self.svc.settings.aws_region)
+            known = f"{CATALOGUE.get(provider, provider)}:{model}"
+            hit = protection.model_verdict(gw, known, self.svc.settings.aws_region)
             self._verdicts.set(key, hit)
         return hit
 
@@ -905,13 +980,20 @@ class GatewayService:
             log.warning("gateway_not_recorded", extra={"error_type": type(e).__name__})
 
 
+CATALOGUE = {GOOGLE: "google-gla"}
+"""A provider's name in the catalogue of ``evokai.llm.providers``, where it has another."""
+FORMAT_OF = {ANTHROPIC: "anthropic", GOOGLE: gemini.GEMINI, MISTRAL: chat_formats.COMPLETIONS}
+ERRORS = {"anthropic": anthropic_error, gemini.GEMINI: gemini_error}
+"""The shape of a refusal, by the request's format (OpenAI's for the others)."""
+
+
 def format_of(provider: str) -> str:
     """The request format a provider's door speaks, for masking.
 
     Returns:
-        ``anthropic`` (Messages) or ``responses`` (OpenAI Responses).
+        ``anthropic`` (Messages), ``gemini``, ``completions`` or ``responses``.
     """
-    return "anthropic" if provider == ANTHROPIC else "responses"
+    return FORMAT_OF.get(provider, "responses")
 
 
 def _key_message(provider: str, code: str) -> str:
@@ -920,11 +1002,11 @@ def _key_message(provider: str, code: str) -> str:
     Returns:
         The message.
     """
-    how = (
-        'ANTHROPIC_CUSTOM_HEADERS="x-evokai-key: evk_gw_..."'
-        if provider == ANTHROPIC
-        else 'env_http_headers = { "x-evokai-key" = "EVOKAI_GATEWAY_KEY" } in the Codex provider'
-    )
+    how = {
+        ANTHROPIC: 'ANTHROPIC_CUSTOM_HEADERS="x-evokai-key: evk_gw_..."',
+        OPENAI: 'http_headers = { "x-evokai-key" = "evk_gw_..." } in the Codex provider',
+        GOOGLE: 'GEMINI_CLI_CUSTOM_HEADERS="x-evokai-key: evk_gw_..." in Gemini CLI',
+    }.get(provider, "the tool's extra or custom headers")
     if code == "gateway":
         return "Evokai gateway: this gateway is not active. Ask your administrator."
     return (

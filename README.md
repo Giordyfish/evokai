@@ -48,8 +48,8 @@ you connect.
 | 🛡️ **Governance** | Agents act as the signed-in user, per-app grants, confirmation before changes, hard budgets, data residency, a security layer, evals, SSO with roles and an audit log, compliance packs. [Below](#governance-built-in), in detail. |
 | 📊 **Monitoring** | Usage against the caps, as shares, with a forecast, every turn traced step by step, conversations, security events, health of models and tools, the approvals queue and the audit log, all in the console; OpenTelemetry when you want it in your own stack. |
 | 🔌 **Integrations** | Your app's MCP server, or ready connectors (SQL, REST from OpenAPI, Google Drive, SharePoint and OneDrive, IMAP and Microsoft 365 mailboxes). Channels beyond the web: e-mail, Microsoft Teams, Slack. Durable workflows with approvals, started by a schedule, a webhook or a new e-mail. Standard endpoints: an OpenAI-compatible API, AG-UI and A2A. |
-| 🚪 **Gateway for your people's AI tools** | Claude Code, Codex, Claude Desktop, ChatGPT and GitHub Copilot on the company's own seats, through Evokai: a personal key per person, a data-protection and security policy like your apps' (secrets and personal data refused or masked), rate limits and token caps, one usage row per request and never its content. Tools that take a base URL use the [gateway](docs/gateway.md); the desktop apps go through a [PAC proxy](docs/gateway-proxy.md). Preview. |
-| 🖥️ **Evokai Desktop** | The same protection for one person, with no server: a program for Linux, Windows and macOS that connects Claude Code and Codex by itself, hides personal data and passwords before they leave the computer, puts them back in the answers, and can do the same for the Claude and ChatGPT apps. A company's server can decide its rules. [Guide](docs/desktop.md). Preview. |
+| 🚪 **Gateway for your people's AI tools** | Claude Code, Codex, Gemini CLI, Mistral Vibe, OpenCode, Claude Desktop, ChatGPT and GitHub Copilot on the company's own seats, through Evokai: a personal key per person, a data-protection and security policy like your apps' (secrets and personal data refused or masked), rate limits and token caps, one usage row per request and never its content. Tools that take a base URL use the [gateway](docs/gateway.md); the desktop apps go through a [PAC proxy](docs/gateway-proxy.md). Preview. |
+| 🖥️ **Evokai Desktop** | The same protection for one person, with no server: a program for Linux, Windows and macOS that connects Claude Code, Codex, Gemini CLI, Mistral Vibe and OpenCode by itself, hides personal data and passwords before they leave the computer, puts them back in the answers, and can do the same for the Claude and ChatGPT apps. A company's server can decide its rules. [Guide](docs/desktop.md). Preview. |
 | 🔑 **Company data in people's AI apps** | One address for Claude, ChatGPT, Claude Code and Codex: the tools and knowledge bases a gateway shares, as the person who asks, with a confirmation before anything changes. [Guide](docs/data-door.md). |
 | 🧠 **Any model** | Amazon Bedrock, Azure OpenAI, Google Vertex AI, OpenAI, Anthropic, Mistral, European clouds (Scaleway, OVHcloud, IONOS, STACKIT), or your own servers through Ollama, vLLM or LM Studio. An allow-list and an ordered fallback chain per agent; switching model is one line. |
 
@@ -222,7 +222,7 @@ agents:
 
 ## Evokai Desktop
 
-For one person, with no server, no Docker and no account. It finds Claude Code and Codex on the computer and hides
+For one person, with no server, no Docker and no account. It finds Claude Code, Codex and the other coding tools on the computer and hides
 personal data and passwords before they leave it; quit it, and the tools are as they were.
 
 ```bash

@@ -109,13 +109,15 @@ _OUTPUTS = frozenset({
 })
 
 
-def _results(body: dict[str, Any]) -> list[tuple[Any, Any]]:
+def _results(
+    body: dict[str, Any], more: Callable[[dict[str, Any]], list[tuple[Any, Any]]]
+) -> list[tuple[Any, Any]]:
     """Where a request holds what tools returned.
 
     Returns:
         (container, key) of each text.
     """
-    out: list[tuple[Any, Any]] = []
+    out: list[tuple[Any, Any]] = more(body)
 
     def texts(holder: dict[str, Any], key: str) -> None:
         value = holder.get(key)
@@ -157,6 +159,7 @@ def clean(
     texts: Any,
     new: list[str],
     record: Record | None,
+    results: Callable[[dict[str, Any]], list[tuple[Any, Any]]] = lambda _: [],
 ) -> bool:
     """Clean what a request carries to the model, in place.
 
@@ -166,6 +169,7 @@ def clean(
         texts: The request's strings (``masking.Format.texts`` of its format).
         new: The strings of its new text: only what they hold is recorded.
         record: Where findings go, or None (a token count).
+        results: Where a format of its own holds what tools returned.
 
     Returns:
         Whether the request changed.
@@ -188,7 +192,7 @@ def clean(
         s = policy.settings.injection
         threshold = (s.threshold if s else None) or 3
         fresh = set(new)
-        for holder, key in _results(body):
+        for holder, key in _results(body, results):
             text = holder[key]
             found = _read(text, threshold)
             if not found.rules:

@@ -162,6 +162,9 @@ async def test_a_first_start_protects_what_is_installed(desk: Desk) -> None:
     assert [(t["id"], t["choice"], t["state"]) for t in view["tools"]] == [
         ("claude_code", "protect", "connected"),
         ("codex", "protect", "connected"),
+        ("gemini_cli", "protect", "absent"),
+        ("opencode", "protect", "absent"),
+        ("vibe", "protect", "absent"),
     ]
     me = (await desk.client.get("/agent/v1/console/modules", headers=desk.operator)).json()
     assert "gateway" in str(me) and "# evokai desktop: begin" in desk.codex.read_text()

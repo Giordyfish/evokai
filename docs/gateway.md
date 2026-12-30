@@ -1,6 +1,6 @@
 # Gateways for coding tools
 
-A **gateway** lets the people of an organisation use Claude Code and Codex with their own company seats (Claude
+A **gateway** lets the people of an organisation use Claude Code, Codex and other AI tools with their own company seats (Claude
 Team or Enterprise, ChatGPT Business or Enterprise) through Evokai, under the organisation's controls. Evokai forwards each tool's own API to the provider
 unchanged: the person's login, every header and the body go through as they came, and the answer streams back byte for
 byte. Before forwarding, the gateway checks who is asking and what they send; it records one row per request (tokens,
@@ -21,7 +21,7 @@ one gateway.
 
 1. A deployment owner (the operator key, or a console owner of every application) creates the gateway: the console's
    **Gateways** page, or `POST /v1/admin/gateways` with `{slug, name, providers}` (`providers`: `anthropic` for
-   Claude Code, `openai` for Codex, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
+   Claude Code, `openai` for Codex, `google` for Gemini CLI, `mistral` for Mistral Vibe, `github` for GitHub Copilot, which only the [proxy](gateway-proxy.md)
    serves). Slugs are shared with applications.
 2. An operator gives each person their **personal gateway key** on the gateway's **People** page (or
    `POST /v1/admin/gateways/{id}/people` with `{label}`, the person's name or e-mail). The key (`evk_gw_...`) is shown
@@ -59,6 +59,11 @@ one gateway.
    env_http_headers = { "x-evokai-key" = "EVOKAI_GATEWAY_KEY" }
    ```
 
+   Gemini CLI, Mistral Vibe, OpenCode and any tool that takes its provider's address and an extra header connect the same
+   way, with the person's own API key of the provider: the **Connect** page has a snippet for each. A tool may say which
+   one it is in `x-evokai-tool` (`opencode`, `gemini_cli`, `vibe`): that is what the rules by tool and the counts go by.
+   It is the tool's own word, so a rule that must hold belongs on the gateway or on the person.
+
 The addresses are the same for everyone: the key alone says who is asking and through which gateway.
 
 The same people can also use company data and tools from Claude, ChatGPT, Claude Code or Codex: see
@@ -73,6 +78,14 @@ The same people can also use company data and tools from Claude, ChatGPT, Claude
 | `POST {base}/gw/openai/v1/responses` with a ChatGPT login | `https://chatgpt.com/backend-api/codex/responses` | Codex |
 | `POST {base}/gw/openai/v1/responses` with an API key (`sk-...`) | `https://api.openai.com/v1/responses` | Codex |
 | `GET {base}/gw/openai/v1/models` | the same upstream's `/models` | Codex (its model list) |
+| `POST {base}/gw/openai/v1/chat/completions` with an API key | `https://api.openai.com/v1/chat/completions` | tools that speak chat completions |
+| `POST {base}/gw/google/v1beta/models/{model}:generateContent`, `:streamGenerateContent`, `:countTokens` | `https://generativelanguage.googleapis.com/...` | Gemini CLI, OpenCode |
+| `POST {base}/gw/mistral/v1/chat/completions` | `https://api.mistral.ai/v1/chat/completions` | Mistral Vibe, OpenCode |
+
+The other providers' model lists (`GET .../gw/anthropic/v1/models`, `.../gw/google/v1beta/models`,
+`.../gw/mistral/v1/models`) are forwarded too. Any other path answers 404: what the gateway cannot read, it does not
+forward. A chat completions stream states its tokens only when the tool asks for them (`stream_options`): without it the
+request is recorded with none.
 
 Codex's upstream is chosen from the person's token, which the gateway looks at and never verifies, logs or keeps: a
 ChatGPT login's token is a JWT whose claims hold `https://api.openai.com/auth` (with `chatgpt_account_id`), and goes
@@ -80,7 +93,8 @@ to ChatGPT's Codex backend with the headers Codex sends (`chatgpt-account-id`, `
 key goes to the OpenAI API; any other token is refused (401). The body is forwarded as Codex sends it, never
 translated. The model list is forwarded for a live key of a gateway with OpenAI enabled, and recorded nowhere.
 
-`EVOKAI_GATEWAY_ANTHROPIC_URL`, `EVOKAI_GATEWAY_CHATGPT_URL` and `EVOKAI_GATEWAY_OPENAI_URL` change the upstreams (a
+`EVOKAI_GATEWAY_ANTHROPIC_URL`, `EVOKAI_GATEWAY_CHATGPT_URL`, `EVOKAI_GATEWAY_OPENAI_URL`, `EVOKAI_GATEWAY_GOOGLE_URL`
+and `EVOKAI_GATEWAY_MISTRAL_URL` change the upstreams (a
 test double, a proxy); `EVOKAI_GATEWAY_TIMEOUT_SECONDS` (900) is
 the longest the gateway waits for the provider's next bytes.
 

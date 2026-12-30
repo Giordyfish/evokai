@@ -40,10 +40,18 @@ log = logging.getLogger("evokai.gateway")
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
 GITHUB = "github"
-PROVIDERS = (ANTHROPIC, OPENAI, GITHUB)
+GOOGLE = "google"
+MISTRAL = "mistral"
+PROVIDERS = (ANTHROPIC, OPENAI, GOOGLE, MISTRAL, GITHUB)
 """A gateway's provider switches. ``github`` (GitHub Copilot) has no base URL door: only the gateway
 proxy serves it."""
-PROVIDER_NAMES = {ANTHROPIC: "Anthropic", OPENAI: "OpenAI", GITHUB: "GitHub Copilot"}
+PROVIDER_NAMES = {
+    ANTHROPIC: "Anthropic",
+    OPENAI: "OpenAI",
+    GOOGLE: "Google",
+    MISTRAL: "Mistral",
+    GITHUB: "GitHub Copilot",
+}
 GATEWAY_CONTROLS = (
     "input.size",
     "input.secrets",
@@ -147,13 +155,19 @@ def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]
     return rows[start:]
 
 
-def new_parts(body: dict[str, Any], provider: str) -> list[str]:
+def new_parts(body: dict[str, Any], kind: str) -> list[str]:
     """The strings of a request's new text, one by one, as masking finds them.
+
+    Args:
+        body: The request (``gemini.as_messages`` of a Gemini one).
+        kind: Its format (``masking.FORMATS``).
 
     Returns:
         The strings (joined, they are ``anthropic_new_text`` or ``openai_new_text``).
     """
-    if provider == ANTHROPIC:
+    if kind == "completions":
+        return chat_new_parts(body)
+    if kind in ("anthropic", "gemini"):
         return [
             s
             for m in _new_messages(body.get("messages"), ("user",))
@@ -301,13 +315,22 @@ def chat_new_text(body: dict[str, Any]) -> str:
     Returns:
         The text (parts joined by new lines).
     """
+    return "\n".join(chat_new_parts(body))
+
+
+def chat_new_parts(body: dict[str, Any]) -> list[str]:
+    """The new texts of a chat completions request (``chat_new_text``), one by one.
+
+    Returns:
+        The texts.
+    """
     parts: list[str] = []
     for m in _new_messages(body.get("messages"), ("user", "tool")):
         if m.get("role") in ("user", "tool", "assistant"):
             parts += _strings(m.get("content"))
             if m.get("role") == "assistant":
                 parts += _strings(m.get("tool_calls"))
-    return "\n".join(parts)
+    return parts
 
 
 def unread_content(body: dict[str, Any]) -> dict[str, int]:

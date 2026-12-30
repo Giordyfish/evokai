@@ -30,6 +30,7 @@ from evokai.desktop import profile, system
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
+from evokai.desktop.more_tools import Noting
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
 from evokai.gateway import rules, supervisor
@@ -174,6 +175,12 @@ class Desktop:
     async def _gateway(self) -> m.Application:
         gw = await self.svc.store.applications.one(SLUG, GATEWAY)
         if gw is not None:
+            own = gw.gateway or {}
+            if own.get("personal") and set(own.get("providers") or []) != set(PROVIDERS):
+                # Made before Evokai knew one of them. A tool is closed by blocking the tool.
+                own = {**own, "providers": sorted(PROVIDERS)}
+                gw = await self.svc.store.applications.update(gw.id, by=BY, gateway=own)
+                self.svc.gateway.forget(gw.id)
             if (gw.defaults or {}).get("locale") != profile.language():
                 locale = {**(gw.defaults or {}), "locale": profile.language()}
                 gw = await self.svc.store.applications.update(gw.id, by=BY, defaults=locale)
@@ -273,8 +280,10 @@ class Desktop:
                 try:
                     if paused or self._choice(state, tool.id) == "pass":
                         tool.disconnect(self.backups)
-                    elif tool.state() in ("connected", "disconnected"):
+                    elif (now := tool.state()) in ("connected", "disconnected"):
                         tool.connect(door, self.backups)
+                    elif now in ("login", "nokey"):
+                        tool.disconnect(self.backups)
                 except (ToolError, OSError) as e:
                     self.problems[tool.id] = str(e)
                     log.warning("tool_not_changed", extra={"tool": tool.id, "error": str(e)})
@@ -767,6 +776,7 @@ class Desktop:
                     "state": t.state(),
                     "file": str(t.path),
                     "problem": self.problems.get(t.id, ""),
+                    "notes": t.notes() if isinstance(t, Noting) else [],
                 }
                 for t in self.tools.values()
             ],

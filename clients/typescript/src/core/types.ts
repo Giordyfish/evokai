@@ -993,6 +993,15 @@ export type DesktopChoice = 'protect' | 'pass' | 'block'
 /** How much Evokai Desktop hides from the AI providers. */
 export type DesktopLevel = 'off' | 'basic' | 'light' | 'strong'
 /** Evokai Desktop's Protection page (`GET /v1/desktop/protection`). */
+/** How a tool Evokai does not connect by itself is pointed at it by hand. */
+export interface DesktopDoors {
+  /** Each provider's path follows it. */
+  base: string
+  key: string
+  /** The same address for a tool that cannot send headers: it holds the key. */
+  keyed: string
+}
+
 export interface DesktopProtection {
   paused: boolean
   /** When it resumes by itself (seconds since 1970), or null. */
@@ -1001,11 +1010,13 @@ export interface DesktopProtection {
     id: string
     name: string
     choice: DesktopChoice
-    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, or it is not installed. */
-    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'absent'
+    /** Where the tool points: this Evokai, its provider, an address of the person's; or its settings cannot be read, its sign-in ignores the address, it has no key yet, or it is not installed. */
+    state: 'connected' | 'disconnected' | 'other' | 'unreadable' | 'login' | 'nokey' | 'absent'
     /** The settings file Evokai changes. */
     file: string
     problem: string
+    /** What it sends elsewhere whatever its settings say. */
+    notes?: string[]
   }>
   /** Claude, ChatGPT and GitHub Copilot, read on the way out of this computer. */
   chats: {
@@ -1665,7 +1676,7 @@ export interface SecurityEvent {
  * A gateway for coding tools (`/v1/admin/gateways`): Claude Code and Codex with people's own seats, GitHub Copilot
  * through the gateway proxy only.
  */
-export type GatewayProvider = 'anthropic' | 'openai' | 'github'
+export type GatewayProvider = 'anthropic' | 'openai' | 'google' | 'mistral' | 'github'
 export interface Gateway {
   id: string
   slug: string

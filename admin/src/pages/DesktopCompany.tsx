@@ -2,6 +2,7 @@
  * A computer in a company, on Evokai Desktop's pages: joining with the code the company gave, what it decides and what
  * it sees, and leaving. While it decides, the Protection page shows its rules in place of the person's choices.
  */
+import { toolName } from './GatewayRules'
 import { useState } from 'preact/hooks'
 
 import type { DesktopCompany, DesktopLook, DesktopProtection } from '@client/core/types'
@@ -14,7 +15,6 @@ import { CONTROL_IDS, controlName } from '../controlRules'
 import { modeName } from './SecurityControls'
 
 const PATH = '/v1/desktop/company'
-const TOOL_NAMES: Record<string, string> = { claude_code: 'Claude Code', codex: 'Codex', claude: 'Claude', chatgpt: 'ChatGPT', copilot: 'GitHub Copilot' }
 
 /** The company that decides, or null (none, or one that has just let this computer go). */
 export const deciding = (c: DesktopProtection['company']): DesktopCompany | null => (c && 'name' in c ? c : null)
@@ -39,7 +39,7 @@ export function CompanyRules({ c, tools }: { c: DesktopCompany; tools: string[] 
         {tools.map((id) => (
           <li key={id}>
             <div>
-              <b>{TOOL_NAMES[id] ?? id}</b>
+              <b>{toolName(id)}</b>
               <span class="dkline">{c.hides[id] ? hides(c.hides[id]) : null}</span>
               {c.hides[id] && Object.keys(c.hides[id].controls ?? {}).length ? (
                 <span class="dkline">

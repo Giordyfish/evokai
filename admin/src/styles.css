@@ -952,6 +952,12 @@ tr.gone td code{text-decoration:line-through}
 .dkacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .dkbul{margin:4px 0 14px;padding-left:20px;display:grid;gap:6px;max-width:72ch}
 .dkmodel{margin:-4px 0 14px;max-width:560px}
+.dkdoors{list-style:none;margin:14px 0;padding:0}
+.dkdoors li{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--hair)}
+.dkdoors li:first-child{border-top:0}
+.dkdoors b{font:600 13.5px var(--ui)}
+.dkdoors code{font-size:12.5px;overflow-wrap:anywhere}
+@media (max-width:560px){.dkdoors li{grid-template-columns:minmax(0,1fr) auto}.dkdoors code{grid-row:2;grid-column:1/-1}}
 .dkmore{margin:0 0 12px -8px}
 .dkmore svg{width:16px;height:16px;transition:transform .16s}
 .dkmore[aria-expanded=true] svg{transform:rotate(180deg)}

@@ -7,11 +7,13 @@ import type { Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, Gatew
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
-export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'github']
+export const PROVIDERS: readonly GatewayProvider[] = ['anthropic', 'openai', 'google', 'mistral', 'github']
 /** The tools each provider serves (GitHub Copilot through the gateway proxy only: it has no door). */
 export const TOOL: Record<GatewayProvider, string> = {
   anthropic: 'Claude Code',
   openai: 'Codex',
+  google: 'Gemini CLI',
+  mistral: 'Mistral Vibe',
   github: 'GitHub Copilot',
 }
 /** A provider's tool name, or the provider itself for one this console does not know. */
@@ -113,6 +115,32 @@ export function codexConfig(): string {
     'requires_openai_auth = true',
     'env_http_headers = { "x-evokai-key" = "EVOKAI_GATEWAY_KEY" }',
   ].join('\n')
+}
+
+/** Gemini CLI: its two variables, in `~/.gemini/.env`. */
+export function geminiEnv(key = KEY_PLACEHOLDER): string {
+  return [`GOOGLE_GEMINI_BASE_URL="${doorUrl('google')}"`, `GEMINI_CLI_CUSTOM_HEADERS="x-evokai-key: ${key}, x-evokai-tool: gemini_cli"`].join('\n')
+}
+
+/** Mistral Vibe: its own provider, in `~/.vibe/config.toml`. */
+export function vibeConfig(key = KEY_PLACEHOLDER): string {
+  return ['[[providers]]', 'name = "mistral"', `api_base = "${doorUrl('mistral')}/v1"`, 'api_key_env_var = "MISTRAL_API_KEY"', 'backend = "mistral"', 'preserve_api_base = true', `extra_headers = { "x-evokai-key" = "${key}", "x-evokai-tool" = "vibe" }`].join('\n')
+}
+
+/** The path each provider's address ends with, as the tools that take one expect it. */
+export const DOORS: ReadonlyArray<{ provider: GatewayProvider; name: string; path: string }> = [
+  { provider: 'openai', name: 'OpenAI', path: '/openai/v1' },
+  { provider: 'anthropic', name: 'Anthropic', path: '/anthropic' },
+  { provider: 'google', name: 'Google Gemini', path: '/google' },
+  { provider: 'mistral', name: 'Mistral', path: '/mistral/v1' },
+]
+
+/** OpenCode: the address of each provider a gateway serves, in `opencode.json`. */
+export function opencodeConfig(providers: readonly string[], key = KEY_PLACEHOLDER): string {
+  const paths: Record<string, string> = { anthropic: '/v1', openai: '/v1', google: '/v1beta', mistral: '/v1' }
+  const headers = { 'x-evokai-key': key, 'x-evokai-tool': 'opencode' }
+  const provider = Object.fromEntries(DOORS.filter((d) => providers.includes(d.provider)).map((d) => [d.provider, { options: { baseURL: doorUrl(d.provider) + paths[d.provider], headers } }]))
+  return JSON.stringify({ provider }, null, 2)
 }
 
 /** The key Codex reads from the environment (its config names the variable, never the key). */

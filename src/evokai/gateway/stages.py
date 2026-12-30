@@ -11,6 +11,7 @@ until :meth:`Stage.settle` tells it.
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -462,7 +463,57 @@ class CompletionsStage(Stage):
         raise NotImplementedError
 
 
+class GeminiStage(Stage):
+    """Gemini: a ``functionCall`` part, whole in one event."""
+
+    def __init__(self, watch: Watch) -> None:
+        """Start an answer."""
+        super().__init__(watch)
+        self.queue: list[Held] = []
+        self.piece: Event = (None, None, b"")
+        self.stops: dict[int, str] = {}
+
+    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
+        """One piece of the answer.
+
+        Returns:
+            What goes out for it.
+        """
+        actions: list[Action] = []
+        _instead("gemini", payload, self.w, actions.append)
+        if not actions:
+            return raw
+        self.piece, self.stops = (name, payload, raw), {}
+        self.queue = [Held(i, name=a.name, action=a) for i, a in enumerate(actions)]
+        return self._more()
+
+    def _more(self) -> bytes:
+        while self.queue:
+            held = self.queue.pop(0)
+            self._judge(held, held.action)
+            if self.waiting is not None:
+                return b""
+        name, payload, raw = self.piece
+        if not self.stops:
+            return raw
+        said = itertools.count()
+        return sse(name, _instead("gemini", payload, self.w, lambda _: self.stops.get(next(said))))
+
+    def _end(self, held: Held, stop: Stop | None) -> bytes:
+        if stop is None:
+            self.kept += 1
+        else:
+            self.stopped += 1
+            self.stops[held.key] = self.w.say(stop, held.action)
+        return b""
+
+    def instead(self, held: Held, stop: Stop, text: str) -> bytes:
+        """Not used: the reason takes the place of the action's part (:meth:`_more`)."""
+        raise NotImplementedError
+
+
 STAGES: dict[str, type[Stage]] = {
+    "gemini": GeminiStage,
     "anthropic": AnthropicStage,
     "responses": ResponsesStage,
     "completions": CompletionsStage,
@@ -513,15 +564,33 @@ class Whole:
         return _instead(self.kind, self.data, self.w, said)
 
 
+def _candidate(candidate: Any, said: Callable[[Action], str | None]) -> Any:
+    content = candidate.get("content") if isinstance(candidate, dict) else None
+    if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
+        return candidate
+    new = []
+    for p in content["parts"]:
+        call = p.get("functionCall", p.get("function_call")) if isinstance(p, dict) else None
+        text = None
+        if isinstance(call, dict):
+            text = said(Action(str(call.get("name") or ""), call.get("args") or {}))
+        new.append(p if text is None else {"text": text})
+    return {**candidate, "content": {**content, "parts": new}}
+
+
 def _instead(kind: str, data: Any, watch: Watch, said: Callable[[Action], str | None]) -> Any:
     """An answer with a text in the place of the actions ``said`` gives one for.
 
     Returns:
         The answer.
     """
+    if kind == "gemini" and isinstance(data, list):
+        return [_instead(kind, piece, watch, said) for piece in data]
     if not isinstance(data, dict):
         return data
 
+    if kind == "gemini" and isinstance(data.get("candidates"), list):
+        return {**data, "candidates": [_candidate(c, said) for c in data["candidates"]]}
     if kind == "anthropic" and isinstance(data.get("content"), list):
         blocks = []
         for b in data["content"]:

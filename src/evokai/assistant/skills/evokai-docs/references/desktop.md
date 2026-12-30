@@ -33,7 +33,8 @@ It needs about 730 MB on disk and 300 MB of memory, more while the window is ope
 
 ## What it does
 
-When it starts it finds Claude Code and Codex on the computer and connects them by itself. Close and reopen the
+When it starts it finds the coding tools on the computer (Claude Code, Codex, Gemini CLI, Mistral Vibe, OpenCode) and
+connects them by itself. Close and reopen the
 sessions already open: the tools read their settings when they start. From then on:
 
 - **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
@@ -47,6 +48,27 @@ sessions already open: the tools read their settings when they start. From then 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
 lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
 were, and so does removing the program. If Evokai stops by accident, it starts again by itself.
+
+### The tools
+
+| Tool | How it is signed in | |
+| --- | --- | --- |
+| Claude Code | any way | connected by itself |
+| Codex | ChatGPT or an API key | connected by itself |
+| OpenCode | API keys of Anthropic, OpenAI, Google, Mistral | connected by itself; with a ChatGPT sign-in it goes straight to OpenAI whatever its settings say |
+| Gemini CLI | a Gemini API key | connected by itself; with a Google account it goes straight to Google |
+| Mistral Vibe | a Mistral API key | connected by itself; its web search and account services still go straight to Mistral |
+| Claude, ChatGPT, GitHub Copilot | their own accounts | a separate switch: see [below](#claude-chatgpt-and-github-copilot) |
+| Zed, Cline, Kilo Code, Goose, Crush, Aider, Qwen Code, Factory Droid and others | an API key | by hand: *Protection, Another tool?* gives the address and the key to copy |
+
+Gemini CLI reads one `.env` file. In a project that has its own (`.env` or `.gemini/.env`), it does not see the address
+Evokai wrote in yours and goes straight to Google: copy the two lines there, or keep that project's key elsewhere.
+
+A tool that cannot send an extra header can carry the key in the address. That address works on this computer only and is
+never written in Evokai's logs; treat it as a password all the same.
+
+Not possible today: Cursor, Windsurf, Amp and Kiro (they talk to their own servers), Microsoft 365 Copilot, and the sites of
+Gemini, Le Chat and Grok.
 
 ### What is hidden
 
@@ -107,7 +129,9 @@ What to know:
 
 - pictures, files and voice are not read;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
-- Claude's Cowork and GitHub Copilot cannot be masked: a message with something to hide is stopped there;
+- Claude's Cowork cannot be masked: a message with something to hide is stopped there;
+- GitHub Copilot's chat and suggestions are masked in the formats it publishes, tried without a real account. What it
+  sends to index a project, and Copilot on a company's own GitHub address (`*.ghe.com`), is not read;
 - it is a preview: tried with the formats these apps use, not with every plan, app and version;
 - these apps change without notice. The formats are the ones described in [the proxy](gateway-proxy.md); a message whose
   format has changed is stopped, not let through, and text written anywhere else on these sites is masked. Only what

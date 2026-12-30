@@ -49,7 +49,7 @@ class Row(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Id
     at: AwareDatetime
-    provider: Literal["anthropic", "openai", "github"]
+    provider: Literal["anthropic", "openai", "google", "mistral", "github"]
     model: str = Field(default="", max_length=120)
     outcome: Literal["forwarded", "upstream_error", "blocked", "failed", "cancelled"]
     control: str | None = Field(default=None, max_length=40)
