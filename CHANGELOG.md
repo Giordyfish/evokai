@@ -16,6 +16,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evokai Desktop: the Mac's installer joins a release when it is ready, and nobody else waits for it. Until then a Mac says
   it is up to date, and the terminal command says that the file is not ready yet.
 
+### Fixed
+
+- Evokai Desktop on Linux, installed from the terminal: the applications menu showed a generic icon instead of Evokai's when
+  another program had left an index of the icons. What to do: run the install command again.
+
 ## [0.21.0] - 2026-12-29
 
 ### Added

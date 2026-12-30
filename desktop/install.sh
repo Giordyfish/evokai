@@ -70,7 +70,13 @@ install_linux() {
   # Taken out of the package: the icon and nothing else.
   (cd "$tmp" && "$1" --appimage-extract 'usr/share/icons/hicolor/256x256*/apps/*.png' >/dev/null 2>&1 || true)
   icon=$(find "$tmp/squashfs-root" -name '*.png' 2>/dev/null | head -n 1)
-  [ -z "$icon" ] || cp "$icon" "$data/icons/hicolor/256x256/apps/evokai-desktop.png"
+  if [ -n "$icon" ]; then
+    cp "$icon" "$data/icons/hicolor/256x256/apps/evokai-desktop.png"
+    # An index another program left here does not know the new icon, and the desktop would show a generic one. It is
+    # not used when the folder is newer; the command, where there is one, writes it again.
+    touch "$data/icons/hicolor"
+    gtk-update-icon-cache -q -f -t "$data/icons/hicolor" >/dev/null 2>&1 || true
+  fi
   [ ! -x "$app" ] || leave "$app"
   # A new file in place of the old one: a running program keeps the one it opened.
   mv -f "$1" "$app.new" && mv -f "$app.new" "$app"
@@ -82,6 +88,7 @@ Comment=Decide what your AI tools may see
 Comment[it]=Decidi cosa possono vedere i tuoi strumenti di IA
 Exec="$app"
 Icon=evokai-desktop
+StartupWMClass=evokai-desktop
 Categories=Utility;
 Terminal=false
 EOF
