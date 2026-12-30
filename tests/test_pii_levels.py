@@ -16,7 +16,8 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 
 from evokai.db import models as m
-from evokai.guard import identifiers, pii
+from evokai.gateway import scan
+from evokai.guard import identifiers, output, pii, secrets
 from evokai.guard.config import SecurityPolicy
 from evokai.guard.detector import Hit, PiiDetector, pieces
 from evokai.guard.extras import (
@@ -113,6 +114,146 @@ def test_a_rule_hides_what_its_context_introduces(text: str, hidden: str) -> Non
 )
 def test_the_rules_leave_ordinary_text_alone(text: str) -> None:
     assert hide(text) == text
+
+
+CODE = (
+    "connect(user, password=None)",
+    "connect(user, password=True)",
+    "password = None",
+    "if password is None:",
+    "if password==None:",
+    "login(password=self.password)",
+    "password = settings.database.password",
+    "self.password = password",
+    "password: NotRequired[Optional[str]]",
+    "password=get_password()",
+    "password = vault.read(path)",
+    "password = readSecret(name)",
+    'password = os.environ["DB_PASS"]',
+    "password: process.env.DB_PASS,",
+    "password=${DB_PASS}",
+    "connect(user=user, password=password)",
+    "connect(\n    user=user,\n    password=password,\n)",
+    "connect(\n    user=user,\n    password=db_password\n)",
+    "interface Login {\n  password: string;\n  retries: number;\n}",
+    "class Login:\n    password: string\n    address: Optional[str]\n",
+    "def check(password: str) -> bool:",
+    "def check(password: str | None = None) -> bool:",
+    "def check(\n    password: str,\n    full_name: str = None,\n) -> None:",
+    "password: Optional[str] = None",
+    "password: SecretStr",
+    "let password: Option<String> = None;",
+    "password: true",
+    "The default is `password=None`.",
+)
+"""Lines of a program: what comes after the name is a literal, a type or an expression."""
+REAL = (
+    ("password: sunflower", "sunflower"),
+    ("la password è girasole", "girasole"),
+    ("the password is correct", "correct"),
+    ("password = password", "password"),
+    ("password=password", "password"),
+    ("password: Tr0ub4dor&3", "Tr0ub4dor&3"),
+    ("password: Nonesuch", "Nonesuch"),
+    ("password: Truelove9", "Truelove9"),
+    ("password=None!7x", "None!7x"),
+    ("password: stringer", "stringer"),
+    ("password=string", "string"),
+    ("password: john.smith", "john.smith"),
+    ("password: hunter(2)", "hunter(2)"),
+    ("password: my.password9", "my.password9"),
+    ("password: get_rich(2027)", "get_rich(2027)"),
+    ("password: $ecret", "$ecret"),
+    ("password: Summer_Rain()", "Summer_Rain()"),
+    ('connect(password="None")', "None"),
+    ('connect(password="self.password")', "self.password"),
+    ("passphrase: summer rain", "summer"),
+    ("passcode = evokai", "evokai"),
+    ('password: str = "marigold7"', "marigold7"),
+    ("def f(password=None): ...  # password: marigold7", "marigold7"),
+    ("retry(password=None) or login(password=marigold7)", "marigold7"),
+    ("read_it(password=marigold)", "marigold"),
+)
+"""(text, value): passwords in prose, in a configuration file and beside code."""
+
+
+@pytest.mark.parametrize("code", [False, True])
+@pytest.mark.parametrize("text", CODE)
+def test_source_code_after_the_word_password_is_left_as_written(text: str, code: bool) -> None:
+    e = extras("strong", code=code)
+    assert hide(text, e) == text
+    after = "None, True, String, str, string, bool: the literals and types of a program"
+    assert hide(after, e) == after
+    assert secrets.find(text) == [] and scan.find_secrets(text) == []
+    inside = json.dumps({"content": text})
+    assert hide(inside, extras("strong", code=code)) == inside
+    assert secrets.find(inside) == [] and scan.find_secrets(inside) == []
+
+
+@pytest.mark.parametrize("code", [False, True])
+@pytest.mark.parametrize(("text", "value"), REAL)
+def test_a_real_password_is_hidden_next_to_code_too(text: str, value: str, code: bool) -> None:
+    e = extras("strong", code=code)
+    e.note(text)
+    spans = e.spans(text, lambda t: pii.split(t, None, (), frozenset()))
+    at = text.rindex(value)
+    assert any(s.start <= at and at + len(value) <= s.end for s in spans), spans
+
+
+def test_an_assigned_secret_is_found_unless_it_is_code() -> None:
+    for text in (
+        "api_key=settings.api_key",
+        "client_secret: Optional[str] = None",
+        "secret = os.getenv(name)",
+        "f(access_token=access_token)",
+    ):
+        assert secrets.find(text) == [] and scan.find_secrets(text) == []
+    for text, value in (
+        ("api_key=marigold77", "marigold77"),
+        ("secret: sunflowers", "sunflowers"),
+        ("f(password=None),password=marigold77", "marigold77"),
+        ("è f(password=self.password,secret=marigold77)", "marigold77"),
+        ("pwd='get_password()'", "get_password()"),
+        ("password=password", "password"),
+    ):
+        assert value not in secrets.redact(text).split("=", 1)[-1] and "[SECRET]" in secrets.redact(
+            text
+        )
+        assert value not in scan.mask(text, secrets=True)[0].split("=", 1)[-1]
+        assert scan.find_secrets(text) == ["assigned_secret"]
+
+
+def test_a_streamed_password_that_starts_like_code_is_never_shown() -> None:
+    text = "Use password=self.password9marigold now, then go on with the rest of the work."
+    # At 26 the first piece ends where the value still reads as an attribute.
+    for size, links in ((1, True), (5, True), (26, False), (26, True)):
+        f = output.OutputFilter(output.OutputRules(secrets=True, links=links))
+        got = "".join(f.push(text[i : i + size]) for i in range(0, len(text), size)) + f.flush()
+        assert "marigold" not in got and "[SECRET]" in got
+
+
+def test_a_type_is_hidden_in_a_field_the_policy_names() -> None:
+    e = extras(declared_fields={"address": "address"})
+    assert hide("address: string", e) == "address: [ADDRESS]"
+
+
+def test_a_value_hidden_in_a_field_is_not_looked_for_elsewhere_when_it_is_a_literal() -> None:
+    e = extras()
+    assert hide('{"password": "String"}', e) == '{"password": "[CREDENTIAL]"}'
+    assert hide("a String and None", e) == "a String and None"
+
+
+@pytest.mark.parametrize(
+    "name", ["Evokai", "evokai", "Evokai Desktop", "evokai-desktop", "evokai_desktop"]
+)
+def test_the_product_s_own_names_are_never_hidden(name: str) -> None:
+    text = f"We installed {name} on every computer."
+    for kind in ("sensitive", "person_name"):
+        e = extras("strong")
+        at = text.index(name)
+        e.model_found(text, View(text), [(at, at + len(name), kind)])
+        assert hide(text, e) == text and hide(f"open {name}", e) == f"open {name}"
+    assert name not in hide(f"password: {name}", extras("strong"))
 
 
 def test_the_opt_in_types_are_looked_for_only_when_named() -> None:
@@ -527,7 +668,22 @@ async def test_a_detector_without_a_model_says_why() -> None:
 
 @pytest.mark.parametrize(
     "seed",
-    ["cliente", "via a", "corso Roma", "foglio 1", "password", "12 Baker", "| a |", "via a "],
+    [
+        "cliente",
+        "via a",
+        "corso Roma",
+        "foglio 1",
+        "password",
+        "12 Baker",
+        "| a |",
+        "via a ",
+        "password=",
+        "password=None",
+        "password=f(",
+        "password: str|",
+        "password=a_b.",
+        "password=password ",
+    ],
 )
 def test_the_time_to_read_a_text_does_not_run_away(seed: str) -> None:
     t0 = time.perf_counter()

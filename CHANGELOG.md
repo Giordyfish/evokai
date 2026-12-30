@@ -17,6 +17,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - Evokai Desktop on Linux, installed from the terminal: the applications menu showed a generic icon instead of Evokai's when
   another program had left an index of the icons. What to do: run the install command again.
+- Personal data and secrets: source code is no longer taken for a password. In `connect(password=None)`, `password: str` or
+  `password = settings.password` the literal, the type or the expression stays as written, there and in the rest of the
+  conversation; real passwords are hidden as before, short and ordinary words included. The names Evokai and Evokai Desktop
+  are never hidden as personal data.
 
 ## [0.21.0] - 2026-12-29
 
