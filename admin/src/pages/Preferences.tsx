@@ -342,7 +342,10 @@ function Keyboard() {
 
 export function Preferences({ q }: { q: URLSearchParams }) {
   const p = usePrefs()
-  const [cur, setCur] = useState('account')
+  // One person's computer has no account to show and nothing to sign out of.
+  const desktop = useConsole().me.desktop
+  const sections = desktop ? SECTIONS.filter(([k]) => k !== 'account') : SECTIONS
+  const [cur, setCur] = useState(sections[0]![0])
   setTitle(t('page.preferences'))
   const jump = (id: string, smooth = true) => {
     setCur(id)
@@ -351,12 +354,12 @@ export function Preferences({ q }: { q: URLSearchParams }) {
   // The section in view is the current one in the side list.
   useEffect(() => {
     const on = () => {
-      let at = SECTIONS[0]![0]
-      for (const [k] of SECTIONS) {
+      let at = sections[0]![0]
+      for (const [k] of sections) {
         const el = document.getElementById(`pref-${k}`)
         if (el && el.getBoundingClientRect().top < innerHeight * 0.35) at = k
       }
-      if (pagePlace().end) at = SECTIONS[SECTIONS.length - 1]![0]
+      if (pagePlace().end) at = sections[sections.length - 1]![0]
       setCur(at)
     }
     return onPageScroll(on)
@@ -364,7 +367,7 @@ export function Preferences({ q }: { q: URLSearchParams }) {
   // The palette opens a section directly (`#/preferences?s=a11y`).
   const asked = q.get('s')
   useEffect(() => {
-    if (asked && SECTIONS.some(([k]) => k === asked)) setTimeout(() => jump(asked, false), 30)
+    if (asked && sections.some(([k]) => k === asked)) setTimeout(() => jump(asked, false), 30)
   }, [asked])
   const reset = async () => {
     await resetPrefs()
@@ -386,7 +389,7 @@ export function Preferences({ q }: { q: URLSearchParams }) {
       />
       <div class="prefs">
         <nav class="secnav" aria-label={t('prefs.sections')}>
-          {SECTIONS.map(([k, l]) => (
+          {sections.map(([k, l]) => (
             <a
               key={k}
               role="button"
@@ -400,7 +403,7 @@ export function Preferences({ q }: { q: URLSearchParams }) {
           ))}
         </nav>
         <div class="grid">
-          <Account />
+          {desktop ? null : <Account />}
           <Language p={p} />
           <Appearance p={p} />
           <Accessibility p={p} />

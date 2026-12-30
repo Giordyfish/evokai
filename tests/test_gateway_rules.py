@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from evokai.core.util import utcnow
 from evokai.gateway import desktops, rules
@@ -185,6 +186,33 @@ async def test_a_person_keeps_a_bounded_number_of_computers(gate: Gate) -> None:
     for i in range(desktops.MAX_COMPUTERS + 3):
         await store.seen(person, desktops.State(computer=f"computer-{i:04}"))
     assert len((await store.of(gate.id))["k"]) == desktops.MAX_COMPUTERS
+
+
+async def test_a_computer_may_send_twice_at_the_same_moment(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = gate.env.svc.store.desktops
+    when = utcnow().isoformat()
+    row = {"id": "a" * 32, "at": when, "provider": "anthropic", "outcome": "forwarded"}
+    body = {"state": {"computer": "computer-0001"}, "rows": [row]}
+    real = {name: getattr(store, name) for name in ("seen", "take")}
+
+    def late(name: str) -> Any:
+        async def write(person: GatewayPerson, sent: Any) -> Any:
+            monkeypatch.setattr(store, name, real[name])
+            await real[name](person, sent)  # the other delivery, between this one's read and write
+            raise IntegrityError("insert", None, Exception("duplicate key"))
+
+        return write
+
+    for name in real:
+        monkeypatch.setattr(store, name, late(name))
+    r = await gate.env.client.post(
+        f"{DESK}/activity", headers={"x-evokai-key": gate.key}, json=body
+    )
+    assert (r.status_code, r.json()) == (200, {"new": 0}), r.text
+    (computers,) = (await store.of(gate.id)).values()
+    assert len(computers) == 1
 
 
 def test_a_rule_is_a_policy() -> None:

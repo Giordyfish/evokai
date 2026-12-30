@@ -48,8 +48,10 @@ code,.mono{font:13px var(--mono)}
 .navs a .ct{font:12px var(--ui);font-variant-numeric:tabular-nums;color:var(--mu2)}
 .navs a .due{display:grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--vi);color:#fff;font:500 11.5px var(--ui);font-variant-numeric:tabular-nums}
 :root[data-theme=dark] .navs a .due{color:#140f26}
-.side .foot{flex:none;display:flex;align-items:center;gap:6px;padding:10px;border-top:1px solid var(--hair)}
-.side .me{display:flex;align-items:center;gap:9px;flex:1;min-width:0;border:0;background:none;color:var(--tx);cursor:pointer;text-align:left;font:500 13px/1.25 var(--ui);border-radius:var(--r-md);padding:4px 6px;margin:-4px 0}
+.side .foot{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-top:1px solid var(--hair)}
+.side .look{flex:none;flex-direction:row;align-items:center;gap:4px;padding:0;overflow:visible}
+.side .look a{flex:1;min-width:0}
+.side .me{display:flex;align-items:center;gap:9px;min-width:0;border:0;background:none;color:var(--tx);cursor:pointer;text-align:left;font:500 13px/1.25 var(--ui);border-radius:var(--r-md);padding:4px 6px}
 .side .me:hover{background:var(--hov)}
 .side .me i{width:28px;height:28px;border-radius:50%;background:var(--vis);display:grid;place-items:center;font:600 11px var(--ui);color:var(--vit);font-style:normal;flex:none}
 .side .me>span{display:flex;flex-direction:column;min-width:0}
@@ -65,8 +67,9 @@ code,.mono{font:13px var(--mono)}
 .updmark{flex:none;width:7px;height:7px;border-radius:50%;background:var(--vi)}
 .subnav a .updmark{margin-left:auto}
 .shell.rail .navs .updmark{position:absolute;right:6px;top:6px}
-.shell.rail .side .foot{flex-direction:column}
-.shell.rail .side .me{flex:none}
+.shell.rail .side .foot{align-items:center}
+.shell.rail .side .look{flex-direction:column;align-self:stretch}
+.shell.rail .side .look a{align-self:stretch;flex:none}
 .content{min-width:0;display:flex;flex-direction:column;min-height:var(--vh)}
 .topbar{display:flex;align-items:center;gap:10px;height:var(--bar);flex:none;position:sticky;top:0;z-index:15;padding:0 16px 0 12px;background:var(--bg);border-bottom:1px solid var(--hair)}
 .topbar .sp{flex:1}

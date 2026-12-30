@@ -34,6 +34,7 @@ from evokai import audit
 from evokai.core.errors import AppError, Unauthorized
 from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
+from evokai.db.engine import once_more_on_conflict
 from evokai.gateway import desktops, rules, supervisor
 from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
 from evokai.gateway.relay import gemini_error
@@ -315,9 +316,11 @@ async def desktop_activity(
     minute = int(time.time() // 60)
     if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
-    await svc.store.desktops.seen(person, body.state)
-    await svc.store.desktops.used(request.headers.get(KEY_HEADER, ""))
-    return {"new": await svc.store.desktops.take(person, body)}
+    computers = svc.store.desktops
+    # A computer may send twice at the same moment: the second finds what the first wrote.
+    await once_more_on_conflict(lambda: computers.seen(person, body.state))
+    await computers.used(request.headers.get(KEY_HEADER, ""))
+    return {"new": await once_more_on_conflict(lambda: computers.take(person, body))}
 
 
 @router.delete("/desktop")

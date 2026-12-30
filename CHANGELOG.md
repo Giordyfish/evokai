@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
 ### Added
 
 - Evokai now sits in the middle of every main AI app: Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
@@ -49,9 +51,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - The dependencies are up to date: fastapi 0.170, uvicorn 0.58, pipecat 1.19, pypdf 7.4, mitmproxy 12.3.2 and others, the
   console's fonts and the desktop's zstd.
 - Evokai Desktop is called by its whole name in the window's title, beside the clock and in its notices.
+- The console's theme is a sun or a moon at the foot of the menu, one click away. *Preferences* is now *Look and language* and
+  opens from there too, no longer from the account's menu, which keeps the account and the way out. In Evokai Desktop
+  *Settings* is now *Status and modules*, what it holds. The addresses are the same, and *Go to* still finds the old names.
 
 ### Fixed
 
+- A computer that joined a company's gateway and sent its news twice at the same moment got an error the second time. It now
+  gets its answer, and each record is kept once.
 - Evokai Desktop on Linux: the window stayed empty until the program was quit, also when it was opened again, once the
   process that draws its page had ended. The page now comes back by itself. If it keeps ending, the window says so, with
   *Try again* and *Open in the browser*.
