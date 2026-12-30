@@ -21,7 +21,7 @@ from evokai.gateway.tools import TOOLS, ToolId
 from evokai.guard.config import Effective, Mode, SupervisorSettings, merge
 
 Hide = Literal["off", "basic", "light", "strong"]
-RULED = ("input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
+RULED = ("input.unread", "input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
 """The controls a rule can set, besides personal data and secrets."""
 SHARED = "data"
 """The gateway's setting with what it shares with people's AI apps (``evokai.data_door``)."""

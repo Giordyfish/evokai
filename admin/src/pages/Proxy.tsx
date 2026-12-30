@@ -137,7 +137,7 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
       ) : null}
 
       <Panel title={t('px.alerts')} style="margin-top:16px" tour="px-alerts">
-        <p class="hint">{rich('px.alertsHint', { event: code('proxy.format_unknown') })}</p>
+        <p class="hint">{rich('px.alertsHint', { event: code('proxy.format_unknown'), unread: code('input.unread') })}</p>
         {d.formatAlerts.length ? (
           <div class="wx">
             <table class="tbl">

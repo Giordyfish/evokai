@@ -12,7 +12,7 @@ export interface Row {
 }
 /** By what they look at: what the model reads, what the tool does, what it answers, how much. */
 export const CONTROL_ROWS: Record<'reads' | 'does' | 'says' | 'limits', readonly Row[]> = {
-  reads: [{ id: 'untrusted.injection' }, { id: 'input.encoding' }, { id: 'scope', list: 'topics' }],
+  reads: [{ id: 'input.unread' }, { id: 'untrusted.injection' }, { id: 'input.encoding' }, { id: 'scope', list: 'topics' }],
   does: [{ id: 'tools.policy', list: 'commands' }, { id: 'tools.egress', list: 'hosts' }, { id: 'tools.loop' }],
   says: [{ id: 'output.secrets' }, { id: 'output.links', list: 'links' }],
   limits: [

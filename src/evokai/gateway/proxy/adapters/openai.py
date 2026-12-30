@@ -302,6 +302,7 @@ class Responses(Adapter):
     name: ClassVar[str] = "openai.responses_http"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    surface: ClassVar[str] = "codex"
     masks: ClassVar[str] = "responses"
 
     def matches(self, method: str, host: str, path: str) -> bool:
@@ -377,6 +378,7 @@ class ChatGPT(Adapter):
     name: ClassVar[str] = "openai.chatgpt"
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
+    surface: ClassVar[str] = "chatgpt"
     hides: ClassVar[str] = chat_formats.CHATGPT
 
     def matches(self, method: str, host: str, path: str) -> bool:

@@ -7,7 +7,7 @@ only**: every string of the last turn (the person's messages and the tool result
 last message before the person's newest one, and a message the tool put after it), what the person
 or their files add now. The history was checked when it was new; the tool's own system prompt is
 not the person's. Images and files sent as bytes cannot be read: they are recorded
-(``gateway.content``).
+(``input.unread``).
 
 The input checks are ``input.size`` (``input.max_chars``), ``input.secrets``, ``pii.model`` (the
 guard's personal data types, ``pii.types`` less ``pii.allow``) and ``scope`` (``scope.deny``), each
@@ -25,7 +25,7 @@ import fnmatch
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
@@ -40,21 +40,60 @@ log = logging.getLogger("evokai.gateway")
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
 GITHUB = "github"
+MICROSOFT = "microsoft"
+XAI = "xai"
+CURSOR = "cursor"
+WINDSURF = "windsurf"
+AMP = "amp"
+KIRO = "kiro"
 GOOGLE = "google"
 MISTRAL = "mistral"
-PROVIDERS = (ANTHROPIC, OPENAI, GOOGLE, MISTRAL, GITHUB)
-"""A gateway's provider switches. ``github`` (GitHub Copilot) has no base URL door: only the gateway
-proxy serves it."""
+PROVIDERS = (
+    ANTHROPIC,
+    OPENAI,
+    GOOGLE,
+    MISTRAL,
+    GITHUB,
+    MICROSOFT,
+    XAI,
+    CURSOR,
+    WINDSURF,
+    AMP,
+    KIRO,
+)
+"""A gateway's provider switches. From ``github`` on they have no base URL door: only the gateway
+proxy serves them."""
+ProviderId = Literal[
+    "anthropic",
+    "openai",
+    "google",
+    "mistral",
+    "github",
+    "microsoft",
+    "xai",
+    "cursor",
+    "windsurf",
+    "amp",
+    "kiro",
+]
+"""``PROVIDERS``, for the API's types."""
 PROVIDER_NAMES = {
     ANTHROPIC: "Anthropic",
     OPENAI: "OpenAI",
     GOOGLE: "Google",
     MISTRAL: "Mistral",
     GITHUB: "GitHub Copilot",
+    MICROSOFT: "Microsoft 365 Copilot",
+    XAI: "Grok",
+    CURSOR: "Cursor",
+    WINDSURF: "Windsurf",
+    AMP: "Amp",
+    KIRO: "Kiro",
 }
 GATEWAY_CONTROLS = (
     "input.size",
     "input.secrets",
+    "input.unread",
     "pii.model",
     "scope",
     "abuse.rate",
@@ -350,6 +389,25 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     return dict(content_strings(new)[1])
 
 
+def unread(policy: Effective, rule: str, record: Any, details: dict[str, Any]) -> bool:
+    """What the checks could not read, treated as ``input.unread`` says.
+
+    Args:
+        policy: The request's policy.
+        rule: What was not read: ``unread_content`` (images, files) or the surface.
+        record: Where the finding goes.
+        details: The event's.
+
+    Returns:
+        True when the request must not go (``enforce``).
+    """
+    if not policy.on("input.unread"):
+        return False
+    stops = policy.enforced("input.unread")
+    record("input.unread", rule, "blocked" if stops else "logged", details)
+    return stops
+
+
 # The controls
 
 
@@ -406,7 +464,6 @@ SEVERITY = {
     "pii.model": "medium",
     "scope": "medium",
     "input.size": "low",
-    "gateway.content": "low",
 }
 _HINT = (
     "Remove it from the prompt, or keep the file that holds it out of what the tool reads, "
@@ -422,6 +479,14 @@ UNCHECKED = Block(
     "data in time (control pii.model). What was read is remembered: try again in a moment.",
 )
 """A text the local model could not read, under ``pii.model.on_error: closed``."""
+UNREAD = Block(
+    "input.unread",
+    400,
+    "invalid_request",
+    "Evokai gateway: this request was not sent because it holds something the checks cannot read, "
+    "such as an image or a file (control input.unread). Send it as text, or take it out.",
+)
+"""Something that cannot be read, with ``input.unread`` enforced."""
 MASKED_CONTROLS = ("input.secrets", "pii.model")
 """The controls ``gateway.action: mask`` turns from refusing to masking."""
 

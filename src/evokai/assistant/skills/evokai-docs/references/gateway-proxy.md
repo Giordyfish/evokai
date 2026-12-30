@@ -1,7 +1,8 @@
 # The proxy
 
 The [gateway's](gateway.md) base URL door works for tools that can be pointed at another address (Claude Code, Codex).
-Claude Desktop (Chat, Cowork, its Code tab), ChatGPT and GitHub Copilot cannot, and Codex signed in with ChatGPT is
+Claude Desktop (Chat, Cowork, its Code tab), ChatGPT, GitHub Copilot, Microsoft 365 Copilot, Gemini, Le Chat, Grok,
+Cursor, Windsurf, Amp and Kiro cannot, and Codex signed in with ChatGPT is
 simpler to leave as it is. The **proxy** (the console's **Proxy** page; `evokai proxy` on the command line) applies
 the same gateway rules to those apps: it is a TLS-inspecting forward proxy that PCs reach through a PAC file, limited to the AI providers' hosts and to the
 organisation's accounts.
@@ -10,8 +11,8 @@ organisation's accounts.
     The proxy reads every request an app sends to the AI providers it serves (it stores none of it). Before turning it
     on for employees the organisation needs its own agreements and notices: see the
     [legal checklist](#legal-checklist-italy). `evokai proxy` starts only once a deployment owner has recorded that
-    the checklist is complete (the console's **Proxy** page). The format watch comes in a later release; the ChatGPT and GitHub
-    Copilot adapters are best effort, not measured.
+    the checklist is complete (the console's **Proxy** page). The format watch comes in a later release; every adapter
+    but those for Claude and Codex is best effort, not measured.
 
 This page is for the administrators who run the proxy and decide its rules. Setting up the PCs (Intune, macOS, Linux,
 each tool, the providers' IP allowlists) is on [Proxy: setting up the PCs](gateway-proxy-setup.md); the
@@ -65,11 +66,15 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   Today's catalogue for Anthropic: `api.anthropic.com`, `claude.ai`, `*.claudeusercontent.com`, `claude.com`, and
   `platform.claude.com` for identity only (Claude Code's OAuth token answer is read for its account; nothing else
   there is read or masked, and no token is logged or kept). OpenAI: `chatgpt.com`, `api.openai.com`. GitHub
-  Copilot: `api.githubcopilot.com`, `api.individual.githubcopilot.com`, `api.business.githubcopilot.com`,
-  `api.enterprise.githubcopilot.com`, `copilot-proxy.githubusercontent.com`, and `api.github.com` for identity only
+  Copilot: `*.githubcopilot.com`, `copilot-proxy.githubusercontent.com`, and `api.github.com` for identity only
   (`GET /user`, `/copilot_internal/user` and `/copilot_internal/v2/token` are read for the account; everything else
-  there passes unread and unmasked). A provider is intercepted when it is enabled on an active gateway (`anthropic`,
-  `openai`, `github`) and this build has adapters for it; any other host is refused, never tunnelled unread. Static
+  there passes unread and unmasked). Gemini (`google`): `gemini.google.com` and its two upload hosts. Le Chat (`mistral`):
+  `chat.mistral.ai`. Microsoft 365 Copilot (`microsoft`): `m365.cloud.microsoft`, `copilot.cloud.microsoft`,
+  `copilot.microsoft.com`, and on `substrate.office.com`, which Outlook and Teams share, only Copilot's paths. Grok (`xai`):
+  `grok.com`. Cursor (`cursor`): `*.cursor.sh`, `cursor.com`. Windsurf (`windsurf`): `*.windsurf.com`, `*.codeium.com`. Amp
+  (`amp`): `ampcode.com`. Kiro (`kiro`): `*.kiro.dev` and Amazon Q's hosts. A CA made before a host joined the catalogue does
+  not cover it: the PAC leaves that host out until a new CA is made and distributed (`evokai proxy init-ca`).
+  A provider is intercepted when it is enabled on an active gateway and this build has adapters for it; any other host is refused, never tunnelled unread. Static
   assets and updates (`downloads.claude.ai`, `s-cdn.anthropic.com`,
   `assets-proxy.anthropic.com`) pass without opening TLS when a PC sends them.
 - **Streaming.** Answers are passed on as they arrive, never buffered (Cowork's event stream never ends). Request bodies
@@ -192,6 +197,9 @@ whose label is their e-mail is found too. A person just added is recognised with
   message to restart the app or contact IT (`proxy.unidentified` event); `record` lets the request through on the
   **default gateway** (`EVOKAI_PROXY_DEFAULT_GATEWAY`, a slug or an id), recorded as `unidentified <e-mail>`: that
   gateway's rules, records and retention apply. **Without a default gateway, `record` blocks.**
+- **Apps that name nobody.** Microsoft 365 Copilot's token names the person. Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
+  Kiro name nobody the proxy can read: with `EVOKAI_PROXY_ADDRESS_IDENTITY=on` they are attributed to the account seen last
+  from the same PC, otherwise their requests are unidentified.
 - **Events need a gateway.** A proxy event (`proxy.format_unknown`, `proxy.org_refused`, `proxy.unidentified`) goes to
   the person's gateway, else the default gateway; without either it is only logged.
 
@@ -255,7 +263,7 @@ for attribution, and it has limits an administrator should know:
   [legal checklist](#recording-the-checklist) and whether it is recorded (a warning while a proxy runs without it),
   whether the proxy runs,
   the last 24 hours (PCs, people, accounts, model requests per surface, unidentified requests), format alerts
-  (`proxy.format_unknown`) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
+  (`proxy.format_unknown`, and `input.unread` for what could not be read) and refused organisations (`proxy.org_refused`) of the last 7 days, the settings
   above, and the other sites with their action and attempts over the last 7 days, with suggested AI services to add
   in one click (`GET /v1/admin/proxy`, its `sites`). Each proxy instance (each replica) reports every 10 seconds in
   the console settings table (`proxy.status:<host name>`) with its state and open connections: `running`,
@@ -290,10 +298,11 @@ person's e-mail in its context); anyone else's still are.
 | `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | refuses (best effort format, server-side history) | best effort, not measured |
 | `github.copilot_chat` | `POST *.githubcopilot.com/chat/completions`, and `/responses`, `/v1/messages` | a synthetic answer in the request's format: OpenAI chat completion chunks (JSON when not streaming), Responses events, Anthropic Messages events | refuses (best effort, not measured) | best effort, not measured |
 | `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | refuses (no suggestion) | best effort, not measured |
-| `mask` | any other `POST`, `PUT`, `PATCH` on an intercepted host (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | unchanged: always `[bloccato]`, for good | tested with fixtures |
+| `anything` | every `POST`, `PUT`, `PATCH` and WebSocket message of the apps that publish no format (Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp, Kiro): the texts are found in JSON, forms, protobuf, gRPC and Connect messages. The new ones are those the person has not sent yet | an error in the transport's own shape (gRPC status, Connect, Amazon or JSON); a WebSocket message is dropped; a stream is closed | refuses (nobody published the format) | tested with fixtures, no real account |
+| `mask` | any other `POST`, `PUT`, `PATCH` on the other intercepted hosts (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | unchanged: always `[bloccato]`, for good | tested with fixtures |
 
-On a person's own computer, [Evokai Desktop](desktop.md#claude-chatgpt-and-github-copilot) uses these same adapters and
-also masks `claude.chat` and `openai.chatgpt`: it is there when the conversation is read again, so the values can come
+On a person's own computer, [Evokai Desktop](desktop.md#chats-and-editors) uses these same adapters and
+also masks `claude.chat`, `openai.chatgpt` and `anything`: it is there when the conversation is read again, so the values can come
 back.
 
 **Why Codex is rewritten.** The real model answers the instruction, so Codex shows the refusal as its own reply and
@@ -301,9 +310,18 @@ the conversation goes on server side (`previous_response_id`) without the blocke
 input, never the original. It was verified with the Codex CLI (a prompt, and a file read by a tool), as was the
 synthetic answer for refusals that must not reach the server at all.
 
-**Fail closed.** A request on a known path whose body does not parse, or lacks the field the adapter expects, is
-refused ("format not recognised by the company policy") and writes a `proxy.format_unknown` event. A failure of the
-checks themselves (a database outage) refuses too.
+**A format nobody knows.** When an app changes its format, its adapter no longer finds the message. The request's texts are
+then looked for as `anything` does and pass the same checks, with a `proxy.format_unknown` event so that the adapter gets
+updated. What cannot be read at all (a compression, an encrypted or a binary body) and the pictures and files inside a
+request follow `input.unread`: `off` lets them through, `monitor` (the default) lets them through and records them, `enforce`
+refuses ("format not recognised by the company policy"). Set it on the gateway, for a tool or for a person, or as a minimum in
+the system policy. An unread request still needs a known person, an allowed organisation and an allowed tool.
+
+**Fail closed.** A failure of the checks themselves (a database outage) refuses.
+
+**Streams.** Cursor sends a conversation as one request that does not end before its answer begins. Its messages are checked
+one by one as they pass, with the rules only: the local model of the `strong` level is not asked there. One that must not go
+closes the connection.
 
 The refusal speaks the gateway's language (English or Italian, from its locale) and never repeats the value that
 matched: "⛔ Richiesta bloccata dalla policy aziendale: il contenuto include un segreto o una credenziale. Toglila e

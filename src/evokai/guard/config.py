@@ -95,6 +95,13 @@ CONTROLS: tuple[Control, ...] = (
         "The turn is refused before the model sees it.",
     ),
     Control(
+        "input.unread",
+        "Requests and files the checks cannot read (AI tools only)",
+        ("LLM02",),
+        "monitor",
+        "The request is not sent.",
+    ),
+    Control(
         "untrusted.spotlight",
         "Tool output, documents and e-mails marked as data",
         ("LLM01",),
@@ -235,6 +242,8 @@ CONTROLS: tuple[Control, ...] = (
         "Longer conversations get 429; the user starts a new one.",
     ),
 )
+AI_TOOLS_ONLY = frozenset({"input.unread"})
+"""Controls of the gateway alone: what an application reads, it reads whole."""
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
 EVERY_CONTROL = "*"
@@ -248,6 +257,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "input.encoding": (),
     "input.size": ("input",),
     "input.secrets": (),
+    "input.unread": (),
     "untrusted.spotlight": ("untrusted",),
     "untrusted.injection": ("untrusted", "injection"),
     # The personal data settings are shared: one locked control holds them all.
@@ -898,8 +908,12 @@ def resolve(
     return Effective(settings, modes, low, sources, locked, (*ignored, *held))
 
 
-def catalogue() -> list[dict[str, Any]]:
+def catalogue(*, ai_tools: bool = True) -> list[dict[str, Any]]:
     """The controls, for the console and the docs.
+
+    Args:
+        ai_tools: False for an application and its agents: without the controls that only act on
+            people's AI tools (``AI_TOOLS_ONLY``).
 
     Returns:
         id, label, owasp, default, enforce of each control.
@@ -913,4 +927,5 @@ def catalogue() -> list[dict[str, Any]]:
             "enforce": c.enforce,
         }
         for c in CONTROLS
+        if ai_tools or c.id not in AI_TOOLS_ONLY
     ]

@@ -383,11 +383,33 @@ def test_the_certificate_goes_in_the_browsers_stores(
     def names(folder: Path) -> str:
         return system._must("certutil", "-L", "-d", f"sql:{folder}")
 
+    asked: list[tuple[str, ...]] = []
+    run = system._run
+
+    def quiet(*command: str, **kw: Any) -> Any:
+        """Never the real session's settings."""
+        if command[0] != "systemctl":
+            return run(*command, **kw)
+        asked.append(command[2:])
+        return None
+
+    monkeypatch.setattr(system, "_run", quiet)
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv(system.EditorsEnv.NAME, raising=False)
     store.add(certificate.root)
     store.add(certificate.root)  # twice is once
+    named = f"NODE_EXTRA_CA_CERTS={certificate.root}"
+    assert named in system.EditorsEnv.file().read_text().splitlines()
+    assert asked[-1] == ("set-environment", named)
     for folder in (firefox, tmp_path / ".pki" / "nssdb"):
         assert names(folder).count(system.NAME) == 1
     store.remove(certificate.root)
+    assert not system.EditorsEnv.file().exists()
+    assert asked[-1] == ("unset-environment", "NODE_EXTRA_CA_CERTS")
+    monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/etc/company.pem")
+    system.EditorsEnv().add(certificate.root)  # another's choice stays
+    assert not system.EditorsEnv.file().exists()
     with contextlib.suppress(system.NotPossible):
         assert system.NAME not in names(firefox)
 

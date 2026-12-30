@@ -908,5 +908,5 @@ async def test_content_the_gateway_cannot_read_is_recorded(gate: Gate) -> None:
     })
     r = await gate.send(body)
     assert r.status_code == 200
-    (e,) = [e for e in await gate.events() if e.control == "gateway.content"]
+    (e,) = [e for e in await gate.events() if e.control == "input.unread"]
     assert (e.rule, e.action, e.details["kinds"]) == ("unread_content", "logged", {"image": 1})

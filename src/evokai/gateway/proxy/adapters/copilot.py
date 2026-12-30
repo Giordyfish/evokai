@@ -155,6 +155,7 @@ class Chat(Adapter):
     name: ClassVar[str] = "github.copilot_chat"
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
+    surface: ClassVar[str] = "copilot"
 
     def hides_as(self, req: Request) -> str:
         """The format of the path: three providers' formats behind one host.
@@ -253,6 +254,7 @@ class Completions(Adapter):
     name: ClassVar[str] = "github.copilot_completions"
     provider: ClassVar[str] = "github"
     gateway_provider: ClassVar[str] = "github"
+    surface: ClassVar[str] = "copilot"
     hides: ClassVar[str] = chat_formats.COMPLETIONS
 
     def matches(self, method: str, host: str, path: str) -> bool:

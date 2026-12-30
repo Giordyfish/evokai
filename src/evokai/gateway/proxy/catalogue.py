@@ -19,6 +19,7 @@ provider on later needs no new CA.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -28,6 +29,14 @@ CHECK_HOST = "evokai.check"
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
 GITHUB = "github"
+GOOGLE = "google"
+MISTRAL = "mistral"
+MICROSOFT = "microsoft"
+XAI = "xai"
+CURSOR = "cursor"
+WINDSURF = "windsurf"
+AMP = "amp"
+KIRO = "kiro"
 
 
 @dataclass(frozen=True)
@@ -59,15 +68,46 @@ INTERCEPTED: dict[str, tuple[Host, ...]] = {
     ),
     OPENAI: (Host("chatgpt.com"), Host("api.openai.com")),
     GITHUB: (
-        Host("api.githubcopilot.com"),
-        Host("api.individual.githubcopilot.com"),
-        Host("api.business.githubcopilot.com"),
-        Host("api.enterprise.githubcopilot.com"),
+        Host("githubcopilot.com", wildcard=True),
         Host("copilot-proxy.githubusercontent.com"),
         Host("api.github.com"),
     ),
+    GOOGLE: (
+        Host("gemini.google.com"),
+        Host("push.clients6.google.com"),
+        Host("content-push.googleapis.com"),
+    ),
+    MISTRAL: (Host("chat.mistral.ai"),),
+    MICROSOFT: (
+        Host("m365.cloud.microsoft"),
+        Host("copilot.cloud.microsoft"),
+        Host("copilot.microsoft.com"),
+        Host("substrate.office.com"),
+    ),
+    XAI: (Host("grok.com"),),
+    CURSOR: (Host("cursor.com"), Host("cursor.sh", wildcard=True)),
+    WINDSURF: (
+        Host("windsurf.com"),
+        Host("windsurf.com", wildcard=True),
+        Host("codeium.com", wildcard=True),
+    ),
+    AMP: (Host("ampcode.com"), Host("ampcode.com", wildcard=True)),
+    KIRO: (
+        Host("kiro.dev", wildcard=True),
+        Host("q.us-east-1.amazonaws.com"),
+        Host("q.eu-central-1.amazonaws.com"),
+        Host("codewhisperer.us-east-1.amazonaws.com"),
+    ),
 }
-"""Per provider, the hosts whose traffic is read (best effort for GitHub Copilot: not measured)."""
+"""Per provider, the hosts whose traffic is read. Only the first two were measured: the others
+publish no format, and are read by what their requests are made of (``evokai.gateway.wire``)."""
+
+GENERIC = frozenset({GOOGLE, MISTRAL, MICROSOFT, XAI, CURSOR, WINDSURF, AMP, KIRO})
+"""Providers whose every write is read by ``adapters.anything``."""
+
+ONLY = {"substrate.office.com": re.compile(r"(?i)^/[^?]*copilot")}
+"""Hosts an AI app shares with other apps: only these paths are read. Outlook and Teams use
+Microsoft's substrate too, and a hidden value in an e-mail would stay hidden there."""
 
 IDENTITY_ONLY = frozenset({"platform.claude.com", "api.github.com"})
 """Hosts opened only to read who signed in: Claude Code's OAuth token answer
@@ -93,13 +133,31 @@ NAME_CONSTRAINTS: tuple[str, ...] = (
     "githubcopilot.com",
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
+    "gemini.google.com",
+    "push.clients6.google.com",
+    "content-push.googleapis.com",
+    "chat.mistral.ai",
+    "m365.cloud.microsoft",
+    "copilot.cloud.microsoft",
+    "copilot.microsoft.com",
+    "substrate.office.com",
+    "grok.com",
+    "cursor.com",
+    "cursor.sh",
+    "windsurf.com",
+    "codeium.com",
+    "ampcode.com",
+    "kiro.dev",
+    "q.us-east-1.amazonaws.com",
+    "q.eu-central-1.amazonaws.com",
+    "codewhisperer.us-east-1.amazonaws.com",
     CHECK_HOST,
 )
 """The DNS subtrees the intermediate CA may sign for (each covers its subdomains too)."""
 
-GATEWAY_PROVIDER = {ANTHROPIC: ANTHROPIC, OPENAI: OPENAI, GITHUB: GITHUB}
-"""The gateway provider whose switch turns a catalogue provider on (GitHub Copilot: ``github``,
-served by the proxy only, it has no base URL door)."""
+GATEWAY_PROVIDER = {p: p for p in INTERCEPTED}
+"""The gateway provider whose switch turns a catalogue provider on. Most have no base URL door:
+only the proxy serves them."""
 
 
 def intercepted(providers: Iterable[str]) -> tuple[Host, ...]:

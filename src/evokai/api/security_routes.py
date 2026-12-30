@@ -12,6 +12,7 @@ from evokai.api.deps import admin_app, services
 from evokai.assistant.privacy import lists_everyone, own_subject
 from evokai.core.errors import NotFound
 from evokai.db import models as m
+from evokai.db.kinds import GATEWAY
 from evokai.guard import SecurityPolicy, catalogue
 from evokai.guard.config import settings_above
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
@@ -82,7 +83,7 @@ async def security_view(svc: Services, app: m.Application) -> dict[str, Any]:
         "effective": effective.view(),
         "above": settings_above(policies.system_security()),
         "version": latest.number if latest else 0,
-        "controls": catalogue(),
+        "controls": catalogue(ai_tools=app.kind == GATEWAY),
         "agents": agents,
         "eventTtlDays": app.security_event_ttl_days,
         "defaultEventTtlDays": svc.settings.security_event_ttl_days,

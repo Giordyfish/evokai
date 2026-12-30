@@ -44,9 +44,9 @@ from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyser
 from mitmproxy.addons import dns_resolver as dns_addon
 from mitmproxy.master import Master
 
-from evokai.gateway import masking
+from evokai.gateway import masking, wire
 from evokai.gateway.proxy import sites
-from evokai.gateway.proxy.adapters import Answer, Request, Rewrite
+from evokai.gateway.proxy.adapters import Answer, Request, Rewrite, anything
 from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.adapters import copilot as copilot_adapters
 from evokai.gateway.proxy.ca import Authority
@@ -66,6 +66,13 @@ HELD = "evokai_held"
 """An answer read whole: its transform and its token reader."""
 WS_RESTORE = "evokai_ws_restore"
 """A WebSocket's masked placeholders, put back in the server's messages."""
+
+WS_JOINER = "evokai_ws_joiner"
+"""What puts the values back in a generic WebSocket's messages."""
+WS_LATE = "evokai_ws_late"
+STOPPED = "evokai_stopped"
+JOIN_SECONDS = 1.0
+"""How long a message waits for the rest of a placeholder before it goes on as it is."""
 
 
 @dataclass
@@ -163,6 +170,8 @@ class EvokaiAddon:
         self.proxy = proxy
         self.overrides = overrides or {}
         self.inject: Callable[[http.HTTPFlow, bytes], None] | None = None
+        self.hang_up: Callable[[http.HTTPFlow], None] | None = None
+        """Closes the connection to a request's provider: the app sees its request fail."""
         """Sends a message to the app on a WebSocket (set by the engine)."""
 
     # Connections
@@ -244,12 +253,57 @@ class EvokaiAddon:
             return
         flow.metadata["evokai_adapter"] = adapter
         flow.metadata["evokai_t0"] = time.perf_counter()
+        head = _request(flow)
+        if r.is_http2 and anything.streams(head):
+            # The answer may begin before the request ends: each message is read as it passes.
+            await self._stream(flow, adapter, head)
+            return
         length = r.headers.get("content-length", "")
         if length.isdigit() and int(length) > self.proxy.max_body:
             flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
             flow.metadata["evokai_done"] = True
             return
         r.stream = False
+
+    async def _stream(self, flow: http.HTTPFlow, adapter: Any, head: Request) -> None:
+        """A request that is a stream of messages, read one by one.
+
+        A message that must not go ends the request: the app sees the connection close, and the
+        reason is in the security events.
+        """
+        try:
+            stream = await self.proxy.stream(head, adapter)
+        except Exception as e:
+            log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
+            self.proxy.refused("error", adapter.name)
+            flow.response = _response(
+                adapter.failed(head, "Evokai gateway proxy: the policy could not be checked.")
+            )
+            flow.metadata["evokai_done"] = True
+            return
+        if isinstance(stream, Answer):
+            flow.response = _response(stream)
+            flow.metadata["evokai_done"] = True
+            return
+        flow.metadata["evokai_done"] = True
+        if stream is None:
+            flow.request.stream = True
+            return
+        if stream.pending is not None:
+            flow.metadata["evokai_pending"] = stream.pending
+
+        def tap(chunk: bytes) -> bytes | list[bytes]:
+            out = stream.feed(chunk) if chunk else stream.finish()
+            if stream.stopped:
+                if not flow.metadata.get(STOPPED):
+                    flow.metadata[STOPPED] = True
+                    self.proxy.refused("stream", adapter.name)
+                    if self.hang_up is not None:
+                        self.hang_up(flow)
+                return []
+            return out or []
+
+        flow.request.stream = tap
 
     async def request(self, flow: http.HTTPFlow) -> None:
         """Decide on a request an adapter inspects, now that its body is here."""
@@ -260,22 +314,16 @@ class EvokaiAddon:
         if len(raw) > self.proxy.max_body:
             flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
             return
+        unreadable = ""
         try:
             body = flow.request.get_content(strict=True) or b""
         except ValueError:
-            # A content-encoding that cannot be read is never forwarded unread (fail closed).
-            log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": "encoding"})
-            self.proxy.refused("format_unknown", adapter.name)
-            texts = self.proxy.texts(None)
-            flow.response = _response(
-                adapter.failed(_request(flow), texts.get("format_unknown", contact=texts.contact))
-            )
-            return
+            body, unreadable = b"", "encoding"  # ``input.unread`` says what happens to it
         if len(body) > self.proxy.max_body:
             flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
             return
         try:
-            decision = await self.proxy.decide(_request(flow, body), adapter)
+            decision = await self.proxy.decide(_request(flow, body), adapter, unreadable)
         except Exception as e:  # fail closed: a bug or a database outage never lets it through
             log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
             self.proxy.refused("error", adapter.name)
@@ -334,7 +382,10 @@ class EvokaiAddon:
         content_type = headers.get("content-type", "")
         encoding = headers.get("content-encoding", "")
         usage = self.proxy.usage(pending, content_type, encoding)
-        transform = self.proxy.transform(pending, flow.response.status_code, content_type, encoding)
+        inner = headers.get("connect-content-encoding", "") or headers.get("grpc-encoding", "")
+        transform = self.proxy.transform(
+            pending, flow.response.status_code, content_type, encoding, inner
+        )
         if usage is None and transform is None:
             flow.response.stream = True
             return
@@ -446,6 +497,8 @@ class EvokaiAddon:
                     msg.drop()
                 elif new is not content:
                     msg.content = new
+            elif (joiner := self._joiner(flow, adapter)) is not None:
+                self._joined(flow, msg, joiner)
             self._server_message(flow, adapter, content)
             return
         try:
@@ -480,6 +533,35 @@ class EvokaiAddon:
             flow.metadata.setdefault(WS_OPEN, []).append(
                 _Open(verdict.pending, time.perf_counter())
             )
+
+    def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
+        if WS_JOINER not in flow.metadata:
+            flow.metadata[WS_JOINER] = self.proxy.joiner(adapter)
+        return flow.metadata[WS_JOINER]
+
+    def _joined(self, flow: http.HTTPFlow, msg: Any, joiner: wire.Joiner) -> None:
+        """A message of a generic WebSocket: the ones that can go now, in their order."""
+        late: asyncio.Task[None] | None = flow.metadata.pop(WS_LATE, None)
+        if late is not None:
+            late.cancel()
+        out = joiner.push(msg.content, lambda reader, data: reader.body(data))
+        if joiner.waiting:
+            flow.metadata[WS_LATE] = asyncio.ensure_future(self._let_go(flow, joiner))
+        if not out:
+            msg.drop()
+            return
+        if out[0] != msg.content:
+            msg.content = out[0]
+        for more in out[1:]:
+            if self.inject is not None:
+                self.inject(flow, more)
+
+    async def _let_go(self, flow: http.HTTPFlow, joiner: wire.Joiner) -> None:
+        """What waits for the rest of a placeholder goes on when the rest does not come."""
+        await asyncio.sleep(JOIN_SECONDS)
+        for message in joiner.finish():
+            if self.inject is not None:
+                self.inject(flow, message)
 
     def _server_message(self, flow: http.HTTPFlow, adapter: Any, content: bytes) -> None:
         """A server message: the first byte of the open request, or the end of its answer."""
@@ -567,7 +649,15 @@ class Engine:
         def inject(flow: http.HTTPFlow, message: bytes) -> None:
             server.inject_websocket(flow, True, message)
 
+        def hang_up(flow: http.HTTPFlow) -> None:
+            # mitmproxy cannot kill a request whose body is passing (its issue 4711).
+            handler = server.connections.get(flow.client_conn.id)
+            io = handler.transports.get(flow.server_conn) if handler is not None else None
+            if io is not None and io.writer is not None:
+                io.writer.close()
+
         addon.inject = inject
+        addon.hang_up = hang_up
         master.addons.add(
             core.Core(),
             server,

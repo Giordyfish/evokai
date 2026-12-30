@@ -711,9 +711,10 @@ class GatewayService:
             mask=out.mask is not None,
             personal=personal,
         )
-        if out.block is None and (unread := checks.unread_content(view)):
-            # Images and files the checks cannot read, and masking cannot change: recorded.
-            record("gateway.content", "unread_content", "logged", {"kinds": unread})
+        if out.block is None and (kinds := checks.unread_content(view)):
+            # Images and files the checks cannot read, and masking cannot change.
+            if checks.unread(policy, "unread_content", record, {"kinds": kinds}):
+                out.block = checks.UNREAD
         out.events += events
         return out
 

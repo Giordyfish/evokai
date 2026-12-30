@@ -52,6 +52,7 @@ SEVERITY = {
     "input.encoding": "medium",
     "input.size": "low",
     "input.secrets": "high",
+    "input.unread": "low",
     "untrusted.injection": "high",
     "pii.model": "medium",
     "pii.history": "medium",

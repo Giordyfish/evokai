@@ -3218,7 +3218,15 @@
                     "other",
                     "claude",
                     "chatgpt",
-                    "copilot"
+                    "copilot",
+                    "m365_copilot",
+                    "gemini",
+                    "le_chat",
+                    "grok",
+                    "cursor",
+                    "windsurf",
+                    "amp",
+                    "kiro"
                   ],
                   "type": "string"
                 },
@@ -3313,7 +3321,13 @@
                     "openai",
                     "google",
                     "mistral",
-                    "github"
+                    "github",
+                    "microsoft",
+                    "xai",
+                    "cursor",
+                    "windsurf",
+                    "amp",
+                    "kiro"
                   ],
                   "type": "string"
                 },
@@ -3391,7 +3405,15 @@
                     "other",
                     "claude",
                     "chatgpt",
-                    "copilot"
+                    "copilot",
+                    "m365_copilot",
+                    "gemini",
+                    "le_chat",
+                    "grok",
+                    "cursor",
+                    "windsurf",
+                    "amp",
+                    "kiro"
                   ]
                 },
                 "type": "object"
@@ -4678,7 +4700,13 @@
                 "openai",
                 "google",
                 "mistral",
-                "github"
+                "github",
+                "microsoft",
+                "xai",
+                "cursor",
+                "windsurf",
+                "amp",
+                "kiro"
               ],
               "type": "string"
             },
@@ -5209,7 +5237,15 @@
                     "other",
                     "claude",
                     "chatgpt",
-                    "copilot"
+                    "copilot",
+                    "m365_copilot",
+                    "gemini",
+                    "le_chat",
+                    "grok",
+                    "cursor",
+                    "windsurf",
+                    "amp",
+                    "kiro"
                   ]
                 },
                 "type": "object"

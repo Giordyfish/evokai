@@ -6,7 +6,9 @@ events are the base URL door's (``evokai.gateway.service.GatewayService``).
 
 In order, for a request an adapter handles:
 
-1. the adapter reads it; a shape it does not know is refused (``proxy.format_unknown``);
+1. the adapter reads it; in a shape it does not know, its texts are looked for all the same
+   (``adapters.anything``, with a ``proxy.format_unknown`` event), and what cannot be read at all
+   is let through, recorded or refused as ``input.unread`` says;
 2. the session's key (a digest of the credential it sends) and its binding (``identity``); an
    account the body states that is not the binding's makes it unidentified; the organisation
    must be one of ``allowed_orgs`` for the provider when that is set, and an organisation that
@@ -31,15 +33,16 @@ import hashlib
 import html
 import logging
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, levels, masking, rules, scan
-from evokai.gateway.proxy import catalogue, sites
+from evokai.gateway import checks, levels, masking, rules, scan, wire
+from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
     Answer,
@@ -50,6 +53,7 @@ from evokai.gateway.proxy.adapters import (
     Request,
     Rewrite,
     Verdict,
+    anything,
     providers_with_adapters,
     registry,
 )
@@ -97,6 +101,9 @@ LEARN_SIGNIN = "oauth_signin"
 SIGNIN_HOST = "platform.claude.com"
 SIGNIN_PATH = "/v1/oauth/token"
 """Claude Code's OAuth token endpoint (``TOKEN_URL`` in the Claude Code 2.1.332 bundle)."""
+TOLD_SECONDS = 7 * 86_400
+HEAD = 5
+"""Bytes of the envelope of a message in a gRPC or Connect stream."""
 WS_STATUS = 101
 """The status of a model request made on a WebSocket (the upgrade's: its answers have none)."""
 GITHUB_HOST = "api.github.com"
@@ -128,6 +135,69 @@ class Pending:
     usage: bool = False
     restore: tuple[str, masking.Restore] | None = None
     """A masked request: its format and what its answer needs to get the values back."""
+    record: bool = True
+    """False for a request that asks no model anything: only its answer is changed."""
+
+
+class Stream:
+    """A request that is a stream of messages (gRPC, Connect), read one by one as they pass."""
+
+    def __init__(
+        self, read: Callable[[bytes], bytes | None], max_message: int, pending: Pending | None
+    ) -> None:
+        """Start.
+
+        Args:
+            read: A message with its envelope to what goes instead, or None when it must not go.
+            max_message: Bytes of a message that are read; a longer one ends the request.
+            pending: The request, recorded when its answer ends.
+        """
+        self.read = read
+        self.max = max_message
+        self.pending = pending
+        self.stopped = False
+        self._buf = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        """Take a piece of the request.
+
+        Returns:
+            The whole messages that can go (nothing more once one must not).
+        """
+        self._buf += chunk
+        out = b""
+        while not self.stopped and len(self._buf) >= HEAD:
+            size = HEAD + int.from_bytes(self._buf[1:HEAD])
+            if size > self.max:
+                self.stopped = True
+                break
+            if len(self._buf) < size:
+                break
+            one, self._buf = self._buf[:size], self._buf[size:]
+            new = self.read(one)
+            if new is None:
+                self.stopped = True
+                break
+            out += new
+        return out
+
+    def finish(self) -> bytes:
+        """The request ended.
+
+        Returns:
+            What was left of it (a message cut half way: the other side refuses it).
+        """
+        rest, self._buf = self._buf, b""
+        return b"" if self.stopped else rest
+
+
+def _cannot(why: str) -> Inspection:
+    """Say that a request cannot be read.
+
+    Raises:
+        FormatUnknown: Always.
+    """
+    raise FormatUnknown(why)
 
 
 @dataclass
@@ -224,6 +294,9 @@ class ProxyService:
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
+        self.told: TtlCache[bytes, bool] = TtlCache(max_items=200_000, ttl_seconds=TOLD_SECONDS)
+        """Texts of a generic format already checked for a person (digests): what an app sends
+        again with each message is not new."""
         self._minted: TtlCache[str, str] = TtlCache(max_items=20_000, ttl_seconds=3600)
         """The digest of the Copilot token last minted for a GitHub token (by its key's digest),
         until that GitHub token's account is known."""
@@ -245,7 +318,9 @@ class ProxyService:
                 if app.status == "active":
                     enabled.update((app.gateway or {}).get("providers") or [])
         self.providers = catalogue.served(enabled, providers_with_adapters())
-        self.hosts = catalogue.intercepted(self.providers)
+        self.hosts = ca.signable(
+            catalogue.intercepted(self.providers), self.svc.settings.proxy_ca_cert
+        )
         stored = await self.svc.store.console_settings.get(SETTING)
         value = stored
         s = self.svc.settings
@@ -523,8 +598,9 @@ class ProxyService:
     async def _event(self, who: Who, control: str, rule: str, once: str, **details: Any) -> None:
         """A proxy event, once per subject and rule every few minutes, on the request's gateway.
 
-        ``proxy.format_unknown``, ``proxy.org_refused`` or ``proxy.unidentified``. A request with
-        no gateway (unidentified, no default gateway) is only logged: an event belongs to a gateway.
+        ``proxy.format_unknown`` (recorded, the request goes on), ``proxy.org_refused`` or
+        ``proxy.unidentified``. A request with no gateway (unidentified, no default gateway) is
+        only logged: an event belongs to a gateway.
         """
         if who.gw is None:
             log.warning(control.replace(".", "_"), extra={"rule": rule, **details})
@@ -537,6 +613,8 @@ class ProxyService:
         if not who.identified and who.binding and who.binding.email:
             label = who.binding.email
         row = checks.gateway_event(who.gw.id, label, control, rule, details)
+        if control == "proxy.format_unknown":
+            row |= {"action": "logged", "mode": "monitor"}
         self.gws._later(self.svc.guard.store_events([row]))
 
     async def _binding(
@@ -645,8 +723,13 @@ class ProxyService:
         self.refused("too_large", adapter.name)
         return adapter.failed(req, self.texts(None).get("too_large", mb=self.max_body // 1048576))
 
-    async def decide(self, req: Request, adapter: Adapter) -> Decision:
+    async def decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         """Check a request an adapter handles.
+
+        Args:
+            req: The request.
+            adapter: Its adapter.
+            unreadable: Why its body cannot be read (a compression nobody knows), if so.
 
         Returns:
             The decision.
@@ -655,28 +738,54 @@ class ProxyService:
         decision = Decision(adapter=adapter.name)
         key = adapter.key(req)
         bound = await self._binding(req, key, adapter.claims(req))
+        if bound is None and adapter.by_address:
+            bound = await self.book.at_address(req.client, self.clock())
         binding = self._hinted(adapter, req, bound)
         mismatch = bound is not None and binding is None
         who = await self._who(binding, key)
         texts = self.texts(who.gw)
         once = key.digest if key else req.client
-        try:
-            found = adapter.inspect(req)
-        except FormatUnknown as e:
-            await self._event(
-                who, "proxy.format_unknown", adapter.name, once, why=e.why, host=req.host
-            )
-            log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
-            self.refused("format_unknown", adapter.name)
-            decision.verdict = adapter.failed(
-                req, texts.get("format_unknown", contact=texts.contact)
-            )
-            return decision
-        if found is None:
-            return decision
         # ``mask`` serves every provider's hosts: its checks and organisations are the host's.
         host_provider = adapter.provider or catalogue.provider_of(req.host) or ""
         provider = catalogue.GATEWAY_PROVIDER.get(host_provider, adapter.gateway_provider)
+        generic = False
+        try:
+            found = adapter.inspect(req) if not unreadable else _cannot(unreadable)
+        except FormatUnknown as e:
+            log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
+            surface = adapter.surface or anything.surface_of(req.host)
+            found = (
+                None
+                if unreadable or adapter.mask or adapter.hides == wire.ANY
+                else anything.stand_in(req, surface)
+            )
+            generic = True
+            details = {"why": e.why, "host": req.host, "surface": surface}
+            if found is not None:
+                await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
+            elif await self._unread(who, provider, adapter.name, once, details):
+                self.refused("format_unknown", adapter.name)
+                decision.verdict = adapter.failed(
+                    req, texts.get("format_unknown", contact=texts.contact)
+                )
+                if not adapter.mask:
+                    self._not_read(who, provider, surface, len(req.body), t0)
+                return decision
+            else:
+                # It goes on unread, if the organisation, the person and the tool may.
+                found = anything.nothing_read(surface, record=not adapter.mask)
+        if found is None:
+            return decision
+        if found.unread and (adapter.mask or found.write is not None):
+            details = {"kinds": found.unread, "host": req.host, "surface": found.surface}
+            if await self._unread(who, provider, "unread_content", once, details):
+                self.refused("unread_content", adapter.name)
+                decision.verdict = adapter.failed(
+                    req, texts.get("unread_content", contact=texts.contact)
+                )
+                if found.record:
+                    self._not_read(who, provider, found.surface, len(req.body), t0)
+                return decision
         # The organisation: stated by the request (claude.ai, a ChatGPT login), else by the
         # account's answers.
         if (org := self._org_refused(host_provider, key, binding, write=adapter.mask)) is not None:
@@ -692,7 +801,8 @@ class ProxyService:
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
-            decision.verdict = await self._mask(req, found, who, provider)
+            if found.data is not None:
+                decision.verdict = await self._mask(req, found, who, provider)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
             rule = "no_person" if binding and binding.email else "no_binding"
@@ -718,7 +828,8 @@ class ProxyService:
             )
             return decision
         size = len(req.body)
-        kind = self.masks(adapter, req)
+        kind = self.generic(req) if generic else self.masks(adapter, req)
+        fresh = self._fresh(found, who.gw, who.person, provider)
         checked = await self.gws._controls(
             who.gw,
             who.person,
@@ -752,7 +863,11 @@ class ProxyService:
                 and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
             ):
                 refusal += " " + texts.get("mask_unsupported")
-            verdict = adapter.refuse(req, found, texts, refusal)
+            verdict = (
+                adapter.failed(req, refusal)
+                if generic
+                else adapter.refuse(req, found, texts, refusal)
+            )
             decision.verdict = verdict
             if found.record:
                 # Off the request's path, as every record: the database never delays a person.
@@ -775,17 +890,22 @@ class ProxyService:
                 extra={"adapter": adapter.name, "control": block.control, "surface": found.surface},
             )
             return decision
+        for digest in fresh:
+            self.told.set(digest, True)
         restore = None
         if masked is not None:
             if masked.body is not None:
-                decision.verdict = Rewrite(masked.body, {"accept-encoding": "identity"})
-            if found.record and not found.count:
+                body = masked.body if found.write is None else found.write(found.data)
+                decision.verdict = Rewrite(body, {"accept-encoding": "identity"})
+            if found.write is not None:
+                restore = (kind, masking.Restore(masked.values))
+            elif found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
                 restore = (kind, r)
                 if checked.watch is not None and decision.verdict is None:
                     # Its answer is read: no encoding that could not be.
                     decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
-        if found.record:
+        if found.record or found.write is not None:
             decision.pending = Pending(
                 who.gw,
                 who.person,
@@ -796,8 +916,165 @@ class ProxyService:
                 t0,
                 found.usage,
                 restore,
+                record=found.record,
             )
         return decision
+
+    async def stream(self, head: Request, adapter: Adapter) -> Stream | Answer:
+        """Check a request that is a stream before its first message.
+
+        Args:
+            head: The request, without its body.
+            adapter: Its adapter.
+
+        Returns:
+            What reads its messages, or the refusal.
+        """
+        first = replace(head, body=wire.envelope(0, b""))
+        decision = await self.decide(first, adapter)
+        if isinstance(decision.verdict, Answer):
+            return decision.verdict
+        key = adapter.key(head)
+        binding = await self._binding(head, key, adapter.claims(head))
+        if binding is None and adapter.by_address:
+            binding = await self.book.at_address(head.client, self.clock())
+        who = await self._who(binding, key)
+        return Stream(self.messages(head, who), self.max_body, decision.pending)
+
+    def messages(self, head: Request, who: Who) -> Callable[[bytes], bytes | None]:
+        """What reads the messages of a stream, without waiting for anything.
+
+        The engine cannot wait while a request passes: the local model of ``strong`` is not asked
+        here, only its rules. Nothing is masked: a finding ends the request.
+
+        Args:
+            head: The request.
+            who: Whose it is.
+
+        Returns:
+            A message to the same message, or None when it must not go.
+        """
+        provider = catalogue.provider_of(head.host) or ""
+        surface = anything.surface_of(head.host)
+        gw = who.gw or self.floor
+        policy = self._policy(gw, who.person, provider, surface)
+        own = who.person.own() if who.person else ()
+        known = self.svc.guard.known_secrets
+        label = who.person.label if who.person else ""
+
+        def read(message: bytes) -> bytes | None:
+            events, record = checks.event_rows(gw.id, label, provider, "")
+            stops = False
+            try:
+                body = wire.read(
+                    message, head.header("content-type"), anything.inner_encoding(head)
+                )
+            except wire.Unreadable as e:
+                stops = checks.unread(policy, "anything", record, {"why": str(e)})
+            else:
+                if body.unread:
+                    stops = checks.unread(policy, "unread_content", record, {"kinds": body.unread})
+                level = levels.open_(policy, own)
+                if level is not None:
+                    level.note(body.texts)
+                block = checks.text_checks(
+                    policy,
+                    "\n".join(body.texts),
+                    provider=provider,
+                    known=known,
+                    record=record,
+                    own=own,
+                    personal=level.counts(body.texts) if level is not None else None,
+                )
+                stops = stops or block is not None
+            if events and gw.id:
+                for e in events:
+                    e["details"].update(surface=surface, host=head.host)
+                self.gws._later(self.svc.guard.store_events(events))
+            return None if stops else message
+
+        return read
+
+    def _fresh(
+        self, found: Inspection, gw: m.Application, person: GatewayPerson, provider: str
+    ) -> list[bytes]:
+        """Leave in a generic request's text only what this person has not sent yet.
+
+        Under other rules everything is new again.
+
+        Returns:
+            The digests of what is new, to remember once the request goes.
+        """
+        if found.write is None:
+            return []
+        policy = self._policy(gw, person, provider, found.surface)
+        held = f"{person.key_id}\0{policy.modes}\0{policy.settings.model_dump_json()}"
+        key = hashlib.sha256(held.encode()).digest()
+        out: list[bytes] = []
+        new: list[str] = []
+        for text in found.data["texts"]:
+            digest = hashlib.blake2b(
+                text.encode("utf-8", "surrogatepass"), digest_size=16, key=key
+            ).digest()
+            if self.told.get(digest) is None:
+                out.append(digest)
+                new.append(text)
+        found.text = "\n".join(new)
+        return out
+
+    async def _unread(
+        self, who: Who, provider: str, rule: str, once: str, details: dict[str, Any]
+    ) -> bool:
+        """Something the checks could not read, treated as ``input.unread`` says.
+
+        Returns:
+            True when it must not go.
+        """
+        gw = who.gw or self.floor
+        surface = str(details.get("surface") or "")
+        events, record = checks.event_rows(gw.id, who.person.label if who.person else "", "", "")
+        policy = self._policy(gw, who.person, provider, surface)
+        stops = checks.unread(
+            policy, rule, record, {k: v for k, v in details.items() if v and k != "provider"}
+        )
+        if not events:
+            return stops
+        if not gw.id:
+            log.warning("proxy_unread", extra={"rule": rule, "stopped": stops})
+        elif await self.svc.shared.set_once(
+            f"proxy:event:input.unread:{rule}:{stops}:{once}", "1", EVENT_ONCE_SECONDS
+        ):
+            for e in events:
+                e["details"]["provider"] = provider
+            self.gws._later(self.svc.guard.store_events(events))
+        return stops
+
+    def _not_read(self, who: Who, provider: str, surface: str, size: int, t0: float) -> None:
+        """Record a request refused because it could not be read, as any refused request."""
+        if who.gw is None or who.person is None:
+            return
+        self.gws._later(
+            self.gws._record(
+                who.gw,
+                who.person,
+                provider,
+                "",
+                "blocked",
+                403,
+                size,
+                t0,
+                control=checks.UNREAD.control,
+                surface=surface,
+            )
+        )
+
+    def generic(self, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
+        """The format a request read without knowing its shape can be masked in.
+
+        Returns:
+            Empty: a finding refuses it (no value is kept here).
+        """
+        return ""
 
     def masks(self, adapter: Adapter, req: Request) -> str:  # ruff: ignore[unused-method-argument] (Desktop's reads it)
         """The format a request can be masked in; empty: a finding refuses it instead.
@@ -976,8 +1253,7 @@ class ProxyService:
             seen.extend(rules)
             return new
 
-        is_json = "json" in req.header("content-type").lower()
-        new = claude_adapters.masked(found.text, is_json, mask)
+        new = found.data.write([mask(t) for t in found.data.texts])
         monitor_secrets = (
             secrets_on and not enforce_secrets and scan.find_secrets(found.text, known)
         )
@@ -1020,9 +1296,7 @@ class ProxyService:
                 f"proxy:mask:{subject}:{once}", "1", EVENT_ONCE_SECONDS
             ):
                 self.gws._later(self.svc.guard.store_events(events))
-        if new == found.text:
-            return None
-        return Rewrite(new.encode("utf-8"))
+        return None if new == req.body else Rewrite(new)
 
     def done(
         self,
@@ -1037,6 +1311,8 @@ class ProxyService:
         Written off the path: the engine runs a connection's hooks one after the other, so an
         awaited write would hold the connection's next request.
         """
+        if not pending.record:
+            return
         self.gws._later(
             self.gws._record(
                 pending.gw,
@@ -1055,9 +1331,11 @@ class ProxyService:
 
     @staticmethod
     def transform(
-        pending: Pending, status: int, content_type: str, encoding: str
-    ) -> masking.Transform | None:
+        pending: Pending, status: int, content_type: str, encoding: str, inner: str = ""
+    ) -> masking.Transform | wire.Answer | None:
         """What puts the values back in a masked request's answer.
+
+        ``inner``: the compression of the messages in a gRPC or Connect answer.
 
         Returns:
             The transform, or None (not masked, an error answer, or a format it cannot read).
@@ -1065,7 +1343,10 @@ class ProxyService:
         if pending.restore is None:
             return None
         kind, restore = pending.restore
-        out = None
+        out: masking.Transform | wire.Answer | None = None
+        if kind == wire.ANY:
+            reads = wire.Answer.reads(content_type, encoding)
+            return wire.Answer(restore.values, content_type, encoding, inner) if reads else None
         if status < 400 and restore.active:
             out = masking.transform(kind, restore, content_type, encoding)
             if out is None:
@@ -1108,18 +1389,38 @@ class ProxyService:
         who = await self._who(binding, key)
         texts = self.texts(who.gw)
         once = key.digest if key else upgrade.client
+        provider = adapter.provider_on(upgrade.host)
+        generic = False
         try:
-            found = adapter.inspect(content)
+            found = adapter.read(upgrade, content)
         except FormatUnknown as e:
-            await self._event(who, "proxy.format_unknown", adapter.name, once, why=e.why)
             log.warning("proxy_format_unknown", extra={"adapter": adapter.name, "why": e.why})
-            self.refused("format_unknown", adapter.name)
-            return adapter.failed(
-                content, None, texts, texts.get("format_unknown", contact=texts.contact)
-            )
+            surface = adapter.event_surface or anything.surface_of(upgrade.host)
+            generic = True
+            found = None
+            if adapter.hides != wire.ANY:
+                with contextlib.suppress(FormatUnknown):
+                    found = anything.AnySocket().read(upgrade, content)
+            details = {"why": e.why, "host": upgrade.host, "surface": surface}
+            if found is not None:
+                await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
+            elif await self._unread(who, provider, adapter.name, once, details):
+                self.refused("format_unknown", adapter.name)
+                return adapter.failed(
+                    content, None, texts, texts.get("format_unknown", contact=texts.contact)
+                )
+            else:
+                found = anything.nothing_read(surface, record=False)
+        shown = None if generic else found
         if found is None:
             return Frame()
-        provider = adapter.gateway_provider
+        if found.unread:
+            details = {"kinds": found.unread, "host": upgrade.host, "surface": found.surface}
+            if await self._unread(who, provider, "unread_content", once, details):
+                self.refused("unread_content", adapter.name)
+                return adapter.failed(
+                    content, shown, texts, texts.get("unread_content", contact=texts.contact)
+                )
         if (org := self._org_refused(adapter.provider or provider, key, binding)) is not None:
             await self._event(
                 who,
@@ -1131,7 +1432,7 @@ class ProxyService:
             )
             self.refused("org_refused", adapter.name)
             return adapter.failed(
-                content, found, texts, texts.get("org_refused", contact=texts.contact)
+                content, shown, texts, texts.get("org_refused", contact=texts.contact)
             )
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
             await self._event(
@@ -1144,17 +1445,19 @@ class ProxyService:
             )
             self.refused("unidentified", adapter.name)
             return adapter.failed(
-                content, found, texts, texts.get("unidentified", contact=texts.contact)
+                content, shown, texts, texts.get("unidentified", contact=texts.contact)
             )
         if who.gw is None or who.person is None:
             return Frame()
         if who.gw.status != "active":
             return adapter.failed(
                 content,
-                found,
+                shown,
                 texts,
                 texts.get("refusal_other", reason="gateway disabled", contact=texts.contact),
             )
+        kind = self.generic(upgrade) if generic else self.frame_masks(adapter)
+        fresh = self._fresh(found, who.gw, who.person, provider)
         checked = await self.gws._controls(
             who.gw,
             who.person,
@@ -1164,19 +1467,30 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
-            kind=adapter.masks,
+            kind=kind,
             surface=found.surface,
         )
         checked.fingerprint = (
             found.fingerprint
             or hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         )
-        masked = await self._masked(adapter.masks, found, checked)
+        masked = await self._masked(kind, found, checked)
         if events := await self.gws._first_seen(who.person, checked):
             for e in events:
                 e["details"]["surface"] = adapter.event_surface or found.surface
             self.gws._later(self.svc.guard.store_events(events))
         size = len(content)
+        if checked.block is None and found.write is not None:
+            for digest in fresh:
+                self.told.set(digest, True)
+            if found.record:
+                sent = Pending(who.gw, who.person, provider, found.model, found.surface, size, t0)
+                self.done(sent, WS_STATUS, None, "forwarded", None)
+            if masked is None or masked.body is None:
+                return Frame()
+            self.keep(masked.values)
+            back = (masked.values, None, None) if generic else None
+            return Frame(replace=found.write(found.data), restore=back)
         if checked.block is None:
             replace = restore = None
             if masked is not None:
@@ -1216,7 +1530,28 @@ class ProxyService:
                     surface=found.surface,
                 )
             )
-        return Frame(replace=adapter.refuse(content, found, texts, notice))
+        if generic:
+            return adapter.failed(content, None, texts, notice)
+        return adapter.refused(content, found, texts, notice)
+
+    def frame_masks(self, adapter: FrameAdapter) -> str:
+        """The format a WebSocket's messages can be masked in; empty: a finding refuses them.
+
+        Returns:
+            The format.
+        """
+        return adapter.masks
+
+    def keep(self, values: dict[str, str]) -> None:
+        """The values a WebSocket's message hid (only Desktop hides them, and keeps them)."""
+
+    def joiner(self, adapter: FrameAdapter) -> wire.Joiner | None:  # ruff: ignore[unused-method-argument] (no value is kept here)
+        """What puts the values back in the server's messages of a generic WebSocket.
+
+        Returns:
+            It, or None.
+        """
+        return None
 
     # The check host
 

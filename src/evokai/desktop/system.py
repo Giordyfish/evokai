@@ -6,7 +6,8 @@ setting whenever Evokai pauses or quits, the certificate when the chats are turn
 removed. A proxy that was already set (a company's, a VPN's) is never replaced.
 
 - Linux: the certificate stores of Chrome, Chromium and Firefox (``certutil`` of the NSS tools),
-  and the network settings of GNOME (and the desktops that share them) or KDE.
+  the session's ``NODE_EXTRA_CA_CERTS`` for the editors and the command line tools, and the
+  network settings of GNOME (and the desktops that share them) or KDE.
 - macOS: the login keychain, and every network service.
 - Windows: the person's root store, and their Internet settings.
 """
@@ -328,6 +329,53 @@ def network(platform: str = sys.platform) -> Any:
 # The certificate
 
 
+class EditorsEnv:
+    """The certificate for the programs of a Linux session that read no store of the person's.
+
+    Editors (VS Code, Cursor, Windsurf, Kiro) and command line tools run on Node, which trusts one
+    more file named by ``NODE_EXTRA_CA_CERTS``. The session's own settings name it: programs opened
+    after the next sign-in see it (those the session's manager starts, at once). A value the
+    person, or another program, already gave is left alone.
+    """
+
+    NAME = "NODE_EXTRA_CA_CERTS"
+
+    @staticmethod
+    def file() -> Path:
+        """Where the session reads it.
+
+        Returns:
+            The file, of Evokai alone.
+        """
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+        return Path(base) / "environment.d" / "60-evokai-desktop.conf"
+
+    def add(self, root: Path) -> None:
+        """Name the certificate."""
+        now = os.environ.get(self.NAME, "")
+        if now and now != str(root):
+            return
+        file = self.file()
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(
+            f"# Evokai Desktop: the certificate of this computer.\n{self.NAME}={root}\n"
+        )
+        self._tell("set-environment", f"{self.NAME}={root}")
+
+    def remove(self) -> None:
+        """Name it no more."""
+        file = self.file()
+        if file.is_file():
+            file.unlink()
+            self._tell("unset-environment", self.NAME)
+
+    @staticmethod
+    def _tell(what: str, value: str) -> None:
+        if shutil.which("systemctl"):
+            with contextlib.suppress(NotPossible):  # no session manager: from the next sign-in
+                _run("systemctl", "--user", what, value)
+
+
 class NssStores:
     """The certificate stores of Chrome, Chromium and Firefox on Linux."""
 
@@ -372,10 +420,12 @@ class NssStores:
         for store in self.stores():
             _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
             _must("certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", NAME, "-i", str(root))
+        EditorsEnv().add(root)
 
     def remove(self, root: Path) -> None:
         """Trust it no more."""
         del root
+        EditorsEnv().remove()
         for store in self.stores():
             _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
 

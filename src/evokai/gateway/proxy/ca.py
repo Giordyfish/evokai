@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import ipaddress
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 
-from evokai.gateway.proxy.catalogue import NAME_CONSTRAINTS
+from evokai.gateway.proxy.catalogue import NAME_CONSTRAINTS, Host
 
 EcKey = ec.EllipticCurvePrivateKey
 ROOT_YEARS = 10
@@ -244,6 +245,27 @@ def covers(names: list[str], host: str) -> bool:
     return any(
         host == n.lower().lstrip(".") or host.endswith("." + n.lower().lstrip(".")) for n in names
     )
+
+
+def signable(hosts: Iterable[Host], cert_value: str | None) -> tuple[Host, ...]:
+    """The catalogue's hosts the proxy's CA may sign for.
+
+    A CA made before a host joined the catalogue does not cover it: the host is not served, and
+    its traffic goes direct, until a new CA is made (``evokai proxy init-ca``).
+
+    Args:
+        hosts: Entries of the catalogue (with a ``name``).
+        cert_value: The intermediate's certificate, inline or as a path.
+
+    Returns:
+        Those it covers (all of them without a readable certificate: the proxy then refuses to
+        start and says why).
+    """
+    try:
+        names = permitted(certificates(material(cert_value, "the certificate"))[0])
+    except CaError:
+        names = None
+    return tuple(h for h in hosts if names is None or covers(names, h.name))
 
 
 def load(key_value: str | None, cert_value: str | None) -> Authority:
