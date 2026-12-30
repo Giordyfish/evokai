@@ -29,6 +29,8 @@ and the terminal command says so.
 
 It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
 
+![The Protection page: Claude Code and Codex connected, each with Protect, Let through and Block](assets/screenshot-desktop.png)
+
 ## What it does
 
 When it starts it finds Claude Code and Codex on the computer and connects them by itself. Close and reopen the

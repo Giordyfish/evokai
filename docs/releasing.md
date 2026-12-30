@@ -105,7 +105,14 @@ stolen one lets its holder publish updates to whoever they can redirect.
 The builds never see it: they sign with a key made on the spot, and the job `desktop-sign` signs what they made. It
 stops the release when the signature is not of the key the programs know.
 
-To make a new pair (only for a program with another public key): `npx tauri signer generate -w desktop-updater.key`.
+To make a new pair: `npx tauri signer generate -w desktop-updater.key`. Changing the key of programs already installed:
+
+- **While the old key still exists** (it may have been stolen, say): put the new public half in `tauri.conf.json` and publish
+  that version signed with the **old** key; the check in `desktop/publish.py` compares with the new one, so it must accept
+  the old one for that release. Who installs it follows the new key from then on; who skips it installs again by hand.
+- **When it is lost**: publish with the new pair and tell people to install once more, with the same command or installer.
+  Their data and settings stay. The programs already installed refuse the version and keep working as they are; they only
+  say that the update did not succeed, so the news must reach people another way.
 
 The installers carry no paid certificate from Microsoft or Apple, so the systems warn the person who downloads one with a
 browser ([Evokai Desktop](desktop.md#install)).

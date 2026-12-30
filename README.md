@@ -16,7 +16,7 @@ actions, as themselves, within the limits you set.
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A5-db2777?style=flat-square&logo=githubsponsors&logoColor=white)](#support-evokai)
 [![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/autonomous-agents/evokai/)
 
-[Documentation](https://giordyfish.github.io/evokai/) · [What you get](#what-you-get) · [Governance](#governance-built-in) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Client](#the-typescript-client) · [Guides](#documentation) · [Contributing](#contributing) · [Support](#support-evokai)
+[Documentation](https://giordyfish.github.io/evokai/) · [What you get](#what-you-get) · [Governance](#governance-built-in) · [Quick start](#quick-start) · [Desktop](#evokai-desktop) · [How it works](#how-it-works) · [Client](#the-typescript-client) · [Guides](#documentation) · [Contributing](#contributing) · [Support](#support-evokai)
 
 </div>
 
@@ -50,7 +50,7 @@ you connect.
 | 🔌 **Integrations** | Your app's MCP server, or ready connectors (SQL, REST from OpenAPI, Google Drive, SharePoint and OneDrive, IMAP and Microsoft 365 mailboxes). Channels beyond the web: e-mail, Microsoft Teams, Slack. Durable workflows with approvals, started by a schedule, a webhook or a new e-mail. Standard endpoints: an OpenAI-compatible API, AG-UI and A2A. |
 | 🚪 **Gateway for your people's AI tools** | Claude Code, Codex, Claude Desktop, ChatGPT and GitHub Copilot on the company's own seats, through Evokai: a personal key per person, a data-protection and security policy like your apps' (secrets and personal data refused or masked), rate limits and token caps, one usage row per request and never its content. Tools that take a base URL use the [gateway](docs/gateway.md); the desktop apps go through a [PAC proxy](docs/gateway-proxy.md). Preview. |
 | 🖥️ **Evokai Desktop** | The same protection for one person, with no server: a program for Linux, Windows and macOS that connects Claude Code and Codex by itself, hides personal data and passwords before they leave the computer, puts them back in the answers, and can do the same for the Claude and ChatGPT apps. A company's server can decide its rules. [Guide](docs/desktop.md). Preview. |
-| 🔑 **Company data in people's AI apps** | One address for Claude, ChatGPT, Claude Code and Codex: the tools and knowledge bases a gateway shares, as the person who asks, with a confirmation before anything changes ([guide](docs/data-door.md)) |
+| 🔑 **Company data in people's AI apps** | One address for Claude, ChatGPT, Claude Code and Codex: the tools and knowledge bases a gateway shares, as the person who asks, with a confirmation before anything changes. [Guide](docs/data-door.md). |
 | 🧠 **Any model** | Amazon Bedrock, Azure OpenAI, Google Vertex AI, OpenAI, Anthropic, Mistral, European clouds (Scaleway, OVHcloud, IONOS, STACKIT), or your own servers through Ollama, vLLM or LM Studio. An allow-list and an ordered fallback chain per agent; switching model is one line. |
 
 <p align="center"><img src="docs/assets/screenshot-console.png" alt="The Evokai console in the dark theme: the Today page, with a refund that waits for a person, its values, the steps of its workflow and the buttons to approve or reject it" width="860" /></p>
@@ -220,6 +220,24 @@ agents:
       You are Acme's assistant. Use the tools; never invent data.
 ```
 
+## Evokai Desktop
+
+For one person, with no server, no Docker and no account. It finds Claude Code and Codex on the computer and hides
+personal data and passwords before they leave it; quit it, and the tools are as they were.
+
+```bash
+curl -fsSL https://github.com/Giordyfish/evokai/releases/latest/download/install.sh | sh      # Linux, macOS (Apple processor)
+```
+
+```powershell
+irm https://github.com/Giordyfish/evokai/releases/latest/download/install.ps1 | iex            # Windows
+```
+
+<p align="center"><img src="docs/assets/screenshot-desktop.png" alt="Evokai Desktop, the Protection page: Claude Code and Codex connected, each with Protect, Let through and Block" width="860" /></p>
+
+Installers to download are on the [releases page](https://github.com/Giordyfish/evokai/releases/latest). What it hides, what it
+cannot find and how a company decides its rules: [the guide](docs/desktop.md). Preview.
+
 ## The TypeScript client
 
 [`@evokai/evokai-client`](clients/typescript) is headless: it gives your interface everything it needs and draws
@@ -285,9 +303,13 @@ The guides are also published as a website: [giordyfish.github.io/evokai](https:
 | --- | --- |
 | [Quick start](docs/quickstart.md) | Docker Compose, the first-run setup in the console, models |
 | [Features](docs/features.md) | Everything Evokai does, in one table |
+| [Evokai Desktop](docs/desktop.md) | For one person on one computer, with no server: install, what is hidden, the chat apps, updates, in a company |
+| [Gateway](docs/gateway.md) | Claude Code, Codex and the other AI tools of a company through one place: keys, rules by tool and by person, masking, AI use |
+| [Company data in people's AI apps](docs/data-door.md) | Tools and knowledge bases shared with Claude, ChatGPT, Claude Code and Codex, with confirmations |
+| [Workflows](docs/workflows.md) | Steps that last days, with approvals, started by a schedule, a webhook or a new e-mail |
 | [Knowledge bases](docs/knowledge.md) | Documents agents search (PDF, Office, HTML, Markdown, CSV), hybrid search with pgvector, access groups, citations |
 | [Evals](docs/evals.md) | Test cases per agent, runs on save and on demand, the comparison, the eval budget |
-| [Connectors](docs/connectors/README.md) | Ready MCP servers: SQL, REST/OpenAPI, Google Drive, SharePoint and OneDrive, IMAP |
+| [Connectors](docs/connectors/README.md) | Ready MCP servers: SQL, REST/OpenAPI, Google Drive, SharePoint and OneDrive, IMAP and Microsoft 365 mailboxes |
 | [Architecture](docs/architecture.md) | Concepts, the protocol, voice, limits, storage and the hard rules |
 | [Configuration](docs/configuration.md) | Environment variables, application YAML, bootstrap, keys, time to live |
 | [Deployment](docs/deployment.md) | Running it, Docker, database setup, CI gates, images, SBOMs and signing |
@@ -313,6 +335,8 @@ migrations/        Alembic migrations, portable across SQL databases
 clients/typescript the headless client (@evokai/evokai-client)
 clients/python     the Python SDK (evokai): server, admin and session clients, sync and async
 clients/ui         the embeddable interface (@evokai/evokai-ui): <evokai-chat>, <evokai-voice>, React wrappers
+desktop/           Evokai Desktop: the window (Tauri), the installers and their updates
+workers/           the capability worker, for tools that need a machine of their own
 admin/             the admin console (static app served at {base}/admin/)
 config/            an example application (a fictional bookshop) with a skill
 examples/          a complete app that summons its agent (backend, page, tools)
