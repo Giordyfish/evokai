@@ -902,7 +902,7 @@ class ProxyService:
             elif found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
                 restore = (kind, r)
-                if checked.watch is not None and decision.verdict is None:
+                if (checked.watch is not None or r.notice) and decision.verdict is None:
                     # Its answer is read: no encoding that could not be.
                     decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         if found.record or found.write is not None:
@@ -1114,7 +1114,8 @@ class ProxyService:
         """
         if checked.block or not kind:
             return None
-        if checked.mask is None and not checked.changed and checked.watch is None:
+        acts = checked.mask or checked.changed or checked.watch or checked.seen
+        if not acts:
             return None
         if not isinstance(found.data, dict):
             return None

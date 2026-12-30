@@ -1,0 +1,119 @@
+"""How an answer shows what Evokai touched in the person's message.
+
+One short block opens the answer, once for each message of the person: the values that were hidden
+and the placeholder the model read instead (🔒), and those only reported, which went as they were
+(👀). It is markdown that also reads well as plain text, so coding tools and chats show the same.
+The block is taken out of the history on the next request: the model never reads it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from evokai.guard import pii
+
+HEAD = "> 🪄 **Evokai**"
+"""How the block begins: an assistant text that starts with it loses the block."""
+HIDDEN = "🔒"
+SEEN = "👀"
+MOST = 3
+"""Values named in a block; the others are counted."""
+LONGEST = 48
+"""Characters of a value that are shown."""
+_BLOCK = re.compile(
+    rf"\A(?:{re.escape(HEAD)}[^\n]*\n(?:>[^\n]*\n)*|\[Evokai\][^\n]*\n|◈ Evokai\n)\n"
+)
+"""The block, and the lines versions before 0.23 wrote."""
+_STARTS = (HEAD, "[Evokai]", "◈ Evokai")
+_ENDS = frozenset({"credential", "card", "card_detail"})
+_MARKDOWN = re.compile(r"([\\`*_\[\]<>|~#])")
+
+
+@dataclass(frozen=True)
+class Touched:
+    """A value of the person's message that a control acted on."""
+
+    value: str
+    kind: str
+    """Its rule or type."""
+    token: str = ""
+    """The placeholder the model read (empty: the value went as it was)."""
+
+    @property
+    def secret(self) -> bool:
+        """Whether only its ends are shown: a password, a key, a payment card.
+
+        Returns:
+            True for them, and for a kind nobody knows.
+        """
+        return self.kind in _ENDS or not (self.kind in pii._LABELS or self.kind in pii.EXTRA_LABELS)
+
+
+def _shown(it: Touched) -> str:
+    """A value on one line; a secret by its ends only, or not at all when it is short.
+
+    Returns:
+        Its markdown.
+    """
+    text = " ".join(it.value.split())
+    if it.secret:
+        text = f"{text[:4]}…{text[-3:]}" if len(text) >= 16 else "•••"
+    elif len(text) > LONGEST:
+        text = text[: LONGEST - 1] + "…"
+    return _MARKDOWN.sub(r"\\\1", text)
+
+
+def _lines(mark: str, items: list[Touched]) -> list[str]:
+    named = items if len(items) == MOST + 1 else items[:MOST]
+    lines = [
+        f"{mark} {_shown(it)}" + (f" → `{it.token[1:-1]}`" if it.token else "") for it in named
+    ]
+    more = len(items) - len(named)
+    return [*lines, f"{mark} +{more}"] if more else lines
+
+
+def block(texts: Any, hidden: Iterable[Touched], seen: Iterable[Touched]) -> str:
+    """What opens the answer.
+
+    Args:
+        texts: The gateway's wording (``Texts``).
+        hidden: The values the model did not read.
+        seen: The values only reported.
+
+    Returns:
+        The block and the blank line after it; an empty text when nothing was touched.
+    """
+    groups = [(HIDDEN, "hidden", list(hidden)), (SEEN, "seen", list(seen))]
+    said = [
+        texts.get(f"mark.{name}{'' if len(items) == 1 else '.n'}", n=len(items))
+        for _, name, items in groups
+        if items
+    ]
+    if not said:
+        return ""
+    lines = [f"{HEAD} · {', '.join(said)}"]
+    for mark, _, items in groups:
+        lines += _lines(mark, items)
+    # Two spaces keep each line on its own in markdown.
+    return "  \n".join([lines[0], *(f"> {line}" for line in lines[1:])]) + "\n\n"
+
+
+def starts(text: str) -> bool:
+    """Whether a text begins with Evokai's block.
+
+    Returns:
+        True when it does.
+    """
+    return text.startswith(_STARTS)
+
+
+def strip(text: str) -> str:
+    """An assistant text without the block the gateway put at its start.
+
+    Returns:
+        The text (unchanged when it has none).
+    """
+    return _BLOCK.sub("", text, count=1) if starts(text) else text

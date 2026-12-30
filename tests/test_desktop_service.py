@@ -24,7 +24,6 @@ from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.proxy.texts import PERSONAL
 from evokai.guard import pii_files
-from evokai.guard.extras import EXTRA_TYPES
 from evokai.main import build_services, create_app
 
 PORT = 18787
@@ -179,21 +178,22 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     assert not [h for h in out.headers if "evokai" in h]
     text = r.json()["content"][0]["text"]
     assert MAIL in text and "Henry Marsh" in text
-    assert text.startswith("◈ Evokai\n\n") and "e-mails" not in text
+    assert text.startswith("> 🪄 **Evokai** · 2 ") and "🔒" in text
 
 
 async def test_the_mark_in_the_answers_is_the_persons_choice(desk: Desk) -> None:
-    assert (await desk.get("/protection"))["hide"]["notice"] == "mark"
-    view = await desk.put("/hide", {"level": "light", "notice": "full"})
-    assert view["hide"]["notice"] == "full"
-    text = (await desk.ask(f"Write to {MAIL}")).json()["content"][0]["text"]
-    assert text.startswith("[Evokai] ") and "e-mails: 1" in text and "company" not in text
-    # Another choice of the page leaves it as it is.
-    view = await desk.put("/hide", {"level": "basic"})
-    assert view["hide"]["notice"] == "full"
-    await desk.put("/hide", {"level": "light", "notice": "off"})
+    assert (await desk.get("/protection"))["hide"]["notice"] == "on"
+    view = await desk.put("/hide", {"level": "light", "notice": "off"})
+    assert view["hide"]["notice"] == "off"
     text = (await desk.ask(f"Now to {MAIL}")).json()["content"][0]["text"]
     assert MAIL in text and "Evokai" not in text
+    # Another choice of the page leaves it as it is.
+    view = await desk.put("/hide", {"level": "basic"})
+    assert view["hide"]["notice"] == "off"
+    # What a version before 0.23 saved.
+    for old in ("mark", "full"):
+        view = await desk.put("/hide", {"level": "light", "notice": old})
+        assert view["hide"]["notice"] == "on"
     await desk.put("/hide", {"level": "light", "notice": "loud"}, status=400)
 
 
@@ -311,9 +311,7 @@ async def test_restore_puts_the_tools_back_after_a_crash(desk: Desk) -> None:
     desk.claude.write_text(before)
 
 
-def test_every_type_has_plain_words_in_both_languages() -> None:
-    for lang in ("en", "it"):
-        assert {f"type.{t}" for t in EXTRA_TYPES} <= set(PERSONAL[lang])
+def test_the_wording_is_in_both_languages() -> None:
     assert set(PERSONAL["en"]) == set(PERSONAL["it"])
 
 

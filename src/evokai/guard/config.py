@@ -24,9 +24,9 @@ import fnmatch
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 Mode = Literal["off", "monitor", "enforce"]
 PolicySource = Literal["default", "system", "application", "agent"]
@@ -42,8 +42,10 @@ ClassifierChoice = Literal[
     "custom",
 ]
 """What ``injection.classifier`` may say (see ``evokai.guard.classifiers``)."""
-Notice = Literal["off", "mark", "full"]
-"""What ``gateway.notice`` may say."""
+Notice = Annotated[
+    Literal["off", "on"], BeforeValidator(lambda v: "on" if v in ("mark", "full") else v)
+]
+"""What ``gateway.notice`` may say (``mark`` and ``full``, of versions before 0.23, are ``on``)."""
 MODES: tuple[Mode, ...] = ("off", "monitor", "enforce")
 RANK: dict[str, int] = {m: i for i, m in enumerate(MODES)}
 """off < monitor < enforce: the order a system policy's minimum compares modes in."""
@@ -528,9 +530,8 @@ class GatewaySettings(BaseModel):
     replaced by a placeholder that is stable for the person, and the real values are put back in
     the answer (``evokai.gateway.masking``)."""
     notice: Notice | None = None
-    """How an answer says that values were masked: not at all, with a short mark once for each
-    message of the person, or with a line that says what and how many. Not set: ``full``, and
-    ``mark`` on a computer of one person (Evokai Desktop)."""
+    """Whether an answer opens with what was hidden or reported in the person's message, once for
+    each message (``evokai.gateway.marks``). Not set: ``on``."""
     instructions: str | None = Field(default=None, max_length=8000)
     """What the model is told in every conversation of a coding tool, after the tool's own
     instructions (``evokai.gateway.instructions``)."""

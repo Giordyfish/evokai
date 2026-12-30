@@ -478,7 +478,7 @@ async def test_the_door_applies_the_rules_with_and_without_masking(env: Env) -> 
         assert r.status_code == 200
         assert (EMAIL.encode() in gate.up.bodies[-1]) is not masked
         assert (b"Answer briefly." in gate.up.bodies[-1]) is not masked
-        assert "Evokai stopped this action (Bash)" in r.text and "*.env" in r.text
+        assert "Action stopped (Bash)" in r.text and "*.env" in r.text
         assert "echo" not in r.text and '"Note"' in r.text
         assert not TOKEN.search(r.text)
     events = [e for e in await gate.events() if e.control == "tools.policy"]
@@ -499,7 +499,7 @@ async def test_a_provider_that_keeps_the_conversation_gets_the_reason(env: Env) 
         )
 
     r = await ask(fx.responses_body("go"))
-    assert "Evokai stopped this action (shell)" in r.text
+    assert "Action stopped (shell)" in r.text
     more = {**fx.responses_body("and now?"), "previous_response_id": "resp_1"}
     await ask(more)
     first = json.loads(gate.up.bodies[-1])["input"][0]

@@ -740,7 +740,7 @@ class Desktop:
             "active": active,
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
-            "notice": (policy.gateway.notice if policy.gateway else None) or "mark",
+            "notice": (policy.gateway.notice if policy.gateway else None) or "on",
             "keep": list((model.keep if model else None) or []),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}

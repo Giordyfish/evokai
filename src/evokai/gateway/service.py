@@ -31,6 +31,7 @@ from evokai.gateway import (
     gemini,
     instructions,
     levels,
+    marks,
     masking,
     rules,
     supervisor,
@@ -44,6 +45,7 @@ from evokai.gateway.checks import (
     PROVIDER_NAMES,
     Block,
 )
+from evokai.gateway.marks import Touched
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
@@ -299,7 +301,7 @@ class GatewayService:
                 )
             return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
         restore: masking.Restore | None = None
-        if found.mask is not None or found.changed or found.watch is not None:
+        if found.mask is not None or found.changed or found.watch is not None or found.seen:
             masked = await self.masked(kind, parsed, found)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
@@ -406,12 +408,11 @@ class GatewayService:
         found: checks.Checked,
         masked: masking.Masked,
     ) -> masking.Restore:
-        """What a masked request's answer needs: the placeholders' values and the notice.
+        """What a checked request's answer needs: the placeholders' values and the notice.
 
-        The notice goes with the answer to a request whose new text held values to mask (once per
-        same request: a tool's retries get it once), or with the next answer that has text when
-        the last one had none (``OWED_TTL``). The short mark goes once for each message of the
-        person, however many steps the tool takes to answer it; ``off`` sends nothing.
+        The notice says what was touched in the new text (``marks.block``), once for each message
+        of the person, however many steps the tool takes to answer it. When that answer has no
+        text, the next one that has carries it (``OWED_TTL``).
 
         Returns:
             The restore.
@@ -420,22 +421,14 @@ class GatewayService:
         if found.notice == "off":
             self._owed.pop(person.key_id)
             return masking.Restore(masked.values, watch=found.watch)
-        light = found.notice == "mark"
-        about = (light and found.turn) or found.fingerprint
-        once = f"gw:mask-notice:{person.key_id}:{about}"
-        if (
-            found.masked_new
-            and masked.counts
-            and await self.svc.shared.set_once(
-                once, "1", TURN_SECONDS if light else EVENT_ONCE_SECONDS
-            )
-        ):
-            if light:
-                notice = f"{masking.LIGHT_MARK}\n\n"
-            else:
-                texts = Texts(gw)
-                items = texts.items(masked.counts)
-                notice = masking.notice_line(texts.get("masked", items=items))
+        hidden = [
+            Touched(value, masked.kinds.get(token, ""), token)
+            for token, value in masked.values.items()
+            if value in found.text
+        ]
+        once = f"gw:mask-notice:{person.key_id}:{found.turn or found.fingerprint}"
+        if (hidden or found.seen) and await self.svc.shared.set_once(once, "1", TURN_SECONDS):
+            notice = marks.block(Texts(gw), hidden, found.seen)
         elif owed := self._owed.get(person.key_id):
             notice = owed
         if notice:
@@ -646,7 +639,7 @@ class GatewayService:
             )
         policy = rules.policy(self.svc.guard, gw, person, tool)
         said = policy.settings.gateway.notice if policy.settings.gateway else None
-        out.notice = said or ("mark" if settings.get("personal") else "full")
+        out.notice = said or "on"
         if kind is None:
             kind = format_of(provider)
         if kind:
@@ -690,6 +683,7 @@ class GatewayService:
                 return refuse("gateway.cap", capped[0], capped[1])
         if text is None:
             text = "\n".join(parts)
+        out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
         personal = None
@@ -711,6 +705,14 @@ class GatewayService:
             mask=out.mask is not None,
             personal=personal,
         )
+        if out.block is None and out.notice == "on":
+            out.seen = checks.seen_values(
+                policy,
+                text,
+                known=self.svc.guard.known_secrets,
+                own=person.own(),
+                level=level,
+            )
         if out.block is None and (kinds := checks.unread_content(view)):
             # Images and files the checks cannot read, and masking cannot change.
             if checks.unread(policy, "unread_content", record, {"kinds": kinds}):

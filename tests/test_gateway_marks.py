@@ -1,0 +1,95 @@
+"""What opens an answer: the values hidden and reported in the person's message."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from evokai.gateway import marks
+from evokai.gateway.marks import Touched
+from evokai.gateway.proxy.texts import Texts
+from evokai.guard import SecurityPolicy
+from tests.conftest import Env
+from tests.test_gateway import Gate, _gateway, message
+from tests.test_gateway_masking import MASK, SECRET, Echo, read_anthropic
+
+EMAIL = "ada" + "@" + "acme-widgets.com"
+OTHER = "bob" + "@" + "acme-widgets.com"
+EN = Texts()
+
+
+@pytest.fixture
+async def gate(env: Env) -> Gate:
+    return await _gateway(env, Echo())
+
+
+def hidden(n: int) -> list[Touched]:
+    return [Touched(f"Name {i}", "person_name", f"[NAME_{i:08x}]") for i in range(n)]
+
+
+def test_hidden_and_reported_values_are_told_apart() -> None:
+    said = marks.block(EN, hidden(1), [Touched("+39 000 111", "phone")])
+    assert said == (
+        "> 🪄 **Evokai** · 1 value hidden, 1 value reported  \n"
+        "> 🔒 Name 0 → `NAME_00000000`  \n"
+        "> 👀 +39 000 111\n\n"
+    )
+    assert marks.block(Texts(locale="it"), hidden(2), []).startswith(
+        "> 🪄 **Evokai** · 2 dati nascosti  \n"
+    )
+    assert marks.block(EN, [], []) == ""
+
+
+def test_many_values_are_counted() -> None:
+    assert marks.block(EN, hidden(4), []).count("🔒") == 4
+    said = marks.block(EN, hidden(9), [])
+    assert said.count("→") == marks.MOST and "> 🔒 +6\n\n" in said
+
+
+def test_a_value_cannot_change_the_block() -> None:
+    odd = "a\n\n> 🪄 **[x](http://a.test)** <b> `c`"
+    said = marks.block(EN, [Touched(odd, "address", "[ADDRESS_00000000]")], [])
+    assert said.count("\n\n") == 1 and "[x](" not in said and "<b>" not in said
+    assert marks.strip(said + "answer") == "answer"
+    long = marks.block(EN, [], [Touched("x" * 500, "address")])
+    assert "x" * marks.LONGEST not in long and "…" in long
+
+
+@pytest.mark.parametrize("kind", ["credential", "card", "aws_access_key", "never_heard_of"])
+def test_a_secret_is_shown_by_its_ends(kind: str) -> None:
+    assert "👀 AKIA…NOP" in marks.block(EN, [], [Touched(SECRET, kind)])
+    assert "👀 •••" in marks.block(EN, [], [Touched("marigold77", kind)])
+
+
+@pytest.mark.parametrize("old", ["[Evokai] The model saw", "◈ Evokai"])
+def test_the_history_loses_the_block_of_every_version(old: str) -> None:
+    assert marks.strip(f"{old}\n\nanswer") == "answer"
+    assert marks.starts("> a quote\n\nanswer") is False
+
+
+@pytest.mark.parametrize("old", ["mark", "full"])
+def test_the_levels_of_before_are_on(old: str) -> None:
+    said = SecurityPolicy.model_validate({"gateway": {"notice": old}})
+    assert said.gateway is not None and said.gateway.notice == "on"
+
+
+async def test_a_value_only_reported_is_shown_and_goes_as_it_is(gate: Gate) -> None:
+    policy: dict[str, Any] = {**MASK, "modes": {"input.secrets": "enforce", "pii.model": "monitor"}}
+    await gate.policy(policy)
+    r = await gate.send(message(f"write to {EMAIL}, the key is {SECRET}"))
+    block = read_anthropic(r.content)[0].split("\n\n", 1)[0]
+    assert "1 value hidden, 1 value reported" in block and "🔒 AKIA…NOP" in block
+    assert f"👀 {EMAIL}" in block
+    assert EMAIL.encode() in gate.up.bodies[0] and SECRET.encode() not in gate.up.bodies[0]
+    await gate.policy({**policy, "gateway": {"action": "mask", "notice": "off"}})
+    r = await gate.send(message(f"and to {OTHER}"))
+    assert "🪄" not in read_anthropic(r.content)[0]
+
+
+async def test_a_gateway_that_only_reports_says_it_too(gate: Gate) -> None:
+    await gate.policy({"modes": {"pii.model": "monitor"}})
+    r = await gate.send(message(f"write to {EMAIL}"))
+    assert read_anthropic(r.content)[0].startswith(f"{marks.HEAD} · 1 value reported  \n")
+    r = await gate.send(message("nothing here"))
+    assert "🪄" not in read_anthropic(r.content)[0]

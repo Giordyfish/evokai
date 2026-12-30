@@ -151,7 +151,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         r = await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
         sent = json.loads(pc.up.seen[-1].body)["prompt"]
         assert MAIL not in sent and re.search(r"\[EMAIL_[0-9a-f]{8}\]", sent)
-        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("◈ Evokai\n\n")
+        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("> 🪄 **Evokai**")
         # The next message hides nothing, but its answer repeats what the first one hid.
         token = masking.TOKEN.findall(sent)[0]
         pc.up.answers[CHAT + "/completion"] = lambda _: _claude(

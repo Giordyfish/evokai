@@ -31,7 +31,8 @@ from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
 from evokai.gateway.actions import AGENT_CONTROLS, Watch
 from evokai.gateway.levels import Level, open_
-from evokai.gateway.masking import Plan, content_strings
+from evokai.gateway.marks import Touched
+from evokai.gateway.masking import Masker, Plan, content_strings
 from evokai.guard.config import Effective, Notice
 from evokai.guard.pii import PII_TYPES
 
@@ -143,8 +144,12 @@ class Checked:
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
     turn: str = ""
     """The person's last message, as a digest: the tool's steps that follow it share it."""
-    notice: Notice = "full"
-    """How the answer says that values were masked (``gateway.notice``)."""
+    notice: Notice = "on"
+    """Whether the answer says what was touched (``gateway.notice``)."""
+    text: str = ""
+    """The new text the controls read."""
+    seen: tuple[Touched, ...] = ()
+    """The values only reported (``monitor``): they went as they were."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
@@ -521,6 +526,39 @@ def mask_plan(
     if not secrets_on and not types and not (policy.enforced("pii.model") and open_(policy)):
         return None
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
+
+
+def seen_values(
+    policy: Effective,
+    text: str,
+    *,
+    known: tuple[str, ...] = (),
+    own: tuple[str, ...] = (),
+    level: Level | None = None,
+) -> tuple[Touched, ...]:
+    """The values of a text that ``input.secrets`` and ``pii.model`` only report (``monitor``).
+
+    Returns:
+        Them, once each.
+    """
+
+    def watched(control: str) -> bool:
+        return policy.on(control) and not policy.enforced(control)
+
+    secrets_on = watched("input.secrets")
+    types: frozenset[str] = frozenset()
+    if watched("pii.model"):
+        s = policy.settings
+        chosen = (s.pii.types if s.pii else None) or PII_TYPES
+        allowed = set((s.pii.allow if s.pii else None) or ())
+        types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
+    else:
+        level = None
+    if not secrets_on and not types and level is None:
+        return ()
+    masker = Masker(Plan(b"seen", secrets_on, types, known if secrets_on else (), own), level=level)
+    masker.texts([text])
+    return tuple(Touched(v, masker.kinds[t]) for t, v in masker.values.items())
 
 
 def text_checks(

@@ -356,7 +356,7 @@ def test_refusals_speak_the_gateways_language_and_never_repeat_the_value() -> No
     en = Texts().refusal("input.secrets")
     assert "a secret or credential" in en and fx.SECRET not in en
     it = Texts(None, locale="it").refusal("input.secrets")
-    assert it.startswith("⛔ Richiesta bloccata dalla policy aziendale")
+    assert it.startswith("🪄 Evokai · ✋ Richiesta bloccata dalla policy aziendale")
 
     gw = SimpleNamespace(
         defaults={"locale": "it"},
@@ -533,9 +533,11 @@ async def test_a_learned_account_passes_and_its_secret_is_refused(gate: Gate) ->
     ok = await gate.send(cli_message("hello"))
     assert ok.verdict is None and ok.pending is not None
     assert ok.pending.surface == "claude_code" and ok.pending.person.label == "Ada"
-    # Monitor (the default): recorded, not refused.
+    # Monitor (the default): recorded, not refused; the answer is read to say so.
     seen = await gate.send(cli_message(f"key {fx.SECRET}"))
-    assert seen.verdict is None
+    assert isinstance(seen.verdict, Rewrite) and fx.SECRET.encode() in seen.verdict.body
+    assert seen.pending is not None and seen.pending.restore is not None
+    assert (seen.pending.restore[1].notice or "").startswith("> 🪄 **Evokai** · 1 value reported")
     await gate.policy({"modes": {"input.secrets": "enforce"}})
     refused = await gate.send(cli_message(f"key {fx.SECRET}"))
     assert refused.verdict is not None and refused.verdict.status == 200

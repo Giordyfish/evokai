@@ -29,7 +29,6 @@ import { KeptWords, typeName as personalName } from './PersonalData'
 const PATH = '/v1/desktop'
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
-const NOTICES = ['off', 'mark', 'full'] as const
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
 type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
@@ -465,9 +464,13 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
         </>
       ) : null}
-      <Field label={t('dk.notice')} hint={t(`dk.notice.d.${hide.notice}`)}>
-        <Seg options={NOTICES} value={hide.notice} disabled={busy} label={t('dk.notice')} labels={{ off: t('dk.notice.off'), mark: t('dk.notice.mark'), full: t('dk.notice.full') }} onChange={(notice) => save({ notice })} />
-      </Field>
+      <div class="dkswitch">
+        <Switch on={hide.notice === 'on'} disabled={busy} aria={t('dk.notice')} onChange={(on) => save({ notice: on ? 'on' : 'off' })} />
+        <div>
+          <b>{t('dk.notice')}</b>
+          <p class="hint">{t('dk.noticeHint')}</p>
+        </div>
+      </div>
     </Panel>
   )
 }
