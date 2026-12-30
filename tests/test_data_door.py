@@ -752,6 +752,22 @@ async def test_a_stopped_message_is_sent_after_the_persons_yes(shop: Shop) -> No
     assert not (await _stopped(shop, "input.secrets"))[1]  # it goes, with the value hidden
 
 
+async def test_a_lasting_choice_can_be_taken_back(shop: Shop) -> None:
+    c = shop.env.client
+    _, at = await _stopped(shop, "input.secrets")
+    await shop.sign_in()
+    form = {**hidden((await c.get(at)).text), "answer": "send", "always": "yes"}
+    r = await c.post(at, data=form, headers=HERE)
+    assert r.status_code == 200 and "/agent/data/sent" in r.text
+    page = await c.get("/agent/data/sent")
+    assert "AWS_ACCESS_KEY_" in page.text and SECRET not in page.text
+    name = re.findall(r'name="name" value="([^"]+)"', page.text)[0]
+    r = await c.post("/agent/data/sent", data={**hidden(page.text), "name": name}, headers=HERE)
+    assert r.status_code == 303
+    assert "Evokai asks you every time" in (await c.get("/agent/data/sent")).text
+    assert not await shop.env.svc.gateway.choices.every(shop.key_id)
+
+
 async def test_a_link_is_worth_nothing_once_the_group_decides_again(shop: Shop) -> None:
     c = shop.env.client
     _, at = await _stopped(shop, "input.secrets")

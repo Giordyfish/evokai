@@ -14,19 +14,23 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from evokai.gateway import marks
+from evokai.gateway import force, marks
 from evokai.gateway.force import Question, Reply
 from evokai.gateway.tools import NAMES
 
-SECONDS = 55
+SECONDS = force.WAIT_SECONDS
 """How long a message waits. Then it stays stopped, as if nobody had been asked."""
-AGAIN_SECONDS = 60
+AGAIN_SECONDS = 15
 """How long a "no" also answers the tool's other tries to send the same message."""
 ASIDE_SECONDS = 5
 """How long it also answers a tool's other requests about it (a title, a summary)."""
+LEAST_SECONDS = 8
+"""A question is not put on the screen for less than this."""
 MOST = 4
 """Values named in the window; the others are counted."""
 STOP = Reply("stop")
+NOT_ASKED = Reply("stop")
+"""The time ran out before the question was on the screen: nobody has said no."""
 
 
 def shown(question: Question) -> dict[str, Any]:
@@ -86,26 +90,37 @@ class Asking:
             task = self._same[key] = asyncio.create_task(self._on_screen(question))
             task.add_done_callback(lambda _: self._same.pop(key, None))
         reply = await asyncio.shield(task)
+        if reply is NOT_ASKED:
+            return STOP
         if reply.do == "stop":
             now = time.monotonic()
             self._refused |= {key: now + ASIDE_SECONDS, same: now + AGAIN_SECONDS}
         return reply
 
     async def _on_screen(self, question: Question) -> Reply:
+        seen = False
+        # Waiting for one's turn counts too: no app waits longer than this.
+        left = min(self.seconds, question.by - time.monotonic())
+        if left <= 0:
+            return NOT_ASKED
+        until = time.monotonic() + left
         try:
-            # Waiting for one's turn counts too: no app waits longer than this.
-            async with asyncio.timeout(self.seconds), self._turn:
+            async with asyncio.timeout(left), self._turn:
+                left = until - time.monotonic()
+                if left < LEAST_SECONDS and left < self.seconds / 2:
+                    return NOT_ASKED  # no time to read it
+                seen = True
                 number = secrets.token_hex(8)
                 answer: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
                 self._open = (number, answer)
                 try:
-                    self.say("decide", id=number, seconds=int(self.seconds), **shown(question))
+                    self.say("decide", id=number, seconds=max(1, int(left)), **shown(question))
                     return await answer
                 finally:
                     self._open = None
                     self.say("decided", id=number)
         except TimeoutError:
-            return STOP
+            return STOP if seen else NOT_ASKED
 
     def answer(self, message: dict[str, Any]) -> None:
         """Take what the window says the person chose (on the service's loop)."""

@@ -394,11 +394,14 @@ class OnePerson(ProxyService):
             key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", who.gw.id, self.person.key_id)),
             known=self.svc.guard.known_secrets,
         )
-        if plan is None:
+        texts = [self.values.hide(t) for t in found.data.texts]
+        if plan is not None:
+            masker = masking.Masker(plan)
+            texts = masker.texts(texts)
+            self.values.remember(masker.values)
+        elif texts == found.data.texts:
             return None
-        masker = masking.Masker(plan)
-        new = found.data.write(masker.texts([self.values.hide(t) for t in found.data.texts]))
-        self.values.remember(masker.values)
+        new = found.data.write(texts)
         return None if new == req.body else Rewrite(new)
 
     def rereads(self, method: str, host: str, path: str) -> bool:

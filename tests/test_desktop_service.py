@@ -23,6 +23,7 @@ from evokai.core.state import apply_state
 from evokai.desktop import ask, command, data, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
+from evokai.gateway.force import Question
 from evokai.gateway.proxy.texts import PERSONAL
 from evokai.guard import pii_files
 from evokai.main import build_services, create_app
@@ -411,7 +412,7 @@ async def test_nobody_answers_and_it_stays_stopped(
     assert (await desk.ask("is project falcon late?")).status_code == 451 and len(said) == 6
     # Told not to ask, it does not.
     view = await desk.put("/decide", {"on": False})
-    assert view["decide"]["on"] is False and view["decide"]["controls"] == []
+    assert view["decide"]["on"] is False
     assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 6
 
 
@@ -664,3 +665,18 @@ async def test_claude_code_shows_the_marks_while_they_are_on(desk: Desk) -> None
     await desk.put("/tools/claude_code", {"choice": "pass"})
     assert json.loads(path.read_text())["env"] == {"CLAUDE_CODE_PLUGIN_DIRS": "/home/ada/mine"}
     path.write_text('{"model": "opus"}')
+
+
+async def test_a_question_nobody_saw_is_not_a_no() -> None:
+    said: list[str] = []
+    asking = ask.Asking(lambda event, **_: said.append(event), lambda: True)
+    asking.seconds = 0.3
+    first, second = Question("scope", "codex", ("a",)), Question("scope", "codex", ("b",))
+    one = asyncio.create_task(asking.ask(first))
+    await asyncio.sleep(0.05)
+    assert (await asking.ask(second)).do == "stop" and (await one).do == "stop"
+    assert said.count("decide") == 1
+    assert (await asking.ask(second)).do == "stop" and said.count("decide") == 2
+    assert (await asking.ask(second)).do == "stop" and said.count("decide") == 2
+    late = Question("scope", "codex", ("c",), by=time.monotonic() - 1)
+    assert (await asking.ask(late)).do == "stop" and said.count("decide") == 2

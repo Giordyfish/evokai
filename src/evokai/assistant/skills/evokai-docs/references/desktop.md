@@ -104,11 +104,16 @@ If a control set to `enforce` would stop your message, a small window asks what 
 - *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
   it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
   that took its place, never the value.
-- Without that box, the choice holds for ten minutes, for that value or that message.
-- *Ask me what to do*, on the *Protection* page, turns the window off. It covers passwords, personal data, requests Evokai
+- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the
+  tool adds is asked about again.
+- A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
+- With several questions about one message, the 55 seconds are for all of them.
+- *Ask me what to do*, on the *Protection* page, turns the window off: what you already chose still holds. It covers passwords, personal data, requests Evokai
   cannot read, long texts and topics. A forbidden command, an address or a blocked tool is never asked about.
-- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. Each time it gets the
+- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. When it takes a control back, what
+  you chose about it no longer counts. Each time it gets the
   kind of data, never the data.
+- An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
 - Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped.
 
 ### Other controls and your instructions

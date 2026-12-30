@@ -121,6 +121,15 @@ GITHUB_LEARN = {
 else on that host passes unread."""
 
 
+def _with_link(said: str, block: checks.Block, texts: Texts) -> str:
+    """A refusal, with where to decide to send the message anyway when the person may.
+
+    Returns:
+        The text.
+    """
+    return f"{said} {texts.get('force.link', link=block.link)}" if block.link else said
+
+
 @dataclass
 class Pending:
     """A forwarded model request, recorded when its answer ends."""
@@ -763,10 +772,10 @@ class ProxyService:
             details = {"why": e.why, "host": req.host, "surface": surface}
             if found is not None:
                 await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
-            elif await self._unread(who, provider, adapter.name, once, details, req.body):
+            elif stop := await self._unread(who, provider, adapter.name, once, details, req.body):
                 self.refused("format_unknown", adapter.name)
                 decision.verdict = adapter.failed(
-                    req, texts.get("format_unknown", contact=texts.contact)
+                    req, _with_link(texts.get("format_unknown", contact=texts.contact), stop, texts)
                 )
                 if not adapter.mask:
                     self._not_read(who, provider, surface, len(req.body), t0)
@@ -778,10 +787,10 @@ class ProxyService:
             return decision
         if found.unread and (adapter.mask or found.write is not None):
             details = {"kinds": found.unread, "host": req.host, "surface": found.surface}
-            if await self._unread(who, provider, "unread_content", once, details, req.body):
+            if stop := await self._unread(who, provider, "unread_content", once, details, req.body):
                 self.refused("unread_content", adapter.name)
                 decision.verdict = adapter.failed(
-                    req, texts.get("unread_content", contact=texts.contact)
+                    req, _with_link(texts.get("unread_content", contact=texts.contact), stop, texts)
                 )
                 if found.record:
                     self._not_read(who, provider, found.surface, len(req.body), t0)
@@ -863,8 +872,7 @@ class ProxyService:
                 and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
             ):
                 refusal += " " + texts.get("mask_unsupported")
-            if block.link:
-                refusal += " " + texts.get("force.link", link=block.link)
+            refusal = _with_link(refusal, block, texts)
             verdict = (
                 adapter.failed(req, refusal)
                 if generic
@@ -1032,13 +1040,13 @@ class ProxyService:
         once: str,
         details: dict[str, Any],
         body: bytes,
-    ) -> bool:
+    ) -> checks.Block | None:
         """Something the checks could not read, treated as ``input.unread`` says.
 
         Where people decide about it (``evokai.gateway.force``) they are asked first.
 
         Returns:
-            True when it must not go.
+            The block when it must not go, with the link to decide when there is one.
         """
         gw = who.gw or self.floor
         surface = str(details.get("surface") or "")
@@ -1048,17 +1056,18 @@ class ProxyService:
             policy, rule, record, {k: v for k, v in details.items() if v and k != "provider"}
         )
         control = checks.UNREAD.control
+        asked = checks.Checked(block=checks.UNREAD)
         if stops and who.person is not None and control in force.allowed(gw.gateway, policy.floors):
             name = force.name_of(control, hashlib.sha256(body).hexdigest())
             tool = tool_of(provider, surface)
             ask = force.Question(control, tool, (name,))
             known = name in await self.gws.choices.every(who.person.key_id)
-            if known or await self.gws.decided(who.person, ask, checks.Checked()):
+            if known or (force.asks(gw.gateway) and await self.gws.decided(who.person, ask, asked)):
                 events.clear()
                 record(control, force.RULE, "logged", {})
                 stops = False
         if not events:
-            return stops
+            return asked.block if stops else None
         if not gw.id:
             log.warning("proxy_unread", extra={"rule": rule, "stopped": stops})
         elif await self.svc.shared.set_once(
@@ -1067,7 +1076,7 @@ class ProxyService:
             for e in events:
                 e["details"]["provider"] = provider
             self.gws._later(self.svc.guard.store_events(events))
-        return stops
+        return asked.block if stops else None
 
     def _not_read(self, who: Who, provider: str, surface: str, size: int, t0: float) -> None:
         """Record a request refused because it could not be read, as any refused request."""
@@ -1425,10 +1434,13 @@ class ProxyService:
             details = {"why": e.why, "host": upgrade.host, "surface": surface}
             if found is not None:
                 await self._event(who, "proxy.format_unknown", adapter.name, once, **details)
-            elif await self._unread(who, provider, adapter.name, once, details, content):
+            elif stop := await self._unread(who, provider, adapter.name, once, details, content):
                 self.refused("format_unknown", adapter.name)
                 return adapter.failed(
-                    content, None, texts, texts.get("format_unknown", contact=texts.contact)
+                    content,
+                    None,
+                    texts,
+                    _with_link(texts.get("format_unknown", contact=texts.contact), stop, texts),
                 )
             else:
                 found = anything.nothing_read(surface, record=False)
@@ -1437,10 +1449,13 @@ class ProxyService:
             return Frame()
         if found.unread:
             details = {"kinds": found.unread, "host": upgrade.host, "surface": found.surface}
-            if await self._unread(who, provider, "unread_content", once, details, content):
+            if stop := await self._unread(who, provider, "unread_content", once, details, content):
                 self.refused("unread_content", adapter.name)
                 return adapter.failed(
-                    content, shown, texts, texts.get("unread_content", contact=texts.contact)
+                    content,
+                    shown,
+                    texts,
+                    _with_link(texts.get("unread_content", contact=texts.contact), stop, texts),
                 )
         if (org := self._org_refused(adapter.provider or provider, key, binding)) is not None:
             await self._event(

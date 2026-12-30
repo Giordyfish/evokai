@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 COOKIE = "evokai_person"
 COMPUTER = "/data/computer"
 SEND = "/data/send/"
+SENT = "/data/sent"
 ISSUER = "evokai-door"
 SESSION_SECONDS = 3600
 FORM_SECONDS = 1800
@@ -189,6 +190,8 @@ class Pages:
             ("/data/remove", self.remove, "POST"),
             ("/data/send/{id}", self.stopped, "GET"),
             ("/data/send/{id}", self.send, "POST"),
+            (SENT, self.sent, "GET"),
+            (SENT, self.unsend, "POST"),
             ("/data/confirm/{id}", self.confirm, "GET"),
             ("/data/confirm/{id}", self.decide, "POST"),
         ]
@@ -204,7 +207,7 @@ class Pages:
             lang = language(request.headers.get("accept-language", ""))
             # A computer joins, a stopped message is sent and a person signs in, also where
             # nothing is shared.
-            entrance = path == COMPUTER or path.startswith(("/data/sign-", SEND))
+            entrance = path == COMPUTER or path.startswith(("/data/sign-", SEND, SENT))
             open_ = await (self.door.signing() if entrance else self.door.open())
             if not self.door.browser or not open_:
                 return self._error(lang, "not_found", 404)
@@ -243,7 +246,8 @@ class Pages:
         )
         sends = self.base + SEND
         ours = ours or bool(
-            parts.path.startswith(sends) and _TICKET.fullmatch(parts.path.removeprefix(sends))
+            parts.path == self.base + SENT
+            or (parts.path.startswith(sends) and _TICKET.fullmatch(parts.path.removeprefix(sends)))
         )
         return wanted if ours else home
 
@@ -324,7 +328,7 @@ class Pages:
         lead = "signin.lead"
         if goto.startswith(self.base + COMPUTER):
             lead = "computer.signin"
-        elif goto.startswith(self.base + SEND):
+        elif goto.startswith((self.base + SEND, self.base + SENT)):
             lead = "send.signin"
         body = f"<h1>{_t(lang, 'signin.title')}</h1><p>{_t(lang, lead)}</p>"
         if error:
@@ -715,12 +719,53 @@ class Pages:
             return self._sent(lang, who, "stopped")
         always = form.get("always") == "yes" and said["control"] in force.VALUES
         await self.svc.gateway.choices.add(
-            who.person.key_id, said["names"], "hide" if answer == "hide" else "send", always=always
+            who.person.key_id,
+            said["names"],
+            "hide" if answer == "hide" else "send",
+            always=always,
+            answer=True,
         )
-        return self._sent(lang, who, "done")
+        return self._sent(lang, who, "done", always=always and answer == "send")
 
-    def _sent(self, lang: str, who: Session, how: str) -> Response:
+    async def sent(self, request: Request) -> Response:
+        """What the person sends as it is from now on, to hide it again.
+
+        Returns:
+            The page.
+        """
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        lang = language(request.headers.get("accept-language", ""))
+        rows = ""
+        for x in await self.svc.gateway.choices.lasting(who.person.key_id):
+            button = (
+                f'<input type="hidden" name="name" value="{_e(x["name"])}">'
+                f"<button>{_t(lang, 'sent.hide')}</button>"
+            )
+            form = self._send(SENT, who.id, "sent", button)
+            rows += f'<li class="row"><code>{_e(x["name"][1:-1])}</code>{form}</li>'
+        body = f"<h1>{_t(lang, 'sent.title')}</h1><p>{_t(lang, 'sent.lead')}</p>"
+        body += f"<ul>{rows}</ul>" if rows else f"<p>{_t(lang, 'sent.none')}</p>"
+        return self._html(lang, body, who=who)
+
+    async def unsend(self, request: Request) -> Response:
+        """Hide a value again, or be asked about it again.
+
+        Returns:
+            The list.
+        """
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        form = await self._form(request, who.id, "sent")
+        await self.svc.gateway.choices.remove(who.person.key_id, form.get("name") or "")
+        return RedirectResponse(self.base + SENT, 303)
+
+    def _sent(self, lang: str, who: Session, how: str, *, always: bool = False) -> Response:
         body = f"<h1>{_t(lang, f'send.{how}')}</h1><p>{_t(lang, f'send.{how}.text')}</p>"
+        if always:
+            body += f'<p><a href="{_e(self.base + SENT)}">{_t(lang, "sent.title")}</a></p>'
         return self._html(lang, body, 409 if how == "gone" else 200, who=who)
 
     # The person's own page

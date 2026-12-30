@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import logging
 from collections.abc import Container
 from dataclasses import dataclass, field
@@ -135,7 +136,9 @@ class Block:
     message: str
     retry_after: int | None = None
     detail: str = ""
-    """What a control that finds no value stopped: the topic, or how many characters."""
+    """What a control that finds no value stopped: the topics, or how many characters."""
+    names: tuple[str, ...] = ()
+    """What the person's answer about it is remembered under (``force.name_of``)."""
     link: str = ""
     """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
 
@@ -155,12 +158,14 @@ class Checked:
     """Whether the answer says what was touched (``gateway.notice``)."""
     text: str = ""
     """The new text the controls read."""
+    tool: str = ""
+    """The tool it comes from (``tools.tool_of``)."""
+    structured: bool = False
+    """The answer must be JSON: nothing can be written before it."""
     typed: str = ""
     """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
     seen: tuple[Touched, ...] = ()
     """The values only reported (``monitor``): they went as they were."""
-    forced: tuple[str, ...] = ()
-    """What the person has just been asked about and chose to send (``force.Question.names``)."""
     sent: tuple[Touched, ...] = ()
     """The values the person chose to send, just now or some minutes ago."""
     mask: Plan | None = None
@@ -407,6 +412,59 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     return dict(content_strings(new)[1])
 
 
+def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
+    """What names each piece of a request's last turn that cannot be read, by its content.
+
+    Returns:
+        ``force.name_of`` each image, file or tool's result that holds one.
+    """
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        pieces: list[Any] = []
+        for m in _new_messages(messages, ("user", "tool")):
+            said = m.get("content")
+            pieces += said if isinstance(said, list) else [said]
+    else:
+        items = body.get("input")
+        pieces = items[_new_range(items)[0] :] if isinstance(items, list) else []
+
+    def plain(value: Any) -> Any:
+        # The tool moves its cache marks from one step to the next.
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+
+    held = [p for p in pieces if content_strings(p)[1]]
+    return tuple(
+        dict.fromkeys(name_of("input.unread", json.dumps(plain(p), sort_keys=True)) for p in held)
+    )
+
+
+def structured(body: dict[str, Any]) -> bool:
+    """Whether a request asks for JSON as its answer, in any of the providers' ways.
+
+    Returns:
+        True when it does.
+    """
+
+    def at(*path: str) -> Any:
+        value: Any = body
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+
+    kinds = (
+        at("output_config", "format", "type"),
+        at("output_format", "type"),
+        at("response_format", "type"),
+        at("text", "format", "type"),
+    )
+    mime = at("generationConfig", "responseMimeType") or at(
+        "generation_config", "response_mime_type"
+    )
+    return any(isinstance(k, str) and k.startswith("json") for k in kinds) or "json" in str(mime)
+
+
 def unread(policy: Effective, rule: str, record: Any, details: dict[str, Any]) -> bool:
     """What the checks could not read, treated as ``input.unread`` says.
 
@@ -598,6 +656,16 @@ def values_in(
     return tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
 
 
+def topics(policy: Effective, text: str) -> list[str]:
+    """The topics of ``scope`` a text mentions.
+
+    Returns:
+        Them, as the policy writes them.
+    """
+    scope = policy.settings.scope
+    return [t for t in (scope.deny if scope else None) or [] if scan.denied_topic(text, [t])]
+
+
 def text_checks(
     policy: Effective,
     text: str,
@@ -683,9 +751,11 @@ def text_checks(
                     f"({', '.join(kinds)}; control pii.model) and this gateway's policy does not "
                     f"let personal data reach {name}. {_HINT}",
                 )
-    deny = (s.scope.deny if s.scope else None) or []
-    if policy.on("scope") and deny and (hit := scan.denied_topic(text, deny)):
-        if name_of("scope", hit) not in skip and act("scope", "denied_topic", {"topic": hit[:80]}):
+    if policy.on("scope") and (
+        hits := [t for t in topics(policy, text) if name_of("scope", t) not in skip]
+    ):
+        hit = hits[0]
+        if act("scope", "denied_topic", {"topic": hit[:80]}):
             refusal = s.scope.refusal if s.scope else None
             return Block(
                 "scope",
@@ -694,7 +764,8 @@ def text_checks(
                 "Evokai gateway: "
                 + (refusal or "this request mentions a topic this gateway's policy denies.")
                 + f" (control scope: {hit[:80]})",
-                detail=hit,
+                detail=", ".join(hits),
+                names=tuple(name_of("scope", t) for t in hits),
             )
     return None
 

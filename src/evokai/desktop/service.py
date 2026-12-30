@@ -40,7 +40,7 @@ from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.tools import NAMES, tool_of
-from evokai.guard import SecurityPolicy, pii, pii_files
+from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.version import __version__
@@ -72,7 +72,6 @@ BY = "desktop"
 COUNTS = ("requests", "hidden", "blocked", "stopped")
 SHOWN = (*rules.RULED, supervisor.CONTROL)
 TOKEN = re.compile(r"\[([A-Z][A-Z0-9_]{1,39})_[0-9a-f]{8}(?:[0-9a-f]{8})?\]")
-PERSONAL = frozenset({*pii._LABELS.values(), *pii.EXTRA_LABELS.values()})
 LIMITS = tuple(c for c in rules.RULED if c not in AGENT_CONTROLS)
 EVENT_KINDS = {"blocked": "stopped", "removed": "cleaned", "logged": "noted"}
 """What the record calls the outcomes of the other controls."""
@@ -491,7 +490,7 @@ class Desktop:
         """Choose whether Evokai asks what to do with a message it would stop."""
         self.company.deciding()
         gw = await self._gateway()
-        settings = {**(gw.gateway or {}), force.SETTING: list(force.CONTROLS) if on else []}
+        settings = {**(gw.gateway or {}), force.ASKS: on}
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
@@ -505,16 +504,11 @@ class Desktop:
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
         may = force.allowed(gw.gateway, policy.floors)
-        chosen = await self.svc.gateway.choices.every(await self._key_id())
         return {
-            "on": bool(may),
+            "on": bool(may) and force.asks(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
-            "sent": [
-                {"name": k, "at": v["at"]}
-                for k, v in reversed(chosen.items())
-                if v["do"] == "send" and v["until"] is None
-            ],
+            "sent": await self.svc.gateway.choices.lasting(await self._key_id()),
         }
 
     async def let_through(self, name: str, *, on: bool) -> None:
@@ -533,11 +527,9 @@ class Desktop:
         if not on:
             await choices.remove(key_id, name)
             return
-        found = TOKEN.fullmatch(name)
-        if found is None:
+        if TOKEN.fullmatch(name) is None:
             raise BadRequest("Not a placeholder.", code="unknown_name")
-        control = "pii.model" if found[1] in PERSONAL else "input.secrets"
-        if control not in (await self.deciding())["controls"]:
+        if force.control_of_name(name) not in (await self.deciding())["controls"]:
             raise Conflict("The company decides about this.", code="company_decides")
         await choices.add(key_id, [name], "send", always=True)
 

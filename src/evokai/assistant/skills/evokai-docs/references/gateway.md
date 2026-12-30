@@ -330,8 +330,10 @@ everyone cannot be sent, and neither can a blocked tool, provider or model, or a
   there is no link. Nothing written in the conversation can give the consent, so a page that commands the model cannot.
 - **What is asked**: the kind of data, with a secret by its ends only. *Hide and send* is offered where the request can be
   masked, also on a gateway that refuses. *Do not ask me again about this data* holds for that value, until the person
-  changes it or their key is revoked; otherwise a choice lasts ten minutes.
-- **What is recorded**: a security event with the rule `sent_anyway` (or `hidden_by_choice`), who, when and the kind of data,
+  changes it (`{EVOKAI_PUBLIC_URL}/data/sent` lists them) or their key is revoked; otherwise a choice lasts ten minutes. It
+  covers the value, the file, the text or the topics that were there: another one is asked about. A choice counts only while
+  the gateway lets people decide for that control: take the control away, and what was chosen is stopped or hidden again.
+- **What is recorded**: each message sent by such a choice, as a security event with the rule `sent_anyway` (or `hidden_by_choice`), who, when and the kind of data,
   never the data. What is kept of a lasting choice is the value's placeholder, a keyed digest.
 
 ### Linear-time matching

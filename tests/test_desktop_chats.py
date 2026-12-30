@@ -349,6 +349,10 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
     assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
+    # Half an emoji, as in a title cut by the app: the conversation opens all the same.
+    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
+    assert json.loads(again.finish())["title"] == "x \ud83d"
 
 
 def test_an_unfinished_bracket_is_not_lost() -> None:

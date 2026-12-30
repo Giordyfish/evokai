@@ -17,6 +17,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import math
 import secrets
 import time
 from collections.abc import Iterable, Mapping
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from evokai.gateway.marks import Touched
+from evokai.guard import pii
 
 ControlId = Literal["input.secrets", "pii.model", "input.unread", "input.size", "scope"]
 CONTROLS: tuple[ControlId, ...] = (
@@ -38,6 +40,8 @@ VALUES = ("input.secrets", "pii.model")
 """Those that find a value, which can also be hidden, or let through from now on."""
 SETTING = "people_decide"
 """The gateway's setting: the controls its people decide on."""
+ASKS = "people_asked"
+"""On a computer of one's own, ``False``: the person does not want to be asked."""
 RULE = "sent_anyway"
 """The rule of the event of a message sent by the person's choice."""
 HIDDEN_RULE = "hidden_by_choice"
@@ -45,6 +49,10 @@ ONCE_SECONDS = 600
 """How long a value sent once is not asked about again: the tool's other requests about the same
 message, or the time to send it again after a link."""
 TICKET_SECONDS = 600
+WAIT_SECONDS = 55
+"""How long a message waits for the person, in all: the coding tools wait about as long."""
+_PERSONAL = frozenset({*pii._LABELS.values(), *pii.EXTRA_LABELS.values()})
+"""The names of the placeholders of personal data; any other is a secret's."""
 KEEP = 2000
 """Choices remembered for a person; the oldest go first."""
 SHARED_SECONDS = 86_400
@@ -71,6 +79,8 @@ class Question:
     """Whether the message can go with the values hidden."""
     message: str = ""
     """What tells this message from the person's next one."""
+    by: float = math.inf
+    """When the message stops waiting (``time.monotonic``), however many questions it needs."""
 
     @property
     def lasting(self) -> bool:
@@ -113,6 +123,54 @@ def allowed(
     return tuple(c for c in CONTROLS if c in said and c not in strict)
 
 
+def asks(settings: dict[str, Any] | None) -> bool:
+    """Whether the person wants to be asked, on a computer of their own.
+
+    Returns:
+        False when they turned the question off: what they already chose still holds.
+    """
+    settings = settings or {}
+    return not (settings.get("personal") and settings.get(ASKS) is False)
+
+
+def held_to(
+    chosen: dict[str, dict[str, Any]], may: Iterable[str], *, can_hide: bool
+) -> dict[str, dict[str, Any]]:
+    """The choices that hold for one request: none to send what the person may not send now.
+
+    What they chose to hide stays hidden, whoever decides.
+
+    Args:
+        chosen: ``Choices.every``.
+        may: The controls they decide on now (``allowed``).
+        can_hide: Whether this request can go with values hidden: where it cannot, what they
+            chose there holds instead.
+
+    Returns:
+        Name to choice.
+    """
+    may, now, out = set(may), time.time(), {}
+    for name, c in chosen.items():
+        there = c.get("where_not_hidden")
+        if c["do"] == "hide" and not can_hide and there is not None:
+            if there["until"] is None or there["until"] > now:
+                c = {**c, "do": "send", "until": there["until"]}
+        if c["do"] == "hide" or control_of_name(name) in may:
+            out[name] = c
+    return out
+
+
+def control_of_name(name: str) -> str:
+    """The control a remembered name belongs to.
+
+    Returns:
+        Its id; ``input.secrets`` for a placeholder of no known kind.
+    """
+    if not name.startswith("["):
+        return name.split(":", 1)[0]
+    return "pii.model" if name[1:].rsplit("_", 1)[0] in _PERSONAL else "input.secrets"
+
+
 def name_of(control: str, what: str) -> str:
     """What the answer about something that is not a value is remembered under.
 
@@ -153,7 +211,15 @@ class Choices:
         now = time.time()
         return {k: v for k, v in held.items() if v.get("until") is None or v["until"] > now}
 
-    async def add(self, key_id: str, names: Iterable[str], do: Do, *, always: bool = False) -> None:
+    async def add(
+        self,
+        key_id: str,
+        names: Iterable[str],
+        do: Do,
+        *,
+        always: bool = False,
+        answer: bool = False,
+    ) -> None:
         """Remember a choice.
 
         Args:
@@ -162,28 +228,50 @@ class Choices:
             do: ``send`` or ``hide``.
             always: From now on; else a value sent is asked about again after ``ONCE_SECONDS``. A
                 hidden one always stays so: the tool sends the whole conversation every time.
+            answer: It answers a question. One about a value already hidden comes only from a tool
+                whose requests cannot be changed: the choice holds there, and the value stays
+                hidden in the conversations of the others.
         """
         now = time.time()
         until = None if always or do == "hide" else now + ONCE_SECONDS
         async with self._lock:
             held = await self.every(key_id)
             for name in names:
-                held.pop(name, None)
-                held[name] = {"do": do, "until": until, "at": int(now)}
+                before = held.pop(name, None) or {}
+                new: dict[str, Any] = {"do": do, "until": until, "at": int(now)}
+                if answer and do == "send" and before.get("do") == "hide":
+                    new = {**before, "where_not_hidden": {"until": until, "at": int(now)}}
+                held[name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
 
     async def remove(self, key_id: str, name: str) -> bool:
-        """Forget a choice.
+        """Forget a choice to send; what was hidden before it stays hidden.
 
         Returns:
             Whether there was one.
         """
         async with self._lock:
             held = await self.every(key_id)
-            if held.pop(name, None) is None:
+            before = held.pop(name, None)
+            if before is None:
                 return False
+            if before.pop("where_not_hidden", None) is not None:
+                held[name] = before
             await self._write(key_id, held)
             return True
+
+    async def lasting(self, key_id: str) -> list[dict[str, Any]]:
+        """What a person sends as it is from now on, the latest first.
+
+        Returns:
+            name and at (seconds) of each.
+        """
+        out = []
+        for name, c in (await self.every(key_id)).items():
+            it = c if c["do"] == "send" else c.get("where_not_hidden")
+            if it is not None and it["until"] is None:
+                out.append({"name": name, "at": it["at"]})
+        return sorted(out, key=lambda x: -x["at"])
 
     async def forget(self, key_id: str) -> None:
         """Forget all of a person's choices (their key is revoked)."""

@@ -163,6 +163,7 @@ async def test_stopped_stays_stopped(gate: Gate) -> None:
 
 async def test_a_value_let_through_is_not_hidden_any_more(gate: Gate) -> None:
     await gate.policy({**REFUSE, **MASK})
+    await people_decide(gate, "pii.model")
     svc = gate.env.svc
     r = await gate.send(message(f"write to {EMAIL}"))
     token = "[" + read_anthropic(r.content)[0].split("`")[1] + "]"
@@ -199,3 +200,114 @@ async def test_older_computers_read_the_rules(gate: Gate) -> None:
 
 def test_a_value_is_known_by_its_ends() -> None:
     assert marks.ends(SECRET) == "AKIA…NOP" and marks.ends("marigold77") == "•••"
+
+
+# What a choice does not cover
+
+
+async def test_a_choice_holds_only_while_the_person_may_decide(gate: Gate) -> None:
+    await gate.policy(REFUSE)
+    await people_decide(gate, "input.secrets", "pii.model")
+    person(gate, Reply("send", always=True))
+    said = message(f"the key is {SECRET}")
+    assert (await gate.send(said)).status_code == 200
+    await people_decide(gate, "pii.model")
+    assert (await gate.send(message(f"again {SECRET}"))).status_code == 451
+    # Where values are hidden it goes hidden again.
+    await gate.policy({**REFUSE, **MASK})
+    await gate.send(message(f"once more {SECRET}"))
+    assert SECRET.encode() not in gate.up.bodies[-1]
+    await people_decide(gate, "input.secrets")
+    await gate.send(message(f"and now {SECRET}"))
+    assert SECRET.encode() in gate.up.bodies[-1]
+
+
+async def test_every_topic_is_named_in_the_question(gate: Gate) -> None:
+    deny = {"deny": ["project falcon", "merger"]}
+    await gate.policy({"modes": {"scope": "enforce"}, "scope": deny})
+    await people_decide(gate, "scope")
+    who = person(gate, Reply("send"), Reply("send"))
+    assert (await gate.send(message("project falcon"))).status_code == 200
+    assert (await gate.send(message("project falcon and the merger"))).status_code == 200
+    assert [q.detail for q in who.asked] == ["project falcon", "merger"]
+    assert ("scope", force.RULE, "logged", "enforce") in await events(gate)
+
+
+def _picture(data: str, *more: dict[str, Any]) -> dict[str, Any]:
+    source = {"type": "base64", "media_type": "image/png", "data": data}
+    said = [{"type": "image", "source": source}, {"type": "text", "text": "look at this"}]
+    return message("", messages=[{"role": "user", "content": said}, *more])
+
+
+async def test_consent_is_for_the_file_and_the_text_that_were_there(gate: Gate) -> None:
+    await gate.policy({"modes": {"input.unread": "enforce"}})
+    await people_decide(gate, "input.unread")
+    who = person(gate, *[Reply("send")] * 3)
+    assert (await gate.send(_picture("AAAA"))).status_code == 200
+    # A step of the tool that adds a text asks nothing; one that adds a picture does.
+    use = {"type": "tool_use", "id": "t", "name": "Read", "input": {}}
+    step = {"role": "assistant", "content": [use]}
+
+    def result(content: Any) -> dict[str, Any]:
+        said = {"type": "tool_result", "tool_use_id": "t", "content": content}
+        return {"role": "user", "content": [said]}
+
+    assert (await gate.send(_picture("AAAA", step, result("done")))).status_code == 200
+    assert len(who.asked) == 1
+    other = [{"type": "image", "source": {"type": "base64", "data": "CCCC"}}]
+    assert (await gate.send(_picture("AAAA", step, result(other)))).status_code == 200
+    assert (await gate.send(_picture("BBBB"))).status_code == 200
+    assert len(who.asked) == 3
+
+    await gate.policy({"modes": {"input.size": "enforce"}, "input": {"max_chars": 100}})
+    await people_decide(gate, "input.size")
+    who = person(gate, *[Reply("send")] * 2)
+    long = message("x" * 200)
+    assert (await gate.send(long)).status_code == 200
+    long["messages"] += [step, result("y" * 50)]
+    assert (await gate.send(long)).status_code == 200 and len(who.asked) == 1
+    long["messages"] += [step, result("z" * 5000)]
+    assert (await gate.send(long)).status_code == 200 and len(who.asked) == 2
+
+
+async def test_a_hidden_value_stays_hidden_where_it_can(gate: Gate) -> None:
+    choices = gate.env.svc.gateway.choices
+    name, may = "[EMAIL_00000000]", ("pii.model",)
+    await choices.add("k", [name], "hide")
+    await choices.add("k", [name], "send", always=True, answer=True)
+
+    async def held(can_hide: bool) -> str:
+        return force.held_to(await choices.every("k"), may, can_hide=can_hide)[name]["do"]
+
+    assert (await held(True), await held(False)) == ("hide", "send")
+    assert [x["name"] for x in await choices.lasting("k")] == [name]
+    assert await choices.remove("k", name)
+    assert (await held(True), await held(False)) == ("hide", "hide")
+    await choices.add("k", [name], "send", always=True)  # chosen by hand: everywhere
+    assert await held(True) == "send"
+
+
+# The mark
+
+
+async def test_the_model_never_reads_the_mark(gate: Gate) -> None:
+    await gate.policy({"modes": {"pii.model": "monitor"}})
+    r = await gate.send(message(f"write to {EMAIL}"))
+    said = read_anthropic(r.content)[0]
+    assert said.startswith(marks.HEAD)
+    history = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": said}]
+    more = message("thanks")
+    more["messages"] = [*history, *more["messages"]]
+    await gate.send(more)
+    sent = json.loads(gate.up.bodies[-1])
+    assert "🪄" not in json.dumps(sent, ensure_ascii=False)
+    assert sent["messages"][1]["content"]
+
+
+async def test_a_json_answer_has_no_mark(gate: Gate) -> None:
+    await gate.policy({"modes": {"pii.model": "monitor"}})
+    asks = {"format": {"type": "json_schema", "schema": {}}}
+    r = await gate.send(message(f"a title for {EMAIL}", output_config=asks))
+    assert read_anthropic(r.content)[0] == "Noted: "
+    r = await gate.send(message(f"a title for {EMAIL}"))  # the mark was not used up
+    assert read_anthropic(r.content)[0].startswith(marks.HEAD)

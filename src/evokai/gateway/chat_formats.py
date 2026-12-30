@@ -467,7 +467,7 @@ class Reread:
             ]
             holder[key] += marks.under(hidden)
             found = found or bool(hidden)
-        return json.dumps(data, ensure_ascii=False) if found else text
+        return json.dumps(data) if found else text
 
 
 def _own_messages(data: Any) -> list[tuple[Any, Any]]:

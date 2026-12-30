@@ -540,6 +540,15 @@ def mask_request(kind: str, body: dict[str, Any], plan: Plan) -> Masked:
     return Masked(data, masker.values, masker.kinds)
 
 
+def without_marks(kind: str, body: dict[str, Any]) -> bool:
+    """Take the gateway's marks out of the history of a request that is not masked, in place.
+
+    Returns:
+        Whether there was one.
+    """
+    return kind in FORMATS and FORMATS[kind].texts(body)[1]
+
+
 async def mask(
     kind: str, body: dict[str, Any], plan: Plan, level: Level | None, detector: PiiDetector
 ) -> Masked:
