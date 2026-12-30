@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+#[cfg(target_os = "linux")]
+mod page;
 mod program;
 mod state;
 mod text;

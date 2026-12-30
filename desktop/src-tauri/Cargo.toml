@@ -24,6 +24,10 @@ tauri-plugin-updater = "2.14"
 url = "2"
 zstd = { version = "0.13", default-features = false }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_40"] }
+
 [profile.release]
 codegen-units = 1
 lto = true
