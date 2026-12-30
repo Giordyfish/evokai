@@ -36,9 +36,11 @@ from evokai.data_door.oauth import SCOPE, redirect_host, registered, same_addres
 from evokai.data_door.sharing import Offer
 from evokai.data_door.shown import Shown, label, value
 from evokai.data_door.store import DONE, PENDING, REFUSED, REQUEST_ID
-from evokai.data_door.texts import language, say
+from evokai.data_door.texts import EN, language, say
 from evokai.db import models as m
+from evokai.gateway import checks, force
 from evokai.gateway.desktops import company
+from evokai.gateway.tools import NAMES
 from evokai.identity import sso
 from evokai.identity.models import GatewayPerson
 
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
 
 COOKIE = "evokai_person"
 COMPUTER = "/data/computer"
+SEND = "/data/send/"
 ISSUER = "evokai-door"
 SESSION_SECONDS = 3600
 FORM_SECONDS = 1800
@@ -54,6 +57,7 @@ FORM_SECONDS = 1800
 MAX_FAILURES = 10
 """Wrong keys from one address in five minutes."""
 FAILURE_SECONDS = 300
+_TICKET = re.compile(r"[0-9a-f]{32}")
 _CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 CSS = """
@@ -84,6 +88,9 @@ direction:ltr;unicode-bidi:isolate}
 pre i{font:600 13px system-ui,sans-serif;color:var(--warn);background:var(--warnt);
 border-radius:5px;padding:1px 6px}
 label{display:block;font-weight:600;margin:16px 0 6px}
+li code{font:13px ui-monospace,monospace}
+input[type=checkbox]{width:18px;height:18px;margin:0 6px 0 0;vertical-align:-3px;
+accent-color:var(--vi)}
 input[type=password]{width:100%;font:inherit;color:inherit;background:var(--soft);padding:10px 12px;
 border:1px solid var(--mu);border-radius:9px;margin-top:6px}
 button,.btn{font:inherit;font-weight:600;border-radius:9px;padding:10px 18px;min-height:44px;
@@ -180,6 +187,8 @@ class Pages:
             ("/data/computer", self.computer, "GET"),
             ("/data/computer", self.connect, "POST"),
             ("/data/remove", self.remove, "POST"),
+            ("/data/send/{id}", self.stopped, "GET"),
+            ("/data/send/{id}", self.send, "POST"),
             ("/data/confirm/{id}", self.confirm, "GET"),
             ("/data/confirm/{id}", self.decide, "POST"),
         ]
@@ -193,8 +202,9 @@ class Pages:
     ) -> Callable[[Request], Awaitable[Response]]:
         async def handle(request: Request) -> Response:
             lang = language(request.headers.get("accept-language", ""))
-            # A computer joins, and its person signs in, also where nothing is shared.
-            entrance = path == COMPUTER or path.startswith("/data/sign-")
+            # A computer joins, a stopped message is sent and a person signs in, also where
+            # nothing is shared.
+            entrance = path == COMPUTER or path.startswith(("/data/sign-", SEND))
             open_ = await (self.door.signing() if entrance else self.door.open())
             if not self.door.browser or not open_:
                 return self._error(lang, "not_found", 404)
@@ -230,6 +240,10 @@ class Pages:
         ours = parts.path in {home, self.base + COMPUTER, f"{self.base}/oauth/authorize"} or (
             parts.path.startswith(f"{home}/confirm/")
             and REQUEST_ID.fullmatch(parts.path.removeprefix(f"{home}/confirm/"))
+        )
+        sends = self.base + SEND
+        ours = ours or bool(
+            parts.path.startswith(sends) and _TICKET.fullmatch(parts.path.removeprefix(sends))
         )
         return wanted if ours else home
 
@@ -307,7 +321,11 @@ class Pages:
 
     def _sign_in_page(self, lang: str, goto: str, error: str, label: str | None) -> Response:
         back = f'<input type="hidden" name="next" value="{_e(goto)}">'
-        lead = "computer.signin" if goto.startswith(self.base + COMPUTER) else "signin.lead"
+        lead = "signin.lead"
+        if goto.startswith(self.base + COMPUTER):
+            lead = "computer.signin"
+        elif goto.startswith(self.base + SEND):
+            lead = "send.signin"
         body = f"<h1>{_t(lang, 'signin.title')}</h1><p>{_t(lang, lead)}</p>"
         if error:
             known = f"error.{error}" in _REASONS
@@ -612,6 +630,99 @@ class Pages:
         code = await self.svc.store.desktops.code(self.svc.shared, who.person.key_id, challenge)
         return RedirectResponse(f"{_back(port)}?{urlencode({'state': state, 'code': code})}", 303)
 
+    # A message a control stopped
+
+    async def _stopped(self, request: Request, who: Session) -> dict[str, Any] | None:
+        """The question behind a link, while its group still lets people decide.
+
+        Returns:
+            It, or None: too old, somebody else's, or not theirs to decide any more.
+        """
+        said = await force.asked(self.svc.shared, request.path_params["id"], who.person.key_id)
+        if said is None:
+            return None
+        policy = self.svc.guard.policy(who.gateway)
+        may = force.allowed(who.gateway.gateway, policy.floors)
+        return said if said["control"] in may else None
+
+    async def stopped(self, request: Request) -> Response:
+        """Ask the person what to do with their message that a control stopped.
+
+        Returns:
+            The page.
+        """
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        lang = language(request.headers.get("accept-language", ""))
+        said = await self._stopped(request, who)
+        if said is None:
+            return self._sent(lang, who, "gone")
+        rows = "".join(
+            f'<li class="row"><span>{_kind(lang, kind)}</span><code>{_e(shown)}</code></li>'
+            for kind, shown in said["items"][:20]
+        )
+        tool = NAMES.get(said["tool"], said["tool"])
+        lead = _t(lang, f"send.{said['control']}", detail=label(said["detail"]))
+        body = (
+            f"<h1>{_t(lang, 'send.title')}</h1><p>{lead}</p>"
+            + (f"<ul>{rows}</ul>" if rows else "")
+            + f'<p class="note">{_t(lang, "send.note", tool=tool)}</p>'
+        )
+        always = (
+            f'<label><input type="checkbox" name="always" value="yes"> '
+            f"{_t(lang, 'send.always')}</label>"
+            if said["control"] in force.VALUES
+            else ""
+        )
+        hide = (
+            f'<button class="go" name="answer" value="hide">{_t(lang, "send.hide")}</button>'
+            if said["can_hide"]
+            else ""
+        )
+        buttons = (
+            f'{always}<div class="acts">{hide}<button name="answer" value="send">'
+            f"{_t(lang, 'send.send')}</button>"
+            f'<button name="answer" value="stop">{_t(lang, "send.stop")}</button></div>'
+        )
+        ticket = request.path_params["id"]
+        body += self._send(f"{SEND}{ticket}", who.id, f"send:{ticket}", buttons)
+        return self._html(lang, body, who=who)
+
+    async def send(self, request: Request) -> Response:
+        """The person's answer: what they chose holds when they send the message again.
+
+        Returns:
+            What to do now.
+
+        Raises:
+            Refused: The form does not say what to do.
+        """
+        who = await self._signed_in(request)
+        if isinstance(who, Response):
+            return who
+        lang = language(request.headers.get("accept-language", ""))
+        ticket = request.path_params["id"]
+        form = await self._form(request, who.id, f"send:{ticket}")
+        said = await self._stopped(request, who)
+        if said is None:
+            return self._sent(lang, who, "gone")
+        answer = form.get("answer")
+        if answer not in ("send", "hide", "stop") or (answer == "hide" and not said["can_hide"]):
+            raise Refused("form")
+        await force.answered(self.svc.shared, ticket)
+        if answer == "stop":
+            return self._sent(lang, who, "stopped")
+        always = form.get("always") == "yes" and said["control"] in force.VALUES
+        await self.svc.gateway.choices.add(
+            who.person.key_id, said["names"], "hide" if answer == "hide" else "send", always=always
+        )
+        return self._sent(lang, who, "done")
+
+    def _sent(self, lang: str, who: Session, how: str) -> Response:
+        body = f"<h1>{_t(lang, f'send.{how}')}</h1><p>{_t(lang, f'send.{how}.text')}</p>"
+        return self._html(lang, body, 409 if how == "gone" else 200, who=who)
+
     # The person's own page
 
     async def home(self, request: Request) -> Response:
@@ -893,6 +1004,17 @@ class Pages:
                 },
             )
         )
+
+
+def _kind(lang: str, kind: str) -> str:
+    """A kind of data as a person reads it.
+
+    Returns:
+        Its name, escaped.
+    """
+    if checks.control_of(kind) == "input.secrets" or kind == "credential":
+        return _t(lang, "send.t.secret")
+    return _t(lang, f"send.t.{kind}" if f"send.t.{kind}" in EN else "send.t.other")
 
 
 def _back(port: int) -> str:

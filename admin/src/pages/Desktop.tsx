@@ -27,6 +27,8 @@ import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
+/** A placeholder as an answer shows it: without its brackets. */
+const inner = (name: string): string => name.replace(/^\[|\]$/g, '')
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
@@ -174,6 +176,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} set={(decide) => set({ ...v, decide })} />
         <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
@@ -475,6 +478,49 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
   )
 }
 
+/** Whether Evokai asks what to do with a message it would stop, and what goes as it is from now on. */
+function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (on: boolean) => void; set: (d: DesktopProtection['decide']) => void }) {
+  const [error, setError] = useState<string | null>(null)
+  const hide = (name: string) =>
+    consoleJson<DesktopProtection['decide']>('PUT', `${PATH}/sent`, { name, on: false }).then(set, (e) => setError(describe(e)))
+  return (
+    <Panel title={t('dk.decide')}>
+      {by ? (
+        <p class="hint">{d.on ? t('dk.decide.co', { company: by, what: listed(d.controls.map((x) => t(`dk.decide.${x}`))) }) : t('dk.decide.coNone', { company: by })}</p>
+      ) : (
+        <div class="dkswitch">
+          <Switch on={d.on} disabled={busy} aria={t('dk.decide.ask')} onChange={onChange} />
+          <div>
+            <b>{t('dk.decide.ask')}</b>
+            <p class="hint">{t(d.window ? 'dk.decide.hint' : 'dk.decide.noWindow')}</p>
+          </div>
+        </div>
+      )}
+      {d.sent.length ? (
+        <>
+          <h3 class="dksent">{t('dk.decide.sent')}</h3>
+          <ul class="dknamed">
+            {d.sent.map((x) => (
+              <li key={x.name}>
+                <code>{inner(x.name)}</code>
+                <small class="hint">{t('dk.decide.since', { when: ago(new Date(x.at * 1000).toISOString()) })}</small>
+                <Btn sm onClick={() => void hide(x.name)} label={t('dk.decide.hideAgainOf', { name: inner(x.name) })}>
+                  {t('dk.decide.hideAgain')}
+                </Btn>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {error ? (
+        <p class="hint bad" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </Panel>
+  )
+}
+
 /** The placeholders of a masked text, marked. */
 function Marked({ text }: { text: string }) {
   return (
@@ -578,8 +624,8 @@ export function DesktopActivityPage() {
   )
 }
 
-const ROW_TEXT = { blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
-const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
+const ROW_TEXT = { sent: 'dk.act.rowSent', blocked: 'dk.act.rowBlocked', stopped: 'dk.act.rowStopped', cleaned: 'dk.act.rowCleaned', noted: 'dk.act.rowNoted' } as const
+const ROW_TONE: Record<keyof typeof ROW_TEXT, Tone> = { sent: 'warn', blocked: 'bad', stopped: 'bad', cleaned: 'ok', noted: 'gold' }
 
 const why = (control: string | null): string => (control && has(`dk.why.${control}`) ? t(`dk.why.${control}` as TextKey) : t('dk.why.other'))
 
@@ -669,11 +715,14 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
                     <td>{toolName(x.tool, x.name)}</td>
                     <td>
                       {x.kind === 'hidden' ? (
-                        t('dk.act.rowHidden', {
-                          what: Object.entries(x.types)
-                            .map(([k, n]) => `${typeName(k)} (${num(n)})`)
-                            .join(', '),
-                        })
+                        <>
+                          {t('dk.act.rowHidden', {
+                            what: Object.entries(x.types)
+                              .map(([k, n]) => `${typeName(k)} (${num(n)})`)
+                              .join(', '),
+                          })}
+                          {x.names?.length ? <Hidden names={x.names} /> : null}
+                        </>
                       ) : (
                         <Tag tone={ROW_TONE[x.kind]} dot>
                           {t(ROW_TEXT[x.kind], { why: why(x.control) })}
@@ -690,6 +739,42 @@ function Activity({ a, reload }: { a: DesktopActivity; reload: () => Promise<voi
         )}
       </Panel>
     </div>
+  )
+}
+
+/** The placeholders of what was hidden in a message, each of which can go as it is from now on. */
+function Hidden({ names }: { names: string[] }) {
+  const [done, setDone] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const send = async (name: string) => {
+    setError(null)
+    try {
+      await consoleJson('PUT', `${PATH}/sent`, { name, on: true })
+      setDone((d) => [...d, name])
+      toast(t('dk.act.willSend', { name: inner(name) }), t('dk.act.willSendSub'))
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+  return (
+    <details class="dknames">
+      <summary>{t('dk.act.names')}</summary>
+      <ul class="dknamed">
+        {names.map((x) => (
+          <li key={x}>
+            <code>{inner(x)}</code>
+            <Btn sm kind="ghost" disabled={done.includes(x)} label={t('dk.act.sendOf', { name: inner(x) })} onClick={() => void send(x)}>
+              {t(done.includes(x) ? 'dk.act.willSendShort' : 'dk.act.send')}
+            </Btn>
+          </li>
+        ))}
+      </ul>
+      {error ? (
+        <p class="hint bad" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </details>
   )
 }
 

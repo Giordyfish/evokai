@@ -3,7 +3,7 @@ const TEXT = {
   en: {
     where: 'before it goes to {tool}',
     'input.secrets': ['This message holds a secret', 'This message holds {n} secrets'],
-    'pii.model': ['This message holds personal data', 'This message holds {n} personal data'],
+    'pii.model': ['This message holds personal data', 'This message holds {n} pieces of personal data'],
     'input.unread': ['This message holds an image or a file Evokai cannot read'],
     'input.size': ['This message is very long: {detail} characters'],
     scope: ['This message is about «{detail}»'],
