@@ -292,7 +292,9 @@ class Desktop:
                 self.fetching.stop = True
                 self.svc.guard.detector.point_at(None)
             (self.svc.gateway.paused.add if paused else self.svc.gateway.paused.discard)(gw.id)
-            door = Door(self.base, self._key)
+            said = SecurityPolicy.model_validate(gw.security or {}).gateway
+            marked = said is None or said.notice != "off"
+            door = Door(self.base, self._key, self.home if marked else None)
             for tool in self.tools.values():
                 self.problems.pop(tool.id, None)
                 try:
@@ -639,6 +641,8 @@ class Desktop:
         else:
             self.fetching.stop = True
             self.svc.guard.detector.point_at(None)
+        if notice:
+            await self.apply()  # Claude Code's component follows it
 
     async def rule(self, scope: str, said: rules.Rules) -> None:
         """Choose the other controls and the instructions, for every tool or for one.

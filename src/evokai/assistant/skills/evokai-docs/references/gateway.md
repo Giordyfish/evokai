@@ -208,7 +208,7 @@ nothing.
 | `output.secrets` | a password or a key in the answer becomes `[SECRET]`; those the person wrote come back as they are | |
 | `output.links` | a link or an image to a site that is not in the list keeps its text and loses its address | `links.allow` |
 
-A stopped action never reaches the tool: in its place the person reads `◈ Evokai stopped this action`, with the
+A stopped action never reaches the tool: in its place the person reads `🪄 Evokai · ✋ Action stopped`, with the
 reason, and the model is told at the next step, so it can go another way. The gateway holds an action's bytes until it
 has read the whole of it; the text of the answer keeps flowing.
 
@@ -289,15 +289,14 @@ gets the real value. The provider never sees it.
   The final events (`output_text.done`, `output_item.done`, `response.completed`) and non-streamed JSON answers are
   restored too. The request asks the provider for an uncompressed answer (`accept-encoding: identity`); a gzip or
   deflate answer is decompressed, and an answer in another encoding passes as it came (with placeholders).
-- **The person is told.** The answer to a request whose new text held values to mask begins with one line, in the
-  gateway's language, that names the kinds and how many, never the values: `[Evokai] The model saw placeholders
-  instead of 1 aws_access_key, 2 email (company policy); the real values are back in this answer and in what your
-  tools receive.` (once per same request: a tool's retries get it once; when that answer has no text, the next one
-  that has carries it). The line is taken out of the history on the next request, so the model never reads it and
-  the cached prefix is not disturbed. A security event per control records it in the console (action `tokenized`,
-  mode `enforce`, the kinds and counts, no values). A gateway may change the text (`proxy_messages`, key `masked`).
-  `gateway.notice` in the policy chooses how the answer says it: `full` (this line, the default), `mark` (only
-  `◈ Evokai`, once for each message of the person, however many steps the tool takes) or `off`.
+- **The person is told.** The answer to a message with values that were touched begins with a short block, in the
+  gateway's language: `🪄 Evokai · 1 value hidden, 1 value reported`, then a line for each (three at most, the others are
+  counted): 🔒 the value and the placeholder the model read, 👀 a value only reported (`monitor`), ⚠️ one the person chose
+  to send. A secret shows its ends only. It comes once for each message of the person, however many steps the tool takes;
+  when that answer has no text, the next one that has carries it. The block is taken out of the history on the next
+  request, so the model never reads it and the cached prefix is not disturbed. A security event per control records it in
+  the console (action `tokenized`, mode `enforce`, the kinds and counts, no values). `gateway.notice` in the policy is
+  `on` (the default) or `off`; `full` and `mark`, the levels before 0.23, are read as `on`.
 - **What it costs.** Measured on a workstation with Claude Code-like bodies: the whole-body masking adds about 2 ms
   on 127 KB, 8 ms on 528 KB without values, 13 ms on 532 KB holding 666 values and 24 ms on 1 MB holding 1,160 (the
   same RE2 detectors as the checks, linear in the text, one scan of every string of the request at once).
@@ -316,6 +315,24 @@ Limits:
   format cannot be masked.
 - The notice is stripped only while the gateway masks: if masking is turned off mid-conversation, a notice already in
   the history reaches the model.
+
+### A person can send a stopped message
+
+When a control in `enforce` stops a message, the person who wrote it can be asked whether to send it anyway. Nobody can until
+the gateway's owner says for which controls: *Stopped messages: who decides*, on the gateway's page (`people_decide` in its
+settings), among `input.secrets`, `pii.model`, `input.unread`, `input.size` and `scope`. What the system policy enforces for
+everyone cannot be sent, and neither can a blocked tool, provider or model, or an action.
+
+- **With Evokai Desktop** a window on the person's computer asks, and the message waits
+  ([how it looks](desktop.md#when-a-control-stops-a-message)).
+- **Without it** the refusal ends with a link to a page of Evokai, `{EVOKAI_PUBLIC_URL}/data/send/...`: the person signs in as
+  on [the data page](data-door.md), chooses, and sends the message again within ten minutes. Without `EVOKAI_PUBLIC_URL`
+  there is no link. Nothing written in the conversation can give the consent, so a page that commands the model cannot.
+- **What is asked**: the kind of data, with a secret by its ends only. *Hide and send* is offered where the request can be
+  masked, also on a gateway that refuses. *Do not ask me again about this data* holds for that value, until the person
+  changes it or their key is revoked; otherwise a choice lasts ten minutes.
+- **What is recorded**: a security event with the rule `sent_anyway` (or `hidden_by_choice`), who, when and the kind of data,
+  never the data. What is kept of a lasting choice is the value's placeholder, a keyed digest.
 
 ### Linear-time matching
 

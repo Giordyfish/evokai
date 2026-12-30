@@ -69,6 +69,8 @@ class Question:
     """The topic, or how many characters."""
     can_hide: bool = False
     """Whether the message can go with the values hidden."""
+    message: str = ""
+    """What tells this message from the person's next one."""
 
     @property
     def lasting(self) -> bool:

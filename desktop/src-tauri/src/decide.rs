@@ -35,7 +35,7 @@ fn chosen(url: &Url) -> (String, bool) {
 pub fn open(app: &AppHandle, m: &Value) {
     let Some(id) = m["id"].as_str().filter(|x| x.bytes().all(|b| b.is_ascii_alphanumeric())) else { return };
     let rows = m["items"].as_array().map_or(0, Vec::len) + usize::from(m["more"].as_u64() > Some(0));
-    let height = 232.0 + 32.0 * rows as f64 + if m["lasting"] == true { 34.0 } else { 0.0 };
+    let height = 212.0 + 32.0 * rows as f64 + if m["lasting"] == true { 34.0 } else { 0.0 };
     let (going, asked) = (app.clone(), id.to_owned());
     let built = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
         .title(NAME)

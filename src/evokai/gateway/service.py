@@ -90,6 +90,11 @@ DROPPED_LOG_SECONDS = 60
 """Seconds a masking notice waits for an answer with text to carry it (this process only)."""
 
 
+def _typed(person: GatewayPerson, text: str) -> str:
+    digest = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{person.key_id}:{digest}"
+
+
 class GatewayService:
     """The gateways' doors: one HTTP client to the providers, short caches of settings."""
 
@@ -133,12 +138,14 @@ class GatewayService:
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        """A masking notice per person whose answer had no text to carry it."""
+        self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        """The messages whose marks the person's tool shows by itself, by their digest."""
         self._results: TtlCache[str, list[dict[str, Any]]] = TtlCache(
             max_items=10_000, ttl_seconds=TURN_SECONDS
         )
         """What a provider that keeps the conversation must get for the actions stopped in an
         answer, by the answer's id."""
-        """A masking notice per person whose answer had no text to carry it."""
 
         self._writes: set[asyncio.Task[None]] = set()
         self.dropped = 0
@@ -440,13 +447,15 @@ class GatewayService:
         hidden = [
             Touched(value, masked.kinds.get(token, ""), token)
             for token, value in masked.values.items()
-            if value in found.text
+            if value in found.text and value not in found.typed
         ]
         once = f"gw:mask-notice:{person.key_id}:{found.turn or found.fingerprint}"
-        if (hidden or found.seen or found.sent) and await self.svc.shared.set_once(
-            once, "1", TURN_SECONDS
-        ):
-            notice = marks.block(Texts(gw), hidden, found.seen, found.sent)
+        seen, sent = (
+            [it for it in items if it.value not in found.typed]
+            for items in (found.seen, found.sent)
+        )
+        if (hidden or seen or sent) and await self.svc.shared.set_once(once, "1", TURN_SECONDS):
+            notice = marks.block(Texts(gw), hidden, seen, sent)
         elif owed := self._owed.get(person.key_id):
             notice = owed
         if notice:
@@ -704,6 +713,7 @@ class GatewayService:
         out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
+        out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
             if level.unchecked and policy.enforced("pii.model"):
@@ -761,6 +771,61 @@ class GatewayService:
                 )
         out.events += events
         return out
+
+    async def marks(
+        self, gw: m.Application, person: GatewayPerson, text: str, *, shown: bool
+    ) -> dict[str, Any]:
+        """What the controls do to a message, for a tool that shows it in the message itself.
+
+        Nothing is recorded, and only the text it was given comes back.
+
+        Args:
+            gw: The gateway.
+            person: Who wrote it.
+            text: The message.
+            shown: The tool is about to send it: the answer does not have to say the same.
+
+        Returns:
+            items (value, token, how: ``hidden``, ``seen`` or ``sent``), line (what to write
+            beneath; empty when nothing was touched), wait (a control stops the message, and the
+            person may still decide).
+        """
+        out = checks.Checked()
+        nothing = {"items": [], "line": ""}
+        policy = rules.policy(self.svc.guard, gw, person, tools.tool_of(ANTHROPIC, ""))
+        said = policy.settings.gateway.notice if policy.settings.gateway else None
+        if gw.id in self.paused or said == "off" or not text.strip():
+            return nothing
+        key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
+        known, own = self.svc.guard.known_secrets, person.own()
+        out.mask = checks.mask_plan(policy, key=key, known=known, own=own)
+        level = levels.open_(policy, own)
+        if level is not None:
+            await level.learn([text], self.svc.guard.detector)
+        chosen = await self.choices.every(person.key_id)
+        clean = self._chosen(
+            out, policy, person, chosen, [text], key, level, lambda *_: None, can_hide=True
+        )
+        hidden: tuple[Touched, ...] = ()
+        if out.mask is not None:
+            masker = masking.Masker(out.mask, level=level if policy.enforced("pii.model") else None)
+            masker.texts([text])
+            hidden = tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
+        found: dict[str, Any] = {"key": key, "known": known, "own": own, "level": level}
+        if not checks.masks(policy) and checks.values_in(policy, clean, **found):
+            return {**nothing, "wait": True}
+        seen = checks.values_in(policy, [text], **found, mode="monitor")
+        groups = {"hidden": hidden, "seen": seen, "sent": out.sent}
+        if shown and any(groups.values()):
+            self._shown.set(_typed(person, text), "1")
+        return {
+            "items": [
+                {"value": it.value, "token": it.token[1:-1], "how": how}
+                for how, items in groups.items()
+                for it in items
+            ],
+            "line": marks.line(Texts(gw), hidden, seen, out.sent),
+        }
 
     def _chosen(
         self,
@@ -835,9 +900,12 @@ class GatewayService:
             The question.
         """
         block = out.block or checks.UNREAD
+        message = out.turn or out.fingerprint
         if block.control not in force.VALUES:
             name = whole.get(block.control) or force.name_of(block.control, block.detail)
-            return force.Question(block.control, tool, (name,), detail=block.detail)
+            return force.Question(
+                block.control, tool, (name,), detail=block.detail, message=message
+            )
         items = tuple(
             it
             for it in checks.values_in(
@@ -851,7 +919,12 @@ class GatewayService:
             if checks.control_of(it.kind) == block.control
         )
         return force.Question(
-            block.control, tool, tuple(it.token for it in items), items, can_hide=can_hide
+            block.control,
+            tool,
+            tuple(it.token for it in items),
+            items,
+            can_hide=can_hide,
+            message=message,
         )
 
     async def decided(

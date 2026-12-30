@@ -22,6 +22,8 @@ SECONDS = 55
 """How long a message waits. Then it stays stopped, as if nobody had been asked."""
 AGAIN_SECONDS = 60
 """How long a "no" also answers the tool's other tries to send the same message."""
+ASIDE_SECONDS = 5
+"""How long it also answers a tool's other requests about it (a title, a summary)."""
 MOST = 4
 """Values named in the window; the others are counted."""
 STOP = Reply("stop")
@@ -76,7 +78,8 @@ class Asking:
         key = (question.control, *sorted(question.names))
         now = time.monotonic()
         self._refused = {k: at for k, at in self._refused.items() if at > now}
-        if key in self._refused:
+        same = (*key, question.message)
+        if key in self._refused or same in self._refused:
             return STOP
         task = self._same.get(key)
         if task is None:
@@ -84,7 +87,8 @@ class Asking:
             task.add_done_callback(lambda _: self._same.pop(key, None))
         reply = await asyncio.shield(task)
         if reply.do == "stop":
-            self._refused[key] = time.monotonic() + AGAIN_SECONDS
+            now = time.monotonic()
+            self._refused |= {key: now + ASIDE_SECONDS, same: now + AGAIN_SECONDS}
         return reply
 
     async def _on_screen(self, question: Question) -> Reply:

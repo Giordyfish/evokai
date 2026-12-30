@@ -14,6 +14,8 @@
 - ``GET {base}/gw/desktop/rules``, ``POST .../desktop/activity``, ``DELETE .../desktop``: Evokai
   Desktop on the computer of one of the gateway's people (``evokai.gateway.desktops``).
 
+- ``POST {base}/gw/marks``: what the controls do to a message, for a tool that shows it there.
+
 A tool may say which one it is in ``x-evokai-tool``. The person's gateway key comes in
 ``x-evokai-key``; every other header, the query and the body go
 to the provider as they came (``evokai.gateway.relay``). Errors are the provider's own shape. These
@@ -297,6 +299,24 @@ async def desktop_judge(body: Question, request: Request, who: Member) -> dict[s
             status=503,
         ) from e
     return {"answer": answer}
+
+
+class Shown(BaseModel):
+    """A message, for the marks a tool shows in it."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=200_000)
+    shown: bool = False
+
+
+@router.post("/marks")
+async def marks(body: Shown, request: Request, who: Member) -> dict[str, Any]:
+    """What the controls do to a message of the person's (Evokai's component in Claude Code).
+
+    Returns:
+        ``GatewayService.marks``.
+    """
+    return await request.app.state.services.gateway.marks(*who, body.text, shown=body.shown)
 
 
 @router.post("/desktop/activity")

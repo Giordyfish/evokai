@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -19,7 +20,7 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import command, data, profile, service
+from evokai.desktop import ask, command, data, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.proxy.texts import PERSONAL
@@ -402,10 +403,16 @@ async def test_nobody_answers_and_it_stays_stopped(
     assert [e for e, _ in said] == ["decide", "decided"]  # one question for the two
     # The tool tries again: the person is not asked twice in a row.
     assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 2
+    # Another message is another question.
+    monkeypatch.setattr(ask, "ASIDE_SECONDS", 0)
+    service.of(desk.app).asking._refused.clear()
+    for _ in range(2):
+        assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 4
+    assert (await desk.ask("is project falcon late?")).status_code == 451 and len(said) == 6
     # Told not to ask, it does not.
     view = await desk.put("/decide", {"on": False})
     assert view["decide"]["on"] is False and view["decide"]["controls"] == []
-    assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 2
+    assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 6
 
 
 async def test_without_a_window_nobody_is_asked(desk: Desk) -> None:
@@ -634,3 +641,26 @@ async def test_the_activity_names_the_supervisor(desk: Desk) -> None:
         ("noted", "supervisor"),
         ("stopped", "supervisor"),
     ]
+
+
+async def test_claude_code_shows_the_marks_while_they_are_on(desk: Desk) -> None:
+    path = desk.claude
+
+    def loaded() -> str | None:
+        return json.loads(path.read_text())["env"].get("CLAUDE_CODE_PLUGIN_DIRS")
+
+    folder = desk.home / "evokai-in-claude-code"
+    assert loaded() == str(folder)
+    assert json.loads((folder / ".claude-plugin" / "plugin.json").read_text())["name"] == "evokai"
+    off = {"level": "light", "secrets": True, "types": None, "keep": [], "notice": "off"}
+    await desk.put("/hide", off)
+    assert loaded() is None
+    # A folder of the person's own stays.
+    said = json.loads(path.read_text())
+    said["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = "/home/ada/mine"
+    path.write_text(json.dumps(said))
+    await desk.put("/hide", {**off, "notice": "on"})
+    assert loaded() == os.pathsep.join(["/home/ada/mine", str(folder)])
+    await desk.put("/tools/claude_code", {"choice": "pass"})
+    assert json.loads(path.read_text())["env"] == {"CLAUDE_CODE_PLUGIN_DIRS": "/home/ada/mine"}
+    path.write_text('{"model": "opus"}')

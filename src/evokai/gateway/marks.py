@@ -98,6 +98,40 @@ def _lines(mark: str, items: list[Touched]) -> list[str]:
     return [*lines, f"{mark} +{more}"] if more else lines
 
 
+def _counts(texts: Any, groups: list[tuple[str, str, list[Touched]]]) -> list[str]:
+    return [
+        texts.get(f"mark.{name}{'' if len(items) == 1 else '.n'}", n=len(items))
+        for _, name, items in groups
+        if items
+    ]
+
+
+def line(
+    texts: Any,
+    hidden: Iterable[Touched],
+    seen: Iterable[Touched],
+    sent: Iterable[Touched],
+) -> str:
+    """What a tool writes beneath a message it shows the marks in: the values are in it already.
+
+    Returns:
+        The counts, with what the model read instead of the hidden values.
+    """
+    read = [it.token[1:-1] for it in hidden]
+    names = ", ".join(read[:MOST]) + (f" +{len(read) - MOST}" if len(read) > MOST else "")
+    said = _counts(
+        texts,
+        [
+            (HIDDEN, "hidden", list(hidden)),
+            (SEEN, "seen", list(seen)),
+            (SENT, "sent", list(sent)),
+        ],
+    )
+    if read:
+        said[0] += f": {names}"
+    return ", ".join(said)
+
+
 def block(
     texts: Any,
     hidden: Iterable[Touched],
@@ -120,11 +154,7 @@ def block(
         (SEEN, "seen", list(seen)),
         (SENT, "sent", list(sent)),
     ]
-    said = [
-        texts.get(f"mark.{name}{'' if len(items) == 1 else '.n'}", n=len(items))
-        for _, name, items in groups
-        if items
-    ]
+    said = _counts(texts, groups)
     if not said:
         return ""
     lines = [f"{HEAD} · {', '.join(said)}"]

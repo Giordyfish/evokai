@@ -93,3 +93,38 @@ async def test_a_gateway_that_only_reports_says_it_too(gate: Gate) -> None:
     assert read_anthropic(r.content)[0].startswith(f"{marks.HEAD} · 1 value reported  \n")
     r = await gate.send(message("nothing here"))
     assert "🪄" not in read_anthropic(r.content)[0]
+
+
+async def test_a_tool_that_shows_the_marks_itself_gets_them(gate: Gate) -> None:
+    await gate.policy(MASK)
+    said = f"write to {EMAIL} with {SECRET}"
+
+    async def ask(shown: bool, text: str = said) -> dict[str, Any]:
+        r = await gate.env.client.post(
+            "/agent/gw/marks", json={"text": text, "shown": shown}, headers=gate.headers()
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    marked = await ask(shown=False)
+    assert {i["value"] for i in marked["items"]} == {EMAIL, SECRET}
+    assert marked["line"].startswith("2 values hidden: ") and "EMAIL_" in marked["line"]
+    assert EMAIL not in marked["line"]
+    assert await ask(False, "nothing here") == {"items": [], "line": ""}
+    # Shown in the message, the answer does not say it again; another message says its own.
+    r = await gate.send(message(said))
+    assert read_anthropic(r.content)[0].startswith(marks.HEAD)
+    again = f"{said} today"
+    assert (await ask(True, again))["items"]
+    r = await gate.send(message(again))
+    assert read_anthropic(r.content)[0].startswith("write to") or "🪄" not in r.text
+    assert EMAIL.encode() not in gate.up.bodies[-1]
+    r = await gate.send(message(f"now {OTHER}"))
+    assert read_anthropic(r.content)[0].startswith(marks.HEAD)
+    # A message a control stops is not marked: the person may still decide.
+    await gate.policy({"modes": {"input.secrets": "enforce", "pii.model": "monitor"}})
+    assert await ask(True) == {"items": [], "line": "", "wait": True}
+    marked = await ask(False, f"write to {EMAIL}")
+    assert [(i["value"], i["how"]) for i in marked["items"]] == [(EMAIL, "seen")]
+    r = await gate.env.client.post("/agent/gw/marks", json={"text": "x"})
+    assert r.status_code == 401

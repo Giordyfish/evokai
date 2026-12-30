@@ -155,6 +155,8 @@ class Checked:
     """Whether the answer says what was touched (``gateway.notice``)."""
     text: str = ""
     """The new text the controls read."""
+    typed: str = ""
+    """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
     seen: tuple[Touched, ...] = ()
     """The values only reported (``monitor``): they went as they were."""
     forced: tuple[str, ...] = ()

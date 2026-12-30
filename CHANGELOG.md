@@ -21,6 +21,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - *Unread requests* (`input.unread`), one more control for people's AI tools: pictures, files and requests in a shape Evokai
   cannot read are let through (`off`), recorded (`monitor`, the default) or not sent (`enforce`), for every tool, for one, or
   for one person.
+- **The Evokai mark** says what was touched, short but complete: 🪄 **Evokai**, then 🔒 what was hidden and the name the model
+  read instead, 👀 what was only reported, ⚠️ what the person chose to send, ✋ what was stopped. In Claude Code the data is
+  coloured in the message you wrote and in the answer; in the other tools and in the chats a short list opens the answer, and
+  Claude and ChatGPT show it beneath your message when you open the conversation again. It is on or off. See
+  [What is hidden](docs/desktop.md#what-is-hidden).
+- **A window asks what to do with a message a control would stop**: hide the data and send, send it as it is, or cancel. It can
+  remember the choice for that data. On your own computer you decide whether to be asked; in a company the gateway's owner
+  chooses for which controls (`people_decide`), none at first, and each time is recorded, never the data. Without Evokai
+  Desktop the refusal has a link to a page where the person signs in and decides. See
+  [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message) and
+  [on a gateway](docs/gateway.md#a-person-can-send-a-stopped-message).
 
 ### Changed
 
@@ -38,6 +49,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evokai Desktop asks before it installs a new version: a notice with *Update now* and *Not now*, and a box to tick to have
   them installed by themselves from then on. Until now that was the default, without asking: after this update every computer
   asks, once, also where *Install by themselves* had been chosen by hand.
+- `gateway.notice` is `on` or `off`: `full` and `mark` are read as `on`, and the text of the old line (`proxy_messages`, key
+  `masked`) is no longer used. A stopped action and a refused request open with `🪄 Evokai · ✋`.
 - A gateway's *Program version* starts from *The person decides* instead of *Newest*. A gateway whose choice was saved keeps it.
   Computers with 0.22 or older still update by themselves until they have the new version.
 - **pydantic-ai-harness 1.1** (from 0.80), with pydantic-ai 2.85. Agents keep their capabilities' settings: the names that

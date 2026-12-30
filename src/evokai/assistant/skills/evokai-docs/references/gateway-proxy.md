@@ -324,7 +324,7 @@ one by one as they pass, with the rules only: the local model of the `strong` le
 closes the connection.
 
 The refusal speaks the gateway's language (English or Italian, from its locale) and never repeats the value that
-matched: "⛔ Richiesta bloccata dalla policy aziendale: il contenuto include un segreto o una credenziale. Toglila e
+matched: "🪄 Evokai · ✋ Richiesta bloccata dalla policy aziendale: il contenuto include un segreto o una credenziale. Toglila e
 riprova. Per dubbi: l'IT." A gateway may set its own `contact` and replace any text (`proxy_messages`) in its settings.
 
 ### Records
