@@ -35,7 +35,7 @@ from typing import Any
 
 from evokai.db import models as m
 from evokai.desktop import profile
-from evokai.gateway import chat_formats, checks, masking, wire
+from evokai.gateway import chat_formats, checks, force, masking, wire
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -126,6 +126,12 @@ _CHECK = {
 
 class Values(dict[str, str]):
     """Placeholder to value, while Evokai runs (the oldest are forgotten first)."""
+
+    def __init__(self) -> None:
+        """Start with none."""
+        super().__init__()
+        self.kinds: dict[str, str] = {}
+        """Placeholder to kind, of those shown beneath the messages they were hidden in."""
 
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
@@ -337,6 +343,7 @@ class OnePerson(ProxyService):
         if pending.restore is not None:
             restore = pending.restore[1]
             self.values.remember(restore.values)
+            self.values.kinds |= restore.kinds
             restore.values = self.values
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
@@ -358,10 +365,12 @@ class OnePerson(ProxyService):
         del who
         adapter = anything.PartOfStream()
 
+        async def decide(message: bytes) -> Decision:
+            force.can_wait.set(False)  # every other request waits with this one
+            return await self._decide(replace(head, body=message), adapter)
+
         def read(message: bytes) -> bytes | None:
-            asked = asyncio.run_coroutine_threadsafe(
-                self._decide(replace(head, body=message), adapter), self.home
-            )
+            asked = asyncio.run_coroutine_threadsafe(decide(message), self.home)
             verdict = asked.result(MESSAGE_SECONDS).verdict
             if isinstance(verdict, Answer):
                 return None
@@ -385,11 +394,14 @@ class OnePerson(ProxyService):
             key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", who.gw.id, self.person.key_id)),
             known=self.svc.guard.known_secrets,
         )
-        if plan is None:
+        texts = [self.values.hide(t) for t in found.data.texts]
+        if plan is not None:
+            masker = masking.Masker(plan)
+            texts = masker.texts(texts)
+            self.values.remember(masker.values)
+        elif texts == found.data.texts:
             return None
-        masker = masking.Masker(plan)
-        new = found.data.write(masker.texts([self.values.hide(t) for t in found.data.texts]))
-        self.values.remember(masker.values)
+        new = found.data.write(texts)
         return None if new == req.body else Rewrite(new)
 
     def rereads(self, method: str, host: str, path: str) -> bool:
@@ -414,7 +426,7 @@ class OnePerson(ProxyService):
             return wire.Answer(self.values, content_type, encoding)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
-        return chat_formats.Reread(self.values, "" if enc == "identity" else enc)
+        return chat_formats.Reread(self.values, "" if enc == "identity" else enc, self.values.kinds)
 
 
 class Certificate:

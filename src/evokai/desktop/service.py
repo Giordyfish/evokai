@@ -12,6 +12,7 @@ import asyncio
 import getpass
 import json
 import logging
+import re
 import secrets as random
 import time
 from dataclasses import dataclass, field, replace
@@ -26,13 +27,14 @@ from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gatew
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
 from evokai.desktop import profile, system
+from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
 from evokai.desktop.more_tools import Noting
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
-from evokai.gateway import rules, supervisor
+from evokai.gateway import force, rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
@@ -69,6 +71,7 @@ ACTIVITY_EVENTS = 20_000
 BY = "desktop"
 COUNTS = ("requests", "hidden", "blocked", "stopped")
 SHOWN = (*rules.RULED, supervisor.CONTROL)
+TOKEN = re.compile(r"\[([A-Z][A-Z0-9_]{1,39})_[0-9a-f]{8}(?:[0-9a-f]{8})?\]")
 LIMITS = tuple(c for c in rules.RULED if c not in AGENT_CONTROLS)
 EVENT_KINDS = {"blocked": "stopped", "removed": "cleaned", "logged": "noted"}
 """What the record calls the outcomes of the other controls."""
@@ -109,6 +112,7 @@ class Desktop:
     chats_detail: str = ""
     company: Company = field(init=False)
     judge: Judge = field(init=False)
+    asking: Asking = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _key: str = ""
@@ -119,6 +123,8 @@ class Desktop:
         self.company = Company(self)
         self.judge = Judge(self)
         self.svc.gateway.judge = self.judge.ask
+        self.asking = Asking(self.window.say, lambda: self.window.there)
+        self.svc.gateway.asker = self.asking.ask
 
     @property
     def model(self) -> Path:
@@ -285,7 +291,9 @@ class Desktop:
                 self.fetching.stop = True
                 self.svc.guard.detector.point_at(None)
             (self.svc.gateway.paused.add if paused else self.svc.gateway.paused.discard)(gw.id)
-            door = Door(self.base, self._key)
+            said = SecurityPolicy.model_validate(gw.security or {}).gateway
+            marked = said is None or said.notice != "off"
+            door = Door(self.base, self._key, self.home if marked else None)
             for tool in self.tools.values():
                 self.problems.pop(tool.id, None)
                 try:
@@ -473,6 +481,57 @@ class Desktop:
             call_soon(self._loop, lambda: self.pause(minutes if valid else None))
         elif message.get("do") == "resume":
             call_soon(self._loop, self.resume)
+        elif message.get("do") == "decide" and self._loop is not None:
+            self._loop.call_soon_threadsafe(self.asking.answer, message)
+
+    # Messages a control stops
+
+    async def decide(self, *, on: bool) -> None:
+        """Choose whether Evokai asks what to do with a message it would stop."""
+        self.company.deciding()
+        gw = await self._gateway()
+        settings = {**(gw.gateway or {}), force.ASKS: on}
+        await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
+        self.svc.gateway.forget(gw.id)
+
+    async def deciding(self) -> dict[str, Any]:
+        """What the person decides on, for the Protection page.
+
+        Returns:
+            on, controls (those they may decide on), window (without one nobody is asked), sent
+            (what goes as it is from now on: name and when it was chosen).
+        """
+        gw = await self._gateway()
+        policy = self.svc.guard.policy(gw)
+        may = force.allowed(gw.gateway, policy.floors)
+        return {
+            "on": bool(may) and force.asks(gw.gateway),
+            "controls": list(may),
+            "window": self.window.there,
+            "sent": await self.svc.gateway.choices.lasting(await self._key_id()),
+        }
+
+    async def let_through(self, name: str, *, on: bool) -> None:
+        """Send a value as it is from now on, or hide it again.
+
+        Args:
+            name: Its placeholder, as an answer's mark and the Activity page show it.
+            on: Send it.
+
+        Raises:
+            Conflict: The company does not let people decide about this kind of data.
+            BadRequest: Not a placeholder.
+        """
+        choices = self.svc.gateway.choices
+        key_id = await self._key_id()
+        if not on:
+            await choices.remove(key_id, name)
+            return
+        if TOKEN.fullmatch(name) is None:
+            raise BadRequest("Not a placeholder.", code="unknown_name")
+        if force.control_of_name(name) not in (await self.deciding())["controls"]:
+            raise Conflict("The company decides about this.", code="company_decides")
+        await choices.add(key_id, [name], "send", always=True)
 
     def program(self) -> dict[str, Any]:
         """What the Program page shows.
@@ -574,6 +633,8 @@ class Desktop:
         else:
             self.fetching.stop = True
             self.svc.guard.detector.point_at(None)
+        if notice:
+            await self.apply()  # Claude Code's component follows it
 
     async def rule(self, scope: str, said: rules.Rules) -> None:
         """Choose the other controls and the instructions, for every tool or for one.
@@ -740,7 +801,7 @@ class Desktop:
             "active": active,
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
-            "notice": (policy.gateway.notice if policy.gateway else None) or "mark",
+            "notice": (policy.gateway.notice if policy.gateway else None) or "on",
             "keep": list((model.keep if model else None) or []),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}
@@ -791,6 +852,7 @@ class Desktop:
             },
             "hide": await self.hidden(),
             "rules": await self.ruled(),
+            "decide": await self.deciding(),
             "company": await self.company.view(await self._gateway()),
         }
 
@@ -842,6 +904,17 @@ class Desktop:
                 })
         for e in events:
             details = e.details or {}
+            if e.rule == force.RULE:
+                name = tool_of(str(details.get("provider") or ""), details.get("surface"))
+                recent.append({
+                    "at": _aware(e.created_at).isoformat(),
+                    "tool": name,
+                    "name": NAMES.get(name, name),
+                    "kind": "sent",
+                    "control": e.control,
+                    "types": details.get("types") or {},
+                })
+                continue
             if e.control in SHOWN and (kind := EVENT_KINDS.get(e.action)):
                 if kind == "stopped" and e.control in LIMITS:
                     continue  # a refused request, already counted
@@ -876,6 +949,7 @@ class Desktop:
                 "kind": "hidden",
                 "control": e.control,
                 "types": types,
+                "names": details.get("names") or [],
             })
         recent.sort(key=lambda x: x["at"], reverse=True)
         totals = {k: sum(d[k] for d in by_day.values()) for k in COUNTS}

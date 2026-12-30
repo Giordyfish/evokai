@@ -989,4 +989,10 @@ tr.gone td code{text-decoration:line-through}
 .dkkinds li{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:14px}
 .dkkinds li>:last-child{grid-column:1/-1}
 .dkkinds b{font-variant-numeric:tabular-nums}
+.dksent{font-size:14px;margin:18px 0 8px}
+.dknamed{list-style:none;margin:0;padding:0}
+.dknamed li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:6px 0;font-size:14px}
+.dknamed code{overflow-wrap:anywhere}.dknamed .btn{margin-left:auto}
+.dknames summary{cursor:pointer;font-size:13px;width:fit-content}
+.dknames{margin-top:4px}
 @media (max-width:860px){.dktry,.dktwo{grid-template-columns:minmax(0,1fr)}}

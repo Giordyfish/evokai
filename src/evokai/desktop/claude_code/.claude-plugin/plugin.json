@@ -1,0 +1,6 @@
+{
+  "name": "evokai",
+  "version": "1.0.0",
+  "description": "Shows in the conversation what Evokai hid, reported or let through",
+  "types": "./types/index.d.ts"
+}

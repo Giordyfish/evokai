@@ -3312,6 +3312,27 @@
             ],
             "title": "Note"
           },
+          "people_decide": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "input.secrets",
+                    "pii.model",
+                    "input.unread",
+                    "input.size",
+                    "scope"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People Decide"
+          },
           "providers": {
             "anyOf": [
               {
@@ -3464,8 +3485,7 @@
               {
                 "enum": [
                   "off",
-                  "mark",
-                  "full"
+                  "on"
                 ],
                 "type": "string"
               },

@@ -1,6 +1,7 @@
 //! Evokai Desktop: a window, an icon beside the clock and updates, around the same service that runs on a server.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod decide;
 mod engine;
 #[cfg(target_os = "linux")]
 mod page;
@@ -74,7 +75,9 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| setup(app.handle()))
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
                 api.prevent_close();
                 window::hide(window.app_handle());
             }

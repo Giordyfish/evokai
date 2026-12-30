@@ -37,6 +37,7 @@ to use it with (``nokey``), or a tool that is not on this computer (``absent``).
 
 _URL = "ANTHROPIC_BASE_URL"
 _HEADERS = "ANTHROPIC_CUSTOM_HEADERS"
+_COMPONENTS = "CLAUDE_CODE_PLUGIN_DIRS"
 _ELSEWHERE = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 """Claude Code talks to another provider with these: its base URL is not used."""
 
@@ -53,6 +54,8 @@ class Door:
     """The service's address with its path (``http://127.0.0.1:18787/agent``)."""
     key: str
     """The person's gateway key."""
+    marks: Path | None = None
+    """Where to keep the component that shows the marks in Claude Code (None: they are off)."""
 
 
 def write_text(path: Path, text: str, backups: Path | None) -> None:
@@ -178,6 +181,8 @@ def _header(line: str) -> str:
     return line.split(":", 1)[0].strip().lower()
 
 
+COMPONENT = "evokai-in-claude-code"
+"""The folder's name: how it is recognised in the settings."""
 _ORIGINAL = "claude-settings-before-evokai.json"
 
 
@@ -244,6 +249,7 @@ class ClaudeCode:
         env[_URL] = f"{door.base}/gw/anthropic"
         mine = (f"{KEY_HEADER}: {door.key}", f"{DESKTOP_HEADER}: 1")
         env[_HEADERS] = "\n".join([*_others(env.get(_HEADERS)), *mine])
+        _component(env, door.marks)
         if data.get("env") != env:
             if _URL not in (data.get("env") or {}):
                 keep_original(backups, _ORIGINAL, before)
@@ -264,12 +270,39 @@ class ClaudeCode:
             env[_HEADERS] = "\n".join(rest)
         else:
             env.pop(_HEADERS, None)
+        _component(env, None)
         data = {**data, "env": env}
         if not env:
             del data["env"]
         was = original(backups, _ORIGINAL, data, {**data, "env": {}})
         write_text(self.path, was or dump_like(before, data), backups)
         return True
+
+
+def _component(env: dict[str, Any], folder: Path | None) -> None:
+    """Name Evokai's component among those Claude Code loads, or take it out (``None``)."""
+    before = [x for x in str(env.get(_COMPONENTS) or "").split(os.pathsep) if x]
+    after = [x for x in before if Path(x).name != COMPONENT]
+    if folder is not None:
+        folder = folder / COMPONENT
+        if os.pathsep not in str(folder):  # it could not be told from two folders
+            _lay(folder)
+            after.append(str(folder))
+    if after:
+        env[_COMPONENTS] = os.pathsep.join(after)
+    elif before:
+        del env[_COMPONENTS]
+
+
+def _lay(folder: Path) -> None:
+    """Write the component's files, those that changed: Claude Code reads them again by itself."""
+    source = Path(__file__).with_name("claude_code")
+    for path in source.rglob("*"):
+        if path.is_file():
+            said, target = path.read_bytes(), folder / path.relative_to(source)
+            if not target.exists() or target.read_bytes() != said:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(said)
 
 
 def _others(headers: Any) -> list[str]:

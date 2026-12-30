@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import rules
+from evokai.gateway import force, rules
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -151,6 +151,21 @@ def company(svc: Any, gw: m.Application) -> str:
     return said or urlsplit(svc.settings.public_url or "").hostname or gw.name
 
 
+def _before_023(security: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A policy with the notice's word that computers before 0.23 know too.
+
+    Such a computer refuses all the rules at a word it does not know; a newer one reads ``mark``
+    as ``on``.
+
+    Returns:
+        The policy.
+    """
+    said = (security or {}).get("gateway") or {}
+    if security is None or said.get("notice") != "on":
+        return security
+    return {**security, "gateway": {**said, "notice": "mark"}}
+
+
 def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, Any]:
     """Everything a person's computer applies.
 
@@ -178,10 +193,13 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "desktop": decided,
         "updates": "person" if by_person else "company",
         "system": {
-            "security": sp.security.stored() if sp.security else None,
+            "security": _before_023(sp.security.stored()) if sp.security else None,
             "data_protection": sp.data_protection.stored() if sp.data_protection else None,
         },
-        "gateway": {"security": gw.security, "data_protection": gw.data_protection},
+        "gateway": {
+            "security": _before_023(gw.security),
+            "data_protection": gw.data_protection,
+        },
         "settings": {
             k: settings[k]
             for k in (
@@ -192,6 +210,7 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
                 "tokens_per_month",
                 "contact",
                 "proxy_messages",
+                force.SETTING,
             )
             if settings.get(k)
         },

@@ -5,7 +5,7 @@
  */
 import { useState } from 'preact/hooks'
 
-import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, GatewayRules } from '@client/core/types'
+import type { Gateway, GatewayDesktop, GatewayPerson, GatewayPersonRules, GatewayRules, PeopleDecide } from '@client/core/types'
 import { describe } from '../api'
 import { ago } from '../format'
 import { gateways } from '../gateway'
@@ -279,6 +279,66 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
           </div>
         </Field>
       </div>
+      {error ? (
+        <p class="callout bad" role="alert">
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </Panel>
+  )
+}
+
+const DECIDE: readonly PeopleDecide[] = ['input.secrets', 'pii.model', 'input.unread', 'input.size', 'scope']
+
+/** For which controls a person may send a stopped message anyway, after they are asked. */
+export function Deciders({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  const isOwner = g.role === 'owner'
+  const saved = g.peopleDecide ?? []
+  const [on, setOn] = useState<PeopleDecide[]>(saved)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const changed = isOwner && differs(on, saved)
+  const save = async (e?: Event): Promise<boolean> => {
+    const btn = e?.currentTarget as Element | undefined
+    setBusy(true)
+    setError(null)
+    try {
+      await gateways.patch(g.id, { people_decide: on })
+      sparkle(btn)
+      toast(t('gwr.decideSaved'))
+      await reload()
+      return true
+    } catch (err) {
+      setError(describe(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  useUnsaved(changed, { label: t('gwr.decide'), save: () => save(), discard: () => setOn(saved) })
+  return (
+    <Panel
+      title={t('gwr.decide')}
+      changed={changed}
+      style="margin-bottom:16px"
+      actions={
+        isOwner ? (
+          <Btn sm kind="pri" check busy={busy ? t('common.saving') : false} disabled={!changed} onClick={(e) => void save(e)}>
+            {t('common.save')}
+          </Btn>
+        ) : null
+      }
+    >
+      <p class="hint gwrlead">{t('gwr.decideSub')}</p>
+      <fieldset class="bare dktypes" disabled={!isOwner} aria-label={t('gwr.decide')}>
+        {DECIDE.map((c) => (
+          <label key={c}>
+            <input type="checkbox" checked={on.includes(c)} onChange={() => setOn(DECIDE.filter((x) => (x === c ? !on.includes(c) : on.includes(x))))} />
+            <span>{t(`dk.decide.${c}`)}</span>
+          </label>
+        ))}
+      </fieldset>
+      <p class="hint">{t('gwr.decideHow')}</p>
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>

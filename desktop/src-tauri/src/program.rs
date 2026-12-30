@@ -14,7 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::engine::{self, Engine};
 use crate::state::Remembered;
 use crate::text::t;
-use crate::{tray, update, window};
+use crate::{decide, tray, update, window};
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Policy {
@@ -301,6 +301,8 @@ fn hear(app: &AppHandle, m: &Value) {
             }
         }
         Some("ask") => asked(app, m),
+        Some("decide") => decide::open(app, m),
+        Some("decided") => decide::close(app, m["id"].as_str().unwrap_or_default()),
         Some("confirm") => notify(
             app,
             t(

@@ -11,7 +11,8 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections import Counter
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -28,9 +29,11 @@ from evokai.gateway import (
     actions,
     chat_formats,
     checks,
+    force,
     gemini,
     instructions,
     levels,
+    marks,
     masking,
     rules,
     supervisor,
@@ -44,6 +47,7 @@ from evokai.gateway.checks import (
     PROVIDER_NAMES,
     Block,
 )
+from evokai.gateway.marks import Touched
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
@@ -86,6 +90,41 @@ DROPPED_LOG_SECONDS = 60
 """Seconds a masking notice waits for an answer with text to carry it (this process only)."""
 
 
+def _too_long(policy: Any, parts: list[str], chosen: Mapping[str, Any]) -> tuple[str, ...]:
+    """What names the texts that take a request over ``input.size``, by their content.
+
+    Args:
+        policy: The request's policy.
+        parts: The new texts.
+        chosen: What the person already chose to send.
+
+    Returns:
+        ``force.name_of`` the longest ones, enough to be within the limit without them; empty when
+        it is within the limit already.
+    """
+    limit = (policy.settings.input.max_chars if policy.settings.input else None) or 0
+    size = sum(map(len, parts)) + max(0, len(parts) - 1)
+    if not policy.on("input.size") or not limit or size <= limit:
+        return ()
+    whole = force.name_of("input.size", "\n".join(parts))
+    if whole in chosen:
+        return ()
+    left = [(p, name) for p in parts if (name := force.name_of("input.size", p)) not in chosen]
+    size = sum(len(p) + 1 for p, _ in left) - 1
+    names: list[str] = []
+    for p, name in sorted(left, key=lambda x: -len(x[0])):
+        if size <= limit:
+            break
+        names.append(name)
+        size -= len(p) + 1
+    return tuple(names) if len(names) <= 50 else (whole,)
+
+
+def _typed(person: GatewayPerson, text: str) -> str:
+    digest = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{person.key_id}:{digest}"
+
+
 class GatewayService:
     """The gateways' doors: one HTTP client to the providers, short caches of settings."""
 
@@ -120,16 +159,23 @@ class GatewayService:
         self.judge: Callable[[str, str, str, str], Awaitable[str]] | None = None
         """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
         Desktop)."""
+        self.choices = force.Choices(svc)
+        """What people chose for the values that stopped a message of theirs."""
+        self.asker: Callable[[force.Question], Awaitable[force.Reply]] | None = None
+        """Who asks the person about a message a control would stop, while it waits (Evokai
+        Desktop's window). None: the refusal has a link instead."""
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        """A masking notice per person and tool whose answer had no text to carry it."""
+        self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        """The messages whose marks the person's tool shows by itself, by their digest."""
         self._results: TtlCache[str, list[dict[str, Any]]] = TtlCache(
             max_items=10_000, ttl_seconds=TURN_SECONDS
         )
         """What a provider that keeps the conversation must get for the actions stopped in an
         answer, by the answer's id."""
-        """A masking notice per person whose answer had no text to carry it."""
 
         self._writes: set[asyncio.Task[None]] = set()
         self.dropped = 0
@@ -284,6 +330,9 @@ class GatewayService:
             self._later(self.svc.guard.store_events(events))
         if found.block is not None:
             b = refusal_for(provider, found.block)
+            if b.link:
+                said = Texts(gw).get("force.link", link=b.link)
+                b = dataclasses.replace(b, message=f"{b.message} {said}")
             if not count:
                 await self._record(
                     gw,
@@ -299,7 +348,13 @@ class GatewayService:
                 )
             return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
         restore: masking.Restore | None = None
-        if found.mask is not None or found.changed or found.watch is not None:
+        if (
+            found.mask is not None
+            or found.changed
+            or found.watch is not None
+            or found.seen
+            or found.sent
+        ):
             masked = await self.masked(kind, parsed, found)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
@@ -406,45 +461,42 @@ class GatewayService:
         found: checks.Checked,
         masked: masking.Masked,
     ) -> masking.Restore:
-        """What a masked request's answer needs: the placeholders' values and the notice.
+        """What a checked request's answer needs: the placeholders' values and the notice.
 
-        The notice goes with the answer to a request whose new text held values to mask (once per
-        same request: a tool's retries get it once), or with the next answer that has text when
-        the last one had none (``OWED_TTL``). The short mark goes once for each message of the
-        person, however many steps the tool takes to answer it; ``off`` sends nothing.
+        The notice says what was touched in the new text (``marks.block``), once for each message
+        of the person, however many steps the tool takes to answer it. When that answer has no
+        text, the next one that has carries it (``OWED_TTL``).
 
         Returns:
             The restore.
         """
         notice = None
-        if found.notice == "off":
-            self._owed.pop(person.key_id)
-            return masking.Restore(masked.values, watch=found.watch)
-        light = found.notice == "mark"
-        about = (light and found.turn) or found.fingerprint
-        once = f"gw:mask-notice:{person.key_id}:{about}"
-        if (
-            found.masked_new
-            and masked.counts
-            and await self.svc.shared.set_once(
-                once, "1", TURN_SECONDS if light else EVENT_ONCE_SECONDS
-            )
-        ):
-            if light:
-                notice = f"{masking.LIGHT_MARK}\n\n"
-            else:
-                texts = Texts(gw)
-                items = texts.items(masked.counts)
-                notice = masking.notice_line(texts.get("masked", items=items))
-        elif owed := self._owed.get(person.key_id):
+        mine = f"{person.key_id}:{found.tool}"
+        if found.notice == "off" or found.structured:
+            if found.notice == "off":
+                self._owed.pop(mine)
+            return masking.Restore(masked.values, watch=found.watch, kinds=masked.kinds)
+        hidden = [
+            Touched(value, masked.kinds.get(token, ""), token)
+            for token, value in masked.values.items()
+            if value in found.text and value not in found.typed
+        ]
+        once = f"gw:mask-notice:{person.key_id}:{found.turn or found.fingerprint}"
+        seen, sent = (
+            [it for it in items if it.value not in found.typed]
+            for items in (found.seen, found.sent)
+        )
+        if (hidden or seen or sent) and await self.svc.shared.set_once(once, "1", TURN_SECONDS):
+            notice = marks.block(Texts(gw), hidden, seen, sent)
+        elif owed := self._owed.get(mine):
             notice = owed
         if notice:
-            self._owed.pop(person.key_id)
+            self._owed.pop(mine)
 
         def owe(text: str) -> None:
-            self._owed.set(person.key_id, text)
+            self._owed.set(mine, text)
 
-        return masking.Restore(masked.values, notice, owe, found.watch)
+        return masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).
@@ -577,6 +629,8 @@ class GatewayService:
         settings = gw.gateway or {}
         tool = tools.tool_of(provider, surface)
         name = PROVIDER_NAMES.get(provider, provider)
+        out.tool = tool
+        out.structured = isinstance(body, dict) and checks.structured(body)
 
         def refuse(control: str, rule: str, block: Block, **details: Any) -> checks.Checked:
             out.events.append(
@@ -645,17 +699,16 @@ class GatewayService:
                 reasons=[r.view() for r in verdict.reasons],
             )
         policy = rules.policy(self.svc.guard, gw, person, tool)
+        key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
         said = policy.settings.gateway.notice if policy.settings.gateway else None
-        out.notice = said or ("mark" if settings.get("personal") else "full")
+        out.notice = said or "on"
         if kind is None:
             kind = format_of(provider)
         if kind:
             out.mask = checks.mask_plan(
-                policy,
-                key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id)),
-                known=self.svc.guard.known_secrets,
-                own=person.own(),
+                policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
+        masking_all = out.mask is not None
         level = levels.open_(policy, person.own())
         # In monitor the level only counts: it must not change a request masked for its secrets.
         out.level = level if policy.enforced("pii.model") else None
@@ -678,7 +731,7 @@ class GatewayService:
                 surface,
                 view,
             )
-        if count and out.mask is not None and text is None:
+        if count and masking_all and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
         if not count:
@@ -690,33 +743,296 @@ class GatewayService:
                 return refuse("gateway.cap", capped[0], capped[1])
         if text is None:
             text = "\n".join(parts)
+        out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
-        personal = None
+        out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
-            personal = level.counts(parts)
             if level.unchecked and policy.enforced("pii.model"):
                 record("pii.model", "local_model_unavailable", "blocked", {"onError": "closed"})
                 out.block = checks.UNCHECKED
                 out.events += events
                 return out
-        out.block = checks.text_checks(
-            policy,
-            text,
-            provider=provider,
-            known=self.svc.guard.known_secrets,
-            record=record,
-            own=person.own(),
-            mask=out.mask is not None,
-            personal=personal,
-        )
-        if out.block is None and (kinds := checks.unread_content(view)):
-            # Images and files the checks cannot read, and masking cannot change.
-            if checks.unread(policy, "unread_content", record, {"kinds": kinds}):
-                out.block = checks.UNREAD
+        may = force.allowed(settings, policy.floors)
+        unread = checks.unread_content(view)
+        unread_names = checks.unread_names(view) if unread else ()
+        can_hide = kind in masking.FORMATS and bool(body)
+        by = time.monotonic() + force.WAIT_SECONDS
+        while True:
+            chosen = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
+            long = _too_long(policy, parts, chosen)
+            unasked = tuple(n for n in unread_names if n not in chosen)
+            seen_events = len(events)
+            clean = self._chosen(out, policy, person, chosen, parts, key, level, record, can_hide)
+            out.block = checks.text_checks(
+                policy,
+                text if clean is parts else "\n".join(clean),
+                provider=provider,
+                known=self.svc.guard.known_secrets,
+                record=record,
+                own=person.own(),
+                mask=masking_all,
+                personal=level.counts(clean) if level is not None else None,
+                skip=chosen if long else {*chosen, "input.size"},
+            )
+            if out.block is None and unread and (unasked or not unread_names):
+                # Images and files the checks cannot read, and masking cannot change.
+                if checks.unread(policy, "unread_content", record, {"kinds": unread}):
+                    out.block = dataclasses.replace(checks.UNREAD, names=unasked)
+            if out.block is None or count or out.block.control not in may:
+                break
+            if not force.asks(settings):
+                break
+            if out.block.control == "input.size":
+                out.block = dataclasses.replace(out.block, names=long)
+            question = self._question(
+                out, policy, person, tool, clean, key, level, by, can_hide=can_hide
+            )
+            before = {n: chosen.get(n) for n in question.names}
+            if not await self.decided(person, question, out):
+                break
+            again = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
+            if before == {n: again.get(n) for n in question.names}:
+                break  # the answer changes nothing here: it stays stopped
+            del events[seen_events:]
+        if out.block is None:
+            if out.mask is None and body and masking.without_marks(kind, body):
+                out.changed = True
+            if policy.enforced("input.size") and not long and _too_long(policy, parts, {}):
+                record("input.size", force.RULE, "logged", {"chars": len(text)})
+            if policy.enforced("input.unread") and unread_names and not unasked:
+                record("input.unread", force.RULE, "logged", {"kinds": unread})
+            if policy.enforced("scope"):
+                for topic in checks.topics(policy, text):
+                    record("scope", force.RULE, "logged", {"topic": topic[:80]})
+            if self.asker is not None and masking_all:
+                self._name(events, policy, person, clean, key, level)
+            if out.notice == "on":
+                out.seen = checks.values_in(
+                    policy,
+                    [text],
+                    known=self.svc.guard.known_secrets,
+                    own=person.own(),
+                    level=level,
+                    mode="monitor",
+                )
         out.events += events
         return out
+
+    async def marks(
+        self, gw: m.Application, person: GatewayPerson, text: str, *, shown: bool
+    ) -> dict[str, Any]:
+        """What the controls do to a message, for a tool that shows it in the message itself.
+
+        Nothing is recorded, and only the text it was given comes back.
+
+        Args:
+            gw: The gateway.
+            person: Who wrote it.
+            text: The message.
+            shown: The tool is about to send it: the answer does not have to say the same.
+
+        Returns:
+            items (value, token, how: ``hidden``, ``seen`` or ``sent``), line (what to write
+            beneath; empty when nothing was touched), wait (a control stops the message, and the
+            person may still decide).
+        """
+        out = checks.Checked()
+        nothing = {"items": [], "line": ""}
+        policy = rules.policy(self.svc.guard, gw, person, tools.tool_of(ANTHROPIC, ""))
+        said = policy.settings.gateway.notice if policy.settings.gateway else None
+        if gw.id in self.paused or said == "off" or not text.strip():
+            return nothing
+        key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
+        known, own = self.svc.guard.known_secrets, person.own()
+        out.mask = checks.mask_plan(policy, key=key, known=known, own=own)
+        level = levels.open_(policy, own)
+        if level is not None:
+            await level.learn([text], self.svc.guard.detector)
+        chosen = force.held_to(
+            await self.choices.every(person.key_id),
+            force.allowed(gw.gateway, policy.floors),
+            can_hide=True,
+        )
+        clean = self._chosen(
+            out, policy, person, chosen, [text], key, level, lambda *_: None, can_hide=True
+        )
+        hidden: tuple[Touched, ...] = ()
+        if out.mask is not None:
+            masker = masking.Masker(out.mask, level=level if policy.enforced("pii.model") else None)
+            masker.texts([text])
+            hidden = tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
+        found: dict[str, Any] = {"key": key, "known": known, "own": own, "level": level}
+        if not checks.masks(policy) and checks.values_in(policy, clean, **found):
+            return {**nothing, "wait": True}
+        seen = checks.values_in(policy, [text], **found, mode="monitor")
+        groups = {"hidden": hidden, "seen": seen, "sent": out.sent}
+        if shown and any(groups.values()):
+            self._shown.set(_typed(person, text), "1")
+        return {
+            "items": [
+                {"value": it.value, "token": it.token[1:-1], "how": how}
+                for how, items in groups.items()
+                for it in items
+            ],
+            "line": marks.line(Texts(gw), hidden, seen, out.sent),
+        }
+
+    def _chosen(
+        self,
+        out: checks.Checked,
+        policy: Any,
+        person: GatewayPerson,
+        chosen: dict[str, dict[str, Any]],
+        parts: list[str],
+        key: bytes,
+        level: Any,
+        record: Any,
+        can_hide: bool,
+    ) -> list[str]:
+        """Take out of the new text the values the person already decided about.
+
+        A value they chose to send stays in the request; one they chose to hide is masked in the
+        whole of it, wherever the conversation repeats it.
+
+        Returns:
+            The texts the controls still have to read (the same list when nothing was decided).
+        """
+        send = frozenset(n for n, c in chosen.items() if c["do"] == "send")
+        hide = frozenset(n for n, c in chosen.items() if c["do"] == "hide")
+        known, own = self.svc.guard.known_secrets, person.own()
+        plan = checks.find_plan(policy, key=key, known=known, own=own) if chosen else None
+        if plan is None:
+            return parts
+        if checks.masks(policy):
+            if out.mask is not None:
+                out.mask = dataclasses.replace(out.mask, sent=send)
+            hide = frozenset()
+        elif hide and can_hide:
+            out.mask = dataclasses.replace(plan, only=hide)
+        else:
+            hide = frozenset()
+        cover = masking.Masker(dataclasses.replace(plan, only=send | hide), level=level)
+        clean = cover.texts(parts)
+        if not cover.values:
+            return parts
+        out.sent = tuple(
+            Touched(v, cover.kinds[t], t)
+            for t, v in cover.values.items()
+            if t in send and chosen[t]["until"] is not None
+        )
+        for names, rule, action in (
+            (send, force.RULE, "logged"),
+            (hide, force.HIDDEN_RULE, "tokenized"),
+        ):
+            kinds = [cover.kinds[t] for t in cover.values if t in names]
+            for control in force.VALUES:
+                types = Counter(k for k in kinds if checks.control_of(k) == control)
+                if types:
+                    record(control, rule, action, {"types": dict(types)})
+        return clean
+
+    def _question(
+        self,
+        out: checks.Checked,
+        policy: Any,
+        person: GatewayPerson,
+        tool: str,
+        texts: list[str],
+        key: bytes,
+        level: Any,
+        by: float,
+        *,
+        can_hide: bool,
+    ) -> force.Question:
+        """What the person is asked about a message that a control stopped.
+
+        Returns:
+            The question.
+        """
+        block = out.block or checks.UNREAD
+        message = out.turn or out.fingerprint
+        if block.control not in force.VALUES:
+            return force.Question(
+                block.control, tool, block.names, detail=block.detail, message=message, by=by
+            )
+        items = tuple(
+            it
+            for it in checks.values_in(
+                policy,
+                texts,
+                key=key,
+                known=self.svc.guard.known_secrets,
+                own=person.own(),
+                level=level,
+            )
+            if checks.control_of(it.kind) == block.control
+        )
+        return force.Question(
+            block.control,
+            tool,
+            tuple(it.token for it in items),
+            items,
+            can_hide=can_hide,
+            message=message,
+            by=by,
+        )
+
+    async def decided(
+        self, person: GatewayPerson, question: force.Question, out: checks.Checked
+    ) -> bool:
+        """Ask the person about a message a control stopped, or leave them a link.
+
+        Args:
+            person: Who sent it.
+            question: What to ask.
+            out: The request's result: it gets the link.
+
+        Returns:
+            True when they chose to send it, and what they chose is remembered.
+        """
+        if not question.names or not force.can_wait.get():
+            return False
+        if self.asker is None:
+            public = self.svc.settings.public_url
+            if public and not self.svc.settings.desktop and out.block is not None:
+                at = await force.ticket(self.svc.shared, person.key_id, question)
+                link = f"{public.rstrip('/')}/data/send/{at}"
+                out.block = dataclasses.replace(out.block, link=link)
+            return False
+        reply = await self.asker(question)
+        if reply.do == "stop" or (reply.do == "hide" and not question.can_hide):
+            return False
+        always = reply.always and question.lasting
+        await self.choices.add(person.key_id, question.names, reply.do, always=always, answer=True)
+        return True
+
+    def _name(
+        self,
+        events: list[dict[str, Any]],
+        policy: Any,
+        person: GatewayPerson,
+        texts: list[str],
+        key: bytes,
+        level: Any,
+    ) -> None:
+        """Add to the events the placeholders of what was hidden, to choose about them later.
+
+        Only on a person's own computer (the Activity page): a server keeps the kinds alone.
+        """
+        found = checks.values_in(
+            policy,
+            texts,
+            key=key,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+            level=level,
+        )
+        for e in events:
+            if e["action"] == "tokenized":
+                names = [i.token for i in found if checks.control_of(i.kind) == e["control"]]
+                e["details"]["names"] = names[:20]
 
     async def _prepare(
         self,

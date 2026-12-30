@@ -11,13 +11,16 @@ passes as it came, so the worst case is a placeholder shown in the answer, never
 
 from __future__ import annotations
 
+import json
 import re
 import zlib
 from typing import Any
 
+from evokai.gateway import marks
 from evokai.gateway.masking import (
     FORMATS,
     MAX_JSON,
+    TOKEN,
     AnthropicEvents,
     Channels,
     Format,
@@ -33,6 +36,20 @@ CLAUDE_CHAT = "claude_chat"
 CHATGPT = "chatgpt"
 COMPLETIONS = "completions"
 
+
+def _unmark(holder: Any, key: Any) -> bool:
+    """Take ``marks.under`` out of a message.
+
+    Returns:
+        Whether it was there.
+    """
+    said = holder[key] if isinstance(holder, list) else holder.get(key)
+    if not isinstance(said, str) or (new := marks.without_under(said)) == said:
+        return False
+    holder[key] = new
+    return True
+
+
 # claude.ai
 
 
@@ -40,9 +57,10 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     """The prompt, the attachments' text and names, and the person's own styles.
 
     Returns:
-        The texts (this format has no history to take a notice out of).
+        The texts, and whether the mark was taken out of a message edited and sent again.
     """
     found = _Texts()
+    marked = _unmark(body, "prompt")
     if isinstance(body.get("prompt"), str):
         found.add(body, "prompt")
     for a in body.get("attachments") or []:
@@ -53,7 +71,7 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for style in body.get("personalized_styles") or []:
         if isinstance(style, dict) and isinstance(style.get("prompt"), str):
             found.add(style, "prompt")
-    return found, False
+    return found, marked
 
 
 class ClaudeChatEvents(AnthropicEvents):
@@ -92,14 +110,16 @@ def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     """The parts of the messages sent (the new one; the history stays on ChatGPT's servers).
 
     Returns:
-        The texts.
+        The texts, and whether the mark was taken out of a message edited and sent again.
     """
     found = _Texts()
+    marked = False
     for message in body.get("messages") or []:
         content = message.get("content") if isinstance(message, dict) else None
         parts = content.get("parts") if isinstance(content, dict) else None
         for i, part in enumerate(parts if isinstance(parts, list) else []):
             if isinstance(part, str):
+                marked |= _unmark(parts, i)
                 found.add(parts, i)
             elif isinstance(part, dict) and isinstance(part.get("text"), str):
                 found.add(part, "text")
@@ -107,7 +127,7 @@ def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         for a in (meta.get("attachments") or []) if isinstance(meta, dict) else []:
             if isinstance(a, dict) and isinstance(a.get("name"), str):
                 found.add(a, "name")
-    return found, False
+    return found, marked
 
 
 _PART = re.compile(r"^/message/content/(?:parts/\d+(?:/text)?|text)$")
@@ -128,6 +148,9 @@ class ChatGPTEvents:
         self.op = ""
         self.open = ""
         """The text path that may still hold the start of a placeholder."""
+        self.spoken = True
+        """Whether the message being written is the answer a person reads."""
+        self.mark = ""
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One event.
@@ -141,7 +164,9 @@ class ChatGPTEvents:
             return self._patches(tail) + raw if tail else raw
         if isinstance(payload.get("message"), dict):
             # The older stream: every event has the whole text so far.
-            return _sse(name, restore_any(payload, self.r.values))
+            new = restore_any(payload, self.r.values)
+            self._opening(new["message"], again=True)
+            return _sse(name, new)
         if "v" not in payload:
             return raw
         many = isinstance(payload["v"], list) and payload.get("o", self.op) == "patch"
@@ -185,10 +210,34 @@ class ChatGPTEvents:
         if isinstance(value, str) and op == "append" and _PART.match(path):
             text = self.ch.push(path, value, said=True)
             self.open = path
+            if text and self.spoken:
+                text = self.r.take_notice() + text
             return {**patch, "v": text}
         if isinstance(value, dict | list | str):
-            return {**patch, "v": restore_any(value, self.r.values)}
+            new = restore_any(value, self.r.values)
+            if isinstance(new, dict) and isinstance(new.get("message"), dict):
+                self._opening(new["message"])
+            return {**patch, "v": new}
         return patch
+
+    def _opening(self, message: dict[str, Any], *, again: bool = False) -> None:
+        """A message begins: the notice opens it when it is the answer and has text already.
+
+        ``again``: every event has the whole message, so each one carries the notice.
+        """
+        content = message.get("content")
+        content = content if isinstance(content, dict) else {}
+        self.spoken = (
+            (message.get("author") or {}).get("role", "assistant") == "assistant"
+            and message.get("recipient", "all") == "all"
+            and content.get("content_type", "text") == "text"
+        )
+        parts = content.get("parts")
+        if self.spoken and isinstance(parts, list) and parts and isinstance(parts[0], str):
+            if parts[0] and not (again and self.mark):
+                self.mark = self.r.take_notice()
+            if parts[0]:
+                parts[0] = self.mark + parts[0]
 
 
 # GitHub Copilot (the chat completions format, and inline suggestions)
@@ -347,9 +396,18 @@ class Reread:
     The same two methods as ``masking.Transform``.
     """
 
-    def __init__(self, values: dict[str, str], encoding: str) -> None:
-        """Start an answer (``encoding``: empty, ``gzip`` or ``deflate``)."""
+    def __init__(
+        self, values: dict[str, str], encoding: str, kinds: dict[str, str] | None = None
+    ) -> None:
+        """Start an answer.
+
+        Args:
+            values: Placeholder to value.
+            encoding: Empty, ``gzip`` or ``deflate``.
+            kinds: Placeholder to kind, of those to name beneath the person's messages.
+        """
         self.values = values
+        self.kinds = kinds or {}
         self.decompresses = encoding in ("gzip", "deflate")
         self._inflate = (
             zlib.decompressobj(16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS)
@@ -384,6 +442,53 @@ class Reread:
         if self._long:
             return data
         try:
-            return restore(data.decode("utf-8"), self.values, escape=True).encode()
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
             return data
+        return restore(self._marked(text), self.values, escape=True).encode()
+
+    def _marked(self, text: str) -> str:
+        """The conversation, with what was hidden named beneath each message of the person.
+
+        Returns:
+            Its JSON (unchanged when nothing was hidden, or in another shape).
+        """
+        if not self.kinds or not any(t in self.kinds for t in TOKEN.findall(text)):
+            return text
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        found = False
+        for holder, key in _own_messages(data):
+            tokens = dict.fromkeys(t for t in TOKEN.findall(holder[key]) if t in self.kinds)
+            hidden = [
+                marks.Touched(self.values[t], self.kinds[t], t) for t in tokens if t in self.values
+            ]
+            holder[key] += marks.under(hidden)
+            found = found or bool(hidden)
+        return json.dumps(data) if found else text
+
+
+def _own_messages(data: Any) -> list[tuple[Any, Any]]:
+    """The texts the person wrote in a saved conversation of claude.ai or ChatGPT.
+
+    Returns:
+        Where each one is: its holder, and its key.
+    """
+    out: list[tuple[Any, Any]] = []
+    if not isinstance(data, dict):
+        return out
+    for m in data.get("chat_messages") or []:
+        if isinstance(m, dict) and m.get("sender") == "human":
+            content = m.get("content")
+            texts = [p for p in content or [] if isinstance(p, dict)] if content else []
+            out += [(h, "text") for h in (m, *texts) if isinstance(h.get("text"), str)]
+    mapping = data.get("mapping")
+    for node in mapping.values() if isinstance(mapping, dict) else ():
+        m = node.get("message") if isinstance(node, dict) else None
+        if isinstance(m, dict) and (m.get("author") or {}).get("role") == "user":
+            parts = (m.get("content") or {}).get("parts")
+            if isinstance(parts, list):
+                out += [(parts, i) for i, p in enumerate(parts) if isinstance(p, str)]
+    return out

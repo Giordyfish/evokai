@@ -7672,6 +7672,8 @@ export interface components {
             name?: string | null;
             /** Note */
             note?: string | null;
+            /** People Decide */
+            people_decide?: ("input.secrets" | "pii.model" | "input.unread" | "input.size" | "scope")[] | null;
             /** Providers */
             providers?: ("anthropic" | "openai" | "google" | "mistral" | "github" | "microsoft" | "xai" | "cursor" | "windsurf" | "amp" | "kiro")[] | null;
             security?: components["schemas"]["SecurityPolicy"] | null;
@@ -7698,7 +7700,7 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
             /** Notice */
-            notice?: ("off" | "mark" | "full") | null;
+            notice?: ("off" | "on") | null;
             supervisor?: components["schemas"]["SupervisorSettings"] | null;
         };
         /**

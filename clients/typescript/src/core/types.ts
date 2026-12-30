@@ -1035,9 +1035,18 @@ export interface DesktopProtection {
     types: string[] | null
     keep: string[]
     /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
-    notice: 'off' | 'mark' | 'full'
+    notice: 'off' | 'on'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
+  }
+  /** Whether the person is asked what to do with a message a control would stop. */
+  decide: {
+    on: boolean
+    controls: PeopleDecide[]
+    /** Without Evokai Desktop's window nobody can be asked. */
+    window: boolean
+    /** What goes as it is from now on: a placeholder, never the value, and when it was chosen (seconds). */
+    sent: Array<{ name: string; at: number }>
   }
   rules: {
     /** What holds for every tool, everything said. */
@@ -1058,6 +1067,8 @@ export interface GatewayHides {
   /** Its mode, when a model is asked about the actions. */
   supervisor?: 'monitor' | 'enforce' | null
 }
+/** The controls whose stopped messages a person can be let send. */
+export type PeopleDecide = 'input.secrets' | 'pii.model' | 'input.unread' | 'input.size' | 'scope'
 /** What a gateway decides for the computers with Evokai Desktop that join it. */
 export interface GatewayDesktop {
   /** The company's name, as people read it on their computer. */
@@ -1106,7 +1117,7 @@ export interface DesktopActivity {
   byDay: Array<DesktopCounts & { day: string }>
   byTool: Array<DesktopCounts & { tool: string; name: string }>
   hidden: Array<{ type: string; count: number }>
-  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'blocked' | 'stopped' | 'cleaned' | 'noted'; control: string | null; types: Record<string, number> }>
+  recent: Array<{ at: string; tool: string; name: string; kind: 'hidden' | 'sent' | 'blocked' | 'stopped' | 'cleaned' | 'noted'; control: string | null; types: Record<string, number>; names?: string[] }>
 }
 /** Evokai Desktop's Program page (`GET /v1/desktop/program`). */
 export interface DesktopProgram {
@@ -1712,6 +1723,8 @@ export interface Gateway {
   /** What holds for every tool of the gateway, in the words of a rule. */
   rules?: GatewayRules
   desktop?: GatewayDesktop
+  /** The controls whose stopped messages the person may send anyway, after they are asked. */
+  peopleDecide?: PeopleDecide[]
 }
 /** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
 export type DataConfirm = 'person' | 'manager' | 'none' | null

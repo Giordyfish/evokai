@@ -4,13 +4,15 @@ The window starts ``evokai desktop run --window`` and keeps its input open. Clos
 purpose or because the window died, stops the service, which puts the tools back: no process is
 left behind and no tool points at nothing. Nothing here opens a port or needs a key.
 
-To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}`` and
+To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}``,
+``{"do": "decide", "id": ..., "answer": "send" | "hide" | "stop", "always": false}`` and
 ``{"program": {...}}`` (what the window knows: start with the computer, updates). From the
 service: ``ready``, ``state`` (after every change), ``policy`` (what the company decided), ``link``,
 ``used`` (how long ago a tool was), ``ask`` (what the person chose on the Program page), ``confirm``
-(an AI program asks for something the person must confirm on the Data page; it says nothing of what)
-and ``failed``. The previous version of the service must understand this version's window (it is
-what a failed update goes back to), so messages are only ever added.
+(an AI program asks for something the person must confirm on the Data page; it says nothing of
+what), ``decide`` (a message waits for the person's answer, ``evokai.desktop.ask``), ``decided``
+(it does not wait any more) and ``failed``. The previous version of the service must understand
+this version's window (it is what a failed update goes back to), so messages are only ever added.
 """
 
 from __future__ import annotations

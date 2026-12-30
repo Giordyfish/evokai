@@ -82,8 +82,39 @@ default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the
 answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
 [Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
 
-An answer whose request had hidden data starts with a small `◈ Evokai`, once for each message you write. *Mark in the
-answers* turns it off, or into a line that says what was hidden and how many. The mark is never sent to the AI.
+**The mark** shows what Evokai touched, once for each message you write: 🔒 what it hid and the name the AI read instead,
+👀 what it only reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off,
+and it is never sent to the AI.
+
+| Where | In your message | In the answer |
+| --- | --- | --- |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath | the values put back are coloured |
+| Codex and the other tools | as you wrote it | a short list opens it |
+| Claude and ChatGPT | when you open the conversation again: a line beneath, while Evokai still knows the values | a short list opens it |
+
+In Claude Code it is a small component that Evokai writes in its own folder and names in `CLAUDE_CODE_PLUGIN_DIRS`, in the
+same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
+*Let through* and with *Quit*.
+
+### When a control stops a message
+
+If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
+*Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
+
+- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
+  it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
+  that took its place, never the value.
+- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the
+  tool adds is asked about again.
+- A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
+- With several questions about one message, the 55 seconds are for all of them.
+- *Ask me what to do*, on the *Protection* page, turns the window off: what you already chose still holds. It covers passwords, personal data, requests Evokai
+  cannot read, long texts and topics. A forbidden command, an address or a blocked tool is never asked about.
+- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. When it takes a control back, what
+  you chose about it no longer counts. Each time it gets the
+  kind of data, never the data.
+- An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
+- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped.
 
 ### Other controls and your instructions
 
