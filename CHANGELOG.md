@@ -55,6 +55,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- A computer that joined a company's gateway and sent its news twice at the same moment got an error the second time. It now
+  gets its answer, and each record is kept once.
 - Evokai Desktop on Linux: the window stayed empty until the program was quit, also when it was opened again, once the
   process that draws its page had ended. The page now comes back by itself. If it keeps ending, the window says so, with
   *Try again* and *Open in the browser*.
