@@ -74,7 +74,7 @@ async def _trace(env: Env, turn_id: str) -> dict[str, Any]:
 
 
 async def test_a_capability_is_off_until_deployment_grant_and_agent_all_say_yes(env: Env) -> None:
-    program = "r = orders_month(period='2026-10')\nr"
+    program = "r = await orders_month(period='2026-10')\nr"
     tok = await env.token()
     # The agent asks, but the application is not granted it: saving is refused.
     cur = (await env.client.get("/agent/v1/admin/agents", headers=_adm(env))).json()["items"]
@@ -119,8 +119,8 @@ async def test_the_grant_view_lists_the_whole_catalog_off_by_default(env: Env) -
 async def test_code_mode_runs_read_only_tools_as_the_user_inside_one_program(env: Env) -> None:
     await _enable(env, "code_mode")
     program = (
-        "a = orders_month(period='2026-09')\n"
-        "b = orders_month(period='2026-10')\n"
+        "a = await orders_month(period='2026-09')\n"
+        "b = await orders_month(period='2026-10')\n"
         "[a['orders'], b['orders']]"
     )
     env.script.add("function:primary", [Tool("run_code", {"code": program})], ["Due mesi."])
@@ -390,7 +390,13 @@ def test_every_harness_capability_is_in_the_catalog() -> None:
             exported.add(name)
     backends = {n for n in exported if n.endswith("Backend") or n == "BubblewrappedWorkspace"}
     # Parts of other capabilities, not something an agent turns on.
-    helpers = {"BenchmarkInstructions", "DelegationReports", "PlanModeGuard"}
+    helpers = {
+        "BenchmarkInstructions",
+        "DelegatedTask",
+        "DelegationReports",
+        "PlanModeGuard",
+        "ShellJobReports",
+    }
     assert not listed & set(NOT_OFFERED)
     listed |= {"CodeMode", "SubAgents"}  # Evokai's own subclasses: code_mode, subagents
     assert exported - backends - helpers - listed == set(NOT_OFFERED)

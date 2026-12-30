@@ -55,7 +55,7 @@ async def test_code_mode_types_a_tool_with_an_output_schema_and_reads_its_struct
 ) -> None:
     env.mcp.structured = True
     await _enable(env, "code_mode")
-    program = "r = orders_month(period='2026-10')\nr['orders'] + 1"
+    program = "r = await orders_month(period='2026-10')\nr['orders'] + 1"
     env.script.add("function:primary", [Tool("run_code", {"code": program})], ["Fatto."])
     tok = await env.token()
     ev = await env.chat(tok["token"], text="Ottobre?")

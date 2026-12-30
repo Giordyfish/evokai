@@ -2746,7 +2746,6 @@ export const en = {
   "cap.macroscope": "Runs the macroscope CLI code review and hands the findings to the agent.",
   "cap.ipython_code_mode": "Capability that gives the model a run_code tool backed by a persistent IPython kernel.",
   "cap.docker_container": "Supply a local Docker container as the run's workspace, created on first use.",
-  "cap.docker_sandbox": "Deprecated name for DockerContainer.",
   "cap.bubblewrap_workspace": "A [Workspace][pydantic_ai.workspaces.Workspace] that runs commands in a bubblewrap (bwrap) sandbox.",
   "cap.boxlite_sandbox": "Supply a BoxLite micro-VM on this machine as the run's workspace.",
   "cap.smol_sandbox": "Supply a smolvm microVM on this machine as the run's workspace.",

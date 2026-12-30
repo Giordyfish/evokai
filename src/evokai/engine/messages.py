@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import Any
 
 from pydantic_ai.messages import (
+    CompactionPart,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -192,6 +193,9 @@ def to_stored(
             continue
         blocks = result_blocks(m, ok, renamed)
         for p in m.parts:
+            if isinstance(p, CompactionPart) and p.content:
+                # What a compaction strategy left in place of older messages.
+                blocks.append({"text": f"{SUMMARY_HEADER}\n\n{p.content}", "summary": True})
             if isinstance(p, UserPromptPart):
                 attached = _file_block(p)
                 if attached is not None:

@@ -340,7 +340,7 @@ async def test_a_tool_a_rule_may_ask_for_leaves_programs_and_stays_a_normal_call
 ) -> None:
     await _enable(env, "code_mode")
     await _app_rules(env, [{"action": "orders_month", "argument": "period", "resource": "2026-10"}])
-    program = "orders_month(period='2026-09')"
+    program = "await orders_month(period='2026-09')"
     env.script.add(
         "function:primary",
         [Tool("run_code", {"code": program}, "p")],
