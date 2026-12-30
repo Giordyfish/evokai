@@ -469,6 +469,48 @@ async def test_the_door_masks_the_request_and_restores_the_answer(gate: Gate) ->
     assert row.outcome == "forwarded" and row.output_tokens == 5
 
 
+async def test_the_short_mark_comes_once_for_each_message_of_the_person(gate: Gate) -> None:
+    await gate.policy({**MASK, "gateway": {"action": "mask", "notice": "mark"}})
+    body = message(f"write to {EMAIL}")
+    said, _ = read_anthropic((await gate.send(body)).content)
+    assert said.startswith("◈ Evokai\n\n") and EMAIL in said
+    # The tool's steps bring new values: still the same message of the person.
+    for n in range(3):
+        body["messages"] += [
+            {"role": "assistant", "content": [{"type": "text", "text": said}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "t", "content": f"n{n}@example.org"}
+                ],
+            },
+        ]
+        said, _ = read_anthropic((await gate.send(body)).content)
+        assert "Evokai" not in said
+        assert f"n{n}@example.org" not in gate.up.bodies[-1].decode()
+        assert "◈" not in json.dumps(json.loads(gate.up.bodies[-1]), ensure_ascii=False)
+    body["messages"] += [
+        {"role": "assistant", "content": [{"type": "text", "text": said}]},
+        {"role": "user", "content": [{"type": "text", "text": "and to new@example.org"}]},
+    ]
+    said, _ = read_anthropic((await gate.send(body)).content)
+    assert said.startswith("◈ Evokai\n\n")
+
+
+@pytest.mark.parametrize("shape", ["messages", "input"])
+def test_the_steps_of_a_tool_belong_to_the_persons_message(shape: str) -> None:
+    asked = [{"role": "user", "content": "do it"}]
+    step: list[dict[str, Any]] = (
+        [{"role": "user", "content": [{"type": "tool_result", "content": "done"}]}]
+        if shape == "messages"
+        else [{"type": "function_call_output", "output": "done"}]
+    )
+    first = checks.turn_of({shape: asked})
+    assert first and checks.turn_of({shape: asked + step}) == first
+    assert checks.turn_of({shape: asked + step + asked}) != first  # the same words, later
+    assert not checks.turn_of({shape: step}) and not checks.turn_of({})
+
+
 @pytest.mark.parametrize("level", ["basic", "light", "strong"])
 async def test_source_code_in_a_tool_result_hides_no_word_of_the_conversation(
     gate: Gate, level: str

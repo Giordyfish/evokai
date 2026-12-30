@@ -58,7 +58,9 @@ MAX_TOKEN = 1 + 40 + 1 + LONG_HEX + 1
 _OPEN = re.compile(r"\[[A-Za-z0-9_]*")
 NOTICE_MARK = "[Evokai]"
 """How the notice begins: an assistant text that starts with it loses the notice's line."""
-_NOTICE = re.compile(r"\A\[Evokai\][^\n]*\n\n")
+LIGHT_MARK = "◈ Evokai"
+"""The short notice, alone on its line (``gateway.notice: mark``)."""
+_NOTICE = re.compile(rf"\A(?:\[Evokai\][^\n]*|{LIGHT_MARK})\n\n")
 _SEP = b"\x00"
 """Between the texts of a request scanned at once: no detector matches across it."""
 MAX_VALUES = 50_000
@@ -409,7 +411,7 @@ def strip_notice(text: str) -> str:
     Returns:
         The text (unchanged when it has no notice).
     """
-    if not text.startswith(NOTICE_MARK):
+    if not text.startswith((NOTICE_MARK, LIGHT_MARK)):
         return text
     return _NOTICE.sub("", text, count=1)
 
@@ -979,7 +981,10 @@ class ResponsesEvents:
             ci = self.carrier[1] or 0
             if isinstance(content, list) and ci < len(content) and isinstance(content[ci], dict):
                 part = content[ci]
-                if isinstance(part.get("text"), str) and not part["text"].startswith(NOTICE_MARK):
+                if isinstance(part.get("text"), str) and not part["text"].startswith((
+                    NOTICE_MARK,
+                    LIGHT_MARK,
+                )):
                     content[ci] = {**part, "text": (self.r.notice or "") + part["text"]}
         return new
 

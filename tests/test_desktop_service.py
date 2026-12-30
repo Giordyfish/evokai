@@ -176,7 +176,22 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     assert not [h for h in out.headers if "evokai" in h]
     text = r.json()["content"][0]["text"]
     assert MAIL in text and "Henry Marsh" in text
-    assert "e-mails: 1" in text and "names: 1" in text and "company" not in text
+    assert text.startswith("◈ Evokai\n\n") and "e-mails" not in text
+
+
+async def test_the_mark_in_the_answers_is_the_persons_choice(desk: Desk) -> None:
+    assert (await desk.get("/protection"))["hide"]["notice"] == "mark"
+    view = await desk.put("/hide", {"level": "light", "notice": "full"})
+    assert view["hide"]["notice"] == "full"
+    text = (await desk.ask(f"Write to {MAIL}")).json()["content"][0]["text"]
+    assert text.startswith("[Evokai] ") and "e-mails: 1" in text and "company" not in text
+    # Another choice of the page leaves it as it is.
+    view = await desk.put("/hide", {"level": "basic"})
+    assert view["hide"]["notice"] == "full"
+    await desk.put("/hide", {"level": "light", "notice": "off"})
+    text = (await desk.ask(f"Now to {MAIL}")).json()["content"][0]["text"]
+    assert MAIL in text and "Evokai" not in text
+    await desk.put("/hide", {"level": "light", "notice": "loud"}, status=400)
 
 
 async def test_block_let_through_and_protect_again(desk: Desk) -> None:

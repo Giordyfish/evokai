@@ -17,6 +17,7 @@ from evokai.api.deps import operator
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.guard.config import Notice
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -143,6 +144,8 @@ class HideChoice(BaseModel):
     keep: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=200
     )
+    notice: Notice | None = None
+    """How an answer says that something was hidden; null: as it is now."""
 
 
 @router.put("/hide")
@@ -152,7 +155,9 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(body.level, secrets=body.secrets, types=body.types, keep=body.keep)
+    await desk.hide(
+        body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
+    )
     return await desk.view()
 
 

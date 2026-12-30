@@ -22,6 +22,7 @@ confirmations do not apply to a gateway.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,7 +31,7 @@ from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.masking import Plan, content_strings
-from evokai.guard.config import Effective
+from evokai.guard.config import Effective, Notice
 from evokai.guard.pii import PII_TYPES
 
 log = logging.getLogger("evokai.gateway")
@@ -85,6 +86,10 @@ class Checked:
     fingerprint: str = ""
     """What the controls looked at (the new text's digest, or the model): a tool that sends the
     same refused request again (Claude Code retries a 400 a few times) records its events once."""
+    turn: str = ""
+    """The person's last message, as a digest: the tool's steps that follow it share it."""
+    notice: Notice = "full"
+    """How the answer says that values were masked (``gateway.notice``)."""
     mask: Plan | None = None
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
@@ -144,6 +149,34 @@ def new_parts(body: dict[str, Any], provider: str) -> list[str]:
             for s in _strings(m.get("content"))
         ]
     return openai_new_parts(body)
+
+
+def turn_of(body: dict[str, Any]) -> str:
+    """The person's last message in a request, whose tool results are later steps of it.
+
+    Returns:
+        A digest of the message and its place, or an empty text when there is none.
+    """
+    rows = body.get("messages")
+    key = "content"
+    if not isinstance(rows, list):
+        rows = body.get("input")
+        if isinstance(rows, str):
+            rows = [{"role": "user", key: rows}]
+        elif not isinstance(rows, list):
+            return ""
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        said = row.get(key)
+        if isinstance(said, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in said
+        ):
+            continue
+        text = "\n".join(_strings(said))
+        return hashlib.sha256(f"{i}:{text}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
+    return ""
 
 
 def anthropic_new_text(body: dict[str, Any]) -> str:

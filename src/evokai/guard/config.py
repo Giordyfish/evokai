@@ -42,6 +42,8 @@ ClassifierChoice = Literal[
     "custom",
 ]
 """What ``injection.classifier`` may say (see ``evokai.guard.classifiers``)."""
+Notice = Literal["off", "mark", "full"]
+"""What ``gateway.notice`` may say."""
 MODES: tuple[Mode, ...] = ("off", "monitor", "enforce")
 RANK: dict[str, int] = {m: i for i, m in enumerate(MODES)}
 """off < monitor < enforce: the order a system policy's minimum compares modes in."""
@@ -497,6 +499,10 @@ class GatewaySettings(BaseModel):
     """``refuse`` the request (the default), or ``mask``: the request goes on with each value
     replaced by a placeholder that is stable for the person, and the real values are put back in
     the answer (``evokai.gateway.masking``)."""
+    notice: Notice | None = None
+    """How an answer says that values were masked: not at all, with a short mark once for each
+    message of the person, or with a line that says what and how many. Not set: ``full``, and
+    ``mark`` on a computer of one person (Evokai Desktop)."""
 
 
 class SecurityPolicy(BaseModel):

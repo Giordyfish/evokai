@@ -3414,6 +3414,22 @@
               }
             ],
             "title": "Action"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "mark",
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
           }
         },
         "title": "GatewaySettings",

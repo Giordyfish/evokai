@@ -1023,6 +1023,8 @@ export interface DesktopProtection {
     secrets: boolean
     types: string[] | null
     keep: string[]
+    /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
+    notice: 'off' | 'mark' | 'full'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }

@@ -7694,6 +7694,8 @@ export interface components {
         GatewaySettings: {
             /** Action */
             action?: ("refuse" | "mask") | null;
+            /** Notice */
+            notice?: ("off" | "mark" | "full") | null;
         };
         /**
          * GdprAnswers

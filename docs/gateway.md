@@ -225,6 +225,8 @@ gets the real value. The provider never sees it.
   that has carries it). The line is taken out of the history on the next request, so the model never reads it and
   the cached prefix is not disturbed. A security event per control records it in the console (action `tokenized`,
   mode `enforce`, the kinds and counts, no values). A gateway may change the text (`proxy_messages`, key `masked`).
+  `gateway.notice` in the policy chooses how the answer says it: `full` (this line, the default), `mark` (only
+  `◈ Evokai`, once for each message of the person, however many steps the tool takes) or `off`.
 - **What it costs.** Measured on a workstation with Claude Code-like bodies: the whole-body masking adds about 2 ms
   on 127 KB, 8 ms on 528 KB without values, 13 ms on 532 KB holding 666 values and 24 ms on 1 MB holding 1,160 (the
   same RE2 detectors as the checks, linear in the text, one scan of every string of the request at once).

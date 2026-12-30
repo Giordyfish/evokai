@@ -61,6 +61,9 @@ default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the
 answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
 [Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
 
+An answer whose request had hidden data starts with a small `◈ Evokai`, once for each message you write. *Mark in the
+answers* turns it off, or into a line that says what was hidden and how many. The mark is never sent to the AI.
+
 ### Claude, ChatGPT and GitHub Copilot
 
 The chat apps and sites cannot be pointed at another address, so protecting them is a separate switch, off until you
