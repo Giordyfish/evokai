@@ -19,6 +19,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import random
 import secrets
 import sys
@@ -662,7 +663,7 @@ class Company:
             self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
-        failed, sent, asked = 0, 0.0, 0
+        failed, sent, asked = 0, -math.inf, 0
         self._cut = 0
         while self.rules is not None:
             every = _seconds(self.rules.get("every"), PULSE_SECONDS, 60, 3600)

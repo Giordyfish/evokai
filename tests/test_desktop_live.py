@@ -8,6 +8,7 @@ import plistlib
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -203,6 +204,8 @@ async def test_a_proxy_that_cuts_the_open_request_is_noticed(
     monkeypatch.setattr(company.Company, "pulse", pulse)
     monkeypatch.setattr(company.Company, "wait", wait)
     monkeypatch.setattr(company.asyncio, "sleep", sleep)
+    # A computer just turned on: its clock starts from zero, and the server is still asked first.
+    monkeypatch.setattr(company, "time", SimpleNamespace(monotonic=lambda: 10.0))
     co.state = {"rules": {"every": 300, "wait": 25}}
     await co._loop()
     assert did == ["pulse", "wait"] * 3 + ["pulse"]
