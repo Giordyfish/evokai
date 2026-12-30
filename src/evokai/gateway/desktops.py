@@ -155,12 +155,17 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
 
     Returns:
         company, group, person, contact, locale, every (seconds), wait (seconds a request may
-        wait for a change), desktop (what the company decides there), system and gateway (their
+        wait for a change), desktop (what the company decides there), updates (``person`` or
+        ``company``: who decides the program's version), system and gateway (their
         policies), settings, models, own (the person's rules), and revision (which rules these
         are).
     """
     settings = gw.gateway or {}
     sp = policies.system()
+    decided = rules.of_desktops(settings).model_dump()
+    by_person = decided["version"] == "person"
+    if by_person:  # up to 0.22 a computer refuses all the rules at a word it does not know
+        decided["version"] = "latest"
     said = {
         "company": company(svc, gw),
         "group": gw.name,
@@ -169,7 +174,8 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "locale": locale_of(gw),
         "every": PULSE_SECONDS,
         "wait": WAIT_SECONDS,
-        "desktop": rules.of_desktops(settings).model_dump(),
+        "desktop": decided,
+        "updates": "person" if by_person else "company",
         "system": {
             "security": sp.security.stored() if sp.security else None,
             "data_protection": sp.data_protection.stored() if sp.data_protection else None,

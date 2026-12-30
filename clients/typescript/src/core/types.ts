@@ -1065,7 +1065,7 @@ export interface GatewayDesktop {
   /** People may pause the protection, or let a tool through. */
   pause: boolean
   chats: 'choice' | 'on' | 'off'
-  /** `latest`, `hold`, or a version. */
+  /** `person` (each one decides), `latest`, `hold`, or a version. */
   version: string
 }
 /** The company this computer follows. */

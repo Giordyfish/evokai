@@ -805,6 +805,7 @@ textarea.in.corr-json{min-height:96px}
 .tour-invite b{font-weight:600}
 .tour-invite p{margin:2px 0 0;font-size:13px;color:var(--mu)}
 .tour-invite .x{display:flex;gap:8px;flex:none}
+.dkup label{display:flex;gap:8px;align-items:center;width:fit-content;margin-top:8px;font-size:13px;cursor:pointer}.dkup .bar{margin-top:8px}
 [data-tour]{scroll-margin:72px 0 24px}
 .tour{position:fixed;inset:0;z-index:75;--tour-dim:rgba(22,14,52,.6)}
 :root[data-theme=dark] .tour{--tour-dim:rgba(0,0,0,.68)}

@@ -31,7 +31,7 @@ import { NotFound } from './pages/NotFound'
 import { General } from './pages/General'
 import { Defaults } from './pages/Defaults'
 import { DesktopDataPage } from './pages/DataDoor'
-import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage } from './pages/Desktop'
+import { DesktopActivityPage, DesktopAgentsOff, DesktopProgramPage, DesktopProtectionPage, UpdateNotice } from './pages/Desktop'
 import { Overview } from './pages/Overview'
 import { Permissions } from './pages/Permissions'
 import { Evals } from './pages/Evals'
@@ -455,6 +455,7 @@ export function Shell({ route }: { route: Route }) {
           <div class={sub ? 'withsub' : 'nosub'}>
             {sub}
             <main class={`enter ${ws === 'no' ? 'page' : 'ws'} ${readOnly ? 'ro' : ''}`} key={key}>
+              {c.me.desktop && route.view !== 'program' ? <UpdateNotice /> : null}
               {c.me.desktop && !appsOn ? null : <TourInvite />}
               {readOnly ? (
                 <p class="hint rob" role="status">

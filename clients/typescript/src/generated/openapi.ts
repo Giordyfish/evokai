@@ -7480,7 +7480,7 @@ export interface components {
             pause?: boolean;
             /**
              * Version
-             * @default latest
+             * @default person
              */
             version?: string;
         };

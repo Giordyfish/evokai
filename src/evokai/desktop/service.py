@@ -292,11 +292,12 @@ class Desktop:
                     log.warning("tool_failed", extra={"tool": tool.id, "error": type(e).__name__})
             await self._apply_chats(state, paused=paused, gw=gw)
         self._wake_at(state.get("paused_until"))
-        said = self.company.rules
+        said, version = self.company.rules, self.company.desktop.version
+        decided = said is not None and version != "person"
         self.window.say(
             "policy",
-            company=said["company"] if said else None,
-            version=self.company.desktop.version if said else None,
+            company=said["company"] if said and decided else None,
+            version=version if decided else None,
         )
         now = await self.protecting()
         self.window.say(

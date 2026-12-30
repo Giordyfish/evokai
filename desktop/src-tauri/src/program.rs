@@ -318,6 +318,7 @@ pub fn asked(app: &AppHandle, m: &Value) {
         let program = app.state::<Program>();
         let mut inner = program.lock();
         inner.remembered.updates = updates.to_owned();
+        inner.remembered.chose = true;
         let home = inner.home.clone();
         inner.remembered.write(&home);
     }

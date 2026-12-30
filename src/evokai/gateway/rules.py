@@ -137,8 +137,11 @@ class DesktopRules(BaseModel):
     """People may pause the protection, or let a tool through."""
     chats: Literal["choice", "on", "off"] = "choice"
     """The chat apps: the person chooses, always read, or never."""
-    version: str = Field(default="latest", pattern=r"^(latest|hold|\d{1,4}\.\d{1,4}\.\d{1,4})$")
-    """The version they install: the newest, none (``hold``: they stay as they are), or this."""
+    version: str = Field(
+        default="person", pattern=r"^(person|latest|hold|\d{1,4}\.\d{1,4}\.\d{1,4})$"
+    )
+    """Who decides the version: each person, or the company: the newest by itself (``latest``), none
+    (``hold``: they stay as they are), or this one."""
 
 
 def _of(raw: Any, kind: type[Rules]) -> Rules:

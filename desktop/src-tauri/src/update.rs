@@ -172,7 +172,7 @@ pub async fn watch(app: AppHandle) {
                 }
                 if !auto && asked_about != version {
                     asked_about.clone_from(&version);
-                    let body = t("Version {v} is ready. Open Evokai to update.", "È pronta la versione {v}. Apri Evokai per aggiornare.");
+                    let body = t("Version {v} is out. Open Evokai to decide.", "È uscita la versione {v}. Apri Evokai per decidere.");
                     notify(&app, &body.replace("{v}", &version));
                 }
                 wait(60).await;

@@ -194,13 +194,13 @@ export function ToolRules({ g, reload }: { g: Gateway; reload: () => Promise<voi
 /** What the gateway decides for the computers that join it. */
 export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
   const isOwner = g.role === 'owner'
-  const saved: GatewayDesktop = g.desktop ?? { company: '', pause: true, chats: 'choice', version: 'latest' }
+  const saved: GatewayDesktop = g.desktop ?? { company: '', pause: true, chats: 'choice', version: 'person' }
   const [d, setD] = useState(saved)
   const [own, setOwn] = useState(/^\d/.test(saved.version) ? saved.version : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const changed = isOwner && differs(d, saved)
-  const kind = d.version === 'latest' || d.version === 'hold' ? d.version : 'this'
+  const kind = d.version === 'person' || d.version === 'latest' || d.version === 'hold' ? d.version : 'this'
   const bad = kind === 'this' && !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(d.version)
   const save = async (e?: Event): Promise<boolean> => {
     if (bad) return false
@@ -248,11 +248,11 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
         <Field label={t('gwr.version')} hint={t(`gwr.version.d.${kind}`)} error={bad ? t('gwr.versionBad') : null}>
           <div class="gwrver">
             <Seg
-              options={['latest', 'hold', 'this'] as const}
+              options={['person', 'latest', 'hold', 'this'] as const}
               value={kind}
               disabled={!isOwner}
               label={t('gwr.version')}
-              labels={{ latest: t('gwr.version.latest'), hold: t('gwr.version.hold'), this: t('gwr.version.this') }}
+              labels={{ person: t('gwr.version.person'), latest: t('gwr.version.latest'), hold: t('gwr.version.hold'), this: t('gwr.version.this') }}
               onChange={(v) => setD({ ...d, version: v === 'this' ? own : v })}
             />
             {kind === 'this' ? (
