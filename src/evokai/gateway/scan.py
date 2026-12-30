@@ -30,7 +30,7 @@ from functools import cache
 
 import re2
 
-from evokai.guard import pii
+from evokai.guard import pii, source
 from evokai.guard import secrets as guard_secrets
 from evokai.guard.written import Reading, Span, escaped, gather
 
@@ -76,11 +76,34 @@ def find_secrets(text: str, known: tuple[str, ...] = ()) -> list[str]:
 def _secrets(data: bytes, known: tuple[str, ...]) -> list[str]:
     out: list[str] = []
     for rule, pattern in SECRET_RULES:
-        out.extend(rule for _ in _iter(pattern, data))
+        out.extend(rule for _ in _secret(rule, pattern, data))
     out.extend(
         "deployment_secret" for secret in known if len(secret) >= 12 and secret.encode() in data
     )
     return out
+
+
+def _secret(rule: str, pattern: re2._Regexp, data: bytes) -> Iterator[tuple[int, int]]:
+    """Every match of a rule, but a value that is source code (:func:`evokai.guard.source.is_code`).
+
+    Yields:
+        (start, end) byte offsets.
+    """
+    if rule != guard_secrets.ASSIGNED:
+        yield from _iter(pattern, data)
+        return
+    pos = 0
+    while m := pattern.search(data, pos):
+        start, end = m.span()
+        value = m.start(1)
+        # What tells is ASCII and close by: a character for each byte keeps the positions.
+        near = max(0, value - source.LONGEST)
+        around = data[near : value + 2 * source.LONGEST + 2].decode("latin-1")
+        if source.is_code(around, value - near):
+            pos = value
+            continue
+        yield start, end
+        pos = end
 
 
 def _iter(pattern: re2._Regexp, data: bytes) -> Iterator[tuple[int, int]]:
@@ -531,7 +554,7 @@ def _spans(
     found: list[tuple[int, int, str]] = []
     if secrets:
         for rule, pattern in SECRET_RULES:
-            found += [(a, b, rule) for a, b in _iter(pattern, data)]
+            found += [(a, b, rule) for a, b in _secret(rule, pattern, data)]
         for secret in known:
             if len(secret) < 12:
                 continue
