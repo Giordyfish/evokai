@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
 ### Added
 
 - Evokai now sits in the middle of every main AI app: Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and

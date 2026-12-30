@@ -1,6 +1,6 @@
 [project]
 name = "evokai"
-version = "0.22.0"
+version = "0.23.0"
 description = "Agents runtime: any model provider, MCP tools, skills and voice sessions"
 authors = [
     { name = "Giordano Pescetelli", email = "giordano.pescetelli@gmail.com" }
@@ -17,7 +17,7 @@ dependencies = [
     "fastapi>=0.169.0",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.5,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
+    "fastmcp>=4.2.11,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
     "httpx2>=2.18.2",
