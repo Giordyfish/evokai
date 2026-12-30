@@ -69,8 +69,11 @@ impl Program {
     }
 }
 
+/// What the program is called wherever the system shows it.
+pub const NAME: &str = "Evokai Desktop";
+
 pub fn notify(app: &AppHandle, body: &str) {
-    let _ = app.notification().builder().title("Evokai").body(body).show();
+    let _ = app.notification().builder().title(NAME).body(body).show();
 }
 
 pub fn engine_say(app: &AppHandle, message: &Value) {
