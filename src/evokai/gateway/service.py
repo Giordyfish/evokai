@@ -52,6 +52,8 @@ EVENT_ONCE_SECONDS = 300
 """A refused request sent again within this time (a tool's retries) records no new event."""
 USED_TTL = 30
 """Seconds a process trusts its sum of a person's tokens (token caps)."""
+TURN_SECONDS = 6 * 3600
+"""How long the answers to one message of the person share one short mark."""
 OWED_TTL = 900
 MAX_PENDING_WRITES = 5_000
 """Records being written off the request's path at most at once: past it a new one is dropped (and
@@ -347,21 +349,32 @@ class GatewayService:
 
         The notice goes with the answer to a request whose new text held values to mask (once per
         same request: a tool's retries get it once), or with the next answer that has text when
-        the last one had none (``OWED_TTL``).
+        the last one had none (``OWED_TTL``). The short mark goes once for each message of the
+        person, however many steps the tool takes to answer it; ``off`` sends nothing.
 
         Returns:
             The restore.
         """
         notice = None
-        once = f"gw:mask-notice:{person.key_id}:{found.fingerprint}"
+        if found.notice == "off":
+            self._owed.pop(person.key_id)
+            return masking.Restore(masked.values)
+        light = found.notice == "mark"
+        about = (light and found.turn) or found.fingerprint
+        once = f"gw:mask-notice:{person.key_id}:{about}"
         if (
             found.masked_new
             and masked.counts
-            and await self.svc.shared.set_once(once, "1", EVENT_ONCE_SECONDS)
+            and await self.svc.shared.set_once(
+                once, "1", TURN_SECONDS if light else EVENT_ONCE_SECONDS
+            )
         ):
-            texts = Texts(gw)
-            items = texts.items(masked.counts)
-            notice = masking.notice_line(texts.get("masked", items=items))
+            if light:
+                notice = f"{masking.LIGHT_MARK}\n\n"
+            else:
+                texts = Texts(gw)
+                items = texts.items(masked.counts)
+                notice = masking.notice_line(texts.get("masked", items=items))
         elif owed := self._owed.get(person.key_id):
             notice = owed
         if notice:
@@ -546,6 +559,8 @@ class GatewayService:
                 reasons=[r.view() for r in verdict.reasons],
             )
         policy = rules.policy(self.svc.guard, gw, person, tool)
+        said = policy.settings.gateway.notice if policy.settings.gateway else None
+        out.notice = said or ("mark" if settings.get("personal") else "full")
         if mask:
             out.mask = checks.mask_plan(
                 policy,
@@ -571,6 +586,7 @@ class GatewayService:
         if text is None:
             text = "\n".join(parts)
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+        out.turn = checks.turn_of(body)
         personal = None
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)

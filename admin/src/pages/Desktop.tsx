@@ -22,6 +22,7 @@ import { KeptWords, typeName as personalName } from './PersonalData'
 const PATH = '/v1/desktop'
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
+const NOTICES = ['off', 'mark', 'full'] as const
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
 type Tool = DesktopProtection['tools'][number]
 type Hide = DesktopProtection['hide']
@@ -264,7 +265,7 @@ function ToolRow({ tool, bare, by, choices, paused, busy, onChoice }: { tool: To
 
 function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
-  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep }
+  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep, notice: hide.notice }
   const save = (patch: Partial<typeof now>) => void put({ ...now, ...patch })
   const m = hide.model
   const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
@@ -329,6 +330,9 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
         </>
       ) : null}
+      <Field label={t('dk.notice')} hint={t(`dk.notice.d.${hide.notice}`)}>
+        <Seg options={NOTICES} value={hide.notice} disabled={busy} label={t('dk.notice')} labels={{ off: t('dk.notice.off'), mark: t('dk.notice.mark'), full: t('dk.notice.full') }} onChange={(notice) => save({ notice })} />
+      </Field>
     </Panel>
   )
 }

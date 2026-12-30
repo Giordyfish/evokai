@@ -37,7 +37,7 @@ from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
-from evokai.guard.config import GatewaySettings
+from evokai.guard.config import GatewaySettings, Notice
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.version import __version__
 
@@ -500,11 +500,12 @@ class Desktop:
         secrets: bool,
         types: list[str] | None,
         keep: list[str],
+        notice: Notice | None = None,
     ) -> None:
         """Choose what the tools' requests hide from the AI provider.
 
         ``strong`` starts the download of the local model when it is missing; until it is there
-        the ``light`` level applies.
+        the ``light`` level applies. ``notice`` is how an answer says it; left out, it stays.
 
         Raises:
             BadRequest: A type that does not exist.
@@ -531,7 +532,11 @@ class Desktop:
                 "input.secrets": "enforce" if secrets else "off",
                 "pii.model": "off" if level == "off" else "enforce",
             },
-            "gateway": {"action": "mask"},
+            "gateway": {
+                **(current.get("gateway") or {}),
+                "action": "mask",
+                **({"notice": notice} if notice else {}),
+            },
             "pii": {**(current.get("pii") or {}), "model": {**kept, **model}},
         }
         try:
@@ -630,7 +635,7 @@ class Desktop:
 
         Returns:
             level (what the person asked for), active (what applies until the model is there),
-            secrets, types, keep, model (state of the download).
+            secrets, types, keep, notice, model (state of the download).
         """
         gw = await self._gateway()
         policy = SecurityPolicy.model_validate(gw.security or {})
@@ -646,6 +651,7 @@ class Desktop:
             "active": active,
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
+            "notice": (policy.gateway.notice if policy.gateway else None) or "mark",
             "keep": list((model.keep if model else None) or []),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}

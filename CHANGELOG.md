@@ -10,6 +10,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Changed
 
+- Evokai Desktop: an answer whose request had hidden data starts with a small `◈ Evokai`, once for each message, instead of
+  a long line at every step. *Protection, Mark in the answers* brings the line back or takes the mark away. On a server
+  nothing changes; `gateway.notice` in a gateway's policy chooses (`off`, `mark`, `full`).
 - Evokai Desktop: the Mac's installer joins a release when it is ready, and nobody else waits for it. Until then a Mac says
   it is up to date, and the terminal command says that the file is not ready yet.
 
