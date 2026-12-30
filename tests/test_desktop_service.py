@@ -432,3 +432,51 @@ def test_the_key_is_given_only_to_this_persons_service(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
     assert got == [None]
+
+
+# The other controls
+
+
+async def test_controls_and_instructions_for_every_tool_or_for_one(desk: Desk) -> None:
+    view = await desk.get("/protection")
+    every = view["rules"]["all"]
+    assert set(every["controls"].values()) == {"off", "monitor"}
+    assert every["controls"]["tools.policy"] == every["controls"]["scope"] == "off"
+    assert view["rules"]["tools"]["codex"] == {}
+
+    view = await desk.put(
+        "/rules/all",
+        {
+            "controls": {"tools.policy": "monitor", "scope": "enforce"},
+            "commands": [" *.env ", "", "*.env", "git push --force*"],
+            "topics": ["project falcon"],
+            "instructions": "Answer briefly.",
+        },
+    )
+    assert view["rules"]["all"]["commands"] == ["*.env", "git push --force*"]
+    assert view["hide"]["level"] == "light", "what is hidden has not changed"
+    await desk.ask("hello")
+    assert b"Answer briefly." in desk.sent[-1].content
+    refused = await desk.ask("tell me about Project Falcon")
+    assert refused.status_code == 451
+
+    own = {"controls": {"scope": "off"}, "instructions": "", "level": "off"}
+    view = await desk.put("/rules/claude_code", own)
+    assert view["rules"]["tools"]["claude_code"] == own
+    assert (await desk.ask(f"project falcon, {MAIL}")).status_code == 200
+    assert b"Answer briefly." not in desk.sent[-1].content
+    assert MAIL.encode() in desk.sent[-1].content
+    # What is left out goes back to what holds for every tool.
+    view = await desk.put("/rules/claude_code", {"instructions": "In French."})
+    assert view["rules"]["tools"]["claude_code"] == {"instructions": "In French."}
+    assert (await desk.ask("project falcon")).status_code == 451
+    await desk.ask(f"hello {MAIL}")
+    assert b"In French." in desk.sent[-1].content and MAIL.encode() not in desk.sent[-1].content
+    assert (await desk.put("/rules/claude_code", {}))["rules"]["tools"]["claude_code"] == {}
+
+
+async def test_a_rule_that_cannot_hold_is_refused(desk: Desk) -> None:
+    assert (await desk.put("/rules/nothing", {}, 400))["error"] == "unknown_tool"
+    assert (await desk.put("/rules/codex", {"level": "strong"}, 400))["error"] == "model_missing"
+    for body in ({"controls": {"memory.write": "enforce"}}, {"controls": {"scope": "maybe"}}):
+        await desk.put("/rules/all", body, 400)

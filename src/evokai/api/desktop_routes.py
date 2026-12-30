@@ -17,6 +17,7 @@ from evokai.api.deps import operator
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice
 from evokai.version import __version__
 
@@ -158,6 +159,19 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     await desk.hide(
         body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
     )
+    return await desk.view()
+
+
+@router.put("/rules/{scope}")
+async def choose_rules(scope: str, body: Rules, desk: Desk) -> dict[str, Any]:
+    """Choose the other controls and the instructions of every tool (``all``) or of one.
+
+    For one tool, what is left out goes back to what holds for every tool.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.rule(scope, body)
     return await desk.view()
 
 

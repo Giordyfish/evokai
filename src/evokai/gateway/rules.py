@@ -2,24 +2,44 @@
 
 The same rules at every step, the nearest first: the person's, the tool's, the gateway's (its
 group of people), then the system policy's defaults. A rule names little: whether personal data is
-hidden and how much is looked for, whether secrets are, whether the tool may be used, the token
-caps. The system policy's minimums and what it or the gateway locks hold whatever a rule says
+hidden and how much is looked for, whether secrets are, the other controls and their lists, the
+instructions added to every conversation, whether the tool may be used, the token caps. The system
+policy's minimums and what it or the gateway locks hold whatever a rule says
 (``evokai.guard.config.resolve``).
 """
 
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from evokai.gateway.actions import AGENT_CONTROLS, mode_of
 from evokai.gateway.tools import TOOLS, ToolId
-from evokai.guard.config import Effective
+from evokai.guard.config import Effective, Mode, merge
 
 Hide = Literal["off", "basic", "light", "strong"]
+RULED = ("input.size", "scope", "abuse.rate", *AGENT_CONTROLS)
+"""The controls a rule can set, besides personal data and secrets."""
 SHARED = "data"
 """The gateway's setting with what it shares with people's AI apps (``evokai.data_door``)."""
+
+
+def _ruled(control: str) -> str:
+    if control not in RULED:
+        raise ValueError(f"not a control of a gateway: {control}")
+    return control
+
+
+def _lines(rows: list[str]) -> list[str]:
+    return list(dict.fromkeys(x for r in rows if (x := r.strip())))
+
+
+Control = Annotated[str, AfterValidator(_ruled)]
+Lines = Annotated[
+    list[Annotated[str, Field(max_length=300)]], Field(max_length=200), AfterValidator(_lines)
+]
 
 
 class Rules(BaseModel):
@@ -30,12 +50,28 @@ class Rules(BaseModel):
     """Personal data: ``off``, or hidden at a level of ``pii.model.level``."""
     secrets: bool | None = None
     """Passwords and access keys: hidden or not."""
+    controls: dict[Control, Mode] | None = None
+    """The mode of each other control a gateway applies."""
+    topics: Lines | None = None
+    """Topics a request may not mention (``scope``)."""
+    commands: Lines | None = None
+    """Commands and files a tool may not run or touch (``tools.policy``)."""
+    hosts: Lines | None = None
+    """The only addresses a tool's actions may reach (``tools.egress``)."""
+    links: Lines | None = None
+    """The sites the links of an answer may point to (``output.links``)."""
+    max_chars: int | None = Field(default=None, ge=1, le=1_000_000)
+    """The new text of one request (``input.size``)."""
+    requests_per_minute: int | None = Field(default=None, ge=1, le=100_000)
+    """Per person (``abuse.rate``)."""
+    instructions: str | None = Field(default=None, max_length=8000)
+    """What the model is told in every conversation."""
 
     def security(self) -> dict[str, Any]:
         """The rules as a security policy's part.
 
         Returns:
-            ``modes`` and ``pii``, only what is set.
+            ``modes`` and the settings, only what is set.
         """
         modes: dict[str, str] = {}
         out: dict[str, Any] = {}
@@ -45,6 +81,18 @@ class Rules(BaseModel):
             modes["pii.model"] = "off" if self.level == "off" else "enforce"
             if self.level != "off":
                 out["pii"] = {"model": {"level": self.level}}
+        modes.update(self.controls or {})
+        for group, key, value in (
+            ("scope", "deny", self.topics),
+            ("tools", "commands", self.commands),
+            ("tools", "egress_allow", self.hosts),
+            ("links", "allow", self.links),
+            ("input", "max_chars", self.max_chars),
+            ("abuse", "requests_per_minute", self.requests_per_minute),
+            ("gateway", "instructions", self.instructions),
+        ):
+            if value is not None:
+                out.setdefault(group, {})[key] = value
         return {**out, "modes": modes} if modes else out
 
     def stored(self) -> dict[str, Any]:
@@ -53,7 +101,7 @@ class Rules(BaseModel):
         Returns:
             Only what is set.
         """
-        return self.model_dump(exclude_none=True)
+        return {k: v for k, v in self.model_dump(exclude_none=True).items() if v != {}}
 
 
 class PersonRules(Rules):
@@ -185,12 +233,8 @@ def policy(
         said.security(),
         of_person(getattr(person, "rules", None)).security(),
     ):
-        over = {
-            **over,
-            **part,
-            "modes": {**(over.get("modes") or {}), **(part.get("modes") or {})},
-        }
-    if not over.get("modes"):
+        over = merge(over, part)
+    if not over:
         return guard.policy(gw)
     return guard.policy(gw, SimpleNamespace(security=over))
 
@@ -212,7 +256,7 @@ def shown(p: Effective) -> dict[str, Any]:
     """What a policy hides, in the words of a rule.
 
     Returns:
-        level, secrets, action (``mask`` or ``refuse``).
+        level, secrets, action (``mask`` or ``refuse``), controls (the others that are on).
     """
     model = p.settings.pii.model if p.settings.pii else None
     level = (model.level if model else None) or "basic"
@@ -221,4 +265,39 @@ def shown(p: Effective) -> dict[str, Any]:
         "level": level if p.enforced("pii.model") else "off",
         "secrets": p.enforced("input.secrets"),
         "action": action or "refuse",
+        "controls": {c: mode for c in RULED if (mode := applied(p, c)) != "off"},
+    }
+
+
+def applied(p: Effective, control: str) -> Mode:
+    """How a gateway applies a control.
+
+    Returns:
+        Its mode.
+    """
+    if control in AGENT_CONTROLS:
+        return mode_of(p, control)
+    idle = control == "scope" and not (p.settings.scope and p.settings.scope.deny)
+    return "off" if idle and p.sources.get(control) == "default" else p.mode(control)
+
+
+def full(p: Effective) -> dict[str, Any]:
+    """A policy in the words of a rule, everything said.
+
+    Returns:
+        The fields of :class:`Rules`.
+    """
+    s = p.settings
+    hides = shown(p)
+    return {
+        "level": hides["level"],
+        "secrets": hides["secrets"],
+        "controls": {c: applied(p, c) for c in RULED},
+        "topics": list((s.scope.deny if s.scope else None) or []),
+        "commands": list((s.tools.commands if s.tools else None) or []),
+        "hosts": list((s.tools.egress_allow if s.tools else None) or []),
+        "links": list((s.links.allow if s.links else None) or []),
+        "max_chars": s.input.max_chars if s.input else None,
+        "requests_per_minute": s.abuse.requests_per_minute if s.abuse else None,
+        "instructions": (s.gateway.instructions if s.gateway else None) or "",
     }

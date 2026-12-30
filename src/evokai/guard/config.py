@@ -260,7 +260,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "output.links": ("links",),
     "scope": ("scope", "untrusted"),
     "memory.write": ("pii",),
-    "tools.policy": ("tools.allow", "tools.deny", "tools.confirm"),
+    "tools.policy": ("tools.allow", "tools.deny", "tools.confirm", "tools.commands"),
     "tools.args": (),
     "tools.rate": ("tools.rate_per_minute",),
     "tools.egress": ("tools.egress_allow", "tools.egress_tools"),
@@ -611,11 +611,16 @@ def parse(raw: dict[str, Any] | SecurityPolicy | None) -> SecurityPolicy:
     return SecurityPolicy.model_validate(raw or {})
 
 
-def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+def merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """Settings with others over them, group by group.
+
+    Returns:
+        A new dictionary.
+    """
     out = dict(base)
     for k, v in over.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict) and k != "rate_per_minute":
-            out[k] = _merge(out[k], v)
+            out[k] = merge(out[k], v)
         else:
             out[k] = v
     return out
@@ -741,6 +746,7 @@ def _within(covers: Callable[[str, str], bool]) -> Callable[[Any, Any], Any]:
 _TIGHTEN: dict[str, Callable[[Any, Any], Any]] = {
     # Deny and confirm lists add up.
     "tools.deny": _joined,
+    "tools.commands": _joined,
     "tools.confirm": _joined,
     "scope.deny": _joined,
     # An allow list may only get narrower.
@@ -813,7 +819,7 @@ def settings_above(system: dict[str, Any] | SecurityPolicy | None = None) -> dic
     """
     not_settings = {"mode", "modes", "locked"}
     given = parse(system).model_dump(exclude_none=True, exclude=not_settings)
-    merged = _merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), given)
+    merged = merge(DEFAULT_SETTINGS.model_dump(exclude_none=True), given)
     settings = SecurityPolicy.model_validate(merged).model_dump(mode="json", exclude=not_settings)
     sources = {f"{group}.{key}": "system" for group, values in given.items() for key in values}
     return {"settings": settings, "sources": sources}
@@ -844,14 +850,14 @@ def resolve(
     """
     a, g, sp = parse(app), parse(agent), parse(system)
     not_settings = {"mode", "modes", "locked"}
-    base = _merge(
+    base = merge(
         DEFAULT_SETTINGS.model_dump(exclude_none=True),
         sp.model_dump(exclude_none=True, exclude=not_settings),
     )
-    inherited = _merge(base, a.model_dump(exclude_none=True, exclude=not_settings))
+    inherited = merge(base, a.model_dump(exclude_none=True, exclude=not_settings))
     locked = locks(sp, a)
     own, held = _held(inherited, g.model_dump(exclude_none=True, exclude=not_settings), locked)
-    settings = SecurityPolicy.model_validate(_merge(inherited, own))
+    settings = SecurityPolicy.model_validate(merge(inherited, own))
     low = {} if disabled else floors(sp)
     modes: dict[str, Mode] = {}
     sources: dict[str, PolicySource] = {}

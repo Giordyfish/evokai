@@ -37,8 +37,13 @@ def rules(**more: Any) -> dict[str, Any]:
         "system": {"security": None, "data_protection": None},
         "gateway": {
             "security": {
-                "modes": {"input.secrets": "enforce", "pii.model": "off"},
-                "gateway": {"action": "refuse"},
+                "modes": {
+                    "input.secrets": "enforce",
+                    "pii.model": "off",
+                    "tools.policy": "enforce",
+                },
+                "gateway": {"action": "refuse", "instructions": "Answer briefly."},
+                "tools": {"commands": ["*.env"]},
             },
             "data_protection": None,
         },
@@ -117,7 +122,9 @@ async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acm
         "level": "off",
         "secrets": True,
         "action": "refuse",
+        "controls": {"input.size": "monitor", "abuse.rate": "monitor", "tools.policy": "enforce"},
     }
+    assert view["rules"]["all"]["instructions"] == "Answer briefly."
     # What the person let through is protected: here they may not pause.
     assert desk.tool(view, "codex")["choice"] == "protect"
     await desk.ask(f"write to {MAIL}")
@@ -129,6 +136,8 @@ async def test_the_companys_rules_hold_and_the_persons_come_back(desk: Desk, acm
         ("/pause", {"paused": True}),
         ("/tools/codex", {"choice": "pass"}),
         ("/hide", {"level": "off", "secrets": False}),
+        ("/rules/all", {"instructions": "x"}),
+        ("/rules/codex", {}),
     ):
         assert (await desk.put(path, body, 409))["error"] == "company_decides"
 

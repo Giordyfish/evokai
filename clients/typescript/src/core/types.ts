@@ -1028,6 +1028,12 @@ export interface DesktopProtection {
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
+  rules: {
+    /** What holds for every tool, everything said. */
+    all: GatewayRules
+    /** What each tool changes. */
+    tools: Record<string, GatewayRules>
+  }
   /** The company whose rules hold here; `ended`: the name of one that has just let this computer go. */
   company: DesktopCompany | { ended: string } | null
 }
@@ -1036,6 +1042,8 @@ export interface GatewayHides {
   level: DesktopLevel
   secrets: boolean
   action: 'mask' | 'refuse'
+  /** The other controls that are on. */
+  controls: Record<string, SecurityMode>
 }
 /** What a gateway decides for the computers with Evokai Desktop that join it. */
 export interface GatewayDesktop {
@@ -1790,6 +1798,19 @@ export interface DesktopData {
 export interface GatewayRules {
   level?: DesktopLevel
   secrets?: boolean
+  /** The other controls a gateway applies, by id. */
+  controls?: Record<string, SecurityMode>
+  topics?: string[]
+  /** Commands and files a tool may not run or touch. */
+  commands?: string[]
+  /** The only addresses a tool's actions may reach. */
+  hosts?: string[]
+  /** The sites the links of an answer may point to. */
+  links?: string[]
+  max_chars?: number
+  requests_per_minute?: number
+  /** Added to every conversation. */
+  instructions?: string
 }
 export interface GatewayPersonRules extends GatewayRules {
   tools?: Record<string, 'allow' | 'block'>

@@ -37,7 +37,7 @@ from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
-from evokai.guard.config import GatewaySettings, Notice
+from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.version import __version__
 
@@ -549,11 +549,72 @@ class Desktop:
         )
         self.svc.gateway.forget(gw.id)
         await self._save(strong=level == "strong")
-        if level == "strong":
+        if await self._wants_strong():
             self._strong()
         else:
             self.fetching.stop = True
             self.svc.guard.detector.point_at(None)
+
+    async def rule(self, scope: str, said: rules.Rules) -> None:
+        """Choose the other controls and the instructions, for every tool or for one.
+
+        For every tool, what is left out stays as it is. For one tool the rules are whole: what is
+        left out goes back to what holds for every tool.
+
+        Args:
+            scope: ``all``, or a tool of this computer.
+            said: The rules (for ``all``, not the level nor the secrets: :meth:`hide` has them).
+
+        Raises:
+            BadRequest: Not a tool of this computer, or ``strong`` without its model.
+        """
+        self.company.deciding()
+        gw = await self._gateway()
+        if scope == "all":
+            said = said.model_copy(update={"level": None, "secrets": None})
+            current = SecurityPolicy.model_validate(gw.security or {}).stored() or {}
+            security = SecurityPolicy.model_validate(merge(current, said.security()))
+            await policies.save_application(
+                self.svc,
+                gw,
+                policies.PolicyContent(security=security, data_protection=None),
+                by=BY,
+                force=True,
+                parts=("security",),
+            )
+        else:
+            if scope not in self.tools and scope not in self.chat_tools:
+                raise BadRequest("Unknown tool.", code="unknown_tool")
+            if said.level == "strong" and not pii_files.present(self.model):
+                raise BadRequest("The local model is not on this computer.", code="model_missing")
+            settings = dict(gw.gateway or {})
+            every = {k: v for k, v in (settings.get("tool_rules") or {}).items() if k != scope}
+            if kept := said.stored():
+                every[scope] = kept
+            settings["tool_rules"] = every
+            await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
+        self.svc.gateway.forget(gw.id)
+        if await self._wants_strong():
+            self._strong()
+        else:
+            self.fetching.stop = True
+            self.svc.guard.detector.point_at(None)
+
+    async def ruled(self) -> dict[str, Any]:
+        """The rules of now, for the Protection page.
+
+        Returns:
+            all (every field of ``Rules``), tools (what each one changes).
+        """
+        gw = await self._gateway()
+        settings = gw.gateway or {}
+        return {
+            "all": rules.full(self.svc.guard.policy(gw)),
+            "tools": {
+                tool: rules.of_tool(settings, tool).stored()
+                for tool in (*self.tools, *self.chat_tools)
+            },
+        }
 
     async def sample(self, text: str, tool: str = "") -> dict[str, Any]:
         """What the AI would read of a text, with the choices of now. Nothing is kept or sent.
@@ -593,7 +654,10 @@ class Desktop:
     async def _wants_strong(self) -> bool:
         if self.company.rules is not None:
             return self.company.wants_strong()
-        return bool((await self._chosen()).get("strong"))
+        if (await self._chosen()).get("strong"):
+            return True
+        settings = (await self._gateway()).gateway or {}
+        return any(r.get("level") == "strong" for r in (settings.get("tool_rules") or {}).values())
 
     def _strong(self) -> None:
         """Use the local model, after downloading it when it is missing."""
@@ -627,6 +691,8 @@ class Desktop:
         if self.company.rules is not None:
             await self.company.refresh()
             return
+        if not (await self._chosen()).get("strong"):
+            return
         now = await self.hidden()
         await self.hide("strong", secrets=now["secrets"], types=now["types"], keep=now["keep"])
 
@@ -644,7 +710,11 @@ class Desktop:
         active = (model.level if model else None) or "basic"
         if modes.get("pii.model") == "off":
             active = "off"
-        strong = await self._wants_strong()
+        strong = (
+            self.company.wants_strong()
+            if self.company.rules is not None
+            else bool((await self._chosen()).get("strong"))
+        )
         f = self.fetching
         return {
             "level": "strong" if strong else active,
@@ -672,7 +742,7 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), hide, company (who decides instead of the person, if any).
+            problem, tools), hide, rules, company (who decides instead of the person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -701,6 +771,7 @@ class Desktop:
                 ],
             },
             "hide": await self.hidden(),
+            "rules": await self.ruled(),
             "company": await self.company.view(await self._gateway()),
         }
 
