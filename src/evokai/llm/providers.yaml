@@ -2855,63 +2855,63 @@ processors:
   - 'entity: not researched'
 - id: tts:openai
   kind: tts
-  title: OpenAI text to speech (/v1/audio/speech)
+  title: OpenAI text to speech (/v1/realtime)
   provider: openai
-  api: 'POST /v1/audio/speech through Pipecat''s OpenAITTSService (gpt-4o-mini-tts by default, EVOKAI_OPENAI_TTS_MODEL).
-    No word times: Evokai estimates them.'
+  api: '/v1/realtime through Pipecat''s OpenAIRealtimeTTSService (gpt-realtime-2.1-mini by default,
+    EVOKAI_OPENAI_TTS_MODEL); a server of your own with /v1/audio/speech when EVOKAI_OPENAI_SPEECH_URL names one. No
+    word times: Evokai estimates them.'
   terms:
     training: false
     retention: abuse_monitoring
     retention_days: 30
     zero_retention: on_request
     notes: 'API data is not used for training unless the customer opts in; abuse monitoring logs are kept up to 30
-      days; /v1/audio/speech is eligible for zero data retention. EU data residency (eu.api.openai.com, through sales)
-      covers /v1/audio/speech for tts-1 and gpt-4o-tts; gpt-4o-mini-tts is not named on that page.'
+      days; /v1/realtime is eligible for zero data retention. EU data residency (eu.api.openai.com, through sales)
+      covers /v1/realtime, without its tracing.'
     sources:
     - https://developers.openai.com/api/docs/guides/your-data
     - https://developers.openai.com/api/docs/guides/data-residency
   prices:
   - currency: USD
     unit: per_million_characters
-    input: 15.0
-    notes: 'tts-1 15 USD per million characters (tts-1-hd 30). gpt-4o-mini-tts is priced by tokens (0.60 USD per million
-      text input tokens, 12 USD per million audio output tokens) with no per-character figure: the tts-1 price is used
-      for usage and caps.'
+    input: 28.0
+    notes: 'gpt-realtime-2.1-mini is priced by tokens (0.60 USD per million text input tokens, 20 USD per million audio
+      output tokens, one token per 50 ms) with no per-character figure: estimated from 900 characters a minute, for
+      usage and caps.'
     sources:
     - https://developers.openai.com/api/docs/pricing
-    checked: '2026-11-23'
+    checked: '2026-12-30'
   sources:
   - https://developers.openai.com/api/docs/pricing
-  checked: '2026-11-23'
+  checked: '2026-12-30'
 - id: stt:openai
   kind: stt
   title: OpenAI transcription (/v1/audio/transcriptions, realtime transcription)
   provider: openai
   api: 'POST /v1/audio/transcriptions (OpenAISTTService) and /v1/realtime transcription (OpenAIRealtimeSTTService);
-    gpt-4o-mini-transcribe by default (EVOKAI_OPENAI_STT_MODEL).'
+    gpt-transcribe by default (EVOKAI_OPENAI_STT_MODEL).'
   terms:
     training: false
     retention: abuse_monitoring
     retention_days: 30
     zero_retention: on_request
     notes: 'Not used for training unless the customer opts in; abuse monitoring logs up to 30 days;
-      /v1/audio/transcriptions and /v1/realtime are eligible for zero data retention. EU data residency covers them
-      for whisper-1 and gpt-4o-transcribe; gpt-4o-mini-transcribe is not named on that page.'
+      /v1/audio/transcriptions and /v1/realtime are eligible for zero data retention. EU data residency (through sales)
+      covers both.'
     sources:
     - https://developers.openai.com/api/docs/guides/your-data
     - https://developers.openai.com/api/docs/guides/data-residency
   prices:
   - currency: USD
     unit: per_minute
-    input: 0.003
-    notes: 'gpt-4o-mini-transcribe about 0.003 USD per minute (estimated by OpenAI); gpt-4o-transcribe and whisper-1
-      0.006 USD per minute.'
+    input: 0.0045
+    notes: 'gpt-transcribe 0.0045 USD per minute; gpt-live-transcribe 0.017.'
     sources:
     - https://developers.openai.com/api/docs/pricing
-    checked: '2026-11-23'
+    checked: '2026-12-30'
   sources:
   - https://developers.openai.com/api/docs/pricing
-  checked: '2026-11-23'
+  checked: '2026-12-30'
 - id: tts:azure
   kind: tts
   title: Azure AI Speech text to speech (prebuilt neural voices)
