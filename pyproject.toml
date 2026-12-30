@@ -17,7 +17,7 @@ dependencies = [
     "fastapi>=0.169.0",
     # The admin MCP server reads a private attribute of its OpenAPI provider (src/evokai/mcp_admin):
     # a minor release may change it, so a new one comes in by hand, with the admin MCP tests.
-    "fastmcp>=4.2.5,<4.3,!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9",  # the four pydantic-ai refuses
+    "fastmcp!=4.2.6,!=4.2.7,!=4.2.8,!=4.2.9,>=4.2.11,<4.3",  # the four pydantic-ai refuses
     "httpx>=0.29.0",
     # fastmcp 4 takes an httpx2 client: the admin MCP server builds its own (src/evokai/mcp_admin).
     "httpx2>=2.18.2",
@@ -38,7 +38,7 @@ dependencies = [
     "uvicorn[standard]>=0.58.0",
     "num2words>=0.5.14",
     # Later releases have no ready package for macOS 14, which Evokai Desktop supports.
-    "google-re2>=1.1.20251105,<1.1.20261208",
+    "google-re2>=1.1.20261208,<1.1.20261209",
 ]
 
 [project.optional-dependencies]
