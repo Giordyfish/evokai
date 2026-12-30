@@ -728,7 +728,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
-            mask=bool(kind),
+            kind=kind,
             surface=found.surface,
         )
         checked.fingerprint = (
@@ -782,6 +782,9 @@ class ProxyService:
             if found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
                 restore = (kind, r)
+                if checked.watch is not None and decision.verdict is None:
+                    # Its answer is read: no encoding that could not be.
+                    decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         if found.record:
             decision.pending = Pending(
                 who.gw,
@@ -832,7 +835,9 @@ class ProxyService:
         Returns:
             The masked request, or None when nothing is masked.
         """
-        if checked.block or checked.mask is None or not kind:
+        if checked.block or not kind:
+            return None
+        if checked.mask is None and not checked.changed and checked.watch is None:
             return None
         if not isinstance(found.data, dict):
             return None
@@ -1061,7 +1066,7 @@ class ProxyService:
             return None
         kind, restore = pending.restore
         out = None
-        if status < 400 and (restore.values or restore.notice):
+        if status < 400 and restore.active:
             out = masking.transform(kind, restore, content_type, encoding)
             if out is None:
                 log.warning("proxy_mask_not_restored", extra={"surface": pending.surface})
@@ -1159,7 +1164,7 @@ class ProxyService:
             count=found.count,
             text=found.text,
             check_model=found.check_model,
-            mask=bool(adapter.masks),
+            kind=adapter.masks,
             surface=found.surface,
         )
         checked.fingerprint = (
@@ -1180,7 +1185,7 @@ class ProxyService:
                 if found.record:
                     r = await self.gws.restore_for(who.gw, who.person, checked, masked)
                     notice = r.notice
-                restore = (masked.values, notice)
+                restore = (masked.values, notice, checked.watch if found.record else None)
             if not found.record:
                 return Frame(replace=replace, restore=restore)
             return Frame(

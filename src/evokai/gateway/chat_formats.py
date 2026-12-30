@@ -70,7 +70,7 @@ class ClaudeChatEvents(AnthropicEvents):
             and payload.get("type") == "completion"
             and isinstance(payload.get("completion"), str)
         ):
-            text = self.ch.push("completion", payload["completion"])
+            text = self.ch.push("completion", payload["completion"], said=True)
             if payload.get("stop_reason"):
                 text += self.ch.flush("completion")
             if text:
@@ -123,7 +123,7 @@ class ChatGPTEvents:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values)
+        self.ch = Channels(r.values, r.said)
         self.path = ""
         self.op = ""
         self.open = ""
@@ -183,7 +183,7 @@ class ChatGPTEvents:
             return {**patch, "v": out}
         self.path, self.op = path, op
         if isinstance(value, str) and op == "append" and _PART.match(path):
-            text = self.ch.push(path, value)
+            text = self.ch.push(path, value, said=True)
             self.open = path
             return {**patch, "v": text}
         if isinstance(value, dict | list | str):
@@ -223,7 +223,7 @@ class CompletionsEvents:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values)
+        self.ch = Channels(r.values, r.said)
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One chunk.
@@ -280,7 +280,11 @@ class CompletionsEvents:
         notice: bool = False,
     ) -> None:
         value = obj.get(field)
-        text = self.ch.push(key, value, escape=escape) if isinstance(value, str) else ""
+        text = (
+            self.ch.push(key, value, escape=escape, said=not escape)
+            if isinstance(value, str)
+            else ""
+        )
         if ends:
             text += self.ch.flush(key, escape=escape)
         if text and notice:
@@ -295,6 +299,11 @@ def _completion(data: Any, r: Restore) -> Any:
     Returns:
         The answer.
     """
+    if r.said is not None and isinstance(data, dict):
+        for choice in data.get("choices") or []:
+            message = choice.get("message") if isinstance(choice, dict) else None
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                message["content"] = r.said.whole(message["content"], record=True)
     data = restore_any(data, r.values)
     choices = data.get("choices") if isinstance(data, dict) else None
     for choice in choices if isinstance(choices, list) else []:

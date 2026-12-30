@@ -43,7 +43,9 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from evokai.gateway import scan
+from evokai.gateway.actions import Said, Watch
 from evokai.gateway.levels import THREAD_CHARS, Level
+from evokai.gateway.stages import STAGES, ResponsesStage, Stage, whole
 from evokai.guard import pii
 from evokai.guard.detector import PiiDetector
 
@@ -675,17 +677,25 @@ def held(buffer: str) -> int:
 class Channels:
     """Streamed texts (one per content block, tool call...), each holding an open placeholder."""
 
-    def __init__(self, values: dict[str, str]) -> None:
-        """Start with a request's placeholders."""
+    def __init__(self, values: dict[str, str], said: Any = None) -> None:
+        """Start with a request's placeholders.
+
+        Args:
+            values: Placeholder to value.
+            said: What the policy takes out of the answer's text (``actions.Said``), if anything.
+        """
         self.values = values
+        self.said = said
         self._held: dict[Any, str] = {}
 
-    def push(self, key: Any, text: str, *, escape: bool = False) -> str:
-        """Take a delta of one text.
+    def push(self, key: Any, text: str, *, escape: bool = False, said: bool = False) -> str:
+        """Take a delta of one text (``said``: the person reads it, it is not an action's).
 
         Returns:
             What can go out now, with the values back.
         """
+        if said and self.said is not None:
+            text = self.said.push(key, text)
         buf = self._held.pop(key, "") + text
         cut = held(buf)
         if cut < len(buf):
@@ -698,7 +708,8 @@ class Channels:
         Returns:
             The rest, with the values back.
         """
-        return restore(self._held.pop(key, ""), self.values, escape=escape)
+        rest = self.said.flush(key) if self.said is not None else ""
+        return restore(self._held.pop(key, "") + rest, self.values, escape=escape)
 
 
 def _event_end(buf: bytes) -> tuple[int, int] | None:
@@ -744,6 +755,7 @@ class Restore:
         values: dict[str, str],
         notice: str | None = None,
         owe: Callable[[str], None] | None = None,
+        watch: Watch | None = None,
     ) -> None:
         """Hold a request's placeholders.
 
@@ -751,11 +763,33 @@ class Restore:
             values: Placeholder to value.
             notice: The notice line to put before the answer's text, if any.
             owe: Called with the notice when the answer had no text to carry it.
+            watch: The agents' controls on the answer, if any is on.
         """
         self.values = values
         self.notice = notice
         self.owe = owe
         self.notice_used = False
+        self.watch = watch
+        self.said = Said(watch) if watch is not None and watch.says else None
+
+    @property
+    def active(self) -> bool:
+        """Whether the answer must be read at all.
+
+        Returns:
+            True when there is a value to put back, a notice to carry or a control to apply.
+        """
+        return bool(self.values or self.notice or self.watch is not None)
+
+    def text(self, text: str, *, record: bool = False) -> str:
+        """A finished text of the answer: what the policy takes out, then the values back.
+
+        Returns:
+            The text.
+        """
+        if self.said is not None:
+            text = self.said.whole(text, record=record)
+        return restore(text, self.values)
 
     def take_notice(self) -> str:
         """The notice, once (an empty text after that).
@@ -784,7 +818,7 @@ class AnthropicEvents:
     def __init__(self, restore: Restore) -> None:
         """Start an answer."""
         self.r = restore
-        self.ch = Channels(restore.values)
+        self.ch = Channels(restore.values, restore.said)
         self.kinds: dict[int, str] = {}
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
@@ -808,7 +842,7 @@ class AnthropicEvents:
         if kind == "content_block_delta" and isinstance(payload.get("delta"), dict):
             delta = payload["delta"]
             if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
-                text = self.ch.push(idx, delta["text"])
+                text = self.ch.push(idx, delta["text"], said=True)
                 if text:
                     text = self.r.take_notice() + text
                 if text == delta["text"]:
@@ -857,7 +891,7 @@ def restore_message(data: Any, restore_: Restore) -> Any:
         if not isinstance(b, dict):
             continue
         if b.get("type") == "text" and isinstance(b.get("text"), str):
-            b["text"] = restore_.take_notice() + restore(b["text"], restore_.values)
+            b["text"] = restore_.take_notice() + restore_.text(b["text"], record=True)
         elif b.get("type") == "tool_use":
             b["input"] = restore_any(b.get("input"), restore_.values)
     return data
@@ -900,7 +934,7 @@ class ResponsesEvents:
                 ``done`` only.
         """
         self.r = restore
-        self.ch = Channels(restore.values)
+        self.ch = Channels(restore.values, restore.said)
         self.extra = extra_events
         self.carrier: tuple[Any, Any] | None = None
         """The (item id, content index) whose text begins with the notice."""
@@ -921,7 +955,7 @@ class ResponsesEvents:
             if not isinstance(value, str):
                 return None
             key = (channel, payload.get("item_id"), payload.get("content_index"))
-            text = self.ch.push(key, value, escape=escape)
+            text = self.ch.push(key, value, escape=escape, said=channel == "text")
             if channel == "text" and text and (notice := self.r.take_notice()):
                 text = notice + text
                 self.carrier = (payload.get("item_id"), payload.get("content_index"))
@@ -941,7 +975,11 @@ class ResponsesEvents:
                 out.append({**last, "delta": tail})
             value = payload.get(field_)
             if isinstance(value, str):
-                new = restore(value, self.r.values, escape=escape)
+                new = (
+                    self.r.text(value)
+                    if channel == "text"
+                    else restore(value, self.r.values, escape=escape)
+                )
                 if channel == "text" and self._carries(payload):
                     new = (self.r.notice or "") + new
                 payload = {**payload, field_: new}
@@ -950,7 +988,7 @@ class ResponsesEvents:
         if kind in ("response.content_part.done", "response.content_part.added"):
             part = payload.get("part")
             if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]:
-                text = restore(part["text"], self.r.values)
+                text = self.r.text(part["text"])
                 if self._carries(payload):
                     text = (self.r.notice or "") + text
                 return [{**payload, "part": {**part, "text": text}}]
@@ -974,8 +1012,25 @@ class ResponsesEvents:
             payload.get("content_index"),
         )
 
+    def _said(self, item: dict[str, Any]) -> dict[str, Any]:
+        """A message without what the policy takes out of its text.
+
+        Returns:
+            The item.
+        """
+        content = item.get("content")
+        if self.r.said is None or item.get("type") != "message" or not isinstance(content, list):
+            return item
+        parts = [
+            {**p, "text": self.r.said.whole(p["text"])}
+            if isinstance(p, dict) and isinstance(p.get("text"), str)
+            else p
+            for p in content
+        ]
+        return {**item, "content": parts}
+
     def _item(self, item: dict[str, Any]) -> dict[str, Any]:
-        new = restore_any(item, self.r.values)
+        new = restore_any(self._said(item), self.r.values)
         if self.carrier is not None and item.get("id") == self.carrier[0]:
             content = new.get("content")
             ci = self.carrier[1] or 0
@@ -1010,6 +1065,11 @@ def restore_response(data: Any, restore_: Restore) -> Any:
     """
     if not isinstance(data, dict) or not isinstance(data.get("output"), list):
         return data
+    if restore_.said is not None:
+        for item in data["output"]:
+            for part in (item.get("content") or []) if isinstance(item, dict) else []:
+                if isinstance(part, dict) and part.get("type") == "output_text":
+                    part["text"] = restore_.said.whole(str(part.get("text") or ""), record=True)
     data = {**data, "output": restore_any(data["output"], restore_.values)}
     for item in data["output"]:
         if not isinstance(item, dict) or item.get("type") != "message":
@@ -1074,6 +1134,9 @@ class Transform:
         self._buf = b""
         self._too_long = False
         self.events = FORMATS[kind].events(restore)
+        self.stage: Stage | None = None
+        if restore.watch is not None and restore.watch.acts and kind in STAGES:
+            self.stage = STAGES[kind](restore.watch)
 
     @property
     def decompresses(self) -> bool:
@@ -1128,17 +1191,32 @@ class Transform:
                 self.r.ended()
                 return body
             fixed = FORMATS[self.kind].whole(data, self.r)
+            if self.stage is not None and self.r.watch is not None:
+                fixed = whole(self.kind, fixed, self.r.watch)
             self.r.ended()
             return json.dumps(fixed, ensure_ascii=False, separators=(",", ":")).encode()
         self._buf += tail
         rest, self._buf = self._buf, b""
         out = self._event(rest) if rest.strip() else rest
+        if self.stage is not None:
+            if rest.strip() and _sse_data(rest)[1] is None and b"[DONE]" not in rest:
+                out = b""  # an event cut half way: it may hold an action nobody has judged
+            out += self.stage.finish()
         self.r.ended()
         return out
 
     def _event(self, raw: bytes) -> bytes:
         name, payload = _sse_data(raw)
-        return self.events.event(name, payload, raw)
+        out = self.events.event(name, payload, raw)
+        if self.stage is None:
+            return out
+        if out is raw:
+            return self.stage.feed(name, payload, raw)
+        done = b""
+        while (cut := _event_end(out)) is not None:
+            one, out = out[: cut[1]], out[cut[1] :]
+            done += self.stage.feed(*_sse_data(one), one)
+        return done + out
 
 
 def transform(kind: str, restore_: Restore, content_type: str, encoding: str) -> Transform | None:
@@ -1169,9 +1247,17 @@ class SocketRestore:
         """Start with no placeholders."""
         self.restore = Restore({})
         self.events = ResponsesEvents(self.restore, extra_events=False)
+        self.stage: ResponsesStage | None = None
 
-    def add(self, values: dict[str, str], notice: str | None) -> None:
+    def add(self, values: dict[str, str], notice: str | None, watch: Watch | None = None) -> None:
         """A request of the connection was masked: its placeholders and its notice."""
+        before = self.restore.watch
+        if watch is not None and before is not None and watch.goes_on:
+            watch.before = before.before
+        self.restore.watch = watch
+        self.restore.said = Said(watch) if watch is not None and watch.says else None
+        self.events.ch.said = self.restore.said
+        self.stage = ResponsesStage(watch) if watch is not None and watch.acts else None
         v = self.restore.values
         v.update(values)
         while len(v) > MAX_VALUES:
@@ -1188,18 +1274,21 @@ class SocketRestore:
             The new message, the same bytes when unchanged, or None to drop it (it carried only
             the start of a placeholder; the rest follows).
         """
-        if not self.restore.values and not self.restore.notice:
+        if not self.restore.active:
             return content
         try:
             payload = json.loads(content)
         except (ValueError, UnicodeDecodeError):
             return content
         events = self.events.event(payload)
-        if events is None:
-            return content
-        if not events:
+        if events is not None and not events:
             return None
-        return json.dumps(events[-1], ensure_ascii=False, separators=(",", ":")).encode()
+        new = payload if events is None else events[-1]
+        if self.stage is not None:
+            new = self.stage.message(new)
+        if new is payload:
+            return content
+        return json.dumps(new, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def notice_line(text: str) -> str:

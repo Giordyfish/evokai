@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -23,7 +24,7 @@ from evokai.core.errors import Unauthorized
 from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import checks, levels, masking, rules, tools
+from evokai.gateway import actions, checks, instructions, levels, masking, rules, tools
 from evokai.gateway.checks import ANTHROPIC, OPENAI, PROVIDER_NAMES, Block
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
@@ -95,6 +96,11 @@ class GatewayService:
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        self._results: TtlCache[str, list[dict[str, Any]]] = TtlCache(
+            max_items=10_000, ttl_seconds=TURN_SECONDS
+        )
+        """What a provider that keeps the conversation must get for the actions stopped in an
+        answer, by the answer's id."""
         """A masking notice per person whose answer had no text to carry it."""
 
         self._writes: set[asyncio.Task[None]] = set()
@@ -247,7 +253,7 @@ class GatewayService:
             return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
         kind = format_of(provider)
         restore: masking.Restore | None = None
-        if found.mask is not None:
+        if found.mask is not None or found.changed or found.watch is not None:
             masked = await self.masked(kind, parsed, found)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
@@ -296,7 +302,7 @@ class GatewayService:
 
         transform = None
         if restore is not None:
-            if answer.status_code < 400 and (restore.values or restore.notice):
+            if answer.status_code < 400 and restore.active:
                 transform = masking.transform(
                     kind,
                     restore,
@@ -334,9 +340,14 @@ class GatewayService:
         Returns:
             The masked request; ``unchecked`` when it must not go.
         """
-        if found.mask is None:
-            return masking.Masked(None, {}, {})
-        return await masking.mask(kind, body, found.mask, found.level, self.svc.guard.detector)
+        masked = masking.Masked(None, {}, {})
+        if found.mask is not None:
+            masked = await masking.mask(
+                kind, body, found.mask, found.level, self.svc.guard.detector
+            )
+        if found.changed and masked.body is None and not masked.unchecked:
+            masked.body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        return masked
 
     async def restore_for(
         self,
@@ -358,7 +369,7 @@ class GatewayService:
         notice = None
         if found.notice == "off":
             self._owed.pop(person.key_id)
-            return masking.Restore(masked.values)
+            return masking.Restore(masked.values, watch=found.watch)
         light = found.notice == "mark"
         about = (light and found.turn) or found.fingerprint
         once = f"gw:mask-notice:{person.key_id}:{about}"
@@ -383,7 +394,7 @@ class GatewayService:
         def owe(text: str) -> None:
             self._owed.set(person.key_id, text)
 
-        return masking.Restore(masked.values, notice, owe)
+        return masking.Restore(masked.values, notice, owe, found.watch)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).
@@ -458,7 +469,7 @@ class GatewayService:
         count: bool,
         text: str | None = None,
         check_model: bool = True,
-        mask: bool = True,
+        kind: str | None = None,
         surface: str | None = None,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
@@ -478,8 +489,8 @@ class GatewayService:
             text: The new text, when the caller read it from another shape (the gateway proxy's
                 surfaces).
             check_model: False for a surface that names no model (Cowork's events).
-            mask: Whether the surface can have the request masked (``gateway.action: mask``);
-                False: the masked controls refuse as in ``refuse``.
+            kind: The format the request can be changed in (default: the door's); empty: none, and
+                the masked controls refuse as in ``refuse``.
             surface: Where the request comes from through the proxy.
 
         Returns:
@@ -561,7 +572,9 @@ class GatewayService:
         policy = rules.policy(self.svc.guard, gw, person, tool)
         said = policy.settings.gateway.notice if policy.settings.gateway else None
         out.notice = said or ("mark" if settings.get("personal") else "full")
-        if mask:
+        if kind is None:
+            kind = format_of(provider)
+        if kind:
             out.mask = checks.mask_plan(
                 policy,
                 key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id)),
@@ -571,10 +584,15 @@ class GatewayService:
         level = levels.open_(policy, person.own())
         # In monitor the level only counts: it must not change a request masked for its secrets.
         out.level = level if policy.enforced("pii.model") else None
+        events, record = checks.event_rows(gw.id, person.label, provider, model)
+        parts = checks.new_parts(body, provider) if text is None else [text]
+        if kind in masking.FORMATS and isinstance(body, dict):
+            await self._prepare(
+                out, gw, person, provider, model, body, kind, policy, parts, record, count, surface
+            )
         if count and out.mask is not None and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
-        events, record = checks.event_rows(gw.id, person.label, provider, model)
         if not count:
             if block := await self._rate(person, policy, record):
                 out.events += events
@@ -582,7 +600,6 @@ class GatewayService:
                 return out
             if capped := await self._caps(person, settings):
                 return refuse("gateway.cap", capped[0], capped[1])
-        parts = checks.new_parts(body, provider) if text is None else [text]
         if text is None:
             text = "\n".join(parts)
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
@@ -611,6 +628,66 @@ class GatewayService:
             record("gateway.content", "unread_content", "logged", {"kinds": unread})
         out.events += events
         return out
+
+    async def _prepare(
+        self,
+        out: checks.Checked,
+        gw: m.Application,
+        person: GatewayPerson,
+        provider: str,
+        model: str,
+        body: dict[str, Any],
+        kind: str,
+        policy: Any,
+        parts: list[str],
+        record: Any,
+        count: bool,
+        surface: str | None,
+    ) -> None:
+        """What changes a request before it is masked, and what will read its answer.
+
+        A token count is changed as the request it counts, and records nothing.
+        """
+        owed = self._results.get(str(body.get("previous_response_id") or "")) or []
+        if owed and isinstance(body.get("input"), list):
+            # The provider asked for actions the tool never saw: it gets why.
+            body["input"] = [*owed, *body["input"]]
+            out.changed = True
+        if any(actions.mode_of(policy, c) != "off" for c in actions.READS):
+            clean = functools.partial(
+                actions.clean,
+                body,
+                policy,
+                texts=masking.FORMATS[kind].texts(body)[0],
+                new=parts,
+                record=None if count else record,
+            )
+            out.changed = (await asyncio.to_thread(clean)) or out.changed
+        said = policy.settings.gateway.instructions if policy.settings.gateway else None
+        if said:
+            out.changed = instructions.add(kind, body, said) or out.changed
+        if count:
+            return
+        loop = asyncio.get_running_loop()
+
+        def note(control: str, rule: str, action: str, details: dict[str, Any]) -> None:
+            # The answer may be read in another thread (the proxy of Evokai Desktop).
+            rows, add = checks.event_rows(gw.id, person.label, provider, model)
+            add(control, rule, action, {**details, **({"surface": surface} if surface else {})})
+            loop.call_soon_threadsafe(lambda: self._later(self.svc.guard.store_events(rows)))
+
+        def say(stop: actions.Stop, action: actions.Action) -> str:
+            return Texts(gw).stopped(stop.control, stop.rule, action.name)
+
+        out.watch = actions.watch_for(
+            policy, body, record=note, say=say, known=self.svc.guard.known_secrets
+        )
+        if out.watch is not None and kind == "responses":
+            out.watch.stopped = self._owe_result
+
+    def _owe_result(self, response: str, result: dict[str, Any]) -> None:
+        if response:
+            self._results.set(response, [*(self._results.get(response) or []), result])
 
     def _verdict(self, gw: m.Application, provider: str, model: str) -> protection.Verdict | None:
         """The data protection verdict on the provider's model (cached like the gateway's row).

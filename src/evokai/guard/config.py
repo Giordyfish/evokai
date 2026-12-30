@@ -469,6 +469,9 @@ class ToolSettings(BaseModel):
     """Domains a tool argument that is an address may point to (none set: no check)."""
     egress_tools: list[str] | None = None
     """Which tools the egress check looks at (default every tool)."""
+    commands: list[str] | None = Field(default=None, max_length=200)
+    """Commands and files a coding tool on a gateway may not run or touch (``git push --force*``,
+    ``*.env``: ``evokai.gateway.commands``). Only gateways read it."""
     max_calls_per_turn: int | None = Field(default=None, ge=1, le=100)
     max_tokens_per_turn: int | None = Field(default=None, ge=100)
     """Input plus output tokens of every model call in a turn or a run."""
@@ -503,6 +506,9 @@ class GatewaySettings(BaseModel):
     """How an answer says that values were masked: not at all, with a short mark once for each
     message of the person, or with a line that says what and how many. Not set: ``full``, and
     ``mark`` on a computer of one person (Evokai Desktop)."""
+    instructions: str | None = Field(default=None, max_length=8000)
+    """What the model is told in every conversation of a coding tool, after the tool's own
+    instructions (``evokai.gateway.instructions``)."""
 
 
 class SecurityPolicy(BaseModel):

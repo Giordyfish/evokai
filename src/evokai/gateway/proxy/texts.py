@@ -58,6 +58,10 @@ TEXTS: dict[str, dict[str, str]] = {
             "The model saw placeholders instead of {items} (company policy); the real values "
             "are back in this answer and in what your tools receive."
         ),
+        "stopped": "◈ Evokai stopped this action ({tool}): {why}",
+        "stopped.tools.policy": "it matches the rule `{rule}`.",
+        "stopped.tools.egress": "the address {rule} is not among the allowed ones.",
+        "stopped.tools.loop": "the same action was asked {rule} times in a row.",
         "mask_unsupported": "This app's format cannot be masked, so the request was not sent.",
         "reason.input.secrets": "a secret or credential",
         "reason.pii.model": "personal data",
@@ -112,6 +116,10 @@ TEXTS: dict[str, dict[str, str]] = {
             "Il modello ha visto dei segnaposto al posto di {items} (policy aziendale); i valori "
             "reali sono tornati in questa risposta e in ciò che ricevono i tuoi strumenti."
         ),
+        "stopped": "◈ Evokai ha fermato questa azione ({tool}): {why}",
+        "stopped.tools.policy": "corrisponde alla regola `{rule}`.",
+        "stopped.tools.egress": "l'indirizzo {rule} non è tra quelli ammessi.",
+        "stopped.tools.loop": "la stessa azione è stata chiesta {rule} volte di fila.",
         "mask_unsupported": (
             "Il formato di questa app non consente di mascherare i dati, quindi la richiesta non "
             "è stata inviata."
@@ -301,6 +309,14 @@ class Texts:
             self.get(key.split("/")[0], n=n, type=key.split("/")[-1].replace("_", " "))
             for key, n in sorted(out.items())
         )
+
+    def stopped(self, control: str, rule: str, tool: str) -> str:
+        """What is read in the place of an action that was stopped.
+
+        Returns:
+            The text.
+        """
+        return self.get("stopped", tool=tool, why=self.get(f"stopped.{control}", rule=rule))
 
     def refusal(self, control: str, model: str = "") -> str:
         """The refusal of a control.

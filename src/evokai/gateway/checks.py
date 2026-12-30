@@ -15,8 +15,8 @@ run with a linear-time matcher (``evokai.gateway.scan``). In ``monitor`` a check
 event; in ``enforce`` it refuses the request, unless the policy says ``gateway.action: mask``: then
 ``input.secrets`` and ``pii.model`` record a ``tokenized`` event and the whole request goes on with
 its values replaced by stable placeholders that the answer gets back (``evokai.gateway.masking``,
-``mask_plan``). The injection and moderation classifiers, hidden-text cleaning, tool controls and
-confirmations do not apply to a gateway.
+``mask_plan``). The agents' controls apply when the gateway's policy chooses them: what a tool
+reads, does and says (``evokai.gateway.actions``). The classifiers and confirmations do not.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from typing import Any
 
 from evokai.core.util import new_id, utcnow
 from evokai.gateway import scan
+from evokai.gateway.actions import AGENT_CONTROLS, Watch
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.masking import Plan, content_strings
 from evokai.guard.config import Effective, Notice
@@ -43,7 +44,14 @@ PROVIDERS = (ANTHROPIC, OPENAI, GITHUB)
 """A gateway's provider switches. ``github`` (GitHub Copilot) has no base URL door: only the gateway
 proxy serves it."""
 PROVIDER_NAMES = {ANTHROPIC: "Anthropic", OPENAI: "OpenAI", GITHUB: "GitHub Copilot"}
-GATEWAY_CONTROLS = ("input.size", "input.secrets", "pii.model", "scope", "abuse.rate")
+GATEWAY_CONTROLS = (
+    "input.size",
+    "input.secrets",
+    "pii.model",
+    "scope",
+    "abuse.rate",
+    *AGENT_CONTROLS,
+)
 """The guard's controls that apply on a gateway (the policy's other controls do nothing there)."""
 PII_LIMIT = 20
 """Matches per detector a gateway looks for: it needs which types a text holds, not all of them."""
@@ -94,6 +102,10 @@ class Checked:
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
     """The ``light`` or ``strong`` level of ``pii.model``, with what the new text taught it."""
+    changed: bool = False
+    """The request was changed in place before masking (cleaned, or with instructions added)."""
+    watch: Watch | None = None
+    """The agents' controls that read the answer, when one is on."""
 
     @property
     def masked_new(self) -> bool:
@@ -546,6 +558,15 @@ def evaluate(policy: Effective, text: str, known: tuple[str, ...] = ()) -> dict[
     return {"outcome": outcome, "controls": controls}
 
 
+_DIRECTIONS = {
+    "abuse": "abuse",
+    "untrusted": "untrusted",
+    "tools": "tool",
+    "output": "output",
+    "supervisor": "tool",
+}
+
+
 def event_rows(
     gateway_id: str, person: str, provider: str, model: str
 ) -> tuple[list[dict[str, Any]], Any]:
@@ -564,10 +585,10 @@ def event_rows(
                 control,
                 rule,
                 action,
-                "enforce" if action in ("blocked", "tokenized") else "monitor",
+                "enforce" if action in ("blocked", "tokenized", "removed") else "monitor",
                 {**details, "provider": provider, "model": model[:120]},
                 severity=SEVERITY.get(control, "medium"),
-                direction="abuse" if control.startswith("abuse.") else "input",
+                direction=_DIRECTIONS.get(control.partition(".")[0], "input"),
             )
         )
 

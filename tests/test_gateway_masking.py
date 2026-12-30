@@ -682,7 +682,8 @@ async def test_codex_frames_are_masked_and_the_socket_restores_answers(env: Env)
     )
     assert frame.replace is not None and EMAIL.encode() not in frame.replace
     assert frame.restore is not None and frame.pending is not None
-    values, notice = frame.restore
+    values, notice, watch = frame.restore
+    assert watch is None  # no control of the answer is on
     assert notice is not None and notice.startswith("[Evokai]")
     sock = masking.SocketRestore()
     sock.add(values, notice)
