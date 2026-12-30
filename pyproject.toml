@@ -37,7 +37,8 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn[standard]>=0.58.0",
     "num2words>=0.5.14",
-    "google-re2>=1.1.20261208",
+    # Later releases have no ready package for macOS 14, which Evokai Desktop supports.
+    "google-re2>=1.1.20251105,<1.1.20261208",
 ]
 
 [project.optional-dependencies]
