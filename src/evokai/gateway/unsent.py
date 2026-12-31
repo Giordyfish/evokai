@@ -5,10 +5,11 @@ that a control stopped: they would be asked about again at every new message, an
 person's own computer the gateway takes them out. What is remembered is a keyed digest of the
 message and its conversation, never its words.
 
-A whole message is recognised, never a piece of one: the same file attached to another message is
-that message's. Between two answers a tool may send several messages, and some put them in one
-(Claude Code, Gemini CLI): the last of them is the one that was answered, or the one being sent now,
-and it always stays, also when it repeats one that did not go: the person is trying again.
+Between two answers a tool may send several messages, and some put them in one (Claude Code, Gemini
+CLI), so a message is recognised by where it ends: by all the person had sent since the last answer,
+up to there. What follows the last known end is the message that was answered, or the one being sent
+now, and it always stays whole, also when it repeats one that did not go: the person is trying
+again.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,30 +31,19 @@ KEEP = 2000
 KEEP_SENT = 500
 """Messages sent that are remembered: it matters only until they are answered."""
 SHARED_SECONDS = 86_400
-_FRAME = re.compile(r"</?image\b[^>]*>")
-"""What Codex writes around a picture: no words of the person's."""
 _ROWS = {"messages": "content", "contents": "parts", "input": "content"}
 """Where each format keeps the conversation, and a message its parts."""
-_MERGED = {"anthropic", "gemini"}
-"""The formats where a tool puts the messages nobody answered in one."""
 _ATTACHED = re.compile(r"\s*<system-reminder>\s*(?:Called the|Result of calling the) \w+ tool")
 """How Claude Code writes, beside a message, a file named in it."""
+_FILE = re.compile(r"\s*(?:Called the \w+ tool|Result of calling|--- Content from referenced)")
+"""How OpenCode and Gemini CLI begin a file, in the message that names it."""
+_NAMES_FILE = re.compile(r"(?:^|\s)@\S")
 _CALLS = {"tool_result", "functionResponse", "function_response"}
 
 
 def _text(block: Any) -> str | None:
     text = block.get("text") if isinstance(block, dict) else block
     return text if isinstance(text, str) else None
-
-
-def _words(block: Any) -> str:
-    """What the person wrote in a part of a message.
-
-    Returns:
-        It; empty for a picture, a tool's result and what the tool added.
-    """
-    own = typed.own_part(_text(block) or "")
-    return "" if _FRAME.fullmatch(own) else own
 
 
 def _result(block: Any) -> bool:
@@ -75,69 +64,6 @@ def _added(block: Any) -> bool:
     return text is not None and not typed.own_part(text)
 
 
-@dataclass(frozen=True)
-class Message:
-    """A message of the person in a request."""
-
-    row: int
-    blocks: tuple[int, ...]
-    """Its parts in that row: words, and the pictures sent with them."""
-    words: tuple[str, ...]
-
-
-def _split(words: list[str], known: Callable[[tuple[str, ...]], bool]) -> list[int]:
-    """Where each message begins in a row that may hold several, the known ones first.
-
-    Returns:
-        The indexes; what is left after the known ones is one message, and never nothing.
-    """
-    starts, at = [0], 0
-    while at < len(words):
-        ends = range(len(words) - 1, at, -1)
-        end = next((n for n in ends if known(tuple(words[at:n]))), None)
-        if end is None:
-            break
-        starts.append(end)
-        at = end
-    return starts
-
-
-def _messages(
-    row: int, blocks: list[Any], known: Callable[[tuple[str, ...]], bool] | None, *, single: bool
-) -> list[Message]:
-    """The person's messages in a row.
-
-    Args:
-        row: Its place.
-        blocks: Its parts.
-        known: Whether some words are a message seen before; None when a row is one message.
-        single: A message has one text only (Claude Code).
-
-    Returns:
-        Them, each with its pictures.
-    """
-    mine = [n for n, b in enumerate(blocks) if not _added(b)]
-    said = [(n, own) for n in mine if (own := _words(blocks[n]))]
-    if not said:
-        return []
-    words = [own for _, own in said]
-    if known is None:
-        starts = [0]
-    else:
-        starts = list(range(len(said))) if single else _split(words, known)
-    before = mine[0] != said[0][0]  # the pictures come before their words
-    out = []
-    for a, b in zip(starts, [*starts[1:], len(said)], strict=True):
-        if before:
-            low = said[a - 1][0] + 1 if a else 0
-            high = said[b - 1][0] + 1 if b < len(said) else len(blocks)
-        else:
-            low, high = said[a][0], said[b][0] if b < len(said) else len(blocks)
-        parts = tuple(n for n in mine if low <= n < high)
-        out.append(Message(row, parts, tuple(words[a:b])))
-    return out
-
-
 def _answers(row: dict[str, Any], blocks: list[Any]) -> bool:
     """Whether a message answers those before it: they were sent.
 
@@ -151,32 +77,56 @@ def _answers(row: dict[str, Any], blocks: list[Any]) -> bool:
     return any(map(_result, blocks))
 
 
-def turns(
-    body: dict[str, Any],
-    how: str,
-    known: Callable[[tuple[str, ...]], bool],
-    *,
-    single: bool = False,
-) -> list[list[Message]]:
-    """The person's messages, by the answer they came before.
+@dataclass(frozen=True)
+class Part:
+    """Something the person sent: a text, or a picture."""
+
+    row: int
+    block: int
+    text: str
+    """Their words; empty for a picture."""
+    ends: str
+    """A digest of all they sent since the last answer, up to here."""
+
+
+def _part(block: Any) -> tuple[str, bytes]:
+    """The words of a part, and what tells it from the others.
+
+    Returns:
+        Both; a tool's own marks on a part (``cache_control``) change place and do not count.
+    """
+    if (text := _text(block)) is not None:
+        own = typed.own_part(text)
+        return own, own.encode("utf-8", "surrogatepass")
+    if isinstance(block, dict):
+        block = {k: v for k, v in block.items() if k != "cache_control"}
+    return "", json.dumps(block, sort_keys=True, default=str).encode("utf-8", "surrogatepass")
+
+
+def groups(body: dict[str, Any]) -> list[list[Part]]:
+    """What the person sent, by the answer it came before.
 
     Args:
         body: The request.
-        how: Its format (``FORMATS``).
-        known: Whether some words are a message seen before in this conversation.
-        single: As in ``_messages``.
 
     Returns:
-        The messages between two answers, the last ones last: of each group only the last message
-        was surely sent.
+        The parts between two answers, the last ones last.
     """
-    out: list[list[Message]] = [[]]
+    out: list[list[Part]] = [[]]
+    seen = hashlib.sha256()
     for i, blocks, row in _rows(body):
         if _answers(row, blocks) and out[-1]:
             out.append([])
-        if row.get("role") == "user":
-            merged = known if how in _MERGED else None
-            out[-1] += _messages(i, blocks, merged, single=single)
+        if row.get("role") != "user":
+            continue
+        for n, block in enumerate(blocks):
+            if block is None or _added(block):
+                continue
+            if not out[-1]:
+                seen = hashlib.sha256(str(len(out)).encode())
+            text, told = _part(block)
+            seen.update(hashlib.sha256(told).digest())
+            out[-1].append(Part(i, n, text, seen.hexdigest()))
     return [x for x in out if x]
 
 
@@ -227,12 +177,11 @@ class Turn:
     """Something was taken out of the request."""
     last: str = ""
     """What the message is remembered by; empty when there is none."""
-    before: tuple[str, ...] = ()
-    """The same for those nobody answered yet."""
     files: tuple[str, ...] = ()
-    """The same for the files the tool put beside them."""
+    """The same for the files the tool put beside it."""
     decided: frozenset[str] = field(default_factory=frozenset)
-    """The texts of ``before`` that were sent: the person already decided about them."""
+    """The texts of the messages before it that were sent, and nobody answered yet: the person
+    already decided about them."""
 
 
 class Unsent:
@@ -247,10 +196,8 @@ class Unsent:
     def _key(key_id: str) -> str:
         return f"gateway.unsent:{key_id}"
 
-    def _name(self, key_id: str, talk: str, *words: str) -> str:
-        text = "\0".join(w.strip() for w in words)
-        said = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-        return self.svc.guard.keyed("gateway-unsent", key_id, talk, said)[:32]
+    def _name(self, key_id: str, talk: str, what: str) -> str:
+        return self.svc.guard.keyed("gateway-unsent", key_id, talk, what)[:32]
 
     async def _every(self, key_id: str) -> dict[str, dict[str, int]]:
         """What is remembered of a person's messages.
@@ -266,62 +213,58 @@ class Unsent:
         await self.svc.shared.set(self._key(key_id), json.dumps(held), SHARED_SECONDS)
         return held
 
-    async def out_of(
-        self, key_id: str, talk: str, body: dict[str, Any], how: str, *, single: bool = False
-    ) -> Turn:
+    async def out_of(self, key_id: str, talk: str, body: dict[str, Any]) -> Turn:
         """Take out of a request the messages of its conversation that did not go.
 
         Args:
             key_id: The person's gateway key.
             talk: The conversation (``typed.conversation``).
             body: The request, changed in place.
-            how: Its format (``FORMATS``).
-            single: The tool is Claude Code: a message has one text only.
 
         Returns:
             The message it is sent for.
         """
         held = await self._every(key_id)
         unsent, sent = held["unsent"], held["sent"]
-        names: dict[tuple[str, ...], str] = {}
-
-        def name(words: tuple[str, ...]) -> str:
-            if words not in names:
-                names[words] = self._name(key_id, talk, *words)
-            return names[words]
-
-        def known(words: tuple[str, ...]) -> bool:
-            return name(words) in unsent or name(words) in sent
-
-        found = turns(body, how, known, single=single)
+        found = groups(body)
         if not found:
             return Turn()
         gone: dict[int, set[int]] = {}
-        kept: list[Message] = []
-        for group in found:
-            out = [m for m in group[:-1] if name(m.words) in unsent]
-            for m in out:
-                gone.setdefault(m.row, set()).update(m.blocks)
-            kept = [m for m in group if m not in out]
-        *before, last = kept
+        decided: set[str] = set()
+        last: list[Part] = []
+        for parts in found:
+            last, decided = [], set()
+            for n, part in enumerate(parts):
+                last.append(part)
+                # A file is part of the message that names it, never one by itself.
+                if n + 1 == len(parts) or _FILE.match(parts[n + 1].text):
+                    continue
+                name = self._name(key_id, talk, part.ends)
+                if name in unsent:
+                    for x in last:
+                        gone.setdefault(x.row, set()).add(x.block)
+                elif name in sent:
+                    decided.update(x.text for x in last)
+                else:
+                    continue
+                last = []
         files = []
         # A message that names a file may be the one it is there for.
-        again = any("@" in w for w in last.words)
-        for i, n, text in _attached(body) if single else ():
-            file = name((text,))
+        again = any(_NAMES_FILE.search(x.text) for x in last)
+        for i, n, text in _attached(body):
+            told = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+            file = self._name(key_id, talk, f"file:{told}")
             if file in unsent and not again:
                 gone.setdefault(i, set()).add(n)
             elif i >= found[-1][0].row:
                 files.append(file)
         if gone:
             _remove(body, gone)
-        went = {w for m in before if name(m.words) in sent for w in m.words}
         return Turn(
             bool(gone),
-            name(last.words),
-            tuple(name(m.words) for m in before),
+            self._name(key_id, talk, last[-1].ends),
             tuple(files),
-            frozenset(went - set(last.words)),
+            frozenset(decided - {x.text for x in last}),
         )
 
     async def ended(self, key_id: str, turn: Turn, *, went: bool) -> None:
@@ -330,14 +273,14 @@ class Unsent:
         Args:
             key_id: The person's gateway key.
             turn: What :meth:`out_of` said of it.
-            went: It was sent. Else it did not go, nor did those before it that were never sent.
+            went: It was sent. Else it did not go, nor did what came before it that was never sent.
         """
         if not turn.last:
             return
         async with self._lock:
             held = await self._every(key_id)
             unsent, sent = held["unsent"], held["sent"]
-            now = dict.fromkeys((*turn.before, *turn.files, turn.last), int(time.time()))
+            now = dict.fromkeys((*turn.files, turn.last), int(time.time()))
             if went:
                 if all(n in sent and n not in unsent for n in now):
                     return

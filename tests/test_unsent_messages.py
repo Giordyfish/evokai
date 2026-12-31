@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
+import time
 from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -217,18 +219,27 @@ class _Shared(dict[str, Any]):
         self[key] = value
 
 
-async def _out(body: dict[str, Any], how: str, *said: tuple[str, ...], single: bool = False) -> Any:
-    """A request without the messages of these words, which did not go."""
-    guard = SimpleNamespace(keyed=lambda *x: "|".join(x[1:]).ljust(32, "."))
+def _mine() -> unsent.Unsent:
+    guard = SimpleNamespace(
+        keyed=lambda *x: hashlib.sha256("|".join(x).encode()).hexdigest(),
+    )
     store = SimpleNamespace(console_settings=_Shared())
-    mine = unsent.Unsent(SimpleNamespace(guard=guard, shared=_Shared(), store=store))
-    mine._name = lambda _key, talk, *words: "|".join((talk, *words))  # type: ignore[method-assign]
-    for words in said:
-        await mine.ended("k", unsent.Turn(last="|".join(("t", *words))), went=False)
-    before, body = body, copy.deepcopy(body)
-    turn = await mine.out_of("k", "t", body, how, single=single)
-    assert turn.changed == (before != body)
+    return unsent.Unsent(SimpleNamespace(guard=guard, shared=_Shared(), store=store))
+
+
+def _rows(body: dict[str, Any]) -> list[Any]:
     return next(body[k] for k in ("messages", "contents", "input") if k in body)
+
+
+async def _after(body: dict[str, Any], *before: tuple[dict[str, Any], bool]) -> list[Any]:
+    """What is left of a request, after others of its conversation that went or were cancelled."""
+    mine = _mine()
+    for one, went in before:
+        await mine.ended("k", await mine.out_of("k", "t", copy.deepcopy(one)), went=went)
+    left = copy.deepcopy(body)
+    turn = await mine.out_of("k", "t", left)
+    assert turn.changed == (left != body)
+    return _rows(left)
 
 
 def _t(text: str) -> dict[str, Any]:
@@ -239,38 +250,75 @@ def _user(*blocks: Any) -> dict[str, Any]:
     return {"role": "user", "content": list(blocks)}
 
 
+def _one(*blocks: Any) -> dict[str, Any]:
+    """A request with all in one message, as Claude Code makes it."""
+    return {"messages": [_user(*blocks)]}
+
+
+def _parts(*texts: str) -> dict[str, Any]:
+    """The same, of Gemini CLI."""
+    return {"contents": [{"role": "user", "parts": [{"text": t} for t in texts]}]}
+
+
 OK = {"role": "assistant", "content": "ok"}
+A, B = {"type": "image", "source": {"data": "a"}}, {"type": "image", "source": {"data": "b"}}
 
 
-async def test_what_goes_with_a_message_goes_with_it() -> None:
+@pytest.mark.parametrize(
+    ("no", "yes"),
+    [
+        ([_t("no")], [_t("yes")]),
+        ([_t("no")], [_t("no")]),
+        ([_t("no"), A], [_t("yes"), B]),
+        ([A, _t("no")], [B, _t("yes")]),
+        ([_t("no")], [B, _t("yes")]),
+        ([A, _t("no")], [_t("yes"), B]),
+        # A command with what it stands for, tried again.
+        ([_t("/mail"), _t("Write it")], [_t("/mail"), _t("Write it")]),
+        ([_t("sum"), _t("pasted")], [_t("translate"), _t("pasted")]),
+    ],
+)
+async def test_what_goes_with_a_message_goes_with_it(no: list[Any], yes: list[Any]) -> None:
     """Claude Code puts the messages nobody answered in one, with their pictures and its notes."""
-    a, b = {"type": "image", "source": {"data": "a"}}, {"type": "image", "source": {"data": "b"}}
     result = {"type": "tool_result", "tool_use_id": "t", "content": "done"}
+    note, cancelled = _t(NOTE), (_one(_t(NOTE), *no), False)
+    assert await _after(_one(note, *no, *yes), cancelled) == [_user(note, *yes)]
+    assert await _after(_one(*no, *yes, note), cancelled) == [_user(*yes, note)]
+    # The tool forgot the cancelled one, or keeps each apart: its notes stay when nothing else does.
+    assert await _after(_one(note, *yes), cancelled) == [_user(note, *yes)]
+    apart = {"messages": [_user(note, *no), _user(*yes)]}
+    assert await _after(apart, cancelled) == [_user(note), _user(*yes)]
+    # The one after both, when the second went, and when it did not.
+    three = _one(*no, *yes, _t("more"))
+    both = [cancelled, (_one(*no, *yes), True)]
+    assert await _after(three, *both) == [_user(*yes, _t("more"))]
+    both[1] = (both[1][0], False)
+    assert await _after(three, *both) == [_user(_t("more"))]
+    # After a tool's result.
+    call = {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "x"}]}
+    rows = [_user(_t("go")), call, _user(result, *no)]
+    more = [*rows[:2], _user(result, *no, *yes)]
+    left = await _after({"messages": more}, ({"messages": rows}, False))
+    assert left == [*rows[:2], _user(result, *yes)]
 
-    async def left(*blocks: Any) -> list[Any]:
-        [row] = await _out({"messages": [_user(*blocks)]}, "anthropic", ("no",), single=True)
-        return row["content"]
 
-    assert await left(_t(NOTE), _t("no"), a, _t("yes"), b) == [_t(NOTE), _t("yes"), b]
-    assert await left(a, _t("no"), b, _t("yes")) == [b, _t("yes")]
-    assert await left(result, _t("no"), _t("yes")) == [result, _t("yes")]
-    # Its notes stay when nothing else does.
-    rows = [_user(_t(NOTE), _t("no"), a), _user(_t("yes"))]
-    left_ = await _out({"messages": rows}, "anthropic", ("no",), single=True)
-    assert left_ == [_user(_t(NOTE)), _user(_t("yes"))]
+async def test_the_mark_of_a_cache_changes_nothing() -> None:
+    held = {"cache_control": {"type": "ephemeral"}}
+    before = _one({**A, **held}, {**_t("no"), **held})
+    assert await _after(_one(A, _t("no"), _t("yes")), (before, False)) == [_user(_t("yes"))]
 
 
 async def test_the_file_claude_code_read_for_a_cancelled_message_goes_too() -> None:
     read = "<system-reminder>\nCalled the Read tool with the following input: {}</system-reminder>"
     plan = "<system-reminder>\nResult of calling the Read tool:\nthe plan</system-reminder>"
-    files, said = [_t(read), _t(plan)], ((read,), (plan,), ("read @plan.md",))
-    row = _user(_t(NOTE), *files, _t("read @plan.md"), _t("hello"))
-    [left] = await _out({"messages": [row]}, "anthropic", *said, single=True)
-    assert left["content"] == [_t(NOTE), _t("hello")]
+    files, no = [_t(read), _t(plan)], _t("read @plan.md")
+    cancelled = (_one(_t(NOTE), *files, no), False)
+    write = _t("write to ada" + "@" + "acme-widgets.com")
+    for now in (_t("hello"), write):
+        assert await _after(_one(_t(NOTE), *files, no, now), cancelled) == [_user(_t(NOTE), now)]
     # It may be there for the message being sent, which names a file.
-    row = _user(*files, _t("read @plan.md"), _t("and now @plan.md?"))
-    [left] = await _out({"messages": [row]}, "anthropic", *said, single=True)
-    assert left["content"] == [*files, _t("and now @plan.md?")]
+    now = _t("and now @plan.md?")
+    assert await _after(_one(*files, no, now), cancelled) == [_user(*files, now)]
 
 
 async def test_a_picture_of_codex_goes_with_its_message() -> None:
@@ -281,48 +329,63 @@ async def test_a_picture_of_codex_goes_with_its_message() -> None:
 
     no = item('<image name="[Image #1]">', "</image>", "no")
     yes = item('<image name="[Image #1]">', "</image>", "yes")
-    assert await _out({"input": [no, yes]}, "responses", ("no",)) == [yes]
+    assert await _after({"input": [no, yes]}, ({"input": [no]}, False)) == [yes]
 
 
-@pytest.mark.parametrize("how", ["anthropic", "completions"])
-async def test_a_message_that_was_answered_stays(how: str) -> None:
+async def test_a_message_that_was_answered_stays() -> None:
     """The same words were cancelled later: only that copy goes."""
     no, yes = {"role": "user", "content": "no"}, {"role": "user", "content": "yes"}
-    assert await _out({"messages": [no]}, how, ("no",)) == [no]
-    assert await _out({"messages": [no, no]}, how, ("no",)) == [no]
-    assert await _out({"messages": [no, OK, yes]}, how, ("no",)) == [no, OK, yes]
-    assert await _out({"messages": [no, OK, no, yes]}, how, ("no",)) == [no, OK, yes]
-    assert await _out({"messages": [no, no, OK, yes]}, how, ("no",)) == [no, OK, yes]
+    first, again = ({"messages": [no]}, True), ({"messages": [no, OK, no]}, False)
+    assert await _after({"messages": [no, OK, no, yes]}, first, again) == [no, OK, yes]
+    cancelled = (first[0], False)
+    assert await _after({"messages": [no]}, cancelled) == [no]
+    assert await _after({"messages": [no, no, OK, yes]}, cancelled) == [no, OK, yes]
+    assert await _after({"messages": [no, OK, yes]}, cancelled) == [no, OK, yes]
 
 
-async def test_only_whole_messages_go() -> None:
-    """Gemini CLI sends a file in the message that names it, and the messages in one."""
-    file = ["--- Content from referenced files ---", "row one", "--- End of content ---"]
+async def test_a_file_is_never_told_from_the_message_that_names_it() -> None:
+    """Gemini CLI and OpenCode send it beside the words, and a retry may be the first with it."""
+    for file in (
+        ["--- Content from referenced files ---", "row one", "--- End of content ---"],
+        ["Called the Read tool with the following input: {}", "row one"],
+    ):
+        no, now = ("sum @a.csv", *file), ("translate @a.csv", *file)
+        cancelled = (_parts(*no), False)
+        assert await _after(_parts(*now), cancelled) == _rows(_parts(*now))
+        assert await _after(_parts(*no, *now), cancelled) == _rows(_parts(*now))
+        assert await _after(_parts(*no, "hello"), cancelled) == _rows(_parts("hello"))
+        cancelled = (_parts("sum @a.csv"), False)
+        assert await _after(_parts(*no), cancelled) == _rows(_parts(*no))
 
-    def parts(*texts: str) -> dict[str, Any]:
-        return {"role": "user", "parts": [{"text": t} for t in texts]}
 
-    context = "<session_context>\nThe folder is /w\n</session_context>"
-    no, now = ("sum @a.csv", *file), ("translate @a.csv", *file)
-    for rows in ([parts(context), parts(*now)], [parts(context, *now)]):
-        assert await _out({"contents": rows}, "gemini", no) == rows
-    left = await _out({"contents": [parts(context, *no, *now)]}, "gemini", no)
-    assert left == [parts(context, *now)]
-    left = await _out({"contents": [parts(*no, "hello")]}, "gemini", no)
-    assert left == [parts("hello")]
-    # A row of its own that only shares a part.
-    blocks = [_user(_t("pasted"), _t("one")), _user(_t("pasted"), _t("two"))]
-    left = await _out({"messages": blocks}, "completions", ("pasted",), ("pasted", "one"))
-    assert left == [blocks[1]]
+async def test_the_same_message_sent_again_is_read_again(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was decided about when it was sent the first time, and answered."""
+    await _topic(desk)
+    monkeypatch.setattr(ask, "ASIDE_SECONDS", 0)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    first = ("user", "about project falcon")
+    await _send(desk, monkeypatch, "gemini_cli", [first])
+    talk = [first, ("model", "it flies"), first]
+    status, _ = await _send(desk, monkeypatch, "gemini_cli", talk)
+    assert status >= 400 and len(questions(said)) == 2
+
+
+async def test_a_folder_of_files_is_read_quickly() -> None:
+    many = _parts(*(f"{n} " + "x" * 10_000 for n in range(1000)))
+    begun = time.monotonic()
+    await _after(many, (many, False))
+    assert time.monotonic() - begun < 2
 
 
 @pytest.mark.parametrize("block", [{"type": ["x"]}, {"type": {}, "text": 3}, 7, None, []])
-@pytest.mark.parametrize("how", unsent.FORMATS)
-async def test_an_odd_part_stops_nothing(how: str, block: Any) -> None:
+async def test_an_odd_part_stops_nothing(block: Any) -> None:
     rows = [{"role": "user", "content": [block, _t("no")]}, _user(_t("yes")), 3]
     for key in ("messages", "input"):
-        await _out({key: rows}, how, ("no",))
-    await _out({"contents": [{"role": "user", "parts": [block]}, None]}, how, ("no",))
+        await _after({key: rows}, ({key: rows[:1]}, False))
+    odd = {"contents": [{"role": "user", "parts": [block]}, None]}
+    await _after(odd, (odd, False))
 
 
 async def test_a_message_sent_before_a_restart_stays(
