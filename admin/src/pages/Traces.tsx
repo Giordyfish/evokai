@@ -14,6 +14,7 @@ import { Orb } from '../orb'
 import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
 import { Pick } from '../pop'
 import { replayKeys, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
+import { SourceCheckPart } from '../sourcecheck'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { delta, labelText, METRICS, outcomeLabel, outcomeTone, paramsOf, queryOf, SLOW } from '../traces'
 import { Btn, Field, Hero, Icon, Panel, Seg, Tag } from '../ui'
@@ -336,6 +337,7 @@ function OneTrace({ app, x, back }: { app: ConsoleApplication; x: TraceDetail; b
               </div>
             </dl>
           </Part>
+          <SourceCheckPart x={x.sourceCheck} />
           {x.notes.length ? (
             <Part title={t('cv.notes')}>
               <ul class="notes">

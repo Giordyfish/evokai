@@ -104,6 +104,7 @@ class Services:
         if self.channels is not None:
             await self.channels.close()
         await self.turns.drain()
+        await self.engine.source_checks.close()
         self.guard.classifiers.close()
         self.guard.detector.close()
         if self.voice is not None:

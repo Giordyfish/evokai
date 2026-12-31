@@ -337,6 +337,8 @@ export interface DoneEvent extends EventMeta {
   rewritable?: boolean
   /** Whether the conversation's last answer can still be regenerated (`EvokaiSession.regenerate`). */
   regenerable?: boolean
+  /** The answer is being compared with what was read: `EvokaiSession` fetches the outcome (`source_check`). */
+  sourceCheck?: 'pending'
 }
 /** Server voice: speech went off (provider failure); the session goes on in text. */
 export interface SpeechEvent extends EventMeta { type: 'speech'; enabled: boolean; reason?: string; message?: string }
@@ -366,6 +368,24 @@ export interface CitationEvent extends EventMeta {
   snippet: string
   url: string | null
 }
+/** Why a sentence is marked: no source says it, one says otherwise, a figure or date none has, a negation turned around. */
+export type UnsupportedWhy = 'none' | 'contradicted' | 'number' | 'date' | 'negation'
+/** A sentence of an answer that nothing read in the conversation supports, as written in it (Markdown included). */
+export interface UnsupportedSentence {
+  text: string
+  why: UnsupportedWhy | (string & {})
+  /** The citation that says otherwise, when there is one. */
+  source?: number | null
+}
+/** Whether what was read supports an answer (`source_check` of the agent, mode `show`). */
+export interface SourceCheck {
+  /** `not_checked`: the comparison could not be made. It never means «supported». */
+  status: 'pending' | 'checked' | 'not_checked'
+  sentences: UnsupportedSentence[]
+}
+/** The outcome of an answer's comparison with its sources, after its `done` (and in a reloaded conversation). */
+export interface SourceCheckEvent extends EventMeta, SourceCheck { type: 'source_check' }
+
 /** A citation without its turn and sequence (server runs, the console's test search). */
 export type Citation = Omit<CitationEvent, keyof EventMeta>
 
@@ -387,7 +407,7 @@ export interface ConnectEvent extends EventMeta { type: 'connect'; provider: Con
 export type EvokaiEvent =
   | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
   | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
-  | ConnectEvent | RewrittenEvent | ClientToolEvent
+  | ConnectEvent | RewrittenEvent | ClientToolEvent | SourceCheckEvent
 
 export type EventType = EvokaiEvent['type']
 
@@ -845,6 +865,8 @@ export interface AdminConversationDetail {
   traces?: TraceSummary[]
   /** Reviewers' notes and labels, oldest first. */
   notes?: ReviewNote[]
+  /** Whether what was read supports the answers, for the turns that were checked. */
+  sourceChecks?: SourceCheckView[]
 }
 
 // ── traces ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -852,6 +874,23 @@ export interface AdminConversationDetail {
 export type TraceKind = 'turn' | 'run' | 'eval' | 'workflow'
 /** What content a trace holds: `none` (timings and counts), `masked` (identifiers masked) or `full`. */
 export type TraceContent = 'none' | 'masked' | 'full'
+/** Whether what was read supports a turn's answer, for the console (`source_check` of the agent, monitor or show). */
+export interface SourceCheckView {
+  turnId: string
+  mode: 'monitor' | 'show'
+  status: 'checked' | 'not_checked'
+  /** Why it was not checked: `model`, `limit`, `protection`, `timeout`, `reply`, `error`. */
+  reason: string | null
+  /** Sentences that state something, and how they ended. */
+  claims: number
+  supported: number
+  unsupported: number
+  unchecked: number
+  /** The unsupported ones; their text is empty when Evokai does not keep the conversation. */
+  sentences: Array<UnsupportedSentence & { note: string }>
+  model: string
+  latencyMs: number
+}
 /** A trace without its spans. Usage is a share of the monthly cap (`capPct`), never an amount. */
 export interface TraceSummary {
   id: string
@@ -901,6 +940,8 @@ export interface TraceDetail extends TraceSummary {
   /** The conversation, and whether it can be opened (kept in Evokai and still alive). */
   conversation: { id: string; readable: boolean } | null
   notes: ReviewNote[]
+  /** Whether what was read supports the answer (null: not a checked turn). */
+  sourceCheck?: SourceCheckView | null
 }
 export interface TraceQuery {
   from?: Date | string
@@ -2307,6 +2348,8 @@ export type EvalCheck =
   | { type: 'tool_called'; tool: string; args?: Record<string, unknown> | null }
   | { type: 'tool_not_called'; tool: string }
   | { type: 'rubric'; rubric: string; scale?: '0-2' | null; pass_at?: number | null }
+  /** What the tools returned supports the answer, but for `allow` sentences (0); skipped without a judge model. */
+  | { type: 'sources'; allow?: number }
 
 /** One turn of a case of several turns: the message, the page the user would be looking at, its checks. */
 export interface EvalTurn {

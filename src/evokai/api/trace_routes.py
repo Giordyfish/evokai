@@ -23,6 +23,7 @@ from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.identity.models import AppPrincipal
 from evokai.privacy import subject_key
+from evokai.quality.sources import view as check_view
 from evokai.services import Services
 from evokai.sessions.limits import month_cap_usd, share_pct
 
@@ -174,7 +175,8 @@ async def trace(trace_id: str, svc: Svc, a: Admin) -> dict[str, Any]:
 
     Returns:
         The summary, ``spans`` (id, parent, kind, name, start and ms from the trace's start,
-        status, attrs, content), ``conversation`` (whether it can be opened) and its notes.
+        status, attrs, content), ``conversation`` (whether it can be opened), its notes, and
+        ``sourceCheck`` (whether what was read supports the answer).
 
     Raises:
         NotFound: Not a trace of this application.
@@ -197,11 +199,13 @@ async def trace(trace_id: str, svc: Svc, a: Admin) -> dict[str, Any]:
             for n in await svc.store.review_notes.for_session(app.id, row.session_id)
             if n.turn_id == row.id
         ]
+    check = (await svc.store.quality.checks(app.id, [row.id])).get(row.id)
     return {
         **summary(row, app),
         "spans": [_no_cost(s) for s in row.spans or []],
         "conversation": {"id": row.session_id, "readable": readable} if row.session_id else None,
         "notes": notes,
+        "sourceCheck": check_view(check) if check else None,
     }
 
 

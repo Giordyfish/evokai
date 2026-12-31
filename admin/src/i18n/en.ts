@@ -4660,6 +4660,32 @@ export const en = {
   'dk.nProtected': { one: '{n} tool protected', other: '{n} tools protected' },
   'dk.act.onDay': { one: '{n} value hidden', other: '{n} values hidden' },
   // Evokai Desktop (end)
+
+  // Whether what was read supports an answer
+  'sc.title': 'Answer and sources',
+  'sc.counts': 'Supported: {supported}. Unsupported: {unsupported}. Not checked: {unchecked}.',
+  'sc.supported': 'Supported by the sources',
+  'sc.unsupported': { one: '{n} unsupported sentence', other: '{n} unsupported sentences' },
+  'sc.notChecked': 'Sources not checked',
+  'sc.reason.model': 'Not checked: the application may not use the chosen model.',
+  'sc.reason.limit': 'Not checked: a usage limit was reached.',
+  'sc.reason.protection': 'Not checked: the data protection could not check the text for the model.',
+  'sc.reason.timeout': 'Not checked: the model took too long.',
+  'sc.reason.reply': 'Not checked: the model gave no usable verdict.',
+  'sc.reason.error': 'Not checked: the model could not be reached.',
+  'sc.why.none': 'No source read says this.',
+  'sc.why.contradicted': 'A source says otherwise.',
+  'sc.why.number': 'A figure that no source read has.',
+  'sc.why.date': 'A date that no source read has.',
+  'sc.why.negation': 'A source says the opposite.',
+  'sc.source': '{why} Source {n}.',
+  'sc.note': 'The model: {note}',
+  'sc.noText': 'The sentences are not kept: Evokai does not store this conversation.',
+  'sc.by': 'Checked by {model} in {time}.',
+  'evals.ct.sources': 'Supported by what the tools returned',
+  'evals.chk.sources': 'supported by the sources',
+  'evals.chk.sourcesBut': { one: 'supported by the sources, except {n} sentence at most', other: 'supported by the sources, except {n} sentences at most' },
+  'evals.allow': 'Unsupported sentences allowed',
 } satisfies Record<string, string | Plural>
 
 export type Messages = { [K in keyof typeof en]: (typeof en)[K] extends Plural ? Plural : string }

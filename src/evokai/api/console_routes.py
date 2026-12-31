@@ -46,6 +46,7 @@ from evokai.llm.suggestions import suggestions
 from evokai.mcp.client import McpClient
 from evokai.mcp.registry import status_of, tool_info
 from evokai.naming import clean_description
+from evokai.quality.sources import view as check_view
 from evokai.services import Services
 from evokai.sessions.limits import app_shares, caps_set, month_cap_usd, share_pct
 from evokai.version import __version__
@@ -696,6 +697,7 @@ async def conversation_view(
     application = await svc.store.applications.get(application_id)
     traces = await svc.store.traces.for_session(application_id, row.id) if application else []
     notes = await svc.store.review_notes.for_session(application_id, row.id)
+    checks = await svc.store.quality.checks(application_id, [t.id for t in turns])
     return {
         "id": row.id,
         "subject": row.subject,
@@ -727,6 +729,7 @@ async def conversation_view(
         ],
         "traces": [trace_summary(t, application) for t in traces if application],
         "notes": [note_view(n) for n in notes],
+        "sourceChecks": [check_view(c) for c in checks.values()],
     }
 
 

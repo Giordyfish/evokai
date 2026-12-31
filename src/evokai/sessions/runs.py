@@ -79,6 +79,7 @@ from evokai.llm.catalog import bare
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.mcp.client import ToolResult
+from evokai.quality.sources import Job, Search, mode_of, search_of, tool_texts
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import NOTE as CODE_NOTE
@@ -175,6 +176,8 @@ class RunResult:
     timings: dict[str, Any] = field(default_factory=dict)
     citations: list[dict[str, Any]] = field(default_factory=list)
     """The knowledge passages found, as ``citation`` events (numbered as the answer cites them)."""
+    searches: list[Search] = field(default_factory=list)
+    """What the knowledge searches read (``evokai.quality.sources``)."""
     waiting: list[dict[str, Any]] = field(default_factory=list)
     """Calls that change data and wait for the person's yes (``confirm`` runs): id, name, input,
     label. The run ended on them; ``ready`` holds what ran in the same step."""
@@ -763,6 +766,35 @@ class AgentRunner:
             result.conversation_id = await self._store(
                 who, agent, tags, text, messages, result, guard, conversation_id
             )
+        if (
+            mode_of(agent) != "off"
+            and result.searches
+            and isinstance(result.output, str)
+            and result.output.strip()
+        ):
+            # In the background, like after a turn: the caller has its answer already.
+            eng.source_checks.start(
+                Job(
+                    app=app,
+                    agent=agent,
+                    who=who,
+                    grants=grants,
+                    guard=guard,
+                    turn_id=run_id,
+                    answer=result.output,
+                    tags=tags,
+                    session_id=result.conversation_id,
+                    kept=result.conversation_id is not None,
+                    searches=result.searches,
+                    read=[text or "", *(str(x.get("text") or "") for x in messages or [])]
+                    + [a.text for a in attachments]
+                    + tool_texts(answer.all_messages(), guard),
+                    background=[instructions.text if instructions else agent.instructions],
+                    limits=limits,
+                    subject_caps=limits is not None,
+                    live=False,
+                )
+            )
         log.info(
             "server_run",
             extra={
@@ -1118,6 +1150,7 @@ class AgentRunner:
                 n = cited[f.chunk.id] = len(cited) + 1
                 result.citations.append(eng.knowledge.citation(f, n))
             items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+        result.searches.append(search_of(query, items))
         return mark_sources(
             await guard.protect(format_results(query, items), KNOWLEDGE_TOOL), guard.mark
         )

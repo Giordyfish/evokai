@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Is the answer supported by its sources?** After an answer made from the knowledge bases, a model compares each sentence
+  with what was really read and finds the ones nothing supports; figures, dates and negations are compared without a model.
+  `monitor` records it for the console, `show` also marks the sentences in the chat, and says so when an answer could not be
+  checked. The answer is never changed or delayed. Off by default (`source_check`). The evals have it too (`sources`). See
+  [Quality of the answers](docs/quality.md).
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

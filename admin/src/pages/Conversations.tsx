@@ -8,7 +8,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, EvokaiEvent, ReviewNote, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
+import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, EvokaiEvent, ReviewNote, SourceCheckView, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
 import { Markdown } from '@ui/markdown'
 import { Sources } from '../cite'
 import { shownParts } from '../shown'
@@ -19,6 +19,7 @@ import { Orb } from '../orb'
 import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
 import { Pick } from '../pop'
 import { replayKeys, seenAt, type Seen, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
+import { SourceCheckPart, SourceCheckTag } from '../sourcecheck'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { labelText, LABELS } from '../traces'
 import { Btn, Field, Icon, Panel, Tag } from '../ui'
@@ -290,6 +291,7 @@ function ConversationView({ app, id, focus, href, back }: { app: ConsoleApplicat
 function Reading({ app, c, inspected, focus, href, back, reload }: { app: ConsoleApplication; c: AdminConversationDetail; inspected: boolean; focus: string | null; href: (turn?: string) => string; back: () => void; reload: () => Promise<void> }) {
   const turns = useMemo(() => turnsOf(c), [c])
   const notes = c.notes ?? []
+  const checks = useMemo(() => new Map((c.sourceChecks ?? []).map((x) => [x.turnId, x])), [c])
   const traced = turns.filter((x) => x.trace)
   const [turnId, setTurnId] = useState(focus ?? traced[traced.length - 1]?.id ?? '')
   useEffect(() => {
@@ -356,6 +358,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
                 on={on}
                 live={on && !clock.over ? { now: clock.now, trace } : null}
                 notes={notes.filter((n) => n.turnId === x.id)}
+                check={checks.get(x.id)}
                 pick={() => {
                   if (!x.trace || on) return
                   history.replaceState(null, '', href(x.id))
@@ -382,6 +385,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
           </TopActions>
           {turn?.trace ? <TurnFacts app={app} x={turn.trace} /> : null}
           {step ? <StepPanel span={step} /> : null}
+          <SourceCheckPart x={checks.get(turnId)} />
           <Part title={t('cv.notes')} aside={notes.length ? num(notes.length) : null}>
             <Notes notes={notes} can={app.role !== 'viewer'} remove={remove} />
             <NoteForm app={app} conversation={c.id} turnId={turn?.trace ? turn.id : null} onAdded={reload} />
@@ -457,7 +461,7 @@ function Notes({ notes, can, remove }: { notes: ReviewNote[]; can: boolean; remo
 }
 
 /** A question and its answer. While it is replayed (`live`) it shows what the person saw at that moment. */
-function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: ConsoleApplication; agent: string; turn: Turn; on: boolean; live: { now: number; trace: TraceDetail | null } | null; notes: ReviewNote[]; pick: () => void; onTool: (k: number) => void }) {
+function TurnBlock({ agent, turn, on, live, notes, check, pick, onTool }: { app: ConsoleApplication; agent: string; turn: Turn; on: boolean; live: { now: number; trace: TraceDetail | null } | null; notes: ReviewNote[]; check: SourceCheckView | undefined; pick: () => void; onTool: (k: number) => void }) {
   const parts = turn.answers.flatMap((m) => shownParts(m))
   const seen = live
     ? seenAt(
@@ -484,7 +488,7 @@ function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: Consol
           <div>
             <Parts parts={parts} seen={seen} onTool={on ? onTool : undefined} />
             {turn.answers.some((m) => m.interrupted) ? <small class="s">{t('cv.interrupted')}</small> : null}
-            {!live && (feedback != null || notes.length) ? (
+            {!live && (feedback != null || notes.length || check) ? (
               <p class="marks">
                 {feedback != null ? (
                   <span class={feedback > 0 ? 'ok' : 'bad'}>
@@ -492,6 +496,7 @@ function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: Consol
                     {t(feedback > 0 ? 'tr.fb.up' : 'tr.fb.down')}
                   </span>
                 ) : null}
+                {check ? <SourceCheckTag x={check} /> : null}
                 {notes.map((n) => (
                   <Tag key={n.id} tone="vi" title={n.note || undefined}>
                     {n.label ? labelText(n.label) : t('cv.noteTag')}

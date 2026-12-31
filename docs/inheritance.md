@@ -126,6 +126,8 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `code.files.max_conversation_mb` | int 1 to 1000 (MB) | `50` | lower |
 | `knowledge.auto` | bool | `false` | fixed |
 | `knowledge.top_k` | int 1 to 20 (passages) | none | lower |
+| `source_check.mode` | `off`, `monitor`, `show` | `off` | fixed |
+| `source_check.model` | text | empty | fixed |
 | `memory.episodes` | bool | `false` | lower |
 | `memory.recall` | int 0 to 20 (memories) | `6` | lower |
 | `voice.first_clause_min_chars` | int 0 to 1000 (characters) | `48` | fixed |

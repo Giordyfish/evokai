@@ -1362,6 +1362,7 @@ class SessionRepository(_Repo):
                 m.Thread,
                 m.Trace,
                 m.ReviewNote,
+                m.AnswerCheck,
             ):
                 await s.execute(sa.delete(model).where(model.session_id == session_id))
             await s.execute(sa.delete(m.Session).where(m.Session.id == session_id))
@@ -3569,6 +3570,11 @@ class TraceRepository(_Repo):
                     )
                 )
                 deleted += _rowcount(r)
+                await s.execute(
+                    sa.delete(m.AnswerCheck).where(
+                        m.AnswerCheck.application_id == app_id, m.AnswerCheck.created_at <= cutoff
+                    )
+                )
         return deleted
 
 
@@ -3663,6 +3669,9 @@ class Store:
         self.evals = EvalRepository(db)
         self.traces = TraceRepository(db)
         self.review_notes = ReviewNoteRepository(db)
+        from evokai.quality.store import QualityRepository
+
+        self.quality = QualityRepository(db)
         from evokai.knowledge.store import KnowledgeRepository
 
         self.knowledge = KnowledgeRepository(db)
@@ -3830,6 +3839,7 @@ async def _forget_sessions(s: Any, ids: list[str]) -> None:
         m.Thread,
         m.Trace,
         m.ReviewNote,
+        m.AnswerCheck,
     ):
         await s.execute(sa.delete(model).where(model.session_id.in_(ids)))
     await s.execute(sa.delete(m.Session).where(m.Session.id.in_(ids)))

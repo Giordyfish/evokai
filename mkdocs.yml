@@ -101,6 +101,7 @@ nav:
       - Workflows: workflows.md
       - Code execution: code.md
       - Evals: evals.md
+      - Quality of the answers: quality.md
       - Model suitability: models.md
       - Cost governance: costs.md
       - Operate from an AI agent: admin-mcp.md

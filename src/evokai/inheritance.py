@@ -154,6 +154,8 @@ _DECLARED: tuple[Setting, ...] = (
     # Knowledge and memory
     _agent("knowledge.auto", "knowledge", "bool"),
     _agent("knowledge.top_k", "knowledge", "int", "lower", unit="passages"),
+    _agent("source_check.mode", "knowledge", "enum"),
+    _agent("source_check.model", "knowledge", "text"),
     _agent("memory.episodes", "knowledge", "bool", "lower"),
     _agent("memory.recall", "knowledge", "int", "lower", unit="memories"),
     # Voice
@@ -301,6 +303,7 @@ def blank() -> AgentDef:
         "memory": {},
         "code": {"files": {}},
         "attachments": {},
+        "source_check": {},
     })
 
 

@@ -132,6 +132,7 @@ from evokai.observability.logging import error_class
 from evokai.observability.tracing import Span, Trace, content_mode
 from evokai.privacy import residency_allows, subject_key
 from evokai.protection import protection
+from evokai.quality.sources import PENDING, Search, SourceChecks, search_of
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
@@ -278,6 +279,8 @@ class TurnRun:
     timings: dict[str, Any] = field(default_factory=dict)
     citations: dict[str, int] = field(default_factory=dict)
     """Knowledge passages cited in this turn (chunk id to its number)."""
+    searches: list[Search] = field(default_factory=list)
+    """What the turn's knowledge searches read (``evokai.quality.sources``)."""
     trace: Trace | None = None
     """The turn's trace (spans of model calls, tools, guard decisions, speech)."""
     answer: str = ""
@@ -391,6 +394,8 @@ class TurnEngine:
         """What the model calls running now may still spend, on every instance."""
         self.compactor = Compactor(self)
         """Context compaction of conversations stored by Evokai (``evokai.engine.compaction``)."""
+        self.source_checks = SourceChecks(self)
+        """Whether answers are supported by what was read (``evokai.quality.sources``)."""
         self.client_calls = ClientCalls()
         """Custom client tool calls waiting for the client (``evokai.engine.client_calls``)."""
         if bus is not None:
@@ -1101,6 +1106,9 @@ class TurnEngine:
                 voice_span["span"].set(segments=said["n"])
                 if said["dropped"]:
                     voice_span["span"].set(markupDropped=said["dropped"])
+            checking = self.source_checks.due(run, inp)
+            if checking and await self.source_checks.expected(run):
+                done["sourceCheck"] = PENDING
             guard.settle()  # its personal data events belong in the trace
             trace_row = self._finish_trace(run, inp)
             # From here the turn has answered: its messages are stored, what is left is persisting
@@ -1123,6 +1131,8 @@ class TurnEngine:
                     if run.channel.log is not None:
                         turn_log, run.channel.log = run.channel.log, None
                         await turn_log.close()
+                    if checking:
+                        self.source_checks.turn(run, inp)
                     await self.guard.finished(guard)
                     await self.turns.leave(run.handle)
                 finally:
@@ -3751,6 +3761,7 @@ class TurnEngine:
                 n = run.citations[f.chunk.id] = len(run.citations) + 1
                 show(self.knowledge.citation(f, n))
             items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+        run.searches.append(search_of(query, items))
         emit({"type": "tool", "name": KNOWLEDGE_TOOL, "status": "done", **_call(call_id)})
         return ToolResult(True, format_results(query, items))
 

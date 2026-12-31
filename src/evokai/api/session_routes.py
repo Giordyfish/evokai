@@ -361,6 +361,30 @@ async def cancel_turn(turn_id: str, svc: Svc, s: Sess) -> dict[str, bool]:
     return {"ok": True, "cancelled": cancelled}
 
 
+@router.get(
+    "/turns/{turn_id}/source-check",
+    # Explicit description: the default is the status phrase, which changed in Python 3.13.
+    responses={404: {"description": "Not Found"}},
+)
+async def source_check(turn_id: str, svc: Svc, s: Sess) -> dict[str, Any]:
+    """Whether what was read supports a turn's answer, when ``done`` said ``sourceCheck: pending``.
+
+    Waits a while for the outcome; ``pending`` means «ask again». Kept ten minutes.
+
+    Returns:
+        status (``pending``, ``checked``, ``not_checked``), and the ``sentences`` no source
+        supports: ``text`` as in the answer, ``why`` (none, contradicted, number, date,
+        negation), ``source`` (the citation that says otherwise).
+
+    Raises:
+        NotFound: Not a turn of this conversation, or its agent shows no outcome.
+    """
+    out = await svc.engine.source_checks.outcome(turn_id, s.claims.conversation_id)
+    if out is None:
+        raise NotFound()
+    return out
+
+
 class ToolResultBody(BaseModel):
     """The client's answer to a ``client_tool`` call that waits."""
 

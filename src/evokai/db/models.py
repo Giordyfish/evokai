@@ -1113,6 +1113,38 @@ class ReviewNote(Base):
     __table_args__ = (sa.Index("ix_evokai_review_notes_session", "application_id", "session_id"),)
 
 
+class AnswerCheck(Base):
+    """Whether what was read supports an answer (``evokai.quality.sources``), one per turn."""
+
+    __tablename__ = "evokai_answer_checks"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    """The turn (or server run)."""
+    application_id: Mapped[str] = mapped_column(ID)
+    session_id: Mapped[str | None] = mapped_column(ID)
+    subject: Mapped[str] = mapped_column(SUBJECT)
+    agent_name: Mapped[str] = mapped_column(sa.String(80), default="")
+    agent_version: Mapped[str] = mapped_column(sa.String(40), default="")
+    mode: Mapped[str] = mapped_column(sa.String(8), default="monitor")
+    status: Mapped[str] = mapped_column(sa.String(12))
+    """``checked`` or ``not_checked``."""
+    reason: Mapped[str | None] = mapped_column(sa.String(16))
+    """Why it was not checked: model, limit, protection, timeout, reply, error."""
+    claims: Mapped[int] = mapped_column(sa.Integer, default=0)
+    supported: Mapped[int] = mapped_column(sa.Integer, default=0)
+    unsupported: Mapped[int] = mapped_column(sa.Integer, default=0)
+    unchecked: Mapped[int] = mapped_column(sa.Integer, default=0)
+    items: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """The unsupported sentences: text and note (empty when the conversation is not stored by
+    Evokai, masked like it otherwise), why, source."""
+    model: Mapped[str] = mapped_column(sa.String(200), default="")
+    latency_ms: Mapped[int] = mapped_column(sa.Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.Index("ix_evokai_answer_checks_app", "application_id", "created_at"),
+        sa.Index("ix_evokai_answer_checks_session", "session_id"),
+    )
+
+
 class KnowledgeBase(Base):
     """A knowledge base of an application: documents an agent can search (``evokai.knowledge``).
 

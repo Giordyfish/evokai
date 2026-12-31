@@ -24,9 +24,9 @@ import { EffortChoice } from './EffortChoice'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
 import { statusTag } from './run-status'
-import { num, t, type TextKey } from '../i18n'
+import { num, t, tn, type TextKey } from '../i18n'
 
-const CHECK_TYPES: Array<EvalCheck['type']> = ['contains', 'not_contains', 'regex', 'json_schema', 'tool_called', 'tool_not_called', 'rubric']
+const CHECK_TYPES: Array<EvalCheck['type']> = ['contains', 'not_contains', 'regex', 'json_schema', 'tool_called', 'tool_not_called', 'rubric', 'sources']
 
 const blank = (type: EvalCheck['type']): EvalCheck => {
   switch (type) {
@@ -39,6 +39,8 @@ const blank = (type: EvalCheck['type']): EvalCheck => {
       return { type, tool: '' }
     case 'rubric':
       return { type, rubric: '' }
+    case 'sources':
+      return { type }
     default:
       return { type, value: '' }
   }
@@ -60,6 +62,8 @@ export function checkText(c: EvalCheck): string {
       return t('evals.chk.notCalled', { tool: c.tool })
     case 'rubric':
       return c.scale ? t('evals.chk.rubricGraded', { rubric: c.rubric, at: num(c.pass_at ?? 2) }) : t('evals.chk.rubric', { rubric: c.rubric })
+    case 'sources':
+      return c.allow ? tn('evals.chk.sourcesBut', c.allow) : t('evals.chk.sources')
   }
 }
 
@@ -573,6 +577,11 @@ function TurnEditor(p: {
                   ) : null}
                 </span>
               </span>
+            ) : c.type === 'sources' ? (
+              <label class="evrubric">
+                {t('evals.allow')}
+                <input class="in" type="number" min={0} max={20} style="width:90px" value={c.allow ?? 0} onInput={(e) => set(i, { type: 'sources', allow: Math.min(20, Math.max(0, Math.trunc(Number(e.currentTarget.value) || 0))) })} />
+              </label>
             ) : (
               <textarea
                 class="in mono"
