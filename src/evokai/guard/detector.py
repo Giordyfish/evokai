@@ -122,13 +122,12 @@ class OnnxBackend:
         """
         import numpy as np
         import onnxruntime as ort
-        from tokenizers import Tokenizer
+
+        from evokai.guard.tokens import Tokens
 
         self._np = np
         ort.disable_telemetry_events()
-        self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-        self.tokenizer.no_padding()
-        self.tokenizer.no_truncation()
+        self.tokens = Tokens(folder / "tokenizer.json")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = max(1, threads)
         opts.inter_op_num_threads = 1
@@ -149,13 +148,12 @@ class OnnxBackend:
             (start, end, type) in text order, words of one class joined.
         """
         np = self._np
-        enc = self.tokenizer.encode(text)
-        ids = np.array([enc.ids], dtype=np.int64)
+        found, offsets = self.tokens.encode(text)
+        ids = np.array([found], dtype=np.int64)
         feed = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
         logits = np.asarray(self.session.run(["logits"], feed)[0], dtype=np.float32)[0]
         probs = np.exp(logits - logits.max(-1, keepdims=True))
         probs = (probs / probs.sum(-1, keepdims=True)) @ self.pool
-        offsets = enc.offsets
         out: list[tuple[int, int, str]] = []
         first = 0
         for m in _WORD.finditer(text):

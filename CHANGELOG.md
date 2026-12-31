@@ -8,6 +8,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
+  the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read
+  the same tokens on each. Docker and Evokai Desktop were not affected.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added
