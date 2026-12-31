@@ -415,12 +415,13 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
             claude.Cowork(),
             openai.Responses(),
             openai.ChatGPT(),
+            openai.ChatGPTGuest(),
             copilot.Chat(),
             copilot.Completions(),
             anything.Anything(),
             claude.Mask(),
         ],
-        [claude.Bridge(), openai.CodexSocket(), anything.AnySocket()],
+        [claude.Bridge(), openai.CodexSocket(), openai.ChatGPTSocket(), anything.AnySocket()],
     )
 
 

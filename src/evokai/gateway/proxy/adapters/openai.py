@@ -14,7 +14,9 @@
   otherwise), as the base URL door reads it. Tested with fixtures.
 - ``openai.chatgpt``: ``POST chatgpt.com/backend-api/conversation`` (ChatGPT on the web and the
   desktop app). The newest user message's text parts are checked and, on a refusal, rewritten to
-  the instruction. Best effort, not measured.
+  the instruction. The answer comes back in the request, on the WebSocket of ``ws.chatgpt.com``
+  (``openai.chatgpt_ws``), or on both.
+- ``openai.chatgpt_guest``: the form somebody without an account sends. Measured.
 
 Identity: every request carries the ChatGPT login's JWT, whose claims name the user, the e-mail
 and the ChatGPT account (``evokai.gateway.proxy.identity.openai_identity``).
@@ -24,11 +26,14 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import time
 import uuid
+from collections import Counter
 from typing import Any, ClassVar
+from urllib.parse import parse_qsl, urlencode
 
-from evokai.gateway import chat_formats, checks
+from evokai.gateway import chat_formats, checks, wire
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     Answer,
@@ -45,6 +50,9 @@ from evokai.gateway.proxy.identity import Claims, Key, openai_identity
 from evokai.gateway.proxy.texts import Texts
 
 CHATGPT = "chatgpt.com"
+CHATGPT_SOCKET = "ws.chatgpt.com"
+CHATGPT_ENCODING = "x-openai-web-sse-compression"
+"""A header of the site: it asks for a compressed answer, whatever ``accept-encoding`` says."""
 API = "api.openai.com"
 CODEX_PATH = "/backend-api/codex/responses"
 API_PATH = "/v1/responses"
@@ -54,6 +62,11 @@ CONVERSATION_PATHS = frozenset({
     "/backend-anon/conversation",  # without an account
     "/backend-anon/f/conversation",
 })
+GUEST_PATH = "/unauth-mweb/conversation/updates"
+RESUME = re.compile(r"^/backend-(?:api|anon)/f/conversation/resume$")
+"""An answer cut half way, from where it stopped."""
+SOCKET_ADDRESS = re.compile(r"^/backend-(?:api|anon)/celsius/ws/user$")
+"""Tells the app the address of its WebSocket."""
 _ENDS = {
     "response.completed": "forwarded",
     "response.incomplete": "forwarded",
@@ -373,7 +386,11 @@ class Responses(Adapter):
 
 
 class ChatGPT(Adapter):
-    """``POST chatgpt.com/backend-api/conversation`` (best effort, not measured)."""
+    """``POST chatgpt.com/backend-api/conversation``, with an account.
+
+    The answer's format is the one the site's own scripts read (``evokai.gateway.chatgpt_stream``);
+    the request's was not recorded.
+    """
 
     name: ClassVar[str] = "openai.chatgpt"
     provider: ClassVar[str] = "openai"
@@ -477,3 +494,113 @@ class ChatGPT(Adapter):
             The answer.
         """
         return json_answer(403, {"detail": message})
+
+
+class ChatGPTGuest(ChatGPT):
+    """What somebody without an account writes on chatgpt.com: a form, measured on 2026-12-31."""
+
+    name: ClassVar[str] = "openai.chatgpt_guest"
+    hides: ClassVar[str] = chat_formats.CHATGPT_GUEST
+
+    def matches(self, method: str, host: str, path: str) -> bool:
+        """Whether this adapter handles a request.
+
+        Returns:
+            True when it does.
+        """
+        return method == "POST" and host == CHATGPT and path == GUEST_PATH
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """The message written.
+
+        Returns:
+            What to check, or None (no new message).
+
+        Raises:
+            FormatUnknown: Another shape.
+        """
+        fields = _form(req)
+        said = [v for k, v in fields if k == "prompt"]
+        if len(said) != 1:
+            raise FormatUnknown("a form without its message")
+        pictures = next((v for k, v in fields if k == "imageAttachments"), "[]")
+
+        def write(changed: dict[str, Any]) -> bytes:
+            return _written(fields, changed["prompt"])
+
+        return Inspection(
+            text=said[0],
+            check_model=False,
+            surface="chatgpt",
+            data={"prompt": said[0]},
+            write=write,
+            unread=Counter() if pictures in ("", "[]") else Counter(image=1),
+        )
+
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+        """The message becomes the instruction to repeat the refusal; pictures go.
+
+        Returns:
+            The rewritten request.
+        """
+        fields = [(k, "[]" if k == "imageAttachments" else v) for k, v in _form(req)]
+        return Rewrite(_written(fields, texts.instruction(refusal)))
+
+
+def _form(req: Request) -> list[tuple[str, str]]:
+    try:
+        return parse_qsl(req.body.decode(), keep_blank_values=True, strict_parsing=True)
+    except ValueError as e:
+        raise FormatUnknown("a body that is not a form") from e
+
+
+def _written(fields: list[tuple[str, str]], prompt: str) -> bytes:
+    return urlencode([(k, prompt if k == "prompt" else v) for k, v in fields]).encode()
+
+
+class ChatGPTSocket(FrameAdapter):
+    """ChatGPT's WebSocket: the server's answers come on it, the app only asks for them.
+
+    Read on Evokai Desktop alone, where the values are kept
+    (``evokai.gateway.chatgpt_stream.Turns``).
+    """
+
+    name: ClassVar[str] = "openai.chatgpt_ws"
+    provider: ClassVar[str] = "openai"
+    gateway_provider: ClassVar[str] = "openai"
+    event_surface: ClassVar[str] = "chatgpt"
+    hides: ClassVar[str] = chat_formats.CHATGPT
+
+    def matches(self, host: str, path: str) -> bool:
+        """Whether this adapter reads a WebSocket.
+
+        Returns:
+            True on ChatGPT's own host for them.
+        """
+        del path
+        return host == CHATGPT_SOCKET
+
+    def key(self, upgrade: Request) -> Key | None:
+        """The ChatGPT login, if the opening request has one.
+
+        Returns:
+            The key, or None.
+        """
+        return _key(upgrade)
+
+    def inspect(self, content: bytes) -> Inspection | None:
+        """A command (subscribe to an answer, a ping) has no text of the person's.
+
+        Returns:
+            None.
+
+        Raises:
+            FormatUnknown: Something was written in it: it is then read as any other message.
+        """
+        try:
+            body = wire.read(content)
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        if body.unread or any(" " in t.strip() or "@" in t for t in body.texts):
+            raise FormatUnknown("a text on the WebSocket")
+        return None

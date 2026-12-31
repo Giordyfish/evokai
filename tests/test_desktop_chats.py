@@ -359,7 +359,13 @@ def test_an_unfinished_bracket_is_not_lost() -> None:
     path = "/message/content/parts/0"
     raw = _sse({"p": path, "o": "append", "v": "see [A"}, {"p": "/message/status", "v": "x"})
     out = _through(chat_formats.CHATGPT, {"[X_00000000]": "y"}, raw).decode()
-    assert "".join(json.loads(x[6:])["v"] for x in out.splitlines() if x) == "see [Ax"
+    # The app counts the events: what was held goes in the next one, not in one of its own.
+    first, second = (json.loads(x[6:]) for x in out.splitlines() if x)
+    assert first["v"] == "see " and second["o"] == "patch"
+    assert second["v"] == [
+        {"p": path, "o": "append", "v": "[A"},
+        {"p": "/message/status", "o": "append", "v": "x"},
+    ]
     raw = _sse({"type": "completion", "completion": "[B", "stop_reason": "stop"})
     out = _through(chat_formats.CLAUDE_CHAT, {"[X_00000000]": "y"}, raw).decode()
     assert json.loads(out[6:])["completion"] == "[B"
