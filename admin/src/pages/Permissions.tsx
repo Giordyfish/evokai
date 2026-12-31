@@ -14,6 +14,7 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { AskRulesPanel } from './AskRules'
+import { PersonPanel } from './PersonView'
 import { Summary } from './summary'
 import { CapabilityCredentials } from './CapabilityCredentials'
 import { capDescription, capWiring } from '../capabilityText'
@@ -405,6 +406,9 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
       </div>
       <div style="margin-top:16px">
         <AskRulesPanel app={app} />
+      </div>
+      <div style="margin-top:16px">
+        <PersonPanel key={app.id} app={app} />
       </div>
       {cur.id === 'capabilities' ? (
         <div style="margin-top:16px">

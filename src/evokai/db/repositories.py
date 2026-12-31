@@ -875,6 +875,24 @@ def _row(obj: Any) -> dict[str, Any]:
 class SessionRepository(_Repo):
     """Conversations and their threads."""
 
+    async def last_tags(self, w: Who) -> list[str] | None:
+        """The tags of the person's most recent conversation.
+
+        Returns:
+            Them, or None when they have no conversation.
+        """
+        x = m.Session
+        q = (
+            sa
+            .select(x.tags)
+            .where(x.application_id == w.application_id, x.subject == w.subject)
+            .order_by(x.created_at.desc())
+            .limit(1)
+        )
+        async with self.db.read() as s:
+            row = (await s.execute(q)).first()
+        return None if row is None else [str(t) for t in row.tags or []]
+
     async def get(self, w: Who, session_id: str) -> m.Session | None:
         """A conversation of this owner.
 

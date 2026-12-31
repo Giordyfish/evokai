@@ -2486,6 +2486,57 @@ export interface ConsoleUser {
   createdAt: string
   lastLoginAt: string | null
 }
+/** Why a person has something or not: the rule, who set it, and its name. */
+export interface PersonReason {
+  rule: string
+  from: 'default' | 'system' | 'deployment' | 'application' | 'agent'
+  name: string
+}
+export interface PersonItem {
+  name: string
+  on: boolean
+  why: PersonReason
+}
+/** An agent as one person has it. */
+export interface PersonAgent {
+  name: string
+  title: string
+  /** From a browser session. */
+  reachable: boolean
+  channels: PersonItem[]
+  /** The models that answer, in order, and those left out. */
+  models: PersonItem[]
+  servers: (PersonItem & {
+    listedAt: string | null
+    /** It answers with the person's own credential: its list may differ for them. */
+    perPerson: boolean
+    tools: { name: string; state: 'on' | 'asks' | 'off'; why: PersonReason }[]
+  })[]
+  skills: PersonItem[]
+  knowledge: PersonItem[]
+  client: PersonItem[]
+  controls: { control: string; mode: 'monitor' | 'enforce'; from: PersonReason['from']; locked: boolean }[]
+}
+/** What a person of an application has, worked out without a session of theirs. */
+export interface PersonView {
+  subject: string
+  /** They have a conversation here. */
+  known: boolean
+  tags: string[]
+  groups: string[]
+  agents: PersonAgent[]
+  /** Shares of the caps, never amounts. */
+  limits: { limit: string; scope: 'application' | 'subject'; period: 'month' | 'week' | 'day'; usedPct: number; leftPct: number; resetsAt: string; from: 'system' | 'application' }[]
+}
+/** What a console user may see and change. */
+export interface ConsoleUserView {
+  user: { id: string; name: string; email: string }
+  entry: 'open' | 'disabled' | 'left' | 'not_in_directory'
+  keptByDirectory: boolean
+  deploymentOwner: boolean
+  lastLoginAt: string | null
+  items: { slug: string; name: string; kind: 'agents' | 'gateway' | 'assistant'; role: 'viewer' | 'operator' | 'owner'; from: string }[]
+}
 /** The company's directory, as deployment owners see it (SCIM 2.0). */
 export interface DirectoryView {
   /** The address the directory is given. */

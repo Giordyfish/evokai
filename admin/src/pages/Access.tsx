@@ -15,6 +15,7 @@ import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
 import { AuditLog } from './Audit'
 import { Loads } from './common'
 import { Directory } from './Directory'
+import { UserView } from './PersonView'
 import { t } from '../i18n'
 
 const EXAMPLE_ROLES = [
@@ -211,6 +212,7 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
 }
 
 function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<void> }) {
+  const [view, setView] = useState<ConsoleUser | null>(null)
   const flip = async (u: ConsoleUser) => {
     try {
       await root.deployment.setUserDisabled(u.id, !u.disabled)
@@ -251,6 +253,9 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
                     {ago(u.lastLoginAt)}
                   </td>
                   <td class="r">
+                    <Btn sm kind="ghost" onClick={() => setView(u)}>
+                      {t('pv.open')}
+                    </Btn>{' '}
                     <Btn sm kind={u.disabled ? 'ghost' : 'ghost danger'} onClick={() => void flip(u)}>
                       {t(u.disabled ? 'access.enable' : 'access.disable')}
                     </Btn>
@@ -263,6 +268,7 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
       ) : (
         <p class="hint">{t('access.nobody')}</p>
       )}
+      {view ? <UserView u={view} onClose={() => setView(null)} /> : null}
     </Panel>
   )
 }

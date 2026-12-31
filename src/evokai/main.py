@@ -44,6 +44,7 @@ from evokai.api import (
     model_rules_routes,
     module_routes,
     openai_routes,
+    person_routes,
     policy_routes,
     preferences_routes,
     privacy_routes,
@@ -407,6 +408,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         connection_routes.router,
         channel_routes.public,
         channel_routes.admin,
+        person_routes.router,
     ):
         root.include_router(r, dependencies=apps)
     for r in (
@@ -435,6 +437,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         ai_use_routes.router,
         privacy_routes.router,
         sso_routes.router,
+        person_routes.users,
         preferences_routes.router,
         search_routes.router,
         updates_routes.router,

@@ -260,6 +260,25 @@ class McpRegistry:
             return source, key
         return self._client(server, credential)
 
+    def connection_of(self, server: m.McpServerRecord, tool: str) -> tuple[str, str] | None:
+        """The person's connection a connector's tool acts with.
+
+        Returns:
+            Its provider and family, or None for a tool that needs none (or a connector that is
+            not configured well enough to say).
+        """
+        if not server.connector:
+            return None
+        from evokai.connectors.delegated import DelegatedConnector
+
+        try:
+            source, _ = self._connector(server)
+        except ConfigError:
+            return None
+        if not isinstance(source, DelegatedConnector):
+            return None
+        return source.provider.id, source.family_of(tool)
+
     def _connector(self, server: m.McpServerRecord) -> tuple[ToolSource, str]:
         from evokai.connectors import build
         from evokai.connectors.mailbox import MailboxConnector

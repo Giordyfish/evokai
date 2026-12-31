@@ -125,8 +125,10 @@ def _still_named(settings: dict[str, Any], left: set[str]) -> None:
 
 
 @router.get("/people/{key_id}/effective")
-async def effective(key_id: str, svc: Svc, a: Gw, tool: ToolId = "claude_code") -> dict[str, Any]:
-    """What applies to a person with a tool, and where each thing comes from.
+async def effective(
+    key_id: str, request: Request, svc: Svc, a: Gw, tool: ToolId = "claude_code"
+) -> dict[str, Any]:
+    """What applies to a person with a tool, and where each thing comes from (audited).
 
     Returns:
         person (id, label), tool, and ``evokai.gateway.explain.of``.
@@ -138,4 +140,12 @@ async def effective(key_id: str, svc: Svc, a: Gw, tool: ToolId = "claude_code") 
     if key is None:
         raise NotFound("Unknown person.", code="unknown_person")
     said = explain.of(svc.guard, a.gateway, GatewayPerson.of(key), tool)
+    await audit.record(
+        request,
+        a.login,
+        "gateway.person_view",
+        application_id=a.gateway.id,
+        target=f"evk_gw_{key.prefix}",
+        after={"tool": tool},
+    )
     return {"person": {"id": key.id, "label": key.label}, "tool": tool, **said}

@@ -393,7 +393,8 @@ minimums and its data protection profile. A profile written by a newer version o
 updated, the people who have it can use no tool.
 
 **What applies**, on each person's row, shows what holds for them with one tool, which level it comes from, and what the
-other levels say, with a note where a lock or a minimum holds something back. It is worked out from the same rules a request meets.
+other levels say, with a note where a lock or a minimum holds something back. It is worked out from the same rules a request
+meets: nobody signs in as the person. Every look is in the audit log (`gateway.person_view`).
 
 ## Rules on models
 

@@ -649,7 +649,7 @@ changes need operator, the routes below need owner, and a route not listed is a 
 |---|---|
 | `viewer` | read everything of its applications: agents, permissions, MCP servers, skills, keys (never their secrets), limits, usage as shares, conversations, security events, the audit log |
 | `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
-| `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices |
+| `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices, look at [what a person has](#what-a-person-has) |
 | owner of `*` | a deployment owner: also creates applications, sets the sign-in provider, disables console users, reads the whole audit log (the console's **Access** page) |
 
 ### Single sign-on
@@ -694,6 +694,32 @@ operator key keep working, so a wrong provider never locks the console.
 
 The company's directory can say who leaves, and end every access of theirs at once: see
 [the company's directory](directory.md).
+
+### What a person has
+
+*Permissions*, *What a person has* shows an owner which agents a person of the application reaches, with which models, tools,
+skills, knowledge bases and controls, which calls ask them first, and how much of each cap is used, as shares. Beside each is
+**why**: the permission, the policy, the confirmation rule or the agent that decides it, and whether it was set for the whole
+system, in the installation, in the application or in the agent.
+
+It is worked out from the settings, with the code a turn uses. **Nobody signs in as the person**: there is no session and no
+token of theirs, no MCP server is called, and no conversation or memory is shown. So:
+
+- the tools are those each server listed last (test it on its page to list them again); a server that answers with the person's
+  own credential may give them others;
+- tags are those of their last conversation, unless you write others; groups are what you write, because the application says
+  them at each session and Evokai does not keep them;
+- caps a session token sets for one session, and custom tools it declares, are not known before that session.
+
+On *Access*, **What they have** does the same for a console user (deployment owners): whether they can sign in, the applications
+and gateways they see and the role on each. For a gateway's people it is [*What applies*](gateway.md#profiles).
+
+Every look is in the audit log (`person.view` with the person as a keyed hash, `console_user.view`, `gateway.person_view`). A
+console user also reads who looked and when, where [the assistant](assistant.md) tells them who viewed their conversations; an
+application's own people are told nothing by Evokai: say it in your notice if you must.
+
+API: `POST /v1/admin/person-view` (`{"subject": "...", "tags": [], "groups": []}`, owner) and
+`POST /v1/console/users/{id}/view` (deployment owner).
 
 ### Audit log
 

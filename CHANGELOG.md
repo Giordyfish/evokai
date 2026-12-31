@@ -41,6 +41,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   connects it on *Access*. Built on the public documentation, not yet tried with a real directory. See
   [the company's directory](docs/directory.md).
 - A gateway key that is revoked now also stops the answer being streamed to that person, on every instance.
+- **What a person has**: an owner sees which agents, models, tools, rules and limits a person of an application has, and why each
+  is so (*Permissions*); a deployment owner sees the same of a console user (*Access*). It is worked out from the settings:
+  nobody signs in as the person, and no conversation or memory is shown. Every look is in the audit log, *What applies* on a
+  gateway included, and a console user reads who looked at them where the assistant says who viewed their conversations. See
+  [what a person has](docs/configuration.md#what-a-person-has).
 - **Models in trouble, all the way**: not only a throttled or failing model rests, but the endpoint and key its models share, when
   the provider refuses the key, the quota is over or several of its models fail together; a call refused for the key now goes on
   with the next model of the chain. After the rest one call tries again, on all the instances together, before the others

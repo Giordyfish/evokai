@@ -41,6 +41,7 @@ OWNER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/v1/admin/proxy/settings"),
     ("PUT", "/v1/admin/proxy/legal"),
     ("DELETE", "/v1/admin/proxy/legal"),
+    ("POST", "/v1/admin/person-view"),
     ("PUT", "/v1/admin/security"),
     ("PUT", "/v1/admin/settings"),
     ("POST", "/v1/admin/policy/versions/{number}/restore"),

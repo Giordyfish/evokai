@@ -189,6 +189,24 @@ async def _way_in(svc: Any, but: set[str]) -> bool:
     return False
 
 
+async def entry(svc: Any, user: m.ConsoleUser) -> tuple[str, bool]:
+    """Whether a console user may sign in now, as far as Evokai decides it.
+
+    Returns:
+        ``open``, ``disabled``, ``left`` or ``not_in_directory``, and whether the directory let
+        them go and the console alone was left to them.
+    """
+    row = await svc.store.directory.user(user.directory_id) if user.directory_id else None
+    kept = row is not None and not row.active and bool(row.console_kept)
+    if user.disabled:
+        return "disabled", kept
+    if user.directory_id and (row is None or not (row.active or kept)):
+        return "left", kept
+    if not user.directory_id and (await setup(svc.store)).only:
+        return "not_in_directory", kept
+    return "open", kept
+
+
 async def signed_in(svc: Any, user: m.ConsoleUser, row: m.DirectoryUser | None) -> None:
     """Remember which person of the directory a console user is, once they signed in."""
     if row is not None and user.directory_id != row.id:
