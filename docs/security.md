@@ -561,7 +561,12 @@ application:
 - **Tables and JSON** are covered by the fields, not by the model: a model that reads cells one by one takes figures and
   branch names for people. Field names compare without case and separators (`customerName` is `Customer name`), and are
   looked for in JSON, markdown and delimited tables, `Key: value` lines and tool arguments. Names that mean one thing
-  only (`surname`, `birth_date`, `indirizzo`…) need no declaration; `name` does, since a product has one too.
+  only (`surname`, `birth_date`, `indirizzo`…) need no declaration.
+- **`name` and `nome`** are also a product's, so the rest of the row decides: they are covered when the same row, object or
+  block of lines holds a surname, a date of birth, a tax code, an e-mail or a phone number. `employee`, `dipendente`,
+  `patient` and the like are covered when the value is written as a first and a last name. Declare the field to cover it
+  always, or as `none` to leave it.
+- **Numbers of things**: what follows `order`, `batch`, `ordine` or `lotto` is not read as a document or a customer's code.
 - **Found once, hidden everywhere**: a value found in one text is replaced, as whole words, in every text of the turn,
   surname first and single names of a full name included. It is recognised however it is written: escaped in JSON (or in
   JSON inside JSON), with HTML entities or percent encoding, in a table, as a key. A declared field that holds an object

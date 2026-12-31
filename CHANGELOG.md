@@ -8,7 +8,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the
+  postcode and town after a street, and people's names under `nome`, `name`, `dipendente` or `employee` when the rest of the
+  row is about somebody (a product's name stays). Order and batch numbers are no longer taken for documents. On texts kept
+  aside while the rules changed, `strong` went from 71 to 88 of 92 values in Italian and from 37 to 42 of 44 in English, with
+  fewer false alarms.
+
 ### Fixed
+
+- A long text with an unfinished string full of escapes could keep the `light` level busy for a minute.
 
 - `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
   the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read

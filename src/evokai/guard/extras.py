@@ -30,7 +30,7 @@ from fnmatch import fnmatchcase
 from itertools import pairwise
 from typing import Protocol
 
-from evokai.guard import source
+from evokai.guard import context, people, source
 from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
 from evokai.guard.written import (
     DEPTH,
@@ -165,6 +165,8 @@ _HOUSE = (
     r"(?:\s*,?\s*(?:(?i:n\.?|nr\.?|numero|civico)\s*)?\d{1,4}(?:\s*/\s*\w{1,3}|\s?[A-Za-z]\b)?"
     r"|\s*,?\s*(?i:snc)\b)"
 )
+
+BORN, NAME, STREET = "birth_date", "person_name", "address"
 
 Rule = tuple[str, re.Pattern[str], Callable[[str], bool] | None]
 RULES: tuple[Rule, ...] = (
@@ -428,8 +430,16 @@ def by_rules(text: str, types: frozenset[str] | set[str]) -> list[Span]:
             value = m.group(1)
             if kind == "credential" and source.is_code(text, m.start(1)):
                 continue
+            if kind == BORN and not context.of_somebody(text, m.start(1)):
+                continue
             if check is None or check(value):
                 out.append(Span(m.start(1), m.end(1), kind, value))
+                if kind == STREET and (end := context.whole_street(text, m.end(1))) > m.end(1):
+                    # The street alone stays a value of its own: it may be written so elsewhere.
+                    out.append(Span(m.start(1), end, kind, text[m.start(1) : end]))
+    for kind, places in ((BORN, context.births), ("card_detail", context.expiries)):
+        if kind in types:
+            out += [Span(a, b, kind, text[a:b]) for a, b in places(text)]
     return out
 
 
@@ -471,7 +481,8 @@ DEFAULT_FIELDS: Mapping[str, str] = {
     **dict.fromkeys(("customer_code", "codice_cliente"), "customer_code"),
 }  # fmt: skip
 """Field names that mean one thing only: no declaration needed. ``name`` and ``nome`` are left
-out on purpose (a product has a name too): an application declares its own."""
+out on purpose (a product has a name too): the rest of the row decides
+(:mod:`evokai.guard.people`), or an application declares its own."""
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _EMPTY = frozenset({"", "-", "null", "none", "n/a", "nd", "n.d.", "true", "false", "undefined"})
@@ -586,7 +597,12 @@ class Fields:
                         read = self._inside(view, m.start(2), kind, tool, out)
                 else:
                     out += [(s, True) for s in _value(view, *m.span(2), kind)]
-        for names, rows, _where in tables(text):
+        found = [(names, rows) for names, rows, _where in tables(text)]
+        if NAME in self._types:
+            for name, a, b in people.find(text, found, field_key):
+                if not self._named(name, tool):
+                    out.append((view.span(a, b, NAME), True))
+        for names, rows in found:
             kinds = [self.type_of(n, tool) for n in names]
             if any(k and k != NONE for k in kinds):
                 for row in rows:
@@ -672,14 +688,14 @@ def _read(view: View) -> str:
 def _pair(q: str) -> re.Pattern[str]:
     return re.compile(
         rf"{q}((?:[^{q}\\\n]|\\.){{1,80}}){q}\s*:\s*"
-        rf"({q}(?:[^{q}\\]|\\.)*(?:{q}|\Z)|-?\d[\d.]*|[\[{{])",
+        rf"({q}(?:[^{q}\\]|\\.)*+(?:{q}|\\?\Z)|-?\d[\d.]*|[\[{{])",
         re.S,
     )
 
 
 _JSON, _PYTHON = _pair('"'), _pair("'")
 _PART = re.compile(
-    r"(?:\"(?:[^\"\\]|\\.)*(?:\"|\Z)|'(?:[^'\\]|\\.)*(?:'|\Z))(?P<colon>\s*:)?|[{}\[\]]"
+    r"(?:\"(?:[^\"\\]|\\.)*+(?:\"|\\?\Z)|'(?:[^'\\]|\\.)*+(?:'|\\?\Z))(?P<colon>\s*:)?|[{}\[\]]"
     r"|-?\d[\d.]*",
     re.S,
 )
@@ -858,7 +874,9 @@ def _data(text: str) -> bool:
     return is_json(text) and '"' in text
 
 
-_STRING = re.compile(r'"((?:[^"\\]|\\.)*)(?:"|\Z)', re.S)
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*+)(?:"|\\?\Z)', re.S)
+"""A string, also one cut at its end, even in the middle of an escape: were that not a string, each
+of the quotes before it would be tried down to the end of the text."""
 
 # learned values
 
@@ -1211,7 +1229,11 @@ class Extras:
             part: The part it read (:func:`free_text`).
             hits: (start, end, type) in the part.
         """
-        for a, b, kind in hits:
+        for start, b, kind in hits:
+            if context.of_a_thing(part.text, start, b, kind):
+                continue
+            # The key of «user=olivia@...» is not in the value.
+            a = max(start, part.text.rfind("=", start, b) + 1) if kind == "email" else start
             s = part.span(a, b, kind)
             if kind not in self.wanted or (
                 kind == "address" and not any(c.isalpha() for c in s.value)
@@ -1223,6 +1245,10 @@ class Extras:
                 continue  # the id of a task, a commit, a session
             if self.code and _ordinary(s.value) and _CAPITAL.search(text):
                 continue  # «empty» read as a name, by a text that does write its capitals
+            if kind == STREET and (end := context.whole_street(part.text, b)) > b:
+                whole = part.span(a, end, kind)
+                self.positions.setdefault(text, []).append(whole)
+                self._learn(whole)
             self.positions.setdefault(text, []).append(s)
             # One word read as a sensitive fact («Gas») is most often a mistake: hidden where it
             # was read, not in the whole conversation.
