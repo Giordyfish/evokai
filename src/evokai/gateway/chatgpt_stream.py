@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from evokai.gateway import marks
@@ -159,26 +159,35 @@ _PROGRAM = re.compile(
     r"(?P<head>.*?;return )(?P<body>__dil\.jsx\(.*\))(?P<end>;\},\{[^{}]*\}\)\);?\s*)\Z", re.DOTALL
 )
 """That program: what it returns is what the page shows."""
+_CODE = re.compile(r'__dil\.jsx\("code[\w-]*",(?:null|\{[^{}]*\}),__dilConstants\["(\w+)"\]')
+"""The texts it shows as code."""
 
 
 class _Drawn:
     """The program that draws an answer: its page shows these texts, not the message's.
 
     A text comes whole every time it grows. The program changes as the answer gets longer.
+    A placeholder in bold may be cut in more texts (``[EMAIL``, ``_``, ``0000]``): its value goes in
+    the last of them.
     """
 
-    def __init__(self, show: Callable[[Any, str], str], values: dict[str, str]) -> None:
+    def __init__(
+        self, show: Callable[[Any, str, bool], str], values: dict[str, str], *, ended: bool = False
+    ) -> None:
         """Nothing was drawn yet.
 
         Args:
-            show: A text a person reads, with its values back (by its name).
+            show: A text a person reads, with its values back (by its name, and whether it is code).
             values: Placeholder to value.
+            ended: Whether nothing is added to it.
         """
         self.show = show
+        self.ended = ended
         self.values = values
         self.code: str | None = None
         self.copied: str | None = None
         self.texts: dict[str, str] = {}
+        self._shown: dict[str, str] = {}
 
     def whole(self, said: dict[str, Any], mark: str) -> dict[str, Any]:
         """All of it at once.
@@ -187,7 +196,6 @@ class _Drawn:
             It, as the app gets it.
         """
         self.code = self.copied = None
-        self.texts = {}
         out = dict(said)
         for name in ("code", "constants", "fallbackMarkdown"):
             if name in said:
@@ -213,19 +221,59 @@ class _Drawn:
             same = op == "append" and new == self.copied
             return (op, value) if same else ("replace" if op == "append" else op, new)
         if path == "/constants" and isinstance(value, dict):
-            return op, {k: self._text(k, v) for k, v in value.items()}
+            if op != "append":
+                self.texts, self._shown = {}, {}
+            self.texts.update({k: v for k, v in value.items() if isinstance(v, str)})
+            others = {
+                k: restore_any(v, self.values) for k, v in value.items() if k not in self.texts
+            }
+            return op, others | self._changed(value)
         name = path.removeprefix("/constants/")
         if name != path and "/" not in name and isinstance(value, str):
-            if op == "append" and name in self.texts:
-                return "replace", self._text(name, self.texts[name] + value)
-            return op, self._text(name, value) if op != "append" else restore(value, self.values)
+            if op == "append" and name not in self.texts:
+                return op, restore(value, self.values)
+            self.texts[name] = self.texts[name] + value if op == "append" else value
+            return "replace" if op == "append" else op, self._changed([name])[name]
         return op, restore_any(value, self.values)
 
-    def _text(self, name: str, value: Any) -> Any:
-        if not isinstance(value, str):
-            return restore_any(value, self.values)
-        self.texts[name] = value
-        return self.show(name, value[: held(value)])
+    def _changed(self, given: Iterable[str]) -> dict[str, str]:
+        """What the page gets for the texts just given, and for those they change.
+
+        Returns:
+            Name to text, in the order the page has them.
+        """
+        code = set(_CODE.findall(self.code or ""))
+        new = {k: self.show(k, v, k in code) for k, v in self._pieces().items()}
+        given = set(given)
+        out = {k: v for k, v in new.items() if k in given or self._shown.get(k) != v}
+        self._shown = new
+        return out
+
+    def _pieces(self) -> dict[str, str]:
+        """The texts with every placeholder whole in one of them.
+
+        Returns:
+            Name to text: what may be the start of a placeholder waits, unless the answer is over.
+        """
+        out: dict[str, str] = {}
+        waits: list[tuple[str, str]] = []
+        for name in sorted(self.texts, key=lambda k: (int(k) if k.isdecimal() else 1 << 30, k)):
+            before = "".join(part for _, part in waits)
+            text = before + self.texts[name]
+            if before and held(text) and not TOKEN.match(text):
+                for whose, part in waits:  # it was no placeholder
+                    out[whose] += part
+                before, waits, text = "", [], self.texts[name]
+            cut = held(text)
+            out[name] = text[:cut]
+            if cut:
+                waits = []
+                before = ""
+            if cut < len(text):
+                waits.append((name, text[max(cut, len(before)) :]))
+        for whose, part in waits if self.ended else ():
+            out[whose] += part
+        return out
 
     def marked(self, mark: str) -> str:
         """The program, with the mark as the first thing it draws.
@@ -262,10 +310,12 @@ def saved(message: dict[str, Any], values: dict[str, str], *, lock: bool) -> boo
     changed = False
     if isinstance(dil, dict):
 
-        def show(_name: Any, text: str) -> str:
-            return restore_said(text, values, marks.Locks()) if lock else restore(text, values)
+        def show(_name: Any, text: str, code: bool) -> str:
+            if code or not lock:
+                return restore(text, values)
+            return restore_said(text, values, marks.Locks())
 
-        new = _Drawn(show, values).whole(dil, mark)
+        new = _Drawn(show, values, ended=True).whole(dil, mark)
         changed = new != dil
         dil.update(new)
     content = message.get("content")
@@ -579,8 +629,8 @@ class ChatGPTEvents:
             message.spoken = message.spoken and said == "all"
 
     def _draws(self, channel: int, message: _Message) -> _Drawn:
-        def show(name: Any, text: str) -> str:
-            return self.ch.whole((channel, _DRAWN, name), text, lock=message.spoken)
+        def show(name: Any, text: str, code: bool) -> str:
+            return self.ch.whole((channel, _DRAWN, name), text, lock=message.spoken and not code)
 
         self._drawn[channel] = drawn = _Drawn(show, self.r.values)
         return drawn
@@ -1112,7 +1162,10 @@ class GuestLines:
         Returns:
             It, with the values and the notice.
         """
-        drawn = _Drawn(lambda name, text: self.ch.whole(("dil", name), text), self.r.values)
+        drawn = _Drawn(
+            lambda name, text, code: self.ch.whole(("dil", name), text, lock=not code),
+            self.r.values,
+        )
         code, texts = said.get("code"), said.get("constants")
         begun = isinstance(texts, dict) and any(isinstance(v, str) and v for v in texts.values())
         if begun and isinstance(code, str) and _PROGRAM.match(code):

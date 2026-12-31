@@ -11,6 +11,7 @@ import copy
 import json
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
@@ -882,3 +883,44 @@ def test_the_persons_own_message_comes_back_covered() -> None:
     assert value.encode() not in out and "🔒" in masking.covered(token)
     other = {"type": "title_generation", "title": "x"}
     assert events.event(None, other, b"same") == b"same"
+
+
+def _shows(drawn: Any, texts: Sequence[str]) -> list[str]:
+    said = drawn.whole({"constants": {str(i): t for i, t in enumerate(texts)}}, "")
+    return list(said["constants"].values())
+
+
+def test_a_placeholder_cut_in_more_texts_is_one() -> None:
+    values = {TOKEN: "Ada"}
+    half, rest = TOKEN.split("_")
+
+    def show(_name: Any, text: str, code: bool) -> str:
+        new = masking.restore(text, values)
+        return new if code or new == text else marks.LOCK + new
+
+    drawn = chatgpt_stream._Drawn(show, values, ended=True)
+    lock = marks.LOCK
+    for texts, shown in (
+        (["to ", half, "_", rest, " ok"], ["to ", "", "", lock + "Ada", " ok"]),
+        (["to " + half, "_" + rest + " ok"], ["to ", lock + "Ada ok"]),
+        # What only looks like the start of one stays where it was.
+        (["see [A", "B] then"], ["see [A", "B] then"]),
+        ([half, "", "x y", "[B"], [half, "", "x y", "[B"]),
+        ([half, "_", TOKEN], [half, "_", lock + "Ada"]),
+    ):
+        assert _shows(drawn, texts) == shown
+    # While it is written: a value comes with the end of its placeholder, never a half of it.
+    drawn = chatgpt_stream._Drawn(show, values)
+    inside = '__dil.jsx("code",null,__dilConstants["5"])'
+    drawn.patch("/code", "add", program(inside), "")
+    assert drawn.patch("/constants", "add", {"0": "to ", "1": half}, "")[1] == {"0": "to ", "1": ""}
+    assert drawn.patch("/constants", "append", {"2": "_"}, "")[1] == {"2": ""}
+    assert drawn.patch("/constants/3", "add", rest[:4], "") == ("add", "")
+    assert drawn.patch("/constants/3", "append", rest[4:], "") == ("replace", lock + "Ada")
+    assert drawn.patch("/constants", "append", {"4": " or ", "5": TOKEN, "6": 1}, "")[1] == {
+        "4": " or ",
+        "5": "Ada",
+        "6": 1,
+    }
+    assert drawn.patch("/constants", "append", {"7": half}, "")[1] == {"7": ""}
+    assert drawn.patch("/constants", "append", {"8": " end"}, "")[1] == {"7": half, "8": " end"}

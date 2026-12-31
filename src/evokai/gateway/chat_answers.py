@@ -13,7 +13,8 @@ Read on 2026-12-31 on the sites:
   a block has its whole text, and what is added to it comes apart, by the block's number.
 - **Gemini**. ``POST geminiweb-pa.clients6.google.com/v1/processSession`` is a form with protobuf in
   base64: the text is field 2.9.1. The answer comes on a ``GET`` of the same address and session,
-  as Google's chunks with protobuf in base64: a draft has its number and its whole text so far.
+  as Google's chunks with protobuf in base64: a draft has its number and its whole text so far, and
+  beside it are the blocks the page draws (``drawn``).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
-from evokai.gateway import masking, wire
+from evokai.gateway import drawn, masking, wire
 
 CLAUDE_PATH = re.compile(r"^/claudeai-rpc/[^/]+/(\w+)$")
 GEMINI_HOST = "geminiweb-pa.clients6.google.com"
@@ -34,6 +35,10 @@ GEMINI_PATH = re.compile(r"/processSession$")
 _REQUEST = re.compile(r"^req\d+___data__$")
 _NUMBER = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _PERSON, _MODEL = 1, 2
+_DRAFT, _BLOCKS = 5, 27
+"""Fields of Gemini's answer: its text, and the blocks its page draws."""
+_LISTED = 12
+"""Where the blocks are in a conversation opened again."""
 
 
 class Message:
@@ -254,8 +259,12 @@ class Shown(wire.Reader):
         self._begun: set[str] = set()
         self._carries: dict[str, str] = {}
         self._last: dict[str, str] = {}
+        self._drawing = False
+        self._ended = True
 
     def _other(self, text: str) -> str:
+        if self._drawing:  # code, the name of a language, a link
+            return masking.restore(text if self._ended else text[: masking.held(text)], self.values)
         if self.values.own(text, escape=False) != text:
             return self.mine(text)
         sent = self.values.wrote(text)
@@ -283,6 +292,7 @@ class Shown(wire.Reader):
         Returns:
             What the page shows.
         """
+        self.ch.lock = self.values.lock  # the page may have opened this answer long before
         cut = len(text) if ended else masking.held(text)
         self.ch.flush(part)
         new = self.ch.whole(part, text[:cut])
@@ -295,15 +305,23 @@ class Shown(wire.Reader):
         return self._mark(whose, part) + new
 
     def _mark(self, whose: str, part: str) -> str:
-        if self.due and whose not in self.values.marked:
-            self.values.answered(whose, self.values.due.pop(self.due, ""))
+        if self.due and whose not in self.values.marked and self.due in self.values.due:
+            self.values.answered(whose, self.values.due.pop(self.due))
         mark = self.values.marked.get(whose, "")
         return mark if mark and self._carries.setdefault(whose, part) == part else ""
 
     # claude.ai: messages, groups and blocks
 
     def _message(self, data: bytes, where: str, depth: int) -> bytes | None:
+        if self._drawing and where.endswith(".2"):
+            said = drawn.message(data, self.values, lock=self.values.lock, ended=self._ended)
+            if said is not None:
+                return said
         found = wire.fields(data)
+        if any(f[0] == _BLOCKS for f in found or ()):
+            whose = (inside(data, _DRAFT, 1) or b"").decode("latin-1")
+            if whose.startswith("rc_"):
+                return self._page(data, whose, where, depth)
         named = {} if found is None else {n: data[v:e] for n, _, v, e in found if n < 3 and v < e}
         one, two = (named.get(n, b"").decode("latin-1") for n in (1, 2))
         if one.startswith("cblk_"):
@@ -376,9 +394,30 @@ class Shown(wire.Reader):
             return body
         return put(body, (2, 1), self._drafted(draft, said).encode("utf-8", "surrogatepass"))
 
+    def _page(self, data: bytes, draft: str, where: str, depth: int) -> bytes:
+        out: list[bytes] = []
+        for name, start, value, end in wire.fields(data) or ():
+            old = data[value:end]
+            if name != _BLOCKS:
+                new = self._bytes(old, f"{where}.{name}", depth + 1) if old else old
+            else:
+                self._drawing = True
+                try:
+                    new = super()._message(old, f"{where}.{name}", depth + 1) or old
+                finally:
+                    self._drawing = False
+                mark = self.values.marked.get(draft, "")
+                new = drawn.mark_message(mark) + new if mark else new
+            tag = wire._varint(data, start)
+            if new == old or tag is None:
+                out.append(data[start:end])
+            else:
+                out.append(data[start : tag[1]] + wire._write_varint(len(new)) + new)
+        return b"".join(out)
+
     def _drafted(self, draft: str, text: str) -> str:
         # The whole text comes again when the answer is over.
-        ended = self._last.get(draft) == text
+        ended = self._ended = self._last.get(draft) == text
         self._last[draft] = text
         return self.answer(draft, draft, text, ended=ended)
 
@@ -388,6 +427,10 @@ class Shown(wire.Reader):
         Returns:
             The same object when nothing in it changed.
         """
+        if self._drawing and where.endswith("/1"):
+            said = drawn.listed(value, self.values, lock=self.values.lock)
+            if said is not None:
+                return said
         match value:
             case [str(draft), [str(text), *_], *_] if draft.startswith("rc_"):
                 new = super().value(value, where, key, depth)
@@ -395,7 +438,28 @@ class Shown(wire.Reader):
                 if new is value and shown == text:
                     return value
                 return [draft, [shown, *new[1][1:]], *new[2:]]
+            case [[[str(draft), *_], *_], _, _, str(same), *_] if (
+                draft == same and draft.startswith("rc_") and len(value) > _LISTED
+            ):
+                return self._opened(value, draft, where, key, depth)
         return super().value(value, where, key, depth)
+
+    def _opened(self, value: list[Any], draft: str, where: str, key: str, depth: int) -> list[Any]:
+        blocks = value[_LISTED]
+        plain = [*value[:_LISTED], None, *value[_LISTED + 1 :]]
+        new = super().value(plain, where, key, depth)
+        self._drawing = True
+        try:
+            shown = super().value(blocks, f"{where}/{_LISTED}", key, depth + 1)
+        finally:
+            self._drawing = False
+        mark = self.values.marked.get(draft, "")
+        match shown:
+            case [[[*first], *more], *rest] if mark and first:
+                shown = [[[drawn.mark_listed(mark), *first], *more], *rest]
+        if new is plain and shown is blocks:
+            return value
+        return [*new[:_LISTED], shown, *new[_LISTED + 1 :]]
 
 
 class _Direct:

@@ -15,7 +15,7 @@ import pytest
 from starlette.responses import Response
 
 from evokai.desktop.chats import Values
-from evokai.gateway import chat_answers, marks, masking, wire
+from evokai.gateway import chat_answers, drawn, marks, masking, wire
 from tests.test_desktop_chats import MAIL, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
 from tests.test_desktop_service import desk  # ruff: ignore[unused-import] (a fixture)
 
@@ -296,12 +296,13 @@ async def test_a_message_to_gemini(
         rpc = "/_/BardChatUi/data/batchexecute"
         body = f")]}}'\n\n{len(saved)}\n{saved}"
         pc.up.answers[rpc] = lambda _b: Response(body, media_type="application/json")
-        r = await app.get("https://gemini.google.com" + rpc)
-
-        inner = json.loads(json.loads(r.text.split("\n", 3)[3])[0][2])[0][0]
-        assert inner[1][0] == [f"Write to {masking.covered(token)} now"]
-        assert inner[2][0][0][1][0].endswith(f"To {marks.LOCK}{MAIL} ok")
-        assert inner[2][0][0][1][0].startswith("> 🪄 **Evokai**")
+        page = "https://gemini.google.com" + rpc
+        asked = await app.post(page, content="f.req=%5B%22c_1%22%5D", headers=form)
+        for r in (await app.get(page), asked):  # the page asks with a POST
+            inner = json.loads(json.loads(r.text.split("\n", 3)[3])[0][2])[0][0]
+            assert inner[1][0] == [f"Write to {masking.covered(token)} now"]
+            assert inner[2][0][0][1][0].endswith(f"To {marks.LOCK}{MAIL} ok")
+            assert inner[2][0][0][1][0].startswith("> 🪄 **Evokai**")
         # Refused.
         await pc.desk.put("/tools/gemini", {"choice": "block"})
         await app.post(url, content=gemini_form(f"Third {MAIL}"), headers=form)
@@ -314,3 +315,102 @@ def test_a_form_that_is_not_gemini_s_is_not_read() -> None:
     for body in (b"\xff", b"req0___data__=%21%21%21", b"req0___data__=" + b"AAAA" * 9):
         with pytest.raises(wire.Unreadable):
             chat_answers.GeminiForm(body)
+
+
+# What Gemini's page draws beside its text
+
+
+def span(start: int, end: int, style: int) -> tuple[int, bytes]:
+    return 4, pb((1, start), (2, end), (3, pb((1, pb((5, style))))))
+
+
+def pieces(paragraph: bytes) -> tuple[str, list[str]]:
+    """The text of a paragraph, and the parts its spans take."""
+    text = (chat_answers.inside(paragraph, 3) or b"").decode()
+    wide = text.encode("utf-16-le")
+    out = []
+    for name, _, value, end in wire.fields(paragraph) or ():
+        if name == 4:
+            a, b = (chat_answers.number(paragraph[value:end], n) * 2 for n in (1, 2))
+            out.append(wide[a:b].decode("utf-16-le"))
+    return text, out
+
+
+def test_what_is_bold_or_code_stays_so_around_a_value() -> None:
+    known = {TOKEN: "Ada 🐱"}
+    text = f"🐱 hi {TOKEN} bold {TOKEN} code"
+    at = [2 + 1 + len("hi "), 0, 0]
+    at[1] = at[0] + len(TOKEN) + 1
+    at[2] = at[1] + len("bold ")
+    said = pb(
+        (2, 0),
+        (3, text),
+        span(at[0], at[0] + len(TOKEN), 2),
+        span(at[1], at[1] + 4, 2),
+        span(at[2], at[2] + len(TOKEN), 3),
+    )
+    new = drawn.message(said, known, lock=True, ended=True)
+    assert new is not None
+    shown, parts = pieces(new)
+    assert shown == f"🐱 hi {marks.LOCK}Ada 🐱 bold Ada 🐱 code"
+    assert parts == [f"{marks.LOCK}Ada 🐱", "bold", "Ada 🐱"]
+    # The same paragraph in JSON.
+    spans = [
+        [at[0], at[0] + len(TOKEN), [[None, None, None, None, 2]]],
+        [at[1], at[1] + 4, [[None, None, None, None, 2]]],
+        [at[2], at[2] + len(TOKEN), [[None, None, None, None, 3]]],
+    ]
+    listed = drawn.listed([None, 0, text, spans], known, lock=True)
+    wide = listed[2].encode("utf-16-le")
+    assert listed[2] == shown
+    assert [wide[a * 2 : b * 2].decode("utf-16-le") for a, b, _ in listed[3]] == parts
+    # Half a placeholder waits, and so does what is bold in it.
+    half = pb((2, 0), (3, "To [EMAIL_00"), span(3, 12, 2))
+    new = drawn.message(half, known, lock=True, ended=False)
+    assert new is not None and pieces(new) == ("To ", [""])
+    # Not a paragraph.
+    assert drawn.message(pb((2, 0), (3, "x"), (7, 1)), known, lock=True, ended=True) is None
+    assert drawn.message(b"\xff\xff", known, lock=True, ended=True) is None
+    assert drawn.listed(["print()", "python"], known, lock=True) is None
+    assert drawn.listed([None, 0, "x", ["y"]], known, lock=True) is None
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_the_blocks_gemini_draws_have_the_mark_and_the_values(again: bool) -> None:
+    values = Values()
+    values.remember({TOKEN: "Ada"})
+    values.lock = True
+    mark = f"> 🪄 **Evokai** · 1 value hidden: 🔒 Ada\\_1 → `{TOKEN}`\n\n"
+    if again:
+        values.answered("rc_1", mark)
+    else:
+        values.due["s1"] = mark
+    text = f"To {TOKEN} ok"
+    shown = chat_answers.Shown(values, "" if again else "s1")
+    if again:
+        code = [None, None, None, [f"to('{TOKEN}')", "python"]]
+        blocks = [[[[None, [None, 0, text]], code]]]
+        turn = [[["rc_1", [text]]], None, None, "rc_1", *[None] * 8, blocks, None, True]
+        read = json.loads(shown.text(json.dumps([[turn]])))[0][0]
+        first, second, third = read[12][0][0]
+        [[paragraph]] = [[x[1]] for x in first[16][0]]
+        line = paragraph[2]
+        cut = [
+            line.encode("utf-16-le")[a * 2 : b * 2].decode("utf-16-le") for a, b, _ in paragraph[3]
+        ]
+        assert second[1][2] == f"To {marks.LOCK}Ada ok" and third[3] == ["to('Ada')", "python"]
+        assert read[0][0][1][0].startswith("> 🪄") and read[13:] == [None, True]
+    else:
+        code = pb((1, pb((4, pb((1, f"to('{TOKEN}')"), (2, "python"))))))
+        blocks = pb((1, pb((2, pb((2, 0), (3, text)))))) + code
+        body = pb((4, pb((5, pb((1, "rc_1"), (2, pb((1, text))))), (27, blocks), (40, 1))))
+        for _ in range(2):  # the same mark every time the page draws it
+            page = shown.body(body, "application/proto")
+            new = chat_answers.inside(page, 4, 27) or b""
+            whole = [new[v:e] for _, _, v, e in wire.fields(new) or ()]
+            assert len(whole) == 3
+        line, cut = pieces(chat_answers.inside(whole[0], 17, 1, 2) or b"")
+        assert pieces(chat_answers.inside(whole[1], 2) or b"")[0] == f"To {marks.LOCK}Ada ok"
+        assert chat_answers.inside(whole[2], 4, 1) == b"to('Ada')"
+    assert line == f"🪄 Evokai · 1 value hidden: 🔒 Ada_1 → {TOKEN}"
+    assert cut == ["Evokai", TOKEN]

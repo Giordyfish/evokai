@@ -472,7 +472,9 @@ class OnePerson(ProxyService):
             The transform, or None.
         """
         kind, restore = pending.restore or ("", None)
-        if restore is not None and kind == chat_formats.ELSEWHERE:
+        # Gemini's page opens a conversation again with a request like any other of its own.
+        page = kind == wire.ANY and pending.surface == "gemini" and not pending.record
+        if restore is not None and (page or kind == chat_formats.ELSEWHERE):
             if not wire.Answer.reads(content_type, encoding):
                 return None
             shown = chat_answers.Shown(self.values)
@@ -724,7 +726,8 @@ class OnePerson(ProxyService):
             restore = pending.restore[1]
             self.values.remember(restore.values)
             restore.values = self.values
-            self.values.lock = restore.lock
+            if kind != wire.ANY:  # it says nothing of the locks
+                self.values.lock = restore.lock
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
