@@ -54,7 +54,7 @@ from evokai.gateway.rules import (
     policy,
     shown,
 )
-from evokai.gateway.skills import File
+from evokai.gateway.skills import SkillFile
 from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.identity.models import GatewayPerson
@@ -698,7 +698,7 @@ class Company:
         )
         return said["files"]
 
-    async def skill_files(self, name: str, version: int) -> list[File]:
+    async def skill_files(self, name: str, version: int) -> list[SkillFile]:
         """What is in a skill the company offers, for the person to read.
 
         Returns:

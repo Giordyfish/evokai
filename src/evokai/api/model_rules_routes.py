@@ -53,7 +53,7 @@ async def read(svc: Svc, a: Gw) -> dict[str, Any]:
     return _view(svc, a.gateway)
 
 
-class Change(BaseModel):
+class ModelRulesChange(BaseModel):
     """The rules, whole."""
 
     model_config = ConfigDict(extra="forbid")
@@ -61,7 +61,7 @@ class Change(BaseModel):
 
 
 @router.put("")
-async def replace(body: Change, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+async def replace(body: ModelRulesChange, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
     """Change the rules (owners).
 
     Returns:
@@ -92,7 +92,7 @@ async def replace(body: Change, svc: Svc, a: Gw, request: Request) -> dict[str, 
     return _view(svc, fresh or gw)
 
 
-class Attempt(BaseModel):
+class ModelRuleTry(BaseModel):
     """A request to try: it is read here and goes nowhere, and nothing of it is kept."""
 
     model_config = ConfigDict(extra="forbid")
@@ -109,7 +109,7 @@ class Attempt(BaseModel):
 
 
 @router.post("/try")
-async def attempt(body: Attempt, svc: Svc, a: Gw) -> dict[str, Any]:
+async def attempt(body: ModelRuleTry, svc: Svc, a: Gw) -> dict[str, Any]:
     """What would happen to a request, by the same controls a real one meets.
 
     Rates and token caps are not counted, no event is recorded and no model is called.

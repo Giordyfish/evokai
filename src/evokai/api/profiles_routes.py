@@ -63,15 +63,15 @@ async def read(svc: Svc, a: Gw) -> dict[str, Any]:
     return await _view(svc, a.gateway)
 
 
-class Change(BaseModel):
+class ProfilesChange(BaseModel):
     """The profiles, whole."""
 
     model_config = ConfigDict(extra="forbid")
-    items: Annotated[list[profiles.Profile], Field(max_length=profiles.MAX_PROFILES)]
+    items: Annotated[list[profiles.GatewayProfile], Field(max_length=profiles.MAX_PROFILES)]
 
 
 @router.put("/profiles")
-async def replace(body: Change, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+async def replace(body: ProfilesChange, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
     """Change the profiles (owners). One that a rule on models names cannot go (409, ``in_use``).
 
     Returns:

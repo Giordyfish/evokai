@@ -25,7 +25,7 @@ from typing import Any
 from evokai.agents.skills import SkillError
 from evokai.core.errors import BadRequest, Conflict
 from evokai.desktop.tools import tools, write_text
-from evokai.gateway.skills import File, check, digest, runs
+from evokai.gateway.skills import SkillFile, check, digest, runs
 
 log = logging.getLogger("evokai.desktop")
 
@@ -184,7 +184,7 @@ class Skills:
                 self.failed[name] = _why(e)
                 log.warning("company_skill_not_installed", extra={"error": type(e).__name__})
 
-    async def files(self, name: str, version: int, fetch: Fetch) -> list[File]:
+    async def files(self, name: str, version: int, fetch: Fetch) -> list[SkillFile]:
         """The files of a skill that is offered, as they arrived and checked.
 
         Returns:
@@ -198,7 +198,7 @@ class Skills:
         if s is None or s["version"] != version:
             raise Conflict("The company offers another version now.", code="skill_changed")
         try:
-            files = [File.model_validate(x) for x in await fetch(name, version)]
+            files = [SkillFile.model_validate(x) for x in await fetch(name, version)]
             check(name, files)
         except (ValueError, TypeError, SkillError) as e:
             raise BadRequest("What arrived is not a skill.", code="skill_not_sound") from e
@@ -208,7 +208,7 @@ class Skills:
             )
         return files
 
-    def install(self, name: str, files: list[File], *, news: bool = False) -> None:
+    def install(self, name: str, files: list[SkillFile], *, news: bool = False) -> None:
         """Write a skill where the tools read it, but where the person has their own.
 
         Args:
@@ -293,7 +293,7 @@ class Skills:
         self._write(kept)
 
 
-def describe(files: list[File]) -> dict[str, Any]:
+def describe(files: list[SkillFile]) -> dict[str, Any]:
     """A skill's files as the person reads them before their yes.
 
     Returns:
@@ -313,7 +313,7 @@ def _why(e: Exception) -> str:
     return code if code.startswith("skill_") else "skill_not_written"
 
 
-def _put(root: Path, name: str, files: list[File]) -> None:
+def _put(root: Path, name: str, files: list[SkillFile]) -> None:
     """Write a skill's folder beside its place, then put it there in one step.
 
     Raises:

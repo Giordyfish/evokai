@@ -80,7 +80,7 @@ def _named(row: m.DirectoryUser) -> dict[str, Any]:
     return {"id": row.id, "name": user_of(row).name(), "userName": user_of(row).user_name}
 
 
-class NewToken(BaseModel):
+class DirectoryToken(BaseModel):
     """A token for the directory."""
 
     model_config = ConfigDict(extra="forbid")
@@ -91,7 +91,7 @@ class NewToken(BaseModel):
 
 
 @router.post("/tokens", status_code=201)
-async def create_token(body: NewToken, request: Request, svc: Svc) -> dict[str, Any]:
+async def create_token(body: DirectoryToken, request: Request, svc: Svc) -> dict[str, Any]:
     """Make a token, or replace the one there is. It is shown only now.
 
     Returns:
@@ -152,7 +152,7 @@ async def end_token(token_id: str, request: Request, svc: Svc) -> dict[str, Any]
     return await read(request, svc)
 
 
-class Change(BaseModel):
+class DirectoryChange(BaseModel):
     """Who may sign in."""
 
     model_config = ConfigDict(extra="forbid")
@@ -161,7 +161,7 @@ class Change(BaseModel):
 
 
 @router.patch("")
-async def change(body: Change, request: Request, svc: Svc) -> dict[str, Any]:
+async def change(body: DirectoryChange, request: Request, svc: Svc) -> dict[str, Any]:
     """Let only the directory's people sign in, or everybody the sign-in provider lets in.
 
     It holds from the next sign-in. The last deployment owner of a deployment without an operator

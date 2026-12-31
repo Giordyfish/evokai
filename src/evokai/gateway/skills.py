@@ -60,7 +60,7 @@ _FENCED = re.compile(r"^[ \t]*```!.*?\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTAL
 _GRANTS = ("allowed-tools", "hooks")
 
 
-class File(BaseModel):
+class SkillFile(BaseModel):
     """A file of a skill."""
 
     model_config = ConfigDict(extra="forbid")
@@ -114,7 +114,7 @@ def of(settings: Any) -> Catalogue:
         return Catalogue()
 
 
-def digest(files: list[File]) -> str:
+def digest(files: list[SkillFile]) -> str:
     """The hash of a skill: every path and every text, whatever their order.
 
     Returns:
@@ -125,7 +125,7 @@ def digest(files: list[File]) -> str:
     return hashlib.sha256(whole.encode()).hexdigest()
 
 
-def check(name: str, files: list[File]) -> str:
+def check(name: str, files: list[SkillFile]) -> str:
     """Check a skill's shape: it will be written on people's computers.
 
     Any text file goes, unlike in an agent's skill: a coding tool runs more than Python.
@@ -178,7 +178,7 @@ def check(name: str, files: list[File]) -> str:
     return skill.description
 
 
-def name_of(files: list[File]) -> str:
+def name_of(files: list[SkillFile]) -> str:
     """The name a skill's ``SKILL.md`` gives it.
 
     Returns:
@@ -192,7 +192,7 @@ def name_of(files: list[File]) -> str:
     return skill.name if skill else ""
 
 
-def scan(files: list[File]) -> list[dict[str, Any]]:
+def scan(files: list[SkillFile]) -> list[dict[str, Any]]:
     """What the guard's rules find in a skill, never the value of a secret.
 
     Returns:
@@ -211,7 +211,7 @@ def scan(files: list[File]) -> list[dict[str, Any]]:
     return out
 
 
-def runs(files: list[File]) -> dict[str, list[str]]:
+def runs(files: list[SkillFile]) -> dict[str, list[str]]:
     """What a skill can make a computer run, told apart from its instructions.
 
     Returns:
@@ -259,7 +259,7 @@ class CompanySkills:
         self.db = db
 
     async def add(
-        self, gateway_id: str, name: str, files: list[File], *, by: str, **said: Any
+        self, gateway_id: str, name: str, files: list[SkillFile], *, by: str, **said: Any
     ) -> int:
         """Keep a new version.
 

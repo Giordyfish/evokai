@@ -71,7 +71,7 @@ Data = Annotated[str, AfterValidator(_data)]
 Target = Annotated[str, Field(max_length=200), AfterValidator(_target)]
 
 
-class When(BaseModel):
+class ModelRuleWhen(BaseModel):
     """What a request must be for a rule to fit: every condition that is set."""
 
     model_config = ConfigDict(extra="forbid")
@@ -98,7 +98,7 @@ class ModelRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=80)
     on: bool = True
-    when: When = Field(default_factory=When)
+    when: ModelRuleWhen = Field(default_factory=ModelRuleWhen)
     """Nothing set: every request."""
     then: Literal["send", "refuse", "pass"]
     to: list[Target] = Field(default_factory=list, max_length=MAX_TARGETS)
@@ -289,7 +289,7 @@ class Step:
     name: str
     fits: bool
     missed: str = ""
-    """The first condition the request did not meet: ``off``, or a field of :class:`When`."""
+    """The first condition the request did not meet: ``off``, or a field of ``ModelRuleWhen``."""
 
 
 @dataclass

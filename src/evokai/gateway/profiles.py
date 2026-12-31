@@ -35,7 +35,7 @@ def _names(rows: list[str]) -> list[str]:
 Group = Annotated[str, Field(max_length=300)]
 
 
-class Servers(BaseModel):
+class ProfileServers(BaseModel):
     """What a profile decides about the MCP servers of its people's tools."""
 
     model_config = ConfigDict(extra="forbid")
@@ -46,7 +46,7 @@ class Servers(BaseModel):
     )
 
 
-class Profile(BaseModel):
+class GatewayProfile(BaseModel):
     """What holds for the people of a role or a department."""
 
     model_config = ConfigDict(extra="forbid")
@@ -67,7 +67,7 @@ class Profile(BaseModel):
         default=None, max_length=50
     )
     """The models they may use, in place of the gateway's list; empty: any; None: the gateway's."""
-    mcp: Servers | None = None
+    mcp: ProfileServers | None = None
 
     def stored(self) -> dict[str, Any]:
         """The profile as it is kept.
@@ -84,23 +84,23 @@ def _raw(settings: Any) -> list[dict[str, Any]]:
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
-def _read(raw: dict[str, Any]) -> Profile:
+def _read(raw: dict[str, Any]) -> GatewayProfile:
     """A stored profile.
 
     Returns:
         It. One this version cannot read may have forbidden anything: its people use no tool.
     """
     try:
-        return Profile.model_validate(raw)
+        return GatewayProfile.model_validate(raw)
     except ValidationError:
-        return Profile(
+        return GatewayProfile(
             id="unreadable",
             name=str(raw.get("name") or "?")[:80],
             rules=PersonRules.model_validate({"tools": dict.fromkeys(TOOLS, "block")}),
         )
 
 
-def of(settings: Any) -> list[Profile]:
+def of(settings: Any) -> list[GatewayProfile]:
     """A gateway's profiles, in order.
 
     Returns:
@@ -117,7 +117,7 @@ def readable(settings: Any) -> bool:
     """
     for r in _raw(settings):
         try:
-            Profile.model_validate(r)
+            GatewayProfile.model_validate(r)
         except ValidationError:
             return False
     return True
@@ -146,7 +146,7 @@ def by_group(raw: dict[str, Any], person: Any) -> str | None:
     return next((g for g in _strings(raw.get("groups")) if known(g) in theirs), None)
 
 
-def given(settings: Any, person: Any) -> list[tuple[Profile, str | None]]:
+def given(settings: Any, person: Any) -> list[tuple[GatewayProfile, str | None]]:
     """A person's profiles, the first one first.
 
     Returns:
@@ -162,7 +162,7 @@ def given(settings: Any, person: Any) -> list[tuple[Profile, str | None]]:
     return out
 
 
-def mine(settings: Any, person: Any) -> list[Profile]:
+def mine(settings: Any, person: Any) -> list[GatewayProfile]:
     """A person's profiles, the first one first.
 
     Returns:

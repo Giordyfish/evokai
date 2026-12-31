@@ -24,14 +24,14 @@ from evokai.services import Services
 router = APIRouter(prefix="/v1/admin/gateways/{gateway_id}/skills", tags=["gateways"])
 
 
-class Files(BaseModel):
+class SkillFiles(BaseModel):
     """A skill's files, ``SKILL.md`` among them."""
 
     model_config = ConfigDict(extra="forbid")
-    files: list[skills.File] = Field(min_length=1, max_length=MAX_SKILL_FILES + 1)
+    files: list[skills.SkillFile] = Field(min_length=1, max_length=MAX_SKILL_FILES + 1)
 
 
-class Publish(Files):
+class SkillPublish(SkillFiles):
     """A new version of a skill."""
 
     note: str = Field(default="", max_length=500)
@@ -43,7 +43,7 @@ class Publish(Files):
     """The owner looked at what the check found and publishes all the same (never a secret)."""
 
 
-class Offer(BaseModel):
+class SkillOffer(BaseModel):
     """A change of what is offered (unset fields stay)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -51,14 +51,14 @@ class Offer(BaseModel):
     everyone: bool | None = None
 
 
-class How(BaseModel):
+class SkillInstall(BaseModel):
     """How the skills reach the computers."""
 
     model_config = ConfigDict(extra="forbid")
     install: skills.Install
 
 
-def _checked(name: str, files: list[skills.File]) -> str:
+def _checked(name: str, files: list[skills.SkillFile]) -> str:
     try:
         return skills.check(name, files)
     except SkillError as e:
@@ -109,7 +109,9 @@ async def list_company_skills(svc: Svc, a: Gw) -> dict[str, Any]:
 
 
 @router.patch("")
-async def install_company_skills(body: How, svc: Svc, a: Gw, request: Request) -> dict[str, str]:
+async def install_company_skills(
+    body: SkillInstall, svc: Svc, a: Gw, request: Request
+) -> dict[str, str]:
     """Choose whether each person says yes or the computers install by themselves (owners).
 
     Returns:
@@ -131,7 +133,7 @@ async def install_company_skills(body: How, svc: Svc, a: Gw, request: Request) -
 
 
 @router.post("/check", dependencies=[Depends(gateway_access)])
-async def check_company_skill(body: Files) -> dict[str, Any]:
+async def check_company_skill(body: SkillFiles) -> dict[str, Any]:
     """What the check finds in some files, before publishing them: nothing is kept.
 
     Returns:
@@ -162,7 +164,7 @@ async def get_company_skill(
     row = await svc.store.company_skills.one(a.gateway.id, name, version or offered.version)
     if row is None:
         raise NotFound("Unknown version.", code="unknown_version")
-    files = [skills.File.model_validate(f) for f in row.files]
+    files = [skills.SkillFile.model_validate(f) for f in row.files]
     return {
         "name": name,
         "version": row.version,
@@ -174,7 +176,7 @@ async def get_company_skill(
 
 @router.put("/{name}")
 async def publish_company_skill(
-    name: skills.SkillName, body: Publish, svc: Svc, a: Gw, request: Request
+    name: skills.SkillName, body: SkillPublish, svc: Svc, a: Gw, request: Request
 ) -> dict[str, Any]:
     """Publish a skill, or a new version of it (owners).
 
@@ -232,7 +234,7 @@ async def publish_company_skill(
 
 @router.patch("/{name}")
 async def offer_company_skill(
-    name: str, body: Offer, svc: Svc, a: Gw, request: Request
+    name: str, body: SkillOffer, svc: Svc, a: Gw, request: Request
 ) -> dict[str, Any]:
     """Offer another version of a skill, or to other people (owners).
 
