@@ -19,7 +19,7 @@ import re
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, quote
 
-from evokai.gateway import tools, wire
+from evokai.gateway import chat_answers, chat_formats, tools, wire
 from evokai.gateway.proxy import catalogue
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
@@ -29,6 +29,7 @@ from evokai.gateway.proxy.adapters.base import (
     FrameAdapter,
     Inspection,
     Request,
+    Rewrite,
     Verdict,
     json_answer,
 )
@@ -248,6 +249,87 @@ class Anything(Adapter):
         return json_answer(
             403, {"message": message, "error": {"type": "permission_error", "message": message}}
         )
+
+
+class Gemini(Anything):
+    """Gemini's page since December 2026: the answer comes on another request."""
+
+    name: ClassVar[str] = "gemini.session"
+    hides: ClassVar[str] = chat_formats.ELSEWHERE
+
+    def hides_as(self, req: Request) -> str:
+        """The format of a message whose answer comes elsewhere.
+
+        Returns:
+            The format.
+        """
+        del req
+        return chat_formats.ELSEWHERE
+
+    def matches(self, method: str, host: str, path: str) -> bool:
+        """Whether this adapter handles a request.
+
+        Returns:
+            True when it does.
+        """
+        found = chat_answers.GEMINI_PATH.search(path) is not None
+        return method == "POST" and host == chat_answers.GEMINI_HOST and found
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """The message, and every other text beside it.
+
+        Returns:
+            What to check, or None when the form holds none.
+        """
+        form = _gemini(req)
+        if not form.messages:
+            return None
+        asked = form.prompt is not None
+        return Inspection(
+            text="\n".join([*([form.prompt] if form.prompt else []), *form.rest]),
+            check_model=False,
+            count=not asked,
+            record=asked,
+            surface="gemini",
+            data={"prompt": form.prompt, "rest": form.rest},
+            write=lambda new: form.write(new["prompt"], new["rest"]),
+            unread=form.unread,
+        )
+
+    def answers(self, req: Request) -> tuple[str, str]:
+        """Where the mark of the answer waits: the site gives it a number only later.
+
+        Returns:
+            No number, and the page's session.
+        """
+        return "", session_of(req.query)
+
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+        """The message becomes the instruction to repeat the refusal.
+
+        Returns:
+            The rewritten request (an error for anything but a message, or with something attached).
+        """
+        form = _gemini(req)
+        if form.prompt is None or form.unread:
+            return self.failed(req, refusal)
+        return Rewrite(form.write(texts.instruction(refusal), [""] * len(form.rest)))
+
+
+def _gemini(req: Request) -> chat_answers.GeminiForm:
+    try:
+        return chat_answers.GeminiForm(req.body)
+    except wire.Unreadable as e:
+        raise FormatUnknown(str(e)) from e
+
+
+def session_of(query: str) -> str:
+    """The session of Gemini's page, the same for its messages and for their answers.
+
+    Returns:
+        It, or an empty text.
+    """
+    return (parse_qs(query).get("SID") or [""])[0]
 
 
 class PartOfStream(Anything):

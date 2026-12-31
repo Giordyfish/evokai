@@ -636,3 +636,17 @@ def test_a_document_made_longer_is_the_same(name: str, more: int) -> None:
     assert len(longer) == len(data) + more and _texts(name, longer) == _texts(name, data)
     if not name.endswith("pdf"):
         assert zipfile.ZipFile(io.BytesIO(longer)).testzip() is None
+
+
+@pytest.mark.parametrize("answer", ["send", "hide"])
+async def test_what_was_chosen_for_a_file_is_not_about_the_messages(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    await pc.desk.put("/decide", {"when": "hiding"})
+    said = _window(pc.desk, monkeypatch, {"answer": answer}, {"answer": "hide"})
+    url, body = TALKS["chatgpt"]
+    async with pc.app() as app:
+        await SITES["claude"](app, "offer.md", FILES["offer.md"])
+        await app.post(url, content=json.dumps(body(f"Write to {MAIL}")), headers=JSON)
+    assert MAIL not in _said(pc.up.seen[-1].body)
+    assert [q.get("file") or "" for q in _asked(said)] == ["offer.md", ""]

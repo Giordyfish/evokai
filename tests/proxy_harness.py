@@ -52,6 +52,7 @@ UPSTREAM_HOSTS = (
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
     "gemini.google.com",
+    "geminiweb-pa.clients6.google.com",
     "chat.mistral.ai",
     "grok.com",
     "substrate.office.com",

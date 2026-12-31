@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, ClassVar
 
-from evokai.gateway import chat_formats, checks, wire
+from evokai.gateway import chat_answers, chat_formats, checks, wire
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     FormatUnknown,
@@ -176,6 +176,70 @@ class Chat(_ClaudeAi):
         if "sync_sources" in body:
             body["sync_sources"] = []
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
+
+
+class Rpc(_ClaudeAi):
+    """``POST claude.ai/claudeai-rpc/<package>.ConversationService/PerformAction``.
+
+    How claude.ai sends a message since December 2026 (``evokai.gateway.chat_answers``).
+    """
+
+    name: ClassVar[str] = "claude.rpc"
+    hides: ClassVar[str] = chat_formats.ELSEWHERE
+
+    def matches(self, method: str, host: str, path: str) -> bool:
+        """Whether this adapter handles a request.
+
+        Returns:
+            True when it does.
+        """
+        found = chat_answers.CLAUDE_PATH.match(path)
+        return method == "POST" and host == HOST and bool(found) and found[1] == "PerformAction"
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """The message, and every other text beside it.
+
+        Returns:
+            What to check, or None for an empty body.
+
+        Raises:
+            FormatUnknown: It is not a message of this kind.
+        """
+        if not req.body:
+            return None
+        try:
+            said, talk, _ = chat_answers.claude_message(req.body)
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        asked = said.prompt is not None
+        return Inspection(
+            text="\n".join([*([said.prompt] if said.prompt else []), *said.rest]),
+            check_model=False,
+            count=not asked,
+            record=asked,
+            surface=surface(req, "chat"),
+            data={"prompt": said.prompt, "rest": list(said.rest), "conversation_id": talk},
+            write=lambda new: said.write(new["prompt"], new["rest"]),
+            unread=said.unread,
+        )
+
+    def answers(self, req: Request) -> tuple[str, str]:
+        """The number of the answer this message will have.
+
+        Returns:
+            It, and where its mark waits when it has none (never here).
+        """
+        return chat_answers.claude_message(req.body)[2], ""
+
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+        """The message becomes the instruction to repeat the refusal; what was attached goes.
+
+        Returns:
+            The rewritten request (an error for anything but a message).
+        """
+        if chat_answers.claude_message(req.body)[0].prompt is None:
+            return self.failed(req, refusal)
+        return Rewrite(chat_answers.claude_refusal(req.body, texts.instruction(refusal)))
 
 
 class Cowork(_ClaudeAi):

@@ -29,7 +29,9 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
+from evokai.gateway import marks
 from evokai.gateway.masking import (
+    TOKEN,
     Channels,
     Restore,
     Transform,
@@ -40,6 +42,7 @@ from evokai.gateway.masking import (
     held,
     restore,
     restore_any,
+    restore_said,
 )
 
 log = logging.getLogger("evokai.gateway")
@@ -147,6 +150,132 @@ class _Message:
         self.mark = ""
         self.at = ""
         """The path of the text that carries the mark."""
+        self.id = ""
+
+
+_DRAWN = "/message/metadata/model_dil_v2"
+"""Where an answer has the small program that draws it, with its texts apart."""
+_PROGRAM = re.compile(
+    r"(?P<head>.*?;return )(?P<body>__dil\.jsx\(.*\))(?P<end>;\},\{[^{}]*\}\)\);?\s*)\Z", re.DOTALL
+)
+"""That program: what it returns is what the page shows."""
+
+
+class _Drawn:
+    """The program that draws an answer: its page shows these texts, not the message's.
+
+    A text comes whole every time it grows. The program changes as the answer gets longer.
+    """
+
+    def __init__(self, show: Callable[[Any, str], str], values: dict[str, str]) -> None:
+        """Nothing was drawn yet.
+
+        Args:
+            show: A text a person reads, with its values back (by its name).
+            values: Placeholder to value.
+        """
+        self.show = show
+        self.values = values
+        self.code: str | None = None
+        self.copied: str | None = None
+        self.texts: dict[str, str] = {}
+
+    def whole(self, said: dict[str, Any], mark: str) -> dict[str, Any]:
+        """All of it at once.
+
+        Returns:
+            It, as the app gets it.
+        """
+        self.code = self.copied = None
+        self.texts = {}
+        out = dict(said)
+        for name in ("code", "constants", "fallbackMarkdown"):
+            if name in said:
+                out[name] = self.patch("/" + name, "add", said[name], mark)[1]
+        return out
+
+    def patch(self, path: str, op: str, value: Any, mark: str) -> tuple[str, Any]:
+        """One operation on a part of it.
+
+        Returns:
+            The operation and the value the app gets.
+        """
+        if path == "/code" and isinstance(value, str):
+            if op == "append" and self.code is None:
+                return op, value  # its start was not seen
+            self.code = (self.code or "") + value if op == "append" else value
+            return "replace" if op == "append" else op, self.marked(mark)
+        if path == "/fallbackMarkdown" and isinstance(value, str):
+            if op == "append" and self.copied is None:
+                return op, unescaped(value, self.values)
+            self.copied = (self.copied or "") + value if op == "append" else value
+            new = unescaped(self.copied, self.values)
+            same = op == "append" and new == self.copied
+            return (op, value) if same else ("replace" if op == "append" else op, new)
+        if path == "/constants" and isinstance(value, dict):
+            return op, {k: self._text(k, v) for k, v in value.items()}
+        name = path.removeprefix("/constants/")
+        if name != path and "/" not in name and isinstance(value, str):
+            if op == "append" and name in self.texts:
+                return "replace", self._text(name, self.texts[name] + value)
+            return op, self._text(name, value) if op != "append" else restore(value, self.values)
+        return op, restore_any(value, self.values)
+
+    def _text(self, name: str, value: Any) -> Any:
+        if not isinstance(value, str):
+            return restore_any(value, self.values)
+        self.texts[name] = value
+        return self.show(name, value[: held(value)])
+
+    def marked(self, mark: str) -> str:
+        """The program, with the mark as the first thing it draws.
+
+        Returns:
+            It (as it is when it has a shape nobody knows).
+        """
+        code = self.code or ""
+        found = _PROGRAM.match(code) if mark else None
+        if found is None:
+            return code
+        lines = [json.dumps(x, ensure_ascii=False) for x in plain(mark).strip().splitlines()]
+        drawn = "".join(f'__dil.jsx("text",null,{line}),' for line in lines)
+        inside = f"__dil.jsx(__dil.Fragment,null,{drawn}{found['body']})"
+        return found["head"] + inside + found["end"]
+
+
+def saved(message: dict[str, Any], values: dict[str, str], *, lock: bool) -> bool:
+    """An answer of a conversation read again: its program shows what it did when it came.
+
+    Args:
+        message: The answer, changed in place.
+        values: Placeholder to value (``marked``: the marks the answers had, by their id).
+        lock: Whether the values get a lock.
+
+    Returns:
+        Whether anything changed.
+    """
+    marked = getattr(values, "marked", {})
+    # The placeholders it names stay: everything else gets its value after this.
+    mark = TOKEN.sub(lambda m: f"[{marks.JOIN}{m[0][1:]}", marked.get(message.get("id"), ""))
+    meta = message.get("metadata")
+    dil = meta.get("model_dil_v2") if isinstance(meta, dict) else None
+    changed = False
+    if isinstance(dil, dict):
+
+        def show(_name: Any, text: str) -> str:
+            return restore_said(text, values, marks.Locks()) if lock else restore(text, values)
+
+        new = _Drawn(show, values).whole(dil, mark)
+        changed = new != dil
+        dil.update(new)
+    content = message.get("content")
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if mark and isinstance(parts, list):
+        at = next((i for i, p in enumerate(parts) if isinstance(p, str) and p), None)
+        if at is not None:
+            parts[at] = mark + parts[at]
+            changed = True
+    return changed
 
 
 class ChatGPTEvents:
@@ -182,6 +311,7 @@ class ChatGPTEvents:
         self._messages: dict[int, _Message] = {}
         self._raw: dict[tuple[int, str], str] = {}
         self._open: dict[int, str] = {}
+        self._drawn: dict[int, _Drawn] = {}
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One event. One that cannot be read passes as it came: the answer goes on.
@@ -347,7 +477,10 @@ class ChatGPTEvents:
         key = (channel, path)
         message = self._messages.setdefault(channel, _Message(spoken=not self.resumed))
         text = _PART.match(path) is not None
-        if op == "append" and path == _PARTS:
+        if path.startswith(_DRAWN + "/"):
+            drawn = self._drawn.get(channel) or self._draws(channel, message)
+            op, value = drawn.patch(path.removeprefix(_DRAWN), op, value, message.mark)
+        elif op == "append" and path == _PARTS:
             value = value if isinstance(value, list) else [value]
             new = restore_any(value, self.r.values)
             if message.seen:  # else nobody knows how many it has
@@ -361,6 +494,9 @@ class ChatGPTEvents:
             if text and value and not message.mark and (mark := self._mark(message)):
                 message.at = path
                 value = mark + value
+                drawn = self._drawn.get(channel)
+                if drawn is not None and (code := drawn.marked(mark)) != (drawn.code or ""):
+                    out.append({"p": f"{_DRAWN}/code", "o": "replace", "v": code})
         elif text and op in ("add", "replace") and isinstance(value, str):
             self.ch.flush(key)
             self._raw[key] = value
@@ -421,6 +557,10 @@ class ChatGPTEvents:
             self._forget(channel)
             self._note("message", said)
             self._opening(new, message, channel, said)
+            self._drawn.pop(channel, None)
+            meta = said.get("metadata")
+            if isinstance(meta, dict) and isinstance(meta.get("model_dil_v2"), dict):
+                self._object(channel, "/message/metadata", meta, new["metadata"], message)
         elif path == "/message/content" and isinstance(said, dict):
             self._forget(channel)
             self._content(said, new, message, channel)
@@ -430,8 +570,20 @@ class ChatGPTEvents:
         elif found := _OBJECT.match(path):
             at = int(found[1])
             self._parts([said], [new], message, channel, after=at)
+        elif path in ("/message/metadata", _DRAWN) and isinstance(said, dict):
+            holder = new if path == _DRAWN else new.get("model_dil_v2")
+            if isinstance(holder, dict):
+                was = said if path == _DRAWN else said["model_dil_v2"]
+                holder.update(self._draws(channel, message).whole(was, message.mark))
         elif path == "/message/recipient":
             message.spoken = message.spoken and said == "all"
+
+    def _draws(self, channel: int, message: _Message) -> _Drawn:
+        def show(name: Any, text: str) -> str:
+            return self.ch.whole((channel, _DRAWN, name), text, lock=message.spoken)
+
+        self._drawn[channel] = drawn = _Drawn(show, self.r.values)
+        return drawn
 
     def _forget(self, channel: int) -> None:
         for key in [k for k in self._raw if k[0] == channel]:
@@ -441,6 +593,9 @@ class ChatGPTEvents:
         if message.spoken and not message.mark:
             message.mark = self.r.take_notice()
             self.carried = self.carried or bool(message.mark)
+            answered = getattr(self.r.values, "answered", None)
+            if message.mark and message.id and answered is not None:
+                answered(message.id, message.mark)
         return message.mark
 
     def _opening(
@@ -451,6 +606,7 @@ class ChatGPTEvents:
         said: dict[str, Any] | None = None,
     ) -> None:
         """A message begins: is it what a person reads, and has it a text already."""
+        message.id = str(new.get("id") or "")
         content = new.get("content")
         content = content if isinstance(content, dict) else {}
         meta = new.get("metadata")
@@ -849,10 +1005,17 @@ def plain(notice: str) -> str:
     return "\n".join(lines).replace("**", "").replace("`", "").strip() + "\n\n"
 
 
-_FIRST_TEXT = re.compile(r'__dil\.jsx\("text",null,__dilConstants\["(\d+)"\]\)')
-"""In the small program that draws an answer, the first text a person reads."""
 _ESCAPED = re.compile(r"\\\[[A-Za-z0-9_\\]{3,60}\\\]")
 """A placeholder in Markdown that shows it as it is."""
+
+
+def unescaped(text: str, values: dict[str, str]) -> str:
+    """A text to copy, in which a placeholder has its own signs escaped, with the values back.
+
+    Returns:
+        The text.
+    """
+    return _ESCAPED.sub(lambda m: values.get(m[0].replace("\\", ""), m[0]), text)
 
 
 _PLAIN = re.compile(r"\A🪄[^\n]{0,3}Evokai · [^\n]*\n(?:(?:🔒|👀|⚠️|✋)[^\n]*\n)*\n")
@@ -928,7 +1091,7 @@ class GuestLines:
             if said.get("status", "streaming") != "streaming" and isinstance(grown, str):
                 new["markdown"] += self.ch.flush("markdown")
             if isinstance(texts, dict):
-                self._drawn(new["dil"])
+                new["dil"] = self._drawn(texts)
         if new == said:
             return line
         return json.dumps(new, ensure_ascii=False, separators=(",", ":")).encode()
@@ -943,20 +1106,17 @@ class GuestLines:
             text = self.mark + text
         return text
 
-    def _drawn(self, dil: dict[str, Any]) -> None:
-        """The text drawn by the page: every line has all of it, so each one carries the notice."""
-        if isinstance(copied := dil.get("fallbackMarkdown"), str):
-            dil["fallbackMarkdown"] = _ESCAPED.sub(self._unescaped, copied)
-        texts, code = dil.get("constants"), dil.get("code")
-        first = _FIRST_TEXT.search(code) if isinstance(code, str) else None
-        if first is None or not isinstance(texts, dict):
-            return
-        said = texts.get(first[1])
-        if isinstance(said, str) and said:
-            self.mark = self.mark or self.r.take_notice()
-            self.carried = bool(self.mark)
-            if self.mark:
-                texts[first[1]] = plain(self.mark) + said
+    def _drawn(self, said: dict[str, Any]) -> dict[str, Any]:
+        """What the page draws: every line has all of it, so each one carries the notice.
 
-    def _unescaped(self, found: re.Match[str]) -> str:
-        return self.r.values.get(found[0].replace("\\", ""), found[0])
+        Returns:
+            It, with the values and the notice.
+        """
+        drawn = _Drawn(lambda name, text: self.ch.whole(("dil", name), text), self.r.values)
+        code, texts = said.get("code"), said.get("constants")
+        begun = isinstance(texts, dict) and any(isinstance(v, str) and v for v in texts.values())
+        if begun and isinstance(code, str) and _PROGRAM.match(code):
+            self.mark = self.mark or self.r.take_notice()
+        new = drawn.whole(said, self.mark)
+        self.carried = self.carried or (bool(self.mark) and new.get("code") != code)
+        return new

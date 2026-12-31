@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import functools
 import json
 import re
@@ -204,6 +205,24 @@ def fields(data: bytes) -> list[tuple[int, int, int, int]] | None:
             return None
         out.append((number, start, at, at))
     return out
+
+
+def _holds_text(data: bytes) -> bool:
+    """Whether bytes are a protobuf message with a text in it, at any depth.
+
+    Returns:
+        False for a key or a digest, which may look like a message by chance.
+    """
+    for _, _, value, end in fields(data) or ():
+        part = data[value:end]
+        if len(part) < 3:
+            continue
+        with contextlib.suppress(UnicodeDecodeError):
+            if not _CONTROL.search(part.decode("utf-8")):
+                return True
+        if _holds_text(part):
+            return True
+    return False
 
 
 def envelopes(data: bytes) -> list[tuple[int, bytes]] | None:
@@ -461,17 +480,23 @@ class Reader:
         try:
             inside = raw.decode("utf-8")
         except UnicodeDecodeError:
-            if raw.startswith(_FILES) or len(raw) > 4096:
+            inside = None
+        if inside is None or _CONTROL.search(inside):
+            if raw.startswith(_FILES):
                 self.unread["file"] += 1
                 return text
-            return None
-        if _CONTROL.search(inside):
-            return None
-        new_text = self.text(inside, where + "#", depth + 1)
-        if new_text == inside:
+            if not _holds_text(raw):
+                if len(raw) > 4096:
+                    self.unread["file"] += 1
+                    return text
+                return None
+            new = self._message(raw, where + "#", depth + 1)
+        else:
+            new = self.text(inside, where + "#", depth + 1).encode()
+        if new is None or new == raw:
             return text
         encode = base64.urlsafe_b64encode if urlsafe else base64.b64encode
-        out = encode(new_text.encode()).decode()
+        out = encode(new).decode()
         return out if text.endswith("=") or len(text) % 4 == 0 else out.rstrip("=")
 
     # Forms and files

@@ -45,6 +45,7 @@ from evokai.desktop import files as chat_files
 from evokai.desktop import profile
 from evokai.desktop.kept import Kept
 from evokai.gateway import (
+    chat_answers,
     chat_formats,
     checks,
     force,
@@ -69,6 +70,7 @@ from evokai.gateway.proxy.adapters import (
     Rewrite,
     Verdict,
     anything,
+    claude,
     openai,
 )
 from evokai.gateway.proxy.catalogue import Host
@@ -123,6 +125,7 @@ CHAT_FORMATS = (
     chat_formats.CLAUDE_CHAT,
     chat_formats.CHATGPT,
     chat_formats.CHATGPT_GUEST,
+    chat_formats.ELSEWHERE,
     wire.ANY,
 )
 
@@ -198,6 +201,11 @@ class Values(dict[str, str]):
         self.mine: dict[str, None] = {}
         """The texts sent with something hidden, to the apps whose format nobody publishes: their
         digests."""
+        self.marked: dict[str, str] = {}
+        """What was written at the top of an answer, by its id: a page reads it again from the
+        site, which does not have it."""
+        self.due: dict[str, str] = {}
+        """What the next answer of a page has to say, where the site numbers it only later."""
         if kept is not None:
             values, sent = kept.read()
             self.update(values)
@@ -259,6 +267,12 @@ class Values(dict[str, str]):
         while len(self.unsent) > MAX_UNSENT:
             del self.unsent[next(iter(self.unsent))]
         return ref
+
+    def answered(self, message: str, mark: str) -> None:
+        """Remember the mark an answer carried."""
+        self.marked[message] = mark
+        while len(self.marked) > MAX_UNSENT:
+            del self.marked[next(iter(self.marked))]
 
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
@@ -458,6 +472,11 @@ class OnePerson(ProxyService):
             The transform, or None.
         """
         kind, restore = pending.restore or ("", None)
+        if restore is not None and kind == chat_formats.ELSEWHERE:
+            if not wire.Answer.reads(content_type, encoding):
+                return None
+            shown = chat_answers.Shown(self.values)
+            return chat_answers.Elsewhere(shown, content_type, encoding, inner)
         if restore is not None and kind == chat_formats.CHATGPT_GUEST:
             if status < 400 and "ndjson" in content_type and encoding.lower() in ("", "identity"):
                 return GuestLines(restore)
@@ -709,10 +728,22 @@ class OnePerson(ProxyService):
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
+        if pending.restore is not None and isinstance(adapter, claude.Rpc | anything.Gemini):
+            self._marks(pending.restore[1], *adapter.answers(req))
         if pending.restore is not None and decision.verdict is None:
             # Nothing hidden now, but the answer may repeat what an earlier message hid.
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
+
+    def _marks(self, restore: masking.Restore, answer: str, page: str) -> None:
+        """The answer comes on another request: the mark waits there for it."""
+        mark = restore.take_notice() if answer or page else ""
+        if mark and answer:
+            self.values.answered(answer, mark)
+        elif mark:
+            self.values.due[page] = mark
+            while len(self.values.due) > MAX_UNSENT:
+                del self.values.due[next(iter(self.values.due))]
 
     async def _masked(
         self, kind: str, found: Any, checked: checks.Checked
@@ -725,8 +756,11 @@ class OnePerson(ProxyService):
         masked = await super()._masked(kind, found, checked)
         # In an editor the same words may come back in the code.
         chat = checked.tool in typed.CHATS
-        if masked is not None and masked.values and kind == wire.ANY and chat:
-            self.values.sent(found.data["texts"])
+        if masked is not None and masked.values and chat:
+            if kind == wire.ANY:
+                self.values.sent(found.data["texts"])
+            elif kind == chat_formats.ELSEWHERE and found.data["prompt"]:
+                self.values.sent([found.data["prompt"]])
         return self._explained(kind, found, masked) if chat and not checked.block else masked
 
     def _explained(
@@ -871,12 +905,16 @@ class OnePerson(ProxyService):
             return True
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return True
+        if _elsewhere(host, path):
+            return True
         # A message that did not go is told from its words, also after Evokai was started again.
         return conversation(host, path) or (
             bool(self.values) and catalogue.provider_of(host) in catalogue.GENERIC
         )
 
-    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:
+    def reread(
+        self, content_type: str, encoding: str, host: str = "", path: str = "", query: str = ""
+    ) -> Any:
         """The transform of a saved conversation, or of an answer that goes on.
 
         Returns:
@@ -886,6 +924,9 @@ class OnePerson(ProxyService):
         file = chat_files.gives("GET", host, path)
         if file and chat_files.Returned.reads(content_type, enc):
             return chat_files.Returned(self.values, enc)
+        if _elsewhere(host, path) and wire.Answer.reads(content_type, encoding):
+            shown = chat_answers.Shown(self.values, anything.session_of(query))
+            return chat_answers.Elsewhere(shown, content_type, encoding)
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return _Address(self._socket, enc) if enc in ("", "identity", "gzip") else None
         resumed = host == openai.CHATGPT and openai.RESUME.match(path)
@@ -934,6 +975,17 @@ def _message_of(kind: str, data: dict[str, Any], *, files: bool) -> tuple[Any, A
         return texts, max(hidden, key=lambda i: len(texts[i]))
     said = [i for i, t in enumerate(texts) if len(t.split()) > 1 and not t.startswith("Mozilla/")]
     return (texts, said[0]) if files and len(said) == 1 else None
+
+
+def _elsewhere(host: str, path: str) -> bool:
+    """Whether an answer may be drawn from here with no message in the same request.
+
+    Returns:
+        True for claude.ai's conversations and for Gemini's page.
+    """
+    if host == claude.HOST:
+        return chat_answers.CLAUDE_PATH.match(path) is not None
+    return host in (chat_answers.GEMINI_HOST, "gemini.google.com")
 
 
 def _site(host: str) -> str:

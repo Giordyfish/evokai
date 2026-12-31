@@ -18,7 +18,9 @@ import pytest
 import websockets
 from starlette.responses import JSONResponse, Response
 
+from evokai.desktop.chats import Values
 from evokai.gateway import chatgpt_stream, marks, masking
+from evokai.gateway.chat_formats import Reread
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns, plain
 from evokai.gateway.owed import Owed
 from tests import proxy_fixtures as fx
@@ -596,6 +598,156 @@ async def test_a_websocket_elsewhere_is_named_once(
     assert named == ["elsewhere.example.com"] and "secret" not in caplog.text
 
 
+# The program that draws an answer
+
+
+def program(inside: str) -> str:
+    """The program the site sent on 2026-12-31, with another content."""
+    return (
+        "DIL.render(__dil.jsx(()=>{const __dilConstants=DIL.useConstants();"
+        "const __dilModelDataBindings=DIL.useAppData((appData)=>appData.opGenui"
+        f'?.modelDataBindings??{{}});return {inside};}},{{"key":"body:0"}}));'
+    )
+
+
+def drawn_as(text: str = "", *more: tuple[str, str, Any], start: bool = True) -> list[Any]:
+    """An answer drawn by a program: the message, then the patches of one event."""
+    one = '__dil.jsx("text",null,__dilConstants["0"])'
+    dil = {"code": program(one), "constants": {"0": text}, "fallbackMarkdown": text}
+    message = {
+        "id": "a1",
+        "author": {"role": "assistant"},
+        "content": {"content_type": "text", "parts": [text if start else ""]},
+        "status": "in_progress",
+        "metadata": {"model_dil_v2": dil},
+        "recipient": "all",
+        "channel": "final",
+    }
+    items = [{"p": p, "o": o, "v": v} for p, o, v in more]
+    return [{"v": {"message": message}, "c": 3}, {"o": "patch", "v": items}]
+
+
+def drawn_page(events: ChatGPTEvents, sent: list[Any]) -> dict[str, Any]:
+    """What the page has at the end of an answer."""
+    page: dict[str, Any] = {}
+    base, last = "", "add"
+    for one in sent:
+        out = events.event("delta", one, masking._sse("delta", one))
+        said = masking._sse_data(out)[1]
+        base, last = said.get("p", base), said.get("o", last)
+        if isinstance(said["v"], dict) and "message" in said["v"]:
+            page = said["v"]
+            continue
+        items = said["v"] if last == "patch" else [{"p": "", "o": last, "v": said["v"]}]
+        for i in items:
+            *path, name = (base + i["p"]).strip("/").split("/")
+            holder: Any = page
+            for step in path:
+                holder = holder[int(step)] if isinstance(holder, list) else holder[step]
+            key = int(name) if isinstance(holder, list) else name
+            if i["o"] != "append":
+                holder[key] = i["v"]
+            elif isinstance(i["v"], dict):
+                holder[key] |= i["v"]
+            else:
+                holder[key] += i["v"]
+    return page["message"]
+
+
+META = "/message/metadata/model_dil_v2/"
+
+
+@pytest.mark.parametrize("start", [True, False])
+def test_the_program_that_draws_an_answer_shows_the_mark_and_the_values(start: bool) -> None:
+    copied = TOKEN.replace("[", "\\[").replace("]", "\\]").replace("_", "\\_")
+    two = '__dil.jsx(__dil.Fragment,null,__dil.jsx("title",{"size":"xl"},__dilConstants["0"]))'
+    restore = masking.Restore(VALUES, "> 🪄 **Evokai** · 1 value hidden\n\n")
+    restore.lock = True
+    events = ChatGPTEvents(restore)
+    message = drawn_page(
+        events,
+        drawn_as(
+            "z",
+            ("/message/content/parts/0", "append", f"ebra {TOKEN}"),
+            (META + "constants", "append", {"0": f"zebra {TOKEN[:6]}", "1": 3}),
+            (META + "constants", "append", {"0": f"zebra {TOKEN}"}),
+            (META + "fallbackMarkdown", "append", "ebra " + copied[:9]),
+            (META + "fallbackMarkdown", "append", copied[9:] + " end"),
+            *([(META + "code", "replace", program(two))] if start else []),
+            start=start,
+        ),
+    )
+    dil = message["metadata"]["model_dil_v2"]
+    mark = '__dil.jsx("text",null,"🪄 Evokai · 1 value hidden")'
+    inside = two if start else '__dil.jsx("text",null,__dilConstants["0"])'
+    assert dil["code"] == program(f"__dil.jsx(__dil.Fragment,null,{mark},{inside})")
+    assert dil["constants"] == {"0": f"zebra {marks.LOCK}Ada", "1": 3}
+    assert dil["fallbackMarkdown"] == "zebra Ada end"
+    assert message["content"]["parts"][0].startswith("> 🪄 **Evokai**") and events.carried
+
+
+def test_a_program_that_grows_in_pieces_or_was_not_seen_from_its_start() -> None:
+    whole = program('__dil.jsx("text",null,__dilConstants["0"])')
+    events = ChatGPTEvents(masking.Restore(VALUES, "> 🪄 **Evokai** · x\n\n"))
+    message = drawn_page(
+        events,
+        drawn_as(
+            "To ",
+            (META + "code", "replace", whole[:60]),
+            (META + "code", "append", whole[60:]),
+            (META + "constants/0", "append", TOKEN[:5]),
+            (META + "constants/0", "append", TOKEN[5:]),
+        ),
+    )
+    dil = message["metadata"]["model_dil_v2"]
+    assert '"🪄 Evokai · x")' in dil["code"] and dil["constants"] == {"0": "To Ada"}
+    # Resumed half way: the texts keep what the page has already.
+    events = ChatGPTEvents(masking.Restore(VALUES, MARK), resumed=True)
+    said = {"p": META + "code", "o": "append", "v": whole[60:], "c": 3}
+    assert masking._sse_data(events.event("delta", said, masking._sse("delta", said)))[1] == said
+    said = {"p": META + "fallbackMarkdown", "o": "append", "v": f"a {TOKEN}"}
+    assert (
+        masking._sse_data(events.event("delta", said, masking._sse("delta", said)))[1]["o"]
+        == "append"
+    )
+
+
+def test_an_answer_read_again_from_the_site_is_shown_as_it_came() -> None:
+    values = Values()
+    values.remember({**VALUES, "[EMAIL_00000001]": "Bob"})
+    values.lock = True
+    mark = "> 🪄 **Evokai** · 1 value hidden: 🔒 Ada → `[EMAIL_00000001]`\n\n"
+    events = ChatGPTEvents(masking.Restore(values, mark))
+    said = drawn_as(f"To {TOKEN}", ("/message/status", "replace", "finished_successfully"))
+    came = json.loads(json.dumps(said[0]["v"]["message"]))
+    first = drawn_page(events, said)["metadata"]["model_dil_v2"]["code"]
+    kept = mark.replace("[", f"[{marks.JOIN}")  # its placeholder must not become the value
+    mine = {
+        "id": "u1",
+        "author": {"role": "user"},
+        "content": {"content_type": "text", "parts": [f"Write to {TOKEN}"]},
+    }
+    other = {**json.loads(json.dumps(came)), "id": "a0"}  # its mark is no longer known
+    again = Reread(values, "", lock=True)
+    again.feed(json.dumps({"messages": [mine, came, other, 3]}).encode())
+    one, two, three, _ = json.loads(again.finish())["messages"]
+    assert one["content"]["parts"] == [f"Write to {masking.covered(TOKEN)}"]
+    shows = [f"To {marks.LOCK}Ada"]
+    assert two["content"]["parts"] == [kept + shows[0]]
+    dil = two["metadata"]["model_dil_v2"]
+    assert dil["code"] == first.replace("[EMAIL", f"[{marks.JOIN}EMAIL")
+    assert "🪄 Evokai" in first and "Bob" not in str(two)
+    assert dil["constants"] == {"0": shows[0]} and dil["fallbackMarkdown"] == "To Ada"
+    assert three["content"]["parts"] == shows
+    assert three["metadata"]["model_dil_v2"]["code"] == came["metadata"]["model_dil_v2"]["code"]
+    # Nothing hidden, but something said (sent in clear): the mark comes back all the same.
+    values.answered("a5", mark)
+    plain_one = {**came, "id": "a5", "content": {"parts": ["", "Hi"]}, "metadata": {}}
+    again = Reread(values, "")
+    again.feed(json.dumps({"messages": [plain_one]}).encode())
+    assert json.loads(again.finish())["messages"][0]["content"]["parts"] == ["", kept + "Hi"]
+
+
 # Without an account
 
 
@@ -638,8 +790,12 @@ async def test_a_visitor_without_an_account(
         assert {k: v[0] for k, v in sent.items() if k != "prompt"} == form
         drawn = [json.loads(x)["dil"] for x in r.text.splitlines() if '"dil"' in x]
         text = drawn[-1]["constants"]["0"]
-        assert text.startswith("🪄 Evokai") and text.endswith(f"\n\nWrite to {MAIL} & go")
-        assert drawn[0]["constants"]["0"].startswith("🪄 Evokai")
+        assert marks.unlocked(text) == f"Write to {MAIL} & go"
+        for one in drawn:  # each line has all of it
+            assert '__dil.jsx("text",null,"🪄 Evokai · ' in one["code"]
+            assert one["code"].endswith(
+                '__dil.jsx("text",null,__dilConstants["0"]));},{"key":"body:0"}));'
+            )
         assert drawn[-1]["fallbackMarkdown"] == f"Write to {MAIL} & go"
         # The next message, with the earlier ones as the page shows them.
         state = {
@@ -678,10 +834,10 @@ def test_a_visitors_answer_in_markdown_or_drawn_otherwise() -> None:
     assert (
         "".join(json.loads(x)["markdown"] for x in out.splitlines()) == f"{MARK}Hello Ada, see [A"
     )
-    # Drawn in a way that does not say where the text begins: the values only, and it is owed.
+    # Drawn by a program of another shape: the values only, and it is owed.
     owed: list[str] = []
     lines = GuestLines(masking.Restore(VALUES, MARK, owed.append))
-    drawn = guest_lines(f"To {TOKEN}").replace('jsx(\\"text\\"', 'jsx(\\"table\\"')
+    drawn = guest_lines(f"To {TOKEN}").replace("return __dil", "return draw")
     out = lines.feed(drawn.encode()[:-1]) + lines.finish()
     assert b"To Ada" in out and b"MARK" not in out and owed == [MARK] and not lines.carried
     assert plain("> 🪄 **Evokai** · `x`  \n> 🔒 y\n\n") == "🪄 Evokai · x  \n🔒 y\n\n"

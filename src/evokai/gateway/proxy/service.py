@@ -1204,12 +1204,15 @@ class ProxyService:
         """
         return False
 
-    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:  # ruff: ignore[unused-method-parameter] (as above)
+    def reread(
+        self, content_type: str, encoding: str, host: str = "", path: str = "", query: str = ""
+    ) -> Any:
         """What puts the values back in such an answer (``feed`` and ``finish``).
 
         Returns:
             The transform, or None.
         """
+        del content_type, encoding, host, path, query
         return None
 
     async def refuse(

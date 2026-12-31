@@ -439,6 +439,7 @@ class EvokaiAddon:
                     h.get("content-encoding", ""),
                     flow.request.host,
                     flow.request.path.partition("?")[0],
+                    flow.request.path.partition("?")[2],
                 )
             if again is None:
                 flow.response.stream = True

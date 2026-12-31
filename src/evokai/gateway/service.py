@@ -1660,6 +1660,8 @@ class GatewayService:
         finally:
             self.typed.answered(person.key_id, written, cancelled=cancelled)
         send = question.names if reply.do == "send" else reply.clear
+        if question.file and not reply.always:
+            return reply  # it was about that file: a message with the same value is asked about
         if reply.do != "stop" and reply.seen:
             self.typed.decide(person.key_id, talk, {n: n in send for n in question.names})
         if send:
