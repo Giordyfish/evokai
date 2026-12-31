@@ -140,6 +140,8 @@ _DECLARED: tuple[Setting, ...] = (
     _agent("client_tools.components.open", "answers", "list"),
     _agent("client_tools.forms", "answers", "bool", "lower"),
     _agent("client_tools.end_turn_after_ui", "answers", "bool"),
+    _agent("follow_ups.enabled", "answers", "bool", "lower"),
+    _agent("follow_ups.model", "answers", "text"),
     _agent("markup", "answers", "map", merge="merge", stored_as="markup"),
     # Files and code
     _agent("attachments.enabled", "files", "bool", "lower"),

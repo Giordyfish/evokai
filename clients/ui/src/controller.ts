@@ -207,7 +207,9 @@ export class Controller {
       }),
       // The stored copy of the turn carries the message ids (feedback); a stale or external copy is ignored by the
       // client's store.
-      this.session.on('done', () => {
+      this.session.on('done', (e) => {
+        // Another conversation, or a failure: the answer is whole without them.
+        if (e.followUps && e.turnId && !this.st.voiceOn) void this.session.followUps(e.turnId).catch(() => undefined)
         setTimeout(() => void this.session.loadConversation().catch(() => undefined), 0)
       }),
     )

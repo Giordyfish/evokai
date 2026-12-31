@@ -151,7 +151,7 @@ from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
-from evokai.sessions import rewrite
+from evokai.sessions import follow_ups, rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
 from evokai.sessions.events import ChannelHub, SessionChannel
 from evokai.sessions.follow import TurnLog
@@ -305,6 +305,8 @@ class TurnRun:
     stored: asyncio.Future[Any] | None = None
     """The last of the messages being stored while the turn goes on (``TurnEngine._add`` with
     ``later``), each after the one before: awaited before the turn reads its messages again."""
+    tools: list[ToolSpec] = field(default_factory=list)
+    """What the agent could call in this turn (``evokai.sessions.follow_ups``)."""
     holding: bool = False
     """The turn holds part of the caps for a call that may still run (``limits.Holds``)."""
     writes: list[asyncio.Future[Any]] = field(default_factory=list)
@@ -688,8 +690,18 @@ class TurnEngine:
         Returns:
             pydantic-ai models, in order.
         """
-        chain = self._candidates(grants.restrict(agent), app, requested, grants)
+        chain = self.chain_for(grants.restrict(agent), app, requested, grants)
         return [self.catalog.get(n, agent.azure_api) for n in chain]
+
+    def chain_for(
+        self, agent: AgentDef, app: m.Application, requested: str | None, grants: Grants
+    ) -> list[str]:
+        """The names of the models a call for this agent may use, best first.
+
+        Returns:
+            Names allowed by the deployment, the application, its data residency and its grants.
+        """
+        return self._candidates(agent, app, requested, grants)
 
     async def _file_blocks(
         self, run: TurnRun, inp: TurnInput, guard: TurnGuard
@@ -1104,6 +1116,10 @@ class TurnEngine:
                 if run.replaced_from is not None:
                     done["replacedFrom"] = run.replaced_from
             done["rewritable"], done["regenerable"] = await self._rewritable(run)
+            if follow_ups.after(run, inp) and await follow_ups.announce(
+                self.shared, run.session.id, run.turn_id, follow_ups.offered(run.tools)
+            ):
+                done["followUps"] = True
             if voice_span["span"] is not None:
                 voice_span["span"].set(segments=said["n"])
                 if said["dropped"]:
@@ -1472,6 +1488,7 @@ class TurnEngine:
             run, inp, rs, toolbox, skills, kbs, targets, memory_on, on_demand, preloaded, say
         )
         rs.tools = {t.name: t for t in tools}
+        run.tools = tools
         names = set(rs.tools)
         if agent.show_tool_args:
             # The calls that show a card show their arguments as they are written.

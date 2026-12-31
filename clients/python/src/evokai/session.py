@@ -756,6 +756,21 @@ class EvokaiSession(_SessionBase):
         """
         return self._transport.send(calls.session_cancel(turn_id), self.token)
 
+    def follow_ups(
+        self, turn_id: str, *, history: Sequence[HistoryMessage | Mapping[str, Any]] | None = None
+    ) -> list[str]:
+        """Up to three short questions to go on with, for an answer whose ``done`` has them.
+
+        Args:
+            turn_id: The turn that answered (``done.turn_id``).
+            history: External storage: the conversation with its last answer, oldest first.
+
+        Returns:
+            The questions; empty when there is nothing to suggest.
+        """
+        sent = None if history is None else [calls.body(HistoryMessage, m) for m in history]
+        return self._transport.send(calls.session_follow_ups(turn_id, sent), self.token)
+
     def feedback(self, message_id: str, value: Literal[1, -1] | None) -> None:
         """Thumbs up (1), down (-1) or none (None) on a stored assistant message."""
         self._transport.send(calls.session_feedback(message_id, value), self.token)
@@ -1181,6 +1196,21 @@ class AsyncEvokaiSession(_SessionBase):
             Whether a running turn was cancelled.
         """
         return await self._transport.send(calls.session_cancel(turn_id), self.token)
+
+    async def follow_ups(
+        self, turn_id: str, *, history: Sequence[HistoryMessage | Mapping[str, Any]] | None = None
+    ) -> list[str]:
+        """Up to three short questions to go on with, for an answer whose ``done`` has them.
+
+        Args:
+            turn_id: The turn that answered (``done.turn_id``).
+            history: External storage: the conversation with its last answer, oldest first.
+
+        Returns:
+            The questions; empty when there is nothing to suggest.
+        """
+        sent = None if history is None else [calls.body(HistoryMessage, m) for m in history]
+        return await self._transport.send(calls.session_follow_ups(turn_id, sent), self.token)
 
     async def feedback(self, message_id: str, value: Literal[1, -1] | None) -> None:
         """Thumbs up (1), down (-1) or none (None) on a stored assistant message."""

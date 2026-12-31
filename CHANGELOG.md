@@ -20,6 +20,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   which appear in it; the person corrects them and submits it. What they are typing, or have changed, stays theirs. Passwords,
   cards and codes are never read. In the browser with one attribute, and in AG-UI through its `state`. Off until you turn it on,
   agent by agent. See [A form filled together](docs/client-tools.md#a-form-filled-together).
+- **Suggestions after an answer**: up to three short questions to go on with, in the person's language, under the last answer.
+  The answer never waits for them, they count in the caps, and one that needs a tool the agent does not have is not shown. Off
+  until you turn it on, agent by agent (`follow_ups`). See [Suggestions after an answer](docs/client-tools.md#suggestions-after-an-answer).
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
 ## [0.23.0] - 2026-12-30

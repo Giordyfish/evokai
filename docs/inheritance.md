@@ -114,6 +114,8 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `client_tools.components.open` | `structure`, `data`, `forms`, `media`, `numbers`, `comparisons`, `time`, `business`, `people`, `app` | `[]` | fixed |
 | `client_tools.forms` | bool | `false` | lower |
 | `client_tools.end_turn_after_ui` | bool | `false` | fixed |
+| `follow_ups.enabled` | bool | `false` | lower |
+| `follow_ups.model` | text | none | fixed |
 | `markup` | map | none | fixed |
 | `attachments.enabled` | bool | `false` | lower |
 | `attachments.types` | `png`, `jpeg`, `webp`, `gif`, `pdf`, `docx`, `xlsx`, `pptx`, `txt`, `md`, `csv` | all | lower |

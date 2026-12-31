@@ -934,7 +934,7 @@ export function Panel(props: PanelProps): VNode {
   useLayoutEffect(() => {
     const el = list.current
     if (el && typeof el.scrollTo === 'function') el.scrollTo({ top: el.scrollHeight })
-  }, [msgs, shown, st.memoryView])
+  }, [msgs, shown, st.memoryView, ss.followUps])
 
   const submit = (e?: Event) => {
     e?.preventDefault()
@@ -1335,6 +1335,15 @@ export function Panel(props: PanelProps): VNode {
                     )}
                     {waiting ? (
                       <Thinking />
+                    ) : null}
+                    {ss.followUps?.items.length && !busy && !editing && last?.role === 'assistant' ? (
+                      <div class="after" part="follow-ups" role="group" aria-label={s.followUps} aria-live="off">
+                        {ss.followUps.items.map((q) => (
+                          <button key={q} type="button" class="starter" part="follow-up" onClick={() => void c.send(q)}>
+                            {q}
+                          </button>
+                        ))}
+                      </div>
                     ) : null}
                   </div>
 

@@ -141,6 +141,14 @@ class ComponentDef(BaseModel):
         return _check_parameters(v)
 
 
+class FollowUpsDef(BaseModel):
+    """Suggestions after an answer (``evokai.sessions.follow_ups``)."""
+
+    enabled: bool = False
+    model: str | None = Field(default=None, max_length=200)
+    """The model that writes them, a small one for instance; the agent's own when empty."""
+
+
 ComponentGroup = Literal[
     "structure",
     "data",
@@ -399,6 +407,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "prompt_cache": "off",
     "suggestions": [],
     "suggestions_by_locale": {},
+    "follow_ups": {"enabled": False, "model": None},
     "security": None,
     "a2a": False,
     "knowledge": None,
@@ -460,6 +469,8 @@ class AgentDef(BaseModel):
     ] = Field(default_factory=dict, max_length=16)
     """Starter questions per language (``it: [...]``): the session's language picks its list, else
     ``suggestions``."""
+    follow_ups: FollowUpsDef = Field(default_factory=FollowUpsDef)
+    """Up to three short questions to go on with, after each answer (off by default)."""
     confirm_labels: dict[str, str | list[str]] = Field(default_factory=dict)
     """Tool name → label template(s) for its confirmation card (evokai.tools.labels)."""
     confirm_values: dict[str, dict[str, str]] = Field(default_factory=dict)

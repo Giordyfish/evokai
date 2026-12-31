@@ -349,6 +349,8 @@ export interface DoneEvent extends EventMeta {
   rewritable?: boolean
   /** Whether the conversation's last answer can still be regenerated (`EvokaiSession.regenerate`). */
   regenerable?: boolean
+  /** Up to three questions to go on with can be asked for (`EvokaiSession.followUps`; an agent with `follow_ups`). */
+  followUps?: boolean
 }
 /** Server voice: speech went off (provider failure); the session goes on in text. */
 export interface SpeechEvent extends EventMeta { type: 'speech'; enabled: boolean; reason?: string; message?: string }

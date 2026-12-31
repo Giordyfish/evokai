@@ -406,6 +406,7 @@ class Translator:
                     "reason": e.get("reason"),
                     "conversationId": e.get("conversationId"),
                     **({"messages": e["messages"]} if e.get("messages") is not None else {}),
+                    **({"followUps": True} if e.get("followUps") else {}),
                 },
             }
             if self.interrupts and e.get("reason") in {"confirm", "ask"}:

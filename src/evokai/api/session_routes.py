@@ -32,6 +32,7 @@ from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
 from evokai.services import Services
+from evokai.sessions import follow_ups
 from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
@@ -508,6 +509,8 @@ class ChatResult(BaseModel):
     """Whether the conversation's last question can still be rewritten."""
     regenerable: bool | None = None
     """Whether the conversation's last answer can still be regenerated."""
+    followUps: bool | None = None
+    """Suggestions for this answer can be asked for (``POST /v1/session/follow-ups``)."""
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -602,6 +605,7 @@ async def _run_turn(
             replacedFrom=done.get("replacedFrom"),
             rewritable=done.get("rewritable"),
             regenerable=done.get("regenerable"),
+            followUps=done.get("followUps"),
         )
 
     async def stream() -> AsyncIterator[str]:
@@ -686,6 +690,31 @@ async def regenerate(
         resumable=body.resumable,
     )
     return await _run_turn(svc, inp, request)
+
+
+class FollowUpsBody(BaseModel):
+    """Which answer the suggestions are for."""
+
+    turnId: str = Field(min_length=1, max_length=64)
+    history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
+    """External storage only: the conversation with its last answer (oldest first); without it
+    there are no suggestions."""
+
+
+@router.post("/follow-ups")
+async def follow_up_questions(body: FollowUpsBody, svc: Svc, s: Sess) -> dict[str, list[str]]:
+    """Up to three short questions to go on with, after an answer whose ``done`` has ``followUps``.
+
+    Made once per answer with one small model call, within the caps, and kept with it. An empty
+    list when there is nothing to suggest: the agent has them off, the conversation went on, a cap
+    is reached, or the model proposed nothing the agent can do.
+
+    Returns:
+        ``items``.
+    """
+    app = await _memory_app(svc, s)
+    history = [(x.role, x.text) for x in body.history or []]
+    return {"items": await follow_ups.suggest(svc, app, s, body.turnId, history)}
 
 
 class ExitBody(BaseModel):

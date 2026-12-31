@@ -190,6 +190,29 @@ Without `<evokai-chat>` or the TypeScript client, answer the `client_tool` event
 answer in the middle of a turn (`wait: false`) only writes the values. In AG-UI the form is part of the
 [shared state](ag-ui.md#the-form-in-the-state).
 
+## Suggestions after an answer
+
+An agent can propose up to three short questions to go on with, under its last answer. It is off by default:
+
+```yaml
+follow_ups:
+  enabled: true
+  model: bedrock:eu.amazon.nova-lite-v1:0   # optional: a small model; the agent's own when missing
+```
+
+The answer never waits for them. When it is over, its `done` event has `followUps: true` and the client asks
+`POST /v1/session/follow-ups` with `{"turnId": "..."}`; `<evokai-chat>` does it by itself, elsewhere call
+`session.followUps(turnId)` (Python: `session.follow_ups(turn_id)`). With external storage send the `history` too (the
+TypeScript client takes it from `getHistory`). The answer is `{"items": [...]}`, empty when there is nothing to suggest.
+
+- They are written once per answer by one small model call, within the caps of the person and the application, and its
+  usage is recorded like the turn's. With a cap reached there are none.
+- The model reads the last messages with personal data masked for good, and the tools the agent had in that turn. Each
+  suggestion names the tool it needs: one that names a tool the agent does not have is dropped, and so are the ones with
+  links, codes or personal data, and the questions already asked.
+- They are kept with the answer, so a reloaded conversation shows them without another call, and are deleted with it.
+- There are none after a voice turn, a question, a confirmation or an answer that stopped.
+
 ## Ending the turn on navigation and charts
 
 After the model calls `ui_navigate`, `ui_chart` or `ui_diagram`, the turn asks the model once more, so it can comment

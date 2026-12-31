@@ -43,7 +43,7 @@ abuse limit) is an HTTP error before the stream starts, with Evokai's usual `{er
 | `chart`, `diagram`, `component`, `file`, `navigate`, `say`, `speech`, `citation`, `reasoning` | `CUSTOM evokai.chart`, `evokai.diagram`, `evokai.component` (an [interface component](components.md): its checked data and the same content in words), `evokai.file` (a file the agent made, with its link), `evokai.citation` (a knowledge base passage the answer cites), `evokai.reasoning` (an agent that [shows its reasoning](streaming.md))... with the same payload as the session chat |
 | `usage` | `CUSTOM evokai.usage` and `STATE_DELTA` `[{op: add, path: /evokai/usage, value}]`: shares of the caps (`dayPct`, `weekPct`, `monthPct`, `companyPct`, `monthOut`, `out`, `binding`, `resetsAt`, `caps`), never amounts |
 | `error` | `RUN_ERROR` `{message, code}` (`guard`, `limit`, `model`, `internal`...), the run's last event |
-| `done` | `RUN_FINISHED` with `result: {reason, conversationId, messages?}` (`messages` with external storage, to append to the application's copy) and `outcome` |
+| `done` | `RUN_FINISHED` with `result: {reason, conversationId, messages?, followUps?}` (`followUps`: [suggestions](client-tools.md#suggestions-after-an-answer) can be asked for; `messages` with external storage, to append to the application's copy) and `outcome` |
 
 ## Human in the loop
 

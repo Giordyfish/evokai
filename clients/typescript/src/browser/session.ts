@@ -819,6 +819,18 @@ export class EvokaiSession {
     return this.listeners.get(type)?.size ?? 0
   }
 
+  /**
+   * Up to three short questions to go on with after an answer whose `done` has `followUps` (an agent with `follow_ups`):
+   * one small model call on the service, made once per answer. They go in the state (`followUps`) until the next message;
+   * `<evokai-chat>` asks for them by itself. An empty list when there is nothing to suggest.
+   */
+  async followUps(turnId: string): Promise<string[]> {
+    const history = await this.opts.getHistory?.()
+    const r = await this.call<{ items: string[] }>('/v1/session/follow-ups', { method: 'POST', body: { turnId, ...(history ? { history } : {}) } })
+    this.store.dispatch({ type: 'followUps', turnId, items: r.items })
+    return r.items
+  }
+
   /** Thumbs up (1), down (-1) or none (null) on a stored assistant message. */
   async feedback(messageId: string, value: 1 | -1 | null): Promise<void> {
     this.store.dispatch({ type: 'feedback', messageId, value })

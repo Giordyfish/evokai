@@ -278,6 +278,8 @@ class DoneEvent(BaseEvent):
     rewritable: bool | None = None
     regenerable: bool | None = None
     """Whether the conversation's last question can still be rewritten."""
+    follow_ups: bool | None = None
+    """Questions to go on with can be asked for (``session.follow_ups``)."""
 
 
 class SpeechEvent(BaseEvent):

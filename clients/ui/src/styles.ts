@@ -427,6 +427,7 @@ div.mstate[role=status]{flex-direction:row;align-items:center}
 .opt.on>i{background:var(--ek-brand);color:var(--ek-on-brand);box-shadow:none;animation:ekpop .2s ease-out}
 .opt kbd{min-width:20px;padding:2px 0;border-radius:6px;background:color-mix(in oklab,var(--ek-text) 6%,transparent);color:var(--ek-subtle);font:500 11px/1.3 var(--ek-font);text-align:center}
 .opt:disabled{opacity:1}.opt.faded{display:none}
+.after{display:flex;flex-direction:column;margin-top:4px;border-top:1px solid var(--ek-border)}.after .starter{padding-block:10px;font-size:14px}.after .starter:last-child{border-bottom:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .free{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;margin:2px 0 0;padding:4px 4px 4px 8px;border-radius:10px;color:var(--ek-subtle)}
 .free:focus-within{background:color-mix(in oklab,var(--ek-text) 6%,transparent)}.free>svg{justify-self:center}

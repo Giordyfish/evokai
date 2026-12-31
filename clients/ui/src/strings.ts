@@ -100,6 +100,8 @@ export interface Strings {
   /** The same step repeated one after another, shown once: `{n}` is how many times. */
   toolRepeated: string
   openSource: string
+  /** The questions to go on with under the last answer, as a group. */
+  followUps: string
   /** Ask cards. */
   /** No longer shown: the free answer is a field of its own, labelled by `writeAnswer`. */
   other: string
@@ -348,6 +350,7 @@ export const en: Strings = {
   toolGeneric: 'Using a tool',
   toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
+  followUps: 'You could ask',
   other: 'Other…',
   yourAnswer: 'Your answer',
   writeAnswer: 'Or write your own answer',
@@ -557,6 +560,7 @@ export const it: Strings = {
   toolGeneric: 'Uso uno strumento',
   toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',
+  followUps: 'Potresti chiedere',
   other: 'Altro…',
   yourAnswer: 'La tua risposta',
   writeAnswer: 'Oppure scrivi la tua risposta',
