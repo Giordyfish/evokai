@@ -29,7 +29,7 @@ admin/src/orb.tsx, used under the MIT License:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-This product includes "Magic wand" of Fluent Emoji (https://github.com/microsoft/fluentui-emoji), drawn as wand.svg in
+This product includes "Magic wand" of Fluent Emoji (https://github.com/microsoft/fluentui-emoji), recoloured, as wand.svg in
 the console and in Evokai Desktop: Copyright (c) Microsoft Corporation, under the MIT License, whose text is above and in
 admin/public/licenses/wand.txt.
 

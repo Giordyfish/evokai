@@ -1,4 +1,4 @@
-The wand in the Evokai console and in Evokai Desktop (brand/wand.svg) is "Magic wand" of Fluent Emoji
+The wand in the Evokai console and in Evokai Desktop (brand/wand.svg) is "Magic wand" of Fluent Emoji, recoloured
 (https://github.com/microsoft/fluentui-emoji), under the MIT License:
 
 MIT License
