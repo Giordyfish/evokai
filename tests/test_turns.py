@@ -621,6 +621,24 @@ async def test_a_turn_lets_its_channel_go_when_it_ends(env: Env) -> None:
     assert (await env.svc.hub.get(session_id)).turns == set()
 
 
+async def test_a_turn_that_cannot_be_opened_lets_its_channel_go(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tok = await env.token()
+    channels, session_id = env.svc.hub._channels, tok["conversationId"]
+
+    async def away(*_a: Any, **_k: Any) -> None:
+        while session_id not in channels or not channels[session_id].turns:
+            await asyncio.sleep(0)
+        raise RuntimeError("the database is away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.svc.store.turns, "start", away)
+        with pytest.raises(RuntimeError):
+            await env.chat(tok["token"], text="b")
+    assert channels[session_id].turns == set()
+
+
 async def test_memories_persist_across_conversations(env: Env) -> None:
     env.script.add(
         "function:primary",

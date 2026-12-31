@@ -57,3 +57,20 @@ async def test_past_the_cap_the_least_recently_used_idle_channels_go(
     # The oldest channel stays while someone listens to it; the newest is never the one to go.
     assert "c0" in hub._channels and "c39" in hub._channels
     stop()
+
+
+async def test_the_channel_of_a_silent_turn_in_progress_stays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A turn waiting on a slow tool, with nobody listening, would number its events again."""
+    monkeypatch.setattr(events, "MAX_CHANNELS", 3)
+    hub = ChannelHub(_Store())  # ty: ignore[invalid-argument-type]
+    ch = await hub.get("s1", persist=False, turn_id="t1")
+    later = time.monotonic() + events.IDLE_SECONDS + 1
+    assert hub.sweep(later) == 0
+    for i in range(8):
+        await hub.get(f"c{i}", persist=False)
+    assert await hub.get("s1", persist=False) is ch
+    ch.turns.discard("t1")
+    hub.sweep(later)
+    assert "s1" not in hub._channels

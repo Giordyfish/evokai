@@ -440,6 +440,19 @@ class TurnEngine:
 
         Returns:
             The run to execute.
+        """
+        turn_id = new_id()
+        try:
+            return await self._open(inp, turn_id)
+        except BaseException:
+            self.hub.release(inp.principal.claims.conversation_id, turn_id)
+            raise
+
+    async def _open(self, inp: TurnInput, turn_id: str) -> TurnRun:
+        """``open``, for the turn ``turn_id``.
+
+        Returns:
+            The run to execute.
 
         Raises:
             Unauthorized: The application is gone.
@@ -504,7 +517,6 @@ class TurnEngine:
             raise Forbidden(f"This agent is not reached over {inp.channel}.", code="channel")
         plan, replaced_from = await self._rewrite_check(inp, app, who, session, storage)
         attached = await self._attachments(inp, app, grants, agent, session, storage)
-        turn_id = new_id()
         guard = self.guard.turn(
             app,
             agent,

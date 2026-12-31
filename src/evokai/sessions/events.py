@@ -202,12 +202,14 @@ class ChannelHub:
     def sweep(self, now: float | None = None) -> int:
         """Forget idle channels: unused for ``IDLE_SECONDS``, then the oldest past ``MAX_CHANNELS``.
 
+        One with a turn in progress stays, however silent: the turn publishes to it when it goes on.
+
         Returns:
             How many were forgotten.
         """
         now = time.monotonic() if now is None else now
         self._swept = now
-        idle = [(sid, ch) for sid, ch in self._channels.items() if ch.idle()]
+        idle = [(sid, ch) for sid, ch in self._channels.items() if ch.idle() and not ch.turns]
         gone = [sid for sid, ch in idle if now - ch.used >= IDLE_SECONDS]
         over = len(self._channels) - len(gone) - MAX_CHANNELS
         if over > 0:
@@ -258,6 +260,11 @@ class ChannelHub:
         if turn_id is not None:
             ch.turns.add(turn_id)
         return ch
+
+    def release(self, session_id: str, turn_id: str) -> None:
+        """Let go of a turn that will not publish: it could not be opened."""
+        if ch := self._channels.get(session_id):
+            ch.turns.discard(turn_id)
 
     def forget(self, session_id: str) -> None:
         """Drop a session's channel (a throw-away conversation, such as an eval case)."""
