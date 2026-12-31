@@ -13,6 +13,7 @@ from sqlalchemy.orm import defer
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
+from evokai.db.kinds import applications_only
 from evokai.environments import PRODUCTION
 from evokai.inheritance import column_of
 
@@ -476,7 +477,9 @@ class QualityRepository:
         """
         now, deleted = now or utcnow(), 0
         async with self.db.session() as s:
-            apps = await s.execute(sa.select(m.Application.id, m.Application.conversation_ttl_days))
+            # Only an application has agents, so these rows: a gateway has none.
+            q = sa.select(m.Application.id, m.Application.conversation_ttl_days)
+            apps = await s.execute(applications_only(q, even_off=True))
             for app_id, own in apps.all():
                 ttl = column_of("conversation_ttl_days", own)
                 for table in (m.AnswerCheck, m.UnansweredQuestion, m.Improvement) if ttl else ():
