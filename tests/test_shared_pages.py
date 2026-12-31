@@ -64,9 +64,13 @@ def _link(page: dict[str, Any]) -> str:
     return page["url"].split("#")[1]
 
 
-def _visitor(env: Env) -> httpx.AsyncClient:
-    """A browser of its own: another cookie jar on the same service."""
-    return httpx.AsyncClient(transport=env.client._transport, base_url="http://evokai")
+def _visitor(env: Env, address: str = "") -> httpx.AsyncClient:
+    """A browser of its own: another cookie jar on the same service, from its own address."""
+    transport = env.client._transport
+    if address:
+        assert isinstance(transport, httpx.ASGITransport)
+        transport = httpx.ASGITransport(app=transport.app, client=(address, 1234))
+    return httpx.AsyncClient(transport=transport, base_url="http://evokai")
 
 
 async def _open(browser: httpx.AsyncClient, page: dict[str, Any], **body: Any) -> httpx.Response:
@@ -257,6 +261,40 @@ async def test_the_limits_of_a_visitor_and_of_the_page(env: Env) -> None:
         assert "page_limit" in await say(three)
 
 
+async def test_one_address_cannot_use_a_pages_whole_day(env: Env) -> None:
+    page = await _share(env, messagesPerVisitor=5, messagesPerAddress=2, messagesPerDay=4)
+    env.script.add("function:primary", *([["Hello."]] * 4))
+
+    async def say(address: str) -> str:
+        # A new browser each time: the cookie of the last one is thrown away.
+        async with _visitor(env, address) as browser:
+            return (await _say(browser, (await _token(browser, page))["token"])).text
+
+    # Of an IPv6 network of a home or a server every address counts as one.
+    assert "Hello." in await say("2001:db8:1:2::1")
+    assert "Hello." in await say("2001:db8:1:2:aaaa::9")
+    assert "page_limit" in await say("2001:db8:1:2:bbbb::7")
+    # Nothing of the others' was used.
+    assert "Hello." in await say("2001:db8:1:3::1")
+    assert "Hello." in await say("198.51.100.7")
+    assert "page_limit" in await say("198.51.100.8")
+
+
+@pytest.mark.parametrize(
+    ("address", "network"),
+    [
+        ("198.51.100.7", "198.51.100.7"),
+        ("::ffff:198.51.100.7", "198.51.100.7"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::"),
+        ("fe80::1%eth0", "fe80::"),
+        ("testclient", "testclient"),
+        (None, "?"),
+    ],
+)
+def test_what_counts_as_one_address(address: str | None, network: str) -> None:
+    assert policy.network(address) == network
+
+
 async def test_new_visitors_and_requests_of_one_address_are_limited(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -385,7 +423,7 @@ async def test_a_page_that_asks_to_sign_in(env: Env, idp: FakeIdp) -> None:
         assert (await browser.get("/agent/v1/console/me", headers=CONSOLE)).status_code == 401
         minted = await _token(browser, page)
         claims = env.svc.keyring.verify(minted["token"])
-        assert claims.subject == f"sso:{PERSON}" and not claims.guest
+        assert claims.subject == f"page:{page['id']}:{PERSON}" and not claims.guest
         r = await browser.get("/agent/v1/session/connections", headers=_bearer(minted["token"]))
         assert r.status_code == 200
 
@@ -395,6 +433,96 @@ async def test_a_page_that_asks_to_sign_in(env: Env, idp: FakeIdp) -> None:
         assert r.status_code == 204 and kept
         for name, value in kept.items():
             browser.cookies.set(name, value, path="/agent")
+        assert (await _open(browser, page)).status_code == 401
+
+
+async def test_a_person_has_a_conversation_of_their_own_on_each_page(
+    env: Env, idp: FakeIdp
+) -> None:
+    open_page = await _share(env, signIn=True, changes=True)
+    other = await _share(env, signIn=True)
+    env.script.add("function:primary", ["Noted."])
+    async with _visitor(env) as browser:
+        await _go(idp, browser, other, _person(PERSON, []))
+        begun = await _token(browser, other)
+        assert "Noted." in (await _say(browser, begun["token"], "My order is 42")).text
+        await env.settled(begun["conversationId"])
+        await _go(idp, browser, open_page, _person(PERSON, []))
+        assert (await env.client.delete(f"{PAGES}/{other['id']}", headers=_admin(env))).status_code
+        # The other page's conversation, closed or not, does not go on with this page's rights.
+        here = await _token(browser, open_page, conversationId=begun["conversationId"])
+        assert here["restarted"] and here["conversationId"] != begun["conversationId"]
+
+
+async def test_a_token_of_a_page_for_somebody_elses_subject_is_refused(env: Env) -> None:
+    page, second = await _share(env), await _share(env)
+    async with _visitor(env) as browser:
+        subject = env.svc.keyring.verify((await _token(browser, second))["token"]).subject
+        for sub in (subject, "u1", f"page:{page['id']}"):
+            claims = {"aud": env.app_id, "sub": sub, "agt": "helper", "cid": "c", "gst": True}
+            token = env.svc.keyring.mint({**claims, "pge": page["id"]}, 60)[0]
+            r = await browser.get("/agent/v1/session", headers=_bearer(token))
+            assert (r.status_code, r.json()["error"]) == (401, "page"), sub
+
+
+async def test_a_visitors_data_is_exported_and_erased_and_their_cookie_ends(env: Env) -> None:
+    page = await _share(env)
+    env.script.add("function:primary", ["Noted."])
+    async with _visitor(env) as browser:
+        mine = await _token(browser, page)
+        assert "Noted." in (await _say(browser, mine["token"], "My order is 42")).text
+        await env.settled(mine["conversationId"])
+        body = {"subject": env.svc.keyring.verify(mine["token"]).subject}
+        assert body["subject"].startswith(f"page:{page['id']}:visitor:")
+        r = await env.client.post("/agent/v1/privacy/export", json=body, headers=_admin(env))
+        assert r.status_code == 200 and "My order is 42" in r.text and "Noted." in r.text
+        r = await env.client.post("/agent/v1/privacy/erase", json=body, headers=_admin(env))
+        assert r.status_code == 200, r.text
+        r = await env.client.post("/agent/v1/privacy/export", json=body, headers=_admin(env))
+        assert "42" not in r.text and "Noted." not in r.text
+        assert (await _say(browser, mine["token"])).status_code == 401
+        # The browser is a new visitor: nothing more is kept under the erased one.
+        again = await _token(browser, page, conversationId=mine["conversationId"])
+        assert again["restarted"]
+        assert env.svc.keyring.verify(again["token"]).subject != body["subject"]
+
+
+@pytest.mark.parametrize("mode", ["evokai", "external"])
+async def test_a_visitors_conversation_follows_the_applications_retention(
+    env: Env, mode: str
+) -> None:
+    async with env.svc.db.session() as s:
+        app = await s.get(m.Application, env.app_id)
+        assert app is not None
+        app.conversation_ttl_days, app.storage_mode = 30, mode
+    storage = {"kind": "storage", "name": "evokai", "value": True}
+    r = await env.client.patch(
+        "/agent/v1/admin/grants", json={"changes": [storage]}, headers=_admin(env)
+    )
+    assert r.status_code == 200, r.text
+    page = await _share(env)
+    env.script.add("function:primary", ["Noted."])
+    async with _visitor(env) as browser:
+        mine = await _token(browser, page)
+        assert "Noted." in (await _say(browser, mine["token"], "My order is 42")).text
+        await env.settled(mine["conversationId"])
+        sessions = env.svc.store.sessions
+        assert await sessions.purge_expired(utcnow() + timedelta(days=29)) == 0
+        assert await sessions.purge_expired(utcnow() + timedelta(days=31)) == 1
+        body = {"subject": env.svc.keyring.verify(mine["token"]).subject}
+        r = await env.client.post("/agent/v1/privacy/export", json=body, headers=_admin(env))
+        assert r.status_code == 200 and "42" not in str(r.json()["conversations"])
+
+
+async def test_signing_a_person_out_everywhere_ends_their_page_too(env: Env, idp: FakeIdp) -> None:
+    page = await _share(env, signIn=True)
+    async with _visitor(env) as browser:
+        await _go(idp, browser, page, _person(PERSON, []))
+        subject = env.svc.keyring.verify((await _token(browser, page))["token"]).subject
+        r = await env.client.post(
+            "/agent/v1/privacy/revoke-sessions", json={"subject": subject}, headers=_admin(env)
+        )
+        assert r.status_code < 300, r.text
         assert (await _open(browser, page)).status_code == 401
 
 

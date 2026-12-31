@@ -10,6 +10,7 @@ export interface SharedPage {
   signIn: boolean
   changes: boolean
   messagesPerVisitor: number
+  messagesPerAddress: number
   messagesPerDay: number
   expiresAt: string | null
   createdAt: string
@@ -34,6 +35,7 @@ export interface Draft {
   signIn: boolean
   changes: boolean
   messagesPerVisitor: string
+  messagesPerAddress: string
   messagesPerDay: string
   /** The last day the link works, `YYYY-MM-DD`; empty: no end. */
   until: string
@@ -60,11 +62,12 @@ export const draftOf = (p: SharedPage | null, agent: string): Draft => ({
   signIn: p?.signIn ?? false,
   changes: p?.changes ?? false,
   messagesPerVisitor: String(p?.messagesPerVisitor ?? 20),
+  messagesPerAddress: String(p?.messagesPerAddress ?? 100),
   messagesPerDay: String(p?.messagesPerDay ?? 500),
   until: p?.expiresAt ? dayOf(p.expiresAt) : '',
 })
 
-export type Problem = 'colour' | 'notice' | 'visitor' | 'day' | 'until'
+export type Problem = 'colour' | 'notice' | 'visitor' | 'address' | 'day' | 'until'
 
 const whole = (v: string, max: number): boolean => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= max
 
@@ -74,6 +77,7 @@ export function problems(d: Draft, now = new Date()): Set<Problem> {
   if ([d.brand, d.accent].some((c) => c && !/^#[0-9a-f]{6}$/i.test(c))) out.add('colour')
   if (d.noticeUrl && !/^https:\/\/[^\s"'<>\\]+$/.test(d.noticeUrl)) out.add('notice')
   if (!whole(d.messagesPerVisitor, 500)) out.add('visitor')
+  if (!whole(d.messagesPerAddress, 100_000)) out.add('address')
   if (!whole(d.messagesPerDay, 100_000)) out.add('day')
   if (d.until && endOf(d.until) <= now) out.add('until')
   return out
@@ -98,6 +102,7 @@ export function bodyOf(d: Draft, isNew: boolean): Record<string, unknown> {
     signIn: d.signIn,
     changes: d.changes,
     messagesPerVisitor: Number(d.messagesPerVisitor),
+    messagesPerAddress: Number(d.messagesPerAddress),
     messagesPerDay: Number(d.messagesPerDay),
     expiresAt: d.until ? endOf(d.until).toISOString() : null,
   }

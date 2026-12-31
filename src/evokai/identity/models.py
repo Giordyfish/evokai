@@ -72,6 +72,8 @@ class SessionPrincipal:
     """The application row read when the token was checked, for the rest of that one request
     (it need not be read again). None where the principal outlives a request (a socket): the
     application is read when it is needed."""
+    address: str | None = field(default=None, compare=False, repr=False)
+    """The network address of that request (the limits of a shared page count it)."""
 
     @property
     def who(self) -> Who:

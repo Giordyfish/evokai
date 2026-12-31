@@ -20,6 +20,7 @@ from evokai import audit
 from evokai.core.security import hash_secret
 from evokai.db import models as m
 from evokai.identity import sso
+from evokai.shared_pages import policy
 
 if TYPE_CHECKING:
     from evokai.services import Services
@@ -55,8 +56,8 @@ async def current(request: Request, svc: Services, page: m.SharedPage) -> Visito
     """The visitor a request's cookie names, for this page.
 
     Returns:
-        The visitor; None without a valid cookie, or for a visitor of before the page asked to
-        sign in.
+        The visitor; None without a valid cookie, for a visitor of before the page asked to sign
+        in, and for one whose sessions were revoked (an erase, a sign-out everywhere).
     """
     value = request.cookies.get(_cookie(page))
     if not value:
@@ -66,24 +67,27 @@ async def current(request: Request, svc: Services, page: m.SharedPage) -> Visito
             value,
             issuer=ISSUER,
             audience=page.id,
-            options={"require": ["exp", "jti", "sub", "aud"]},
+            options={"require": ["exp", "jti", "sub", "aud", "ims"]},
         )
     except jwt.PyJWTError:
         return None
     guest = p.get("gst") is not False
     if (guest and page.sign_in) or await svc.shared.get(_ended(str(p["jti"]))) is not None:
         return None
+    if await svc.auth.revoked(page.application_id, str(p["sub"]), int(p["ims"]) / 1000):
+        return None
     return Visitor(str(p["sub"]), guest, str(p["jti"]), int(p["exp"]))
 
 
-def new_guest() -> Visitor:
-    """A visitor nobody has met.
+def new_guest(page: m.SharedPage) -> Visitor:
+    """A visitor of a page nobody has met.
 
     Returns:
         The visitor.
     """
     until = int(time.time()) + GUEST_SECONDS
-    return Visitor(f"visitor:{secrets.token_hex(16)}", True, secrets.token_hex(16), until)
+    subject = policy.subject(page.id, f"visitor:{secrets.token_hex(16)}")
+    return Visitor(subject, True, secrets.token_hex(16), until)
 
 
 def remember(
@@ -96,6 +100,7 @@ def remember(
         "sub": who.subject,
         "gst": who.guest,
         "jti": who.id,
+        "ims": int(time.time() * 1000),
         "exp": who.until,
     }
     response.set_cookie(
@@ -150,7 +155,7 @@ async def returned(
     if page is None or not page.sign_in:
         raise sso.SsoError("page_closed")
     until = int(time.time()) + PERSON_SECONDS
-    who = Visitor(f"sso:{email}"[:200], False, secrets.token_hex(16), until)
+    who = Visitor(policy.subject(page.id, email), False, secrets.token_hex(16), until)
     response = back(svc, secret)
     remember(request, response, svc, page, who)
     await audit.record(

@@ -21,6 +21,7 @@ from evokai.core.util import TtlCache
 from evokai.db.repositories import APPLICATION, GATEWAY, Store
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
 from evokai.privacy import revoked_at, subject_key
+from evokai.shared_pages import policy as shared_pages
 
 EPOCH_KEY = "auth:epoch"
 """A counter every instance reads: it moves when a key is revoked or a console user changes, and
@@ -190,6 +191,14 @@ class Authenticator:
             self._revoked.set(key, hit)
         return max(hit, float(shared or 0))
 
+    async def revoked(self, application_id: str, subject: str, issued_at: float) -> bool:
+        """Whether what a subject was given at a moment ended with their sessions.
+
+        Returns:
+            True when their sessions were revoked at that moment or later.
+        """
+        return issued_at <= await self._revoked_at(application_id, subject)
+
     async def user_active(self, user_id: str) -> bool:
         """Whether a single sign-on console user exists and is not disabled (cached briefly).
 
@@ -208,8 +217,11 @@ class Authenticator:
         """Whether the shared page a session came from still lets it in (cached briefly).
 
         Returns:
-            True while its link is valid, and for a visitor while it asks for no sign-in.
+            True while its link is valid, and for a visitor while it asks for no sign-in; False
+            for a subject who is not of this page.
         """
+        if not shared_pages.owns(claims):
+            return False
         await self._sync()
         page_id = claims.page or ""
         hit = self._pages.get(page_id)
@@ -287,7 +299,7 @@ class Authenticator:
         app = await self.store.applications.get(claims.application_id)
         if not app or app.status != "active" or app.kind != APPLICATION:
             raise Unauthorized("Application not active.", code="application")
-        if claims.issued_at <= await self._revoked_at(claims.application_id, claims.subject):
+        if await self.revoked(claims.application_id, claims.subject, claims.issued_at):
             raise Unauthorized("Session revoked.", code="token")
         if claims.page and not await self._page_open(claims):
             raise Unauthorized("This page is no longer shared.", code="page")

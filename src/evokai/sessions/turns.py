@@ -463,7 +463,7 @@ class TurnEngine:
         grants, (session, turns_so_far, thread_id) = await together(
             grants_of(self.store, app), self.store.sessions.opening(who, c.conversation_id)
         )
-        grants = await shared_pages.admit(self.store, self.shared, c, grants)
+        grants = await shared_pages.admit(self.store, self.shared, c, grants, inp.principal.address)
         if not grants.channel(inp.channel):
             what = (
                 "Browser sessions are"

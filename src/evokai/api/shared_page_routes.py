@@ -40,6 +40,7 @@ from evokai.identity import sso
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import defaults_of
 from evokai.services import Services
+from evokai.shared_pages import policy as shared_pages
 from evokai.shared_pages import visitors
 
 public = APIRouter(prefix="/v1/pages", tags=["shared pages"])
@@ -111,7 +112,7 @@ async def _opened(request: Request, svc: Services, link: str) -> tuple[m.SharedP
 
 
 def _address(request: Request) -> str:
-    return request.client.host if request.client else "?"
+    return shared_pages.network(request.client.host if request.client else None)
 
 
 @public.post("/view")
@@ -162,7 +163,7 @@ async def open_session(
             raise AppError("Sign in to use this page.", code="sign_in", status=401)
         if not await svc.auth.count(f"page:visitors:{_address(request)}", VISITORS_PER_HOUR, 3_600):
             raise AppError("Too many requests. Try again later.", code="rate_limited", status=429)
-        who = visitors.new_guest()
+        who = visitors.new_guest(page)
         visitors.remember(request, response, svc, page, who)
     left = None
     if page.expires_at is not None:
@@ -279,6 +280,8 @@ class PageSettings(BaseModel):
     """Visitors may use the agent's tools that change data (each call asks them to confirm)."""
     messagesPerVisitor: int = Field(default=20, ge=1, le=500)
     """In an hour."""
+    messagesPerAddress: int = Field(default=100, ge=1, le=100_000)
+    """In a day, of the visitors behind one network address together (not of who signed in)."""
     messagesPerDay: int = Field(default=500, ge=1, le=100_000)
     """Of all the visitors together."""
     expiresAt: AwareDatetime | None = None
@@ -298,6 +301,7 @@ COLUMNS = {
     "signIn": "sign_in",
     "changes": "changes",
     "messagesPerVisitor": "visitor_hourly",
+    "messagesPerAddress": "address_daily",
     "messagesPerDay": "daily",
     "expiresAt": "expires_at",
 }
@@ -320,6 +324,7 @@ def _row(p: m.SharedPage) -> dict[str, Any]:
         "signIn": p.sign_in,
         "changes": p.changes,
         "messagesPerVisitor": p.visitor_hourly,
+        "messagesPerAddress": p.address_daily,
         "messagesPerDay": p.daily,
         "expiresAt": _utc(p.expires_at).isoformat() if p.expires_at else None,
         "revokedAt": _utc(p.revoked_at).isoformat() if p.revoked_at else None,

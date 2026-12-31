@@ -14,6 +14,7 @@ const PAGE: SharedPage = {
   signIn: false,
   changes: true,
   messagesPerVisitor: 5,
+  messagesPerAddress: 20,
   messagesPerDay: 50,
   expiresAt: null,
   createdAt: '2026-12-01T00:00:00Z',
@@ -71,6 +72,7 @@ describe('the console form', () => {
       signIn: false,
       changes: true,
       messagesPerVisitor: 5,
+      messagesPerAddress: 20,
       messagesPerDay: 50,
       expiresAt: null,
     })
@@ -81,7 +83,8 @@ describe('the console form', () => {
     const d = draftOf(null, 'helper')
     expect(problems(d, NOW).size).toBe(0)
     expect(problems({ ...d, until: '2026-12-31' }, NOW).size).toBe(0)
-    expect([...problems({ ...d, brand: 'red', noticeUrl: 'http://x.example', messagesPerVisitor: '0', messagesPerDay: '1e3', until: '2026-12-30' }, NOW)].sort()).toEqual([
+    expect([...problems({ ...d, brand: 'red', noticeUrl: 'http://x.example', messagesPerVisitor: '0', messagesPerAddress: '', messagesPerDay: '1e3', until: '2026-12-30' }, NOW)].sort()).toEqual([
+      'address',
       'colour',
       'day',
       'notice',

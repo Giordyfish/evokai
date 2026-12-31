@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from fastapi import Request
 from starlette.requests import HTTPConnection
@@ -321,6 +322,8 @@ async def session(request: Request) -> SessionPrincipal:
     if principal.claims.page:
         base = services(request).settings.base_path
         shared_pages.check_route(principal.claims, request.method, route_of(request, base))
+        here = request.client.host if request.client else None
+        principal = replace(principal, address=here)
     if not await auth.count(f"token:{principal.claims.token_id}", SESSION_REQUESTS_PER_MINUTE, 60):
         raise AppError("Too many requests. Try again in a minute.", code="rate_limited", status=429)
     origin = request.headers.get("origin")

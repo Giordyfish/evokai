@@ -21,6 +21,7 @@ application use [`<evokai-chat>`](https://github.com/Giordyfish/evokai/blob/main
 | `signIn` | off | People sign in with the console's single sign-on |
 | `changes` | off | Visitors may use the agent's tools that change data |
 | `messagesPerVisitor` | 20 | In an hour |
+| `messagesPerAddress` | 100 | In a day, of the visitors behind one network address together. People in one office share it: raise it for a page they use. It does not count who signed in |
 | `messagesPerDay` | 500 | All the visitors together |
 | `expiresAt` | none | After it the link stops working |
 
@@ -43,8 +44,14 @@ cookie they start over.
 
 **With `signIn`** the page asks people to sign in with the provider of the console
 ([single sign-on](configuration.md)): its allowed domains, addresses and MFA rule apply. No console role is needed and none
-is given. The agent then works for the person the provider vouches for (`sso:<e-mail>` in the conversations and in data
-requests). Turning it on ends the sessions of who was there without it.
+is given. The agent then works for the person the provider vouches for. Turning it on ends the sessions of who was there
+without it.
+
+**A conversation belongs to its page.** The same person on two pages is two: a conversation, what the agent remembers and
+the accounts they connected on one page are not on the other, which may allow more or less. In the conversations and in
+[data requests](privacy.md) they are `page:<page id>:<e-mail>`, a visitor `page:<page id>:visitor:<random>`. Export, erasure
+and `revoke-sessions` work on that name as on any subject; after an erasure or a revocation the browser's cookie is worth
+nothing, so the person signs in again and a visitor starts over.
 
 ## What it can do
 
@@ -72,8 +79,9 @@ share one. They follow the application's retention.
   an end date when that matters.
 - A link that is unknown, expired or closed gets one answer, whatever the reason. Closing a page, or taking the grant away,
   ends the conversations open on it too.
-- Beside the page's own limits, one address may make 60 requests a minute and 60 new visitors an hour. Behind a proxy, let the
-  service see the visitors' addresses ([deployment](deployment.md)), or they all count as one.
+- Throwing the cookie away makes a new visitor, not a new address: `messagesPerAddress` holds one address to its part of the
+  day. One address may also make 60 requests a minute and 60 new visitors an hour. Of an IPv6 address the network counts (its
+  /64). Behind a proxy, let the service see the visitors' addresses ([deployment](deployment.md)), or they all count as one.
 - Search engines are told not to index it (`X-Robots-Tag` and the `robots` tag), and no site may show it in a frame.
 - Its `Content-Security-Policy` allows only Evokai's own scripts, styles and requests. So a picture an answer takes from
   another site is not shown there.

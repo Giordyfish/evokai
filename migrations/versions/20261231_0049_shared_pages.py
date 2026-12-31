@@ -30,6 +30,7 @@ def upgrade() -> None:
         sa.Column("sign_in", sa.Boolean, nullable=False),
         sa.Column("changes", sa.Boolean, nullable=False),
         sa.Column("visitor_hourly", sa.Integer, nullable=False),
+        sa.Column("address_daily", sa.Integer, nullable=False),
         sa.Column("daily", sa.Integer, nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),

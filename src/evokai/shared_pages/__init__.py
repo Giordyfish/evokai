@@ -9,7 +9,10 @@ Who opens the page is a **visitor** with a random identity in an HttpOnly cookie
 one visitor's conversation is never another's. A visitor is nobody Evokai can act as: no connected
 accounts, no server that needs the person's own credential, no memory, no files. A page may ask
 people to sign in with the console's single sign-on instead (``sign_in``): then they are the person
-the provider vouches for, and their connected accounts work.
+the provider vouches for, and the accounts they connect there work.
+
+A visitor and a person belong to one page (``policy.subject``): a conversation, a memory or a
+connected account of one page is nothing on another, whose rights may differ.
 
 A session opened from a page carries its id (``SessionClaims.page``). Such a token reaches only the
 routes of ``policy.ROUTES``, stops working as soon as the link does (``Auth.session``), and its

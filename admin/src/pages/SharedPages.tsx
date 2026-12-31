@@ -2,7 +2,7 @@
  * Pages of an agent that open with a link, under the channels: made, changed and closed here. The link is shown once,
  * when the page is made; what a visitor may do is decided by the service.
  */
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 
 import type { ConsoleApplication } from '@client/core/types'
 import { adminJson, describe } from '../api'
@@ -29,6 +29,7 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; sso: boolean; pa
   const [d, setD] = useState<Draft>(() => draftOf(p.page, p.agents[0] ?? ''))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const logo = useRef<HTMLInputElement>(null)
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }))
   const wrong = problems(d)
   const { changed } = useSaved(d)
@@ -102,7 +103,10 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; sso: boolean; pa
         <Field label={t('sp.logo')} id="sp-logo" hint={t('sp.logoHint')}>
           <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             {d.logo ? <img src={d.logo} alt={t('sp.logo')} style="max-height:36px;max-width:120px" /> : null}
-            <input id="sp-logo" type="file" accept={LOGO_TYPES.join(',')} onChange={(e) => void pickLogo(e)} />
+            <Btn sm onClick={() => logo.current?.click()}>
+              {t('sp.logoChoose')}
+            </Btn>
+            <input ref={logo} id="sp-logo" type="file" hidden accept={LOGO_TYPES.join(',')} onChange={(e) => void pickLogo(e)} />
             {d.logo ? (
               <Btn sm kind="ghost" onClick={() => set({ logo: '' })}>
                 {t('sp.logoRemove')}
@@ -112,6 +116,9 @@ function Editor(p: { app: ConsoleApplication; agents: string[]; sso: boolean; pa
         </Field>
         <Field label={t('sp.visitor')} id="sp-visitor" hint={t('sp.visitorHint')} error={wrong.has('visitor') ? t('sp.numberBad', { max: num(500) }) : null}>
           <input id="sp-visitor" class="in" inputMode="numeric" value={d.messagesPerVisitor} onInput={(e) => set({ messagesPerVisitor: e.currentTarget.value.trim() })} />
+        </Field>
+        <Field label={t('sp.address')} id="sp-address" hint={t('sp.addressHint')} error={wrong.has('address') ? t('sp.numberBad', { max: num(100_000) }) : null}>
+          <input id="sp-address" class="in" inputMode="numeric" value={d.messagesPerAddress} onInput={(e) => set({ messagesPerAddress: e.currentTarget.value.trim() })} />
         </Field>
         <Field label={t('sp.day')} id="sp-day" hint={t('sp.dayHint')} error={wrong.has('day') ? t('sp.numberBad', { max: num(100_000) }) : null}>
           <input id="sp-day" class="in" inputMode="numeric" value={d.messagesPerDay} onInput={(e) => set({ messagesPerDay: e.currentTarget.value.trim() })} />

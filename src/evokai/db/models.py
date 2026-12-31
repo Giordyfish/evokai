@@ -1582,6 +1582,8 @@ class SharedPage(Base):
     """Visitors may use tools that change data (each call waits for their confirmation)."""
     visitor_hourly: Mapped[int] = mapped_column(sa.Integer, default=20)
     """Messages one visitor may send in an hour."""
+    address_daily: Mapped[int] = mapped_column(sa.Integer, default=100)
+    """Messages the visitors behind one network address may send in a day."""
     daily: Mapped[int] = mapped_column(sa.Integer, default=500)
     """Messages all the visitors together may send in a day."""
     expires_at: Mapped[datetime | None] = mapped_column(TS)
