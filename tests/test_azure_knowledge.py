@@ -11,6 +11,7 @@ import json
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import ANY, AsyncMock
 
 import httpx
 import pytest
@@ -202,16 +203,12 @@ async def test_a_scan_goes_to_the_reader_only_when_the_profile_allows_it() -> No
     with pytest.raises(NoTextLayer):
         extract("scan.pdf", "application/pdf", scan)
     reader = FakeReader()
-    asked: list[tuple[str, bool]] = []
-
-    async def check(_app: Any, model: str, _texts: Any, *, unread: bool = False) -> None:
-        asked.append((model, unread))
-
+    check = AsyncMock()
     owner = SimpleNamespace(reader=reader, svc=SimpleNamespace(models=SimpleNamespace(check=check)))
     out = await _extract(owner, _app(), "scan.pdf", "application/pdf", scan)
     assert out.pages == 2 and reader.calls == 1
     # The application's rules on models are asked first, about a file nobody has read yet.
-    assert asked == [(reader.processor, True)]
+    check.assert_awaited_once_with(ANY, reader.processor, ["scan.pdf"], unread=True)
     # Document Intelligence is US-controlled: an EU jurisdiction keeps the scan away from it.
     with pytest.raises(Unreadable, match="does not allow text recognition"):
         await _extract(owner, _app(jurisdiction=["eu"]), "scan.pdf", None, scan)
