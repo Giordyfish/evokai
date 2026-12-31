@@ -111,7 +111,7 @@ class User:
         return self.display_name or self.formatted or whole or self.user_name
 
 
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 def boolean(value: Any) -> bool:

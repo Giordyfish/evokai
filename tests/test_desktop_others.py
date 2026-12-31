@@ -132,7 +132,7 @@ async def test_the_chats_and_the_blocked_services_share_the_file(
     await desk.put("/ais", {"services": ["deepseek", "chatgpt"]})
     assert '"chatgpt.com": 1' in await pac(desk)
     view = await desk.put("/chats", {"on": True})
-    assert view["chats"]["running"] is True and "chatgpt.com" in view["ais"]["read"]
+    assert view["chats"]["running"] is True and {"chatgpt.com"} <= set(view["ais"]["read"])
     text = await pac(desk)
     engine = desk.app.state.desktop.chats.engine
     assert isinstance(engine, Engine)
