@@ -144,6 +144,8 @@ class _Detector:
     """The checksum, or the shape a match must also have."""
     whole: Callable[[bytes], int] | None = None
     """How much of a match is the value (0: none), when the words after it can join it."""
+    refused: Callable[[bytes, int, int], bool] | None = None
+    """Whether what comes before a match makes it something else."""
 
 
 def _not_next(chars: frozenset[int]) -> Callable[[bytes, int], bool]:
@@ -180,6 +182,16 @@ def _digits_valid(value: bytes) -> bool:
 def _digits_type(value: bytes) -> str:
     digits = sum(1 for c in value if 48 <= c <= 57)
     return "partita_iva" if digits == 11 else "card"
+
+
+_NOT_A_PHONE = re.compile(pii.NOT_A_PHONE.encode())
+
+
+def _not_a_phone(data: bytes, start: int, end: int) -> bool:
+    if not _NOT_A_PHONE.match(data, start):
+        return True
+    before = data[max(0, start - 24) : start].decode("latin-1")
+    return pii.run_number(before, data[start:end].decode("latin-1"))
 
 
 def _landline_valid(value: bytes) -> bool:
@@ -248,6 +260,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _WORD | frozenset(b"+"),
         _not_next(_WORD),
         cuts=b" .-",
+        refused=_not_a_phone,
     ),
     _Detector(
         "landline",
@@ -256,6 +269,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _not_next(_WORD),
         cuts=b" .-",
         valid=_landline_valid,
+        refused=_not_a_phone,
     ),
 )
 _UUID = _Detector(
@@ -310,6 +324,9 @@ def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
             (e for e in _ends(d, data, start, end) if _ends_ok(d, data, start, end, e)), None
         )
         if hit is None:
+            pos = starts.after(start)
+            continue
+        if d.refused is not None and d.refused(data, start, hit):
             pos = starts.after(start)
             continue
         if d.whole is not None:

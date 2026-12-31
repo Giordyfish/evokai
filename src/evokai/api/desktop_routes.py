@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evokai import audit
 from evokai.api.console_routes import deployment_actor
@@ -21,6 +21,8 @@ from evokai.desktop import profile
 from evokai.desktop.check import Check
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway.ai_services import AiBlocks
+from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
 from evokai.guard.words import MOST
@@ -97,6 +99,19 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/ais")
+async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
+    """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).
+
+    What a company blocks stays blocked: the two choices add up.
+
+    Returns:
+        The Protection page's data; ``ais.problem`` when they could not be blocked.
+    """
+    await desk.block_ais(body)
+    return await desk.view()
+
+
 @router.get("/data")
 async def data_door(desk: Desk, request: Request) -> dict[str, Any]:
     """How this computer's own AI programs reach what Evokai shares: for the Data page.
@@ -116,26 +131,34 @@ async def protection(desk: Desk) -> dict[str, Any]:
     """The Protection page: the tools of this computer, what is hidden, the pause.
 
     Returns:
-        paused, pausedUntil, tools, hide.
+        paused, pausedUntil, tools, chats, ais, hide, rules, decide, company.
     """
     return await desk.view()
 
 
 class Deciding(BaseModel):
-    """Whether Evokai asks the person about a message it would stop."""
+    """When Evokai asks the person what to do with their message."""
 
     model_config = ConfigDict(extra="forbid")
-    on: bool
+    when: When | None = None
+    on: bool | None = None
+    """What 0.23 took: ``true`` is ``stopped``, ``false`` is ``never``."""
+
+    @model_validator(mode="after")
+    def _one(self) -> Deciding:
+        if (self.when is None) == (self.on is None):
+            raise ValueError("Say when.")
+        return self
 
 
 @router.put("/decide")
-async def decide_on_stopped(body: Deciding, desk: Desk) -> dict[str, Any]:
-    """Choose whether a message a control stops may be sent after the person says so.
+async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
+    """Choose when Evokai asks: never, when it stops a message, or also before it hides something.
 
     Returns:
         The Protection page's data.
     """
-    await desk.decide(on=body.on)
+    await desk.decide(body.when or ("stopped" if body.on else "never"))
     return await desk.view()
 
 
@@ -155,6 +178,24 @@ async def send_as_it_is(body: Through, desk: Desk) -> dict[str, Any]:
         ``decide`` of the Protection page's data.
     """
     await desk.let_through(body.name, on=body.on)
+    return await desk.deciding()
+
+
+class Named(BaseModel):
+    """A value, by its placeholder."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=80)
+
+
+@router.put("/ask-again")
+async def ask_again(body: Named, desk: Desk) -> dict[str, Any]:
+    """Ask again before hiding a value that goes hidden without asking.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.ask_again(body.name)
     return await desk.deciding()
 
 

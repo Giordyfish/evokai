@@ -195,6 +195,7 @@ class Answer(BaseModel):
         tokens_per_month: int = 0
         contact: str = ""
         proxy_messages: dict[str, Any] = {}
+        block_ais: dict[str, Any] = {}
 
     company: str = Field(min_length=1, max_length=200)
     group: str = Field(max_length=200)
@@ -340,6 +341,15 @@ class Company:
             "hides": {t: shown(policy(self.svc.guard, gw, own, t)) for t in TOOLS},
             "refuses": {t: why for t in TOOLS if (why := _refused(said, own, t))},
         }
+
+    @property
+    def host(self) -> str:
+        """The host of the company's server: the one joined, or the one this computer names.
+
+        Returns:
+            It, or an empty text.
+        """
+        return urlsplit(self._link()[0] or managed.server()).hostname or ""
 
     def wants_strong(self) -> bool:
         """Whether a rule asks for the local model.

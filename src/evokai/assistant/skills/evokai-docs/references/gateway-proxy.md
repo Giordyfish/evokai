@@ -62,7 +62,8 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   is [mitmproxy](https://mitmproxy.org) (MIT) used as a library behind one module (`evokai.gateway.proxy.engine`),
   pinned in the `evokai[proxy]` extra that the published images include.
 - **Only the catalogue.** A `CONNECT` to any host outside the catalogue gets 403: the proxy is never an open proxy
-  (the [other sites](#other-sites-block-or-pass-unread) an administrator lists are blocked or passed unread).
+  (the [AI services](#ai-services-block-them-by-group) an administrator blocks are refused, and the
+  [other sites](#other-sites-block-or-pass-unread) they list are blocked or passed unread).
   Today's catalogue for Anthropic: `api.anthropic.com`, `claude.ai`, `*.claudeusercontent.com`, `claude.com`, and
   `platform.claude.com` for identity only (Claude Code's OAuth token answer is read for its account; nothing else
   there is read or masked, and no token is logged or kept). OpenAI: `chatgpt.com`, `api.openai.com`. GitHub
@@ -85,9 +86,45 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   name the client asks for in TLS (SNI) are tunnelled: a `CONNECT` to a host that is read cannot become a tunnel by
   naming another host.
 
+### AI services: block them by group
+
+Evokai comes with a list of almost 300 AI services: what each is for, the company behind it, the country that company is
+based in and its addresses (`GET /v1/admin/ai-services`). On the **Proxy** page, *Blocked AI services* chooses among them:
+
+| Choice | What it blocks |
+|---|---|
+| *Block all the other AIs* (`all`) | every service of the list |
+| a part of the world (`regions`: `cn`, `eu`, `us`, `other`) | the services whose company is based there; `eu` is the European Economic Area |
+| a kind (`kinds`: `chat`, `search`, `writing`, `images`, `voice`, `meetings`, `coding`, `agents`, `companions`, `developer`) | the services that do that |
+| one service (`services`) | that service |
+| an exception (`allowed`) | nothing: it stays open whatever the groups say |
+
+- **The country is where the company is based**, not where it processes what a person writes: for that, read the
+  service's own terms.
+- **New services follow the choice.** A group is kept as a group: when a version of Evokai adds a service to the list, the
+  groups that include it block it.
+- **What is in use stays open.** The services of a provider that an active gateway enables are not blocked by a group, only
+  one by one. When no gateway enables it any more, the groups block it like the others.
+- **What is read is read.** On the hosts the proxy reads, the gateway's own rules decide, whatever is blocked here. It is
+  decided host by host: with OpenAI enabled, a block on the OpenAI API leaves `api.openai.com` to those rules and refuses
+  `platform.openai.com`. A provider that your CA does not cover yet is not read, so a block on it holds.
+- **What programs are built on stays open**: model APIs and model hosts, such as Hugging Face, are blocked only by the
+  kind `developer` or one by one. Where people publish sites of their own with an AI builder (`*.lovable.app`,
+  `*.hf.space`) is not in the list: the builder is, those sites are not. An address shared with something else is not in the list: Bing, Google Search and Baidu's
+  search are not blocked, with the AI answers they show, and neither are the clouds' general addresses.
+- **How.** As a site with the action `block`, below: the PAC sends the service's addresses to the proxy, which refuses
+  them without opening TLS, so no new certificate is needed and the browser shows its own connection error. Attempts are
+  counted per service over 7 days. A site listed under *Other sites* wins over this list.
+- **A list is never complete.** It knows the services by their addresses: one it does not know stays reachable, and so
+  does an AI inside another product. Add what is missing under *Other sites*.
+
+It can be set in the environment too: `EVOKAI_PROXY_BLOCK_AIS`, for example `{"all": true, "allowed": ["deepl"]}`. The same
+list blocks services on the computers with Evokai Desktop, without this proxy:
+[On a person's computer](desktop.md#other-ai-sites).
+
 ### Other sites: block or pass unread
 
-Besides the catalogue, an administrator may list other sites, each with an action:
+Besides the AI services, an administrator may list other sites, each with an action:
 
 | Action | The PAC | The proxy | Recorded |
 |---|---|---|---|
@@ -111,9 +148,11 @@ Besides the catalogue, an administrator may list other sites, each with an actio
 - **Refused** (400, with the code): a name that is not a host name (`proxy_site_invalid`), an IP address
   (`proxy_site_ip`), a wildcard over a public suffix such as `*.com`, `*.co.uk` or `*.github.io`
   (`proxy_site_suffix`, the obvious cases, not the whole Public Suffix List), an action other than `block` or `pass`
-  (`proxy_site_action`), a site that covers a host of the catalogue or the check host, such as `claude.ai` or
-  `*.anthropic.com` (`proxy_site_catalogue`), the same site twice (`proxy_site_duplicate`), more than 500 sites
+  (`proxy_site_action`), a site that covers the check host, a host of the catalogue to `pass`, or a host of a provider
+  that a gateway enables to `block` (`proxy_site_catalogue`), the same site twice (`proxy_site_duplicate`), more than 500 sites
   (`proxy_sites_too_many`).
+- **A provider of the catalogue** that no gateway enables can be blocked like any other site. If a gateway enables it
+  later, it is read, and the block stays in the list and holds again once the provider is turned off.
 - **Counted, not logged per request.** Each proxy instance counts the attempts per site entry and day in memory and
   writes them with its heartbeat every 10 seconds (`proxy.status:<host name>` in the console settings table), so a
   burst of connections writes no row; it reads them back at start, and the console sums every instance's (a replica
@@ -204,14 +243,14 @@ whose label is their e-mail is found too. A person just added is recognised with
   the person's gateway, else the default gateway; without either it is only logged.
 
 These settings come from the environment (`EVOKAI_PROXY_ALLOWED_ORGS`, `EVOKAI_PROXY_UNIDENTIFIED`,
-`EVOKAI_PROXY_DEFAULT_GATEWAY`, `EVOKAI_PROXY_SITES`), and the console setting `proxy` overrides them. A deployment
+`EVOKAI_PROXY_DEFAULT_GATEWAY`, `EVOKAI_PROXY_SITES`, `EVOKAI_PROXY_BLOCK_AIS`), and the console setting `proxy` overrides them. A deployment
 owner sets it on the console's **Proxy** page (`PUT /v1/admin/proxy/settings` with `{"allowed_orgs":
 {"anthropic": ["<org uuid>"]}, "unidentified": "block", "default_gateway": "<slug or id>", "sites": [{"host":
-"chat.example.com", "action": "block"}]}`; `DELETE` goes back to the environment). Each change writes an audit row
+"chat.example.com", "action": "block"}], "block_ais": {"regions": ["cn"]}}`; `DELETE` goes back to the environment). Each change writes an audit row
 (`proxy.settings`, `proxy.settings_reset`); the proxy reads it within 30 seconds, and the API's PAC follows at once. A
 default gateway left empty in the console means none, even when `EVOKAI_PROXY_DEFAULT_GATEWAY` is set. `sites` left
 out of a save keeps the list saved before (or, with none saved, `EVOKAI_PROXY_SITES`); sent, even empty, it replaces
-it.
+it. `block_ais` works the same way.
 
 ### Identity and its limits
 
@@ -295,7 +334,9 @@ person's e-mail in its context); anyone else's still are.
 | `claude.bridge` | WebSocket `bridge.claudeusercontent.com`, the app's JSON-RPC results | the result is replaced by a notice the agent relays | refuses (a file's content goes to the agent, not to a model answer) | tested with fixtures; to verify with Desktop |
 | `openai.codex_ws` | WebSocket `chatgpt.com/backend-api/codex/responses` (and `api.openai.com/v1/responses`), each `response.create` from Codex; the warm-up (`generate: false`, no input) is not a model request | the person's input is rewritten to make the real model repeat the refusal, and an offending tool output becomes a notice carrying the same instruction; refusals before the checks (format, account, organisation) drop the message and answer Codex with a synthetic event sequence in the public Responses streaming format | masked and restored on the WebSocket (placeholders kept for the connection, since the server keeps the history) | verified with the Codex CLI 0.167.2 |
 | `openai.responses_http` | `POST chatgpt.com/backend-api/codex/responses`, `POST api.openai.com/v1/responses` (Codex without WebSocket) | a synthetic answer in the public Responses format (SSE when `stream`, JSON otherwise) | masked and restored (SSE and JSON, text and function call arguments) | verified with the Codex CLI 0.167.2 |
-| `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | refuses (best effort format, server-side history) | best effort, not measured |
+| `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | refuses (best effort format, server-side history) | the answer's format read in the site's public scripts, not measured with an account |
+| `openai.chatgpt_guest` | `POST chatgpt.com/unauth-mweb/conversation/updates` (the page of visitors without an account), a form with `prompt` | the message is rewritten to the instruction; its pictures are dropped | refuses (same reason) | recorded on the site without an account on 2026-12-31 |
+| `openai.chatgpt_ws` | WebSocket `ws.chatgpt.com`, on which an answer may arrive | none: the person's text is in the request | Evokai Desktop alone reads it, to put the values back | read in the site's public scripts, not measured |
 | `github.copilot_chat` | `POST *.githubcopilot.com/chat/completions`, and `/responses`, `/v1/messages` | a synthetic answer in the request's format: OpenAI chat completion chunks (JSON when not streaming), Responses events, Anthropic Messages events | refuses (best effort, not measured) | best effort, not measured |
 | `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | refuses (no suggestion) | best effort, not measured |
 | `anything` | every `POST`, `PUT`, `PATCH` and WebSocket message of the apps that publish no format (Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp, Kiro): the texts are found in JSON, forms, protobuf, gRPC and Connect messages. The new ones are those the person has not sent yet | an error in the transport's own shape (gRPC status, Connect, Amazon or JSON); a WebSocket message is dropped; a stream is closed | refuses (nobody published the format) | tested with fixtures, no real account |
@@ -438,6 +479,7 @@ PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP p
 | `EVOKAI_PROXY_DEFAULT_GATEWAY` | | the gateway (slug or id) of unidentified requests in `record` |
 | `EVOKAI_PROXY_ALLOWED_ORGS` | `{}` | JSON, per provider: `{"anthropic": ["<org uuid>"], "openai": ["<ChatGPT account id>"], "github": ["<organisation login>"]}` |
 | `EVOKAI_PROXY_SITES` | `[]` | JSON, the [other sites](#other-sites-block-or-pass-unread): `[{"host": "chat.example.com", "action": "block"}, {"host": "*.example.org", "action": "pass"}]` (at most 500) |
+| `EVOKAI_PROXY_BLOCK_AIS` | `{}` | JSON, the [AI services](#ai-services-block-them-by-group) blocked: `{"all": true, "regions": ["cn"], "kinds": ["companions"], "services": ["deepseek"], "allowed": ["deepl"]}`, every key optional |
 | `EVOKAI_PROXY_CONTACT` | IT | who people should ask, in refusals |
 | `EVOKAI_PROXY_LOCALE` | `en` | the language of refusals tied to no gateway |
 | `EVOKAI_PROXY_ADDRESS_IDENTITY` | `off` | `on` lets a PC's address stand for the identity seen last from it (the bridge's last resort, the check page, "PCs seen"); only where the proxy sees each PC's own address, never behind Container Apps' TCP ingress or a shared NAT |

@@ -142,6 +142,8 @@ class Block:
     """What the person's answer about it is remembered under (``force.name_of``)."""
     link: str = ""
     """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
+    cancelled: bool = False
+    """The person chose not to send it, before something in it was hidden."""
 
 
 @dataclass
@@ -165,6 +167,8 @@ class Checked:
     """The answer must be JSON: nothing can be written before it."""
     typed: str = ""
     """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
+    waiting: str = ""
+    """What the person typed, when the tool shows that a control may stop it."""
     seen: tuple[Touched, ...] = ()
     """The values only reported (``monitor``): they went as they were."""
     sent: tuple[Touched, ...] = ()

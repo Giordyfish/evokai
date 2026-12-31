@@ -451,11 +451,9 @@ async def test_the_door_masks_the_request_and_restores_the_answer(gate: Gate) ->
     assert gate.up.calls[0].headers["accept-encoding"] == "identity"
     said, tool = read_anthropic(r.content)
     block, answer = said.split("\n\n", 1)
-    first, *rest = block.split("  \n")
-    assert first == f"{marks.HEAD} · 2 values hidden" and len(rest) == 2
-    assert re.search(r"> 🔒 .+ → `EMAIL_[0-9a-f]{8}`", block) and EMAIL in block
+    assert block == f"{marks.HEAD} · 2 values hidden: 🔒 {EMAIL}, 🔒 AKIA…NOP"
     # A key is shown by its ends only.
-    assert "> 🔒 AKIA…NOP → `" in block and SECRET not in block and SECRET in answer
+    assert SECRET not in block and SECRET in answer
     assert EMAIL in said and SECRET in said
     assert EMAIL in json.loads(tool)["content"] and SECRET in json.loads(tool)["content"]
     assert not TOKEN.search(r.content.decode())
@@ -625,7 +623,12 @@ async def test_the_codex_door_masks_and_restores_responses(env: Env) -> None:
     )
     assert r.status_code == 200, r.text
     assert EMAIL.encode() not in gate.up.bodies[0]
-    assert f"to {EMAIL}" in r.text and not TOKEN.search(r.text)
+    # The one placeholder in the answer is the mark's own, which says what the model read.
+    assert f"to {EMAIL}" in r.text
+    assert set(TOKEN.findall(r.text)) == set(TOKEN.findall(gate.up.bodies[0].decode()))
+    assert not TOKEN.search(re.sub(r"→ `[^`]+`", "", r.text))
+    told = json.loads(gate.up.bodies[0])["input"][0]
+    assert told["role"] == "developer" and "Evokai hid it" in told["content"][0]["text"]
 
 
 # The proxy

@@ -12,9 +12,37 @@ from typing import Any
 from evokai.gateway import gemini
 
 HEAD = "Standing instructions for this conversation:\n\n"
+PLACEHOLDERS = (
+    "Evokai, a privacy tool the person uses, has replaced some of the personal data and secrets in "
+    "this conversation with placeholders: a label and a code in square brackets, like "
+    "[EMAIL_xxxxxxxx]. The person did not write them. Wherever you need a value, write its "
+    "placeholder exactly as it is: the person reads the real value in its place. When you cannot "
+    "answer without the value itself, or the person asks about it, say that Evokai hid it from "
+    "you before the message was sent."
+)
+"""What the model is told of a request that holds placeholders. Always the same words, so that the
+provider's cached prefix changes once, on the message that brings the first of them."""
 
 
-def add(kind: str, body: dict[str, Any], text: str) -> bool:
+def explain(kind: str, body: dict[str, Any]) -> bool:
+    """Tell the model who put the placeholders of a request there, in place.
+
+    Args:
+        kind: The request's format (``masking.FORMATS``).
+        body: The parsed request.
+
+    Returns:
+        Whether the request changed (the chats have no place for it, see :func:`add`).
+    """
+    if kind == gemini.GEMINI and gemini._field(body, "cachedcontent")[0]:
+        return False  # what is cached has its own instructions, and cannot take more
+    # A request that goes on from another one holds only what is new: its placeholders are new too.
+    return add(kind, body, PLACEHOLDERS, head="", again=True)
+
+
+def add(
+    kind: str, body: dict[str, Any], text: str, *, head: str = HEAD, again: bool = False
+) -> bool:
     """Add the instructions to a request, in place.
 
     The chats of claude.ai and ChatGPT have no place for them: they send only the new message.
@@ -23,6 +51,8 @@ def add(kind: str, body: dict[str, Any], text: str) -> bool:
         kind: The request's format (``masking.FORMATS``).
         body: The parsed request.
         text: The instructions.
+        head: What introduces them.
+        again: Also in a request that goes on from another one the provider remembers.
 
     Returns:
         Whether the request changed.
@@ -30,7 +60,7 @@ def add(kind: str, body: dict[str, Any], text: str) -> bool:
     text = text.strip()
     if not text:
         return False
-    text = HEAD + text
+    text = head + text
     if kind == "anthropic" and isinstance(body.get("messages"), list):
         system = body.get("system")
         block = {"type": "text", "text": text}
@@ -42,7 +72,7 @@ def add(kind: str, body: dict[str, Any], text: str) -> bool:
             body["system"] = [block]
         return True
     if kind == "responses":
-        if body.get("previous_response_id"):
+        if body.get("previous_response_id") and not again:
             return False  # the provider has them since the conversation's first request
         items = body.get("input")
         if isinstance(items, str):

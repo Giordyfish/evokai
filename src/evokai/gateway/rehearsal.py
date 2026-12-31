@@ -124,13 +124,25 @@ def read(body: Any) -> str:
     )
 
 
+def asked(body: dict[str, Any]) -> str:
+    """What the person's messages say, without the instructions a request carries beside them.
+
+    Returns:
+        Their text, in order.
+    """
+    said = next((body[k] for k in ("messages", "input", "contents") if body.get(k)), None)
+    if not isinstance(said, list):
+        return said if isinstance(said, str) else ""
+    return read([m for m in said if isinstance(m, dict) and m.get("role") == "user"])
+
+
 def repeated(path: str, body: dict[str, Any]) -> dict[str, Any]:
     """The answer of a provider that says again what it was told.
 
     Returns:
         The answer, in the format of the path.
     """
-    said, model = read(body), body.get("model")
+    said, model = asked(body), body.get("model")
     if path.endswith("/messages"):
         return {
             "id": "msg_check",

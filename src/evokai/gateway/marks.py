@@ -1,10 +1,10 @@
 """How an answer shows what Evokai touched in the person's message.
 
-One short block opens the answer, once for each message of the person: the values that were hidden
-and the placeholder the model read instead (🔒), those only reported, which went as they were (👀),
-and those the person chose to send (⚠️). It is markdown that also reads well as plain text, so coding
-tools and chats show the same. The block is taken out of the history on the next request: the model
-never reads it.
+One line opens the answer, once for each message of the person: how many values were hidden (🔒),
+which ones, and the placeholder the model read instead when it is one alone; those only reported,
+which went as they were (👀), and those the person chose to send (⚠️). It is markdown that also
+reads well as plain text, so coding tools and chats show the same. The line is taken out of the
+history on the next request: the model never reads it.
 """
 
 from __future__ import annotations
@@ -23,16 +23,19 @@ HIDDEN = "🔒"
 SEEN = "👀"
 SENT = "⚠️"
 MOST = 3
-"""Values named in a block; the others are counted."""
-LONGEST = 48
+"""Values named in the line; the others are counted."""
+LONGEST = 40
 """Characters of a value that are shown."""
 _BLOCK = re.compile(
     rf"\A(?:{re.escape(HEAD)}[^\n]*\n(?:>[^\n]*\n)*|\[Evokai\][^\n]*\n|◈ Evokai\n)\n"
 )
 """The block, and the lines versions before 0.23 wrote."""
 _UNDER = "🪄 Evokai · "
-_BELOW = re.compile(rf"\n\n{_UNDER}{HIDDEN}[^\n]*(?:\n{HIDDEN}[^\n]*)*\s*\Z")
-"""What ``under`` wrote, at the end of a message."""
+_JOIN = "\u2060"
+"""An invisible character: it tells what ``within`` wrote from what the person did."""
+_WITHIN = re.compile(rf"\n*{_UNDER}{_JOIN}(?:[^\n{_JOIN}]*{_JOIN})?")
+_BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN} (?:[^\n]* → [A-Z][A-Z0-9_]*_[0-9a-f]+|\+\d+)\n?)+")
+"""What 0.23 wrote at the end of a message."""
 _STARTS = (HEAD, "[Evokai]", "◈ Evokai")
 _ENDS = frozenset({"credential", "card", "card_detail"})
 _MARKDOWN = re.compile(r"([\\`*_\[\]<>|~#])")
@@ -90,14 +93,13 @@ def _shown(it: Touched) -> str:
     return _MARKDOWN.sub(r"\\\1", plain(it))
 
 
-def _lines(mark: str, items: list[Touched]) -> list[str]:
+def _named(mark: str, items: list[Touched], *, arrow: bool) -> str:
     named = items if len(items) == MOST + 1 else items[:MOST]
-    lines = [
-        f"{mark} {_shown(it)}" + (f" → `{it.token[1:-1]}`" if it.token and mark == HIDDEN else "")
-        for it in named
-    ]
+    said = ", ".join(f"{mark} {_shown(it)}" for it in named)
+    if arrow and items[0].token:
+        said += f" → `{items[0].token}`"
     more = len(items) - len(named)
-    return [*lines, f"{mark} +{more}"] if more else lines
+    return f"{said} +{more}" if more else said
 
 
 def _counts(texts: Any, groups: list[tuple[str, str, list[Touched]]]) -> list[str]:
@@ -117,21 +119,15 @@ def line(
     """What a tool writes beneath a message it shows the marks in: the values are in it already.
 
     Returns:
-        The counts, with what the model read instead of the hidden values.
+        What the model read instead of the hidden values, and how many went as they were.
     """
-    read = [it.token[1:-1] for it in hidden]
-    names = ", ".join(read[:MOST]) + (f" +{len(read) - MOST}" if len(read) > MOST else "")
-    said = _counts(
-        texts,
-        [
-            (HIDDEN, "hidden", list(hidden)),
-            (SEEN, "seen", list(seen)),
-            (SENT, "sent", list(sent)),
-        ],
-    )
+    read = [it.token for it in hidden]
+    said = []
     if read:
-        said[0] += f": {names}"
-    return ", ".join(said)
+        more = f" +{len(read) - MOST}" if len(read) > MOST else ""
+        said.append(texts.get("mark.read", names=", ".join(read[:MOST]) + more))
+    said += _counts(texts, [(SEEN, "went", list(seen)), (SENT, "sent", list(sent))])
+    return " · ".join(said)
 
 
 def block(
@@ -140,7 +136,7 @@ def block(
     seen: Iterable[Touched],
     sent: Iterable[Touched] = (),
 ) -> str:
-    """What opens the answer.
+    """What opens the answer: one line, however many values.
 
     Args:
         texts: The gateway's wording (``Texts``).
@@ -149,45 +145,57 @@ def block(
         sent: The values the person chose to send.
 
     Returns:
-        The block and the blank line after it; an empty text when nothing was touched.
+        The line and the blank line after it; an empty text when nothing was touched.
     """
     groups = [
         (HIDDEN, "hidden", list(hidden)),
         (SEEN, "seen", list(seen)),
         (SENT, "sent", list(sent)),
     ]
-    said = _counts(texts, groups)
-    if not said:
+    groups = [g for g in groups if g[2]]
+    if not groups:
         return ""
-    lines = [f"{HEAD} · {', '.join(said)}"]
-    for mark, _, items in groups:
-        lines += _lines(mark, items)
-    # Two spaces keep each line on its own in markdown.
-    return "  \n".join([lines[0], *(f"> {line}" for line in lines[1:])]) + "\n\n"
+    alone = len(groups) == 1 and len(groups[0][2]) == 1
+    said = [
+        f"{count}: {_named(mark, items, arrow=alone and mark == HIDDEN)}"
+        for count, (mark, _, items) in zip(_counts(texts, groups), groups, strict=True)
+    ]
+    return f"{HEAD} · {' · '.join(said)}\n\n"
 
 
-def under(hidden: Iterable[Touched]) -> str:
-    """What a chat shows beneath the person's own message, once it is saved: plain text.
+def within(texts: Any, text: str, hidden: Iterable[str]) -> str:
+    """A message of the person in a conversation opened again, with the marks in it: plain text.
+
+    Args:
+        texts: The wording (``Texts``).
+        text: The message, with its placeholders.
+        hidden: The placeholders of this computer that are in it.
 
     Returns:
-        The lines, or an empty text when nothing was hidden.
+        The message with 🔒 before each hidden value and how many they are beneath; unchanged when
+        nothing was hidden.
     """
-    items = list(hidden)
-    if not items:
-        return ""
-    named = items if len(items) == MOST + 1 else items[:MOST]
-    lines = [f"{HIDDEN} {plain(it)} → {it.token[1:-1]}" for it in named]
-    if more := len(items) - len(named):
-        lines.append(f"{HIDDEN} +{more}")
-    return f"\n\n{_UNDER}" + "\n".join(lines)
+    tokens = list(hidden)
+    if not tokens:
+        return text
+    for token in tokens:
+        text = text.replace(token, f"{HIDDEN}{_JOIN} {token}")
+    count = texts.get(f"mark.hidden{'' if len(tokens) == 1 else '.n'}", n=len(tokens))
+    return f"{text}\n\n{_UNDER}{_JOIN}{count}{_JOIN}"
 
 
 def without_under(text: str) -> str:
-    """A message the person edited and sends again, without what ``under`` added to it.
+    """A message the person edited and sends again, without what ``within`` added to it.
+
+    What the person wrote after it, or beside it, stays.
 
     Returns:
         The text (unchanged when it has none).
     """
+    if _JOIN in text:
+        text = (
+            _WITHIN.sub("", text).replace(f"{HIDDEN}{_JOIN} ", "").replace(f"{HIDDEN}{_JOIN}", "")
+        )
     return _BELOW.sub("", text) if _UNDER in text else text
 
 

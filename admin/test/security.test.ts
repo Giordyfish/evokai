@@ -54,13 +54,14 @@ test("a gateway's action is read from the settings and changes only its own fiel
 })
 
 test('the personal data level is read from the settings', () => {
-  expect(piiModelIn('{}')).toEqual({ level: null, types: null, fields: {}, keep: [], onError: null })
+  expect(piiModelIn('{}')).toEqual({ level: null, types: null, fields: {}, keep: [], onError: null, pictures: null })
   expect(piiModelIn('{"pii": {"model": {"level": "strong", "types": ["place"], "fields": {"customer": "person_name", "x": 3}, "keep": ["Inkwell"], "on_error": "closed"}}}')).toEqual({
     level: 'strong',
     types: ['place'],
     fields: { customer: 'person_name' },
     keep: ['Inkwell'],
     onError: 'closed',
+    pictures: null,
   })
   expect(piiModelIn('{"pii": {"model": {"level": "extreme"}}}')?.level).toBeNull()
   expect(piiModelIn('{"pii": []}')?.level).toBeNull()

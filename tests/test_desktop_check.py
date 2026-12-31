@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from evokai.desktop import check, command, profile, service, system
+from evokai.desktop import check, command, elsewhere, profile, service, system
 from evokai.desktop.more_tools import GeminiCli, OpenCode, Vibe
 from evokai.desktop.tools import tools
 from evokai.gateway import masking, rehearsal
@@ -199,6 +199,18 @@ async def test_the_chats_too(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:  
     assert "the chats" in check.text(said).splitlines()[-1]
     await pc.desk.put("/tools/chatgpt", {"choice": "pass"})
     assert rows(await run(pc.desk))["chatgpt"] == ("not_protected", "let_through")
+
+
+async def test_an_app_sent_elsewhere_is_not_protected(
+    pc: Pc,  # ruff: ignore[redefined-while-unused]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(type(pc.computer), "pointed", lambda c: c.url is not None, raising=False)
+    found = elsewhere.Bypass("managed", "egressProxyUrl", "/etc/x", "proxy.example")
+    monkeypatch.setattr(elsewhere, "claude", lambda *_, **__: found)
+    said = await run(pc.desk)
+    assert rows(said)["claude"] == ("not_protected", "elsewhere") and said["ok"] is False
+    assert rows(said)["chatgpt"][0] == "protected"
 
 
 async def test_a_rehearsal_ends_with_its_block() -> None:

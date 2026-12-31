@@ -29,6 +29,10 @@ admin/src/orb.tsx, used under the MIT License:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+This product includes "Magic wand" of Fluent Emoji (https://github.com/microsoft/fluentui-emoji), recoloured, as wand.svg in
+the console and in Evokai Desktop: Copyright (c) Microsoft Corporation, under the MIT License, whose text is above and in
+admin/public/licenses/wand.txt.
+
 The local personal data model of the "strong" level (security.pii.model) is not part of this product: an operator
 downloads it with scripts/fetch-pii-model.py. It is EU PII Anonimization Multilingual Detector v3 by bards.ai
 (https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3), under the Apache License 2.0.
@@ -37,3 +41,11 @@ The networks that read the text of pictures (security.pii.model.pictures) are no
 downloads them with scripts/fetch-ocr-model.py, Evokai Desktop when a person turns the reading on. They are PP-OCRv6 small
 (detection) and PP-OCRv5 mobile Latin (recognition) of the PaddleOCR project (https://github.com/PaddlePaddle/PaddleOCR),
 under the Apache License 2.0.
+
+The list of AI services in src/evokai/gateway/ai_services.json starts from the category-ai-cn and category-ai-!cn
+lists of domain-list-community (https://github.com/v2fly/domain-list-community), used under the MIT License, whose
+text is above:
+
+    Copyright (c) 2018-2019 V2Ray
+
+and from nullgen-inc/ai-blocklist, dedicated to the public domain (CC0 1.0).

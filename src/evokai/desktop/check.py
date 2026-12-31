@@ -197,7 +197,7 @@ class Check:
         )
         if not r.is_success:
             return Trip(raw, error=f"HTTP {r.status_code}")
-        return Trip(raw, rehearsal.read(json.loads(reached[-1].content)), rehearsal.read(r.json()))
+        return Trip(raw, rehearsal.asked(json.loads(reached[-1].content)), rehearsal.read(r.json()))
 
     # The chats
 
@@ -214,13 +214,18 @@ class Check:
         out["problem"] = await self._network() or await self._page(chats.engine.port)
         proxy = OnePerson(desk.svc, self.person)  # what it hides must not stay in the real one
         choices = {t: desk._choice(state, t) for t in HOSTS}
-        proxy.serve([t for t, choice in choices.items() if choice != "pass"])
+        read = desk.others.readable([t for t, choice in choices.items() if choice != "pass"])
+        proxy.serve(read, desk.others.theirs())
         for tool, choice in choices.items():
             row = {**self._row(tool), "outside": []}
             first = HOSTS[tool][0]
             host = f"api.{first.name}" if first.wildcard else first.name
-            if choice == "pass":
+            if desk.others.refuses(tool):
+                row |= {"status": "stopped", "detail": "refused"}  # by the company, for every app
+            elif choice == "pass":
                 row["reason"] = "let_through"
+            elif await desk._bypass(tool):
+                row["reason"] = "elsewhere"
             elif chats.proxy.connect(host, 443) != "intercept":
                 row["reason"] = "not_connected"
             else:
@@ -400,6 +405,7 @@ REASONS = {
     "no_key": "it has no API key Evokai can use it with",
     "error": "the message did not go through",
     "seen": "the provider would read data that your choices hide",
+    "elsewhere": "a setting of this computer sends its app past Evokai",
     "nothing_hidden": "your choices hide nothing",
     "words": "the provider would read some of your words",
     "model_missing": "the level is strong, but its model is not on this computer yet",

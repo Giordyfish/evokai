@@ -472,6 +472,11 @@ class Settings(BaseSettings):
     (refused) or passed (tunnelled unread, counted): JSON, ``[{"host": "chat.example.com",
     "action": "block"}, {"host": "*.example.org", "action": "pass"}]``. Invalid entries are skipped
     with a warning. The ``sites`` of the ``proxy`` console setting override it."""
+    proxy_block_ais: dict[str, Any] = Field(default_factory=dict)
+    """``EVOKAI_PROXY_BLOCK_AIS``: the AI services the proxy blocks, by group or one by one
+    (``evokai.gateway.ai_services``): JSON, ``{"all": true, "regions": ["cn"], "kinds":
+    ["companions"], "services": ["deepseek"], "allowed": ["deepl"]}``, every key optional. The
+    ``block_ais`` of the ``proxy`` console setting overrides it."""
     proxy_contact: str = ""
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"

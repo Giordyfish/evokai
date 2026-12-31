@@ -82,6 +82,11 @@ LABELS: dict[str, str] = {
 """The model's labels as Evokai's types. Left out: amounts, dates, roles, web addresses,
 references and other proper names, which say nothing about a person by themselves."""
 
+LEAST = 0.7
+"""How sure the model must be of a value. Below, it is as likely an ordinary word («the», «PR») or a
+version number: on the texts of scripts/pii_benchmark this halves the false alarms and loses two
+values of 276."""
+
 _WORD = re.compile(r"[^\s,;|\"<>()\[\]{}*^]+")
 _EDGES = ".:!?'’`«»_-"
 
@@ -144,6 +149,8 @@ class OnnxBackend:
     def find(self, text: str) -> list[Hit]:
         """Label each word with its most probable class (the mean over its tokens).
 
+        A value counts when the model is sure enough of one of its words at least (``LEAST``).
+
         Returns:
             (start, end, type) in text order, words of one class joined.
         """
@@ -154,7 +161,7 @@ class OnnxBackend:
         logits = np.asarray(self.session.run(["logits"], feed)[0], dtype=np.float32)[0]
         probs = np.exp(logits - logits.max(-1, keepdims=True))
         probs = (probs / probs.sum(-1, keepdims=True)) @ self.pool
-        out: list[tuple[int, int, str]] = []
+        out: list[tuple[int, int, str, float]] = []
         first = 0
         for m in _WORD.finditer(text):
             start, end = m.span()
@@ -168,14 +175,20 @@ class OnnxBackend:
                 n += 1
             if not rows:
                 continue
-            label = self.kinds[int(probs[rows].mean(0).argmax())]
+            mean = probs[rows].mean(0)
+            best = int(mean.argmax())
+            label, sure = self.kinds[best], float(mean[best])
             if label == "O":
                 continue
             if out and out[-1][2] == label and not text[out[-1][1] : start].strip(" ,"):
-                out[-1] = (out[-1][0], end, label)
+                out[-1] = (out[-1][0], end, label, max(out[-1][3], sure))
             else:
-                out.append((start, end, label))
-        return [hit for a, b, label in out if (hit := _hit(text, a, b, label)) is not None]
+                out.append((start, end, label, sure))
+        return [
+            hit
+            for a, b, label, sure in out
+            if (hit := _hit(text, a, b, label)) is not None and sure >= LEAST
+        ]
 
 
 def _hit(text: str, start: int, end: int, label: str) -> Hit | None:
