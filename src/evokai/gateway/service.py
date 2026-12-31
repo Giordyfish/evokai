@@ -35,6 +35,7 @@ from evokai.gateway import (
     levels,
     marks,
     masking,
+    pictures,
     rehearsal,
     rules,
     supervisor,
@@ -721,7 +722,17 @@ class GatewayService:
         reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
         out.level = level if reads else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
-        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        read = body
+        if kind in masking.FORMATS and isinstance(body, dict):
+            read, out.changed = await pictures.look(
+                self.svc.guard,
+                policy,
+                body,
+                None if count else record,
+                who=f"{gw.id}:{person.key_id}",
+                own=person.own(),
+            )
+        view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(

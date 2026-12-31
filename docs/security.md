@@ -50,7 +50,7 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `input.encoding` | zero-width characters, Cyrillic/Greek look-alikes, base64 payloads | LLM01 | T6 | monitor | invisible characters are removed from the input |
 | `input.size` | oversized inputs | LLM10 | T4 resource overload | monitor | refused (`guard` error; 413 for server runs) |
 | `input.secrets` | API keys, tokens, private keys, passwords and the deployment's own keys in the user's message (the detectors of `output.secrets`) | LLM02 | | monitor | the turn ends with an `error` (`guard`) before the model sees the text; nothing is stored |
-| `input.unread` | pictures, files and requests in an unknown shape that people's AI tools send, and that no check can read ([gateways](gateway.md) and [the proxy](gateway-proxy.md) only) | LLM02 | | monitor | the request is not sent |
+| `input.unread` | pictures, files and requests in an unknown shape that people's AI tools send, and that no check can read ([gateways](gateway.md) and [the proxy](gateway-proxy.md)); in an application, [pictures that could not be read](#text-in-pictures) | LLM02 | | monitor | the request is not sent |
 | `untrusted.spotlight` | indirect injection: tool output, page text, documents, e-mails read as instructions | LLM01 | T6, T2 tool misuse | **enforce** | content reaches the model between `<<untrusted:...>>` markers with a keyed boundary, and the system prompt says it is data |
 | `untrusted.injection` | instructions hidden in that content (knowledge passages included) | LLM01 | T6, T2 | monitor | instruction-like lines are replaced by `[removed by Evokai: instruction-like text]`; in a JSON result only the texts that read so, never the records beside them |
 | `pii.model` | personal data sent to the model provider | LLM02 | T15 | monitor | identifiers become reversible tokens (tools and the user still get the real value) or masks; [levels](#levels-of-piimodel) add names, addresses and codes |
@@ -541,6 +541,7 @@ application:
         keep: [Inkwell Books]         # words never hidden outside those fields
         types: [person_name, address] # default: every type but the last three of the table
         on_error: open                # strong: or closed, a text the local model could not read is withheld
+        pictures: false               # or true: the text in pictures too, see below
 ```
 
 | Level | What it adds | Cost |
@@ -590,9 +591,80 @@ is no longer recognised (declare the field, or use `strong`). No level finds eve
 ([how much each finds](pii-benchmark.md)): rules miss what nothing
 introduces, the model misses some names and most sensitive facts, and both hide a harmless word now and then (`keep`
 leaves it as written; Evokai's own names always are). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
-covered: images and scanned pages, instructions and modules as written by their authors (the free text of module
+covered: pictures unless [their text is read](#text-in-pictures), scanned pages, instructions and modules as written by their authors (the free text of module
 parameters is), the text sent to an embedding model or a speech service, and what a capability worker sends on its own.
 A [gateway](gateway.md#masking-instead-of-refusing) follows the same levels.
+
+### Text in pictures
+
+A photo of a document or a screenshot holds the same data as a message. With `pii.model.pictures: true` (off by default)
+Evokai reads the text of each picture on its own processor, looks in it for what `pii.model` (at its level) and
+`input.secrets` look for, and paints it over in the copy the model receives. The picture people attached is kept as it
+came. In `monitor` nothing is painted, only counted.
+
+```yaml
+application:
+  security:
+    modes: {pii.model: enforce, input.secrets: enforce, input.unread: enforce}
+    pii: {model: {pictures: true}}
+```
+
+It covers the pictures attached to a conversation, and those a request to a [gateway](gateway.md) carries in itself, tool
+results included. It needs an [image with the networks](deployment.md#an-image-that-reads-the-text-in-pictures), or
+Evokai Desktop, which downloads them.
+
+Not read: a picture given by address or by a provider's file id, pictures inside a PDF or an office file, a picture an
+application's own tool returns, and the pictures people add to a chat in the browser, which leave before the message.
+In a gateway the first two follow `input.unread`.
+
+!!! warning "Text recognition misses text"
+    Small, blurred, handwritten or decorated writing is read badly or not at all, and a name read with a wrong
+    letter may not look like a name. A face, a signature, a code to scan or a logo is no text: it is never covered. Reading
+    pictures lowers the risk, it does not remove it: where a picture must not leave, do not let people attach any
+    (`attachments.types`).
+
+- **A picture that could not be read** follows the control `input.unread`: `off` lets it go, `monitor` (the default) lets it
+  go and records why, `enforce` does not send it (the message is refused; an older picture of the conversation becomes a
+  note to the model). The reasons: `no_model`, `damaged`, `too_large`, `animated`, `timeout`, `unchecked` (its text could not be
+  checked and `on_error` is `closed`). A PDF with no text of its own is a scan, and is treated the same (`pdf_without_text`).
+  A picture that was read and shows no text counts as read.
+- **Pictures are untrusted**: PNG, JPEG, WebP and GIF only, up to 20 MB, 40 million points and 20,000 points a side, one
+  frame. The size is checked before a point is decoded. One picture is read at a time, within `EVOKAI_OCR_TIMEOUT_MS`
+  (15 seconds, the wait included); those of one gateway request have a minute together, the latest first.
+- **What is painted is gone**: a painted copy is a new file, without the metadata or the points beneath. A picture with
+  see-through points is sent on white, as it was read.
+- **Codes are covered by their shape**: one letter read wrong breaks the check digits of an IBAN or a tax code, so in a
+  picture what looks like one is covered even when it does not add up.
+- **What is remembered** is where the findings are, not the text, in the memory of the process, so a picture is read once in a
+  conversation. A name found only in the text of a conversation is not looked for in a picture already read.
+
+The two networks are PP-OCR's (Apache-2.0): PP-OCRv6 small finds the lines, PP-OCRv5 mobile reads Latin letters, accents
+included; other alphabets are not read. They were compared with Tesseract 5.5 (Apache-2.0) on 120 pictures drawn by a
+program: three invented Italian pages with 18 values in all (names, codes, addresses), each in five typefaces and eight conditions
+(two screens, a clean page, low contrast, a tilted and a slanted photo, sideways, upside down). That makes 720 readings.
+A second set of 18 pictures of the same pages is harder: 10-pixel letters, 10 degrees of tilt with blur, blurred photos sideways and
+upside down, a long screenshot, 12 megapixels. Spaces and capitals were not compared:
+
+| | PP-OCR | Tesseract, fast data | Tesseract, best data |
+|---|---|---|---|
+| First set, finding the page's direction, of 720 | 720 | 612 | 609 |
+| First set, without looking for the direction | not tried | 498 | 503 |
+| Pages tilted by about 4 degrees, of 90 | 90 | 9 (65 without the direction) | 8 (66) |
+| Harder set, finding the direction, of 108 | 108 | 79 | 78 |
+| Time a page | 0.6 s | 0.2 to 0.3 s | 0.4 to 0.5 s |
+| Data to download | 18 MB | 7 MB, 17 MB with the direction | 24 MB, 35 MB with the direction |
+
+Read these figures as a reason for the choice, not as an accuracy to expect:
+
+- the networks were chosen among four pairs on these same pages, and the other three read 706 to 714: a difference this small
+  between them says little;
+- Evokai straightens a line before reading it, while Tesseract was given the pictures as they were (the small ones at double
+  size): straightened first, it would do better on tilted ones, where it lost most;
+- both sets show the same 18 values, so they say how much a condition costs, not how other texts are read;
+- no real photo, no handwriting and no language but Italian was measured.
+
+Tesseract also needs a compiled library for each system, and its Python package had no build for macOS before version 15,
+which Evokai Desktop supports. PP-OCR runs on ONNX Runtime, which the `strong` level already uses.
 
 Deployment: `EVOKAI_GUARD_ENABLED=false` turns every control off at once (an emergency switch); the classifiers'
 settings are below; `EVOKAI_SECURITY_EVENT_TTL_DAYS` (180) is the default retention of events.

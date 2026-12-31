@@ -24,6 +24,7 @@ import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
 import { toolName } from './GatewayRules'
 import { InheritRow } from './InheritRow'
+import { PicturesPanel } from './DesktopPictures'
 import { WordsPanel, inner } from './DesktopWords'
 import { typeName as personalName } from './PersonalData'
 
@@ -68,7 +69,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
     }
   }
   // The pause ends, the model arrives, a tool is installed: the page follows by itself.
-  const waiting = v.hide.model.downloading || v.pausedUntil !== null
+  const waiting = v.hide.model.downloading || v.pictures.downloading || v.pausedUntil !== null
   useEffect(() => {
     const look = () => {
       if (document.hidden || busy) return
@@ -175,6 +176,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}
+        <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
         <WordsPanel words={v.words} sent={v.decide.sent} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} set={(decide) => set({ ...v, decide })} />
         <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} />
         <TryIt level={v.hide} words={v.words} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />

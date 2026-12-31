@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import fnmatch
 import json
 import logging
@@ -105,7 +106,7 @@ from evokai.engine.subagents import EvokaiSubAgents
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.engine.workspace import NoLocalWorkspace
 from evokai.grants import Grants, NotGranted, grants_of
-from evokai.guard import Guard, TurnGuard, identifiers
+from evokai.guard import Guard, TurnGuard, attached, identifiers
 from evokai.guard.ask import REASON_WRITES
 from evokai.i18n import (
     SpeechRules,
@@ -740,11 +741,13 @@ class TurnEngine:
                 "attachments_not_dropped", extra={"turnId": run.turn_id, "error": error_class(e)}
             )
 
-    async def _file_bytes(self, run: TurnRun, stored: list[Any], models: list[Any]) -> Any:
+    async def _file_bytes(
+        self, run: TurnRun, stored: list[Any], models: list[Any], guard: TurnGuard
+    ) -> Any:
         """The files of the history the models read as they are, by id (``history.file_part``).
 
         Returns:
-            id to ``BinaryContent``.
+            id to ``BinaryContent``, or to the reason a picture was held back.
         """
         if not run.grants.attachments():
             return {}  # revoked: earlier files are no longer sent (their text stays in the history)
@@ -754,7 +757,8 @@ class TurnEngine:
         missing = [str(f["id"]) for f in wanted if str(f["id"]) not in data]
         if missing and run.storage == "evokai":
             data.update(await self.store.attachments.data_of(run.who, run.session.id, missing))
-        return files_.binaries(wanted, data)
+        wanted, data, held = await attached.for_model(guard, wanted, data)
+        return {**files_.binaries(wanted, data), **held}
 
     @staticmethod
     def _regenerated(
@@ -1369,6 +1373,8 @@ class TurnEngine:
                     named = await guard.check_input(p.name)
                     if named.blocked:
                         decision = named
+                if not decision.blocked and await attached.stops(guard, run.files):
+                    decision = dataclasses.replace(decision, blocked="input.unread")
                 gs.set(decision="blocked" if decision.blocked else "allowed")
             if decision.blocked:
                 if decision.refusal:
@@ -1577,7 +1583,7 @@ class TurnEngine:
             stored = await self._compacted(run, inp, rs, plan, system, tools)
         else:
             stored = [Stored(role=x.role, content=x.content) for x in await self._history(run)]
-        files.update(await self._file_bytes(run, stored, [x for _, x in rs.models]))
+        files.update(await self._file_bytes(run, stored, [x for _, x in rs.models], guard))
         history = to_model_messages(system, stored if resume else repair(stored))
         results = None
         if resume is not None:

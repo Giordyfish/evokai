@@ -75,7 +75,7 @@ On one laptop (Intel Core Ultra 7 255HX, 4 threads) a text took less than 1 ms w
 - **It is small**: 170 texts and 276 values. On the English held-out set one value is worth more than 2 points. Some
   types have one or two examples, too few to say anything.
 - **Two languages.** The local model reads 24; the rules know Italian and English.
-- **Nothing here is about pictures**, speech, or a conversation with many messages (where a value found once is covered
+- **Nothing here is about pictures** ([how their text is read](security.md#text-in-pictures)), speech, or a conversation with many messages (where a value found once is covered
   everywhere).
 - A score near 100% on these texts does not mean that no personal data goes out. For what must never go out, declare the
   [fields](security.md#levels-of-piimodel) that hold it.

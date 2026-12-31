@@ -18,6 +18,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
   See [Your words](docs/desktop.md#your-words).
 
+- **Personal data in pictures**: with `pii.model.pictures` on, Evokai reads the text of the pictures attached to a conversation,
+  or carried by a request to a gateway, inside your deployment, and paints over the personal data and the secrets before the
+  model receives them. A picture that cannot be read follows *Requests that cannot be read* (`input.unread`), which now holds
+  for an application's pictures too. Text recognition misses text: read the limits first. Off by default; it needs the
+  `ocr` extra and two small networks (`scripts/fetch-ocr-model.py`, `scripts/build-image.sh --with-ocr-model`). In Evokai Desktop it
+  is a switch, and they are downloaded. See [Text in pictures](docs/security.md#text-in-pictures).
+
 - **A check of Evokai Desktop**: `evokai-desktop --check` (`evokai desktop check` from a source tree) sends invented data through
   each tool's own path to a provider made of code, shows what the provider would read beside what you read back, and says
   which tools are not protected and why. No provider is called. It ends with 1 when something is not protected, and has

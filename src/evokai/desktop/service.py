@@ -32,6 +32,7 @@ from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
 from evokai.desktop.more_tools import Noting
+from evokai.desktop.pictures import Pictures
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.window import Window, call_soon
 from evokai.desktop.words import Own
@@ -116,6 +117,7 @@ class Desktop:
     judge: Judge = field(init=False)
     asking: Asking = field(init=False)
     words: Own = field(init=False)
+    pictures: Pictures = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _key: str = ""
@@ -126,6 +128,7 @@ class Desktop:
         self.company = Company(self)
         self.judge = Judge(self)
         self.words = Own(self)
+        self.pictures = Pictures(self)
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
@@ -168,6 +171,7 @@ class Desktop:
         await self.company.stop()
         await self.judge.stop()
         self.fetching.stop = True
+        self.pictures.stop()
         async with self._lock:
             for tool in self.tools.values():
                 try:
@@ -274,6 +278,7 @@ class Desktop:
     async def apply(self) -> None:
         """Make the tools' settings and the gateway follow the choices."""
         await self.words.hold(await self._gateway())
+        self.pictures.follow(await self._gateway())
         async with self._lock:
             state = await self._state()
             paused = state.get("paused_until") is not None
@@ -606,7 +611,7 @@ class Desktop:
         kept = {
             k: v
             for k, v in ((current.get("pii") or {}).get("model") or {}).items()
-            if k in ("fields", "on_error")
+            if k in ("fields", "on_error", "pictures")
         }
         policy = {
             **current,
@@ -857,6 +862,7 @@ class Desktop:
             "hide": await self.hidden(),
             "rules": await self.ruled(),
             "words": self.words.view(),
+            "pictures": await self.pictures.view(),
             "decide": await self.deciding(),
             "company": await self.company.view(await self._gateway()),
         }

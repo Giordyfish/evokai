@@ -20,6 +20,7 @@ export function PersonalDataPanel({
   mode,
   extraTypes,
   localModel,
+  pictures,
   readOnly,
 }: {
   /** The settings JSON of this scope, and its setter. */
@@ -33,6 +34,8 @@ export function PersonalDataPanel({
   mode?: SecurityMode
   extraTypes: SecurityPiiType[]
   localModel?: SecurityView['piiModel']
+  /** Whether this deployment can read pictures. */
+  pictures?: SecurityView['pictures']
   /** Everything is shown, nothing can be changed. */
   readOnly?: boolean
 }) {
@@ -88,11 +91,7 @@ export function PersonalDataPanel({
               {localModel.available ? t('sec.pii.available') : t('sec.pii.unavailable')}
             </Tag>
             {localModel.available ? null : <p class="hint">{t('sec.pii.missing')}</p>}
-            {localModel.reason ? (
-              <div class="s mono" style="overflow-wrap:anywhere">
-                {localModel.reason}
-              </div>
-            ) : null}
+            <Reason text={localModel.reason} />
           </div>
         ) : null}
         {level === 'basic' ? null : (
@@ -123,9 +122,35 @@ export function PersonalDataPanel({
             <Seg options={[UNSET, ...ON_ERROR] as const} value={current.onError ?? UNSET} labels={onErrorLabels} onChange={(v) => set({ onError: v === UNSET ? null : v })} />
           </Field>
         ) : null}
+        <Field label={t('sec.pii.pictures')} hint={t('sec.pii.picturesHint', { now: t(applies.pictures ? 'sec.pii.pictures.on' : 'sec.pii.pictures.off') })}>
+          <Seg
+            options={[UNSET, 'on', 'off'] as const}
+            value={current.pictures === null ? UNSET : current.pictures ? 'on' : 'off'}
+            labels={{ [UNSET]: t('sec.inherit'), on: t('sec.pii.pictures.on'), off: t('sec.pii.pictures.off') } as Record<'on' | 'off' | typeof UNSET, string>}
+            onChange={(v) => set({ pictures: v === UNSET ? null : v === 'on' })}
+          />
+        </Field>
+        {(current.pictures ?? applies.pictures) && pictures && !pictures.available ? (
+          <div role="status" style="margin:0 0 14px">
+            <Tag tone="warn" dot>
+              {t('sec.pii.unavailable')}
+            </Tag>
+            <p class="hint">{t('sec.pii.picturesMissing')}</p>
+            <Reason text={pictures.reason} />
+          </div>
+        ) : null}
       </fieldset>
     </Panel>
   )
+}
+
+/** Why the deployment cannot use something, in the service's words. */
+function Reason({ text }: { text: string | null }) {
+  return text ? (
+    <div class="s mono" style="overflow-wrap:anywhere">
+      {text}
+    </div>
+  ) : null
 }
 
 const ROW = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px'

@@ -77,6 +77,11 @@ test('changing the personal data level leaves every other setting as it was', ()
   expect(JSON.parse(withPiiModel('{"pii": {"model": {"keep": ["Inkwell"]}}}', { keep: [] })!)).toEqual({})
   // No type at all is a choice, not the default list.
   expect(JSON.parse(withPiiModel('{}', { types: [] })!)).toEqual({ pii: { model: { types: [] } } })
+  // Pictures not read is a choice too: it holds against a scope above that reads them.
+  const off = withPiiModel('{"pii": {"model": {"level": "light"}}}', { pictures: false })!
+  expect(JSON.parse(off)).toEqual({ pii: { model: { level: 'light', pictures: false } } })
+  expect(piiModelIn(off)!.pictures).toBe(false)
+  expect(JSON.parse(withPiiModel(off, { pictures: null })!)).toEqual({ pii: { model: { level: 'light' } } })
   expect(withPiiModel('{oops', { level: 'light' })).toBeNull()
 })
 

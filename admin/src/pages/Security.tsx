@@ -258,6 +258,7 @@ export function Policy({
           mode={below.modes['pii.model']}
           extraTypes={view.piiExtraTypes ?? []}
           localModel={view.piiModel}
+          pictures={view.pictures}
           readOnly={app.role !== 'owner'}
         />
       )}

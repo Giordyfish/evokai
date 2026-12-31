@@ -96,6 +96,17 @@ In Claude Code it is a small component that Evokai writes in its own folder and 
 same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
 *Let through* and with *Quit*.
 
+### Text in pictures
+
+*Text in pictures*, on the *Protection* page, is off at first. Turned on, Evokai reads the text of the pictures your tools
+send (a screenshot, a photo of a document), on this computer, and paints over what it hides in messages, your own words
+included. What reads them is downloaded once (18 MB). Until it is here, and for a picture that cannot be read, *Unread requests*
+says what happens.
+
+Text recognition misses text: small, blurred or handwritten writing may go as it is, and faces and signatures are never
+covered. The pictures you add to a chat in the browser or in an editor are sent on their own, before the message, and are
+not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
+
 ### Your words
 
 *Your words*, on the *Protection* page, holds what only you know, in one place:
@@ -111,7 +122,8 @@ same settings file as its address. It changes what is drawn, never what is store
 
 A word needs at least three letters or digits, and there is room for 200 in each list. The lists are in the same file as this
 computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
-record only counts how many times a word was hidden. They are not looked for in pictures or in files a tool sends as they are.
+record only counts how many times a word was hidden. They are not looked for in files a tool sends as they are, and in pictures
+only when [their text is read](#text-in-pictures).
 In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
 and your words to hide still hold: the company does not learn that you have any.
 

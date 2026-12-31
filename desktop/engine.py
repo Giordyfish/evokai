@@ -29,7 +29,7 @@ import zstandard
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "desktop" / "src-tauri" / "engine"
 PYTHON = "3.13.11"
-EXTRAS = ("pii", "proxy")
+EXTRAS = ("pii", "ocr", "proxy")
 TREE = ("src/evokai", "migrations", "alembic.ini", "admin/dist", "LICENSE", "NOTICE")
 # Parts of Python itself that nothing here imports.
 UNUSED = ("test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3")

@@ -360,6 +360,14 @@ class Settings(BaseSettings):
     pii_timeout_ms: int = Field(default=10_000, ge=50, le=600_000)
     """How long the local model may read the texts of one model call; what it did not reach
     follows ``security.pii.model.on_error``."""
+    ocr_model: str | None = None
+    """``EVOKAI_OCR_MODEL``: a folder with the networks that read the text of pictures
+    (``scripts/fetch-ocr-model.py``) for ``security.pii.model.pictures``."""
+    ocr_threads: int = Field(default=2, ge=1, le=64)
+    """CPU threads of the reading of pictures."""
+    ocr_timeout_ms: int = Field(default=15_000, ge=50, le=600_000)
+    """How long one picture may take, its wait included; one that was not read in time follows
+    ``input.unread``."""
     azure_content_safety_endpoint: str | None = None
     """``EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT``: an Azure AI Content Safety resource
     (``https://<name>.cognitiveservices.azure.com``) for ``azure_prompt_shields`` and

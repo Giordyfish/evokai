@@ -246,6 +246,34 @@ async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str
     return await desk.view()
 
 
+class PicturesChoice(BaseModel):
+    """Whether the text of pictures is read."""
+
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.put("/pictures")
+async def choose_pictures(body: PicturesChoice, desk: Desk, request: Request) -> dict[str, Any]:
+    """Read the text of pictures on this computer, to cover what is hidden in the other texts.
+
+    The first time, what reads them is downloaded.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = (await desk.pictures.view())["on"]
+    await desk.pictures.choose(body.on)
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.pictures",
+        before={"on": before},
+        after={"on": body.on},
+    )
+    return await desk.view()
+
+
 @router.put("/rules/{scope}")
 async def choose_rules(scope: str, body: Rules, desk: Desk) -> dict[str, Any]:
     """Choose the other controls and the instructions of every tool (``all``) or of one.
