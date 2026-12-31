@@ -741,3 +741,13 @@ async def test_the_proxy_never_calls_itself(pc: Pc) -> None:
         said = await asyncio.wait_for(reader.read(), 5)
         assert said.startswith((b"HTTP/1.1 4", b"HTTP/1.1 5")), said[:80]
         writer.close()
+
+
+async def test_the_address_of_the_chats_changes_at_every_start(pc: Pc) -> None:
+    desktop = pc.desk.app.state.desktop
+    first = pc.computer.url
+    await desktop.apply()
+    assert first is not None and pc.computer.url == first
+    desktop._run = "another start"
+    await desktop.apply()
+    assert pc.computer.url != first

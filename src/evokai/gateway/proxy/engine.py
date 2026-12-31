@@ -303,8 +303,12 @@ class EvokaiAddon:
             return
         length = r.headers.get("content-length", "")
         if length.isdigit() and int(length) > self.proxy.max_body:
-            flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
             flow.metadata["evokai_done"] = True
+            refusal = await self.proxy.too_long(head, adapter, int(length))
+            if refusal is None:
+                r.stream = True
+            else:
+                flow.response = _response(refusal)
             return
         r.stream = False
 

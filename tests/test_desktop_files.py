@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import threading
+import zipfile
 from typing import Any
 
 import httpx
@@ -112,6 +113,8 @@ def _arrived(pc: Pc, site: str) -> bytes:
     if site == "gemini":
         told = int(pc.up.seen[-2].headers["x-goog-upload-header-content-length"])
         assert told == len(seen.body)
+    if site == "chatgpt":
+        assert json.loads(pc.up.seen[-2].body)["file_size"] == len(seen.body)
     return seen.body
 
 
@@ -597,3 +600,39 @@ async def test_a_file_is_restored_beside_the_other_requests(
         pc.up.answers[path] = lambda _: Response(made, media_type=PDF)
         assert MAIL in _texts("offer.pdf", (await app.get(BACK["claude"])).content)
     assert where == [True]
+
+
+@pytest.mark.parametrize("site", ["chatgpt", "claude", "gemini", "le_chat"])
+@pytest.mark.parametrize("answer", ["send", "stop"])
+async def test_a_file_too_long_to_read_goes_only_with_a_yes(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, site: str, answer: str
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": answer})
+    monkeypatch.setattr(pc.desk.app.state.desktop.chats.proxy, "max_body", 4000)
+    data = FILES["offer.pdf"] + b"%" * 5000
+    async with pc.app() as app:
+        r = await SITES[site](app, "offer.pdf", data)
+    [asked] = _asked(said)
+    assert asked["unread"] == {"size": 1} and asked["control"] == "input.unread"
+    assert r.status_code == (200 if answer == "send" else 403)
+    assert any(data in s.body for s in pc.up.seen) == (answer == "send")
+
+
+async def test_a_message_too_long_to_read_does_not_go(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"})
+    monkeypatch.setattr(pc.desk.app.state.desktop.chats.proxy, "max_body", 4000)
+    async with pc.app() as app:
+        r = await app.post(f"https://claude.ai{CHAT}", json={"prompt": "a" * 5000})
+    assert r.status_code == 403 and not _asked(said) and not pc.up.seen
+
+
+@pytest.mark.parametrize("more", [0, 1, 60_000, 65_535, 65_536, 200_000])
+@pytest.mark.parametrize("name", ["offer.docx", "offer.pdf"])
+def test_a_document_made_longer_is_the_same(name: str, more: int) -> None:
+    data = FILES[name]
+    longer = uploads.padded(data, len(data) + more)
+    assert len(longer) == len(data) + more and _texts(name, longer) == _texts(name, data)
+    if not name.endswith("pdf"):
+        assert zipfile.ZipFile(io.BytesIO(longer)).testzip() is None

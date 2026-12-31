@@ -66,6 +66,8 @@ def read(file: File) -> Read:
     Returns:
         It, with the reason when it cannot be read.
     """
+    if file.long_for:
+        return Read(file, Document(file.data), "size")
     if file.image:
         return Read(file, Document(file.data), "picture")
     if not file.whole:

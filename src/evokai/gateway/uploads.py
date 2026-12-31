@@ -25,11 +25,12 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, unquote
 
-from evokai.gateway.proxy.adapters.base import Request
+from evokai.gateway.proxy.adapters.base import Request, Rewrite
 from evokai.guard import documents
 
 STORAGE = "oaiusercontent.com"
 """Where ChatGPT's page puts a file, and takes those the AI made."""
+_CHATGPT = ("chatgpt.com", "chat.openai.com")
 _MAGIC = {
     b"%PDF-": "pdf",
     b"PK\x03\x04": "zip",
@@ -82,6 +83,8 @@ class File:
     """What it is, as the end of a name."""
     session: str = ""
     """What tells the pieces of a file from those of another."""
+    long_for: int = 0
+    """Its length, when it is longer than what is read: its data is not here."""
     safe: bool = False
     """Whether its base64 is the one for addresses."""
     raw: str = ""
@@ -203,29 +206,39 @@ class Announced:
     promised: dict[int, int] = field(default_factory=dict)
     """The size told to a site that wants to know it before, by the real one."""
 
-    def note(self, req: Request) -> dict[str, str]:
+    def note(self, req: Request, most: int) -> Rewrite | None:
         """Remember what a request says of the file that comes next.
 
-        Gemini is told the size before the file is here to be read: it is told a larger one, and
-        the file that goes is made as long (:func:`padded`).
+        Gemini and ChatGPT are told the size before the file is here to be read, and refuse another
+        one: they are told a larger one, and the file that goes is made as long (:func:`padded`).
+
+        Args:
+            req: Any request of a chat app.
+            most: The longest file that is read: a longer one goes as it is.
 
         Returns:
-            The headers the request goes with instead of its own.
+            What the request says instead, or None when it stays.
         """
         found = announced(req)
         if found is None:
-            return {}
+            return None
         size, name = found
         self.names[size] = name
         for held in (self.names, self.promised):
             while len(held) > _SMALL:
                 del held[next(iter(held))]
         kind = documents.extension(name)
-        if not req.header(_SIZE_HEADER) or not (room := _room(kind, size)):
+        ours = req.host in _CHATGPT and req.path.endswith("/files")
+        room = _room(kind, size) if size <= most else 0
+        if not (req.header(_SIZE_HEADER) or ours) or not room:
             self.promised.pop(size, None)
-            return {}
+            return None
         self.promised[size] = size + room
-        return {_SIZE_HEADER: str(size + room)}
+        if not ours:
+            return Rewrite(req.body, {_SIZE_HEADER: str(size + room)})
+        body = json.loads(req.body)
+        body[next(k for k in _SIZES if type(body.get(k)) is int)] = size + room
+        return Rewrite(dumped(body))
 
 
 def announced(req: Request) -> tuple[int, str] | None:
@@ -291,7 +304,13 @@ def padded(data: bytes, size: int) -> bytes:
     if data[:4] == b"PK\x03\x04" and missing:
         out = io.BytesIO(data)
         with zipfile.ZipFile(out, "a") as z:
-            z.comment = b" " * (missing + len(z.comment))
+            comment = min(missing, 0xFFFF - len(z.comment))
+            if more := missing - comment:
+                # A comment is not that long: the rest goes before the list of what is inside.
+                out.seek(z.start_dir)
+                out.write(b" " * more)
+                z.start_dir += more
+            z.comment = b" " * (comment + len(z.comment))
         data = out.getvalue()
         if len(data) != size:
             raise ValueError("an archive that cannot be made longer")
@@ -323,6 +342,26 @@ def find(req: Request, told: Announced | None = None) -> Upload | None:
     return None
 
 
+def too_long(req: Request, length: int, told: Announced) -> File | None:
+    """The file of a request that is too long to be read.
+
+    Args:
+        req: The request, without its body.
+        length: How long that is.
+        told: What the requests before said of it.
+
+    Returns:
+        It, with no data, or None when the request may hold something else too.
+    """
+    kind = req.header("content-type").lower()
+    if not _alone(req, kind):
+        return None
+    name = _said(req.header("content-disposition")) or told.names.get(length, "")
+    # The site tries again by itself: the same address is the same file.
+    session = f"{req.host}{req.path}?{req.header('x-goog-upload-offset')} {length}"
+    return File(name, b"", False, kind_of(kind), session, long_for=length)
+
+
 def _alone(req: Request, kind: str) -> bool:
     if "upload" in req.header("x-goog-upload-command").lower():
         return True
@@ -346,7 +385,8 @@ def _body(req: Request, kind: str, told: Announced) -> Upload:
     before = int(offset) if offset.isdigit() else 0
     total = before + len(req.body)
     name = _said(req.header("content-disposition")) or told.names.get(total, "")
-    promised = told.promised.get(total, 0) if "finalize" in command else 0
+    ends = "finalize" in command or (req.host.endswith(STORAGE) and not piece)
+    promised = told.promised.get(total, 0) if ends else 0
     file = File(name, req.body, not piece, kind_of(kind))
     if piece and (parts.get("upload_id") or req.host.endswith(STORAGE)):
         # Only an address of its own tells a file from the next one.

@@ -759,6 +759,20 @@ class ProxyService:
         self.refused("too_large", adapter.name)
         return adapter.failed(req, self.texts(None).get("too_large", mb=self.max_body // 1048576))
 
+    async def too_long(self, req: Request, adapter: Adapter, length: int) -> Answer | None:
+        """Decide on a request that says it is longer than what is read, before it arrives.
+
+        Args:
+            req: The request, without its body.
+            adapter: Its adapter.
+            length: How long its body is.
+
+        Returns:
+            The refusal, or None when it goes unread: here never.
+        """
+        log.info("proxy_request_too_long", extra={"adapter": adapter.name, "length": length})
+        return self.too_large(adapter, req)
+
     async def decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         """Check a request an adapter handles.
 

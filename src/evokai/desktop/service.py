@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import secrets as random
 import time
 from dataclasses import dataclass, field, replace
@@ -137,6 +138,7 @@ class Desktop:
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _pac: str = NOTHING
+    _run: str = field(default_factory=lambda: secrets.token_hex(8))
     _networked: bool = False
     """Whether the computer's network settings are Evokai's."""
     _key: str = ""
@@ -540,8 +542,10 @@ class Desktop:
             self._pac = catalogue.pac(
                 read, address, services=blocks.domains, refuser=self.others.refuser.address
             )
-            # With its content the address changes, and the apps read the PAC again.
-            version = hashlib.sha256(self._pac.encode()).hexdigest()[:8]
+            # With its content the address changes, and the apps read the PAC again. So it does at
+            # every start: an app that found nobody here, while the service was down, would go on
+            # without it for hours.
+            version = hashlib.sha256(f"{self._run}{self._pac}".encode()).hexdigest()[:8]
             self._networked = True
             try:
                 await asyncio.to_thread(network.set, f"{self.base}{system.PATH_MARK}?v={version}")

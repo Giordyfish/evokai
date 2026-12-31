@@ -560,9 +560,38 @@ class OnePerson(ProxyService):
         upload = await asyncio.to_thread(uploads.find, req, self.announced)
         if upload is None:
             return req, None
+        files = await self._chosen(req, adapter, upload)
+        if isinstance(files, Answer):
+            return Decision(files, adapter=adapter.name)
+        if files is None and not upload.size:
+            return req, None
+        files = upload.files if files is None else files
+        if upload.size:
+            try:
+                files = [replace(files[0], data=uploads.padded(files[0].data, upload.size))]
+            except ValueError:
+                log.warning("file_longer_than_said", extra={"adapter": adapter.name})
+                said = self.texts(None).get("unread_content", contact="")
+                return Decision(adapter.failed(req, said), adapter=adapter.name)
+        if upload.only:
+            if all(new is old for new, old in zip(files, upload.files, strict=True)):
+                return Decision(None, adapter=adapter.name)
+            body = await asyncio.to_thread(upload.write, files)
+            return Decision(Rewrite(body), adapter=adapter.name)
+        body, back = await asyncio.to_thread(upload.without, files)
+        return replace(req, body=body, _json=None, _parsed=False), back
+
+    async def _chosen(
+        self, req: Request, adapter: Adapter, upload: uploads.Upload, length: int = 0
+    ) -> list[uploads.File] | Answer | None:
+        """What goes of the files of a request.
+
+        Returns:
+            Them, the refusal when one must not go, or None when no policy is about them.
+        """
         who = await self._who(None, None)
         if who.gw is None or who.person is None:
-            return req, None
+            return None
         provider, surface = _place(req.host)
         checker = chat_files.Checker(
             self.gws,
@@ -582,45 +611,57 @@ class OnePerson(ProxyService):
             self.gws._later(self.svc.guard.store_events(checker.events))
         if checker.values:
             self.hid_file.add(_site(req.host))
-        if files is None:
-            control = checker.stopped or "input.unread"
-            self.refused(control, adapter.name)
-            self.gws._later(
-                self.gws._record(
-                    who.gw,
-                    who.person,
-                    provider,
-                    "",
-                    "blocked",
-                    403,
-                    len(req.body),
-                    time.monotonic(),
-                    control=control,
-                    surface=surface,
-                )
+        if files is not None:
+            return files
+        control = checker.stopped or "input.unread"
+        self.refused(control, adapter.name)
+        self.gws._later(
+            self.gws._record(
+                who.gw,
+                who.person,
+                provider,
+                "",
+                "blocked",
+                403,
+                length or len(req.body),
+                time.monotonic(),
+                control=control,
+                surface=surface,
             )
-            said = self.texts(who.gw).get("cancelled")
-            return Decision(adapter.failed(req, said), adapter=adapter.name)
-        if upload.size:
-            try:
-                files = [replace(files[0], data=uploads.padded(files[0].data, upload.size))]
-            except ValueError:
-                said = self.texts(who.gw).get("unread_content", contact="")
-                return Decision(adapter.failed(req, said), adapter=adapter.name)
-        if upload.only:
-            if all(new is old for new, old in zip(files, upload.files, strict=True)):
-                return Decision(None, adapter=adapter.name)
-            body = await asyncio.to_thread(upload.write, files)
-            return Decision(Rewrite(body), adapter=adapter.name)
-        body, back = await asyncio.to_thread(upload.without, files)
-        return replace(req, body=body, _json=None, _parsed=False), back
+        )
+        return adapter.failed(req, self.texts(who.gw).get("cancelled"))
+
+    async def too_long(self, req: Request, adapter: Adapter, length: int) -> Answer | None:
+        """A file too long to be read goes only with the person's yes; anything else does not.
+
+        Args:
+            req: The request, without its body.
+            adapter: Its adapter.
+            length: How long its body is.
+
+        Returns:
+            The refusal, or None when it goes as it is.
+        """
+        file = None
+        if adapter.mask or adapter.hides in CHAT_FORMATS:
+            file = uploads.too_long(req, length, self.announced)
+            if file is None and chat_files.takes(req.method, req.path):
+                # The form of an upload: its name is inside, and is not read either.
+                file = uploads.File("", b"", False, session=secrets.token_hex(8), long_for=length)
+        if file is None:
+            return self.too_large(adapter, req)
+        upload = uploads.Upload([file], lambda _: b"")
+        chosen = await self._at_home(self._chosen(req, adapter, upload, length))
+        return chosen if isinstance(chosen, Answer) else None
 
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         # A coding tool's requests repeat the whole conversation: the gateway reads their files.
         chat = adapter.mask or adapter.hides in CHAT_FORMATS
         if unreadable or not chat:
             return await self._message(req, adapter, unreadable)
-        headers = self.announced.note(req)
+        said = self.announced.note(req, self.max_body)
+        if said is not None:
+            req = replace(req, body=said.body, _json=None, _parsed=False)
         told = await self._files(req, adapter)
         if isinstance(told, Decision):
             return told
@@ -636,9 +677,9 @@ class OnePerson(ProxyService):
                 said = self.texts(None).get("unread_content", contact="")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
             decision.verdict = replace(now, body=body)
-        if headers and not isinstance(decision.verdict, Answer):
-            now = decision.verdict or Rewrite(req.body)
-            decision.verdict = replace(now, headers={**now.headers, **headers})
+        if said is not None and not isinstance(decision.verdict, Answer):
+            now = decision.verdict or said
+            decision.verdict = replace(now, headers={**now.headers, **said.headers})
         return decision
 
     @staticmethod
