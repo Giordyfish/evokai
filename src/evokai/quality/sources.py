@@ -41,7 +41,7 @@ from evokai.llm.policy import agent_settings, enforce_settings, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.observability.logging import error_class
 from evokai.quality import questions
-from evokai.quality.judge import Evidence, Report, check
+from evokai.quality.judge import MAX_NOTE, Evidence, Report, check
 from evokai.sessions.limits import cap_state
 
 if TYPE_CHECKING:
@@ -66,8 +66,6 @@ HISTORY_MESSAGES = 60
 CHECKED = "checked"
 NOT_CHECKED = "not_checked"
 PENDING = "pending"
-ENDINGS = frozenset({"end_turn", "max_tokens", "max_steps", "ask"})
-"""How a turn ends when it gave an answer."""
 
 
 @dataclass
@@ -168,7 +166,7 @@ class SourceChecks:
             and not inp.evaluation
             and run.searches
             and run.status == "done"
-            and run.reason in ENDINGS
+            and run.reason in questions.ENDINGS
             and run.answer.strip()
         )
 
@@ -370,7 +368,10 @@ class SourceChecks:
             {
                 "text": mask.for_storage([], x.text)[1] if job.kept else "",
                 "why": x.why,
-                "note": mask.for_storage([], self._clean(job, x.note))[1] if job.kept else "",
+                # Masked whole, then cut: an address across the cut would not be recognised.
+                "note": mask.for_storage([], self._clean(job, x.note))[1][:MAX_NOTE]
+                if job.kept
+                else "",
                 "source": x.source,
             }
             for x in report.unsupported
@@ -385,7 +386,7 @@ class SourceChecks:
         if job.show and job.kept and job.message_id:
             stored = [{k: i[k] for k in ("text", "why", "source")} for i in items]
             event = {"type": "source_check", "status": status, "sentences": stored}
-        await e.store.quality.add_check(
+        kept = await e.store.quality.add_check(
             job.who,
             job.message_id,
             event,
@@ -404,6 +405,8 @@ class SourceChecks:
             model=bare(model) if model else "",
             latency_ms=ms,
         )
+        if not kept:  # the conversation was deleted, or the answer replaced, meanwhile
+            return
         if report.unsupported and job.kept and job.session_id and questions.enabled(job.app):
             e.questions.note(
                 "unsupported",

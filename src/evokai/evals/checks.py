@@ -21,8 +21,11 @@ from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_valid
 
 from evokai.core import schemas
 from evokai.core.util import utcnow
+from evokai.guard import pii
 from evokai.quality.judge import Ask, Evidence
 from evokai.quality.judge import check as judged
+
+MAX_DETAIL = 500
 
 
 class Contains(BaseModel):
@@ -215,10 +218,22 @@ async def supported(
     report = await judged(answer, sources, ask, today=utcnow().date().isoformat())
     if len(report.unsupported) > check.allow:
         found = "; ".join(f"{x.text} ({x.why})" for x in report.unsupported)
-        return "failed", found[:500]
+        return "failed", shortened(found)
     if report.count("unchecked"):
         return "skipped", f"{report.count('unchecked')} of {report.claims} sentences not checked"
     return "passed", ""
+
+
+def shortened(text: str) -> str:
+    """A text as it is kept with an outcome: at most 500 characters.
+
+    One to cut is masked first: an address across the cut would no longer be recognised by who
+    masks it later.
+
+    Returns:
+        The text.
+    """
+    return text if len(text) <= MAX_DETAIL else pii.mask(text)[:MAX_DETAIL]
 
 
 def check_spec(check: Check) -> dict[str, Any]:
@@ -342,13 +357,13 @@ async def run_checks(
                         detail = f"the judge did not answer ({type(e).__name__})"
                     if verdict is not None and check.scale is None:
                         outcome = "passed" if verdict.passed else "failed"
-                        detail = verdict.reason[:500]
+                        detail = shortened(verdict.reason)
                     elif verdict is not None and verdict.score is None:
                         outcome, detail = "skipped", "the judge gave no score"
                     elif verdict is not None and verdict.score is not None:
                         score = verdict.score
                         outcome = "passed" if score >= check.threshold() else "failed"
-                        detail = verdict.reason[:500]
+                        detail = shortened(verdict.reason)
         item: dict[str, Any] = {"check": spec, "outcome": outcome, "detail": detail}
         if score is not None:
             item["score"] = score

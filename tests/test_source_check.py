@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -13,7 +14,7 @@ import sqlalchemy as sa
 from evokai.agents.definitions import AgentDef
 from evokai.db import models as m
 from evokai.db.repositories import Who
-from evokai.evals.checks import parse_checks, run_checks
+from evokai.evals.checks import parse_checks, run_checks, shortened
 from evokai.knowledge.tool import TOOL_NAME
 from evokai.quality import judge
 from evokai.quality.claims import claims_of, facts_of, missing_fact, quoted, turned_around
@@ -370,3 +371,44 @@ async def test_an_eval_compares_the_answer_with_what_the_tools_returned(
 def test_agents_saved_before_keep_their_version() -> None:
     old = AgentDef(name="a", model="x", instructions="y")
     assert "source_check" not in old.content()
+
+
+async def test_the_judges_reason_is_masked_before_it_is_cut(env: Env) -> None:
+    await _base(env)
+    await _ready(env, "reclami.md", NOTE)
+    await _agent(env)
+    r = await env.client.put(
+        "/agent/v1/admin/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    reason = "nessuna fonte " + "x" * 280 + " " + "@".join(("lettrice", "example.com"))
+    row = {"n": 3, "verdict": "unsupported", "reason": reason}
+    await _ask(env, [json.dumps({"sentences": [row]})])
+    notes = [i["note"] for i in (await _rows(env))[0].items or []]
+    note = next(n for n in notes if n)
+    assert note.startswith("nessuna fonte") and len(note) <= 300 and "lettrice" not in note
+
+
+async def test_an_answer_replaced_meanwhile_leaves_nothing(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _base(env)
+    await _ready(env, "reclami.md", NOTE)
+    await _agent(env)
+    r = await env.client.patch(
+        "/agent/v1/admin/application", json={"unanswered_questions": True}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+
+    monkeypatch.setattr(env.svc.store.quality, "add_check", AsyncMock(return_value=False))
+    noted: list[str] = []
+    monkeypatch.setattr(env.svc.engine.questions, "note", lambda signal, **_: noted.append(signal))
+    await _ask(env, [VERDICT])
+    assert noted == []
+
+
+def test_a_long_outcome_is_not_cut_across_an_address() -> None:
+    address = "@".join(("lettrice", "example.com"))
+    text = "x" * 495 + " " + address
+    assert shortened(text).startswith("x" * 495) and "lett" not in shortened(text)
+    assert shortened(address) == address  # whole, as the developer's own test data

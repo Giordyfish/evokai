@@ -174,7 +174,7 @@ def _decided(
     item = Item(claim.text, "unchecked")
     if row is None:
         return item
-    item.note = str(row.get("reason") or "")[:MAX_NOTE]
+    item.note = str(row.get("reason") or "")
     verdict, quote = row.get("verdict"), str(row.get("quote") or "")
     where = next((e for e, text in seen if quote and quoted(quote, text)), None)
     if verdict == "supported" and where is not None:

@@ -47,6 +47,8 @@ log = logging.getLogger("evokai.quality")
 
 SETTING = "unanswered_questions"
 SIGNALS = ("no_match", "weak_match", "unsupported", "thumbs_down")
+ENDINGS = frozenset({"end_turn", "max_tokens", "max_steps", "ask"})
+"""How a turn ends when it gave an answer."""
 MAX_QUESTION = 500
 MAX_COMPARED = 2_000
 """The latest questions of the application a new one is compared with."""
@@ -234,7 +236,9 @@ class Questions:
         """After a turn: keep its question when the knowledge bases did not answer it."""
         if inp.evaluation or run.storage != "evokai" or not enabled(run.app):
             return
-        signal = signal_of(run.searches, run.answer) if run.status == "done" else None
+        # A turn that waits for a confirmation, or stopped at a cap, has not answered yet.
+        answered = run.status == "done" and run.reason in ENDINGS
+        signal = signal_of(run.searches, run.answer) if answered else None
         if signal is None:
             return
         self.note(
@@ -313,12 +317,11 @@ class Questions:
             )
 
     async def _masked(self, guard: TurnGuard, text: str) -> str | None:
-        text = secrets.redact(
-            " ".join(text.split())[:MAX_QUESTION], known=self.engine.guard.known_secrets
-        )
+        text = secrets.redact(" ".join(text.split()), known=self.engine.guard.known_secrets)
         masked = await guard.masked_transcript(text)
         await guard.flush()
-        return masked
+        # Cut last: an address across the cut would no longer be recognised.
+        return masked[:MAX_QUESTION] if masked is not None else None
 
     async def _embed(
         self,

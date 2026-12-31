@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 
 from evokai import privacy
+from evokai.core import modules
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
@@ -389,3 +390,46 @@ async def test_versions_say_how_many_sentences_had_no_source(env: Env) -> None:
     r = await env.client.get("/agent/v1/admin/agents/esperto/version-stats", headers=_adm(env))
     now = next(x for x in r.json()["items"] if x["active"])
     assert (now["sourceChecks"], now["unsupportedRate"]) == (1, 100.0)
+
+
+async def test_an_address_across_the_cut_is_masked_first(env: Env) -> None:
+    await _base(env)
+    await _agent(env)
+    await _on(env)
+    text = "Fate consegne in montagna? " + "x" * 464 + " " + ADDRESS
+    assert text.index(ADDRESS) < 500 < text.index(ADDRESS) + len(ADDRESS)
+    await _ask(env, text, text)
+    async with env.svc.db.session() as s:
+        row = (await s.execute(sa.select(m.UnansweredQuestion))).scalar_one()
+    for kept in (row.question, row.subject_text):
+        assert kept.startswith("Fate consegne") and len(kept) <= 500 and "lettrice" not in kept
+
+
+async def test_a_turn_waiting_for_a_confirmation_is_not_unanswered(env: Env) -> None:
+    await _base(env)
+    await _agent(env, mcp_servers=["app"])
+    await _on(env)
+    env.script.add(
+        "function:primary",
+        [Tool(TOOL_NAME, {"query": "rimborso ordini"})],
+        [Tool("order_refund", {"period": "2026-10", "reason": "damaged"})],
+    )
+    token = (await env.token(agent="esperto"))["token"]
+    events = await env.chat(token, text="Puoi rimborsare gli ordini di ottobre?")
+    assert next(e for e in events if e["type"] == "done")["reason"] == "confirm"
+    await env.svc.engine.questions.settle()
+    assert (await _list(env)).json()["items"] == []
+
+
+async def test_old_questions_go_while_the_applications_module_is_off(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _base(env)
+    await _agent(env)
+    await _on(env)
+    await _ask(env, "Fate consegne in montagna?", "consegne montagna")
+    await env.svc.store.applications.update(env.app_id, conversation_ttl_days=30)
+    monkeypatch.setattr(modules, "visible", lambda _: False)
+    quality = env.svc.store.quality
+    assert await quality.purge(utcnow() + timedelta(days=29)) == 0
+    assert await quality.purge(utcnow() + timedelta(days=31)) == 1
