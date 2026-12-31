@@ -33,6 +33,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -135,8 +136,10 @@ _CONVERSATIONS = {
 
 
 _CLAUDE_TALK = re.compile(r"^/api/organizations/[^/]+/chat_conversations/([^/]+)/completion$")
-_talk: contextvars.ContextVar[str] = contextvars.ContextVar("evokai_talk", default="")
-"""The conversation of the message being read, where its address names it."""
+_talk: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
+    "evokai_talk", default=("", "")
+)
+"""The site of the message being read, and its conversation where the address names it."""
 
 
 def conversation(host: str, path: str) -> bool:
@@ -311,8 +314,8 @@ class OnePerson(ProxyService):
         """The names of the files the next requests send."""
         self.repeated: dict[str, frozenset[str]] = {}
         """What the person said of the files inside messages (``Checker.decided``)."""
-        self.hid_file = False
-        """A file went with something hidden, and the AI was not told yet."""
+        self.hid_file: set[str] = set()
+        """The sites a file went to with something hidden, whose AI was not told yet."""
         self.explained: dict[str, None] = {}
         """The conversations whose AI knows what a placeholder is."""
         self.turns = Turns(self.values, self._shown)
@@ -543,21 +546,22 @@ class OnePerson(ProxyService):
         """
         return await self._at_home(super().stream(head, adapter))
 
-    async def _files(self, req: Request, adapter: Adapter) -> Request | Decision:
+    async def _files(
+        self, req: Request, adapter: Adapter
+    ) -> tuple[Request, Callable[[bytes], bytes] | None] | Decision:
         """The files a request sends: each is hidden, or the person says what to do with it.
 
         Returns:
-            The request with the files that go, or the decision when nothing is left to read.
+            The decision when nothing is left to read. Otherwise the request without its files,
+            and what puts those that go back in it (None when it has none).
         """
         upload = await asyncio.to_thread(uploads.find, req, self.announced)
         if upload is None:
-            return req
+            return req, None
         who = await self._who(None, None)
         if who.gw is None or who.person is None:
-            return req
+            return req, None
         provider, surface = _place(req.host)
-        # A message, with the files of the ones before; any other request only gives a file.
-        talks = not upload.only and not chat_files.takes(req.method, req.path)
         checker = chat_files.Checker(
             self.gws,
             who.gw,
@@ -568,13 +572,31 @@ class OnePerson(ProxyService):
             surface,
             self.values.remember,
             self.repeated,
-            repeats=talks,
+            # A message has the files of the ones before too.
+            repeats=not upload.only and not chat_files.takes(req.method, req.path),
         )
         files = await checker.files(upload)
         if checker.events:
             self.gws._later(self.svc.guard.store_events(checker.events))
-        self.hid_file = self.hid_file or bool(checker.values)
+        if checker.values:
+            self.hid_file.add(_site(req.host))
         if files is None:
+            control = checker.stopped or "input.unread"
+            self.refused(control, adapter.name)
+            self.gws._later(
+                self.gws._record(
+                    who.gw,
+                    who.person,
+                    provider,
+                    "",
+                    "blocked",
+                    403,
+                    len(req.body),
+                    time.monotonic(),
+                    control=control,
+                    surface=surface,
+                )
+            )
             said = self.texts(who.gw).get("cancelled")
             return Decision(adapter.failed(req, said), adapter=adapter.name)
         if upload.size:
@@ -583,15 +605,13 @@ class OnePerson(ProxyService):
             except ValueError:
                 said = self.texts(who.gw).get("unread_content", contact="")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
-        if all(new is old for new, old in zip(files, upload.files, strict=True)):
-            new = req
-        else:
+        if upload.only:
+            if all(new is old for new, old in zip(files, upload.files, strict=True)):
+                return Decision(None, adapter=adapter.name)
             body = await asyncio.to_thread(upload.write, files)
-            new = replace(req, body=body, _json=None, _parsed=False)
-        if not talks:
-            verdict = None if new is req else Rewrite(new.body)
-            return Decision(verdict, adapter=adapter.name)
-        return new
+            return Decision(Rewrite(body), adapter=adapter.name)
+        body, back = await asyncio.to_thread(upload.without, files)
+        return replace(req, body=body, _json=None, _parsed=False), back
 
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         # A coding tool's requests repeat the whole conversation: the gateway reads their files.
@@ -602,9 +622,11 @@ class OnePerson(ProxyService):
         told = await self._files(req, adapter)
         if isinstance(told, Decision):
             return told
-        decision = await self._message(told, adapter)
-        if told is not req and decision.verdict is None:
-            decision.verdict = Rewrite(told.body)
+        rest, back = told
+        decision = await self._message(rest, adapter)
+        if back is not None and not isinstance(decision.verdict, Answer):
+            now = decision.verdict or Rewrite(rest.body)
+            decision.verdict = replace(now, body=await asyncio.to_thread(back, now.body))
         if headers and not isinstance(decision.verdict, Answer):
             now = decision.verdict or Rewrite(req.body)
             decision.verdict = replace(now, headers={**now.headers, **headers})
@@ -612,7 +634,7 @@ class OnePerson(ProxyService):
 
     async def _message(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         named = _CLAUDE_TALK.match(req.path) if req.host == "claude.ai" else None
-        _talk.set(named[1] if named else "")
+        _talk.set((_site(req.host), named[1] if named else ""))
         decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
         if adapter.hides == chat_formats.CHATGPT and conversation(req.host, req.path):
@@ -661,7 +683,8 @@ class OnePerson(ProxyService):
         """
         if found.count or not isinstance(found.data, dict):
             return masked
-        files, talk = self.hid_file, _talk.get() or str(found.data.get("conversation_id") or "")
+        site, talk = _talk.get()
+        files, talk = site in self.hid_file, talk or str(found.data.get("conversation_id") or "")
         if not files and (masked is None or not masked.values):
             return masked
         if talk and talk in self.explained:
@@ -671,12 +694,12 @@ class OnePerson(ProxyService):
             return masked
         holder, key = at
         holder[key] = f"{holder[key]}\n\n{marks.NOTE}"
-        self.hid_file = False
+        self.hid_file.discard(site)
         if talk:
             self.explained[talk] = None
             while len(self.explained) > MAX_UNSENT:
                 del self.explained[next(iter(self.explained))]
-        body = json.dumps(found.data, ensure_ascii=False, separators=(",", ":")).encode()
+        body = uploads.dumped(found.data)
         return replace(masked, body=body) if masked else masking.Masked(body, {}, {})
 
     async def _covered(self, found: Inspection, checked: checks.Checked) -> str | None:
@@ -855,6 +878,10 @@ def _message_of(kind: str, data: dict[str, Any], *, files: bool) -> tuple[Any, A
         return texts, max(hidden, key=lambda i: len(texts[i]))
     said = [i for i, t in enumerate(texts) if len(t.split()) > 1 and not t.startswith("Mozilla/")]
     return (texts, said[0]) if files and len(said) == 1 else None
+
+
+def _site(host: str) -> str:
+    return "/".join(_place(host))
 
 
 def _place(host: str) -> tuple[str, str]:

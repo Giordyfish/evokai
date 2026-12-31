@@ -13,8 +13,10 @@ done.
 from __future__ import annotations
 
 import ctypes
+import html
 import io
 import re
+import threading
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -30,13 +32,16 @@ from pypdf.generic import (
     DictionaryObject,
     IndirectObject,
     NameObject,
+    StreamObject,
     TextStringObject,
 )
 
 from evokai.guard import pdf_forms
-from evokai.guard.texts import Document, Unreadable, operations, removed, spread
+from evokai.guard.texts import Document, Unreadable, Values, operations, removed, spread
 
 MAX_PAGES = 2000
+_ONE = threading.Lock()
+"""PDFium works on one document at a time: two threads in it end the program."""
 _WORDS = frozenset(
     "/Author /Title /Subject /Keywords /Contents /RC /V /DV /TU /URI /Alt /ActualText /E /T /F /UF "
     "/Desc /Name /Reason /Location /ContactInfo".split()
@@ -70,19 +75,24 @@ class _Page:
         return "".join(p.text for p in self.pieces)
 
 
-def rewrite(data: bytes, change: Callable[[list[str]], list[str]]) -> Document:
+def rewrite(
+    data: bytes, change: Callable[[list[str]], list[str]], values: Values | None = None
+) -> Document:
     """Change the texts of a PDF.
 
     Args:
         data: The file.
         change: What to do with its texts.
+        values: What the change puts or takes, placeholder to value, when it is known.
 
     Returns:
         The document.
-
-    Raises:
-        ValueError: ``change`` gave back more or fewer texts.
     """
+    with _ONE:
+        return _rewritten(data, change, values or {})
+
+
+def _rewritten(data: bytes, change: Callable[[list[str]], list[str]], values: Values) -> Document:
     open_ = _flat(data)
     texts, count, unread = _texts(open_)
     new = change(list(texts))
@@ -91,10 +101,10 @@ def rewrite(data: bytes, change: Callable[[list[str]], list[str]]) -> Document:
     if new == texts:
         return Document(data, texts, unread)
     try:
-        done = _changed(open_, texts, new, count, own=True)
+        done = _changed(open_, texts, new, count, values, own=True)
     except Unreadable:
         # A font can have letters and not say which they are: then the whole piece changes.
-        done = _changed(open_, texts, new, count, own=False)
+        done = _changed(open_, texts, new, count, values, own=False)
     return Document(done, texts, unread)
 
 
@@ -128,13 +138,15 @@ def _texts(data: bytes) -> tuple[list[str], int, Counter[str]]:
     return pages + _beside(_reader(data), unread), len(pages), unread
 
 
-def _changed(data: bytes, texts: list[str], new: list[str], pages: int, *, own: bool) -> bytes:
+def _changed(
+    data: bytes, texts: list[str], new: list[str], pages: int, values: Values, *, own: bool
+) -> bytes:
     pdf = _open(data)
     try:
         for i in range(pages):
             if texts[i] != new[i]:
                 page = pdf[i]
-                _write(pdf, page, _read(page, Counter()), new[i], own)
+                _write(pdf, page, _read(page, Counter()), new[i], values, own)
         out = io.BytesIO()
         pdf.save(out, flags=raw.FPDF_NO_INCREMENTAL | raw.FPDF_REMOVE_SECURITY)
     except pdfium.PdfiumError as e:
@@ -142,7 +154,7 @@ def _changed(data: bytes, texts: list[str], new: list[str], pages: int, *, own: 
     finally:
         pdf.close()
     done = _said(out.getvalue(), dict(zip(texts[pages:], new[pages:], strict=True)))
-    _check(done, texts, new, pages)
+    _check(done, texts, new, pages, values)
     return done
 
 
@@ -221,8 +233,8 @@ def _between(a: _Piece, b: _Piece) -> str:
     return " " if gap > 0.15 * height else ""
 
 
-def _write(pdf: Any, page: Any, read: _Page, new: str, own: bool) -> None:
-    texts = spread([p.text for p in read.pieces], new)
+def _write(pdf: Any, page: Any, read: _Page, new: str, values: Values, own: bool) -> None:
+    texts = spread([p.text for p in read.pieces], new, values)
     at = {_address(raw.FPDFPage_GetObject(page.raw, i)): i for i in range(_count(page))}
     # From the last, so that the places of those before stay good.
     for i in range(len(texts) - 1, -1, -1):
@@ -237,7 +249,15 @@ def _write(pdf: Any, page: Any, read: _Page, new: str, own: bool) -> None:
         if place is None:
             raise Unreadable("layout")
         if text.strip():
-            _draw(pdf, page, piece, text, _room(read, texts, i, page.get_width()), place, own)
+            _draw(
+                pdf,
+                page,
+                piece,
+                text,
+                _room(read, texts, i, page.get_width()),
+                place,
+                values if own else None,
+            )
         page.remove_obj(piece.object)
         piece.object.close()
     page.gen_content()
@@ -274,15 +294,17 @@ def _room(read: _Page, texts: list[str], i: int, width: float) -> tuple[float, f
     return min(end, max(limit, piece.right)), limit
 
 
-def _runs(old: str, new: str, own: bool) -> list[tuple[str, bool]]:
+def _runs(old: str, new: str, values: Values | None) -> list[tuple[str, bool]]:
     """A new text in parts: those of the old one, whose letters the PDF has, and the others.
 
     Returns:
         Each part, and whether the font of the old text can write it.
     """
-    if not own:
+    if values is None:
         return [(new, False)]
-    return [(new[c:d], kind == "equal") for kind, _, _, c, d in operations(old, new) if c < d]
+    return [
+        (new[c:d], kind == "equal") for kind, _, _, c, d in operations(old, new, values) if c < d
+    ]
 
 
 def _draw(
@@ -292,7 +314,7 @@ def _draw(
     text: str,
     room: tuple[float, float],
     place: int,
-    own: bool,
+    own: Values | None,
 ) -> None:
     """Write a text in the place of another.
 
@@ -421,12 +443,29 @@ def _word(value: Any) -> str | None:
     return None
 
 
+def _facts(metadata: Any) -> list[str]:
+    """The words of a file's XML about itself: the author, the title, the programs.
+
+    Returns:
+        Them.
+    """
+    found = metadata.get_object()
+    if not isinstance(found, StreamObject):
+        return []
+    text = found.get_data().decode("utf-8", "replace")
+    said = [*re.findall(r">([^<>]+)<", text), *re.findall(r"=\s*[\"']([^\"'<>]+)[\"']", text)]
+    return [html.unescape(w).strip() for w in said if w.strip()]
+
+
 def _beside(reader: pypdf.PdfReader, unread: Counter[str]) -> list[str]:
     texts: dict[str, None] = {}
     try:
         for holder in _holders(reader.trailer):
-            if holder.get("/Type") == "/EmbeddedFile":
+            if "/EF" in holder or "/XFA" in holder:
                 unread["file"] += 1
+            if "/Metadata" in holder:
+                # Taken out as soon as anything changes: see _said.
+                texts |= dict.fromkeys(_facts(holder["/Metadata"]))
             for key, value in holder.items():
                 word = _word(value) if key in _WORDS else None
                 if word and word.strip():
@@ -462,7 +501,7 @@ def _said(data: bytes, said: dict[str, str]) -> bytes:
     return out.getvalue()
 
 
-def _check(data: bytes, old: list[str], new: list[str], pages: int) -> None:
+def _check(data: bytes, old: list[str], new: list[str], pages: int, values: Values) -> None:
     """Read the new file: what was taken away is not in it, and nothing else is missing.
 
     Raises:
@@ -480,6 +519,6 @@ def _check(data: bytes, old: list[str], new: list[str], pages: int) -> None:
             raise Unreadable("layout")
     everything = bare("\n".join(now))
     expected = bare("\n".join(new))
-    gone = {bare(w) for a, b in zip(old, new, strict=True) if a != b for w in removed(a, b)}
+    gone = {bare(w) for a, b in zip(old, new, strict=True) if a != b for w in removed(a, b, values)}
     if any(w and everything.count(w) > expected.count(w) for w in gone):
         raise Unreadable("layout")

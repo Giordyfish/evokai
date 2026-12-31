@@ -1055,7 +1055,16 @@ class GatewayService:
         read, limited = body, False
         done: set[int] = set()
         if self.files is not None and kind in masking.FORMATS and isinstance(body, dict):
-            asks = InRequest(gw, person, policy, tool, provider, surface or "", count)
+            asks = InRequest(
+                gw,
+                person,
+                policy,
+                tool,
+                provider,
+                surface or "",
+                count,
+                turn=turn or checks.turn_of(view),
+            )
             if done := await self.files(asks, body, kind):
                 read = pictures.without(body, done)
                 out.changed = asks.changed

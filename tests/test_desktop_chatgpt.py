@@ -623,7 +623,7 @@ async def test_a_visitor_without_an_account(
     kind = "application/vnd.openai.conversation-source+ndjson; charset=utf-8"
 
     def answer(body: bytes) -> Response:
-        said = parse_qs(body.decode())["prompt"][0]
+        said = marks.without_note(parse_qs(body.decode())["prompt"][0])
         return Response(guest_lines(said[:4], said), media_type=kind)
 
     pc.up.answers[path] = answer
@@ -634,7 +634,7 @@ async def test_a_visitor_without_an_account(
         body = urlencode({**form, "prompt": f"Write to {MAIL} & go"})
         r = await app.post(url, content=body, headers=head)
         sent = parse_qs(pc.up.seen[-1].body.decode(), keep_blank_values=True)
-        assert MAIL not in str(sent) and sent["prompt"][0].endswith(" & go")
+        assert MAIL not in str(sent) and sent["prompt"][0].endswith(f" & go\n\n{marks.NOTE}")
         assert {k: v[0] for k, v in sent.items() if k != "prompt"} == form
         drawn = [json.loads(x)["dil"] for x in r.text.splitlines() if '"dil"' in x]
         text = drawn[-1]["constants"]["0"]
@@ -652,7 +652,8 @@ async def test_a_visitor_without_an_account(
         more = {**form, "conversationState": json.dumps(state)}
         await app.post(url, content=urlencode({**more, "prompt": "Thanks"}), headers=head)
         sent = parse_qs(pc.up.seen[-1].body.decode(), keep_blank_values=True)
-        assert MAIL not in str(sent) and "🪄" not in str(sent) and sent["prompt"] == ["Thanks"]
+        assert MAIL not in str(sent) and "🪄" not in str(sent)
+        assert sent["prompt"] == [f"Thanks\n\n{marks.NOTE}"]  # the messages before hold some
         said = json.loads(sent["conversationState"][0])["messages"]
         token = masking.TOKEN.findall(said[0]["content"])[0]
         assert said[0]["content"] == f"Write to {token} & go"

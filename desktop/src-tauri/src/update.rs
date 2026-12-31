@@ -123,7 +123,14 @@ pub async fn install(app: &AppHandle, update: Update) {
                 _ => "the installer stopped".into(),
             };
             let program = app.state::<Program>();
-            program.lock().leaving = false;
+            let again = {
+                let mut inner = program.lock();
+                inner.leaving = false;
+                std::mem::take(&mut inner.again)
+            };
+            if again {
+                crate::window::show(&app); // opened while it was installing
+            }
             crate::program::supervise(app.clone());
             set(app, json!({"state": "available", "version": version, "error": error}));
         }

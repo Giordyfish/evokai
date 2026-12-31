@@ -457,6 +457,8 @@ class EvokaiAddon:
             return
         if usage is not None:
             flow.metadata["evokai_usage"] = usage
+        if (expects := getattr(transform, "expects", None)) is not None:
+            expects(headers.get("content-length", ""), content_type)
         change = None if transform is None else self._changed(flow, transform)
         if transform is not None and transform.may_wait:
             # Nothing can be awaited while an answer streams here: the supervisor reads it whole,

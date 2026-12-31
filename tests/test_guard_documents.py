@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 import zipfile
 from collections.abc import Callable
 from typing import Any
@@ -155,7 +156,7 @@ def test_powerpoint_opens_it() -> None:
         ("a.docx", b"PK\x03\x04" + b"\x00" * 50, "damaged"),
         ("a.txt", b"a\x00b", "binary"),
         ("a.zip", b"PK\x03\x04" + b"\x00" * 50, "archive"),
-        ("a.pages", b"x", "kind"),
+        ("a.pages", b"\x00x", "kind"),
     ],
 )
 def test_what_cannot_be_opened_is_said(name: str, data: bytes, why: str) -> None:
@@ -190,3 +191,74 @@ def test_a_picture_inside_is_said() -> None:
 )
 def test_each_piece_keeps_its_look(old: list[str], new: str, pieces: list[str]) -> None:
     assert spread(old, new) == pieces
+
+
+W = 'xmlns:w="w"'
+
+
+def _zip(parts: dict[str, str]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        for name, body in parts.items():
+            z.writestr(name, body)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        f'<w:d {W}><w:p><w:instrText>HYPERLINK "mailto:{MAIL}"</w:instrText><w:t>x</w:t></w:p></w:d>',
+        f"<w:d {W}><w:p><w:fldSimple w:instr=' HYPERLINK \"mailto:{MAIL}\" '/></w:p></w:d>",
+        f'<s><c r="A1" t="str"><f>HYPERLINK("mailto:{MAIL}","A")</f><v>A</v></c></s>',
+        f'<s><hyperlink ref="A1" display="mailto:{MAIL}"/></s>',
+        f'<w:d {W}><w:sdt><w:alias w:val="{MAIL}"/></w:sdt></w:d>',
+    ],
+)
+def test_a_value_behind_what_is_seen_is_hidden(xml: str) -> None:
+    done = documents.rewrite("a.docx", _zip({"word/document.xml": xml}), hide)
+    body = zipfile.ZipFile(io.BytesIO(done.data)).read("word/document.xml").decode()
+    assert MAIL not in body and "[EMAIL_" in body
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        f"<a><!-- {MAIL} --></a>",
+        f"<!DOCTYPE p [<!ELEMENT p ANY>]><p>{MAIL}</p>",
+    ],
+)
+def test_what_cannot_be_changed_is_never_passed_for_done(xml: str) -> None:
+    with pytest.raises(Unreadable):
+        documents.rewrite("a.docx", _zip({"word/document.xml": xml}), hide)
+
+
+def test_a_part_nobody_knows_is_said() -> None:
+    parts = {
+        "word/document.xml": "<a/>",
+        "word/afchunk1.mht": MAIL,
+        "xl/x/printerSettings1.bin": "",
+    }
+    assert documents.rewrite("a.docx", _zip(parts), list).unread == {"file": 1}
+
+
+def test_code_is_text() -> None:
+    assert MAIL.encode() not in documents.rewrite("a.unknown", f"x = '{MAIL}'".encode(), hide).data
+    assert documents.rewrite("a.md", b"![](data:image/png;base64,AA==)", list).unread == {
+        "image": 1
+    }
+
+
+def test_a_long_text_takes_no_time() -> None:
+    token = "[EMAIL_00000001]"
+    words = " ".join(MAIL if i % 9 == 0 else f"w{i % 30}" for i in range(60_000))
+    xml = f"<w:d {W}><w:p><w:t>{words}</w:t></w:p></w:d>"
+    begun = time.monotonic()
+    data = documents.rewrite(
+        "a.docx",
+        _zip({"word/document.xml": xml}),
+        lambda ts: [t.replace(MAIL, token) for t in ts],
+        {token: MAIL},
+    ).data
+    assert time.monotonic() - begun < 5
+    assert MAIL not in "".join(documents.rewrite("a.docx", data, list).texts)

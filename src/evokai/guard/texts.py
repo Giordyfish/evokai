@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+
+TOKEN = re.compile(r"\[[A-Z][A-Z0-9_]*_[0-9a-f]{4,}\]")
+"""A placeholder."""
+MAX_WORDS = 1_000_000
+"""Words of a text by words of the new one, past which they are not compared."""
+Values = Mapping[str, str]
+"""Placeholder to value: what the change of a text put, or took."""
 
 
 class Unreadable(ValueError):
@@ -26,7 +34,7 @@ class Document:
     ``page`` for a page that is a picture (a scan)."""
 
 
-def spread(old: list[str], new: str) -> list[str]:
+def spread(old: list[str], new: str, values: Values | None = None) -> list[str]:
     """Give each piece of a text its part of the new one, so that its look stays.
 
     A value in bold in the middle of a line is one piece, or several. What replaces it goes where
@@ -35,6 +43,7 @@ def spread(old: list[str], new: str) -> list[str]:
     Args:
         old: The pieces, in order.
         new: The whole new text.
+        values: What changed, when it is known.
 
     Returns:
         As many pieces: together they are the new text.
@@ -47,9 +56,9 @@ def spread(old: list[str], new: str) -> list[str]:
         ends.append(end)
 
     def owner(at: int) -> int:
-        return next((i for i, e in enumerate(ends) if at < e), len(old) - 1)
+        return min(bisect.bisect_right(ends, at), len(old) - 1)
 
-    for kind, a, b, c, d in operations(whole, new):
+    for kind, a, b, c, d in operations(whole, new, values):
         if kind == "equal":
             while a < b:
                 i = owner(a)
@@ -61,7 +70,9 @@ def spread(old: list[str], new: str) -> list[str]:
     return out
 
 
-def operations(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
+def operations(
+    old: str, new: str, values: Values | None = None
+) -> Iterator[tuple[str, int, int, int, int]]:
     """What changes from a text to another, word by word: a value is never cut in letters.
 
     Lines and cells are compared one with the other, when they are as many: what was in a cell
@@ -70,10 +81,14 @@ def operations(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
     Args:
         old: The text before.
         new: The text after.
+        values: What changed, when it is known: then nothing has to be guessed.
 
     Yields:
         As ``SequenceMatcher.get_opcodes``, with places counted in letters.
     """
+    if values and (known := _known(old, new, values)) is not None:
+        yield from known
+        return
     parts = [re.split(r"([\n\t])", t) for t in (old, new)]
     if parts[0][1::2] != parts[1][1::2]:
         parts = [[old], [new]]
@@ -89,8 +104,46 @@ def operations(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
         at_b += len(b)
 
 
+def _known(old: str, new: str, values: Values) -> list[tuple[str, int, int, int, int]] | None:
+    """The changes from a text to another that differ only by placeholders.
+
+    Returns:
+        Them, or None when something else changed too.
+    """
+    found = _walk(old, new, values)
+    if found is not None:
+        return found
+    back = _walk(new, old, values)
+    return back and [(kind, c, d, a, b) for kind, a, b, c, d in back]
+
+
+def _walk(plain: str, marked: str, values: Values) -> list[tuple[str, int, int, int, int]] | None:
+    out: list[tuple[str, int, int, int, int]] = []
+    at = said = 0
+    for m in TOKEN.finditer(marked):
+        value = values.get(m[0])
+        if value is None:
+            continue
+        i = at + m.start() - said
+        if plain.startswith(m[0], i) or not plain.startswith(value, i):
+            continue  # it was there already; anything else is seen below
+        if plain[at:i] != marked[said : m.start()]:
+            return None
+        if at < i:
+            out.append(("equal", at, i, said, m.start()))
+        out.append(("replace", i, i + len(value), m.start(), m.end()))
+        at, said = i + len(value), m.end()
+    if plain[at:] != marked[said:]:
+        return None
+    if at < len(plain):
+        out.append(("equal", at, len(plain), said, len(marked)))
+    return out
+
+
 def _words(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
-    a, b = (re.findall(r"\[[A-Z][A-Z0-9_]*\]|\w+|\s+|[^\w\s]", t) for t in (old, new))
+    a, b = (re.findall(r"\[[A-Z][A-Z0-9_]*_[0-9a-f]{4,}\]|\w+|\s+|[^\w\s]", t) for t in (old, new))
+    if len(a) * len(b) > MAX_WORDS:
+        raise Unreadable("size")
     at_a, at_b = [0], [0]
     for words, at in ((a, at_a), (b, at_b)):
         for w in words:
@@ -99,14 +152,17 @@ def _words(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
         yield kind, at_a[i], at_a[j], at_b[k], at_b[m]
 
 
-def removed(old: str, new: str) -> list[str]:
+def removed(old: str, new: str, values: Values | None = None) -> list[str]:
     """What a text had and the new one has not.
 
     Args:
         old: The text before.
         new: The text after.
+        values: What changed, when it is known.
 
     Returns:
         The words, each run of them as one.
     """
-    return [old[a:b] for kind, a, b, _, _ in operations(old, new) if kind != "equal" and a < b]
+    return [
+        old[a:b] for kind, a, b, _, _ in operations(old, new, values) if kind != "equal" and a < b
+    ]

@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import functools
+import gzip
 import io
 import json
 from typing import Any
@@ -324,13 +327,15 @@ IN_REQUEST: dict[str, Any] = {
 }
 
 
-async def _checked(desk: Desk, kind: str, body: dict[str, Any], **how: Any) -> uploads.InRequest:
+async def _checked(
+    desk: Desk, kind: str, body: dict[str, Any], tool: str = "claude_code", **how: Any
+) -> uploads.InRequest:
     mine = service.of(desk.app)
     gws = mine.svc.gateway
     gw = await mine._gateway()
     person = GatewayPerson(gw.id, await mine._key_id(), "me")
-    policy = rules.policy(mine.svc.guard, gw, person, "claude_code")
-    asked = uploads.InRequest(gw, person, policy, "claude_code", "anthropic", "", **how)
+    policy = rules.policy(mine.svc.guard, gw, person, tool)
+    asked = uploads.InRequest(gw, person, policy, tool, "anthropic", "", **how)
     await gws.files(asked, body, kind)
     return asked
 
@@ -370,7 +375,7 @@ async def test_claude_code_sends_a_pdf_hidden_and_shows_its_values(
     assert MAIL not in _texts("offer.pdf", it.file.data)
     assert instructions.PLACEHOLDERS in desk.sent[-1].content.decode()
     # A scan that nobody allowed: the work goes on without it.
-    broken = IN_REQUEST["anthropic"](b"%PDF-1.4 nothing to read in here at all, it is damaged")
+    broken = IN_REQUEST["anthropic"](b"%PDF-1.4 nothing to read in here at all, it is damaged" * 3)
     await desk.ask(broken["messages"][0]["content"])
     assert not list(uploads.blocks(json.loads(desk.sent[-1].content)))
 
@@ -380,3 +385,138 @@ async def test_nobody_to_ask_means_nothing_in_clear(desk: Desk) -> None:
     await _checked(desk, "anthropic", body, count=True)
     [it] = uploads.blocks(body)
     assert MAIL not in _texts("offer.pdf", it.file.data)
+
+
+# What an independent review found
+
+
+async def test_two_pdfs_at_once() -> None:
+    """PDFium in two threads ended the whole program."""
+    out = io.BytesIO()
+    page = canvas.Canvas(out)
+    for i in range(40):
+        page.drawString(72, 700, f"Write to {MAIL} {i}")
+        page.showPage()
+    page.save()
+    file = uploads.File("a.pdf", out.getvalue())
+    found = await asyncio.gather(*(asyncio.to_thread(files.read, file) for _ in range(4)))
+    assert [r.why for r in found] == [""] * 4
+
+
+async def test_a_message_that_names_a_file_is_no_file(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch)
+    url, body = TALKS["chatgpt"]
+    message: Any = body("Read the file please")
+    message["messages"][0]["metadata"] = {
+        "attachments": [
+            {
+                "id": "file-ABCDEFGHJKLMNPQRSTUVWX",
+                "size": 123,
+                "name": "offer.pdf",
+                "mimeType": PDF,
+                "use_case": "my_files",
+            }
+        ]
+    }
+    async with pc.app() as app:
+        assert (await app.post(url, json=message)).status_code == 200
+        for odd in ("null", "3", "true", '"a"', "[]"):
+            r = await app.post("https://grok.com/rest/app", content=odd, headers=JSON)
+            assert r.status_code == 200, odd
+    assert not _asked(said)
+
+
+JSON = {"content-type": "application/json"}
+
+
+async def test_the_words_beside_a_file_are_hidden_too(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window(pc.desk, monkeypatch, *[{"answer": "hide"}] * 4)
+    async with pc.app() as app:
+        await app.post(
+            "https://chat.mistral.ai/api/files",
+            files={"file": ("offer.csv", FILES["offer.csv"])},
+            data={"email": MAIL},
+        )
+        body = pc.up.seen[-1].body
+        assert MAIL.encode() not in body and BOB.encode() not in body and b"row,mail" in body
+        name = {"fileName": f"{MAIL}.csv", "fileMimeType": "text/csv", "caption": f"to {MAIL}"}
+        row = {**name, "content": _b64(FILES["offer.csv"])}
+        await app.post("https://grok.com/rest/app-chat/upload-file", json=row)
+        said = json.loads(pc.up.seen[-1].body)
+    text = base64.b64decode(said["content"]).decode()
+    assert MAIL not in text + str(said) and text.startswith("row,mail")
+    assert said["fileName"].startswith("[EMAIL_") and said["fileName"].endswith("].csv")
+    assert said["caption"].startswith("to [EMAIL_")
+
+
+def test_a_hidden_name_leaves_a_good_header() -> None:
+    head = b'\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nX: y'
+    assert uploads._renamed(head, "a.txt", 'b".txt') == (
+        b'\r\nContent-Disposition: form-data; name="file"; filename="b\'.txt"\r\nX: y'
+    )
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "document", "source": {"type": "base64", "media_type": PDF, "data": "lines"}},
+        {"inlineData": {"mimeType": "text/csv", "data": "lines"}},
+        {"type": "input_file", "filename": "a.pdf", "file_data": f"data:{PDF};base64,lines"},
+        {"type": "file", "file": {"filename": "a.pdf", "file_data": "not base64 at all"}},
+    ],
+)
+def test_a_document_is_seen_however_it_is_written(block: dict[str, Any]) -> None:
+    data = "\r\n".join(_b64(b"\n" + FILES["offer.pdf"])[i : i + 76] for i in range(0, 9000, 76))
+    block = json.loads(json.dumps(block).replace("lines", json.dumps(data)[1:-1]))
+    [it] = uploads.blocks([block])
+    read = files.read(it.file)
+    assert read.why in ("damaged", "") and (read.why == "") == ("not base64" not in str(block))
+
+
+async def test_no_answer_is_no_choice(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _window(desk, monkeypatch, {"answer": "stop"}, {"answer": "send"}, {"answer": "hide"})
+    make = functools.partial(IN_REQUEST["anthropic"], FILES["offer.pdf"])
+    for turn, asked, kept in (("1", 1, False), ("1", 1, False), ("2", 2, True), ("3", 2, True)):
+        body = make()
+        service.of(desk.app).asking._refused.clear()  # an app that tries again at once
+        await _checked(desk, "anthropic", body, count=False, turn=turn)
+        assert (len(_asked(said)), bool(list(uploads.blocks(body)))) == (asked, kept)
+    assert body == make()  # in clear, as they said, here and nowhere else
+    body = make()
+    await _checked(desk, "anthropic", body, count=False, turn="3", tool="codex")
+    assert len(_asked(said)) == 3 and body != make()
+
+
+async def test_what_nobody_was_asked_about_goes_the_same_way(desk: Desk) -> None:
+    bodies = [IN_REQUEST["anthropic"](FILES["offer.pdf"]) for _ in range(2)]
+    for body in bodies:
+        await _checked(desk, "anthropic", body, count=True)
+        await asyncio.sleep(1.1)  # a PDF says the second it was written
+    assert bodies[0] == bodies[1]
+
+
+async def test_the_note_goes_to_the_site_of_the_file(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "hide"})
+    async with pc.app() as app:
+        await SITES["chatgpt"](app, "offer.md", FILES["offer.md"])
+        for site, noted in (("claude", False), ("chatgpt", True)):
+            url, body = TALKS[site]
+            half = json.dumps(body("Hello there X friend")).replace("X", "\\ud83d")
+            assert (await app.post(url, content=half, headers=JSON)).status_code == 200
+            assert (marks.NOTE in _said(pc.up.seen[-1].body)) == noted
+
+
+def test_an_answer_in_two_pieces_of_gzip() -> None:
+    it = files.Returned({"[EMAIL_00000001]": MAIL}, "gzip")
+    data = gzip.compress(b"to [EMAIL_0000") + gzip.compress(b"0001]")
+    assert it.feed(data[:20]) + it.feed(data[20:]) == b""
+    assert it.finish() == f"to {MAIL}".encode()
+    long = files.Returned({}, "")
+    long.expects(str(files.RETURNED + 1), PDF)
+    assert not long.may_wait and long.feed(b"abc") == b"abc" and long.finish() == b""

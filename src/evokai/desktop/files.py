@@ -100,6 +100,8 @@ class Checker:
     kinds: dict[str, str] = field(default_factory=dict)
     quiet: bool = False
     """Nobody can be asked: what is found is hidden, what cannot be read does not go."""
+    stopped: str = ""
+    """The control whose question stopped a file."""
     repeats: bool = False
     """Whether the files are inside a message, and come again with the next ones."""
 
@@ -147,12 +149,24 @@ class Checker:
             if new is None:
                 return None
             if self.repeats:
-                self.decided.setdefault(_digest(file), frozenset())
-                self.decided.setdefault(_digest(new), frozenset())
-                while len(self.decided) > KEEP:
-                    del self.decided[next(iter(self.decided))]
+                self._keep(file)
+                self._keep(new)
+            elif not file.whole:
+                self._keep(file)  # the next pieces go with it
             out.append(new)
         return out
+
+    def _name(self, file: File) -> str:
+        # What was chosen for a site says nothing of another.
+        return f"{self.provider}:{self.surface}:{_digest(file)}"
+
+    def _keep(self, file: File, send: frozenset[str] | None = None) -> None:
+        if send is None:
+            self.decided.setdefault(self._name(file), frozenset())
+        else:
+            self.decided[self._name(file)] = send
+        while len(self.decided) > KEEP:
+            del self.decided[next(iter(self.decided))]
 
     def _asks_unread(self) -> bool:
         return bool(self.policy.on(UNREAD))
@@ -179,11 +193,11 @@ class Checker:
         items = tuple(Touched(v, found.kinds[t], t) for t, v in found.values.items())
         if not items:
             return it.file if await self._unread(it) else None
-        send = self.decided.get(_digest(it.file)) if self.repeats else None
+        send = self.decided.get(self._name(it.file)) if self.repeats else None
         if send is None and (send := await self._hiding(it, items)) is None:
             return None
         if self.repeats:
-            self.decided[_digest(it.file)] = send
+            self._keep(it.file, send)
         hide = {t: v for t, v in found.values.items() if t not in send}
         self._note(items, send)
         if not hide:
@@ -192,11 +206,17 @@ class Checker:
         new = await asyncio.to_thread(masker.texts, texts)
         try:
             done = await asyncio.to_thread(
-                documents.rewrite, it.file.called, it.file.data, lambda _: new[:-1]
+                documents.rewrite,
+                it.file.called,
+                it.file.data,
+                lambda _: new[:-1],
+                masker.values,
             )
-        except Unreadable as e:
+        except Exception as e:
             # It can be read and not changed: it goes only as it is, if they want.
-            it.why = f"unwritable_{e}"
+            why = str(e) if isinstance(e, Unreadable) else "damaged"
+            log.warning("file_not_changed", extra={"kind": it.file.kind, "why": why})
+            it.why = f"unwritable_{why}"
             return it.file if await self._unread(it, items) else None
         self.remember(masker.values)
         self.values |= masker.values
@@ -216,17 +236,22 @@ class Checker:
         always = {n for n, c in held.items() if c["do"] == "send" and c["until"] is None}
         names = [i.token for i in items]
         send = frozenset(n for n in names if n in always)
-        known = await self.gws.choices.every(self.person.key_id)
+        # What was chosen for a message is not about this file: only what holds for good is.
+        every = await self.gws.choices.every(self.person.key_id)
+        known = {n: c for n, c in every.items() if c.get("until") is None}
         new = self.gws.undecided(known, [n for n in names if n not in send], may)
         unread = {k: n for k, n in it.unread.items() if n} if self._asks_unread() else {}
         if self.quiet:
             return None if unread else send
-        if (not new and not unread) or not force.asks(settings):
-            return send
-        # The person's own words are always hidden: nobody asks about them.
-        asked = tuple(i for i in items if i.token not in send and i.kind != KIND)
-        if not asked:
-            return send if await self._unread(it) else None
+        if unread and UNREAD not in may:  # that is not theirs to choose
+            if not await self._unread(it):
+                return None
+            unread = {}
+        # The person's own words are always hidden, and so is what a rule of the company's keeps:
+        # nobody asks about them.
+        asked = tuple(i for i in items if i.token in new and i.kind != KIND)
+        if not asked or not force.asks(settings):
+            return send if not unread or await self._unread(it) else None
         question = force.Question(
             force.HIDING,
             self.tool,
@@ -245,7 +270,8 @@ class Checker:
             return None
         if unread and reply.given:
             self.record(UNREAD, force.RULE, "logged", {"kinds": unread})
-        return send | frozenset(question.names if reply.do == "send" else reply.clear)
+        chosen = question.names if reply.do == "send" else reply.clear
+        return send | (frozenset(chosen) & frozenset(question.names))
 
     async def _unread(self, it: Read, items: tuple[Touched, ...] = ()) -> bool:
         """Ask about a file, or a part of it, that nobody read.
@@ -256,7 +282,11 @@ class Checker:
         unread = {k: n for k, n in it.unread.items() if n}
         if not unread or not (items or self._asks_unread()):
             return True
-        if self.repeats and _digest(it.file) in self.decided and not items:
+        if (
+            not items
+            and self._name(it.file) in self.decided
+            and (self.repeats or not it.file.whole)
+        ):
             return True
         if self.quiet:
             return False
@@ -317,6 +347,7 @@ class Checker:
                     self.record(control, rule, action, details)
 
     def _stopped(self, items: tuple[Touched, ...]) -> None:
+        self.stopped = checks.control_of(items[0].kind)
         for control in force.VALUES:
             types = Counter(i.kind for i in items if checks.control_of(i.kind) == control)
             if types:
@@ -331,6 +362,10 @@ class Decided:
     """It as it goes; None when it does not."""
     values: dict[str, str] = field(default_factory=dict)
     kinds: dict[str, str] = field(default_factory=dict)
+    asked: bool = True
+    """False when nobody could be asked: the next time they may be."""
+    turn: str = ""
+    """The person's message it was decided with."""
 
 
 class Kept:
@@ -346,31 +381,53 @@ class Kept:
         self._size = 0
         self._turn: dict[str, asyncio.Lock] = {}
 
-    async def one(self, checker: Checker, file: File, scope: str) -> Decided:
+    async def one(self, checker: Checker, file: File, scope: str, turn: str) -> Decided:
         """A file as it goes.
 
         Args:
             checker: What decides about a new one.
             file: The file.
             scope: Everything the decision depends on beside it.
+            turn: The message of the person it comes with.
 
         Returns:
             What became of it.
         """
-        key = hashlib.sha256(f"{scope}|{file.name}|{_digest(file)}".encode()).hexdigest()
-        async with self._turn.setdefault(key, asyncio.Lock()):
-            if key not in self._files:
+        said = [checker.tool, checker.provider, scope, file.name, _digest(file)]
+        key = hashlib.sha256("|".join(map(str, said)).encode()).hexdigest()
+        turned = self._turn.setdefault(key, asyncio.Lock())
+        try:
+            async with turned:
+                old = self._files.get(key)
+                if old is not None and (checker.quiet or self._stays(old, turn)):
+                    self._files.move_to_end(key)
+                    return old
                 found = await checker.files(Upload([file], lambda new: new[0].data))
-                new = Decided(found[0] if found else None, checker.values, checker.kinds)
-                if checker.quiet:
-                    return new  # nobody was asked: the next time they may be
+                new = Decided(
+                    found[0] if found else None,
+                    checker.values,
+                    checker.kinds,
+                    not checker.quiet,
+                    turn,
+                )
+                self._size += _size(new) - (_size(old) if old else 0)
                 self._files[key] = new
-                self._size += _size(new)
+                self._files.move_to_end(key)
                 while self._size > KEPT and len(self._files) > 1:
                     self._size -= _size(self._files.popitem(last=False)[1])
-            self._files.move_to_end(key)
-            self._turn.pop(key, None)
-            return self._files[key]
+                return new
+        finally:
+            if not turned.locked():
+                self._turn.pop(key, None)
+
+    @staticmethod
+    def _stays(old: Decided, turn: str) -> bool:
+        """Whether a file is not asked about again.
+
+        Returns:
+            True when it was, and it goes; one that did not go is asked about with a new message.
+        """
+        return old.asked and (old.file is not None or old.turn == turn)
 
 
 def _size(it: Decided) -> int:
@@ -418,7 +475,7 @@ class InRequests:
                 if checker.plan is None and not asked.policy.on(UNREAD):
                     continue
                 scope = attached.scope_of(asked.policy, asked.person.own(), asked.policy.words)
-                decided = await self.kept.one(checker, it.file, scope)
+                decided = await self.kept.one(checker, it.file, scope, asked.turn)
                 file = decided.file
                 asked.events += checker.events
                 asked.values |= decided.values
@@ -426,7 +483,7 @@ class InRequests:
                 if file is None:
                     it.drop()
                     asked.changed = True
-                elif file is not it.file and file.data != it.file.data:
+                elif file.data != it.file.data or file.name != it.file.name:
                     it.put(file)
                     asked.changed = True
                 done.add(id(it.block))
@@ -475,7 +532,6 @@ class Returned:
     """
 
     decompresses = True
-    may_wait = False
 
     def __init__(self, values: Mapping[str, str], encoding: str) -> None:
         """Begin a file.
@@ -486,6 +542,8 @@ class Returned:
         """
         self.values = values
         self.unzip = zlib.decompressobj(31) if encoding == "gzip" else None
+        self.may_wait = True
+        """Read whole and changed in a thread of its own, so that nothing else waits for it."""
         self.held: list[bytes] | None = []
         self.size = 0
 
@@ -505,8 +563,7 @@ class Returned:
         Returns:
             What can go on now: nothing, but for a file too long to be held.
         """
-        if self.unzip is not None:
-            chunk = self.unzip.decompress(chunk)
+        chunk = self._opened(chunk)
         if self.held is None:
             return chunk
         self.held.append(chunk)
@@ -515,6 +572,48 @@ class Returned:
             return b""
         out, self.held = b"".join(self.held), None
         return out
+
+    def expects(self, length: str, content_type: str) -> None:
+        """Hear how long the answer is: one too long is not kept in memory at all.
+
+        Args:
+            length: What the answer says; empty when it does not.
+            content_type: What it says it is.
+        """
+        if not length.isdigit():
+            # It is held all the same, but piece by piece, up to where it is let go.
+            self.may_wait = uploads.kind_of(content_type) != ""
+            return
+        self.may_wait = int(length) <= RETURNED
+        if not self.may_wait:
+            self.held = None
+
+    def _opened(self, chunk: bytes) -> bytes:
+        """A piece without its compression, which may be made of several parts.
+
+        Returns:
+            It.
+        """
+        out = b""
+        while self.unzip is not None and chunk:
+            try:
+                out += self.unzip.decompress(chunk)
+            except zlib.error:
+                log.warning("file_not_shown", extra={"error_type": "gzip"})
+                self.unzip = None
+                break
+            chunk = self.unzip.unused_data
+            if self.unzip.eof:
+                self.unzip = zlib.decompressobj(31)
+        return out + chunk
+
+    async def judged(self) -> bytes:
+        """The file, once it is all here.
+
+        Returns:
+            It.
+        """
+        return await asyncio.to_thread(self.finish) if self.held else b""
 
     def finish(self) -> bytes:
         """The file ended.
@@ -525,12 +624,14 @@ class Returned:
         left = self.unzip.flush() if self.unzip is not None else b""
         if self.held is None:
             return left
+        if not self.held:
+            return b""
         data, self.held = b"".join([*self.held, left]), []
         file = File("", data)
         if file.image or not data:
             return data
         try:
-            return documents.rewrite(file.called, data, self._shown).data
+            return documents.rewrite(file.called, data, self._shown, self.values).data
         except Unreadable:
             return data
         except Exception as e:
@@ -541,5 +642,6 @@ class Returned:
         return [masking.TOKEN.sub(lambda m: self.values.get(m[0], m[0]), t) for t in texts]
 
 
-def _digest(file: File | bytes) -> str:
-    return hashlib.sha256(file if isinstance(file, bytes) else file.data).hexdigest()
+def _digest(file: File) -> str:
+    # The pieces of a file are one thing for who sends it.
+    return hashlib.sha256(file.session.encode() or file.data).hexdigest()
