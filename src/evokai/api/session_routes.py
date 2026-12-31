@@ -72,6 +72,7 @@ async def info(svc: Svc, s: Sess) -> dict[str, Any]:
         "markup": await _markup(svc, app, agent, conv),
         "speech": speech_view(c.speech_tts, c.speech_stt),
         "attachments": await _attachments_offer(svc, app, agent, c.model),
+        "developer": c.developer,
     }
 
 

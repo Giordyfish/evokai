@@ -23,6 +23,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Suggestions after an answer**: up to three short questions to go on with, in the person's language, under the last answer.
   The answer never waits for them, they count in the caps, and one that needs a tool the agent does not have is not shown. Off
   until you turn it on, agent by agent (`follow_ups`). See [Suggestions after an answer](docs/client-tools.md#suggestions-after-an-answer).
+- **A developer panel in the chat**, for who integrates it: events, client tools with their results, what each message sent,
+  errors and times. It shows only when the page asks for it (`<evokai-chat developer>`) and the session token allows it
+  (`developer: true`), holds nothing the browser does not already receive, and is downloaded only then. See the
+  [chat's README](clients/ui/README.md#the-developer-panel).
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
 ## [0.23.0] - 2026-12-30

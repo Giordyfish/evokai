@@ -73,6 +73,8 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   askSelection?: boolean
   /** Answer the client tools `read_page` and `show_on_page`; a selector says which part of the page (`page-tools`). */
   pageTools?: boolean | string
+  /** Show the developer panel, when the session token allows it too (`developer`). */
+  developer?: boolean
   /** The key that with Ctrl/⌘ toggles the panel (default `j`; `none`). */
   shortcut?: string
   onOpenChange?: (open: boolean) => void
@@ -111,6 +113,7 @@ function attrs(p: Props): Record<string, string | undefined> {
     'ask-selection': str(p.askSelection),
     'page-tools': str(p.pageTools),
     'form-selector': str(p.formSelector),
+    developer: str(p.developer),
     unstyled: p.unstyled ? '' : undefined,
     for: str(p.for),
     theme: typeof p.theme === 'string' ? p.theme : undefined,

@@ -498,6 +498,8 @@ export interface SessionInfo {
   speech?: SpeechChoice | null
   /** What the person may attach to a message (`docs/attachments.md`); null when nothing. */
   attachments?: AttachmentOffer | null
+  /** The token allows the chat's developer panel (`developer` at token mint). */
+  developer?: boolean
 }
 
 /** The server speech engines of a session (`speech` at token mint). */

@@ -40,6 +40,22 @@ export function useController(c: Controller): ControllerState {
 /** The panel's shape: floating over the page (default), beside it, or wide. */
 export type Layout = 'float' | 'side' | 'wide'
 
+/** The developer panel, downloaded the first time it may show. */
+function DeveloperPanel({ c }: { c: Controller }) {
+  const [View, setView] = useState<typeof import('./developer').default | null>(null)
+  useEffect(() => {
+    let here = true
+    void import('./developer').then(
+      (m) => here && setView(() => m.default),
+      () => undefined,
+    )
+    return () => {
+      here = false
+    }
+  }, [])
+  return View ? <View session={c.session} /> : null
+}
+
 export interface PanelProps {
   controller: Controller
   open: boolean
@@ -80,6 +96,8 @@ export interface PanelProps {
   onLayout?: ((layout: Layout) => void) | undefined
   /** The width beside the page, changed from its edge. */
   onWidth?: ((px: number) => void) | undefined
+  /** The page asks for the developer panel; it shows only when the token allows it too. */
+  developer?: boolean | undefined
   /** A line above the suggestions of a new conversation. */
   greeting?: string | undefined
   /** A text selected in the page can be brought into the question. */
@@ -1374,6 +1392,7 @@ export function Panel(props: PanelProps): VNode {
                       </button>
                     </div>
                   ) : null}
+                  {props.developer && st.developer ? <DeveloperPanel c={c} /> : null}
                   <form
                     class="composer"
                     part="composer"

@@ -68,6 +68,8 @@ export interface ControllerState {
   files: AttachmentOffer | null
   /** The delimiters of the answers' inline markup, hidden in what the chat shows (null without). */
   markup: MarkupView | null
+  /** The token allows the developer panel. */
+  developer: boolean
   history: ConversationItem[] | null
   support: Support
   installing: Installing
@@ -176,6 +178,7 @@ export class Controller {
       suggestions: [],
       files: null,
       markup: null,
+      developer: false,
       history: null,
       support: 'checking',
       installing: 'no',
@@ -297,7 +300,7 @@ export class Controller {
         if (info.suggestions?.length) this.patch({ suggestions: info.suggestions })
         this.patch({ markup: info.markup ?? null })
         this.noteMemory(info.memory)
-        this.patch({ files: info.attachments ?? null })
+        this.patch({ files: info.attachments ?? null, developer: info.developer === true })
         read = true
       }
       this.patch({ error: null })
@@ -306,7 +309,7 @@ export class Controller {
         void this.session.info().then(
           (i) => {
             this.noteMemory(i.memory)
-            this.patch({ markup: i.markup ?? null, files: i.attachments ?? null })
+            this.patch({ markup: i.markup ?? null, files: i.attachments ?? null, developer: i.developer === true })
           },
           () => undefined,
         )

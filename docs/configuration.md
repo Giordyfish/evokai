@@ -350,7 +350,8 @@ in a server run's answer (server to server). `inputTokens` there includes `cache
    the old one (`/v1/admin/keys`).
 2. The backend mints a **session token** for its signed-in user:
    `POST {base}/v1/session-tokens` with `{subject, agent, forwardCredential, limits?, voiceEngine?, voice?,
-   storageMode?, model?, groups?}` (each choice within the application's grants). `groups` are the user's groups or
+   storageMode?, model?, groups?, developer?}` (each choice within the application's grants; `developer: true` allows the
+   chat's [developer panel](https://github.com/Giordyfish/evokai/blob/main/clients/ui/README.md#the-developer-panel)). `groups` are the user's groups or
    roles as the application knows them: knowledge documents with access groups are found only by sessions with one of
    them ([knowledge](knowledge.md#access)).
    `subject` is the application's own user id; `forwardCredential` is that user's token, sent to

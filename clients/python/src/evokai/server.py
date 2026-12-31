@@ -205,6 +205,7 @@ class EvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token for the browser (it creates the conversation).
 
@@ -231,6 +232,7 @@ class EvokaiServer:
             locale: The session's language, a BCP 47 tag with a shipped pack (``it-IT``).
             client_tools: Custom client tools of this session (``docs/client-tools.md``), granted
                 by ``client:session``; on a continued conversation a list replaces the earlier one.
+            developer: The chat may show its developer panel to this person.
 
         Returns:
             The token, its expiry, the conversation, the voice engine, the storage mode, the usage
@@ -256,6 +258,7 @@ class EvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
             },
         )
         return self._send(calls.mint(req))
@@ -891,6 +894,7 @@ class AsyncEvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token; see :meth:`EvokaiServer.mint_session_token`.
 
@@ -917,6 +921,7 @@ class AsyncEvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
             },
         )
         return await self._send(calls.mint(req))

@@ -167,6 +167,7 @@ export class EvokaiSession {
   private readonly tools = new Map<string, ClientToolHandler>()
   private readonly renderers = new Map<string, (part: ToolPart) => void>()
   private readonly controllers = new Set<AbortController>()
+  private readonly watchers = new Set<(body: Record<string, unknown>) => void>()
   private form: PageForm | null = null
   /** What the agent last read of the form: a field the person changed since is theirs. */
   private told: Record<string, FormValue> = {}
@@ -262,6 +263,12 @@ export class EvokaiSession {
       this.previews.delete(url)
       URL.revokeObjectURL(url)
     }
+  }
+
+  /** Watch the body of each message as it is sent (never the token): for tools of the page's own developers. */
+  onRequest(fn: (body: Record<string, unknown>) => void): () => void {
+    this.watchers.add(fn)
+    return () => this.watchers.delete(fn)
   }
 
   private emit(event: SessionEvent): void {
@@ -451,6 +458,7 @@ export class EvokaiSession {
     }
     if (rewrite && !input.regenerate) body.rewrite = editing?.messageId ? { messageId: editing.messageId } : {}
     const path = input.regenerate ? '/v1/session/regenerate' : '/v1/session/chat'
+    for (const fn of this.watchers) fn(body)
 
     const ctrl = new AbortController()
     this.controllers.add(ctrl)

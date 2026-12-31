@@ -222,6 +222,7 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `greeting` | from the texts | The line over an empty conversation |
 | `ask-selection` | | A question can be asked about the text selected on the page |
 | `page-tools` | | The component answers `read_page` and `show_on_page` ([the page under the chat](#the-page-under-the-chat)) |
+| `developer` | | The [developer panel](#the-developer-panel), when the session token allows it too |
 | `form-selector` | | The `<form>` of the page the agent helps fill in ([the page under the chat](#the-page-under-the-chat)) |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
 | `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice, the shape and the width of the panel) in this browser; empty: nothing |
@@ -235,6 +236,24 @@ Properties: `getToken(ctx)`, `session` (an `EvokaiSession` of yours), `listConve
 application's business figures, never Evokai's costs), `voiceOptions` (microphone sound, rate, barge-in), `skin`
 (your CSS inside the component), `icons` (replaced icons), `tools` (your [client tools](#your-client-tools-and-tool-cards))
 `toolRenderers` (your own tool cards), `form` (the page's form, a `<form>` or a `PageForm`) and `fetcher`.
+
+### The developer panel
+
+For who integrates the chat: what arrives and what is sent, in the chat itself. It needs both the attribute on the page
+(`<evokai-chat developer>`, React: `developer`) and a session token minted with `developer: true`, so it never shows to
+the people your backend does not choose:
+
+```ts
+await evokai.mint({ subject: user.id, agent: 'assistant', developer: user.isDeveloper })
+```
+
+A bar over the message box opens five views: **Events** (every event of the session, with its time), **Tools** (your
+client tools with their arguments and results, the service's with name and status), **Sent** (the last message as it left,
+with the page and the form), **Errors** and **Times** (first event, first text, end, for each message). «Copy all» puts
+everything in the clipboard, for a report. It holds only what the browser receives or sends anyway: no prompt, no tool
+output of the service, never the session token. It is kept in the page's memory (the last 300 events) and its code is
+downloaded only when it may show. To build your own, `session.on('*')` has the events and `session.onRequest(fn)` the
+body of each message.
 
 ### Your client tools and tool cards
 

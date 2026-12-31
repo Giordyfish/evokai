@@ -17,7 +17,7 @@ import { stringsFor, type Strings } from './strings'
 import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './theme'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
-const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools', 'form-selector'] as const
+const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools', 'form-selector', 'developer'] as const
 
 // Outside a browser (server rendering) the module still loads; the elements are only defined in a browser.
 const HTMLBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? (Object as unknown as typeof HTMLElement) : HTMLElement
@@ -566,6 +566,7 @@ export class EvokaiChatElement extends EvokaiBase {
         onWidth={(width) => this.choose({ width })}
         greeting={this.getAttribute('greeting') ?? undefined}
         askSelection={this.hasAttribute('ask-selection')}
+        developer={this.hasAttribute('developer')}
       />
     )
   }

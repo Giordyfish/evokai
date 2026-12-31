@@ -147,6 +147,9 @@ class TokenRequest(BaseModel):
     engines use it; speech rules and messages use the shipped pack of its language, else the
     application's. Omitted = the application's locale, or the conversation's earlier choice;
     ``""`` = back to the application's locale."""
+    developer: bool = False
+    """This session may show the chat's developer panel (``<evokai-chat developer>``), for the
+    people who integrate it. It shows only what their browser receives anyway."""
     clientTools: list[ClientToolDef] | None = Field(default=None, max_length=MAX_CLIENT_TOOLS + 1)
     """Custom client tools of this session (``docs/client-tools.md``), beside the agent's own:
     each ``{name, description, parameters, wait}``. They need the grant ``client:session`` (403
@@ -281,6 +284,8 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         claims["sps"] = body.speech.stt
     if body.forwardCredential:
         claims["crd"] = True
+    if body.developer:
+        claims["dev"] = True
     if body.groups:
         claims["grp"] = sorted(set(body.groups))
     token, exp, jti = svc.keyring.mint(claims, body.ttlSeconds)
