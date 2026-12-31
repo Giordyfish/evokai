@@ -109,7 +109,13 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `client_tools.diagram` | bool | `true` | lower |
 | `client_tools.ask` | bool | `true` | lower |
 | `client_tools.memory` | bool | `true` | lower |
+| `client_tools.components.enabled` | bool | `false` | lower |
+| `client_tools.components.groups` | `structure`, `data`, `forms`, `media`, `numbers`, `comparisons`, `time`, `business`, `people` | all | lower |
+| `client_tools.components.open` | `structure`, `data`, `forms`, `media`, `numbers`, `comparisons`, `time`, `business`, `people`, `app` | `[]` | fixed |
+| `client_tools.forms` | bool | `false` | lower |
 | `client_tools.end_turn_after_ui` | bool | `false` | fixed |
+| `follow_ups.enabled` | bool | `false` | lower |
+| `follow_ups.model` | text | none | fixed |
 | `markup` | map | none | fixed |
 | `attachments.enabled` | bool | `false` | lower |
 | `attachments.types` | `png`, `jpeg`, `webp`, `gif`, `pdf`, `docx`, `xlsx`, `pptx`, `txt`, `md`, `csv` | all | lower |
@@ -126,6 +132,8 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `code.files.max_conversation_mb` | int 1 to 1000 (MB) | `50` | lower |
 | `knowledge.auto` | bool | `false` | fixed |
 | `knowledge.top_k` | int 1 to 20 (passages) | none | lower |
+| `source_check.mode` | `off`, `monitor`, `show` | `off` | fixed |
+| `source_check.model` | text | empty | fixed |
 | `memory.episodes` | bool | `false` | lower |
 | `memory.recall` | int 0 to 20 (memories) | `6` | lower |
 | `voice.first_clause_min_chars` | int 0 to 1000 (characters) | `48` | fixed |
@@ -152,6 +160,9 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `redteam_min_score` | number 0 to 100 | `80` | fixed |
 | `redteam_on_save` | bool | `true` | fixed |
 | `eval_on_save` | bool | `true` | fixed |
+| `unanswered_questions` | bool | `false` | fixed |
+| `improvements` | bool | `false` | fixed |
+| `promote_min_pass_rate` | number 0 to 100 | none | fixed |
 | `cost_alert_thresholds` | list (%) | `[75, 90, 100]` | fixed |
 | `caps` | map | none | fixed |
 | `speech_redaction` | bool | `true` | fixed |

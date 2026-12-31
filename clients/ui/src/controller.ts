@@ -68,6 +68,8 @@ export interface ControllerState {
   files: AttachmentOffer | null
   /** The delimiters of the answers' inline markup, hidden in what the chat shows (null without). */
   markup: MarkupView | null
+  /** The token allows the developer panel. */
+  developer: boolean
   history: ConversationItem[] | null
   support: Support
   installing: Installing
@@ -176,6 +178,7 @@ export class Controller {
       suggestions: [],
       files: null,
       markup: null,
+      developer: false,
       history: null,
       support: 'checking',
       installing: 'no',
@@ -207,7 +210,9 @@ export class Controller {
       }),
       // The stored copy of the turn carries the message ids (feedback); a stale or external copy is ignored by the
       // client's store.
-      this.session.on('done', () => {
+      this.session.on('done', (e) => {
+        // Another conversation, or a failure: the answer is whole without them.
+        if (e.followUps && e.turnId && !this.st.voiceOn) void this.session.followUps(e.turnId).catch(() => undefined)
         setTimeout(() => void this.session.loadConversation().catch(() => undefined), 0)
       }),
     )
@@ -295,7 +300,7 @@ export class Controller {
         if (info.suggestions?.length) this.patch({ suggestions: info.suggestions })
         this.patch({ markup: info.markup ?? null })
         this.noteMemory(info.memory)
-        this.patch({ files: info.attachments ?? null })
+        this.patch({ files: info.attachments ?? null, developer: info.developer === true })
         read = true
       }
       this.patch({ error: null })
@@ -304,7 +309,7 @@ export class Controller {
         void this.session.info().then(
           (i) => {
             this.noteMemory(i.memory)
-            this.patch({ markup: i.markup ?? null, files: i.attachments ?? null })
+            this.patch({ markup: i.markup ?? null, files: i.attachments ?? null, developer: i.developer === true })
           },
           () => undefined,
         )
@@ -317,11 +322,14 @@ export class Controller {
     }
   }
 
-  /** Send a message. Resolves false when the service refused it or could not be reached (not when stopped). */
-  async send(text: string, answer = false, files: File[] = []): Promise<boolean> {
+  /**
+   * Send a message. Resolves false when the service refused it or could not be reached (not when stopped). `pressed`: it
+   * comes from a component or a suggestion, so the service never takes it for a yes to a confirmation.
+   */
+  async send(text: string, answer = false, files: File[] = [], pressed = false): Promise<boolean> {
     const t = text.trim()
     if (!t) return false
-    const done = await this.session.chat({ text: t, mode: this.st.voiceOn ? 'voice' : 'text', ...(answer ? { answer } : {}), ...(files.length ? { files } : {}) })
+    const done = await this.session.chat({ text: t, mode: this.st.voiceOn ? 'voice' : 'text', ...(answer ? { answer } : {}), ...(pressed ? { pressed } : {}), ...(files.length ? { files } : {}) })
     return done !== null || !this.session.state.error
   }
 

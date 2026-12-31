@@ -30,6 +30,8 @@ ALLOW_BOTH_KINDS: dict[str, str] = {
     "api/console_routes.py:create_application": "slugs are unique across both kinds",
     "api/gateway_admin_routes.py:create_gateway": "slugs are unique across both kinds",
     "api/sso_routes.py:deployment_audit": "the audit log names rows of both kinds",
+    "api/sso_routes.py:verify_audit": "the audit log has a chain for each row of both kinds",
+    "cli.py:_audit.verify": "the audit log has a chain for each row of both kinds",
     "api/policy_routes.py:_may_copy": "policies are core: copied from either kind",
     "api/policy_routes.py:system_copy": "policies are core: copied from either kind",
 }

@@ -33,7 +33,10 @@ from evokai.guard.config import Effective, resolve
 from evokai.guard.detector import PiiDetector
 from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
+from evokai.guard.pictures import PictureReader, Shown
 from evokai.guard.text import normalize, strip_invisible
+from evokai.guard.totals import CallTotals
+from evokai.guard.words import Words
 from evokai.guard.written import View
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
@@ -47,7 +50,12 @@ CLIENT_TOOL_PREFIX = "client_"
 
 log = logging.getLogger("evokai.security")
 
+RULES_CONTROL = "tools.rules"
+"""What the events of a call that a rule refused are recorded under (``evokai.guard.ask``)."""
+ALWAYS_ON = frozenset({RULES_CONTROL})
+"""Controls that have no mode: they hold whenever a rule is written."""
 SEVERITY = {
+    "tools.rules": "medium",
     "input.injection": "high",
     "input.encoding": "medium",
     "input.size": "low",
@@ -65,6 +73,7 @@ SEVERITY = {
     "memory.write": "medium",
     "tools.policy": "medium",
     "tools.args": "low",
+    "tools.changes": "medium",
     "tools.rate": "medium",
     "tools.egress": "high",
     "tools.loop": "low",
@@ -182,6 +191,8 @@ class TurnGuard:
     calls: tp.TurnCalls = field(default_factory=tp.TurnCalls)
     prompt_texts: list[str] = field(default_factory=list)
     """Text the system prompt carries beside the instructions (``add_prompt_text``)."""
+    _held: set[str] = field(default_factory=set)
+    """The calls whose amounts are held for a limit on a total (``judge``)."""
     _shingles: tuple[tuple[str, int], set[str]] | None = None
     _said: output.Said = field(default_factory=output.Said)
     """What the turn's steps said so far, for the leak check (``output.Said``)."""
@@ -190,6 +201,8 @@ class TurnGuard:
     _pii_unread_noted: bool = False
     _classifier_left: int | None = None
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
+    app: Any = None
+    """The application, for its rules on models."""
     protection: dict[str, Any] | None = None
     """The application's data protection profile and residency (``evokai.protection``): a
     processor it excludes (a classifier, the code sandbox) is never sent data."""
@@ -202,6 +215,8 @@ class TurnGuard:
     """The application's inline markup made inert (``Markup.neutralise``): applied to what the
     person controls besides their typed text (attachment names and text, client tool results)
     on its way to the model, so nobody can write cues for the agent through them."""
+    pictures: dict[str, Shown] = field(default_factory=dict)
+    """The conversation's pictures this turn looked at, by id (:mod:`evokai.guard.attached`)."""
     offline: bool = False
     """A policy test (``evokai.policies``): no classifier is asked, events are neither logged
     nor traced (and never stored: nothing flushes them)."""
@@ -221,7 +236,7 @@ class TurnGuard:
         severity: str | None = None,
     ) -> None:
         """Record a security event (stored at the end of the turn, logged now)."""
-        mode = self.policy.mode(control)
+        mode = "enforce" if control in ALWAYS_ON else self.policy.mode(control)
         row = {
             "id": new_id(),
             "application_id": self.application_id,
@@ -454,6 +469,7 @@ class TurnGuard:
             return
         t0 = time.perf_counter()
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source=source, budget=budget), clf.timeout + 0.5
             )
@@ -634,6 +650,7 @@ class TurnGuard:
             )
             return None
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source="user", budget=len(text)), clf.timeout + 0.5
             )
@@ -1037,6 +1054,27 @@ class TurnGuard:
         self._pii_event("pii.model", found, add=True)
         return out
 
+    def finds(self, text: str) -> list[pii.Span]:
+        """What ``pii.model`` hides in a text :meth:`learn` has read.
+
+        Returns:
+            Spans in text order, without overlaps.
+        """
+        return self._model_spans(text)
+
+    def looks_for(self) -> frozenset[str]:
+        """The identifiers with a checkable format the policy hides.
+
+        Returns:
+            Their types.
+        """
+        types = self._types()
+        return frozenset(pii.PII_TYPES if types is None else types) - self._allow()
+
+    def count_pii(self, found: dict[str, int]) -> None:
+        """Add personal data found outside the texts (a picture's) to the turn's event."""
+        self._pii_event("pii.model", found, add=True)
+
     def _types(self) -> frozenset[str] | None:
         s = self.policy.settings.pii
         return frozenset(s.types) if s and s.types else None
@@ -1230,6 +1268,53 @@ class TurnGuard:
         if not self.to_person or not self.policy.enforced("output.links"):
             return True
         return content.url_allowed(url, self._link_domains())
+
+    def link_inside(self, url: str) -> bool:
+        """Whether an address is one the application allows, whatever ``output.links`` does.
+
+        Returns:
+            True for its own origins, a path on them and the allowed domains.
+        """
+        return content.url_allowed(url, self._link_domains())
+
+    def without_links(self, text: str) -> tuple[str, list[str]]:
+        """A text shown to the person outside the answer's own, as ``output.links`` leaves it.
+
+        Returns:
+            The text, and the addresses taken out of it (none unless the control is enforced).
+        """
+        if not self.to_person or not self.policy.enforced("output.links"):
+            return text, []
+        text, bad = content.defuse_links(text, self._link_domains())
+        return text, [x.url for x in bad]
+
+    def component_leaks(self, text: str) -> bool:
+        """The answer's own checks on an interface component's words, before it is shown.
+
+        What a control on monitor finds is recorded as for the answer. The leak check adds up with
+        what the turn said before; a component it stops is not shown, so it does not count.
+
+        Args:
+            text: Everything the component says, addresses included.
+
+        Returns:
+            True when it repeats the agent's instructions and must not be shown.
+        """
+        f = self.output_filter()
+        f.push(text)
+        f.flush()
+        if not f.blocked:
+            self.after_output(f)
+            return False
+        self.record(
+            "output.system_prompt",
+            "instructions_repeated",
+            "blocked",
+            snippet=text[-400:],
+            details={"in": "component"},
+            direction="output",
+        )
+        return True
 
     def file_refusal(self, text: str, inert: str = "") -> str | None:
         """Whether a file made for the person may reach them, read as an answer would be.
@@ -1515,8 +1600,12 @@ class TurnGuard:
         confirmed or asked for, and offered under an allow-list when one of them is on it.
 
         Returns:
-            ``denied``, ``not_allowed``, ``confirm`` or ``ask_rule``; None when it may run.
+            ``denied``, ``not_allowed``, ``confirm``, ``ask_rule`` or ``unapproved``; None when it
+            may run.
         """
+        if "mcp_server" in names and self.policy.enforced("tools.changes"):
+            # The provider lists that server's tools itself: nobody here sees what they become.
+            return "unapproved"
         tools = self.policy.settings.tools
         if tools is not None and self.policy.enforced("tools.policy"):
             if any(tp.matches(n, tools.deny) for n in names):
@@ -1529,14 +1618,6 @@ class TurnGuard:
             return "ask_rule"
         return None
 
-    def asks(self, name: str, args: dict[str, Any]) -> AskMatch | None:
-        """The ask rule that makes this call wait for the person's confirmation, if any.
-
-        Returns:
-            The match (the last rule that matches says ``ask``), or None.
-        """
-        return self.ask.match(name, args)
-
     def askable(self, name: str) -> bool:
         """Whether a rule may make some call of this tool wait for the person.
 
@@ -1546,6 +1627,68 @@ class TurnGuard:
             True when it may ask.
         """
         return self.ask.askable(name)
+
+    async def judge(self, name: str, args: dict[str, Any], call_id: str) -> AskMatch | None:
+        """The rule that makes this call wait or refuses it, the limits on a total included.
+
+        With a limit over a period the call's amount is held meanwhile: ``sent`` or ``dropped``
+        must follow (``evokai.guard.totals``).
+
+        Returns:
+            The match, or None when the call follows the tool's own behaviour.
+        """
+        limits = self.ask.totals(name)
+        if not limits:
+            return self.ask.match(name, args)
+        if self.offline:
+            return self.ask.match(name, args, {})
+        key = self.call_key(call_id)
+        self._held.add(key)
+        used = await self.guard.totals.hold(
+            self.application_id, self.subject or "", key, name, args, limits
+        )
+        return self.ask.match(name, args, used)
+
+    def call_key(self, call_id: str) -> str:
+        """What names a call among every conversation's (a model's own ids may repeat).
+
+        Returns:
+            The turn or run, and the call.
+        """
+        return f"{self.turn_id or self.session_id or ''}:{call_id}"
+
+    def refused(self, name: str, match: AskMatch) -> str:
+        """Record that a rule refused a call.
+
+        The event says which rule and why, never the arguments.
+
+        Returns:
+            What the agent reads instead of the tool's answer.
+        """
+        self.record(
+            RULES_CONTROL,
+            match.why or "refuse",
+            "blocked",
+            details={"askRule": match.rule, "level": match.level},
+            tool=name,
+            direction="tool",
+        )
+        return match.refusal()
+
+    async def sent(self, call_id: str) -> None:
+        """A judged call is about to run: what it moves counts towards the person's total."""
+        if (key := self.call_key(call_id)) in self._held:
+            await self.guard.totals.sent(self.application_id, key)
+            self._held.discard(key)
+
+    async def dropped(self, call_id: str) -> None:
+        """A judged call does not run now: nothing of it counts (never raises)."""
+        if (key := self.call_key(call_id)) in self._held:
+            self._held.discard(key)
+            try:
+                await self.guard.totals.dropped(self.application_id, key)
+            except Exception as e:  # it stops counting by itself after a few minutes
+                log.warning("call_amount_not_dropped", extra={"error": type(e).__name__})
 
     async def check_call(
         self, name: str, args: dict[str, Any], schema: dict[str, Any] | None
@@ -1776,9 +1919,17 @@ class Guard:
             getattr(settings, "operator_key", "") or "",
         ]
         self.known_secrets: tuple[str, ...] = tuple(s for s in known if s and len(s) >= 12)
+        self.totals = CallTotals(getattr(store, "db", None))
+        """What people's calls moved, for the ask rules that limit a total."""
         self.classifiers = Classifiers(settings)
+        self.rules: Any = None
+        """The applications' rules on models (``evokai.llm.content_rules``), set by the engine."""
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
+        self.pictures = PictureReader.from_settings(settings)
+        """What reads the text of pictures (``pii.model.pictures``)."""
+        self.words: Words | None = None
+        """The words of the person whose computer this is (Evokai Desktop only)."""
         self.shared: SharedState = shared or MemoryState()
         self.clock: Callable[[], float] = time.time
         """The wall clock that rate windows are cut on, a minute each (tests pin it)."""
@@ -1791,7 +1942,7 @@ class Guard:
         except Exception as e:
             log.warning("guard_pii_model_warm_up_failed", extra={"error": type(e).__name__})
 
-    def policy(self, app: m.Application, agent: Any = None) -> Effective:
+    def policy(self, app: m.Application | None, agent: Any = None) -> Effective:
         """The effective policy of an agent of an application.
 
         Returns:
@@ -1825,8 +1976,11 @@ class Guard:
         channel: str,
         instructions: str = "",
         tags: list[str] | None = None,
+        tags_known: bool = True,
     ) -> TurnGuard:
         """The guard of one turn (browser) or run (server).
+
+        ``tags_known``: whether the application says the subject's tags (``AskRules``).
 
         Returns:
             The turn guard.
@@ -1865,11 +2019,13 @@ class Guard:
             instructions=instructions or getattr(agent, "instructions", "") or "",
             tags=list(tags or []),
             protection=_protection(app),
+            app=app,
             ask=AskRules.build(
                 deployment=getattr(self.settings, "ask_rules", None),
                 application=getattr(app, "ask_rules", None),
                 agent=getattr(agent, "ask_rules", None) if agent is not None else None,
                 tags=list(tags or []),
+                tags_known=tags_known,
             ),
         )
 
@@ -2028,6 +2184,25 @@ class Guard:
             )
         except Exception as e:
             log.warning("guard_usage_not_recorded", extra={"error": type(e).__name__})
+
+    async def may_read(self, app: Any, classifier: str, text: str) -> None:
+        """Read the application's rules on models before a classifier gets a text.
+
+        Args:
+            app: The application (None: nobody's, as in a policy tried by hand).
+            classifier: Its id.
+            text: The text.
+
+        Raises:
+            RuntimeError: It has rules, and nothing here reads them.
+        """
+        if app is None or not getattr(app, "model_rules", None):
+            return
+        if self.rules is None:
+            raise RuntimeError("the rules on models cannot be read")
+        from evokai.guard.classifiers import PROCESSORS
+
+        await self.rules.check(app, PROCESSORS.get(classifier, classifier), [text])
 
     async def store_events(self, rows: Iterable[dict[str, Any]]) -> None:
         """Store events (never raises: a failing store must not fail a turn)."""

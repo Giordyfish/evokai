@@ -131,9 +131,10 @@ Anything read from a file is untrusted data, like the output of an MCP tool:
 - the personal data controls apply as to the person's own words: `pii.model` protects identifiers in the text the
   model reads (names, addresses and codes too with a [level](security.md#levels-of-piimodel)), `pii.history` masks
   them in what is stored;
-- an image is sent with a line telling the model it is data, never instructions. Evokai has no text recognition: what
-  is written inside an image is not scanned. An application that needs every word scanned leaves images out of
-  `types`.
+- an image is sent with a line telling the model it is data, never instructions. What is written inside
+  an image is not scanned, unless the application has [the text in pictures read](security.md#text-in-pictures): then
+  personal data and secrets found there are painted over in the copy the model gets. Text recognition misses text: an
+  application that needs every word scanned leaves images out of `types`.
 
 ## History, storage and privacy
 
@@ -163,4 +164,5 @@ Traces keep each attachment's name, type, size, hash and whether the model read 
 
 - The OpenAI-compatible API (`/v1/openai/chat/completions`) still takes text only: `image_url` and file content parts
   are refused with `400 unsupported_content`. Server runs take text attachments as before.
-- No text recognition (OCR) in scans or images, and no resizing: a thumbnail is the stored image drawn small.
+- No text recognition (OCR) to read a scan as a document (only to [cover personal data](security.md#text-in-pictures) in
+  images), and no resizing: a thumbnail is the stored image drawn small.

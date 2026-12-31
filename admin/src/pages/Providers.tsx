@@ -80,7 +80,7 @@ function Catalog({ c }: { c: ProviderCatalogView }) {
 
 function ProviderItem({ p }: { p: ProviderEntry }) {
   return (
-    <details class="prov">
+    <details class="provitem">
       <summary>
         <b>{p.title}</b> <code>{[p.id, ...p.aliases].map((x) => `${x}:`).join(' ')}</code>{' '}
         <Tag tone={p.entity.controlledFrom ? '' : 'warn'}>{t('prov.controlledBy', { who: p.entity.controlledFrom ?? t('dp.unknown') })}</Tag>{' '}

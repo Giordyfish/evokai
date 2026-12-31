@@ -23,6 +23,7 @@ from evokai.data_door.store import PENDING, REFUSED
 from evokai.db import models as m
 from evokai.db.repositories import APPLICATION
 from evokai.gateway.tools import NAMES
+from evokai.guard.approvers import Decider
 from evokai.identity import sso
 from evokai.identity.auth import bearer
 from evokai.identity.roles import at_least
@@ -248,7 +249,14 @@ async def _decide(svc: Services, a: Access, request: Request, wanted: str, *, ye
         raise NotFound("Unknown request.", code="data_request")
     # On a computer of one person, who opens the console is that person.
     mine = row.key_id if svc.settings.desktop else None
-    human = Human(a.login.actor, key_id=mine, manages=a.gateway.id)
+    sso = a.login.kind == "sso"
+    known = svc.approvals.identities.of(email=a.login.email) if sso else frozenset()
+    human = Human(
+        a.login.actor,
+        key_id=mine,
+        manages=a.gateway.id,
+        decider=Decider(a.login.actor, "console", a.role, ids=known),
+    )
     try:
         state = await _door(request).calls.decide(row.id, human, yes=yes)
     except Conflict as e:

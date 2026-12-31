@@ -5,8 +5,10 @@
  * reconnect can overlap what the stream already delivered.
  */
 import type {
+  ApprovalEvent,
   AskEvent,
   AttachmentRef,
+  CallApproval,
   CapShare,
   Chart,
   Citation,
@@ -20,6 +22,7 @@ import type {
   PendingConfirmation,
   RewrittenEvent,
   SessionConversation,
+  SourceCheck,
   StoredMessage,
   ToolStatus,
   TurnPhase,
@@ -53,6 +56,8 @@ export type Part =
     }
   | { kind: 'chart'; chart: Chart }
   | { kind: 'diagram'; diagram: Diagram }
+  /** A component of the answer (`component` event), with the same thing in words (`text`). */
+  | { kind: 'component'; id: string; component: string; props: Record<string, unknown>; text: string; load?: string[] }
   /** A file the agent made for the person (`file` event): its link is short-lived, `EvokaiSession.downloadFile` renews it. */
   | { kind: 'file'; file: MadeFile }
   | {
@@ -67,6 +72,8 @@ export type Part =
   | { kind: 'navigate'; path: string }
   | { kind: 'connect'; provider: string; title: string }
   | { kind: 'confirm'; actionId: string; items: string[]; state: ConfirmState; why?: ConfirmReason[]; details?: ConfirmField[][] }
+  /** A call that waits for a manager, or how it ended: one card per call, wherever the news comes from. */
+  | { kind: 'approval'; approval: CallApproval }
   | { kind: 'error'; code: string; message: string }
 
 export interface ChatMessage {
@@ -93,6 +100,8 @@ export interface ChatMessage {
   local?: string
   /** Knowledge passages the answer may cite as `[n]`, by number. */
   citations?: Citation[]
+  /** Whether what was read supports the answer (`source_check` of the agent, mode `show`). */
+  sourceCheck?: SourceCheck
   /** A user message: the files attached to it. */
   attachments?: AttachmentRef[]
 }
@@ -114,6 +123,8 @@ export interface SessionState {
   pendingConfirm: PendingConfirmation | null
   openAsk: OpenAsk | null
   usage: UsageShares | null
+  /** Questions the person may go on with after the last answer (`EvokaiSession.followUps`); null: none asked for. */
+  followUps: { turnId: string; items: string[] } | null
   /** The highest event number applied (replay asks for what comes after it). */
   lastSeq: number
   /** Events up to here are in the loaded snapshot. */
@@ -148,8 +159,11 @@ export type Action =
   | { type: 'event'; event: EvokaiEvent }
   | { type: 'decided'; actionId: string; approve: boolean }
   | { type: 'answered'; askId: string; labels: string[] }
+  /** The calls sent to a manager as the service has them now. */
+  | { type: 'approvals'; items: CallApproval[] }
   | { type: 'feedback'; messageId: string; value: number | null }
   | { type: 'usage'; usage: UsageShares }
+  | { type: 'followUps'; turnId: string; items: string[] }
   | { type: 'failed'; local?: string; code: string; message: string }
   | { type: 'settled'; local?: string }
   /**
@@ -166,6 +180,7 @@ export const initialState = (conversationId: string | null = null): SessionState
   pendingConfirm: null,
   openAsk: null,
   usage: null,
+  followUps: null,
   lastSeq: 0,
   floorSeq: 0,
   recentSeqs: [],
@@ -239,6 +254,23 @@ export function citationOf(e: Record<string, unknown>): Citation {
   }
 }
 
+/** A call's approval without the event's own fields. */
+export function approvalOf(e: ApprovalEvent | CallApproval): CallApproval {
+  const { type: _t, seq: _s, turnId: _u, ...rest } = e as ApprovalEvent & Record<string, unknown>
+  return rest as CallApproval
+}
+
+/** The messages with the known approvals brought up to date (a card no news is about stays as it is). */
+function withApprovals(messages: ChatMessage[], items: CallApproval[]): ChatMessage[] {
+  const now = new Map(items.map((x) => [x.approvalId, x]))
+  return mapParts(messages, (p) => {
+    const next = p.kind === 'approval' ? now.get(p.approval.approvalId) : undefined
+    return next && JSON.stringify(next) !== JSON.stringify((p as { approval: CallApproval }).approval) ? { kind: 'approval', approval: next } : p
+  })
+}
+const hasApproval = (messages: ChatMessage[], id: string): boolean =>
+  messages.some((m) => m.parts.some((p) => p.kind === 'approval' && p.approval.approvalId === id))
+
 const withCitation = (list: Citation[], c: Citation): Citation[] =>
   [...list.filter((x) => x.index !== c.index), c].sort((a, b) => a.index - b.index)
 
@@ -287,6 +319,15 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       return addPart({ kind: 'chart', chart: e.chart })
     case 'diagram':
       return addPart({ kind: 'diagram', diagram: e.diagram })
+    case 'component':
+      return addPart({
+        kind: 'component',
+        id: String(e.id ?? ''),
+        component: String(e.component ?? ''),
+        props: e.props && typeof e.props === 'object' ? e.props : {},
+        text: String(e.text ?? ''),
+        ...(Array.isArray(e.load) ? { load: e.load } : {}),
+      })
     case 'file':
       return e.file && typeof e.file === 'object' ? addPart({ kind: 'file', file: e.file }) : null
     case 'navigate':
@@ -306,6 +347,10 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       })
     case 'citation':
       return addCitation(citationOf(e as unknown as Record<string, unknown>))
+    case 'approval':
+      return addPart({ kind: 'approval', approval: approvalOf(e) })
+    case 'source_check':
+      return (m) => ({ ...m, sourceCheck: { status: e.status, sentences: Array.isArray(e.sentences) ? e.sentences : [] } })
     case 'error':
       return addPart({ kind: 'error', code: e.code, message: e.message })
     default:
@@ -319,7 +364,7 @@ function applyEvent(state: SessionState, e: EvokaiEvent): SessionState {
     case 'conversation': {
       let s: SessionState = { ...state, conversationId: e.id }
       if (e.turnStarted) {
-        s = { ...s, busy: true, currentTurn: { turnId }, error: null }
+        s = { ...s, followUps: null, busy: true, currentTurn: { turnId }, error: null }
         if (turnId && !s.messages.some((m) => m.role === 'assistant' && m.turnId === turnId)) {
           s = { ...s, messages: [...s.messages, { id: localId(), role: 'assistant', parts: [], turnId }] }
         }
@@ -336,6 +381,10 @@ function applyEvent(state: SessionState, e: EvokaiEvent): SessionState {
       const s = withTurnMessage(state, turnId, partUpdate(e) as (m: ChatMessage) => ChatMessage)
       return { ...s, pendingConfirm: { actionId: e.actionId, items: e.items, ...why, ...details } }
     }
+    case 'approval':
+      // News about a call that has its card updates it where it is; a new request gets its card here.
+      if (hasApproval(state.messages, e.approvalId)) return { ...state, messages: withApprovals(state.messages, [approvalOf(e)]) }
+      return withTurnMessage(state, turnId, partUpdate(e) as (m: ChatMessage) => ChatMessage)
     case 'rewritten':
       return applyRewritten(state, e)
     case 'usage':
@@ -519,6 +568,14 @@ export function fromStored(stored: StoredMessage[], pending: PendingConfirmation
     // Before ordered parts, the text was not among the events: it goes first.
     if (m.text && !events.some((e) => e.type === 'text')) msg = { ...msg, parts: [...msg.parts, { kind: 'text', text: m.text }] }
     for (const e of events) {
+      if (e.type === 'approval') {
+        const id = e.approvalId
+        const card = [...out, msg].flatMap((x) => x.parts).find((p) => p.kind === 'approval' && p.approval.approvalId === id)
+        if (card?.kind === 'approval') {
+          card.approval = approvalOf(e)
+          continue
+        }
+      }
       const update = partUpdate(e)
       if (!update) continue
       msg = update(msg)
@@ -578,6 +635,14 @@ function lastOpenAsk(messages: ChatMessage[]): OpenAsk | null {
   return p && p.kind === 'ask' ? { askId: p.askId, question: p.question, options: p.options, multiple: p.multiple, other: p.other } : null
 }
 
+/** The questions kept with the last answer (its `follow_ups` part). */
+function storedFollowUps(stored: StoredMessage[]): SessionState['followUps'] {
+  const last = stored.at(-1)
+  if (last?.role !== 'assistant' || !last.turnId) return null
+  const part = (last.events as unknown as Array<{ type?: string; items?: unknown }> | undefined)?.find((e) => e.type === 'follow_ups')
+  return part && Array.isArray(part.items) ? { turnId: last.turnId, items: part.items.filter((x): x is string => typeof x === 'string') } : null
+}
+
 const RECENT = 512
 
 /** Whether an event number was already applied (or is part of the loaded snapshot). */
@@ -619,7 +684,7 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
       const c = action.conversation
       // A snapshot older than what this client already shows (a turn started or streamed meanwhile) is dropped.
       if (state.lastSeq > (c.lastSeq || 0) || state.messages.some((m) => m.local !== undefined)) return state
-      const messages = keepShownErrors(state.messages, fromStored(c.messages, c.pending))
+      const messages = withApprovals(keepShownErrors(state.messages, fromStored(c.messages, c.pending)), c.approvals ?? [])
       return {
         ...state,
         conversationId: action.conversationId ?? state.conversationId,
@@ -631,9 +696,13 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
         busy: !!c.runningTurnId,
         pendingConfirm: c.pending,
         openAsk: lastOpenAsk(messages),
+        followUps: storedFollowUps(c.messages) ?? (state.followUps && messages.at(-1)?.turnId === state.followUps.turnId ? state.followUps : null),
         error: null,
       }
     }
+    case 'followUps':
+      // The conversation went on meanwhile: they belong to an answer that is no longer the last.
+      return state.busy || state.messages.at(-1)?.turnId !== action.turnId ? state : { ...state, followUps: { turnId: action.turnId, items: action.items } }
     case 'user': {
       let messages = state.messages
       // A rewrite: the last question and what follows it are hidden until the service replaces them.
@@ -669,6 +738,7 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
         messages: [...messages, ...added],
         busy: true,
         interrupted: false,
+        followUps: null,
         currentTurn: { turnId: null },
         pendingConfirm: action.text !== undefined ? null : state.pendingConfirm,
         openAsk: action.text !== undefined ? null : state.openAsk,
@@ -689,14 +759,27 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
       return applyEvent(state, e)
     }
     case 'decided': {
+      // Running a call a manager approved closes a confirmation left open, like a typed message.
+      const open = state.pendingConfirm?.actionId
+      const closes = action.approve && open !== action.actionId && hasApproval(state.messages, action.actionId)
       const messages = mapParts(state.messages, (p) =>
-        p.kind === 'confirm' && p.actionId === action.actionId ? { ...p, state: action.approve ? 'approved' : 'rejected' } : p,
+        p.kind !== 'confirm'
+          ? p
+          : p.actionId === action.actionId
+            ? { ...p, state: action.approve ? 'approved' : 'rejected' }
+            : closes && p.actionId === open && p.state === 'open'
+              ? { ...p, state: 'closed' }
+              : p,
       )
-      return { ...state, messages, pendingConfirm: state.pendingConfirm?.actionId === action.actionId ? null : state.pendingConfirm }
+      return { ...state, messages, pendingConfirm: open === action.actionId || closes ? null : state.pendingConfirm }
     }
     case 'answered': {
       const messages = mapParts(state.messages, (p) => (p.kind === 'ask' && p.askId === action.askId ? { ...p, answered: action.labels } : p))
       return { ...state, messages, openAsk: state.openAsk?.askId === action.askId ? null : state.openAsk }
+    }
+    case 'approvals': {
+      const messages = withApprovals(state.messages, action.items)
+      return messages === state.messages ? state : { ...state, messages }
     }
     case 'feedback':
       return {

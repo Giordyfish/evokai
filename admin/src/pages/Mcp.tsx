@@ -13,6 +13,7 @@ import { Mark } from '../panes'
 import { Shelf } from './shelf'
 import { RenameButton, useNaming } from './Naming'
 import { descriptionProblem } from '../naming'
+import { McpToolVersions } from './McpToolVersions'
 import { t } from '../i18n'
 
 export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null }) {
@@ -40,8 +41,8 @@ export function Mcp({ app, id }: { app: ConsoleApplication; id: string | null })
           id: s.id,
           lead: <Mark icon="mcp" tone={s.status === 'down' ? 'bad' : s.status === 'slow' ? 'warn' : s.status === 'ok' ? 'ok' : undefined} size={30} />,
           top: s.description || (s.connector ? t('mcp.readyConnector', { name: s.connector }) : s.url.replace(/^https?:\/\//, '')),
-          meta: s.status === 'down' ? t('common.down') : s.tools ? pl(s.tools.length, 'n.tool') : undefined,
-          metaTone: s.status === 'down' ? ('bad' as const) : undefined,
+          meta: s.status === 'down' ? t('common.down') : s.toolsWaiting ? t('mcp.waitingN', { n: s.toolsWaiting }) : s.tools ? pl(s.tools.length, 'n.tool') : undefined,
+          metaTone: s.status === 'down' ? ('bad' as const) : s.toolsWaiting ? ('warn' as const) : undefined,
         }))
       }
     >
@@ -363,6 +364,7 @@ function Detail({
           </Panel>
         ) : null}
       </div>
+      {!isNew ? <McpToolVersions app={app} server={server} reload={reload} /> : null}
       {!isNew ? (
         <div style="margin-top:16px">
           <Panel title={t('mcp.tools')} actions={<Btn sm href={appHref(app.slug, 'perms')}>{t('mcp.editGrants')}</Btn>}>

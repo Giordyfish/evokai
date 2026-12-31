@@ -100,11 +100,13 @@ async def my_connections(svc: Svc, s: Sess) -> dict[str, Any]:
     """The person's connections, one per provider the application configured and granted.
 
     Returns:
-        connections.
+        connections; none for a shared page's anonymous visitor.
 
     Raises:
         NotFound: The application is gone.
     """
+    if s.claims.guest:
+        return {"connections": []}
     app = s.app or await svc.store.applications.get(s.claims.application_id)
     if app is None:
         raise NotFound()

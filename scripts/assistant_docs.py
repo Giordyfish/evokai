@@ -19,9 +19,16 @@ from evokai.agents.skills import MAX_SKILL_BYTES, MAX_SKILL_FILES
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 SKILL = ROOT / "src" / "evokai" / "assistant" / "skills" / "evokai-docs"
-LEFT_OUT = {"releasing.md", "architecture.md", "pydantic-ai-agent.md", "security-assessment.md"}
+LEFT_OUT = {
+    "index.md",
+    "releasing.md",
+    "architecture.md",
+    "pydantic-ai-agent.md",
+    "security-assessment.md",
+}
 """Pages for Evokai's maintainers and contributors (how it is built inside), not for people
-operating a deployment. Leaving them out also keeps the skill under its size limit (1 MB)."""
+operating a deployment, and the site's home, a list of the others like ``SKILL.md``. Leaving them
+out also keeps the skill under its limits (1 MB, 50 files)."""
 
 TOGETHER = ("connectors",)
 """Folders whose pages, all short, are one file of the skill: a skill has a limited number of files."""

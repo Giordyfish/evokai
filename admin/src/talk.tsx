@@ -5,12 +5,13 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import type { AgentDef, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
+import type { AgentDef, CallApproval, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, Environment, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
 import { readSse } from '@client/browser/sse'
 import { Markdown } from '@ui/markdown'
 import { baseUrl, describe, forApp } from './api'
 import type { PlaygroundReply } from './assistant/drive'
 import { Sources } from './cite'
+import { AnswerComponent, type ShownComponent, shownOf } from './component'
 import { ms } from './format'
 import { Motes, sparkle, toast } from './magic'
 import { Orb } from './orb'
@@ -21,7 +22,7 @@ import { num, t } from './i18n'
 export type Item =
   | { kind: 'user'; text: string }
   | { kind: 'think' }
-  | { kind: 'ai'; text: string; visuals: Array<{ chart?: Chart; diagram?: Diagram }>; interrupted?: boolean; cites?: Citation[] }
+  | { kind: 'ai'; text: string; visuals: Array<{ chart?: Chart; diagram?: Diagram; component?: ShownComponent }>; interrupted?: boolean; cites?: Citation[] }
   | { kind: 'reasoning'; text: string }
   | {
       kind: 'tool'
@@ -41,6 +42,8 @@ export type Item =
       details?: ConfirmField[][]
       state: 'open' | 'approved' | 'rejected'
     }
+  /** A call that waits for a manager, or how it ended. */
+  | { kind: 'approval'; approval: CallApproval }
   | { kind: 'ask'; question: string; options: string[]; answered?: boolean }
   | { kind: 'note'; text: string; tone?: 'bad' | 'mu' }
 
@@ -61,9 +64,11 @@ const KIND: Record<string, 'meta' | 'tool' | 'text' | 'chart' | 'confirm' | 'usa
   say: 'text',
   chart: 'chart',
   diagram: 'chart',
+  component: 'chart',
   navigate: 'chart',
   citation: 'chart',
   confirm: 'confirm',
+  approval: 'confirm',
   ask: 'confirm',
   usage: 'usage',
   error: 'bad',
@@ -103,8 +108,12 @@ function label(e: Record<string, unknown>): string {
       return `${(e.chart as Chart).type}, ${(e.chart as { title?: string }).title ?? ''}`
     case 'diagram':
       return `${(e.diagram as Diagram).kind}, ${(e.diagram as { title?: string }).title ?? ''}`
+    case 'component':
+      return String(e.component)
     case 'confirm':
       return `${String(e.actionId).slice(0, 10)}: ${(e.items as string[]).join('; ')}`
+    case 'approval':
+      return `${e.status}: ${String(e.item)}`
     case 'ask':
       return String(e.question)
     case 'navigate':
@@ -131,13 +140,14 @@ export interface TalkOptions {
   choices: Record<string, ModuleChoice>
   /** `''`: the application's. */
   locale: string
+  environment: Environment
   onEnd: () => void
 }
 
 export type Talk = ReturnType<typeof useTalk>
 
 /** The conversation: what was said, the events of the last turn, and what can be done. */
-export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEnd }: TalkOptions) {
+export function useTalk({ app, agent, subject, tags, mode, choices, locale, environment, onEnd }: TalkOptions) {
   const api = forApp(app.id)
   const [items, setItems] = useState<Item[]>([])
   const [events, setEvents] = useState<Ev[]>([])
@@ -154,6 +164,15 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
     changed.current = true
   }, [JSON.stringify(choices), locale])
   useEffect(() => () => abort.current?.abort(), [])
+  // The decision is taken elsewhere: while a call waits for it, its state is asked now and then.
+  const waits = items.some((x) => x.kind === 'approval' && (x.approval.status === 'pending' || x.approval.status === 'running'))
+  useEffect(() => {
+    if (!waits || busy) return
+    const h = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void refresh().catch(() => {})
+    }, 10_000)
+    return () => clearInterval(h)
+  }, [waits, busy])
 
   const reset = () => {
     abort.current?.abort()
@@ -163,7 +182,7 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
     setEvents([])
     setUsage(null)
   }
-  useEffect(reset, [agent?.name, subject])
+  useEffect(reset, [agent?.name, subject, environment])
 
   const ensureToken = async (): Promise<SessionToken> => {
     const prev = token.current
@@ -173,6 +192,7 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
       agent: agent!.name,
       tags: tags.split(/[\s,]+/).filter(Boolean),
       ...(prev ? { conversationId: prev.conversationId } : {}),
+      ...(environment === 'test' ? { environment } : {}),
       ...(Object.keys(choices).length ? { modules: choices } : {}),
       // Always sent: "" (the application's locale) clears what this conversation chose before.
       locale,
@@ -180,6 +200,14 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
     changed.current = false
     token.current = next
     return next
+  }
+
+  const refresh = async (): Promise<void> => {
+    const tok = await ensureToken()
+    const res = await fetch(`${baseUrl}/v1/session/approvals`, { headers: { Authorization: `Bearer ${tok.token}` } })
+    if (!res.ok || token.current?.conversationId !== tok.conversationId) return
+    const now = new Map(((await res.json()) as { items: CallApproval[] }).items.map((x) => [x.approvalId, x]))
+    setItems((l) => l.map((x) => (x.kind === 'approval' && now.has(x.approval.approvalId) ? { ...x, approval: now.get(x.approval.approvalId)! } : x)))
   }
 
   const run = async (body: Record<string, unknown>, shown: Item | null): Promise<PlaygroundReply | null> => {
@@ -243,8 +271,9 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
             cites = [...cites.filter((x) => x.index !== Number(e.index)), e as unknown as Citation]
             break
           case 'chart':
-          case 'diagram': {
-            const v = e.type === 'chart' ? { chart: e.chart as Chart } : { diagram: e.diagram as Diagram }
+          case 'diagram':
+          case 'component': {
+            const v = e.type === 'chart' ? { chart: e.chart as Chart } : e.type === 'diagram' ? { diagram: e.diagram as Diagram } : { component: shownOf(e) }
             push((l) => {
               const last = l[l.length - 1]
               if (last?.kind === 'ai') return [...l.slice(0, -1), { ...last, visuals: [...last.visuals, v] }]
@@ -300,6 +329,16 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
               },
             ])
             break
+          case 'approval': {
+            const { type: _t, seq: _s, turnId: _u, ...rest } = e
+            const approval = rest as unknown as CallApproval
+            push((l) =>
+              l.some((x) => x.kind === 'approval' && x.approval.approvalId === approval.approvalId)
+                ? l.map((x) => (x.kind === 'approval' && x.approval.approvalId === approval.approvalId ? { ...x, approval } : x))
+                : [...unthink(l), { kind: 'approval', approval }, { kind: 'think' }],
+            )
+            break
+          }
           case 'ask':
             reply.waiting = 'ask'
             push((l) => [...unthink(l), { kind: 'ask', question: String(e.question), options: (e.options as string[]) ?? [] }])
@@ -342,12 +381,14 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
     void run({ confirm: { actionId, approve } }, null)
   }
   const say = (text: string) => run({ text }, { kind: 'user', text })
+  /** What the person pressed in a component: never read as a spoken answer to a confirmation. */
+  const press = (text: string) => void run({ text, pressed: true }, { kind: 'user', text })
   const answer = (at: number, option: string) => {
     setItems((l) => l.map((y, k) => (k === at && y.kind === 'ask' ? { ...y, answered: true } : y)))
     void say(option)
   }
 
-  return { items, events, busy, usage, live, run, say, decide, answer, reset }
+  return { items, events, busy, usage, live, run, say, press, decide, answer, reset }
 }
 
 interface Turn {
@@ -410,9 +451,13 @@ function Said({ x, talk, at, name }: { x: Item; talk: Talk; at: number; name: st
         <div class="spoken">
           <Markdown text={x.text} cites={new Map((x.cites ?? []).map((c) => [c.index, c]))} />
           <Sources text={x.text} cites={x.cites ?? []} />
-          {x.visuals.map((v, k) => (
-            <Visual key={k} v={v} />
-          ))}
+          {x.visuals.map((v, k) =>
+            v.component ? (
+              <AnswerComponent key={k} part={v.component} busy={talk.busy} send={talk.items.slice(at + 1).some((y) => y.kind === 'user') ? undefined : talk.press} />
+            ) : (
+              <Visual key={k} v={v} />
+            ),
+          )}
         </div>
       )
     case 'reasoning':
@@ -468,6 +513,31 @@ function Said({ x, talk, at, name }: { x: Item; talk: Talk; at: number; name: st
           ) : null}
         </div>
       )
+    case 'approval': {
+      const a = x.approval
+      const mine = a.status === 'approved'
+      return (
+        <div class={`askbox ${mine ? 'open' : ''}`}>
+          <small role="status">{t(`pg.ap.${a.status}`)}</small>
+          <div class="askitem">
+            <p>{a.item}</p>
+            {a.decidedBy ? <p class="hint">{a.comment ? `${a.decidedBy}: ${t('ap.commentQuoted', { comment: a.comment })}` : a.decidedBy}</p> : null}
+          </div>
+          {mine || a.status === 'pending' ? (
+            <div>
+              {mine ? (
+                <Btn kind="pri" sm disabled={talk.busy} onClick={(e) => talk.decide(a.approvalId, true, e.currentTarget)}>
+                  {t('pg.ap.run')}
+                </Btn>
+              ) : null}
+              <Btn sm disabled={talk.busy} onClick={(e) => talk.decide(a.approvalId, false, e.currentTarget)}>
+                {t('pg.ap.drop')}
+              </Btn>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
     case 'ask':
       return (
         <div class={`askbox ${x.answered ? '' : 'open'}`}>

@@ -28,6 +28,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from evokai.guard.words import Words
+
 Mode = Literal["off", "monitor", "enforce"]
 PolicySource = Literal["default", "system", "application", "agent"]
 """Which scope decided the effective mode of a control."""
@@ -195,6 +197,13 @@ CONTROLS: tuple[Control, ...] = (
         "Invalid calls are returned to the model as errors, never run.",
     ),
     Control(
+        "tools.changes",
+        "New and changed tools of MCP servers",
+        ("LLM03", "LLM01"),
+        "off",
+        "New and changed tools are not offered until somebody approves them.",
+    ),
+    Control(
         "tools.rate",
         "Calls per tool per user per minute",
         ("LLM06", "LLM10"),
@@ -245,7 +254,11 @@ CONTROLS: tuple[Control, ...] = (
     ),
 )
 AI_TOOLS_ONLY = frozenset({"input.unread"})
-"""Controls of the gateway alone: what an application reads, it reads whole."""
+"""Controls of people's AI tools: an application reads what it receives whole, but for pictures
+(``pii.model.pictures``), whose reading may fail."""
+BY_NAME = frozenset({"tools.changes"})
+"""Controls that only their own mode turns on, never a policy's ``mode``: enforced, they hold back
+what works today until a person has decided."""
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
 EVERY_CONTROL = "*"
@@ -274,6 +287,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "memory.write": ("pii",),
     "tools.policy": ("tools.allow", "tools.deny", "tools.confirm", "tools.commands"),
     "tools.args": (),
+    "tools.changes": (),
     "tools.rate": ("tools.rate_per_minute",),
     "tools.egress": ("tools.egress_allow", "tools.egress_tools"),
     "tools.loop": ("tools.loop_threshold",),
@@ -387,6 +401,10 @@ class ModelPiiSettings(BaseModel):
     on_error: Literal["open", "closed"] | None = None
     """When the local model cannot read a text (missing, failed, out of time): ``open`` (the
     default) sends it with the rules and the fields applied, ``closed`` withholds it."""
+    pictures: bool | None = None
+    """Read the text of pictures with the deployment's networks (``EVOKAI_OCR_MODEL``) and paint
+    over what ``pii.model`` and ``input.secrets`` find there (default: no). A picture that could
+    not be read follows ``input.unread``."""
 
     @field_validator("types")
     @classmethod
@@ -543,7 +561,7 @@ class SecurityPolicy(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     mode: Mode | None = None
-    """The mode of every control not set in ``modes``."""
+    """The mode of every control not set in ``modes`` (but those of ``BY_NAME``)."""
     modes: dict[str, Mode] | None = None
     """Control id → mode."""
     locked: list[str] | None = None
@@ -669,6 +687,8 @@ class Effective:
     """What the agent's own policy sets to no effect, or not in full: controls it asks to be
     looser than a lock or a system minimum allows, and settings (``settings.pii.allow``) a lock
     holds."""
+    words: Words | None = None
+    """The words of the person whose computer this is (Evokai Desktop)."""
 
     def mode(self, control: str) -> Mode:
         """The mode of a control.
@@ -721,7 +741,7 @@ def floors(system: dict[str, Any] | SecurityPolicy | None) -> dict[str, Mode]:
     s = parse(system)
     out: dict[str, Mode] = {}
     for c in CONTROLS:
-        m = (s.modes or {}).get(c.id) or s.mode
+        m = _asked(s, c.id)
         if m and m != "off":
             out[c.id] = m
     return out
@@ -853,7 +873,8 @@ def settings_above(system: dict[str, Any] | SecurityPolicy | None = None) -> dic
 
 
 def _asked(policy: SecurityPolicy, control: str) -> Mode | None:
-    return (policy.modes or {}).get(control) or policy.mode
+    named = (policy.modes or {}).get(control)
+    return named or (None if control in BY_NAME else policy.mode)
 
 
 def resolve(

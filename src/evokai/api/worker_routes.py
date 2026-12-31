@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from evokai.api.deps import services
 from evokai.core.errors import AppError, Forbidden, NotFound, Unauthorized
+from evokai.environments import enter
 from evokai.services import Services
 
 router = APIRouter(prefix="/v1/workers", tags=["server"])
@@ -106,6 +107,7 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
     server = servers.get(str(claims.get("srv") or ""))
     if server is None or not server.worker:
         raise Forbidden("This capability worker is not registered.", code="worker")
+    enter(claims.get("env"))
     subject, tags = str(claims["sub"]), [str(x) for x in claims.get("tags") or []]
     try:
         agent = await svc.agents.active(app.id, str(claims["agt"]))
@@ -129,7 +131,7 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
     messages = ModelMessagesTypeAdapter.validate_python(body.messages)
     params = TypeAdapter(ModelRequestParameters).validate_python(body.parameters)
     settings = enforce_settings(dict(body.settings))
-    model = eng.catalog.get(name, agent.azure_api)
+    model = eng.models.model(app, name, agent.azure_api)
     response = await model.request(messages, settings, params)  # ty: ignore[invalid-argument-type]
     u = response.usage
     await svc.store.usage.record(

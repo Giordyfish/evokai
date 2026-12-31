@@ -16,6 +16,7 @@ import sqlalchemy as sa
 import sqlalchemy.orm
 from sqlalchemy.exc import IntegrityError
 
+from evokai import environments
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
@@ -249,8 +250,9 @@ class ApplicationRepository(_Repo):
         label: str = "",
         email: str | None = None,
         description: str = "",
+        author: str | None = None,
     ) -> str:
-        """Store a key's hash.
+        """Store a key's hash (``author``: ``evokai.identity.made_keys.author_of``).
 
         Returns:
             The key id.
@@ -265,6 +267,7 @@ class ApplicationRepository(_Repo):
                 label=label,
                 email=email,
                 description=description,
+                author=author,
             )
             s.add(key)
             return key.id
@@ -342,6 +345,12 @@ class ApplicationRepository(_Repo):
         async with self.db.session() as s:
             await s.execute(sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(rules=rules))
 
+    async def place_key(self, key_id: str, directory: dict[str, Any] | None) -> None:
+        """Keep what the directory says of a gateway person (``evokai.identity.directory``)."""
+        k = m.ApiKey
+        async with self.db.session() as s:
+            await s.execute(sa.update(k).where(k.id == key_id).values(directory=directory))
+
     async def describe_key(self, key_id: str, description: str) -> None:
         """Change a key's description."""
         async with self.db.session() as s:
@@ -376,12 +385,13 @@ class AgentRepository(_Repo):
         created_by: str | None = None,
         *,
         activate: bool = True,
+        state: str = "pending",
     ) -> bool:
         """Store a definition version and make it the active one (no-op if unchanged).
 
         An older version saved again becomes the active one (a restore). With ``activate=False``
-        a new version is stored as ``pending`` (the red team gate publishes it later) and the
-        active version stays.
+        the active version stays, and a new one is stored in ``state``: ``pending`` (the red team
+        gate publishes it later) or ``draft`` (kept aside to be tried: it never passed the gate).
 
         Returns:
             Whether a new version was stored.
@@ -390,11 +400,20 @@ class AgentRepository(_Repo):
             a = m.AgentRecord
             same = (a.application_id == application_id, a.name == name)
             exists = await s.execute(sa.select(a.id).where(*same, a.version == version))
+            if activate:
+                await environments.moved(s, application_id, name, version, created_by)
             if exists.scalar_one_or_none():
                 if activate:
                     await s.execute(sa.update(a).where(*same).values(active=a.version == version))
                     await s.execute(
                         sa.update(a).where(*same, a.version == version).values(publish_state=None)
+                    )
+                elif state == "pending":
+                    await s.execute(
+                        sa
+                        .update(a)
+                        .where(*same, a.version == version, a.publish_state == "draft")
+                        .values(publish_state=state)
                     )
                 return False
             if activate:
@@ -416,7 +435,7 @@ class AgentRepository(_Repo):
                     definition=definition,
                     created_by=created_by,
                     active=activate,
-                    publish_state=None if activate else "pending",
+                    publish_state=None if activate else state,
                 )
             )
             return True
@@ -448,7 +467,9 @@ class AgentRepository(_Repo):
             q = sa.update(a).where(a.application_id == application_id, a.name == name)
             return _rowcount(await s.execute(q.values(description=description))) > 0
 
-    async def publish(self, application_id: str, name: str, version: str) -> bool:
+    async def publish(
+        self, application_id: str, name: str, version: str, by: str | None = None
+    ) -> bool:
         """Make a stored version the active one (a version the red team gate let through).
 
         Returns:
@@ -460,6 +481,7 @@ class AgentRepository(_Repo):
             exists = await s.execute(sa.select(a.id).where(*same, a.version == version))
             if exists.scalar_one_or_none() is None:
                 return False
+            await environments.moved(s, application_id, name, version, by)
             await s.execute(sa.update(a).where(*same).values(active=a.version == version))
             await s.execute(
                 sa.update(a).where(*same, a.version == version).values(publish_state=None)
@@ -556,7 +578,77 @@ class AgentRepository(_Repo):
         async with self.db.session() as s:
             a = m.AgentRecord
             q = sa.update(a).where(a.application_id == application_id, a.name == name, a.active)
-            return (_rowcount(await s.execute(q.values(active=False)))) > 0
+            retired = _rowcount(await s.execute(q.values(active=False))) > 0
+            if retired:
+                e = m.AgentEnvironment
+                await s.execute(
+                    sa.delete(e).where(e.application_id == application_id, e.agent_name == name)
+                )
+            return retired
+
+    async def environment(
+        self, application_id: str, name: str, environment: environments.Environment
+    ) -> m.AgentEnvironment | None:
+        """Where an environment of an agent points to.
+
+        Returns:
+            The row, or None.
+        """
+        async with self.db.read() as s:
+            return await environments.get(s, application_id, name, environment)
+
+    async def in_test(self, application_id: str, ref: str) -> m.AgentRecord | None:
+        """The version an agent's ``test`` environment points to.
+
+        Args:
+            application_id: Owner application.
+            ref: The agent's name, or its stable id.
+
+        Returns:
+            The version's row, or None when test has none (or the agent is retired).
+        """
+        a, e, live = m.AgentRecord, m.AgentEnvironment, sqlalchemy.orm.aliased(m.AgentRecord)
+        q = (
+            sa
+            .select(a)
+            .join(
+                e,
+                sa.and_(
+                    e.application_id == a.application_id,
+                    e.agent_name == a.name,
+                    e.version == a.version,
+                ),
+            )
+            .join(
+                live,
+                sa.and_(live.application_id == a.application_id, live.name == a.name, live.active),
+            )
+            .where(
+                a.application_id == application_id,
+                e.environment == environments.TEST,
+                sa.or_(a.name == ref, a.agent_id == ref),
+            )
+            .limit(1)
+        )
+        async with self.db.read() as s:
+            return (await s.execute(q)).scalars().first()
+
+    async def set_test(
+        self, application_id: str, name: str, version: str | None, by: str | None
+    ) -> None:
+        """Point an agent's ``test`` environment to a stored version, or empty it (None)."""
+        async with self.db.session() as s:
+            if version is not None:
+                await environments.put(s, application_id, name, environments.TEST, version, by)
+                return
+            e = m.AgentEnvironment
+            await s.execute(
+                sa.delete(e).where(
+                    e.application_id == application_id,
+                    e.agent_name == name,
+                    e.environment == environments.TEST,
+                )
+            )
 
 
 class McpServerRepository(_Repo):
@@ -619,9 +711,188 @@ class McpServerRepository(_Repo):
             Whether it existed.
         """
         async with self.db.session() as s:
-            r = m.McpServerRecord
-            q = sa.delete(r).where(r.application_id == application_id, r.name == name)
-            return (_rowcount(await s.execute(q))) > 0
+            r, v = m.McpServerRecord, m.McpToolVersion
+            same = (r.application_id == application_id, r.name == name)
+            ids = sa.select(r.id).where(*same).scalar_subquery()
+            await s.execute(
+                sa
+                .delete(v)
+                .where(v.server_id.in_(ids))
+                .execution_options(synchronize_session=False)
+            )
+            return (_rowcount(await s.execute(sa.delete(r).where(*same)))) > 0
+
+
+class McpToolRepository(_Repo):
+    """The versions of the MCP servers' tools and which are approved (``evokai.mcp.changes``)."""
+
+    MAX_WAITING = 5
+    """Versions of one tool that wait at the same time: the oldest gives way."""
+    MAX_VERSIONS = 2_000
+    """Versions kept of one server's tools: past it a new one waits without being written."""
+
+    async def states(self, server_id: str) -> dict[tuple[str, str], str]:
+        """The state of every known version.
+
+        Returns:
+            (tool, fingerprint) to ``approved``, ``waiting`` or ``replaced``.
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            rows = await s.execute(
+                sa.select(v.tool, v.fingerprint, v.state).where(v.server_id == server_id)
+            )
+            return {(t, f): state for t, f, state in rows}
+
+    async def note(
+        self,
+        application_id: str,
+        server_id: str,
+        rows: list[dict[str, Any]],
+        *,
+        first_ok: bool,
+    ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
+        """Write down versions never seen, or seen again after another took their place.
+
+        Args:
+            application_id: The application.
+            server_id: The server.
+            rows: tool, fingerprint, definition and findings of each.
+            first_ok: When nothing is known of the server yet, what it lists is its approved
+                version (but for a tool with findings).
+
+        Returns:
+            Those that now wait because of this call (with ``before``, the definition they
+            differ from), once whoever sees them first, and the state of every version.
+        """
+        for _ in range(3):
+            try:
+                return await self._note(application_id, server_id, rows, first_ok)
+            except IntegrityError:  # another copy wrote the same version: read again
+                continue
+        return await self._note(application_id, server_id, rows, first_ok)
+
+    async def _note(
+        self, application_id: str, server_id: str, rows: list[dict[str, Any]], first_ok: bool
+    ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
+        v = m.McpToolVersion
+        async with self.db.session() as s:
+            q = sa.select(v).where(v.server_id == server_id)
+            known = {(r.tool, r.fingerprint): r for r in (await s.execute(q)).scalars()}
+            baseline = first_ok and not known
+            versions = list(known.values())
+            fresh: list[dict[str, Any]] = []
+            states = {k: r.state for k, r in known.items()}
+            for row in rows:
+                k = (row["tool"], row["fingerprint"])
+                if states.get(k) in ("approved", "waiting"):
+                    continue
+                state = "approved" if baseline and not row["findings"] else "waiting"
+                states[k] = state
+                mine = [r for r in versions if r.tool == row["tool"]]
+                if state == "waiting":
+                    last = max(
+                        (r for r in mine if r.state != "waiting"),
+                        key=lambda r: (r.state == "approved", r.decided_at or r.seen_at),
+                        default=None,
+                    )
+                    fresh.append({**row, "before": last.definition if last else None})
+                    waiting = sorted(
+                        (r for r in mine if r.state == "waiting"), key=lambda r: r.seen_at
+                    )
+                    for old in waiting[: max(0, len(waiting) - self.MAX_WAITING + 1)]:
+                        await s.delete(old)
+                        versions.remove(old)
+                        states.pop((old.tool, old.fingerprint), None)
+                if (held := known.get(k)) is not None:
+                    held.state, held.seen_at = "waiting", utcnow()
+                    held.findings = row["findings"]
+                    continue
+                if len(versions) >= self.MAX_VERSIONS:
+                    log.warning("mcp_tool_versions_full", extra={"server_id": server_id})
+                    continue
+                new = v(
+                    id=new_id(),
+                    application_id=application_id,
+                    server_id=server_id,
+                    state=state,
+                    seen_at=utcnow(),
+                    **row,
+                )
+                s.add(new)
+                versions.append(new)
+            await s.flush()
+            return fresh, states
+
+    async def of_server(self, server_id: str) -> list[m.McpToolVersion]:
+        """Every version of a server's tools.
+
+        Returns:
+            Rows by tool.
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            q = sa.select(v).where(v.server_id == server_id).order_by(v.tool, v.seen_at)
+            return list((await s.execute(q)).scalars().all())
+
+    async def waiting(self, application_id: str) -> dict[str, int]:
+        """How many tools of each server wait for somebody.
+
+        Returns:
+            Server id to its tools (servers with none are left out).
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            q = (
+                sa
+                .select(v.server_id, sa.func.count(sa.distinct(v.tool)))
+                .where(v.application_id == application_id, v.state == "waiting")
+                .group_by(v.server_id)
+            )
+            return {row[0]: row[1] for row in await s.execute(q)}
+
+    async def decide(
+        self, server_id: str, picks: list[tuple[str, str]], *, approve: bool, by: str
+    ) -> list[tuple[str, str]]:
+        """Approve exact versions of tools, or take their approval back, all or none.
+
+        Args:
+            server_id: The server.
+            picks: (tool, fingerprint) of each.
+            approve: Approve (the version approved until now is replaced) or hold again.
+            by: Who decides.
+
+        Returns:
+            The versions that are not there any more; when there is one, nothing changed.
+        """
+        v, server = m.McpToolVersion, m.McpServerRecord
+        async with self.db.session() as s:
+            # A write of the server's row first: two decisions on it wait for each other, on SQLite
+            # too, so a tool never ends with two approved versions.
+            hold = sa.update(server).where(server.id == server_id).values(name=server.name)
+            await s.execute(hold.execution_options(synchronize_session=False))
+            q = (
+                sa
+                .select(v)
+                .where(v.server_id == server_id, v.tool.in_({t for t, _ in picks}))
+                .order_by(v.id)
+            )
+            rows = list((await s.execute(q)).scalars().all())
+            known = {(r.tool, r.fingerprint): r for r in rows}
+            wanted = ("waiting", "approved")
+            if gone := [k for k in picks if k not in known or known[k].state not in wanted]:
+                return gone
+            now = utcnow()
+            for tool, fingerprint in picks:
+                row = known[tool, fingerprint]
+                if approve and row.state != "approved":
+                    for other in rows:
+                        if other.tool == tool and other.state == "approved":
+                            other.state = "replaced"
+                    row.state, row.decided_at, row.decided_by = "approved", now, by[:200]
+                elif not approve and row.state == "approved":
+                    row.state, row.decided_at, row.decided_by = "waiting", None, None
+            return []
 
 
 class SkillRepository(_Repo):
@@ -869,6 +1140,24 @@ def _row(obj: Any) -> dict[str, Any]:
 class SessionRepository(_Repo):
     """Conversations and their threads."""
 
+    async def last_tags(self, w: Who) -> list[str] | None:
+        """The tags of the person's most recent conversation.
+
+        Returns:
+            Them, or None when they have no conversation.
+        """
+        x = m.Session
+        q = (
+            sa
+            .select(x.tags)
+            .where(x.application_id == w.application_id, x.subject == w.subject)
+            .order_by(x.created_at.desc())
+            .limit(1)
+        )
+        async with self.db.read() as s:
+            row = (await s.execute(q)).first()
+        return None if row is None else [str(t) for t in row.tags or []]
+
     async def get(self, w: Who, session_id: str) -> m.Session | None:
         """A conversation of this owner.
 
@@ -1039,8 +1328,9 @@ class SessionRepository(_Repo):
         storage_mode: str | None = None,
         prompt_options: dict[str, Any] | None = None,
         client_tools: list[dict[str, Any]] | None = None,
+        environment: str | None = None,
     ) -> tuple[m.Session, m.Thread]:
-        """Create a conversation and its thread.
+        """Create a conversation and its thread, in the environment being served by default.
 
         Returns:
             The session and its thread.
@@ -1059,6 +1349,7 @@ class SessionRepository(_Repo):
             storage_mode=storage_mode,
             prompt_options=prompt_options,
             client_tools=client_tools,
+            environment=environment or environments.current(),
         )
         thread = m.Thread(id=new_id(), session_id=sess.id)
         if self.db.engine.dialect.name == "postgresql":
@@ -1125,6 +1416,20 @@ class SessionRepository(_Repo):
         async with self.db.session() as s:
             await s.execute(
                 sa.update(m.Session).where(m.Session.id == session_id).values(client_tools=tools)
+            )
+
+    async def open_components(self, session_id: str, group: str) -> None:
+        """Keep that the agent opened a group of interface components."""
+        async with self.db.session() as s:
+            q = sa.select(m.Session.components).where(m.Session.id == session_id)
+            found = (await s.execute(q.with_for_update())).first()
+            if found is None or group in (found[0] or []):
+                return
+            await s.execute(
+                sa
+                .update(m.Session)
+                .where(m.Session.id == session_id)
+                .values(components=[*(found[0] or []), group])
             )
 
     async def set_voice_engine(self, session_id: str, engine: str) -> None:
@@ -1202,6 +1507,7 @@ class SessionRepository(_Repo):
                 "title": r.title,
                 "agent": r.agent_name,
                 "agentVersion": r.agent_version,
+                "environment": r.environment,
                 "status": r.status,
                 "voiceEngine": r.voice_engine,
                 "storageMode": r.storage_mode,
@@ -1221,6 +1527,7 @@ class SessionRepository(_Repo):
         before: datetime | None = None,
         limit: int = 50,
         conversation_id: str | None = None,
+        environment: str | None = None,
     ) -> list[dict[str, Any]]:
         """Conversations stored in Evokai, newest first, with their counts (console review).
 
@@ -1233,10 +1540,11 @@ class SessionRepository(_Repo):
             before: Last activity before this time (the next page).
             limit: At most this many.
             conversation_id: Only this conversation.
+            environment: Only this environment's.
 
         Returns:
-            id, subject, title, agent, agentVersion, status, voiceEngine, storageMode, updatedAt,
-            turns, thumbsUp, thumbsDown, notes.
+            id, subject, title, agent, agentVersion, environment, status, voiceEngine,
+            storageMode, updatedAt, turns, thumbsUp, thumbsDown, notes.
         """
         sess, msg = m.Session, m.Message
         async with self.db.session() as s:
@@ -1252,6 +1560,8 @@ class SessionRepository(_Repo):
                 q = q.where(sess.id == conversation_id)
             if agent:
                 q = q.where(sess.agent_name == agent)
+            if environment:
+                q = q.where(sess.environment == environment)
             if before is not None:
                 q = q.where(sess.updated_at < before)
             thumbs = {"up": msg.feedback > 0, "down": msg.feedback < 0}.get(
@@ -1317,6 +1627,7 @@ class SessionRepository(_Repo):
                 "title": r.title,
                 "agent": r.agent_name,
                 "agentVersion": r.agent_version,
+                "environment": r.environment,
                 "status": r.status,
                 "voiceEngine": r.voice_engine,
                 "storageMode": r.storage_mode,
@@ -1362,8 +1673,12 @@ class SessionRepository(_Repo):
                 m.Thread,
                 m.Trace,
                 m.ReviewNote,
+                m.AnswerCheck,
+                m.UnansweredQuestion,
+                m.WorkflowApproval,
             ):
                 await s.execute(sa.delete(model).where(model.session_id == session_id))
+            await _forget_proposals(s, [session_id])
             await s.execute(sa.delete(m.Session).where(m.Session.id == session_id))
             return True
 
@@ -1899,6 +2214,7 @@ class TurnRepository(_Repo):
         end: datetime,
         tag: str | None = None,
         agent: str | None = None,
+        environment: str | None = environments.PRODUCTION,
         limit: int = 20_000,
     ) -> dict[str, Any]:
         """Turns of a period.
@@ -1919,6 +2235,8 @@ class TurnRepository(_Repo):
         )
         if agent:
             q = q.where(sess.agent_name == agent)
+        if environment:
+            q = q.where(sa.func.coalesce(sess.environment, environments.PRODUCTION) == environment)
         async with self.db.session() as s:
             rows = (await s.execute(q)).all()
         if tag:
@@ -2087,7 +2405,7 @@ class UsageRepository(_Repo):
     """Usage records: what was spent, by whom, on what."""
 
     async def record(self, w: Who, tags: list[str], **fields: Any) -> bool:
-        """Record a cost.
+        """Record a cost, under the environment being served.
 
         With ``dedup_key`` in the fields, a record with the same key already written means this
         call was recorded before (a durable step's replay): nothing is written.
@@ -2108,7 +2426,7 @@ class UsageRepository(_Repo):
                     application_id=w.application_id,
                     subject=w.subject,
                     tags=tags_key(tags),
-                    **fields,
+                    **{"environment": environments.current(), **fields},
                 )
             )
             return True
@@ -2276,8 +2594,11 @@ class UsageRepository(_Repo):
         subject: str | None = None,
         tag: str | None = None,
         agent: str | None = None,
+        environment: str | None = environments.PRODUCTION,
     ) -> list[dict[str, Any]]:
         """Usage grouped by subject, agent, kind, model and/or day (tags are filters).
+
+        ``environment`` None counts them all.
 
         Returns:
             One row per group: the group keys, costUsd, inputTokens (cached ones included),
@@ -2319,6 +2640,8 @@ class UsageRepository(_Repo):
             q = q.where(u.agent_name == agent)
         if tag:
             q = q.where(u.tags.like(f"%,{tag.replace(',', ' ')},%"))
+        if environment:
+            q = q.where(u.environment == environment)
         if groups:
             q = q.group_by(*[col for _, col in groups]).order_by(*[col for _, col in groups])
         async with self.db.session() as s:
@@ -2339,6 +2662,22 @@ class UsageRepository(_Repo):
             for r in rows
         ]
 
+    async def count_test(self, application_id: str, start: datetime, end: datetime) -> int:
+        """An application's calls in ``test`` in a period.
+
+        Returns:
+            How many.
+        """
+        u = m.UsageRecord
+        q = sa.select(sa.func.count()).where(
+            u.application_id == application_id,
+            u.environment == environments.TEST,
+            u.created_at >= start,
+            u.created_at < end,
+        )
+        async with self.db.read() as s:
+            return int((await s.execute(q)).scalar_one())
+
     async def subjects_and_tags(
         self,
         application_id: str,
@@ -2347,6 +2686,7 @@ class UsageRepository(_Repo):
         end: datetime,
         tag: str | None = None,
         agent: str | None = None,
+        environment: str | None = environments.PRODUCTION,
     ) -> tuple[int, list[str]]:
         """How many subjects spent in a period, and every tag seen in it.
 
@@ -2357,6 +2697,8 @@ class UsageRepository(_Repo):
         where = [u.application_id == application_id, u.created_at >= start, u.created_at < end]
         if agent:
             where.append(u.agent_name == agent)
+        if environment:
+            where.append(u.environment == environment)
         tagged = [*where, u.tags.like(f"%,{tag.replace(',', ' ')},%")] if tag else where
         async with self.db.session() as s:
             subjects = (
@@ -2782,10 +3124,51 @@ SYSTEM_AUDIT_MIN_DAYS = 30
 class AuditRepository(_Repo):
     """The audit log of changes."""
 
+    keys: Any = None
+    """The keys of the hash chain (``evokai.audit_chain.Keys``), set by the services."""
+
     async def add(self, **fields: Any) -> None:
-        """Write an entry."""
+        """Write an entry, at the end of its application's hash chain.
+
+        Raises:
+            IntegrityError: Other copies began the same chain at every attempt.
+        """
+        from evokai import audit_chain
+
+        if self.keys is None:
+            async with self.db.session() as s:
+                s.add(m.AuditEntry(id=new_id(), at=utcnow(), **fields))
+            return
+        for attempt in range(4):
+            try:
+                async with self.db.session() as s:
+                    await audit_chain.append(s, self.keys, fields)
+                return
+            except IntegrityError:  # another copy began the same chain at the same moment
+                if attempt == 3:
+                    raise
+
+    async def verify(self, application_id: str | None, expect: str | None = None) -> Any:
+        """Check an application's hash chain (None: the deployment's).
+
+        Returns:
+            The report (``evokai.audit_chain.Report``).
+        """
+        from evokai import audit_chain
+
+        return await audit_chain.verify(self.db, self.keys, application_id, expect)
+
+    async def forget(self, actor: str, by: str) -> int:
+        """Erase who made some changes and from where; what was changed stays.
+
+        Returns:
+            How many entries.
+        """
+        from evokai import audit_chain
+
+        chains = await audit_chain.chains_of(self.db, actor)
         async with self.db.session() as s:
-            s.add(m.AuditEntry(id=new_id(), at=utcnow(), **fields))
+            return await audit_chain.forget(s, self.keys, chains, actor, by)
 
     async def query(
         self,
@@ -2842,35 +3225,72 @@ class AuditRepository(_Repo):
         Returns:
             How many were deleted.
         """
+        from evokai import audit_chain
+
         now = now or utcnow()
         a = m.AuditEntry
         deleted = 0
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             apps = (
                 await s.execute(
                     sa.select(m.Application.id, m.Application.audit_ttl_days, m.Application.system)
                 )
             ).all()
-            for app_id, ttl, system in [*apps, (None, None, False)]:
-                days = (app_id and column_of("audit_ttl_days", ttl)) or default_ttl_days
-                if not days:
-                    continue
-                if system:
-                    days = max(int(days), SYSTEM_AUDIT_MIN_DAYS)
-                owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
-                cutoff = now - timedelta(days=int(days))
-                r = await s.execute(sa.delete(a).where(owner, a.at < cutoff))
-                deleted += _rowcount(r)
+        for app_id, ttl, system in [*apps, (None, None, False)]:
+            days = (app_id and column_of("audit_ttl_days", ttl)) or default_ttl_days
+            if not days:
+                continue
+            if system:
+                days = max(int(days), SYSTEM_AUDIT_MIN_DAYS)
+            cutoff = now - timedelta(days=int(days))
+            # A transaction for each: a chain is held only while its own entries are deleted.
+            if self.keys is not None:
+                if await audit_chain.outlived(self.db, app_id, cutoff):
+                    async with self.db.session() as s:
+                        deleted += await audit_chain.trim(s, self.keys, app_id, cutoff)
+                continue
+            owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
+            async with self.db.session() as s:
+                old = (owner, a.at < cutoff, a.chain_seq.is_(None))
+                deleted += _rowcount(await s.execute(sa.delete(a).where(*old)))
         return deleted
 
 
 class ConsoleUserRepository(_Repo):
     """People who signed in to the console with single sign-on."""
 
+    async def by_subject(self, issuer: str, sub: str) -> m.ConsoleUser | None:
+        """Who a provider's id is.
+
+        Returns:
+            The user, or None when they never signed in.
+        """
+        u = m.ConsoleUser
+        async with self.db.session() as s:
+            q = sa.select(u).where(u.issuer == issuer, u.sub == sub)
+            return (await s.execute(q)).scalar_one_or_none()
+
     async def signed_in(
-        self, issuer: str, sub: str, email: str, name: str, roles: dict[str, str]
+        self,
+        issuer: str,
+        sub: str,
+        email: str,
+        name: str,
+        roles: dict[str, str],
+        *,
+        object_id: str | None = None,
+        verified_email: str | None = None,
     ) -> m.ConsoleUser:
         """Record a sign-in (creating the user the first time).
+
+        Args:
+            issuer: The provider.
+            sub: Who they are for it.
+            email: Their e-mail, verified or not.
+            name: Their name.
+            roles: The roles of this sign-in.
+            object_id: Microsoft's id of the person, when it says one.
+            verified_email: The e-mail, when the provider says it is verified.
 
         Returns:
             The user.
@@ -2884,6 +3304,7 @@ class ConsoleUserRepository(_Repo):
                 user = m.ConsoleUser(id=new_id(), issuer=issuer, sub=sub, created_at=utcnow())
                 s.add(user)
             user.email, user.name, user.roles = email[:320], name[:200], roles
+            user.object_id, user.verified_email = object_id, verified_email
             user.last_login_at = utcnow()
             await s.flush()
             s.expunge(user)
@@ -3360,6 +3781,7 @@ class TraceRepository(_Repo):
         m.Trace.feedback,
         m.Trace.cost_micro_usd,
         m.Trace.content,
+        m.Trace.environment,
     )
     """The columns of a list (everything but the spans)."""
 
@@ -3402,6 +3824,7 @@ class TraceRepository(_Repo):
         min_ms: int | None = None,
         errors: bool | None = None,
         session_id: str | None = None,
+        environment: str | None = None,
     ) -> list[Any]:
         t = m.Trace
         where: list[Any] = [t.application_id == application_id]
@@ -3433,6 +3856,8 @@ class TraceRepository(_Repo):
             where.append(t.error.is_(True))
         if session_id:
             where.append(t.session_id == session_id)
+        if environment:
+            where.append(t.environment == environment)
         return where
 
     async def query(
@@ -3473,7 +3898,14 @@ class TraceRepository(_Repo):
             return list((await s.execute(q)).all())
 
     async def for_versions(
-        self, application_id: str, agent: str, start: datetime, end: datetime, limit: int = 50_000
+        self,
+        application_id: str,
+        agent: str,
+        start: datetime,
+        end: datetime,
+        limit: int = 50_000,
+        *,
+        environment: str | None = environments.PRODUCTION,
     ) -> list[Any]:
         """What the version comparison reads of an agent's turns in a period.
 
@@ -3503,6 +3935,7 @@ class TraceRepository(_Repo):
                 t.application_id == application_id,
                 t.agent_name == agent,
                 t.kind != "eval",
+                *([t.environment == environment] if environment else []),
                 t.started_at >= start,
                 t.started_at < end,
             )
@@ -3511,6 +3944,25 @@ class TraceRepository(_Repo):
         )
         async with self.db.session() as s:
             return list((await s.execute(q)).all())
+
+    async def count_test(
+        self, application_id: str, agent: str, start: datetime, end: datetime
+    ) -> int:
+        """An agent's turns in ``test`` in a period.
+
+        Returns:
+            How many.
+        """
+        t = m.Trace
+        q = sa.select(sa.func.count()).where(
+            t.application_id == application_id,
+            t.agent_name == agent,
+            t.environment == environments.TEST,
+            t.started_at >= start,
+            t.started_at < end,
+        )
+        async with self.db.read() as s:
+            return int((await s.execute(q)).scalar_one())
 
     async def feedback(self, w: Who, message_id: str, value: int | None) -> None:
         """Put a thumbs given on a message on the trace of its turn."""
@@ -3637,6 +4089,7 @@ class Store:
         self.applications = ApplicationRepository(db)
         self.agents = AgentRepository(db)
         self.mcp_servers = McpServerRepository(db)
+        self.mcp_tools = McpToolRepository(db)
         self.skills = SkillRepository(db)
         self.credentials = CredentialRepository(db)
         self.sessions = SessionRepository(db)
@@ -3658,11 +4111,17 @@ class Store:
         self.audit = AuditRepository(db)
         self.console_users = ConsoleUserRepository(db)
         self.console_settings = ConsoleSettingRepository(db)
+        from evokai.identity.directory_store import DirectoryRepository
+
+        self.directory = DirectoryRepository(db)
         self.console_preferences = ConsolePreferenceRepository(db)
         self.policies = PolicyRepository(db)
         self.evals = EvalRepository(db)
         self.traces = TraceRepository(db)
         self.review_notes = ReviewNoteRepository(db)
+        from evokai.quality.store import QualityRepository
+
+        self.quality = QualityRepository(db)
         from evokai.knowledge.store import KnowledgeRepository
 
         self.knowledge = KnowledgeRepository(db)
@@ -3675,6 +4134,9 @@ class Store:
         from evokai.channels.store import ChannelRepository
 
         self.channels = ChannelRepository(db)
+        from evokai.shared_pages.store import SharedPageRepository
+
+        self.shared_pages = SharedPageRepository(db)
         from evokai.mailbox.store import MailRepository
 
         self.mail = MailRepository(db)
@@ -3689,8 +4151,12 @@ class Store:
 
         self.gateway = GatewayRepository(db)
         from evokai.gateway.desktops import Desktops
+        from evokai.gateway.mcp_servers import McpServers
+        from evokai.gateway.skills import CompanySkills
 
         self.desktops = Desktops(db)
+        self.mcp_seen = McpServers(db)
+        self.company_skills = CompanySkills(db)
         from evokai.data_door.store import DataDoorRepository
 
         self.door = DataDoorRepository(db)
@@ -3808,6 +4274,12 @@ async def sandboxed_conversations(
     return [(str(a), str(sub), str(c)) for a, sub, c in rows]
 
 
+async def _forget_proposals(s: Any, ids: list[str]) -> None:
+    from evokai.quality.store import forget_improvements
+
+    await forget_improvements(s, ids)
+
+
 async def _forget_sessions(s: Any, ids: list[str]) -> None:
     """Delete everything a conversation holds; keep usage and bug reports, unlinked."""
     await s.execute(
@@ -3830,6 +4302,10 @@ async def _forget_sessions(s: Any, ids: list[str]) -> None:
         m.Thread,
         m.Trace,
         m.ReviewNote,
+        m.AnswerCheck,
+        m.UnansweredQuestion,
+        m.WorkflowApproval,
     ):
         await s.execute(sa.delete(model).where(model.session_id.in_(ids)))
+    await _forget_proposals(s, ids)
     await s.execute(sa.delete(m.Session).where(m.Session.id.in_(ids)))

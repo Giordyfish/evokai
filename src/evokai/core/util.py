@@ -88,3 +88,20 @@ class TtlCache[K, V]:
     def clear(self) -> None:
         """Drop every entry."""
         self._items.clear()
+
+
+def is_email(text: str) -> bool:
+    """Whether a text is an e-mail address and nothing else (its shape, not that it exists).
+
+    Returns:
+        True for ``name@site.tld``, without spaces, with every part of the site filled in.
+    """
+    name, _, site = text.partition("@")
+    parts = site.split(".")
+    return (
+        bool(name)
+        and "@" not in site
+        and len(parts) > 1
+        and all(parts)
+        and not any(map(str.isspace, text))
+    )

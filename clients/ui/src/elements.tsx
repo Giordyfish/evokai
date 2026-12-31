@@ -5,20 +5,19 @@
  */
 import { render, type VNode } from 'preact'
 
-import { localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
+import { bindForm, localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type PageForm, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
 import { type ChatState, chatState, fromEvent } from './chatstate'
 import { Ui, defaultFormat, type ToolRenderer, type UiContext, type ValueFormatter } from './context'
 import { Controller, type ConversationItem } from './controller'
-import { mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
-import { Panel, useController, type Layout } from './panel'
+import { formBySelector, mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
+import { Panel, useController, VisualPart, type Layout } from './panel'
 import { VoiceStage } from './stage'
 import { baseCss } from './styles'
 import { stringsFor, type Strings } from './strings'
 import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './theme'
-import { ChartView, DiagramView } from './visuals'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
-const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools'] as const
+const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools', 'form-selector', 'developer'] as const
 
 // Outside a browser (server rendering) the module still loads; the elements are only defined in a browser.
 const HTMLBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? (Object as unknown as typeof HTMLElement) : HTMLElement
@@ -56,6 +55,8 @@ abstract class EvokaiBase extends HTMLBase {
   protected mount: HTMLDivElement | null = null
   private base: HTMLStyleElement | null = null
   private skinEl: HTMLStyleElement | null = null
+  /** The constructed stylesheets that stand in for the two elements where the page forbids them. */
+  private sheets = new Map<HTMLStyleElement, CSSStyleSheet>()
   private skin_: string | string[] | null = null
   private icons_: Partial<Record<string, string>> | null = null
   private watched: Controller | null = null
@@ -66,6 +67,10 @@ abstract class EvokaiBase extends HTMLBase {
   private theme_: Theme | string | null = null
   private strings_: Partial<Strings> | null = null
   private tools_: Record<string, ClientToolHandler> | null = null
+  private form_: PageForm | HTMLFormElement | null = null
+  /** The form the element gave its session. */
+  private given: PageForm | null = null
+  private selected: { selector: string; form: PageForm } | null = null
   private unhandle: Array<() => void> = []
   private scheduled = false
 
@@ -81,6 +86,33 @@ abstract class EvokaiBase extends HTMLBase {
     this.tools_ = v
     const c = this.controller_
     if (c) this.handleTools(c.session)
+  }
+
+  /**
+   * The form of the page the agent helps fill in (its `client_tools.forms`): a `<form>`, or a `PageForm` for one of your
+   * own making. `form-selector` names a `<form>` instead, found each time (it may come and go with the page).
+   */
+  get form(): PageForm | HTMLFormElement | null {
+    return this.form_
+  }
+
+  set form(v: PageForm | HTMLFormElement | null) {
+    // A page that draws again gives the same form again.
+    if (v === this.form_) return
+    this.form_ = v
+    this.given = null
+    if (this.controller_) this.bind(this.controller_.session, true)
+  }
+
+  /** `always`: also when nothing is set (a form that was taken away). A session of yours keeps the form you gave it. */
+  private bind(session: EvokaiSession, always = false): void {
+    const selector = this.getAttribute('form-selector')
+    if (this.form_) this.given ??= 'nodeType' in this.form_ ? bindForm(this.form_) : this.form_
+    else if (selector) {
+      if (this.selected?.selector !== selector) this.selected = { selector, form: formBySelector(selector) }
+      this.given = this.selected.form
+    } else this.given = null
+    if (this.given || always) session.setForm(this.given)
   }
 
   /** The tools the element answers by itself, under yours. */
@@ -169,13 +201,17 @@ abstract class EvokaiBase extends HTMLBase {
       if (e.type === 'navigate') this.navigate(e.path)
     })
     this.handleTools(c.session)
+    this.bind(c.session)
     this.controller_ = c
     return c
   }
 
   set controller(c: Controller | null) {
     this.controller_ = c
-    if (c) this.handleTools(c.session)
+    if (c) {
+      this.handleTools(c.session)
+      this.bind(c.session)
+    }
     this.configKey = JSON.stringify([...CONFIG.map((a) => this.getAttribute(a)), !!this.getToken, !!this.session])
     this.update()
   }
@@ -190,6 +226,7 @@ abstract class EvokaiBase extends HTMLBase {
       this.mount.setAttribute('part', 'root')
       this.root.append(this.base, this.skinEl, this.mount)
     }
+    this.given?.read()
     this.update()
   }
 
@@ -198,6 +235,8 @@ abstract class EvokaiBase extends HTMLBase {
     this.unwatch?.()
     this.unwatch = null
     this.watched = null
+    // Listened to again when it is read, or when the element comes back.
+    this.given?.unbind?.()
   }
 
   /** The conversation's state in one word (`chatstate.ts`): also `data-state` on the host. */
@@ -245,6 +284,7 @@ abstract class EvokaiBase extends HTMLBase {
   }
 
   attributeChangedCallback(name?: string): void {
+    if (name === 'form-selector' && this.controller_) this.bind(this.controller_.session, true)
     if (name === 'page-tools' && this.controller_) this.handleTools(this.controller_.session)
     this.update()
   }
@@ -259,11 +299,32 @@ abstract class EvokaiBase extends HTMLBase {
     })
   }
 
+  /**
+   * Write one of the two stylesheets. A page whose Content-Security-Policy has no `style-src 'unsafe-inline'` ignores a
+   * `<style>`: the same text then goes in a constructed stylesheet, which the policy allows.
+   */
+  private dress(el: HTMLStyleElement, css: string): void {
+    if (el.textContent === css) return
+    el.textContent = css
+    const root = this.root
+    if (!root || typeof root.adoptedStyleSheets !== 'object') return
+    const old = this.sheets.get(el)
+    if (!css || el.sheet) {
+      if (old) root.adoptedStyleSheets = [...root.adoptedStyleSheets].filter((x) => x !== old)
+      this.sheets.delete(el)
+      return
+    }
+    const sheet = old ?? new CSSStyleSheet()
+    sheet.replaceSync(css)
+    this.sheets.set(el, sheet)
+    if (!old) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
+  }
+
   private paint(): void {
     const css = baseCss(this.hasAttribute('unstyled'))
-    if (this.base && this.base.textContent !== css) this.base.textContent = css
+    if (this.base) this.dress(this.base, css)
     const skin = Array.isArray(this.skin_) ? this.skin_.join('\n') : (this.skin_ ?? '')
-    if (this.skinEl && this.skinEl.textContent !== skin) this.skinEl.textContent = skin
+    if (this.skinEl) this.dress(this.skinEl, skin)
     this.reflect(this.controller)
     const theme = resolveTheme(this.theme)
     for (const [k, v] of Object.entries(themeVars(theme))) this.style.setProperty(k, v)
@@ -353,8 +414,9 @@ export class EvokaiChatElement extends EvokaiBase {
     this.update()
   }
 
-  /** The panel's shape: `float` over the page (default), `side` beside it, `wide`. */
+  /** The panel's shape: `float` over the page (default), `side` beside it, `wide`, or `page` (it fills its own box). */
   get layout(): Layout {
+    if (this.getAttribute('layout') === 'page') return 'page'
     const off = this.getAttribute('layout-switch') === 'off'
     const v = (off ? undefined : this.chosen().layout) ?? this.getAttribute('layout')
     return v === 'side' || v === 'wide' ? v : 'float'
@@ -434,6 +496,7 @@ export class EvokaiChatElement extends EvokaiBase {
   }
 
   private setSmall(on: boolean): void {
+    if (on && this.layout === 'page') return
     if (on === this.isSmall) {
       if (on) this.close()
       return
@@ -458,7 +521,8 @@ export class EvokaiChatElement extends EvokaiBase {
   }
 
   close(): void {
-    if (!this.isOpen) return
+    // The panel that is the page has nowhere to go.
+    if (!this.isOpen || this.layout === 'page') return
     this.removeAttribute('open')
     this.dispatchEvent(new CustomEvent('evokai-close', { bubbles: true, composed: true }))
   }
@@ -477,6 +541,7 @@ export class EvokaiChatElement extends EvokaiBase {
 
   override connectedCallback(): void {
     super.connectedCallback()
+    if (this.layout === 'page') this.open()
     addEventListener('keydown', this.keys)
     addEventListener('resize', this.syncShape)
   }
@@ -511,12 +576,13 @@ export class EvokaiChatElement extends EvokaiBase {
         onOrb={this.onOrb}
         host={this}
         small={this.isSmall}
-        onSmall={(on) => this.setSmall(on)}
+        onSmall={this.layout === 'page' ? undefined : (on) => this.setSmall(on)}
         layout={this.layout}
-        onLayout={this.getAttribute('layout-switch') === 'off' ? undefined : (l) => (this.layout = l)}
+        onLayout={this.getAttribute('layout-switch') === 'off' || this.layout === 'page' ? undefined : (l) => (this.layout = l)}
         onWidth={(width) => this.choose({ width })}
         greeting={this.getAttribute('greeting') ?? undefined}
         askSelection={this.hasAttribute('ask-selection')}
+        developer={this.hasAttribute('developer')}
       />
     )
   }
@@ -526,9 +592,13 @@ function Standalone({ c, orb, onEnd }: { c: Controller; orb: Theme['orb']; onEnd
   const st = useController(c)
   if (!st.voiceOn) return null
   const last = [...st.session.messages].reverse().find((m) => m.role === 'assistant')
-  const parts = (last?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram').slice(-2)
+  const parts = (last?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram' || p.kind === 'component').slice(-2)
   const cards = parts.length
-    ? parts.map((p, i) => <div key={i} class="vcard">{p.kind === 'chart' ? <ChartView chart={p.chart} /> : p.kind === 'diagram' ? <DiagramView diagram={p.diagram} /> : null}</div>)
+    ? parts.map((p, i) => (
+        <div key={i} class="vcard">
+          <VisualPart p={p} c={c} st={st} busy={st.session.busy} />
+        </div>
+      ))
     : null
   return <VoiceStage controller={c} state={st} cards={cards} orb={orb} onKeyboard={onEnd} onEnd={onEnd} />
 }

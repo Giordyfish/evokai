@@ -321,6 +321,8 @@ class Watch:
     """Whether an action the controls let through waits for the supervisor."""
     opinion: Callable[[Action], Awaitable[Stop | None]] | None = None
     """The supervisor's answer about an action."""
+    servers: frozenset[str] = frozenset()
+    """The MCP servers the company blocks, as this tool's actions name them."""
     goes_on: bool = False
     """The request adds to a conversation the provider keeps, with no new message of the person:
     the actions before it are the ones of the last request."""
@@ -332,7 +334,8 @@ class Watch:
         Returns:
             True when a control of what the tool does, or the supervisor, is on.
         """
-        return self.asks is not None or any(mode_of(self.policy, c) != "off" for c in ACTS)
+        chosen = any(mode_of(self.policy, c) != "off" for c in ACTS)
+        return chosen or self.asks is not None or bool(self.servers)
 
     @property
     def says(self) -> bool:
@@ -371,6 +374,10 @@ class Watch:
         """
         found = commands.read(action.args)
         stop = None
+        if server := next((s for s in self.servers if action.name.startswith(f"mcp__{s}__")), None):
+            details = {"tool": action.name[:80], "rule": f"mcp:{server}"[:120]}
+            self.record("tools.policy", "mcp_server", "blocked", details)
+            stop = Stop("tools.policy", f"mcp:{server}")
         for control in ACTS:
             mode = mode_of(self.policy, control)
             if mode == "off" or (rule := self._broken(control, action, found)) is None:
@@ -439,13 +446,14 @@ def watch_for(
     say: Callable[[Stop, Action], str],
     known: tuple[str, ...] = (),
     supervised: bool = False,
+    servers: frozenset[str] = frozenset(),
 ) -> Watch | None:
     """What reads a request's answer.
 
     Returns:
         The watch, or None when no control of the answer is on and nobody supervises it.
     """
-    watch = Watch(policy, record, say, known)
+    watch = Watch(policy, record, say, known, servers=servers)
     if not supervised and not watch.acts and not watch.says:
         return None
     if mode_of(policy, "tools.loop") != "off":

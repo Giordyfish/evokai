@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
 from evokai.models import (
+    CallApproval,
     ConfirmField,
     ConfirmReason,
     HistoryMessage,
@@ -21,9 +22,11 @@ from evokai.models import (
 )
 
 __all__ = [
+    "ApprovalEvent",
     "AskEvent",
     "ChartEvent",
     "ChatResult",
+    "ComponentEvent",
     "ConfirmEvent",
     "ConfirmedEvent",
     "ConnectEvent",
@@ -38,6 +41,7 @@ __all__ = [
     "RewrittenEvent",
     "SayEvent",
     "SessionConversation",
+    "SourceCheckEvent",
     "SpeechEvent",
     "StoredMessage",
     "TextEvent",
@@ -129,6 +133,22 @@ class DiagramEvent(BaseEvent):
     diagram: dict[str, Any]
 
 
+class ComponentEvent(BaseEvent):
+    """A part of the answer made of data: a table, a form, a calendar (``docs/components.md``)."""
+
+    type: Literal["component"] = "component"
+    id: str
+    component: str
+    """Its name (``table``, ``document``...), or one of the application's own."""
+    props: dict[str, Any]
+    """Its data, checked by the service, with what it computed (totals, changes)."""
+    text: str = ""
+    """The same thing in words, for an application that does not draw it."""
+    load: list[str] = Field(default_factory=list)
+    """The addresses in ``props`` a page may load by itself (the application's own domains); any
+    other one waits for the person's press."""
+
+
 class AskEvent(BaseEvent):
     """A question with options; answer it by sending the chosen option as the next message."""
 
@@ -174,6 +194,20 @@ class ConnectEvent(BaseEvent):
     server: str = ""
 
 
+class SourceCheckEvent(BaseEvent):
+    """Whether what was read supports an answer, in a stored conversation.
+
+    Sent for an agent whose ``source_check`` is ``show``; ``not_checked`` never means supported.
+    """
+
+    type: Literal["source_check"] = "source_check"
+    status: str
+    """``checked`` or ``not_checked``."""
+    sentences: list[dict[str, Any]] = Field(default_factory=list)
+    """The sentences no source supports: ``text``, ``why`` (``none``, ``contradicted``, ``number``,
+    ``date``, ``negation``) and ``source`` (the citation that says otherwise)."""
+
+
 class ConfirmEvent(BaseEvent):
     """A call waits for the user's decision; the turn ends with ``done`` reason ``confirm``.
 
@@ -187,6 +221,15 @@ class ConfirmEvent(BaseEvent):
     items: list[str] = Field(default_factory=list)
     why: list[ConfirmReason] = Field(default_factory=list)
     details: list[list[ConfirmField]] = Field(default_factory=list)
+
+
+class ApprovalEvent(BaseEvent, CallApproval):
+    """A call was sent to a manager, or its state changed in this turn.
+
+    Decisions are taken outside the conversation: ask ``session.approvals()`` for them.
+    """
+
+    type: Literal["approval"] = "approval"
 
 
 class ConfirmedEvent(BaseEvent):
@@ -264,6 +307,11 @@ class DoneEvent(BaseEvent):
     rewritable: bool | None = None
     regenerable: bool | None = None
     """Whether the conversation's last question can still be rewritten."""
+    follow_ups: bool | None = None
+    """Questions to go on with can be asked for (``session.follow_ups``)."""
+    source_check: str | None = None
+    """``pending``: the answer is being compared with what was read
+    (``GET /v1/session/turns/{turn_id}/source-check``)."""
 
 
 class SpeechEvent(BaseEvent):
@@ -297,11 +345,14 @@ KnownEvent = Annotated[
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
+    | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
+    | ApprovalEvent
     | UsageEvent
     | ErrorEvent
     | DoneEvent
@@ -320,11 +371,14 @@ Event = (
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
+    | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
+    | ApprovalEvent
     | UsageEvent
     | ErrorEvent
     | DoneEvent
@@ -344,11 +398,13 @@ _TYPES = frozenset({
     "tool",
     "chart",
     "diagram",
+    "component",
     "ask",
     "navigate",
     "connect",
     "confirm",
     "confirmed",
+    "approval",
     "usage",
     "error",
     "done",
@@ -452,6 +508,8 @@ class SessionConversation(WireModel):
 
     messages: list[StoredMessage] = Field(default_factory=list)
     pending: PendingConfirmation | None = None
+    approvals: list[CallApproval] = Field(default_factory=list)
+    """The calls sent to a manager, as they are now."""
     last_seq: int = 0
     running_turn_id: str | None = None
 

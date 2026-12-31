@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from evokai.guard.config import CONTROL_IDS, CONTROL_SETTINGS, SecurityPolicy, resolve
+from evokai.guard.config import BY_NAME, CONTROL_IDS, CONTROL_SETTINGS, SecurityPolicy, resolve
 from tests.conftest import Env
 
 ADMIN = "/agent/v1/admin"
@@ -59,7 +59,8 @@ def test_the_locks_of_the_system_policy_and_the_application_add_up() -> None:
 
 def test_a_star_locks_every_control() -> None:
     eff = resolve({"mode": "enforce", "locked": ["*"]}, {"mode": "off"})
-    assert set(eff.modes.values()) == {"enforce"} and set(eff.locked) == CONTROL_IDS
+    assert {eff.mode(c) for c in CONTROL_IDS - BY_NAME} == {"enforce"}
+    assert {eff.mode(c) for c in BY_NAME} == {"off"} and set(eff.locked) == CONTROL_IDS
     assert eff.view()["locked"] == list(eff.locked)
     assert "locked" not in eff.view()["settings"]
 

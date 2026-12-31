@@ -122,6 +122,17 @@ def tool_of(provider: str, surface: str | None = None) -> str:
     )
 
 
+def as_from(tool: str) -> tuple[str, str | None, bool]:
+    """How a request of a tool arrives, to try the rules without the tool.
+
+    Returns:
+        Its provider, its surface, and whether it comes to the gateway's own address.
+    """
+    provider = PROVIDERS_OF[tool][0]
+    surface = "claude_web" if tool == "claude" else tool
+    return provider, surface, tool in DOOR_TOOLS
+
+
 def surface_of(said: str) -> str | None:
     """What a base URL door records of the tool that called.
 

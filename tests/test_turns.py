@@ -85,6 +85,27 @@ async def test_refusal_answers_without_calling_the_model(env: Env) -> None:
     assert env.mcp.calls == []
 
 
+@pytest.mark.parametrize("pressed", [False, True])
+async def test_in_voice_only_what_the_person_says_answers_a_confirmation(
+    env: Env, pressed: bool
+) -> None:
+    """A button of a component says its words: «Yes» on it is not a yes to what waits."""
+    refund = Tool("order_refund", {"period": "2026-10"})
+    env.script.add("function:primary", [refund], ["Done."])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Refund October")
+    assert ev[-1]["reason"] == "confirm"
+    await env.chat(tok["token"], text="Yes", mode="voice", pressed=pressed)
+    assert len(env.mcp.calls) == (0 if pressed else 1)
+    action = {"actionId": "x", "approve": True}
+    r = await env.client.post(
+        "/agent/v1/session/chat",
+        json={"confirm": action, "pressed": True},
+        headers={"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"},
+    )
+    assert r.status_code == 400, r.text
+
+
 async def test_a_new_message_supersedes_an_open_confirmation(env: Env) -> None:
     env.script.add("function:primary", [Tool("order_refund", {})], ["Va bene."])
     tok = await env.token()
@@ -592,6 +613,51 @@ async def test_a_channel_still_saving_its_events_is_not_dropped(
     reopened = await hub.get(session_id)
     assert reopened is not channel
     assert reopened.publish({"type": "status"}, None)["seq"] == last + 1
+
+
+async def test_a_channel_a_turn_has_opened_is_not_dropped_by_the_turn_before(env: Env) -> None:
+    # The next message opens the channel while the last stream is closing: dropped at that moment,
+    # the turn after would use its numbers again, and a client drops events it has already seen,
+    # their ``done`` included.
+    hub = env.svc.hub
+    tok = await env.token()
+    session_id = (await env.chat(tok["token"], text="a"))[-1]["conversationId"]
+    hub.drop_if_idle(session_id)
+    opened, too = await asyncio.gather(hub.get(session_id, turn_id="t2"), hub.get(session_id))
+    assert opened is too
+    hub.drop_if_idle(session_id)
+    seq = opened.publish({"type": "done"}, "t2")["seq"]
+    assert (await hub.get(session_id, turn_id="t3")).publish({"type": "status"}, "t3")[
+        "seq"
+    ] == seq + 1
+    await opened.flush()
+    opened.turns.clear()
+    hub.drop_if_idle(session_id)
+    assert await hub.get(session_id) is not opened
+
+
+async def test_a_turn_lets_its_channel_go_when_it_ends(env: Env) -> None:
+    tok = await env.token()
+    session_id = (await env.chat(tok["token"], text="a"))[-1]["conversationId"]
+    assert (await env.svc.hub.get(session_id)).turns == set()
+
+
+async def test_a_turn_that_cannot_be_opened_lets_its_channel_go(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tok = await env.token()
+    channels, session_id = env.svc.hub._channels, tok["conversationId"]
+
+    async def away(*_a: Any, **_k: Any) -> None:
+        while session_id not in channels or not channels[session_id].turns:
+            await asyncio.sleep(0)
+        raise RuntimeError("the database is away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.svc.store.turns, "start", away)
+        with pytest.raises(RuntimeError):
+            await env.chat(tok["token"], text="b")
+    assert channels[session_id].turns == set()
 
 
 async def test_memories_persist_across_conversations(env: Env) -> None:

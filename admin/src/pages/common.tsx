@@ -50,3 +50,21 @@ export function Loads<T>(p: { load: Loaded<T>; what: string; children: (data: T)
     )
   return <PageLoader what={p.what} />
 }
+
+/** Several choices of a list, any number of them. */
+export function Checks({ legend, hint, options, value, onChange }: { legend: string; hint?: string; options: ReadonlyArray<{ id: string; name: string }>; value: readonly string[]; onChange: (v: string[]) => void }) {
+  return (
+    <fieldset class="mrchecks">
+      <legend class="lbl">{legend}</legend>
+      <div>
+        {options.map((x) => (
+          <label key={x.id}>
+            <input type="checkbox" checked={value.includes(x.id)} onChange={(e) => onChange(e.currentTarget.checked ? [...value, x.id] : value.filter((y) => y !== x.id))} />
+            <span>{x.name}</span>
+          </label>
+        ))}
+      </div>
+      {hint ? <p class="hint">{hint}</p> : null}
+    </fieldset>
+  )
+}

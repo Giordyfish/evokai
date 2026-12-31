@@ -6,7 +6,7 @@ import base64
 import json
 from typing import Any
 
-from tests.conftest import Env, Tool
+from tests.conftest import MCP_URL, Env, Tool
 
 PUBLISHED = {
     "name": "bot",
@@ -260,3 +260,43 @@ async def test_an_a2a_answer_passes_the_output_controls(env: Env) -> None:
         headers=_adm(env),
     )
     assert [e["action"] for e in events.json()["items"]] == ["blocked"]
+
+
+async def test_a_limit_on_an_amount_takes_the_tool_out_of_an_a2a_call(env: Env) -> None:
+    # Nobody could confirm a call over the limit, so another agent is never offered the tool, and
+    # a call it makes up does not run. Nobody says which tags the caller has: a limit for some
+    # people holds.
+    r = await env.client.put(
+        "/agent/v1/admin/mcp-servers/back", json={"url": MCP_URL, "auth": "none"}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    await _publish(env, mcp_servers=["back"])
+    limit = {"argument": "amount", "op": ">", "value": "100"}
+    ask = {"text": "How was October?"}
+    for rule in ({"effect": "refuse"}, {"effect": "manager"}, {"effect": "ask"}):
+        for tags in ([], ["team:ops"]):
+            r = await env.client.put(
+                "/agent/v1/admin/ask-rules",
+                json={"rules": [{"action": "orders_month", "amount": limit, "tags": tags, **rule}]},
+                headers=_adm(env),
+            )
+            assert r.status_code == 200, r.text
+            for amount in (50, 5000):
+                env.script.tools_seen.clear()
+                env.script.add(
+                    "function:primary", [Tool("orders_month", {"amount": amount}, "c1")], ["Done."]
+                )
+                await _rpc(env, "message/send", {"message": _message(ask["text"])})
+                assert "orders_month" not in env.script.tools_seen
+    assert env.mcp.calls == []
+    # A rule that only asks, for people with a tag the caller does not have, is as before.
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={"rules": [{"action": "orders_month", "tags": ["team:ops"]}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    env.script.steps.clear()
+    env.script.add("function:primary", [Tool("orders_month", {"period": "x"}, "c1")], ["Done."])
+    await _rpc(env, "message/send", {"message": _message()})
+    assert [c[0] for c in env.mcp.calls] == ["orders_month"]

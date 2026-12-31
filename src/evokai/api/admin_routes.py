@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from evokai import audit, renames
 from evokai.agents import skills as sk
@@ -52,13 +52,16 @@ from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFou
 from evokai.core.security import generate_key
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.environments import TEST, Environment
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
-from evokai.identity import roles
+from evokai.identity import made_keys, roles
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
+from evokai.mcp import changes as tool_changes
+from evokai.mcp_admin.via import via_mcp
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
 from evokai.protection import DataProtection, protection, stored_profile
@@ -148,6 +151,15 @@ class AppPatch(BaseModel):
     """The least security score a version needs (80 by default)."""
     redteam_on_save: bool | None = None
     """Run the red team suite when a new version is saved (default true)."""
+    promote_min_pass_rate: float | None = Field(default=None, ge=0, le=100)
+    """The lowest pass rate of an agent's test cases on a version to promote it from test to
+    production (null: no condition). Saving straight to production does not check it."""
+    unanswered_questions: bool | None = None
+    """Collect the questions the knowledge bases could not answer (default false;
+    ``evokai.quality.questions``)."""
+    improvements: bool | None = None
+    """Let a person ask for changes to an agent proposed from what went wrong (default false;
+    ``evokai.quality.improvements``)."""
     cost_alert_thresholds: list[Annotated[int, Field(ge=1, le=200)]] | None = Field(
         default=None, max_length=6
     )
@@ -190,11 +202,15 @@ QUALITY_KEYS = (
     "redteam_gate",
     "redteam_min_score",
     "redteam_on_save",
+    "unanswered_questions",
+    "improvements",
+    "promote_min_pass_rate",
     "cost_alert_thresholds",
     "cost_alert_webhook",
     "cost_alert_secret",
 )
-"""Memory, red team and cost alert settings, kept in the application's defaults."""
+"""Memory, red team, unanswered questions and cost alert settings, kept in the application's
+defaults."""
 
 DEFAULT_KEYS = frozenset({
     *EVAL_KEYS,
@@ -307,6 +323,9 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "waitPhrasesDefault": _wait_phrases_default(svc.settings),
         "memory_mode": (app.defaults or {}).get("memory_mode", "on"),
         "memory_ttl_days": (app.defaults or {}).get("memory_ttl_days"),
+        "unanswered_questions": (app.defaults or {}).get("unanswered_questions", False),
+        "improvements": (app.defaults or {}).get("improvements", False),
+        "promote_min_pass_rate": (app.defaults or {}).get("promote_min_pass_rate"),
         "redteam_gate": (app.defaults or {}).get("redteam_gate", "off"),
         "redteam_min_score": (app.defaults or {}).get("redteam_min_score", 80),
         "redteam_on_save": (app.defaults or {}).get("redteam_on_save", True),
@@ -492,6 +511,7 @@ async def create_key(body: KeyRequest, svc: Svc, a: Admin, request: Request) -> 
         key.secret_hash,
         body.label,
         description=description,
+        author=made_keys.author_of(a),
     )
     await audit.record(
         request,
@@ -560,6 +580,7 @@ async def rotate_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
         key.secret_hash,
         old.label,
         description=old.description or "",
+        author=made_keys.author_of(a),
     )
     await audit.record(request, a, "key.rotate", target=key.prefix, before={"replaces": old.prefix})
     return {"id": new_id, "key": key.value, "replaces": old.id}
@@ -684,7 +705,7 @@ async def agent_types(
         raise NotFound()
     agent = await svc.agents.active(a.application_id, await _agent(svc, a.application_id, name))
     grants = await grants_of(svc.store, app)
-    box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants)
+    box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants, app=app)
     text = declarations(
         agent.name,
         agent.version,
@@ -694,7 +715,7 @@ async def agent_types(
         ],
         [ToolTypes(t.name, t.description, t.parameters) for t in agent.client_tools.custom],
         agent.output_schema,
-        box.unavailable,
+        [*box.unavailable, *(f"{t} (waits for approval)" for t in box.held)],
     )
     return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
 
@@ -719,15 +740,75 @@ def _check_builtin_tools(app: Any, body: AgentDef) -> None:
 
 @router.put("/agents/{name}")
 async def put_agent(
-    name: str, body: AgentDef, svc: Svc, a: Admin, request: Request
+    name: str,
+    body: AgentDef,
+    svc: Svc,
+    a: Admin,
+    request: Request,
+    environment: Environment = "production",
 ) -> dict[str, Any]:
     """Create or update an agent; a changed definition becomes a new active version.
+
+    With ``environment=test`` the version goes to test only (``docs/environments.md``): what
+    people get stays as it is, the description included.
 
     Returns:
         version and whether it is new.
 
     Raises:
-        BadRequest: Name mismatch, or a model outside the deployment's allow-list.
+        BadRequest: Name mismatch; what else a save refuses is on ``save_agent``.
+        Conflict: To test, an agent that is not in production yet (409 ``unknown_agent``).
+    """
+    name = await _agent(svc, a.application_id, name)
+    if body.name != name:
+        raise BadRequest(
+            "The name in the path and in the body must be the same (PATCH renames an agent)."
+        )
+    if environment == TEST:
+        if await svc.store.agents.active(a.application_id, name) is None:
+            raise Conflict("Save the agent once before trying a change.", code="unknown_agent")
+        out = await save_agent(name, body, svc, a, request, aside=True)
+        await svc.store.agents.set_test(a.application_id, name, out["version"], a.actor or a.key_id)
+        svc.agents.invalidate(a.application_id, name)
+        return {**out, "environment": TEST}
+    return await save_agent(name, body, svc, a, request, await _sent_description(request))
+
+
+async def save_agent(
+    name: str,
+    body: AgentDef,
+    svc: Services,
+    a: AppPrincipal,
+    request: Request,
+    description: str | None = None,
+    *,
+    aside: bool = False,
+    compared: bool = False,
+    audited: bool = True,
+) -> dict[str, Any]:
+    """Save an agent's definition as its active version: every check, the gate, evals and audit.
+
+    The one way a definition gets into use, whoever wrote it (the editor, a proposal applied, a
+    version promoted from test).
+
+    Args:
+        name: The agent's name.
+        body: The definition.
+        svc: Services.
+        a: Who saves it.
+        request: For the audit log.
+        description: The agent's new description, if any.
+        aside: Keep the version aside to be tried, after the same checks: nobody gets it by
+            default, and it still has to pass the gate to be published.
+        compared: The agent's test cases already ran on it against the version in use.
+        audited: Write it down in the audit log (False: the caller does, as its own action).
+
+    Returns:
+        version, created, published, and publishState, evalRunId, redteamRunId when there are.
+
+    Raises:
+        BadRequest: A model outside the deployment's allow-list, or a prompt module that does not
+            exist or whose parameters do not fit (``unknown_module``, ``module_params``).
         NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or
             channel the application is not granted (400 ``not_granted``, with ``problems``).
         InheritedNotAllowed: It would follow a model the application may not use (400
@@ -736,15 +817,7 @@ async def put_agent(
         AppError: A model outside the application's data residency (400 ``residency``).
         Forbidden: A console operator changing the agent's security policy (owner only).
         Conflict: The red team gate blocked this version (409 ``redteam_blocked``).
-        BadRequest: A prompt module that does not exist or whose parameters do not fit
-            (``unknown_module``, ``module_params``).
     """
-    name = await _agent(svc, a.application_id, name)
-    if body.name != name:
-        raise BadRequest(
-            "The name in the path and in the body must be the same (PATCH renames an agent)."
-        )
-    description = await _sent_description(request)
     # What is saved now is Handlebars; a body that is exactly a stored legacy version is a restore.
     body = await syntax_to_save(svc.store, a.application_id, body)
     app = await svc.store.applications.get(a.application_id)
@@ -757,6 +830,8 @@ async def put_agent(
     if inherited and (wrong := model_problems(svc, app, grants, applies)):
         raise InheritedNotAllowed([f"{name}: {p}" for p in wrong])
     named = (*(() if inherited else (body.model, *body.fallbacks)), *body.models)
+    if body.follow_ups.model:
+        named = (*named, body.follow_ups.model)
     for model in named:
         if not svc.catalog.allowed(model):
             raise BadRequest(f"Model not allowed: {model}", code="model")
@@ -793,9 +868,26 @@ async def put_agent(
     await _check_ask_rules(svc, a, body)
     await check_agent_modules(svc.store, a.application_id, body)
     agent = body.with_version()
+    if aside:
+        created = await svc.store.agents.put(
+            a.application_id,
+            name,
+            agent.version,
+            agent.content(),
+            created_by=a.key_id,
+            activate=False,
+            state="draft",
+        )
+        if created:
+            await audit.record(
+                request, a, "agent.draft", target=name, before=before, after=agent.content()
+            )
+        return {"version": agent.version, "created": created, "published": False}
     gate, _minimum = gate_of(app)
     existing = await svc.store.agents.version(a.application_id, name, agent.version)
-    if gate == "enforce" and existing is not None and existing.publish_state:
+    # Kept aside to be tried: it was never in use, and never passed the gate.
+    tried = existing is not None and existing.publish_state == "draft"
+    if gate == "enforce" and existing is not None and existing.publish_state and not tried:
         if existing.publish_state == "pending":
             return {
                 "version": agent.version,
@@ -809,7 +901,7 @@ async def put_agent(
             code="redteam_blocked",
         )
     # With the gate enforced a new version waits for its red team run before it is published.
-    hold = gate == "enforce" and existing is None
+    hold = gate == "enforce" and (existing is None or tried)
     created = await svc.store.agents.put(
         a.application_id,
         name,
@@ -818,16 +910,19 @@ async def put_agent(
         created_by=a.key_id,
         activate=not hold,
     )
+    created = created or tried
     svc.agents.invalidate(a.application_id, name)
     if description is not None:
         await _describe_agent(svc, a, request, name, description)
     run = redteam = None
     if created:
-        await audit.record(
-            request, a, "agent.put", target=name, before=before, after=agent.content()
-        )
+        if audited:
+            await audit.record(
+                request, a, "agent.put", target=name, before=before, after=agent.content()
+            )
         previous = current.version if current else None
-        run = await svc.evals.on_save(app, name, agent.version, previous, a.key_id)
+        if not compared:
+            run = await svc.evals.on_save(app, name, agent.version, previous, a.key_id)
         redteam = await svc.redteam.on_save(
             app, name, agent.version, previous, a.key_id, gated=hold
         )
@@ -1035,10 +1130,15 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     """MCP servers (secrets never leave the service).
 
     Returns:
-        items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
+        items; ``folders`` are what a mailbox connector lets a workflow watch, else null;
+        ``toolsWaiting`` counts the tools with a version that waits for approval.
+        ``toolChanges`` is the mode of the control ``tools.changes`` for the application.
     """
     rows = await svc.store.mcp_servers.all(a.application_id)
+    waiting = await svc.store.mcp_tools.waiting(a.application_id)
+    policy = svc.guard.policy(await svc.store.applications.get(a.application_id))
     return {
+        "toolChanges": policy.mode(tool_changes.CONTROL),
         "items": [
             {
                 "id": r.id,
@@ -1054,13 +1154,14 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
                 "checkedAt": r.checked_at.isoformat() if r.checked_at else None,
                 "lastError": r.last_error,
                 "tools": r.tools,
+                "toolsWaiting": waiting.get(r.id, 0),
                 "connector": r.connector,
                 "config": r.config,
                 "folders": mailbox_folders(r.connector, r.config),
                 "worker": bool(r.worker),
             }
             for r in rows
-        ]
+        ],
     }
 
 
@@ -1263,6 +1364,123 @@ async def patch_mcp(
         rename=rename,
         describe=describe,
     )
+
+
+class ToolVersionRef(BaseModel):
+    """An exact version of a tool of an MCP server."""
+
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=200)
+    fingerprint: str = Field(pattern="^[0-9a-f]{64}$")
+    acknowledged: bool = False
+    """The person read what the check found in its words (``findings``) and approves it anyway."""
+
+
+class ToolVersions(BaseModel):
+    """The versions a person approves, or no longer approves."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[ToolVersionRef] = Field(min_length=1, max_length=2_000)
+
+
+async def _mcp_row(svc: Services, application_id: str, ref: str) -> m.McpServerRecord:
+    rows = await svc.store.mcp_servers.all(application_id)
+    row = next((x for x in rows if ref in (x.name, x.id)), None)
+    if row is None:
+        raise NotFound("Unknown MCP server.", code="unknown_mcp_server")
+    return row
+
+
+@router.get("/mcp-servers/{ref}/tools")
+async def mcp_tool_versions(ref: str, svc: Svc, a: Admin) -> dict[str, Any]:
+    """The versions of an MCP server's tools: the approved ones, and those that wait.
+
+    Filled only while the control ``tools.changes`` is on (404 for an unknown server).
+
+    Returns:
+        mode (of the control, for the application) and items: ``tool``, ``approved`` (the version
+        approved now or null), ``before`` (the definition the waiting ones are compared with) and
+        ``waiting``, newest first, each with ``fingerprint``, ``definition``, ``changed`` (what
+        differs) and ``findings`` (rules of the hidden-instructions check).
+    """
+    row = await _mcp_row(svc, a.application_id, ref)
+    policy = svc.guard.policy(await svc.store.applications.get(a.application_id))
+    return {
+        "mode": policy.mode(tool_changes.CONTROL),
+        "items": tool_changes.view(await svc.store.mcp_tools.of_server(row.id)),
+    }
+
+
+async def _decide_tools(
+    ref: str, body: ToolVersions, svc: Services, a: AppPrincipal, request: Request, approve: bool
+) -> dict[str, Any]:
+    if a.via or via_mcp(request.headers):
+        raise Forbidden(
+            "A person decides which tools agents may use: the console assistant and programs "
+            "that use the admin MCP server cannot.",
+            code="person_required",
+        )
+    row = await _mcp_row(svc, a.application_id, ref)
+    picks = list(dict.fromkeys((x.tool, x.fingerprint) for x in body.items))
+    if approve:
+        if len({t for t, _ in picks}) < len(picks):
+            raise BadRequest("One version of each tool.", code="tool_versions")
+        read = {(x.tool, x.fingerprint) for x in body.items if x.acknowledged}
+        flagged = [
+            v
+            for v in await svc.store.mcp_tools.of_server(row.id)
+            if v.findings and (v.tool, v.fingerprint) in picks
+        ]
+        if unread := sorted({v.tool for v in flagged} - {t for t, _ in read}):
+            raise BadRequest(
+                f"What these tools say of themselves reads as instructions to the agent, or is "
+                f"too long to show: {', '.join(unread[:10])}. Read them, then say so "
+                "(acknowledged).",
+                code="tool_findings",
+            )
+    gone = await svc.store.mcp_tools.decide(row.id, picks, approve=approve, by=audit.actor_of(a)[0])
+    if gone:
+        raise Conflict(
+            f"Changed in the meantime: {', '.join(t for t, _ in gone[:10])}. Read them again.",
+            code="tool_changed",
+        )
+    svc.mcp.forget(a.application_id)
+    await audit.record(
+        request,
+        a,
+        "mcp_server.tools_approve" if approve else "mcp_server.tools_hold",
+        target=row.name,
+        after={"tools": [{"tool": t, "fingerprint": f} for t, f in picks]},
+    )
+    return {"ok": True}
+
+
+@router.post("/mcp-servers/{ref}/tools/approve")
+async def approve_mcp_tools(
+    ref: str, body: ToolVersions, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Approve exact versions of an MCP server's tools: all of them, or none.
+
+    Each takes the place of the version approved until now. Only a person: refused through the
+    admin MCP server and to the console assistant.
+
+    Returns:
+        ok (404 for an unknown server; 400 for two versions of a tool, or one with findings that
+        nobody acknowledged, ``tool_findings``; 409 ``tool_changed`` when a version is gone).
+    """
+    return await _decide_tools(ref, body, svc, a, request, approve=True)
+
+
+@router.post("/mcp-servers/{ref}/tools/hold")
+async def hold_mcp_tools(
+    ref: str, body: ToolVersions, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Take the approval of versions back: they wait again.
+
+    Returns:
+        ok (404 for an unknown server; 409 ``tool_changed`` when a version is gone).
+    """
+    return await _decide_tools(ref, body, svc, a, request, approve=False)
 
 
 class SkillFileBody(BaseModel):

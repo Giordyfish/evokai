@@ -222,6 +222,9 @@ needs no code of its own, only these settings:
 - leave `require_mfa` off: Entra's ID tokens carry no `amr` claim, so every sign-in would be refused. Enforce MFA with
   a Conditional Access policy on the app instead.
 
+Entra ID can also provision people and groups, so that who leaves loses access at once:
+[the company's directory](directory.md#microsoft-entra-id).
+
 Admin keys and the operator key keep working, so a wrong setting never locks the console.
 Source: [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference).
 Any other OpenID Connect provider (Keycloak, Authentik, Okta...) is the self-hosted alternative.

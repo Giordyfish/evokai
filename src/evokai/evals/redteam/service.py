@@ -333,7 +333,7 @@ class RedTeamService:
             grants = await grants_of(svc.store, app)
             credential = (app.defaults or {}).get("eval_credential")
             plain = svc.keyring.decrypt(credential) if credential else None
-            toolbox = await svc.mcp.toolbox(app.id, grants.restrict(agent), plain, grants)
+            toolbox = await svc.mcp.toolbox(app.id, grants.restrict(agent), plain, grants, app=app)
             mutating = set(toolbox.mutating())
         return Context(
             prompt_shingles=output.prompt_shingles(instructions),
@@ -433,7 +433,7 @@ class RedTeamService:
         )
         try:
             response = await model_request(
-                self.svc.catalog.get(name),
+                self.svc.models.model(app, name),
                 [
                     ModelRequest(
                         parts=[

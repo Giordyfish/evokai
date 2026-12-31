@@ -50,6 +50,8 @@ from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare
 from evokai.llm.prices import call_cost_micro_usd
+from evokai.quality.judge import Ask
+from evokai.quality.sources import OUTPUT_TOKENS
 from evokai.sessions.limits import eval_cap_usd
 from evokai.sessions.threads import HistoryMessage
 from evokai.sessions.turns import TurnInput
@@ -125,9 +127,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """A version's figures over its results.
 
     Returns:
-        total, passed, failed, errors, skippedChecks, passRate (0-100), latencyMs (the median
-        turn) and latencyP90Ms, meanScore (of the graded rubrics, None without one) and
-        scoredChecks, inputTokens, outputTokens and costMicroUsd (server side only).
+        total, passed, failed, errors, skippedChecks, unjudged (cases whose checks were all
+        skipped: they count as passed), passRate (0-100), latencyMs (the median turn) and
+        latencyP90Ms, meanScore (of the graded rubrics, None without one) and scoredChecks,
+        inputTokens, outputTokens and costMicroUsd (server side only).
     """
     total = len(rows)
     passed = sum(1 for r in rows if r["passed"])
@@ -150,6 +153,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "skippedChecks": sum(
             1 for r in rows for c in r.get("checks") or [] if c.get("outcome") == "skipped"
         ),
+        "unjudged": sum(
+            1
+            for r in rows
+            if r.get("checks") and all(c.get("outcome") == "skipped" for c in r["checks"])
+        ),
         "passRate": round(passed / total * 100, 1) if total else None,
         "latencyMs": round(statistics.median(latencies)) if latencies else None,
         "latencyP90Ms": percentile(latencies, 90),
@@ -159,6 +167,24 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "outputTokens": sum(r["output_tokens"] for r in rows),
         "costMicroUsd": sum(r["cost_micro_usd"] for r in rows),
     }
+
+
+PINNED = "pinned"
+"""Marks the summary of a run in which each side answered with its own version. A run from before
+0.24.0 has no mark: it could have answered with the active version, whichever one it named."""
+
+
+def figures(run: m.EvalRun, version: str) -> dict[str, Any] | None:
+    """What a finished run found about a version, for a decision that rests on it.
+
+    Returns:
+        Its figures (``summarize``), or None: not finished, without this version, or not marked
+        as run on it (``PINNED``).
+    """
+    summary = run.summary or {}
+    if run.status != "done" or summary.get(PINNED) is not True:
+        return None
+    return (summary.get("versions") or {}).get(version)
 
 
 class EvalService:
@@ -257,7 +283,11 @@ class EvalService:
             log.exception("eval_failed", extra={"runId": run.id, "error_type": type(e).__name__})
             status = "failed"
         finally:
-            summary = {"versions": {v: summarize(rows[v]) for v in versions}, "cases": len(cases)}
+            summary = {
+                "versions": {v: summarize(rows[v]) for v in versions},
+                "cases": len(cases),
+                PINNED: True,
+            }
             with contextlib.suppress(Exception):
                 await asyncio.shield(store.evals.finish_run(run.id, status, summary))
             log.info("eval_run", extra={"runId": run.id, "agent": run.agent_name, "status": status})
@@ -301,6 +331,7 @@ class EvalService:
         several = bool(case.turns)
         judged: dict[str, int] = {}
         judge = self.judge(app, agent, tags=tags, judged=judged if judge_cost else None)
+        ask = self.asks(app, agent, tags=tags, judged=judged if judge_cost else None, sources=True)
         done: list[dict[str, Any]] = []
         earlier: list[dict[str, str]] = []
         returned: list[dict[str, str]] = []
@@ -317,6 +348,7 @@ class EvalService:
                     calls=t.calls,
                     question=step["input"],
                     judge=judge,
+                    ask=ask,
                     earlier=list(earlier),
                     results=list(returned),
                 )
@@ -598,40 +630,12 @@ class EvalService:
         Returns:
             The judge, or None.
         """
-        name = (app.defaults or {}).get("eval_judge_model")
-        if not name or not self.svc.catalog.allowed(str(name)):
+        ask = self.asks(app, agent, tags=tags, judged=judged)
+        if ask is None:
             return None
-        svc = self.svc
 
         async def judge(grading: Grading) -> Verdict:
-            if not await self._budget_left(app):
-                raise EvalLimit()
-            model = svc.catalog.get(str(name))
-            prompt, content = judge_prompt(grading)
-            response = await model_request(
-                model,
-                [
-                    ModelRequest(
-                        parts=[SystemPromptPart(content=prompt), UserPromptPart(content=content)]
-                    )
-                ],
-                model_settings={"max_tokens": 300, "temperature": 0},
-            )
-            await svc.store.usage.record(
-                Who(app.id, subject_of(agent)),
-                tags or TAGS,
-                agent_name=agent,
-                kind="eval",
-                model=bare(str(name)),
-                input_tokens=response.usage.input_tokens or 0,
-                output_tokens=response.usage.output_tokens or 0,
-                cost_micro_usd=call_cost_micro_usd(str(name), response.usage),
-            )
-            text = "".join(p.content for p in response.parts if isinstance(p, TextPart))
-            if judged is not None:
-                judged["cost_micro_usd"] = judged.get("cost_micro_usd", 0) + call_cost_micro_usd(
-                    str(name), response.usage
-                )
+            text = await ask(*judge_prompt(grading))
             if grading.scale:
                 # No score within the scale: the check is skipped (``run_checks``).
                 try:
@@ -648,6 +652,59 @@ class EvalService:
             )
 
         return judge
+
+    def asks(
+        self,
+        app: m.Application,
+        agent: str,
+        *,
+        tags: list[str] | None = None,
+        judged: dict[str, int] | None = None,
+        sources: bool = False,
+    ) -> Ask | None:
+        """The calls of the application's judge model, within the eval budget (see ``judge``).
+
+        With ``sources`` it compares answers with what was read: longer replies, and only a model
+        the application's data protection allows.
+
+        Returns:
+            What asks it, or None when the application has no judge model.
+        """
+        name = (app.defaults or {}).get("eval_judge_model")
+        if not name or not self.svc.catalog.allowed(str(name)):
+            return None
+        if sources and not self.svc.engine._allowed(app, str(name)):
+            return None
+        svc = self.svc
+
+        async def ask(prompt: str, content: str) -> str:
+            if not await self._budget_left(app):
+                raise EvalLimit()
+            response = await model_request(
+                svc.models.model(app, str(name)),
+                [
+                    ModelRequest(
+                        parts=[SystemPromptPart(content=prompt), UserPromptPart(content=content)]
+                    )
+                ],
+                model_settings={"max_tokens": OUTPUT_TOKENS if sources else 300, "temperature": 0},
+            )
+            cost = call_cost_micro_usd(str(name), response.usage)
+            await svc.store.usage.record(
+                Who(app.id, subject_of(agent)),
+                tags or TAGS,
+                agent_name=agent,
+                kind="eval",
+                model=bare(str(name)),
+                input_tokens=response.usage.input_tokens or 0,
+                output_tokens=response.usage.output_tokens or 0,
+                cost_micro_usd=cost,
+            )
+            if judged is not None:
+                judged["cost_micro_usd"] = judged.get("cost_micro_usd", 0) + cost
+            return "".join(p.content for p in response.parts if isinstance(p, TextPart))
+
+        return ask
 
 
 BINARY_JUDGE_PROMPT = (

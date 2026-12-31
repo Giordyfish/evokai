@@ -3,6 +3,8 @@
  * `{title}` is the assistant's name and `{app}` the application's.
  */
 
+import type { ComponentWords } from './components/words'
+
 export interface Strings {
   /** The launcher. */
   open: string
@@ -83,6 +85,14 @@ export interface Strings {
   reasoning: string
   /** Knowledge: the sources under an answer, a passage's page, the search tool's label. */
   sources: string
+  /** A sentence nothing read supports: why, by case; and an answer that could not be compared with its sources. */
+  doubtNone: string
+  doubtContradicted: string
+  doubtSource: string
+  doubtNumber: string
+  doubtDate: string
+  doubtNegation: string
+  sourcesNotChecked: string
   sourcePage: string
   searching: string
   /** Evokai's own tools, when the application gives them no label of its own (`toolLabels`). */
@@ -92,11 +102,14 @@ export interface Strings {
   toolSkillLoad: string
   toolReadPage: string
   toolShowOnPage: string
+  toolForm: string
   /** Any other tool the application gives no label to: never its raw name. */
   toolGeneric: string
   /** The same step repeated one after another, shown once: `{n}` is how many times. */
   toolRepeated: string
   openSource: string
+  /** The questions to go on with under the last answer, as a group. */
+  followUps: string
   /** Ask cards. */
   /** No longer shown: the free answer is a field of its own, labelled by `writeAnswer`. */
   other: string
@@ -121,6 +134,21 @@ export interface Strings {
   closed: string
   confirm: string
   cancel: string
+  /** A call that waits for a manager, by its status; `{who}` and `{when}` are filled in. */
+  approvalPending: string
+  approvalApproved: string
+  approvalRejected: string
+  approvalExpired: string
+  approvalWithdrawn: string
+  approvalRunning: string
+  approvalDone: string
+  approvalFailed: string
+  approvalUnknown: string
+  approvalBy: string
+  approvalUntil: string
+  approvalRun: string
+  approvalDrop: string
+  approvalSent: string
   /** Usage (shares only). */
   usageTitle: string
   usageOut: string
@@ -261,6 +289,10 @@ export interface Strings {
   connectCardTitle: string
   connectCardText: string
   connectCardDone: string
+  /** Several cards of an answer side by side, for a screen reader. */
+  cardRow: string
+  /** The texts of the answer's components (`components/words.ts`), changed one by one. */
+  components?: Partial<ComponentWords> | undefined
 }
 
 export const en: Strings = {
@@ -329,6 +361,13 @@ export const en: Strings = {
   toolRetried: 'tried again',
   reasoning: 'Reasoning',
   sources: 'Sources',
+  doubtNone: 'None of the sources read says this.',
+  doubtContradicted: 'A source says otherwise.',
+  doubtSource: 'Source {n} says otherwise.',
+  doubtNumber: 'This figure is not in the sources read.',
+  doubtDate: 'This date is not in the sources read.',
+  doubtNegation: 'A source says the opposite.',
+  sourcesNotChecked: 'Not checked against the sources.',
   sourcePage: 'p. {page}',
   searching: 'Searching the documents',
   toolRunCode: 'Working through the data',
@@ -337,9 +376,11 @@ export const en: Strings = {
   toolSkillLoad: 'Reading the instructions',
   toolReadPage: 'Looking at the page',
   toolShowOnPage: 'Showing the place on the page',
+  toolForm: 'Filling in the form',
   toolGeneric: 'Using a tool',
   toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
+  followUps: 'You could ask',
   other: 'Other…',
   yourAnswer: 'Your answer',
   writeAnswer: 'Or write your own answer',
@@ -357,6 +398,20 @@ export const en: Strings = {
   closed: 'Request closed',
   confirm: 'Confirm',
   cancel: 'Cancel',
+  approvalPending: 'Waiting for someone to approve it',
+  approvalApproved: 'Approved: you can run it',
+  approvalRejected: 'Not approved',
+  approvalExpired: 'The request has expired',
+  approvalWithdrawn: 'Request withdrawn',
+  approvalRunning: 'Running',
+  approvalDone: 'Approved and done',
+  approvalFailed: 'Approved, but it ended with an error',
+  approvalUnknown: 'Interrupted: check whether it was done',
+  approvalBy: 'Decided by {who}',
+  approvalUntil: 'Until {when}',
+  approvalRun: 'Run now',
+  approvalDrop: 'Give up',
+  approvalSent: 'Sent for approval',
   usageTitle: 'Use of the assistant',
   usageOut: 'Monthly limit reached',
   usageToday: 'Today, you',
@@ -467,6 +522,7 @@ export const en: Strings = {
   connectionFailed: 'That did not work. Try again.',
   connectCardTitle: 'Connect {provider}',
   connectCardText: 'To do this, {title} needs access to your {provider} account.',
+  cardRow: '{n} cards, scroll sideways',
   connectCardDone: '{provider} is connected: ask again.',
 }
 
@@ -536,6 +592,13 @@ export const it: Strings = {
   toolRetried: 'riprovato',
   reasoning: 'Ragionamento',
   sources: 'Fonti',
+  doubtNone: 'Nessuna delle fonti lette lo dice.',
+  doubtContradicted: 'Una fonte dice altro.',
+  doubtSource: 'La fonte {n} dice altro.',
+  doubtNumber: 'Questa cifra non è nelle fonti lette.',
+  doubtDate: 'Questa data non è nelle fonti lette.',
+  doubtNegation: 'Una fonte dice il contrario.',
+  sourcesNotChecked: 'Non confrontata con le fonti.',
   sourcePage: 'p. {page}',
   searching: 'Ricerca nei documenti',
   toolRunCode: 'Elaboro i dati',
@@ -544,9 +607,11 @@ export const it: Strings = {
   toolSkillLoad: 'Leggo le istruzioni',
   toolReadPage: 'Guardo la pagina',
   toolShowOnPage: 'Mostro il punto sulla pagina',
+  toolForm: 'Compilo il modulo',
   toolGeneric: 'Uso uno strumento',
   toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',
+  followUps: 'Potresti chiedere',
   other: 'Altro…',
   yourAnswer: 'La tua risposta',
   writeAnswer: 'Oppure scrivi la tua risposta',
@@ -564,6 +629,20 @@ export const it: Strings = {
   closed: 'Richiesta chiusa',
   confirm: 'Conferma',
   cancel: 'Annulla',
+  approvalPending: 'In attesa di approvazione',
+  approvalApproved: 'Approvata: puoi eseguirla',
+  approvalRejected: 'Non approvata',
+  approvalExpired: 'La richiesta è scaduta',
+  approvalWithdrawn: 'Richiesta ritirata',
+  approvalRunning: 'In esecuzione',
+  approvalDone: 'Approvata ed eseguita',
+  approvalFailed: 'Approvata, ma è terminata con un errore',
+  approvalUnknown: 'Interrotta: verifica se è stata eseguita',
+  approvalBy: 'Decisione di {who}',
+  approvalUntil: 'Fino al {when}',
+  approvalRun: 'Esegui ora',
+  approvalDrop: 'Rinuncia',
+  approvalSent: 'Inviata per l’approvazione',
   usageTitle: 'Uso dell’assistente',
   usageOut: 'Limite del mese raggiunto',
   usageToday: 'Oggi, tu',
@@ -674,6 +753,7 @@ export const it: Strings = {
   connectionFailed: 'Non ha funzionato. Riprova.',
   connectCardTitle: 'Collega {provider}',
   connectCardText: 'Per farlo, {title} ha bisogno di accedere al tuo account {provider}.',
+  cardRow: '{n} schede, scorri di lato',
   connectCardDone: '{provider} è collegato: chiedimelo di nuovo.',
 }
 

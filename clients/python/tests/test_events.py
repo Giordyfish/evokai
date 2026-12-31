@@ -5,9 +5,11 @@ from typing import Any
 import pytest
 
 from evokai import (
+    ApprovalEvent,
     AskEvent,
     ChartEvent,
     ClientToolEvent,
+    ComponentEvent,
     ConfirmedEvent,
     ConfirmEvent,
     ConfirmField,
@@ -85,6 +87,11 @@ CASES: list[tuple[dict[str, Any], type, dict[str, Any]]] = [
         {"diagram": {"kind": "steps", "title": "S", "steps": []}},
     ),
     (
+        {"type": "component", "id": "cmp_1", "component": "goal", "props": {"value": 3}},
+        ComponentEvent,
+        {"id": "cmp_1", "component": "goal", "props": {"value": 3}, "text": ""},
+    ),
+    (
         {
             "type": "ask",
             "askId": "ask_1",
@@ -111,6 +118,11 @@ CASES: list[tuple[dict[str, Any], type, dict[str, Any]]] = [
         {"type": "confirm", "actionId": "act_1", "items": ["Delete client 7"]},
         ConfirmEvent,
         {"action_id": "act_1", "items": ["Delete client 7"]},
+    ),
+    (
+        {"type": "approval", "approvalId": "p1", "status": "pending", "item": "Refund 1200 EUR"},
+        ApprovalEvent,
+        {"approval_id": "p1", "status": "pending", "decided_by": None},
     ),
     ({"type": "confirmed", "approve": False}, ConfirmedEvent, {"approve": False}),
     (

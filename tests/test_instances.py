@@ -532,7 +532,7 @@ async def test_a_throttled_model_rests_on_every_instance(two: Two) -> None:
 
 async def test_when_every_model_rests_the_chain_is_tried_in_order(env: Env) -> None:
     for name in ("function:primary", "function:backup"):
-        await env.svc.shared.set(f"model:rest:{name}", "1", 60)
+        await env.svc.engine.model_rest.failed(name, ModelHTTPError(429, name, None))
     env.script.add("function:primary", ["The first."])
     tok = await env.token()
     assert _text(await env.chat(tok["token"], text="Hello")) == "The first."

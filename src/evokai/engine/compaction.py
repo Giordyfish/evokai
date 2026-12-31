@@ -534,7 +534,7 @@ class Compactor:
                 "model", "compaction", model=bare(model), turnId=run.turn_id, trigger=trigger
             ) as op:
                 response = await model_request(
-                    e.catalog.get(model, run.agent.azure_api),
+                    e.models.model(run.app, model, run.agent.azure_api),
                     [
                         ModelRequest(
                             parts=[

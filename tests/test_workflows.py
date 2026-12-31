@@ -331,6 +331,33 @@ async def test_a_tool_that_changes_data_needs_an_approval_unless_safe_and_grante
     assert detail["status"] == "done" and detail["output"]["orders"] == 24
 
 
+async def test_a_rule_that_refuses_holds_in_a_workflow_whatever_its_grants(env: Env) -> None:
+    await _setup(env)
+    limit = {"argument": "amount", "op": ">", "value": "100"}
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={"rules": [{"action": "order_refund", "effect": "refuse", "amount": limit}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    r = await env.client.patch(
+        "/agent/v1/admin/grants",
+        json={"changes": [{"kind": "workflow", "name": "autonomous", "value": True}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    for amount, status in ((101, "failed"), ("1.500", "failed"), (100, "done")):
+        defn = _mutating(safe=True)
+        defn["steps"][-1]["arguments"] = {"amount": amount}
+        await _put(env, defn)
+        run = await _start(env, "close")
+        await env.svc.workflows.drain()
+        detail = await _run(env, run["id"])
+        assert detail["status"] == status, detail
+        assert detail["reason"] == ("blocked" if status == "failed" else None)
+    assert env.mcp.calls == [("order_refund", {"amount": 100})]
+
+
 async def test_tool_steps_refuse_servers_that_act_as_a_user(env: Env) -> None:
     await _setup(env)
     await _put(
@@ -1267,3 +1294,362 @@ async def test_a_plain_approval_output_is_unchanged(env: Env) -> None:
     await env.svc.workflows.drain()
     out = _steps(await _run(env, started["id"]))["approve"]["output"]
     assert set(out) == {"approved", "decision", "by", "via", "comment", "at"}
+
+
+async def _console_decides(env: Env, approval: str, email: str, role: str) -> Any:
+    from evokai.identity import console
+
+    user = await env.svc.store.console_users.signed_in(
+        "https://idp.example", email, email, email, {"test": role}
+    )
+    login = console.ConsoleLogin(
+        "sso", None, 4_000_000_000, user_id=user.id, email=email, roles=dict(user.roles)
+    )
+    r = await env.client.post(
+        f"/agent/v1/admin/workflows/approvals/{approval}",
+        json={"decision": "approve"},
+        headers={
+            "X-Evokai-Console": "1",
+            "X-Evokai-Application": env.app_id,
+            "Cookie": f"{console.COOKIE}={console.issue(env.svc.keyring, login)}",
+        },
+    )
+    env.client.cookies.clear()
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    ("who", "status"),
+    [
+        (("bob@acme.example", "owner"), "done"),
+        (("bob@acme.example", "operator"), "failed"),
+        (("ann@acme.example", "owner"), "failed"),  # who the run is about
+        (None, "failed"),  # no approval step, even with the autonomous grant
+    ],
+)
+async def test_a_call_a_rule_sends_to_a_manager_needs_their_approval_in_the_run(
+    env: Env, who: tuple[str, str] | None, status: str
+) -> None:
+    await _setup(env)
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={
+            "rules": [
+                {
+                    "action": "order_refund",
+                    "effect": "manager",
+                    "approvers": {"roles": ["owner"]},
+                }
+            ]
+        },
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    r = await env.client.patch(
+        "/agent/v1/admin/grants",
+        json={"changes": [{"kind": "workflow", "name": "autonomous", "value": True}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    defn = _mutating(safe=True) if who is None else _mutating(approval="ok")
+    if who is not None:
+        defn["steps"].insert(0, {"id": "ok", "kind": "approval", "question": "Close it?"})
+    await _put(env, defn)
+    run = await _start(env, "close", subject="u1", email="ann@acme.example")
+    await env.svc.workflows.drain()
+    if who is not None:
+        (a,) = await _approvals(env)
+        assert a["kind"] == "workflow"
+        await _console_decides(env, a["id"], *who)
+        await env.svc.workflows.drain()
+    assert (await _run(env, run["id"]))["status"] == status
+    assert len(env.mcp.calls) == (1 if status == "done" else 0)
+
+
+MANAGER = {"action": "order_refund", "effect": "manager"}
+OK = {"id": "ok", "kind": "approval", "question": "Close it?"}
+
+
+async def _ask_rules(env: Env, *rules: dict[str, Any]) -> None:
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules", json={"rules": list(rules)}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+
+
+async def _outcome(env: Env, run: dict[str, Any]) -> tuple[str, str]:
+    """How a run ended, and what its tool step says."""
+    await env.svc.workflows.drain()
+    done = await _run(env, run["id"])
+    return done["status"], str(_steps(done).get("close", {}).get("error") or "")
+
+
+async def _api_decides(env: Env, approval: str, **by: Any) -> None:
+    r = await env.client.post(
+        f"/agent/v1/workflows/approvals/{approval}",
+        json={"decision": "approve", "by": {"name": "Ada", **by}},
+        headers=_srv(env),
+    )
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    ("start", "by", "says"),
+    [
+        # Nobody can tell who asked, or who approved.
+        ({}, "bob@acme.example", "nobody can tell whether"),
+        ({"subject": "u1"}, "bob@acme.example", "nobody can tell whether"),
+        ({"subject": "ann@acme.example"}, "bob@acme.example", "nobody can tell whether"),
+        ({"subject": "u1", "email": "ann@acme.example"}, None, "nobody can tell who"),
+        ({"subject": "u1", "email": "ann@acme.example"}, {}, "nobody can tell who"),
+        ({}, {"subject": "u2"}, "nobody can tell whether"),
+        # The same person.
+        ({"email": "ann@acme.example"}, "ann@acme.example", "is the person who asked"),
+        ({"subject": "u1"}, {"subject": "u1"}, "is the person who asked"),
+        # Two people.
+        ({"email": "ann@acme.example"}, "bob@acme.example", ""),
+        ({"subject": "u1"}, {"subject": "u2"}, ""),
+        ({"subject": "u1", "email": "ann@acme.example"}, {"email": "bob@acme.example"}, ""),
+    ],
+)
+async def test_an_approval_in_a_run_counts_only_when_two_people_are_told_apart(
+    env: Env, start: dict[str, Any], by: Any, says: str
+) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    defn = _mutating(approval="ok")
+    defn["steps"].insert(0, OK)
+    await _put(env, defn)
+    run = await _start(env, "close", **start)
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    if by is None:  # the shared admin key
+        r = await env.client.post(
+            f"/agent/v1/admin/workflows/approvals/{a['id']}",
+            json={"decision": "approve"},
+            headers=_adm(env),
+        )
+        assert r.status_code == 200, r.text
+    elif isinstance(by, str):
+        await _console_decides(env, a["id"], by, "operator")
+    else:
+        await _api_decides(env, a["id"], **by)
+    status, error = await _outcome(env, run)
+    assert (status, len(env.mcp.calls)) == (("failed", 0) if says else ("done", 1))
+    assert says in error
+
+
+async def test_a_person_who_starts_a_run_in_the_console_never_approves_it(env: Env) -> None:
+    from evokai.identity import console
+
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    defn = _mutating(approval="ok")
+    defn["steps"].insert(0, OK)
+    await _put(env, defn)
+    user = await env.svc.store.console_users.signed_in(
+        "https://idp.example", "ann", "ann@acme.example", "Ann", {"test": "owner"}
+    )
+    login = console.ConsoleLogin(
+        "sso", None, 4_000_000_000, user_id=user.id, email=user.email, roles=dict(user.roles)
+    )
+    cookie = {"Cookie": f"{console.COOKIE}={console.issue(env.svc.keyring, login)}"}
+    here = {"X-Evokai-Console": "1", "X-Evokai-Application": env.app_id, **cookie}
+    # Started by a shared key, whatever it says of the person: nobody knows who pressed.
+    for headers, by, status in (
+        (here, "ann@acme.example", "failed"),
+        (here, "bob@acme.example", "done"),
+        (_adm(env), "bob@acme.example", "failed"),
+    ):
+        r = await env.client.post(
+            "/agent/v1/admin/workflows/close/runs",
+            json={"subject": "u7", "email": "someone@acme.example"},
+            headers=headers,
+        )
+        env.client.cookies.clear()
+        assert r.status_code == 202, r.text
+        await env.svc.workflows.drain()
+        (a,) = await _approvals(env)
+        await _console_decides(env, a["id"], by, "owner")
+        assert (await _outcome(env, r.json()))[0] == status
+
+
+async def test_what_is_approved_in_a_run_is_what_runs(env: Env) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    step = {**_mutating(approval="ok")["steps"][0], "label": "A small refund"}
+    step["arguments"] = {"amount": "{{ input.amount }}", "to": {"iban": "{{ input.iban }}"}}
+    await _put(env, {"name": "close", "steps": [OK, step]})
+    who = {"subject": "u1", "email": "ann@acme.example"}
+    run = await _start(env, "close", input={"amount": 9000, "iban": "first"}, **who)
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    # Whatever the label says, the approval shows every argument.
+    assert a["summary"] == ["A small refund"]
+    assert a["calls"] == [
+        {
+            "step": "close",
+            "tool": "order_refund",
+            "arguments": [
+                {"name": "amount", "value": "9000"},
+                {"name": "to.iban", "value": "first"},
+            ],
+            "complete": True,
+        }
+    ]
+    await _console_decides(env, a["id"], "bob@acme.example", "operator")
+    assert (await _outcome(env, run))[0] == "done"
+    assert env.mcp.calls == [("order_refund", {"amount": 9000, "to": {"iban": "first"}})]
+
+    # The input is not what was approved any more.
+    run = await _start(env, "close", input={"amount": 10, "iban": "first"}, **who)
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    await _console_decides(env, a["id"], "bob@acme.example", "operator")
+    async with env.svc.db.session() as s:
+        row = await s.get(m.WorkflowRun, run["id"])
+        assert row is not None
+        row.input = {"amount": 9_000_000, "iban": "first"}
+    status, error = await _outcome(env, run)
+    assert status == "failed" and "not the ones that were approved" in error
+    assert len(env.mcp.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "says"),
+    [("requester", "nobody can tell whether"), ("calls", "not all its arguments")],
+)
+async def test_an_approval_from_before_the_update_does_not_stand_for_a_manager_s(
+    env: Env, old: str, says: str
+) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    defn = _mutating(approval="ok")
+    defn["steps"].insert(0, OK)
+    await _put(env, defn)
+    run = await _start(env, "close", subject="u1")
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    # The columns are new: what waited when the service was updated has them empty.
+    kind, ident = (
+        (m.WorkflowRun, run["id"]) if old == "requester" else (m.WorkflowApproval, a["id"])
+    )
+    async with env.svc.db.session() as s:
+        await s.execute(sa.update(kind).where(kind.id == ident).values({old: None}))
+    assert [x["id"] for x in await _approvals(env)] == [a["id"]]
+    await _api_decides(env, a["id"], subject="u2")
+    status, error = await _outcome(env, run)
+    assert status == "failed" and says in error
+    assert env.mcp.calls == []
+
+
+async def test_a_manager_s_correction_is_what_runs(env: Env) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    env.script.add("function:writer", ["9000"], ["9000"])
+    price = {"id": "price", "kind": "agent", "agent": "writer", "input": "How much?"}
+    close = {**_mutating(approval="ok")["steps"][0]}
+    close["arguments"] = {"amount": "{{ steps.ok.output.values }}"}
+    await _put(env, {"name": "close", "steps": [price, {**OK, "edit": {"from": "price"}}, close]})
+    for values, amount in (("250", "250"), (None, "9000")):
+        run = await _start(env, "close", subject="u1")
+        await env.svc.workflows.drain()
+        (a,) = await _approvals(env)
+        assert a["calls"][0]["arguments"] == [{"name": "amount", "value": "9000"}]
+        body: dict[str, Any] = {"values": values} if values else {}
+        url = f"/agent/v1/workflows/approvals/{a['id']}"
+        r = await env.client.post(f"{url}/preview", json=body, headers=_srv(env))
+        assert r.json()["calls"][0]["arguments"] == [{"name": "amount", "value": amount}]
+        body |= {"decision": "approve", "by": {"name": "Bob", "subject": "u2"}}
+        r = await env.client.post(url, json=body, headers=_srv(env))
+        assert r.status_code == 200, r.text
+        assert r.json()["calls"][0]["arguments"] == [{"name": "amount", "value": amount}]
+        assert (await _outcome(env, run))[0] == "done"
+        assert env.mcp.calls[-1] == ("order_refund", {"amount": amount})
+
+
+async def test_an_amount_not_known_yet_is_not_approved(env: Env) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    env.script.add("function:writer", ["250"], ["250"])
+    price = {"id": "price", "kind": "agent", "agent": "writer", "input": "How much?"}
+    close = {**_mutating(approval="ok")["steps"][0]}
+    close["arguments"] = {"amount": "{{ steps.price.output }}"}
+    who = {"subject": "u1", "email": "ann@acme.example"}
+    for steps, status, complete in (
+        ([OK, price, close], "failed", False),
+        ([price, OK, close], "done", True),
+    ):
+        await _put(env, {"name": "close", "steps": steps})
+        run = await _start(env, "close", **who)
+        await env.svc.workflows.drain()
+        (a,) = await _approvals(env)
+        assert a["calls"][0]["complete"] is complete
+        await _console_decides(env, a["id"], "bob@acme.example", "operator")
+        ended, error = await _outcome(env, run)
+        assert ended == status and ("not all its arguments" in error) is not complete
+    assert env.mcp.calls == [("order_refund", {"amount": "250"})]
+
+
+async def test_the_rules_for_people_with_a_tag_hold_in_a_run(env: Env) -> None:
+    await _setup(env)
+    limit = {"argument": "amount", "op": ">", "value": "100"}
+    await _ask_rules(
+        env,
+        {"action": "order_refund", "effect": "refuse", "amount": limit, "tags": ["team:ops"]},
+    )
+    defn = _mutating(approval="ok", arguments={"amount": 250})
+    defn["steps"].insert(0, OK)
+    await _put(env, defn)
+    for tags, status in ((["team:ops"], "failed"), (["team:sales"], "done")):
+        run = await _start(env, "close", tags=tags)
+        await env.svc.workflows.drain()
+        (a,) = await _approvals(env)
+        await _decide(env, a["id"], "approve")
+        ended, error = await _outcome(env, run)
+        assert ended == status and ("refused it" in error) is (status == "failed")
+    assert len(env.mcp.calls) == 1
+
+
+async def test_nobody_asks_for_a_scheduled_run_and_a_trigger_says_who_did(env: Env) -> None:
+    await _setup(env)
+    svc = env.svc.workflows
+    app = await env.svc.store.applications.get(env.app_id)
+    assert app is not None
+    triggers = [
+        {"kind": "schedule", "cron": "0 7 * * *"},
+        {
+            "kind": "event",
+            "event": "agent_run.finished",
+            "subject": "{{ event.subject }}",
+            "email": "{{ event.email }}",
+        },
+        {"kind": "event", "event": "agent_run.finished", "agent": "writer"},
+    ]
+    await _put(env, {**_mutating(), "triggers": triggers})
+    rec = await svc.repo.active(env.app_id, "close")
+    assert rec is not None
+    defn = svc.definition(rec)
+
+    async def asked(i: int, kind: str, sender: str | None = None, **event: Any) -> dict[str, Any]:
+        run, _ = await svc._fire(
+            app,
+            defn,
+            defn.triggers[i],
+            event,
+            kind=kind,
+            key=f"k{i}",
+            default_input={},
+            sender=sender,
+        )
+        return dict(run.requester or {})
+
+    ids = env.svc.approvals.identities
+    assert await asked(0, "schedule") == {"ids": [], "own": False, "nobody": True}
+    got = await asked(1, "event", subject="u1", email="ann@acme.example")
+    known = ids.of("u1", email="ann@acme.example")
+    assert got == {"ids": sorted(known), "own": True, "nobody": False}
+    # The address a message says it comes from proves nothing.
+    got = await asked(2, "mail", sender="ann@acme.example")
+    assert got["ids"] == sorted(ids.of("ann@acme.example")) and not got["nobody"]
+    assert got["ids"][0].startswith("i:")

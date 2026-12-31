@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from evokai.connectors.base import plaintext_secrets
 from evokai.core.errors import BadRequest
+from evokai.environments import Environment
 from evokai.mailbox.smtp import SmtpOutbound
 
 
@@ -115,7 +116,15 @@ class Attachments(_Strict):
         return self
 
 
-class EmailConfig(_Strict):
+class _Channel(_Strict):
+    """What every kind of channel has."""
+
+    environment: Environment = "production"
+    """``test``: new conversations answer with the version the agent has in test
+    (``docs/environments.md``): for a mailbox or a bot of its own, to try changes."""
+
+
+class EmailConfig(_Channel):
     """``kind: email``: an inbound mailbox per agent."""
 
     address: str = Field(min_length=3, max_length=320)
@@ -171,7 +180,16 @@ class EmailConfig(_Strict):
         return self
 
 
-class TeamsConfig(_Strict):
+class TeamsPlace(_Strict):
+    """A Teams conversation Evokai writes to: where managers decide, or where alerts go."""
+
+    service_url: str = Field(min_length=8, max_length=300)
+    """The conversation's ``serviceUrl`` (on ``service_url_hosts``)."""
+    conversation_id: str = Field(min_length=1, max_length=300)
+    """The channel's or the group chat's id (the bot must be in it)."""
+
+
+class TeamsConfig(_Channel):
     """``kind: teams``: a Microsoft Teams bot (an Azure Bot resource with the Teams channel)."""
 
     app_id: str = Field(min_length=1, max_length=120)
@@ -187,11 +205,16 @@ class TeamsConfig(_Strict):
         default_factory=lambda: ["smba.trafficmanager.net", "*.botframework.com"], max_length=20
     )
     """Hosts replies may be posted to (the activity's serviceUrl must be one of them)."""
+    approvals: TeamsPlace | None = None
+    """Where the calls a rule sends to a manager are decided (None: only in the console and through
+    the API)."""
+    alerts: TeamsPlace | None = None
+    """Where the application's security alerts are posted (``evokai.guard.alerts``)."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 
 
-class SlackConfig(_Strict):
+class SlackConfig(_Channel):
     """``kind: slack``: a Slack app (Events API, interactivity, a bot token)."""
 
     signing_secret_env: str = Field(min_length=1)
@@ -200,6 +223,13 @@ class SlackConfig(_Strict):
     """The workspace allowed to write (None: any workspace the app is installed in)."""
     api_url: str = Field(default="https://slack.com/api", max_length=200)
     """Slack's Web API (changed only for tests)."""
+    approvals: str | None = Field(default=None, pattern=r"^[CG][A-Z0-9]{5,20}$")
+    """The id of the Slack channel where the calls a rule sends to a manager are decided (None:
+    only in the console and through the API). The app needs ``users:read.email`` to know who
+    decides."""
+    alerts: str | None = Field(default=None, pattern=r"^[CG][A-Z0-9]{5,20}$")
+    """The id of the Slack channel where the application's security alerts are posted
+    (``evokai.guard.alerts``)."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 

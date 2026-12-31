@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from evokai import audit_chain
 from evokai.agents.registry import AgentRegistry
 from evokai.audio.speech.continuity import SpeechMemory
 from evokai.core import changes
@@ -21,6 +22,7 @@ from evokai.guard import Guard
 from evokai.guard.logfilter import configure as configure_log_masking
 from evokai.identity.auth import Authenticator
 from evokai.llm.catalog import ModelCatalog
+from evokai.llm.content_rules import ContentRules
 from evokai.mcp.registry import McpRegistry
 from evokai.sessions.cancel import TurnRegistry
 from evokai.sessions.events import ChannelHub
@@ -51,6 +53,12 @@ class Services:
     """Rung when the gateways' rules change, on whichever instance (``evokai.core.changes``)."""
     bus: Any = None
     """Messages between the instances (``evokai.core.bus.Bus``)."""
+
+    @property
+    def models(self) -> ContentRules:
+        """The language models as an application may use them, behind its rules on models."""
+        return self.engine.models
+
     voice: Any = None
     """The WebRTC voice server, created on the first voice offer when voice is enabled."""
     speech_streams: set[tuple[str, str, str]] = field(default_factory=set)
@@ -66,6 +74,8 @@ class Services:
     """Long-term memory: consent, consolidation, recall, episodes (``evokai.memory.service``)."""
     redteam: Any = None
     """Red team runs and the publish gate (``evokai.evals.redteam.service.RedTeamService``)."""
+    improvements: Any = None
+    """Proposed changes to agents (``evokai.quality.improving.ImprovementService``)."""
     costs: Any = None
     """Forecasts, alerts and model recommendations (``evokai.costs.service.CostService``)."""
     workflows: Any = None
@@ -77,6 +87,10 @@ class Services:
     """Isolated code execution (``evokai.sandbox.tool.CodeService``)."""
     connections: Any = None
     """Per-user OAuth connections (``evokai.connections.service.ConnectionService``)."""
+    approvals: Any = None
+    """Tool calls that wait for a manager (``evokai.sessions.approvals.CallApprovals``)."""
+    alerts: Any = None
+    """Security alerts (``evokai.guard.alerts.SecurityAlerts``)."""
     channels: Any = None
     """E-mail, Teams and Slack (``evokai.channels.service.ChannelService``)."""
     gateway: Any = None
@@ -89,6 +103,8 @@ class Services:
 
     async def close(self) -> None:
         """Stop running turns and eval runs, then release connections."""
+        if self.improvements is not None:
+            await self.improvements.close()
         if self.evals is not None:
             await self.evals.close()
         if self.redteam is not None:
@@ -104,6 +120,8 @@ class Services:
         if self.channels is not None:
             await self.channels.close()
         await self.turns.drain()
+        await self.engine.source_checks.close()
+        await self.engine.questions.close()
         self.guard.classifiers.close()
         self.guard.detector.close()
         if self.voice is not None:
@@ -153,6 +171,7 @@ def build_services(
     db = Database(settings)
     store = Store(db)
     keyring = Keyring(settings)
+    store.audit.keys = audit_chain.Keys.of(keyring)
     agents = AgentRegistry(store)
     shared = build_shared(settings.redis_url, settings.redis_prefix)
     mcp = McpRegistry(http, store, keyring, shared)
@@ -204,6 +223,9 @@ def build_services(
     from evokai.evals.runner import EvalService
 
     built.evals = EvalService(built)
+    mcp.policy = guard.policy
+    mcp.changes.events = guard.store_events
+    mcp.own_url = f"{settings.internal_base}/mcp/admin"
     from evokai.knowledge.service import KnowledgeService
 
     built.knowledge = KnowledgeService(built, embeddings)
@@ -215,6 +237,9 @@ def build_services(
     from evokai.evals.redteam.service import RedTeamService
 
     built.redteam = RedTeamService(built)
+    from evokai.quality.improving import ImprovementService
+
+    built.improvements = ImprovementService(built)
     from evokai.costs.service import CostService
 
     built.costs = CostService(built)
@@ -233,9 +258,14 @@ def build_services(
         store=store, keyring=keyring, http=http, shared=shared, settings=settings
     )
     mcp.connections = built.connections
+    from evokai.guard.alerts import SecurityAlerts
+
+    built.alerts = SecurityAlerts(built)
     from evokai.channels.service import ChannelService
+    from evokai.sessions.approvals import CallApprovals
 
     built.channels = ChannelService(built)
+    built.approvals = engine.approvals = CallApprovals(built)
     from evokai.gateway.service import GatewayService
 
     built.gateway = GatewayService(built)

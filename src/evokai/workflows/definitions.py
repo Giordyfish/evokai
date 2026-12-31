@@ -20,6 +20,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from evokai.core import schemas
+from evokai.environments import Environment
 from evokai.workflows import expressions as ex
 from evokai.workflows.cron import Cron, CronError, zone
 
@@ -86,6 +87,8 @@ class AgentStep(_Step):
 
     kind: Literal["agent"]
     agent: str = Field(min_length=1, max_length=80)
+    environment: Environment = "production"
+    """``test``: the version the agent has in test (``docs/environments.md``)."""
     input: str | list[dict[str, Any]] = Field(min_length=1)
     """A template of the run's input text, or of its messages (``[{role, text}]``)."""
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
@@ -283,6 +286,10 @@ class Trigger(_Model):
     trigger's payload."""
     subject: str | None = Field(default=None, max_length=500)
     """Template of the run's subject (whose data it is), when it has one."""
+    email: str | None = Field(default=None, max_length=500)
+    """Template of the e-mail address of the person who asked, when whoever triggers the run vouches
+    for it: kept only as a keyed hash, so that they never approve a call of theirs that a rule sends
+    to a manager, and a manager who signs in to the console can."""
 
 
 class WorkflowDef(_Model):
@@ -732,7 +739,11 @@ def check(defn: WorkflowDef) -> list[Problem]:
                         message="a webhook needs the environment variable of its secret",
                     )
                 )
-        for sub, msg in ex.check_template({"input": t.input, "subject": t.subject}):
+        for sub, msg in ex.check_template({
+            "input": t.input,
+            "subject": t.subject,
+            "email": t.email,
+        }):
             problems.append(Problem(path=f"{path}.{sub}", message=msg))
     if hooks > 1:
         problems.append(Problem(path="triggers", message="at most one webhook trigger"))

@@ -23,44 +23,57 @@ from evokai.api import (
     a2a_routes,
     admin_routes,
     agui_routes,
+    ai_services_routes,
     ai_use_routes,
     ask_routes,
     assistant_routes,
     capability_routes,
     channel_routes,
+    company_skills_routes,
     compliance_routes,
     connection_routes,
     console_routes,
+    content_rules_routes,
     cost_routes,
     data_door_routes,
+    directory_routes,
+    environment_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
     gateway_routes,
     grants_routes,
     knowledge_routes,
+    made_keys_routes,
+    model_rules_routes,
     module_routes,
     openai_routes,
+    person_routes,
     policy_routes,
     preferences_routes,
     privacy_routes,
+    profiles_routes,
     provider_routes,
     proxy_admin_routes,
     proxy_routes,
+    quality_routes,
     redteam_routes,
+    rule_set_routes,
     run_routes,
+    scim_routes,
     search_routes,
     security_routes,
     server_routes,
     session_routes,
     settings_routes,
+    shared_page_routes,
     sso_routes,
     trace_routes,
     worker_routes,
     workflow_examples,
     workflow_routes,
 )
-from evokai.api.console_static import mount_console
+from evokai.api.console_static import mount_console, mount_shared_page
 from evokai.api.hardening import Hardening, origin_cache
 from evokai.core import modules
 from evokai.core.config import Settings, get_settings
@@ -103,6 +116,8 @@ async def _housekeeping(svc: Services) -> None:
             await svc.store.credentials.purge()
             await svc.store.pending.purge()
             await svc.store.door.purge()
+            await svc.guard.totals.purge()
+            await svc.approvals.sweep()
             # A revocation matters only while a token minted before it could still be alive.
             horizon = svc.settings.session_token_max_ttl + 300
             await purge_revocations(svc.store, utcnow() - timedelta(seconds=horizon))
@@ -123,10 +138,16 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.traces.purge():
                     state["tracesDeleted"] = n
                     logger.info("traces_purged", extra={"count": n})
+                if n := await svc.store.quality.purge():
+                    state["qualityDeleted"] = n
+                    logger.info("quality_purged", extra={"count": n})
                 ttl = svc.settings.security_event_ttl_days
                 if n := await svc.store.security_events.purge(ttl):
                     state["securityEventsDeleted"] = n
                     logger.info("security_events_purged", extra={"count": n})
+                if n := await svc.alerts.purge():
+                    state["securityAlertsDeleted"] = n
+                    logger.info("security_alerts_purged", extra={"count": n})
                 if n := await svc.store.gateway.purge(ttl):
                     state["gatewayRequestsDeleted"] = n
                     logger.info("gateway_requests_purged", extra={"count": n})
@@ -254,6 +275,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             await app.state.desktop.start()
         # Whether a newer version is published: the first look comes after a minute.
         updates = asyncio.create_task(updates_notice.run(svc))
+        alerts = asyncio.create_task(svc.alerts.run())
         try:
             async with app.state.admin_mcp.lifespan(), app.state.data_door.lifespan():
                 yield
@@ -265,6 +287,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             warm.cancel()
             ahead.cancel()
             updates.cancel()
+            alerts.cancel()
             await svc.close()
 
     base = settings.base_path.rstrip("/")
@@ -385,6 +408,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         assistant_routes.console,
         grants_routes.router,
         ask_routes.router,
+        content_rules_routes.router,
         capability_routes.router,
         worker_routes.router,
         run_routes.router,
@@ -392,6 +416,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         redteam_routes.router,
         cost_routes.router,
         trace_routes.router,
+        quality_routes.router,
+        environment_routes.router,
         knowledge_routes.router,
         knowledge_routes.files,
         file_routes.router,
@@ -402,15 +428,22 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         connection_routes.router,
         channel_routes.public,
         channel_routes.admin,
+        shared_page_routes.public,
+        shared_page_routes.admin,
+        person_routes.router,
     ):
         root.include_router(r, dependencies=apps)
     for r in (
         gateway_admin_routes.router,
         gateway_admin_routes.one,
+        company_skills_routes.router,
+        model_rules_routes.router,
+        profiles_routes.router,
         data_door_routes.router,
         gateway_routes.router,
         proxy_routes.router,
         proxy_admin_routes.router,
+        ai_services_routes.router,
     ):
         root.include_router(r, dependencies=gateway)
     # Core: console sign-in and shell (its applications' routes check the module themselves),
@@ -422,16 +455,22 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         provider_routes.router,
         compliance_routes.router,
         security_routes.router,
+        rule_set_routes.router,
         policy_routes.router,
         settings_routes.router,
         ai_use_routes.router,
         privacy_routes.router,
         sso_routes.router,
+        person_routes.users,
+        made_keys_routes.router,
         preferences_routes.router,
         search_routes.router,
         updates_routes.router,
     ):
         root.include_router(r)
+    if not settings.desktop:  # a company's directory provisions a server, never one computer
+        root.include_router(directory_routes.router)
+        root.include_router(scim_routes.router)
     if settings.desktop:
         from evokai.api import desktop_routes
 
@@ -452,6 +491,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.router.routes.extend(app.state.data_door.routes())
     if settings.admin_ui_enabled:
         mount_console(app, settings)
+    mount_shared_page(app, settings)
     setup_telemetry(
         app,
         enabled=settings.otel_enabled,

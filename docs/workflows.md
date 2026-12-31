@@ -98,7 +98,7 @@ cannot write another one.
 
 | Kind | Fields | Output |
 | --- | --- | --- |
-| `agent` | `agent` (it must allow the `server` channel), `input` (a template, or `[{role, text}]`), `attachments` (`[{name, text, mediaType}]`), `output_schema` (JSON Schema of an object, default the agent's own), `groups` (knowledge access) | The structured answer, or the text |
+| `agent` | `agent` (it must allow the `server` channel), `input` (a template, or `[{role, text}]`), `attachments` (`[{name, text, mediaType}]`), `output_schema` (JSON Schema of an object, default the agent's own), `groups` (knowledge access), `environment` (`test` for the version the agent has [in test](environments.md)) | The structured answer, or the text |
 | `tool` | `server`, `tool` (its own name on the server), `arguments` (templates), `approval` (the approval step that authorises it), `safe`, `label` and `label_values` (what the approval shows) | The tool's result (parsed when it is JSON) |
 | `approval` | `question`, `summary` (lines; default the labels of the tool steps it authorises), `details` (facts shown with the question), `approvers` (`roles`, `groups`), `timeout_seconds` (default 7 days), `on_timeout` (`reject` or `approve`), `on_reject` (`end` or `continue`), `edit` (`from`, an earlier agent step whose proposal the approver may correct, and `fields`) | `{approved, decision, by, via, comment, at}`, with `edit` also `{values, changes, edited}` |
 | `condition` | `if` (an expression), `then`, `else` (a later step or `end`; default the next step) | `{value}` |
@@ -131,14 +131,16 @@ and a value it builds at most 100,000 long. Filters bind tighter than operators:
 
 | Start | How |
 | --- | --- |
-| By hand | The console's **Run now**, `POST /v1/admin/workflows/{name}/runs` (admin key or console), or the application's backend with its server key: `POST /v1/workflows/{name}/runs` with `{input, subject?, tags?, idempotencyKey?}` (202; the same idempotency key returns the first run). |
+| By hand | The console's **Run now**, `POST /v1/admin/workflows/{name}/runs` (admin key or console), or the application's backend with its server key: `POST /v1/workflows/{name}/runs` with `{input, subject?, email?, tags?, idempotencyKey?}` (202; the same idempotency key returns the first run). |
 | `schedule` | `cron` (five fields, or `@daily`, `@monthly`...) read in the workflow's time zone: `0 9 * * 1` with `timezone: Europe/Rome` is nine on Monday morning in Rome, summer or winter. Each occurrence starts one run whatever the instances: the run's `trigger_key` is unique, so the instances race on one insert and one wins. An occurrence missed while the service was down still starts when it is at most a day old and came after the version was saved. |
 | `webhook` | An outside system posts to `/v1/workflow-hooks/{application slug}/{workflow}` with `X-Evokai-Timestamp` (Unix seconds) and `X-Evokai-Signature: v1=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the secret held by the environment variable `secret_env`. A timestamp more than `EVOKAI_WORKFLOW_HOOK_TOLERANCE` seconds away is refused, and `X-Evokai-Delivery` makes a repeated delivery start no second run. The JSON body is the input unless the trigger maps one. |
 | `event` | `event: agent_run.finished`, optionally `agent` and `status` (`done`, `failed`, `any`): a run of the agent from an application's backend (a server run, an A2A or OpenAI-compatible call) ended. The agent steps of workflows never fire it, so a workflow cannot start itself in a loop. |
 | `mail` | A new message in `folder` of `server`, an [`imap`](connectors/imap.md) or [`microsoft_mail`](connectors/microsoft-mail.md) server of the application. See [a new message](#a-new-message). |
 
 A trigger's `input` maps what started the run (`trigger`, `event`, `now`) to the run's input, and `subject` names
-whose data it handles. Every input is checked against `input_schema`: a manual or webhook start with a bad input is
+whose data it handles. `email`, a template too, is the address of who asked, for the approvals that a rule
+[sends to a manager](security.md#a-managers-approval): write it only when that address was checked by whoever sent it, since
+it proves that the approver is somebody else. It is kept only as a keyed hash. Every input is checked against `input_schema`: a manual or webhook start with a bad input is
 refused (400 `invalid_input`), an automatic one is recorded as a failed run.
 
 In the console the triggers of a workflow are a form beside its flow: add, change and remove them without the text. For
@@ -182,6 +184,10 @@ lists its arguments; one that reads a step still to run says `not known yet`. A 
 out. A line is never cut in silence: a long one
 opens whole in the console.
 
+Below the summary, whoever decides reads every argument of the tool steps the approval authorises, as the call will send it,
+whatever a `label` says. The API gives them as `calls: [{step, tool, arguments: [{name, value}], complete}]`; `complete` is
+false while a value depends on a step still to run.
+
 - In the console, **Approvals** («Approvazioni») lists them with the question, the summary and the facts; approve or
   reject with a comment. A login may decide when its role on the application is one of the step's `approvers.roles` or
   above (default `operator`; deciding is a change, so a viewer never can).
@@ -190,6 +196,10 @@ opens whole in the console.
   `POST /v1/workflows/approvals/{id}` and `{decision: "approve" | "reject", comment, by: {name, groups}}`. When the step
   names `approvers.groups`, the user must be in one of them (403 `not_approver`); the application vouches for the
   groups as it vouches for its users.
+- The same page and the same routes hold the tool calls that a rule
+  [sends to a manager](security.md#a-managers-approval) from a conversation: `kind` is `tool` (`workflow` for a step),
+  with `agent`, `tool`, `state`, `conversationId`, `runUntil` and `why`. Deciding one needs `by.subject`; the call and its
+  arguments are in `calls`, and `details` is empty.
 - A decision is taken once (409 `decided` afterwards), audited (`workflow.approval.decide`, with who and how), and the
   run goes on at once. When the time runs out, `on_timeout` applies, recorded as decided by `timeout`.
 - A rejection ends the run as `rejected` (`on_reject: end`, the default), or lets a condition read
@@ -314,6 +324,17 @@ run did, and confirmations and approvals that wait in the database.
   definition marks it `safe: true` **and** the application is granted `workflows.autonomous` (off by default; an
   approval decided by its timeout counts as autonomous too). Servers that act as a signed-in user (`forward_user`)
   cannot be used: a workflow has no user, so give it a server with `auth: secret` or a connector.
+- A tool step on a call that a rule [sends to a manager](security.md#a-managers-approval) needs its own approval step,
+  decided by somebody that rule accepts. `safe`, `workflows.autonomous` and a decision by timeout do not lift it. The step
+  fails, and nothing is sent, unless both of these hold:
+  - **The approver is surely not who asked.** Who asked is the `subject` and `email` of the start, or the person who
+    pressed **Run now** with single sign-on. Start the run with `email` when managers decide in the console, or decide with
+    `by.subject` in the application's own interface. A run started with a shared admin key, or for nobody in particular, does not say who
+    asked: such a call is refused. A `schedule` has nobody who asks, so any identified approver will do; a webhook, an event or a
+    message needs the trigger's `subject` or `email`. The sender of a message is only a hint, since a `From` can be forged.
+  - **The call is the one they saw**, value by value. Put the approval after every step the arguments read: with a value not
+    known yet at the approval, or changed after it, the call is refused. `now` in the arguments always changes. Corrections made
+    in the approval itself are seen, and count.
 - `notify` calls only https or http addresses on a domain of `EVOKAI_WORKFLOW_NOTIFY_ALLOW` (empty: notify is off),
   resolved to public addresses only and pinned to the checked one, with no redirects and no cookies, as knowledge
   fetching does. With `secret_env` the body is signed like inbound webhooks, and `Idempotency-Key` is the step's key.

@@ -4,7 +4,7 @@
  */
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, type ReactElement, type ReactNode, type Ref } from 'react'
 
-import type { ClientToolHandler, CreateVoiceOptions, EvokaiSession, PageContext, SessionEvent, TokenInfo, TokenRequestContext } from '@evokai/evokai-client/browser'
+import type { ClientToolHandler, CreateVoiceOptions, EvokaiSession, PageContext, PageForm, SessionEvent, TokenInfo, TokenRequestContext } from '@evokai/evokai-client/browser'
 import type { ToolRenderer, ValueFormatter } from './context'
 import type { ConversationItem } from './controller'
 import { defineElements, type EvokaiChatElement, type EvokaiVoiceElement } from './elements'
@@ -34,6 +34,10 @@ export interface EvokaiCommonProps {
   toolLabels?: Record<string, string> | ((name: string) => string | null | undefined)
   /** Your own cards for tools, by tool name (see `EvokaiChatElement.toolRenderers`). */
   toolRenderers?: Record<string, ToolRenderer>
+  /** The page's form the agent helps fill in: a `<form>` or a `PageForm` (see `EvokaiChatElement.form`). */
+  form?: PageForm | HTMLFormElement | null
+  /** Or the selector of a `<form>`, found each time (`form-selector`). */
+  formSelector?: string
   /** Your custom client tools, by name (see `EvokaiChatElement.tools`). */
   tools?: Record<string, ClientToolHandler>
   formatValue?: ValueFormatter
@@ -59,8 +63,11 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   /** `compact`: only the step in progress shows, the earlier ones in a collapsed list (`steps`). */
   steps?: 'all' | 'compact'
   position?: 'bottom-right' | 'bottom-left'
-  /** The panel's first shape: over the page, beside it or wide (`layout`); the person may change it from the menu. */
-  layout?: 'float' | 'side' | 'wide'
+  /**
+   * The panel's first shape: over the page, beside it or wide (`layout`); the person may change it from the menu.
+   * `page` fills the element's own box and stays.
+   */
+  layout?: 'float' | 'side' | 'wide' | 'page'
   /** `false`: the menu does not offer other shapes (`layout-switch="off"`). */
   layoutSwitch?: boolean
   /** A line above the suggestions of a new conversation. */
@@ -69,6 +76,8 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   askSelection?: boolean
   /** Answer the client tools `read_page` and `show_on_page`; a selector says which part of the page (`page-tools`). */
   pageTools?: boolean | string
+  /** Show the developer panel, when the session token allows it too (`developer`). */
+  developer?: boolean
   /** The key that with Ctrl/⌘ toggles the panel (default `j`; `none`). */
   shortcut?: string
   onOpenChange?: (open: boolean) => void
@@ -82,7 +91,7 @@ export interface EvokaiVoiceProps extends EvokaiCommonProps {
 
 type Props = EvokaiCommonProps & Partial<EvokaiChatProps & EvokaiVoiceProps>
 
-const PROPS = ['getToken', 'session', 'listConversations', 'getPage', 'strings', 'toolLabels', 'toolRenderers', 'tools', 'formatValue', 'voiceOptions', 'skin', 'icons'] as const
+const PROPS = ['getToken', 'session', 'listConversations', 'getPage', 'strings', 'toolLabels', 'toolRenderers', 'tools', 'form', 'formatValue', 'voiceOptions', 'skin', 'icons'] as const
 
 function attrs(p: Props): Record<string, string | undefined> {
   const str = (v: unknown) => (v === undefined || v === null || v === false ? undefined : v === true ? '' : String(v))
@@ -106,6 +115,8 @@ function attrs(p: Props): Record<string, string | undefined> {
     greeting: str(p.greeting),
     'ask-selection': str(p.askSelection),
     'page-tools': str(p.pageTools),
+    'form-selector': str(p.formSelector),
+    developer: str(p.developer),
     unstyled: p.unstyled ? '' : undefined,
     for: str(p.for),
     theme: typeof p.theme === 'string' ? p.theme : undefined,

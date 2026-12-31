@@ -18,6 +18,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/client-tools.md`: Client tools
 - `references/code.md`: Isolated code execution
 - `references/compliance.md`: Compliance packs
+- `references/components.md`: Interface components
 - `references/configuration.md`: Configuration
 - `references/connectors.md`: Ready connectors; Per-user connections: Microsoft 365, Google Workspace, GitHub, Linear, Notion, Slack; `google_drive`: Google Drive; `imap`: a mailbox; `microsoft_files`: SharePoint and OneDrive; `microsoft_mail`: a Microsoft 365 mailbox; `openapi`: REST APIs; `sql`: SQL databases
 - `references/costs.md`: Cost governance
@@ -25,12 +26,13 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/data-protection.md`: Providers and data protection
 - `references/deployment.md`: Running and deploying Evokai
 - `references/desktop.md`: Evokai Desktop
+- `references/directory.md`: The company's directory (SCIM)
+- `references/environments.md`: Test and production
 - `references/evals.md`: Evals
 - `references/features.md`: Features
 - `references/gateway-proxy-setup.md`: Proxy: setting up the PCs
 - `references/gateway-proxy.md`: The proxy
 - `references/gateway.md`: Gateways for coding tools
-- `references/index.md`: Evokai
 - `references/inheritance.md`: Settings that inherit
 - `references/knowledge.md`: Knowledge bases
 - `references/markup.md`: Inline markup
@@ -39,12 +41,15 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/modules.md`: Modules
 - `references/naming.md`: Names, ids and descriptions
 - `references/openai-compatible.md`: OpenAI-compatible API
+- `references/pii-benchmark.md`: How much personal data Evokai finds
 - `references/privacy.md`: Privacy and data protection
 - `references/prompt-modules.md`: Prompt modules
+- `references/quality.md`: Quality of the answers
 - `references/quickstart.md`: Quick start: Evokai in five minutes
 - `references/redteam.md`: Red team
 - `references/security.md`: Security of agents
 - `references/settings.md`: Set something once
+- `references/shared-pages.md`: Pages shared with a link
 - `references/streaming.md`: Reasoning, tool arguments and tool types
 - `references/templates.md`: Templates
 - `references/voice.md`: Server speech

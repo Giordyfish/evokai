@@ -1,6 +1,7 @@
 // The console builds to admin/dist, served by the service at {EVOKAI_BASE_PATH}/admin/. Paths are relative, so the same
 // build works under any base path. It uses the headless client's and the UI components' sources directly (no published
-// package needed): the assistant panel embeds <evokai-chat>.
+// package needed): the assistant panel embeds <evokai-chat>. page.html is the page a shared link opens, at
+// {EVOKAI_BASE_PATH}/p/: a page of its own, which loads nothing of the console.
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -16,7 +17,7 @@ export default defineConfig({
   resolve: { alias: { ...compat, '@client': client, '@ui': ui, '@evokai/evokai-client/browser': `${client}/browser/index.ts` }, dedupe: ['preact'] },
   oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } },
   // Nothing inlined as data: URIs: the console's CSP allows fonts and scripts from its own origin only.
-  build: { outDir: 'dist', emptyOutDir: true, assetsDir: 'assets', assetsInlineLimit: 0, sourcemap: false, target: 'es2022' },
+  build: { outDir: 'dist', emptyOutDir: true, assetsDir: 'assets', assetsInlineLimit: 0, sourcemap: false, target: 'es2022', rolldownOptions: { input: ['index.html', 'page.html'] } },
   server: {
     port: 5173,
     fs: { allow: ['..'] },

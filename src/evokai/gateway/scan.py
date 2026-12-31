@@ -142,6 +142,10 @@ class _Detector:
     """Separators a match may be cut back at when its end fails (what backtracking would try)."""
     valid: Callable[[bytes], bool] | None = None
     """The checksum, or the shape a match must also have."""
+    whole: Callable[[bytes], int] | None = None
+    """How much of a match is the value (0: none), when the words after it can join it."""
+    refused: Callable[[bytes, int, int], bool] | None = None
+    """Whether what comes before a match makes it something else."""
 
 
 def _not_next(chars: frozenset[int]) -> Callable[[bytes, int], bool]:
@@ -180,26 +184,36 @@ def _digits_type(value: bytes) -> str:
     return "partita_iva" if digits == 11 else "card"
 
 
+_NOT_A_PHONE = re.compile(pii.NOT_A_PHONE.encode())
+
+
+def _not_a_phone(data: bytes, start: int, end: int) -> bool:
+    if not _NOT_A_PHONE.match(data, start):
+        return True
+    before = data[max(0, start - 24) : start].decode("latin-1")
+    return pii.run_number(before, data[start:end].decode("latin-1"))
+
+
 def _landline_valid(value: bytes) -> bool:
     return pii._landline_ok(value.decode())
 
 
-def _iban(value: bytes) -> bool:
+def _iban(value: bytes) -> int:
     """The guard's IBAN check: the match, or the longest valid IBAN it starts with.
 
     A following word can join the match (spaces are allowed inside), so it is cut back at each
     space until it holds (``evokai.guard.pii``).
 
     Returns:
-        True for an IBAN.
+        How long the IBAN is (0: there is none).
     """
     v = value.decode()
     while True:
         if pii.iban_ok(v):
-            return True
+            return len(v)
         cut = v.rfind(" ")
         if cut < 15:
-            return False
+            return 0
         v = v[:cut]
 
 
@@ -210,7 +224,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _ALNUM,
         _not_next(_ALNUM),
         cuts=b" ",
-        valid=_iban,
+        whole=_iban,
     ),
     _Detector(
         "codice_fiscale",
@@ -246,6 +260,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _WORD | frozenset(b"+"),
         _not_next(_WORD),
         cuts=b" .-",
+        refused=_not_a_phone,
     ),
     _Detector(
         "landline",
@@ -254,6 +269,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _not_next(_WORD),
         cuts=b" .-",
         valid=_landline_valid,
+        refused=_not_a_phone,
     ),
 )
 _UUID = _Detector(
@@ -310,6 +326,14 @@ def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
         if hit is None:
             pos = starts.after(start)
             continue
+        if d.refused is not None and d.refused(data, start, hit):
+            pos = starts.after(start)
+            continue
+        if d.whole is not None:
+            if not (size := d.whole(data[start:hit])):
+                pos = max(hit, start + 1)
+                continue
+            hit = start + size
         if d.valid is None or d.valid(data[start:hit]):
             yield start, hit
         # As ``finditer`` does, the next match starts after this one, valid or not.
@@ -374,6 +398,15 @@ def find_pii(
     return counts
 
 
+def _alike(value: bytes) -> bytes:
+    """An identifier without what people write between its digits: one number, one value.
+
+    Returns:
+        The value (an e-mail address or a name as it is).
+    """
+    return value if value.isalpha() or b"@" in value else value.translate(None, b" .-/()")
+
+
 def _pii_spans(
     data: bytes,
     types: frozenset[str] | set[str] | None,
@@ -385,7 +418,9 @@ def _pii_spans(
     Returns:
         (start, end, type) byte spans (an allowed value is left out before the limit counts).
     """
-    allowed = {a.strip().lower().encode("utf-8", "surrogatepass") for a in allow if a.strip()}
+    allowed = {
+        _alike(a.strip().lower().encode("utf-8", "surrogatepass")) for a in allow if a.strip()
+    }
     want = set(types) if types is not None else set(pii.PII_TYPES)
     ranked: list[tuple[int, int, int, str]] = []
     for d in DETECTORS:
@@ -399,7 +434,7 @@ def _pii_spans(
             continue
         n = 0
         for start, end in _matches(d, data):
-            if allowed and data[start:end].lower() in allowed:
+            if allowed and _alike(data[start:end].lower()) in allowed:
                 continue
             n += 1
             kind = {"digits": _digits_type(data[start:end]), "landline": "phone"}.get(
@@ -460,11 +495,14 @@ def _read(
             found = [(at[a], at[b], kind) for a, b, kind in found]
         return [Span(a, b, kind, "") for a, b, kind in found], []
 
-    own = {a.strip().lower() for a in allow if a.strip()}
+    def alike(value: str) -> bytes:
+        return _alike(value.strip().lower().encode("utf-8", "surrogatepass"))
+
+    own = {alike(a) for a in allow if a.strip()}
     found = [
         s
         for s in gather(text, ways, split)[0]
-        if not (own and s.type in pii.PII_TYPES and s.value.lower() in own)
+        if not (own and s.type in pii.PII_TYPES and alike(s.value) in own)
     ]
     if text.isascii():
         return [(s.start, s.end, s.type) for s in found]

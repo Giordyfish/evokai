@@ -35,7 +35,8 @@ async def _helper(env: Env, status: int = 200, **update: Any) -> Any:
 
 
 def _rules(*raw: dict[str, Any], tags: list[str] | None = None, level: str = "agent") -> AskRules:
-    return AskRules.build(**{level: list(raw)}, tags=tags)
+    levels: dict[str, Any] = {level: list(raw)}
+    return AskRules.build(**levels, tags=tags)
 
 
 # the rules themselves

@@ -324,7 +324,8 @@ async def test_an_answer_that_is_not_whole_changes_nothing(
 
 
 async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
-    await desk.put("/hide", {"level": "basic", "secrets": True, "keep": ["Mario"]})
+    await desk.put("/hide", {"level": "basic", "secrets": True})
+    await desk.put("/words", {"hide": [], "never": ["Mario"]})
     asked = 0
 
     async def slow(request: httpx.Request) -> httpx.Response:
@@ -342,8 +343,8 @@ async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acm
         )
     )
     assert sorted(r.status_code for r in both) == [200, 409]
-    hide = (await leave(desk))["hide"]
-    assert (hide["level"], hide["keep"]) == ("basic", ["Mario"])
+    left = await leave(desk)
+    assert (left["hide"]["level"], left["words"]["never"]) == ("basic", ["Mario"])
 
 
 @pytest.mark.parametrize("kind", ["odd", "slow", "huge"])
@@ -458,3 +459,17 @@ async def test_the_program_learns_who_decides_its_version(
         await pulse(desk)
         decided = [x for x in told if x["event"] == "policy"]
         assert decided[-1] == {"event": "policy", "company": "Acme", "version": "latest"}
+
+
+async def test_the_companys_rules_on_models_stop_a_request_here(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    rule = {"name": "Sensitive stays in", "when": {"data": ["email"]}, "then": "refuse"}
+    acme.said = rules(model_rules=[rule])
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    sent = len(desk.sent)
+    refused = await desk.ask(f"write to {MAIL}")
+    assert (refused.status_code, "Sensitive stays in" in refused.text) == (451, True)
+    assert len(desk.sent) == sent
+    assert (await desk.ask("hello")).status_code == 200
+    await leave(desk)
+    await desk.ask(f"write to {MAIL}")
+    assert len(desk.sent) == sent + 2

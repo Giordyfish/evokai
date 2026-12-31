@@ -38,7 +38,7 @@ def _finite(v: Any) -> float | int | None:
         return None
     try:
         n = float(v.replace(",", ".")) if isinstance(v, str) else float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(n):
         return None
@@ -221,7 +221,12 @@ def _decimals(v: float) -> int:
     return 0 if float(v).is_integer() or "e" in s else len(s.split(".")[1])
 
 
-def _found(v: float, seen: set[float]) -> bool:
+def found(v: float, seen: set[float]) -> bool:
+    """Whether a figure is one a tool returned, as it is or rounded.
+
+    Returns:
+        True when it is.
+    """
     if v in seen:
         return True
     # Rounded the way the chart writes it (33.3 for 33.333…): still the tool's number.
@@ -240,7 +245,7 @@ def ungrounded(chart: dict[str, Any], seen: set[float]) -> list[float | int]:
     else:
         values = [p["value"] for p in chart["points"]]
         values += [p["value"] for p in (chart.get("compare") or {}).get("points", [])]
-    return [v for v in values if not _found(float(v), seen)]
+    return [v for v in values if not found(float(v), seen)]
 
 
 def chart_summary(chart: dict[str, Any]) -> str:

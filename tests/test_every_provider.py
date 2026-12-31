@@ -18,16 +18,17 @@ import pytest
 import websockets
 from starlette.responses import JSONResponse, Response
 
-from evokai.gateway import wire
+from evokai.gateway import model_rules, wire
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import Answer, Request
 from evokai.gateway.proxy.adapters.anything import Anything
+from evokai.gateway.proxy.service import Who
 from tests import proxy_fixtures as fx
 from tests.conftest import Env
 from tests.proxy_harness import client_ssl, proxy_ca, serve_h2_echo
 from tests.test_desktop_chats import Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
 from tests.test_desktop_service import desk  # ruff: ignore[unused-import] (a fixture)
-from tests.test_gateway_proxy import _gate, req
+from tests.test_gateway_proxy import GW, OP, _gate, req
 from tests.test_gateway_wire import field
 
 MAIL = "ada" + "@" + "example.com"
@@ -361,3 +362,33 @@ def test_the_sign_in_and_the_other_apps_of_a_host_are_left_alone() -> None:
     assert not a.matches("POST", "grok.com", "/auth/login")
     assert not a.matches("POST", "substrate.office.com", "/owa/service.svc")
     assert not a.matches("GET", "grok.com", "/rest/app-chat/conversations")
+
+
+async def test_the_rules_on_models_read_every_message_of_a_stream(env: Env) -> None:
+    gate = await _gate(env, ("cursor",))
+    found = await gate.proxy._person(fx.EMAIL)
+    assert found is not None
+    head = req("POST", "agentn.cursor.sh", CURSOR, b"", content_type="application/connect+proto")
+    fine, card = field(1, "hello"), field(1, "my mail is " + "bob" + "@" + "example.org")
+
+    async def passes(message: bytes, **rule: Any) -> bool:
+        r = await env.client.put(
+            f"{GW}/{gate.id}/model-rules", json={"items": [{"name": "r", **rule}]}, headers=OP
+        )
+        assert r.status_code == 200, r.text
+        gw = await env.svc.store.applications.get(gate.id)
+        return (
+            gate.proxy.messages(head, Who(gw, found[1], identified=True))(wire.envelope(0, message))
+            is not None
+        )
+
+    personal = {"when": {"data": ["personal"]}, "then": "refuse"}
+    assert await passes(fine, **personal) and not await passes(card, **personal)
+    unread = {"when": {"data": ["unread"]}, "then": "refuse"}
+    assert await passes(fine, **unread) and not await passes(b"\xff\xff\xff", **unread)
+    # Nothing can take it to another model here: stopped, unless the rule lets it.
+    away = {"when": {"data": ["personal"]}, "then": "send", "to": ["ollama:qwen3:8b"]}
+    env.svc.catalog.allow = ["ollama:*"]
+    assert not await passes(card, **away)
+    assert await passes(card, **away, subscriptions="pass")
+    assert "refused" in {e.rule for e in await gate.events() if e.control == model_rules.CONTROL}

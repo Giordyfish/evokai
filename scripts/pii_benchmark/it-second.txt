@@ -1,0 +1,62 @@
+## email
+Buongiorno, sono [[person|Michela Verdone]], nata a {{Roma}} il [[dob|15/03/1981]], codice fiscale [[cf|@cf:VRDMHL81C15H501@]]. Vorrei attivare la domiciliazione.
+%%
+Io sottoscritto [[person|Giorgio Martelli]], nato a {{Bologna (BO)}} il [[dob|9 dicembre 1967]] e residente in [[address|Via dei Tigli 14, 40139 Bologna]], delego [[person|Sofia Zennaro]] al ritiro dei documenti.
+%%
+La carta [[card|@card:402400715362948@]] con scadenza [[carddetail|11/27]] è stata rifiutata, potete riprovare l'addebito?
+%%
+Spedite tutto a [[person|Ornella Pastorino]], [[address|Corso Garibaldi 112, 16124 Genova GE]], citofono interno 7.
+%%
+Ciao [[person|Ivana]], ricordati di chiamare [[person|Dino Scarpellini]] allo [[phone|051 4418823]] entro le 17.
+## business
+Il lotto 88120347 è stato richiamato; l'ordine n. 5520981 è stato sostituito con il lotto 88120355.
+%%
+Riferimento ordine 7741200, documento di trasporto 0048812 del {{14/11/2026}}, colli 3.
+%%
+Cognome;Nome;Matricola;Livello
+[[person|Bellandi]];[[person|Rocco]];{{A2231}};3
+[[person|Trevisan]];[[person|Eleonora]];{{A2232}};4
+%%
+| Nome | Ruolo | Email |
+|---|---|---|
+| [[person|Fabrizio Nardone]] | {{responsabile}} | [[email|f.nardone@officinelume.example]] |
+| [[person|Teresa Quintavalle]] | {{contabile}} | [[email|t.quintavalle@officinelume.example]] |
+%%
+| Nome | Prezzo | Giacenza |
+|---|---|---|
+| Lampada Aurora | 49,90 | 12 |
+| Tavolo Quercia | 320,00 | 2 |
+## data
+{"nome": "[[person|Pamela Cozzi]]", "data_nascita": "[[dob|1994-02-17]]", "reparto": "Qualità"}
+%%
+{"nome": "Sedia Venezia", "prezzo": 59.0, "categoria": "Arredo", "codice": "SV-204"}
+%%
+[{"dipendente": "[[person|Ulisse Baroncelli]]", "ore": 38}, {"dipendente": "[[person|Nives Carraro]]", "ore": 40}]
+%%
+nome,versione,licenza
+requests,2.32.0,Apache-2.0
+Pillow,11.1.0,MIT
+%%
+Nome: [[person|Osvaldo Tricarico]]
+Cognome da nubile della madre: [[person|Ferrandi]]
+CAP: {{70121}}
+Città: {{Bari}}
+Codice fiscale: [[cf|@cf:CSTNDR75B28G482@]]
+%%
+{"prodotto": {"nome": "Crema Camilla", "lotto": "7730021", "scadenza": "09/28"}}
+## clean
+Lo yogurt con scadenza 03/27 va esposto davanti; quello con scadenza 05/27 resta in cella.
+%%
+L'azienda è nata a Torino il 4 maggio 1998 come cooperativa di trasporto.
+%%
+Il fascicolo 4418820 è stato archiviato; la pratica 2026/11873 resta aperta.
+%%
+Partenza da via libera del capo progetto, poi 20121 pezzi in produzione entro giugno.
+%%
+La serie Marta comprende tre divani; Marta 2 è fuori produzione dal 2024.
+## chat
+domani viene [[person|Guendalina]] a cena, è allergica alle noci: cosa cucino?
+%%
+Prepara una lettera per la dott.ssa [[person|Ilaria Benvenuti]], [[address|Piazza Dante 6, 38122 Trento]].
+%%
+la mia carta scade [[carddetail|08/29]] e il cvv è [[carddetail|552]], il numero è [[card|@card:543210998877665@]]

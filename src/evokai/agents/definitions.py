@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -20,6 +20,7 @@ from evokai.guard.ask import stored as ask_stored
 from evokai.llm.caching import PromptCache
 from evokai.llm.catalog import AzureApi
 from evokai.llm.policy import check_agent_settings
+from evokai.tools.components.catalog import COMPONENTS
 
 
 class NavigateDef(BaseModel):
@@ -38,6 +39,18 @@ RESERVED_CLIENT_TOOLS = frozenset({"navigate", "chart", "diagram", "ask", "confi
 too: it is the grant of session-declared tools)."""
 MAX_CLIENT_TOOL_SCHEMA = 16_384
 """Bytes of a custom client tool's parameters schema (as compact JSON)."""
+
+
+def _check_parameters(v: dict[str, Any]) -> dict[str, Any]:
+    if v.get("type") != "object":
+        raise ValueError("parameters: the schema is an object (type: object), as tools take")
+    if len(json.dumps(v, separators=(",", ":"))) > MAX_CLIENT_TOOL_SCHEMA:
+        raise ValueError("parameters: the schema is larger than 16 KB")
+    try:
+        schemas.check(v)
+    except schemas.SchemaError as e:
+        raise ValueError(f"parameters: not a valid JSON Schema ({clip_message(e)})") from e
+    return v
 
 
 class ClientToolDef(BaseModel):
@@ -61,15 +74,7 @@ class ClientToolDef(BaseModel):
     @field_validator("parameters")
     @classmethod
     def _schema(cls, v: dict[str, Any]) -> dict[str, Any]:
-        if v.get("type") != "object":
-            raise ValueError("parameters: the schema is an object (type: object), as tools take")
-        if len(json.dumps(v, separators=(",", ":"))) > MAX_CLIENT_TOOL_SCHEMA:
-            raise ValueError("parameters: the schema is larger than 16 KB")
-        try:
-            schemas.check(v)
-        except schemas.SchemaError as e:
-            raise ValueError(f"parameters: not a valid JSON Schema ({clip_message(e)})") from e
-        return v
+        return _check_parameters(v)
 
 
 def clip_message(e: Exception) -> str:
@@ -115,6 +120,88 @@ class BuiltinToolDef(BaseModel):
         return self
 
 
+class ComponentDef(BaseModel):
+    """An interface component of the application's own: its page draws it (``toolRenderers``)."""
+
+    name: str = Field(pattern=CLIENT_TOOL_NAME)
+    description: str = Field(min_length=1, max_length=1_000)
+    parameters: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    """The JSON Schema of its data (checked as a schema, at most 16 KB)."""
+
+    @field_validator("name")
+    @classmethod
+    def _own(cls, v: str) -> str:
+        if v in COMPONENTS or v == "text":
+            raise ValueError(f"{v} is a component Evokai has: replace how it is drawn instead")
+        return v
+
+    @field_validator("parameters")
+    @classmethod
+    def _schema(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _check_parameters(v)
+
+
+class FollowUpsDef(BaseModel):
+    """Suggestions after an answer (``evokai.sessions.follow_ups``)."""
+
+    enabled: bool = False
+    model: str | None = Field(default=None, max_length=200)
+    """The model that writes them, a small one for instance; the agent's own when empty."""
+
+
+ComponentGroup = Literal[
+    "structure",
+    "data",
+    "forms",
+    "media",
+    "numbers",
+    "comparisons",
+    "time",
+    "business",
+    "people",
+]
+"""The groups of ``evokai.tools.components``."""
+OpenGroup = Literal[
+    "structure",
+    "data",
+    "forms",
+    "media",
+    "numbers",
+    "comparisons",
+    "time",
+    "business",
+    "people",
+    "app",
+]
+"""The same, with the application's own components."""
+
+
+class ComponentsDef(BaseModel):
+    """Interface components in answers (``evokai.tools.components``)."""
+
+    enabled: bool = False
+    groups: list[ComponentGroup] = Field(default_factory=lambda: list(get_args(ComponentGroup)))
+    """The groups the agent may open."""
+    open: list[OpenGroup] = Field(default_factory=list)
+    """The groups always open: their description is in the agent's instructions, so it costs its
+    tokens in every request and saves opening them. ``app`` is the application's own."""
+    custom: list[ComponentDef] = Field(default_factory=list, max_length=32)
+    """Components of the application's own, in the group ``app``."""
+
+    @field_validator("groups", "open")
+    @classmethod
+    def _once(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
+
+    @field_validator("custom")
+    @classmethod
+    def _unique(cls, v: list[ComponentDef]) -> list[ComponentDef]:
+        names = [t.name for t in v]
+        if len(names) != len(set(names)):
+            raise ValueError("a component is declared twice")
+        return v
+
+
 class ClientToolsDef(BaseModel):
     """Which client tools the agent has."""
 
@@ -127,10 +214,15 @@ class ClientToolsDef(BaseModel):
     ask: bool = True
     memory: bool = True
     end_turn_after_ui: bool = False
-    """A model step that wrote its answer and called only ``ui_navigate``, ``ui_chart`` or
-    ``ui_diagram`` ends the turn once they are shown, without one more model call (about a second
-    less). Off by default: that call is where a model comments on the chart it drew, and with
-    this on a model that would have done so does not."""
+    """A model step that wrote its answer and called only ``ui_navigate``, ``ui_chart``,
+    ``ui_diagram`` or ``ui_show`` ends the turn once they are shown, without one more model
+    call (about a second less). Off by default: that call is where a model comments on the chart it
+    drew, and with this on a model that would have done so does not."""
+    components: ComponentsDef = Field(default_factory=ComponentsDef)
+    """Interface components in answers (``docs/components.md``), off by default."""
+    forms: bool = False
+    """The agent may fill in the form open on the page, field by field, while the person sees and
+    corrects it (``docs/client-tools.md``); it never submits it."""
     custom: list[ClientToolDef] = Field(default_factory=list, max_length=32)
     """Client tools of the application's own (``docs/client-tools.md``)."""
 
@@ -188,6 +280,21 @@ class MemoryDef(BaseModel):
     """Keep a short summary of each finished conversation and recall it when relevant (opt-in)."""
     recall: int = Field(default=6, ge=0, le=20)
     """Semantic facts and episodes recalled per turn (preferences are always recalled)."""
+
+
+class SourceCheckDef(BaseModel):
+    """Whether answers are compared with the sources they were made from (``evokai.quality``)."""
+
+    mode: Literal["off", "monitor", "show"] = "off"
+    """``monitor`` records the sentences no source supports, for the console; ``show`` also marks
+    them for the person. The answer is never changed, held back or delayed."""
+    model: str = Field(default="", max_length=200)
+    """The model that compares (empty: the agent's own). It must be one the application may use."""
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        return "off" if v is None or v is False else v  # YAML reads a bare off as false
 
 
 FileKind = Literal["xlsx", "docx", "pptx", "pdf", "csv", "png"]
@@ -315,6 +422,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "prompt_cache": "off",
     "suggestions": [],
     "suggestions_by_locale": {},
+    "follow_ups": {"enabled": False, "model": None},
     "security": None,
     "a2a": False,
     "knowledge": None,
@@ -337,6 +445,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "batch_tool_calls": False,
     "azure_api": "chat",
     "inherit": [],
+    "source_check": None,
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -376,6 +485,8 @@ class AgentDef(BaseModel):
     ] = Field(default_factory=dict, max_length=16)
     """Starter questions per language (``it: [...]``): the session's language picks its list, else
     ``suggestions``."""
+    follow_ups: FollowUpsDef = Field(default_factory=FollowUpsDef)
+    """Up to three short questions to go on with, after each answer (off by default)."""
     confirm_labels: dict[str, str | list[str]] = Field(default_factory=dict)
     """Tool name → label template(s) for its confirmation card (evokai.tools.labels)."""
     confirm_values: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -423,6 +534,9 @@ class AgentDef(BaseModel):
     """The agent's security policy, over the application's (``evokai.guard.SecurityPolicy``)."""
     knowledge: KnowledgeDef | None = None
     """Knowledge bases the agent searches, and whether it searches before answering."""
+    source_check: SourceCheckDef | None = None
+    """Whether the sentences of an answer made from the knowledge bases are compared with what was
+    read (None: off)."""
     memory: MemoryDef | None = None
     """Episodes and how many memories a turn recalls (None: the defaults, no episodes). Whether
     anything is remembered at all is the application's ``memory_mode`` and the person's consent."""
@@ -602,6 +716,10 @@ class AgentDef(BaseModel):
                 ct.pop("chart_from_tools", None)  # so did checked charts
             if not ct.get("end_turn_after_ui"):
                 ct.pop("end_turn_after_ui", None)  # and the turn that ends on its UI tools
+            if ct.get("components") == ComponentsDef().model_dump():
+                ct.pop("components", None)  # and interface components
+            if not ct.get("forms"):
+                ct.pop("forms", None)  # and forms filled together
         voice = out.get("voice")
         if isinstance(voice, dict):
             # Wait phrases came later: an agent that sets none of them keeps its version.

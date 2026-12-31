@@ -26,8 +26,9 @@ from evokai.agents.skills import kind_of
 from evokai.core.caps import caps_of, currency_of
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.environments import PRODUCTION
 from evokai.grants import grants_of
-from evokai.guard import identifiers
+from evokai.guard import attached, identifiers
 from evokai.guard.config import AI_TOOLS_ONLY, CONTROLS
 from evokai.inheritance import column_of, defaults_of
 from evokai.llm.catalog import normalize
@@ -113,7 +114,11 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
             await s.execute(
                 sa
                 .select(t.kind, sa.func.count())
-                .where(t.application_id == app_id, t.started_at >= since)
+                .where(
+                    t.application_id == app_id,
+                    t.started_at >= since,
+                    t.environment == PRODUCTION,
+                )
                 .group_by(t.kind)
             )
         ).all()
@@ -134,7 +139,9 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
             (
                 await s.execute(
                     sa.select(sa.func.count()).where(
-                        m.Session.application_id == app_id, m.Session.created_at >= since
+                        m.Session.application_id == app_id,
+                        m.Session.created_at >= since,
+                        m.Session.environment == PRODUCTION,
                     )
                 )
             ).scalar_one()
@@ -145,6 +152,7 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
                     sa.select(sa.func.count()).where(
                         m.Session.application_id == app_id,
                         m.Session.created_at >= since,
+                        m.Session.environment == PRODUCTION,
                         m.Session.consent.is_not(None),
                     )
                 )
@@ -157,6 +165,7 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
                         m.UsageRecord.application_id == app_id,
                         m.UsageRecord.created_at >= since,
                         m.UsageRecord.kind == "code",
+                        m.UsageRecord.environment == PRODUCTION,
                     )
                 )
             ).scalar_one()
@@ -238,8 +247,14 @@ async def _agents(svc: Services, app: m.Application) -> list[dict[str, Any]]:
                 "diagram": ct.diagram,
                 "ask": ct.ask,
                 "memory": ct.memory,
+                "components": ct.components.enabled,
+                "forms": ct.forms,
             },
-            "security": {c.id: policy.mode(c.id) for c in CONTROLS if c.id not in AI_TOOLS_ONLY},
+            "security": {
+                c.id: policy.mode(c.id)
+                for c in CONTROLS
+                if c.id not in AI_TOOLS_ONLY or attached.asked(policy)
+            },
             "ownPolicy": d.security is not None,
             "redteam": _scores(redteam, "score"),
             "evals": _scores(evals, "passRate"),
@@ -519,6 +534,7 @@ async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) ->
             "email": grants.channel("email"),
             "teams": grants.channel("teams"),
             "slack": grants.channel("slack"),
+            "page": grants.channel("page"),
         },
         "connections": connections,
         "channels": channels,

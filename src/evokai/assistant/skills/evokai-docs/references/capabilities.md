@@ -192,11 +192,12 @@ pydantic-ai-harness 1.0 renamed and removed some settings. Evokai reads the old 
 `max_results`, `tool_filter` is `tools`, `timeout_ms` is `timeout` in seconds, and so on. The API and the console show
 the new ones.
 
-Three are in the catalog but never built yet: a run that enables one leaves it out (`capability_unavailable`, the
+Four are in the catalog but never built: a run that enables one leaves it out (`capability_unavailable`, the
 reason in the log). `deny_unanswered` would deny every call waiting for confirmation, which in a turn waits for the
 person and in a server run is returned to its caller; `stream_guardrail` needs a guard function, and a turn's answer
 already passes Evokai's output filter as it streams; `model_router` would name models outside the application's
-allow-lists and switch the run's model past Evokai's own choice (fallbacks, caps).
+allow-lists and switch the run's model past Evokai's own choice (fallbacks, caps); `artifact_scanner` is a part for the
+harness's own memory and skill folders, not a capability of an agent.
 
 The console does not offer these three, nor `output_guardrail`: turning them on changes nothing (`inert` in
 `GET /v1/admin/grants`). An agent that already lists one stays valid, and its page shows it with a note. The capabilities
@@ -331,7 +332,7 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `stream_guardrail` | Screen each streamed text, thinking and tool-call part before the caller receives it. |  |  |  | never built yet: a guard function (a turn's answer already passes Evokai's output filter as it streams) |
 | `deny_unanswered` | Deny approval-required calls and unanswered questions that nobody attended. |  |  |  | never built: a call waiting for confirmation waits for the person, or for the caller of a server run |
 | `prompt_injection_defender` | Classify tool results for indirect prompt injection and withhold the risky ones. | prompt-injection-defender |  |  |  |
-| `artifact_scanner` | Scan agent-written artifacts, such as memory files and skills, for attack patterns. |  |  |  |  |
+| `artifact_scanner` | Scan agent-written artifacts, such as memory files and skills, for attack patterns. |  |  |  |  never built: not a capability by itself but a part for the harness's memory and skill folders (Evokai's guard already reads what an agent stores and loads) |
 | `detect_loops` | Detect when an agent repeats the same actions without making progress, and interrupt it. |  |  |  |  |
 | `tool_budgets` | Cap tool calls per tool and per run, and refuse exact repeats, by answering the model instead of raising. |  |  |  |  |
 | `spend_limits` | Accumulate spend per window and refuse a request once a window is exhausted. |  |  |  | Evokai's caps stay the rule; budgets are shares of caps or tokens |

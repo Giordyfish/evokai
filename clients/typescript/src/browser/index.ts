@@ -40,6 +40,8 @@ export { connectionCodeFromUrl, EvokaiSession, FILE_LINK_MARGIN_S, fileLinkFresh
 export type { ChatInput, ClientToolHandler, EvokaiSessionOptions, TokenInfo, TokenRequestContext } from './session'
 export { SessionStore, reduce, initialState, fromStored, fromHistory, phaseOf, usageOf, seen } from './store'
 export type { Action, ChatMessage, ConfirmState, OpenAsk, Part, SessionState } from './store'
+export { bindForm, fillForm, formValues } from './form'
+export type { BindFormOptions, FormField, FormFieldType, FormState, FormValue, FormWrite, PageForm } from './form'
 export { confirmReasonText } from './reasons'
 export { SseParser, SseStalledError, readSse } from './sse'
 export { runAgui, interruptsOf } from './agui'

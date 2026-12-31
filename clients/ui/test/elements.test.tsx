@@ -76,6 +76,40 @@ describe('<evokai-chat>', () => {
     expect(el.shadowRoot!.innerHTML).not.toMatch(/[€$]|usd|cost/i)
   })
 
+  test('a call sent to a manager: its state, then running it once it is approved', async () => {
+    const card = { type: 'approval' as const, approvalId: 'p1', item: 'Refund 1200 EUR', tool: 'refund', expiresAt: '2030-01-02T10:00:00Z' }
+    const { $, $$, evokai } = await mounted([
+      [{ ...card, status: 'pending' }],
+      [{ ...card, status: 'approved', decidedBy: 'Grace', comment: 'Fine by me' }],
+      [{ ...card, status: 'done' }],
+    ])
+    $('.launcher')!.click()
+    await until(() => $('textarea'))
+    const say = async (text: string) => {
+      const box = $('textarea') as HTMLTextAreaElement
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await tick()
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    }
+    const shown = () => $('[part~="approval-card"]')!.textContent ?? ''
+    await say('Refund order 7')
+    await until(() => shown().includes('Waiting for someone to approve it'))
+    expect($$('[part~="approval-card"] button').map((b) => b.textContent)).toEqual(['Give up'])
+    await until(() => !($('[part~="approval-card"] button') as HTMLButtonElement).disabled)
+    await say('Any news?')
+    await until(() => shown().includes('Approved: you can run it'))
+    expect(shown()).toContain('Decided by Grace')
+    expect($('[part~="approval-comment"]')!.textContent).toBe('«Fine by me»')
+    await until(() => !($$('[part~="approval-card"] button')[1] as HTMLButtonElement).disabled)
+    $$('[part~="approval-card"] button')[1]!.click()
+    await until(() => shown().includes('Approved and done'))
+    expect($$('[part~="approval-card"]')).toHaveLength(1)
+    expect($$('[part~="approval-card"] button')).toHaveLength(0)
+    const last = evokai.calls.filter((c) => c.url.endsWith('/v1/session/chat')).at(-1)!
+    expect(last.body).toMatchObject({ confirm: { actionId: 'p1', approve: true } })
+  })
+
   test('a confirmation that shortens a text opens it whole, only on the item that has more', async () => {
     const whole = 'Dear reader, ' + 'your parcel is on its way. '.repeat(100)
     const { $, $$ } = await mounted([
@@ -130,6 +164,54 @@ describe('<evokai-chat>', () => {
     confirm.click()
     await until(() => evokai.calls.filter((c) => c.url.endsWith('/chat')).length === 2)
     expect(evokai.calls.filter((c) => c.url.endsWith('/chat'))[1]!.body).toMatchObject({ confirm: { actionId: 'a1', approve: true } })
+  })
+
+  test('sentences no source supports get a mark that says why, live and in a table', async () => {
+    const { el, $, $$, evokai } = await mounted(
+      [
+        [
+          { type: 'text', delta: 'Rispondiamo entro **30 giorni** [1]. Costa 7,90 euro.\n\n| Voce | Euro |\n| --- | --- |\n| Reso | 12 |\n' },
+          { type: 'done', conversationId: 'c1', reason: 'end_turn', sourceCheck: 'pending' } as never,
+        ],
+      ],
+      { locale: 'it' },
+    )
+    evokai.sourceCheck = {
+      status: 'checked',
+      sentences: [
+        { text: 'Costa 7,90 euro.', why: 'number' },
+        { text: '| Reso | 12 |', why: 'contradicted', source: 1 },
+        { text: 'Non è in questa risposta.', why: 'none' },
+      ],
+    }
+    el.open()
+    await until(() => $('textarea'))
+    await el.send('resi?')
+    await until(() => $('[part=doubt]'))
+    const marks = $$('[part=doubt]')
+    expect(marks.map((x) => x.querySelector('button')!.getAttribute('aria-label'))).toEqual(['Questa cifra non è nelle fonti lette.', 'La fonte 1 dice altro.'])
+    expect(marks[0]!.closest('p')!.textContent).toBe('Rispondiamo entro 30 giorni [1]. Costa 7,90 euro.?')
+    expect(marks[1]!.closest('td')!.textContent).toBe('12?')
+    marks[0]!.dispatchEvent(new Event('pointerenter'))
+    await tick()
+    expect($('[part=doubt-card]')!.textContent).toBe('Questa cifra non è nelle fonti lette.')
+    expect($('[part=source-check]')).toBeNull()
+  })
+
+  test('an answer that could not be checked says so, and has no mark', async () => {
+    const { el, $, evokai } = await mounted([
+      [
+        { type: 'text', delta: 'Within 30 days.' },
+        { type: 'done', conversationId: 'c1', reason: 'end_turn', sourceCheck: 'pending' } as never,
+      ],
+    ])
+    evokai.sourceCheck = { status: 'not_checked', sentences: [] }
+    el.open()
+    await until(() => $('textarea'))
+    await el.send('returns?')
+    await until(() => $('[part=source-check]'))
+    expect($('[part=source-check]')!.textContent).toBe('Not checked against the sources.')
+    expect($('[part=doubt]')).toBeNull()
   })
 
   test('citations: superscript markers link to the sources listed under the answer, in Italian too', async () => {

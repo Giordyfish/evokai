@@ -16,6 +16,7 @@ from evokai.api.gateway_admin_routes import Login, Svc
 from evokai.core import modules
 from evokai.core.util import utcnow
 from evokai.db.repositories import APPLICATION, GATEWAY
+from evokai.gateway import mcp_servers
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.identity.console import ConsoleLogin
 from evokai.services import Services
@@ -115,5 +116,44 @@ async def ai_use(
         "agents": most(agents),
         "hidden": [
             {"type": k, "count": v} for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])
+        ],
+    }
+
+
+@router.get("/mcp-servers")
+async def mcp_in_use(svc: Svc, login: Login) -> dict[str, Any]:
+    """The MCP servers of the AI tools on people's computers, and what each gateway decides.
+
+    Returns:
+        gateways (id, slug, name, mayDecide, inventory, new, computers) and servers (gateway, key,
+        names, kind, target, tools, people, computers, blocked, cannot, first, last, decision, and
+        decided: whether somebody chose it for this server).
+    """
+    on = await modules.enabled(svc)
+    groups = await _seen(svc, login, GATEWAY) if modules.GATEWAY in on else {}
+    decided = {i: mcp_servers.of(g.gateway) for i, g in groups.items()}
+    listed = [i for i, d in decided.items() if d.inventory]
+    return {
+        "gateways": [
+            {
+                "id": i,
+                "slug": g.slug,
+                "name": g.name,
+                "mayDecide": login.role_for(g) == "owner",
+                "inventory": decided[i].inventory,
+                "new": decided[i].new,
+                "computers": sum(map(len, (await svc.store.desktops.of(i)).values())),
+            }
+            for i, g in groups.items()
+        ],
+        "servers": [
+            {
+                **row,
+                "first": _iso(row["first"]),
+                "last": _iso(row["last"]),
+                "decision": decided[row["gateway"]].of(row["key"]),
+                "decided": row["key"] in decided[row["gateway"]].rules,
+            }
+            for row in await svc.store.mcp_seen.listed(listed)
         ],
     }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -18,6 +19,7 @@ from typing import Any
 
 import httpx
 from fastapi import Request
+from pydantic_ai.exceptions import ModelConnectionError, ModelHTTPError
 from starlette.responses import Response
 
 from evokai import protection
@@ -29,15 +31,22 @@ from evokai.gateway import (
     actions,
     chat_formats,
     checks,
+    ending,
     force,
     gemini,
     instructions,
     levels,
     marks,
     masking,
+    model_rules,
+    pictures,
+    profiles,
+    rehearsal,
     rules,
     supervisor,
+    targets,
     tools,
+    typed,
 )
 from evokai.gateway.checks import (
     ANTHROPIC,
@@ -48,6 +57,7 @@ from evokai.gateway.checks import (
     Block,
 )
 from evokai.gateway.marks import Touched
+from evokai.gateway.owed import Owed
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
@@ -60,10 +70,13 @@ from evokai.gateway.relay import (
     openai_error,
 )
 from evokai.gateway.stages import STAGES
+from evokai.guard.words import KIND
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
-from evokai.llm.catalog import bare
+from evokai.llm.catalog import bare, normalize
+from evokai.llm.errors import is_capacity_error
 from evokai.llm.prices import call_cost_micro_usd
+from evokai.llm.rest import refuses_key
 
 log = logging.getLogger("evokai.gateway")
 
@@ -120,9 +133,34 @@ def _too_long(policy: Any, parts: list[str], chosen: Mapping[str, Any]) -> tuple
     return tuple(names) if len(names) <= 50 else (whole,)
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _not_sent(control: str) -> Block:
+    """A message its person chose not to send.
+
+    Returns:
+        The block; its text is written in their language (``Texts``, ``cancelled``).
+    """
+    return Block(control, 400, "invalid_request", "", cancelled=True)
+
+
+def _items(groups: dict[str, Any]) -> list[dict[str, str]]:
+    """The values of a message, for a tool that shows the marks in it.
+
+    Returns:
+        value, show (a secret by its ends only), token and how, for each.
+    """
+    return [
+        {"value": it.value, "show": marks.plain(it), "token": it.token[1:-1], "how": how}
+        for how, items in groups.items()
+        for it in items
+    ]
+
+
 def _typed(person: GatewayPerson, text: str) -> str:
-    digest = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{person.key_id}:{digest}"
+    return f"{person.key_id}:{_digest(text)}"
 
 
 class GatewayService:
@@ -159,17 +197,30 @@ class GatewayService:
         self.judge: Callable[[str, str, str, str], Awaitable[str]] | None = None
         """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
         Desktop)."""
+        self.running = ending.Running(getattr(svc, "bus", None))
+        """The answers being streamed, which end with the key they were asked with."""
         self.choices = force.Choices(svc)
         """What people chose for the values that stopped a message of theirs."""
         self.asker: Callable[[force.Question], Awaitable[force.Reply]] | None = None
         """Who asks the person about a message a control would stop, while it waits (Evokai
         Desktop's window). None: the refusal has a link instead."""
+        self.unblock: Callable[[str, str, float], Awaitable[bool]] | None = None
+        """Asks whether a tool its person blocked may work again (the tool, the message, until
+        when it waits); True when it does."""
+        self.typed = typed.Typed()
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
-        self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        self.blocked_servers: dict[str, frozenset[str]] = {}
+        """For each tool, the MCP servers its company blocks (Evokai Desktop: a server does not
+        know what a name stands for on each computer)."""
+        self._owed = Owed(OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        self._waiting: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        self._settled: TtlCache[str, dict[str, Any]] = TtlCache(
+            max_items=10_000, ttl_seconds=TURN_SECONDS
+        )
         """The messages whose marks the person's tool shows by itself, by their digest."""
         self._results: TtlCache[str, list[dict[str, Any]]] = TtlCache(
             max_items=10_000, ttl_seconds=TURN_SECONDS
@@ -187,8 +238,11 @@ class GatewayService:
 
         At most ``MAX_PENDING_WRITES`` are pending: past that the record is dropped, counted
         (``evokai.gateway.writes_dropped``) and logged at most once a minute. The request itself is
-        never held or refused for it.
+        never held or refused for it. Nothing is written about a rehearsal.
         """
+        if rehearsal.on():
+            write.close()
+            return
         if len(self._writes) >= MAX_PENDING_WRITES:
             write.close()
             self.dropped += 1
@@ -324,12 +378,24 @@ class GatewayService:
             model = str(parsed.get("model") or "")
         count = path.endswith(("/count_tokens", ":countTokens"))
         found = await self._controls(
-            gw, person, provider, model, parsed, count=count, kind=kind, surface=surface
+            gw,
+            person,
+            provider,
+            model,
+            parsed,
+            count=count,
+            kind=kind,
+            surface=surface,
+            movable=not targets.of_subscription(kind, request.headers, request.query_params),
         )
+        if found.waiting and not count:
+            await self._settle(gw, person, found)
         if events := await self._first_seen(person, found):
             self._later(self.svc.guard.store_events(events))
         if found.block is not None:
             b = refusal_for(provider, found.block)
+            if b.cancelled:
+                b = dataclasses.replace(b, message=Texts(gw).get("cancelled"))
             if b.link:
                 said = Texts(gw).get("force.link", link=b.link)
                 b = dataclasses.replace(b, message=f"{b.message} {said}")
@@ -355,7 +421,9 @@ class GatewayService:
             or found.seen
             or found.sent
         ):
-            masked = await self.masked(kind, parsed, found)
+            # Gemini counts the messages alone: there is no place for instructions in that request.
+            tell = not (count and kind == gemini.GEMINI)
+            masked = await self.masked(kind, parsed, found, tell=tell)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
                 if not count:
@@ -379,12 +447,21 @@ class GatewayService:
         base = upstream or self.upstreams[provider]
         query = request.url.query
         url = f"{base}{path}" + (f"?{query}" if query else "")
-        req = build_request(self.client, url, request.headers.raw, body)
-        if restore is not None:
-            # The answer is read to put the values back: no encoding it could not read.
-            req.headers["accept-encoding"] = "identity"
+        plain = restore is not None
+        """The answer is read to put the values back: no encoding it could not read."""
+        client = rehearsal.client() or self.client
         try:
-            answer = await self.client.send(req, stream=True)
+            if found.route is not None:
+                name = "the model a rule of this gateway chose"
+                answer, model = await self._elsewhere(
+                    gw, found.route, request, kind, path, body, plain
+                )
+            else:
+                name = PROVIDER_NAMES[provider]
+                req = build_request(client, url, request.headers.raw, body)
+                if plain:
+                    req.headers["accept-encoding"] = "identity"
+                answer = await client.send(req, stream=True)
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
@@ -394,8 +471,7 @@ class GatewayService:
             return error(
                 504 if isinstance(e, httpx.TimeoutException) else 502,
                 "api",
-                f"Evokai gateway: {PROVIDER_NAMES[provider]} could not be reached "
-                f"({type(e).__name__}). Try again.",
+                f"Evokai gateway: {name} could not be reached ({type(e).__name__}). Try again.",
             )
         first_byte = elapsed_ms(t0)
         usage = Usage(
@@ -435,12 +511,86 @@ class GatewayService:
                 surface=surface,
             )
 
-        return Relay(answer, usage, done, transform)
+        hold = functools.partial(self.running.hold, person.key_id)
+        return Relay(answer, usage, done, transform, hold)
+
+    async def _elsewhere(
+        self,
+        gw: m.Application,
+        rule: model_rules.ModelRule,
+        request: Request,
+        kind: str,
+        path: str,
+        body: bytes,
+        plain: bool,
+    ) -> tuple[httpx.Response, str]:
+        """Send a request to the first model of a rule that answers, with the deployment's key.
+
+        A model that is throttled or failing rests like in an application's turns
+        (``evokai.llm.rest``), and the next one of the rule is asked.
+
+        Args:
+            gw: The gateway.
+            rule: The rule that sends it.
+            request: The tool's request.
+            kind: Its format.
+            path: The path the tool called.
+            body: What to send, already checked and masked.
+            plain: The answer will be read: no encoding.
+
+        Returns:
+            The answer and the model that gives it (the last one's, when all of them fail). When
+            the last cannot be reached its error is raised: the request goes nowhere else.
+        """
+        failed: httpx.HTTPError = httpx.ConnectError("no model of the rule can answer")
+        rest = self.svc.engine.model_rest
+        client = rehearsal.client() or self.client
+        left = {}
+        for model in rule.to:
+            with contextlib.suppress(targets.Unusable):
+                left[model] = targets.find(self.svc, gw, model, kind)
+        while left:
+            model = await rest.choose(list(left))
+            target = left.pop(model)
+            req = build_request(
+                client,
+                target.url(kind, path, request.url.query),
+                await target.headers(kind, request.headers.raw),
+                target.body(kind, body),
+            )
+            if plain:
+                req.headers["accept-encoding"] = "identity"
+            try:
+                answer = await client.send(req, stream=True)
+            except httpx.HTTPError as e:
+                log.warning(
+                    "gateway_target_unreachable",
+                    extra={"model": model, "error_type": type(e).__name__},
+                )
+                await rest.failed(model, ModelConnectionError(model, type(e).__name__))
+                failed = e
+                continue
+            if answer.status_code < 400:
+                if not rehearsal.on():  # a made-up answer says nothing about the model
+                    await rest.answered(model)
+                return answer, model
+            error = ModelHTTPError(answer.status_code, model, None, headers=dict(answer.headers))
+            await rest.failed(model, error)
+            if not left or not (is_capacity_error(error) or refuses_key(error)):
+                return answer, model
+            await answer.aclose()
+        raise failed
 
     async def masked(
-        self, kind: str, body: dict[str, Any], found: checks.Checked
+        self, kind: str, body: dict[str, Any], found: checks.Checked, *, tell: bool = True
     ) -> masking.Masked:
-        """Mask a checked request (``found.mask``) at its policy's level.
+        """Mask a checked request (``found.mask``) at its policy's level, and tell the model.
+
+        Args:
+            kind: The request's format.
+            body: The parsed request.
+            found: What the controls said.
+            tell: Whether the request has a place to say it.
 
         Returns:
             The masked request; ``unchecked`` when it must not go.
@@ -450,7 +600,9 @@ class GatewayService:
             masked = await masking.mask(
                 kind, body, found.mask, found.level, self.svc.guard.detector
             )
-        if found.changed and masked.body is None and not masked.unchecked:
+        tell = tell and bool(masked.values) and not found.structured
+        told = tell and instructions.explain(kind, body)
+        if told or (found.changed and masked.body is None and not masked.unchecked):
             masked.body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
         return masked
 
@@ -472,7 +624,7 @@ class GatewayService:
         """
         notice = None
         mine = f"{person.key_id}:{found.tool}"
-        if found.notice == "off" or found.structured:
+        if found.notice == "off" or found.structured or rehearsal.on():
             if found.notice == "off":
                 self._owed.pop(mine)
             return masking.Restore(masked.values, watch=found.watch, kinds=masked.kinds)
@@ -494,9 +646,13 @@ class GatewayService:
             self._owed.pop(mine)
 
         def owe(text: str) -> None:
-            self._owed.set(mine, text)
+            self._owed.set(mine, text, found.tool)
 
         return masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
+
+    def notice_shown(self, person: GatewayPerson, notice: str) -> None:
+        """A notice owed was carried by an answer that came by another way (a WebSocket)."""
+        self._owed.shown(person.key_id, notice)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).
@@ -598,6 +754,8 @@ class GatewayService:
         check_model: bool = True,
         kind: str | None = None,
         surface: str | None = None,
+        movable: bool = False,
+        blind: bool = False,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -619,6 +777,10 @@ class GatewayService:
             kind: The format the request can be changed in (default: the door's); empty: none, and
                 the masked controls refuse as in ``refuse``.
             surface: Where the request comes from through the proxy.
+            movable: Whether a rule may send it to another model: it came to this server's own
+                address, with no sign-in that belongs to its provider.
+            blind: The caller met something in it that nobody can read (a format it does not
+                know, a picture).
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -656,7 +818,21 @@ class GatewayService:
                     f"Evokai gateway: {name} is not enabled on this gateway.",
                 ),
             )
-        if rules.blocked(settings, person, tool):
+        by = time.monotonic() + force.WAIT_SECONDS
+        if kind is None:
+            kind = format_of(provider)
+        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        blocked, hiding = rules.blocked(settings, person, tool), force.when(settings) == "hiding"
+        wrote: list[str] = []
+        if self.asker is not None and (blocked or hiding) and not count and force.can_wait.get():
+            wrote = typed.words(body, view, kind, tool, text)
+        if blocked and not (
+            wrote
+            and self.unblock is not None
+            and settings.get("personal")
+            and force.asks(settings)
+            and await self.unblock(tool, checks.turn_of(view) or _digest("\n".join(wrote)), by)
+        ):
             return refuse(
                 "gateway.tool",
                 "tool_blocked",
@@ -670,8 +846,8 @@ class GatewayService:
                 ),
                 tool=tool,
             )
-        if check_model and not checks.model_allowed(model, gw.allowed_models):
-            allowed = ", ".join(str(x) for x in gw.allowed_models or [])
+        if check_model and not checks.model_allowed(model, may := profiles.models(gw, person)):
+            allowed = ", ".join(may)
             return refuse(
                 "gateway.model",
                 "model_not_allowed",
@@ -683,7 +859,14 @@ class GatewayService:
                     f"gateway. Allowed: {allowed}.",
                 ),
             )
-        verdict = self._verdict(gw, provider, model)
+        if settings.get(model_rules.SETTING):
+            form = format_of(provider) if kind is None else kind
+            stop = await self._by_rule(
+                out, gw, person, tool, model, body, text, form, movable, blind
+            )
+            if stop is not None:
+                return refuse(model_rules.CONTROL, *stop)
+        verdict = self._verdict(gw, provider, model) if out.route is None else None
         if verdict is not None and not verdict.allowed:
             reasons = "; ".join(_reason_text(r) for r in verdict.reasons)
             return refuse(
@@ -702,18 +885,60 @@ class GatewayService:
         key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
         said = policy.settings.gateway.notice if policy.settings.gateway else None
         out.notice = said or "on"
-        if kind is None:
-            kind = format_of(provider)
         if kind:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
-        masking_all = out.mask is not None
+        masking_all = out.mask is not None and checks.masks(policy)
         level = levels.open_(policy, person.own())
         # In monitor the level only counts: it must not change a request masked for its secrets.
-        out.level = level if policy.enforced("pii.model") else None
+        # Nor does it read a request masked only for the person's own words.
+        reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
+        out.level = level if reads else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
-        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+
+        async def over() -> bool:
+            """Whether a limit of the person's stops the request (``out`` then says so).
+
+            Returns:
+                True when it does.
+            """
+            if count or rehearsal.on():
+                return False
+            if block := await self._rate(person, policy, record):
+                out.events += events
+                out.block = block
+            elif capped := await self._caps(person, settings):
+                refuse("gateway.cap", capped[0], capped[1])
+            return out.block is not None
+
+        read, limited = body, False
+        if kind in masking.FORMATS and isinstance(body, dict) and pictures.wanted(policy, body):
+            if count:
+                out.changed = await pictures.blank(policy, body)
+            else:
+                # Reading takes this service's own processor: the limits come first.
+                if await over():
+                    return out
+                limited = True
+                may = force.allowed(settings, policy.floors)
+                let = force.held_to(await self.choices.every(person.key_id), may, can_hide=True)
+                looked = await pictures.look(
+                    self.svc.guard,
+                    policy,
+                    body,
+                    record,
+                    kind=kind,
+                    who=f"{gw.id}:{person.key_id}",
+                    own=person.own(),
+                    let=let,
+                )
+                read, out.changed = looked.view, looked.changed
+                if looked.held:
+                    out.events += events
+                    out.block = checks.PICTURE
+                    return out
+        view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(
@@ -731,22 +956,22 @@ class GatewayService:
                 surface,
                 view,
             )
+        if hiding and not wrote and force.can_wait.get():
+            if await self.typed.cancelled(person.key_id, "\n".join(parts), by):
+                out.block = _not_sent("pii.model")
+                return out
         if count and masking_all and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
-        if not count:
-            if block := await self._rate(person, policy, record):
-                out.events += events
-                out.block = block
-                return out
-            if capped := await self._caps(person, settings):
-                return refuse("gateway.cap", capped[0], capped[1])
+        if not limited and await over():
+            return out
         if text is None:
             text = "\n".join(parts)
         out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
         out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
+        out.waiting = next((p for p in parts if self._waiting.get(_typed(person, p))), "")
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
             if level.unchecked and policy.enforced("pii.model"):
@@ -758,7 +983,8 @@ class GatewayService:
         unread = checks.unread_content(view)
         unread_names = checks.unread_names(view) if unread else ()
         can_hide = kind in masking.FORMATS and bool(body)
-        by = time.monotonic() + force.WAIT_SECONDS
+        first = self.typed.own(person.key_id, tool, body, wrote) if masking_all and hiding else []
+        written = tuple(first)
         while True:
             chosen = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
             long = _too_long(policy, parts, chosen)
@@ -772,7 +998,7 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 record=record,
                 own=person.own(),
-                mask=masking_all,
+                mask=out.mask is not None,
                 personal=level.counts(clean) if level is not None else None,
                 skip=chosen if long else {*chosen, "input.size"},
             )
@@ -780,6 +1006,20 @@ class GatewayService:
                 # Images and files the checks cannot read, and masking cannot change.
                 if checks.unread(policy, "unread_content", record, {"kinds": unread}):
                     out.block = dataclasses.replace(checks.UNREAD, names=unasked)
+            if out.block is None and first:
+                question = await self._before_hiding(
+                    out, policy, person, tool, clean, "\n".join(first), key, level, by, may
+                )
+                first = []  # once per message
+                if question is not None:
+                    reply = await self.asked(person, question, written)
+                    if reply.do == "send":
+                        del events[seen_events:]
+                        continue
+                    if reply.do == "stop":
+                        del events[seen_events:]
+                        out.block = self._cancelled(question, record)
+                break
             if out.block is None or count or out.block.control not in may:
                 break
             if not force.asks(settings):
@@ -796,6 +1036,8 @@ class GatewayService:
             if before == {n: again.get(n) for n in question.names}:
                 break  # the answer changes nothing here: it stays stopped
             del events[seen_events:]
+        if written and (out.block is None or not out.block.cancelled):
+            self.typed.answered(person.key_id, written, cancelled=False)
         if out.block is None:
             if out.mask is None and body and masking.without_marks(kind, body):
                 out.changed = True
@@ -820,6 +1062,78 @@ class GatewayService:
         out.events += events
         return out
 
+    async def _by_rule(
+        self,
+        out: checks.Checked,
+        gw: m.Application,
+        person: GatewayPerson,
+        tool: str,
+        model: str,
+        body: Any,
+        text: str | None,
+        kind: str,
+        movable: bool,
+        unread: bool,
+    ) -> tuple[str, Block] | None:
+        """Read the gateway's rules on models (``evokai.gateway.model_rules``).
+
+        ``out.route`` says which rule sends the request to another model.
+
+        Returns:
+            What stops the request: the reason and the block; None when it goes on.
+        """
+        try:
+            rules_ = model_rules.of(gw.gateway)
+        except model_rules.Unreadable:
+            return "rule_not_readable", _stopped_by_rule("", "rule_not_readable")
+        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        parts = [text] if text is not None else checks.new_parts(view, kind)
+        texts, met, cleaned = model_rules.texts_of(kind, body, parts)
+        unread = unread or met or bool(checks.unread_content(view))
+        out.changed = cleaned or out.changed
+        theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
+        asked = model_rules.Asked(model, tool, person.key_id, texts, unread, theirs)
+        look = functools.partial(
+            model_rules.look,
+            asked,
+            policy=rules.policy(self.svc.guard, gw, person, tool),
+            detector=self.svc.guard.detector,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+        )
+        out.decided = await model_rules.decide(rules_, asked, look)
+        rule = out.decided.rule
+        if rule is None or rule.then == "pass":
+            return None
+        if rule.then == "refuse":
+            return "refused", _stopped_by_rule(rule.name, "refused")
+        if not movable:
+            if rule.subscriptions == "pass":
+                return None
+            return "not_movable", _stopped_by_rule(rule.name, "not_movable")
+        if self.first_target(gw, rule, kind) is None:
+            return "no_model", _stopped_by_rule(rule.name, "no_model")
+        out.route = rule
+        return None
+
+    def first_target(self, gw: Any, rule: model_rules.ModelRule, kind: str) -> str | None:
+        """The model a rule would send a request to.
+
+        Args:
+            gw: The gateway.
+            rule: The rule.
+            kind: The request's format.
+
+        Returns:
+            The first that can take it, or None.
+        """
+        for name in rule.to:
+            try:
+                return targets.find(self.svc, gw, name, kind).model
+            except targets.Unusable as e:
+                log.info("gateway_target_unusable", extra={"model": name, "reason": e.reason})
+        return None
+
     async def marks(
         self, gw: m.Application, person: GatewayPerson, text: str, *, shown: bool
     ) -> dict[str, Any]:
@@ -834,15 +1148,24 @@ class GatewayService:
             shown: The tool is about to send it: the answer does not have to say the same.
 
         Returns:
-            items (value, token, how: ``hidden``, ``seen`` or ``sent``), line (what to write
-            beneath; empty when nothing was touched), wait (a control stops the message, and the
-            person may still decide).
+            items (value, token, show, how: ``hidden``, ``seen``, ``sent`` or ``stopped``),
+            line (what to write beneath; empty when nothing was touched), wait (a control stops the
+            message and the person may still decide: the rest is how it looks if they do not).
         """
         out = checks.Checked()
         nothing = {"items": [], "line": ""}
+        typed = _typed(person, text)
+        if shown:
+            self._settled.pop(typed)
+        elif settled := self._settled.get(typed):
+            return settled
         policy = rules.policy(self.svc.guard, gw, person, tools.tool_of(ANTHROPIC, ""))
         said = policy.settings.gateway.notice if policy.settings.gateway else None
-        if gw.id in self.paused or said == "off" or not text.strip():
+        if gw.id in self.paused or not text.strip():
+            return nothing
+        if shown:
+            self.typed.note(person.key_id, text)
+        if said == "off":
             return nothing
         key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
         known, own = self.svc.guard.known_secrets, person.own()
@@ -863,21 +1186,51 @@ class GatewayService:
             masker = masking.Masker(out.mask, level=level if policy.enforced("pii.model") else None)
             masker.texts([text])
             hidden = tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
+        names = [it.token for it in hidden]
+        if self.asker is not None and force.when(gw.gateway) == force.HIDING:
+            may = force.allowed(gw.gateway, policy.floors)
+            if await self._unsettled(person, names, may) and self.typed.waits(
+                person.key_id, text, now=shown
+            ):
+                if shown:
+                    self._waiting.set(typed, "1")
+                return {**nothing, "wait": True}
         found: dict[str, Any] = {"key": key, "known": known, "own": own, "level": level}
-        if not checks.masks(policy) and checks.values_in(policy, clean, **found):
-            return {**nothing, "wait": True}
+        stopped = () if checks.masks(policy) else checks.values_in(policy, clean, **found)
+        if stopped:
+            control = checks.control_of(stopped[0].kind)
+            reason = Texts(gw).get(f"reason.{control}")
+            if shown:
+                self._waiting.set(typed, "1")
+            return {
+                "items": _items({"stopped": stopped}),
+                "line": Texts(gw).get("mark.stopped", reason=reason),
+                "wait": True,
+            }
         seen = checks.values_in(policy, [text], **found, mode="monitor")
         groups = {"hidden": hidden, "seen": seen, "sent": out.sent}
         if shown and any(groups.values()):
-            self._shown.set(_typed(person, text), "1")
+            self._shown.set(typed, "1")
         return {
-            "items": [
-                {"value": it.value, "token": it.token[1:-1], "how": how}
-                for how, items in groups.items()
-                for it in items
-            ],
+            "items": _items(groups),
             "line": marks.line(Texts(gw), hidden, seen, out.sent),
         }
+
+    async def _settle(self, gw: m.Application, person: GatewayPerson, out: checks.Checked) -> None:
+        """Remember how a message a control had stopped ended, for the tool that shows it.
+
+        A choice to send a value lasts minutes, the message stays on the screen for hours.
+        """
+        typed = _typed(person, out.waiting)
+        self._settled.pop(typed)
+        found = await self.marks(gw, person, out.waiting, shown=False)
+        waits = found.pop("wait", False)
+        if out.block is not None and not (waits and found["items"]):
+            reason = Texts(gw).get(f"reason.{out.block.control}")
+            found = {"items": [], "line": Texts(gw).get("mark.stopped", reason=reason)}
+        elif out.block is None and waits:
+            found = {"items": [], "line": ""}
+        self._settled.set(typed, found)
 
     def _chosen(
         self,
@@ -910,7 +1263,8 @@ class GatewayService:
                 out.mask = dataclasses.replace(out.mask, sent=send)
             hide = frozenset()
         elif hide and can_hide:
-            out.mask = dataclasses.replace(plan, only=hide)
+            out.mask = dataclasses.replace(plan, only=hide, words=policy.words)
+            out.level = level if policy.enforced("pii.model") else None
         else:
             hide = frozenset()
         cover = masking.Masker(dataclasses.replace(plan, only=send | hide), level=level)
@@ -979,6 +1333,114 @@ class GatewayService:
             by=by,
         )
 
+    async def _unsettled(
+        self, person: GatewayPerson, names: list[str], may: tuple[str, ...]
+    ) -> set[str]:
+        """Which values the person has not decided about yet, among those they may send.
+
+        Returns:
+            Their placeholders. Never one of their own words: they decided about it in their list,
+            and it is hidden whatever they answer here.
+        """
+        known = await self.choices.every(person.key_id)
+        return {
+            n
+            for n in names
+            if not n.startswith(f"[{KIND.upper()}_")
+            and force.control_of_name(n) in may
+            and force.QUIET + n not in known
+            and (n not in known or known[n]["do"] != "hide")
+        }
+
+    async def _before_hiding(
+        self,
+        out: checks.Checked,
+        policy: Any,
+        person: GatewayPerson,
+        tool: str,
+        texts: list[str],
+        wrote: str,
+        key: bytes,
+        level: Any,
+        by: float,
+        may: tuple[str, ...],
+    ) -> force.Question | None:
+        """What the person is asked before their message goes with something hidden.
+
+        Returns:
+            The question, or None when their own words hold nothing new to hide.
+        """
+        found = [
+            it
+            for it in checks.values_in(
+                policy,
+                texts,
+                key=key,
+                known=self.svc.guard.known_secrets,
+                own=person.own(),
+                level=level,
+            )
+            if it.value in wrote
+        ]
+        new = await self._unsettled(person, [it.token for it in found], may)
+        items = tuple(it for it in found if it.token in new)
+        if not items:
+            return None
+        return force.Question(
+            force.HIDING,
+            tool,
+            tuple(it.token for it in items),
+            items,
+            can_hide=True,
+            message=out.turn or out.fingerprint,
+            by=by,
+            otherwise="hide",
+        )
+
+    async def asked(
+        self, person: GatewayPerson, question: force.Question, written: tuple[str, ...]
+    ) -> force.Reply:
+        """Ask before hiding, and remember what the person chose.
+
+        Args:
+            person: Who wrote the message.
+            question: What to ask.
+            written: The message.
+
+        Returns:
+            Their reply; ``hide`` when nobody answered.
+        """
+        if self.asker is None:
+            return force.Reply(question.otherwise, given=False, seen=False)
+        self.typed.asking(person.key_id, written)
+        cancelled = False
+        try:
+            reply = await self.asker(question)
+            cancelled = reply.do == "stop"
+        finally:
+            self.typed.answered(person.key_id, written, cancelled=cancelled)
+        if reply.do == "send":
+            await self.choices.add(
+                person.key_id, question.names, "send", always=reply.always, answer=True
+            )
+        elif reply.do == "hide" and reply.seen:
+            await self.choices.leave_hidden(person.key_id, question.names, always=reply.always)
+        return reply
+
+    @staticmethod
+    def _cancelled(question: force.Question, record: Any) -> Block:
+        """The person cancelled their own message.
+
+        Returns:
+            The block.
+        """
+        types: dict[str, Counter[str]] = {}
+        for it in question.items:
+            types.setdefault(checks.control_of(it.kind), Counter())[it.kind] += 1
+        for control, kinds in types.items():
+            record(control, force.CANCELLED, "blocked", {"types": dict(kinds)})
+        return _not_sent(next(iter(types)))
+
     async def decided(
         self, person: GatewayPerson, question: force.Question, out: checks.Checked
     ) -> bool:
@@ -1030,7 +1492,7 @@ class GatewayService:
             level=level,
         )
         for e in events:
-            if e["action"] == "tokenized":
+            if e["action"] == "tokenized" and e["rule"] != KIND:
                 names = [i.token for i in found if checks.control_of(i.kind) == e["control"]]
                 e["details"]["names"] = names[:20]
 
@@ -1094,6 +1556,7 @@ class GatewayService:
             say=say,
             known=self.svc.guard.known_secrets,
             supervised=chosen is not None,
+            servers=self.blocked_servers.get(tools.tool_of(provider, surface), frozenset()),
         )
         if chosen is not None and out.watch is not None:
             supervisor.Supervisor(
@@ -1129,6 +1592,8 @@ class GatewayService:
         verdict = protection.model_verdict(gw, model, self.svc.settings.aws_region)
         if verdict is not None and not verdict.allowed:
             raise supervisor.Unavailable(f"{model}: data protection")
+        if not await self._supervised_by(gw, person, tool, model, text):
+            raise supervisor.Unavailable(f"{model}: a rule on models")
         said, usage = await supervisor.asked(self.svc.catalog.get(model), prompt, text)
         self._later(
             self.svc.store.usage.record(
@@ -1143,6 +1608,37 @@ class GatewayService:
             )
         )
         return said
+
+    async def _supervised_by(
+        self, gw: m.Application, person: GatewayPerson, tool: str, model: str, text: str
+    ) -> bool:
+        """Whether the gateway's rules on models let the supervisor's model read an action.
+
+        Returns:
+            True when no rule fits, it passes, or it sends such a request to that same model.
+        """
+        try:
+            every = model_rules.of(gw.gateway)
+        except model_rules.Unreadable:
+            return False
+        if not every:
+            return True
+        theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
+        asked = model_rules.Asked(model, tool, person.key_id, [text], False, theirs, bare(model))
+        look = functools.partial(
+            model_rules.look,
+            asked,
+            policy=rules.policy(self.svc.guard, gw, person, tool),
+            detector=self.svc.guard.detector,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+        )
+        rule = (await model_rules.decide(every, asked, look)).rule
+        return (
+            rule is None
+            or rule.then == "pass"
+            or (rule.then == "send" and normalize(model) in rule.to)
+        )
 
     def _owe_result(self, response: str, result: dict[str, Any]) -> None:
         if response:
@@ -1172,6 +1668,8 @@ class GatewayService:
         Returns:
             The events to store.
         """
+        if rehearsal.on():
+            return []
         out = []
         for e in found.events:
             key = f"gw:event:{person.key_id}:{e['control']}:{e['action']}:{found.fingerprint}"
@@ -1273,6 +1771,8 @@ class GatewayService:
         surface: str | None = None,
     ) -> None:
         """One row for the request: who, what, tokens, timings, outcome (never content)."""
+        if rehearsal.on():
+            return
         try:
             await self.svc.store.gateway.add(
                 application_id=gw.id,
@@ -1295,6 +1795,27 @@ class GatewayService:
             )
         except Exception as e:
             log.warning("gateway_not_recorded", extra={"error_type": type(e).__name__})
+
+
+_BY_RULE = {
+    "refused": "a rule of this gateway stops requests like this one",
+    "not_movable": "a rule of this gateway sends requests like this one to another model, which "
+    "a sign-in with a subscription does not allow (an API key does)",
+    "no_model": "a rule of this gateway sends requests like this one to another model, which "
+    "cannot answer now. It was sent nowhere else",
+    "rule_not_readable": "a rule of this gateway cannot be read by this version of Evokai",
+}
+
+
+def _stopped_by_rule(name: str, why: str) -> Block:
+    """The refusal of a rule on models.
+
+    Returns:
+        The block.
+    """
+    rule = f" (rule: {name})" if name else ""
+    said = f"Evokai gateway: {_BY_RULE[why]}{rule}. Ask your administrator."
+    return Block(model_rules.CONTROL, 400, "invalid_request", said)
 
 
 CATALOGUE = {GOOGLE: "google-gla"}

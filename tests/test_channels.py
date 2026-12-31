@@ -28,7 +28,8 @@ from evokai.channels.slack import sign as slack_sign
 from evokai.core.errors import BadRequest
 from evokai.db import models as m
 from evokai.workflows.webhooks import sign as hook_sign
-from tests.conftest import Env, Tool
+from tests.conftest import Env, Tool, system_text
+from tests.test_components import enable_components
 
 ADMIN = "/agent/v1/admin"
 BOT_ID = "bot-app-id"
@@ -570,6 +571,31 @@ async def test_slack_events_are_verified_and_answered_in_the_thread(env: Env, fx
     assert thread.subject == "slack:T1:U1"
 
 
+QUOTE = {
+    "title": "Quote PV-7",
+    "currency": "EUR",
+    "lines": [{"description": "Bowl", "quantity": 2, "unit_price": 10}],
+}
+
+
+async def test_an_interface_component_is_answered_in_words_where_it_was(
+    env: Env, fx: Fakes
+) -> None:
+    await enable_components(env, agent="desk")
+    await _channel(env, "slack", "team", SLACK)
+    env.script.add(
+        "function:primary",
+        ["Here it is.", Tool("ui_components", {"group": "business"}, "a")],
+        [Tool("ui_show", {"component": "document", "props": QUOTE}, "b")],
+        ["It is valid for a month."],
+    )
+    await _slack(env, "events", _event("Send me the quote"))
+    text = next(c[1]["text"] for c in fx.slack_calls if c[0] == "chat.postMessage")
+    before, after = text.index("Here it is."), text.index("It is valid for a month.")
+    # The total the model did not write, computed by the service.
+    assert before < text.index("Quote PV-7") < text.index("€20.00") < after
+
+
 async def test_slack_confirmations_are_buttons_only_their_person_can_press(
     env: Env, fx: Fakes
 ) -> None:
@@ -933,3 +959,36 @@ async def test_a_connection_code_in_slack_confirms_it_and_runs_no_turn(
     assert seen == [("slack:T1:U1", "1234 5678")]
     async with env.svc.db.session() as db:
         assert (await db.execute(sa.select(m.ChannelThread))).first() is None
+
+
+async def test_a_channel_of_its_own_tries_the_version_in_test(env: Env, fx: Fakes) -> None:
+    current = await env.svc.agents.active(env.app_id, "desk")
+    body = {**current.content(), "instructions": "You are being tried."}
+    r = await env.client.put(
+        f"{ADMIN}/agents/desk?environment=test", json=body, headers=_admin(env)
+    )
+    assert r.status_code == 200, r.text
+
+    def tried() -> bool:
+        return "being tried" in system_text(env.script.seen[-1][1])
+
+    await _channel(env, "slack", "team", SLACK)
+    await _slack(env, "events", _event("Hello"))
+    assert env.script.seen and not tried()
+    await _channel(env, "slack", "team", {**SLACK, "environment": "test"})
+    await _slack(env, "events", _event("Hello", event_id="Ev2", ts="1700000001.000100"))
+    assert tried()
+    # A thread goes on where it began.
+    await _slack(env, "events", _event("Again", event_id="Ev3"))
+    assert len(env.script.seen) == 3 and not tried()
+    assert len([c for c in fx.slack_calls if c[0] == "chat.postMessage"]) == 3
+
+    r = await env.client.put(
+        f"{ADMIN}/channels/slack/team",
+        json={"agent": "desk", "config": {**SLACK, "environment": "staging"}},
+        headers=_admin(env),
+    )
+    assert r.status_code == 400
+    async with env.svc.db.session() as db:
+        rows = (await db.execute(sa.select(m.Trace.environment))).scalars().all()
+    assert sorted(rows) == ["production", "production", "test"]

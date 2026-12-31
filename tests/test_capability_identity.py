@@ -52,6 +52,10 @@ def test_acts_as_application_is_explicit_traced_and_tagged() -> None:
     assert not isinstance(harness.with_credentials(ctx, "exa_search", {}), harness.Tagged)
 
 
+async def nothing(*_a: Any) -> None:  # ruff: ignore[unused-async]
+    return None
+
+
 async def test_google_workspace_uses_the_person_s_own_token() -> None:
     ctx = _ctx(**{
         "connection:google": {
@@ -139,7 +143,9 @@ async def test_a_write_through_a_shared_account_needs_the_person_not_a_capabilit
         check_call=allowed,
         forced_confirmation=lambda _n: False,
         tool_result=result,
-        asks=lambda _n, _a: None,
+        judge=nothing,
+        sent=nothing,
+        dropped=nothing,
     )
     st = SimpleNamespace(
         tools={},
@@ -150,6 +156,7 @@ async def test_a_write_through_a_shared_account_needs_the_person_not_a_capabilit
         nested=0,
         tool_calls=0,
         confirm=None,
+        approvals=None,
         wrote=set(),
         locale="en",
         on_tool=None,
@@ -254,7 +261,9 @@ async def test_a_401_on_a_person_s_token_asks_them_to_connect_again() -> None:
             call_args=lambda a: a,
             check_call=allowed,
             forced_confirmation=lambda _n: False,
-            asks=lambda _n, _a: None,
+            judge=nothing,
+            sent=nothing,
+            dropped=nothing,
         ),
         trace=Trace(),
         args={},
@@ -262,6 +271,7 @@ async def test_a_401_on_a_person_s_token_asks_them_to_connect_again() -> None:
         nested=0,
         tool_calls=0,
         confirm=None,
+        approvals=None,
         wrote=set(),
         locale="en",
         on_tool=None,

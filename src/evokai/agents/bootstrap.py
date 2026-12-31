@@ -114,6 +114,8 @@ async def bootstrap(
         await _system(store, data.get("system"))
     if "ask_rules" in spec:
         fields["ask_rules"] = _ask_rules(spec.get("ask_rules"))
+    if "model_rules" in spec:
+        fields["model_rules"] = _model_rules(spec.get("model_rules"))
     if "residency" in spec:
         fields["residency"] = _residency(spec.get("residency"))
     if "data_protection" in spec:
@@ -126,6 +128,9 @@ async def bootstrap(
             "messages",
             "voice_engine",
             "eval_on_save",
+            "unanswered_questions",
+            "improvements",
+            "promote_min_pass_rate",
         )
         if k in spec
     }
@@ -632,6 +637,26 @@ def _ask_rules(raw: Any) -> list[dict[str, Any]] | None:
     return stored(rules) or None
 
 
+def _model_rules(raw: Any) -> list[dict[str, Any]] | None:
+    """The application's rules on models from a config file, validated (``llm.content_rules``).
+
+    Returns:
+        The rules as stored (None for none).
+
+    Raises:
+        ConfigError: An invalid rule.
+    """
+    from pydantic import ValidationError
+
+    from evokai.llm.content_rules import parse
+
+    try:
+        return [r.model_dump(exclude_defaults=True) for r in parse(raw or [])] or None
+    except ValidationError as e:
+        said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+        raise ConfigError(f"bootstrap: invalid model rules: {said}") from e
+
+
 def _data_protection(raw: Any) -> dict[str, Any] | None:
     """A data protection profile from a config file, validated.
 
@@ -772,7 +797,7 @@ async def register_keys(store: Store, application_id: str, keys: dict[str, str |
         known = await store.applications.key_by_prefix(prefix)
         if known is None:
             await store.applications.add_key(
-                application_id, kind, prefix, hash_secret(secret), "bootstrap"
+                application_id, kind, prefix, hash_secret(secret), "bootstrap", author="config"
             )
         elif known.application_id != application_id:
             raise ConfigError(f"bootstrap: the {kind} key belongs to another application")

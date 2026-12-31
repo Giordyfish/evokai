@@ -11,15 +11,22 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evokai import audit
+from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
-from evokai.desktop import profile
+from evokai.desktop import company_skills, profile
+from evokai.desktop.check import Check
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway import mcp_servers
+from evokai.gateway.ai_services import AiBlocks
+from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
+from evokai.guard.words import MOST
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -93,6 +100,19 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/ais")
+async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
+    """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).
+
+    What a company blocks stays blocked: the two choices add up.
+
+    Returns:
+        The Protection page's data; ``ais.problem`` when they could not be blocked.
+    """
+    await desk.block_ais(body)
+    return await desk.view()
+
+
 @router.get("/data")
 async def data_door(desk: Desk, request: Request) -> dict[str, Any]:
     """How this computer's own AI programs reach what Evokai shares: for the Data page.
@@ -112,26 +132,34 @@ async def protection(desk: Desk) -> dict[str, Any]:
     """The Protection page: the tools of this computer, what is hidden, the pause.
 
     Returns:
-        paused, pausedUntil, tools, hide.
+        paused, pausedUntil, tools, chats, ais, hide, rules, decide, company.
     """
     return await desk.view()
 
 
 class Deciding(BaseModel):
-    """Whether Evokai asks the person about a message it would stop."""
+    """When Evokai asks the person what to do with their message."""
 
     model_config = ConfigDict(extra="forbid")
-    on: bool
+    when: When | None = None
+    on: bool | None = None
+    """What 0.23 took: ``true`` is ``stopped``, ``false`` is ``never``."""
+
+    @model_validator(mode="after")
+    def _one(self) -> Deciding:
+        if (self.when is None) == (self.on is None):
+            raise ValueError("Say when.")
+        return self
 
 
 @router.put("/decide")
-async def decide_on_stopped(body: Deciding, desk: Desk) -> dict[str, Any]:
-    """Choose whether a message a control stops may be sent after the person says so.
+async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
+    """Choose when Evokai asks: never, when it stops a message, or also before it hides something.
 
     Returns:
         The Protection page's data.
     """
-    await desk.decide(on=body.on)
+    await desk.decide(body.when or ("stopped" if body.on else "never"))
     return await desk.view()
 
 
@@ -151,6 +179,24 @@ async def send_as_it_is(body: Through, desk: Desk) -> dict[str, Any]:
         ``decide`` of the Protection page's data.
     """
     await desk.let_through(body.name, on=body.on)
+    return await desk.deciding()
+
+
+class Named(BaseModel):
+    """A value, by its placeholder."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=80)
+
+
+@router.put("/ask-again")
+async def ask_again(body: Named, desk: Desk) -> dict[str, Any]:
+    """Ask again before hiding a value that goes hidden without asking.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.ask_again(body.name)
     return await desk.deciding()
 
 
@@ -195,9 +241,6 @@ class HideChoice(BaseModel):
     secrets: bool = True
     types: list[str] | None = Field(default=None, max_length=50)
     """The types the level looks for; null: the usual ones."""
-    keep: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
-        default_factory=list, max_length=200
-    )
     notice: Notice | None = None
     """How an answer says that something was hidden; null: as it is now."""
 
@@ -209,8 +252,66 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(
-        body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
+    await desk.hide(body.level, secrets=body.secrets, types=body.types, notice=body.notice)
+    return await desk.view()
+
+
+class OwnWords(BaseModel):
+    """The person's own words (``Own.choose`` has the limits: older versions had others)."""
+
+    model_config = ConfigDict(extra="forbid")
+    hide: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
+    """Always hidden, whatever the level."""
+    never: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
+    """Never hidden as personal data."""
+
+
+@router.put("/words")
+async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str, Any]:
+    """Choose the words that are always hidden, and those that never are.
+
+    The record of changes says how many there are, never which.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = desk.words.kept()
+    await desk.words.choose(body.hide, body.never)
+    after = desk.words.kept()
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.words",
+        before={"hide": len(before.hide), "never": len(before.never)},
+        after={"hide": len(after.hide), "never": len(after.never)},
+    )
+    return await desk.view()
+
+
+class PicturesChoice(BaseModel):
+    """Whether the text of pictures is read."""
+
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.put("/pictures")
+async def choose_pictures(body: PicturesChoice, desk: Desk, request: Request) -> dict[str, Any]:
+    """Read the text of pictures on this computer, to cover what is hidden in the other texts.
+
+    The first time, what reads them is downloaded.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = (await desk.pictures.view())["on"]
+    await desk.pictures.choose(body.on)
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.pictures",
+        before={"on": before},
+        after={"on": body.on},
     )
     return await desk.view()
 
@@ -293,6 +394,19 @@ async def sample(body: Sample, desk: Desk) -> dict[str, Any]:
     return await desk.sample(body.text, body.tool)
 
 
+@router.post("/check")
+async def check(desk: Desk, request: Request) -> dict[str, Any]:
+    """Send invented data through each tool's own path to a provider made of code, here.
+
+    No AI provider is called, and nothing is recorded or changed.
+
+    Returns:
+        ok (whether everything found is protected), running, version, paused, company, written,
+        tools and chats (``evokai.desktop.check``).
+    """
+    return await Check(desk, request.app).run()
+
+
 class Pause(BaseModel):
     """Pause or resume."""
 
@@ -362,7 +476,8 @@ async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
     """Who a code is from and what they would decide, before joining (nothing changes).
 
     Returns:
-        company, group, person, server, desktop (pause, chats, version).
+        company, group, person, server, desktop (pause, chats, version), mcp (whether it asks
+        which MCP servers the AI tools have), skills (whether it installs its own by itself).
     """
     return _look(*await desk.company.look(*body.link(desk)))
 
@@ -371,6 +486,8 @@ def _look(at: str, said: dict[str, Any]) -> dict[str, Any]:
     return {
         **{k: said[k] for k in ("company", "group", "person", "desktop")},
         "server": urlsplit(at).hostname,
+        "mcp": mcp_servers.of(said).inventory,
+        "skills": (said.get("skills") or {}).get("install") == "auto",
     }
 
 
@@ -494,6 +611,72 @@ async def leave_company(desk: Desk) -> dict[str, Any]:
     else:
         await desk.company.leave()
     return await desk.view()
+
+
+@router.get("/skills")
+async def company_skills_here(desk: Desk) -> dict[str, Any]:
+    """The skills the company offers this person's coding tools.
+
+    Returns:
+        auto, news, readers, items (``evokai.desktop.company_skills.Skills.view``).
+    """
+    return desk.company.skills.view()
+
+
+@router.get("/skills/{name}")
+async def read_company_skill(name: str, version: int, desk: Desk) -> dict[str, Any]:
+    """What is in a skill, before the person's yes: every file, and what it can run.
+
+    Returns:
+        name, version, sha256, files, runs.
+    """
+    files = await desk.company.skill_files(name, version)
+    return {
+        "name": name,
+        "version": version,
+        "sha256": desk.company.skills.offered[name]["sha256"],
+        **company_skills.describe(files),
+    }
+
+
+class SkillYes(BaseModel):
+    """The version the person read."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: int
+
+
+@router.put("/skills/{name}")
+async def install_company_skill(name: str, body: SkillYes, desk: Desk) -> dict[str, Any]:
+    """Install a skill, or its new version, after the person's yes.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    await desk.company.install_skill(name, body.version)
+    return desk.company.skills.view()
+
+
+@router.delete("/skills/{name}")
+async def refuse_company_skill(name: str, desk: Desk) -> dict[str, Any]:
+    """Not this skill: it is taken away, and asked again at its next version.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    await desk.company.refuse_skill(name)
+    return desk.company.skills.view()
+
+
+@router.post("/skills/seen")
+async def seen_company_skills(desk: Desk) -> dict[str, Any]:
+    """The person read which skills the company's rule installed.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    desk.company.skills.seen()
+    return desk.company.skills.view()
 
 
 @router.get("/program")

@@ -10,7 +10,7 @@ from alembic import command
 
 from evokai import policies
 from evokai.engine.builtin_tools import storage_allowed
-from evokai.guard.config import CONTROL_IDS, resolve, settings_above
+from evokai.guard.config import BY_NAME, CONTROL_IDS, resolve, settings_above
 from evokai.protection import model_verdict, protection
 from tests.conftest import Env, types
 from tests.test_migrations import _config
@@ -65,8 +65,12 @@ def test_a_minimum_raises_a_mode_and_never_lowers_one() -> None:
 
 def test_the_system_mode_is_the_minimum_of_every_control_it_does_not_name() -> None:
     eff = resolve({"mode": "off"}, system={"mode": "monitor", "modes": {"scope": "off"}})
-    assert all(eff.mode(c) != "off" for c in CONTROL_IDS if c != "scope")
+    assert all(eff.mode(c) != "off" for c in CONTROL_IDS - BY_NAME if c != "scope")
     assert eff.mode("scope") == "off"
+    # One that would take tools away from an application that updates is set by its own name only.
+    assert BY_NAME == {"tools.changes"} and eff.mode("tools.changes") == "off"
+    named = resolve(None, system={"modes": {"tools.changes": "enforce"}})
+    assert named.mode("tools.changes") == "enforce"
     # The kill switch still turns every control off.
     assert set(resolve(None, system={"mode": "enforce"}, disabled=True).modes.values()) == {"off"}
 

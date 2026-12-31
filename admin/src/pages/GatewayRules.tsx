@@ -15,7 +15,10 @@ import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
 import { ownCount } from '../controlRules'
+import { NOTHING } from '../aiServices'
+import { AiServicesPanel } from './AiServices'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { PersonSkills } from './GatewaySkills'
 import { ServerModel } from './SupervisorModel'
 
 /** The tools a gateway knows, with the providers each talks to. */
@@ -288,6 +291,25 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
   )
 }
 
+/** The AI services the computers that join the gateway do not reach. */
+export function DesktopAis({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  return (
+    <AiServicesPanel
+      title={t('gwr.ais')}
+      sub={t('gwr.aisSub')}
+      saved={g.blockAis ?? NOTHING}
+      edit={g.role === 'owner'}
+      use={{ read: [], spare: g.providers }}
+      spares="gateway"
+      done={t('gwr.desktopSavedSub')}
+      save={async (block_ais) => {
+        await gateways.patch(g.id, { block_ais })
+        await reload()
+      }}
+    />
+  )
+}
+
 const DECIDE: readonly PeopleDecide[] = ['input.secrets', 'pii.model', 'input.unread', 'input.size', 'scope']
 
 /** For which controls a person may send a stopped message anyway, after they are asked. */
@@ -381,42 +403,30 @@ export function Computers({ k }: { k: GatewayPerson }) {
 
 const caps = ['tokens_per_day', 'tokens_per_month'] as const
 
-/** What holds for one person alone. */
-export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: GatewayPerson; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [r, setR] = useState<GatewayPersonRules>(k.rules ?? {})
-  const [text, setText] = useState(() => Object.fromEntries(caps.map((c) => [c, k.rules?.[c] === undefined ? '' : String(k.rules[c])])) as Record<(typeof caps)[number], string>)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+type Caps = Record<(typeof caps)[number], string>
+/** The caps of some rules as they are typed. */
+export const capsText = (r: GatewayPersonRules | undefined): Caps => Object.fromEntries(caps.map((c) => [c, r?.[c] === undefined ? '' : String(r[c])])) as Caps
+/** The rules with the caps typed for them, without what is not set; null when a cap is not a number. */
+export function withCaps(r: GatewayPersonRules, text: Caps): GatewayPersonRules | null {
+  const numbers: Partial<GatewayPersonRules> = {}
+  for (const c of caps) {
+    const raw = text[c].replace(/[\s.,]/g, '')
+    if (raw && !/^\d+$/.test(raw)) return null
+    numbers[c] = raw ? Number(raw) : undefined
+  }
+  return tidy({ ...r, ...numbers, tools: r.tools && Object.keys(r.tools).length ? r.tools : undefined })
+}
+
+/** The fields of what holds for a person, or for everybody with a profile. */
+export function PersonFields({ g, r, setR, text, setText }: { g: Gateway; r: GatewayPersonRules; setR: (r: GatewayPersonRules) => void; text: Caps; setText: (t: Caps) => void }) {
   const tool = (id: string, v: string) => {
     const next = { ...r.tools }
     if (v === 'same') delete next[id]
     else next[id] = v as 'allow' | 'block'
     setR({ ...r, tools: next })
   }
-  const save = async () => {
-    const numbers: Partial<GatewayPersonRules> = {}
-    for (const c of caps) {
-      const raw = text[c].replace(/[\s.,]/g, '')
-      if (raw && !/^\d+$/.test(raw)) return setError(t('gw.capInvalid'))
-      numbers[c] = raw ? Number(raw) : undefined
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const rules = tidy({ ...r, ...numbers, tools: r.tools && Object.keys(r.tools).length ? r.tools : undefined })
-      await gateways.changePerson(g.id, k.id, { rules })
-      toast(t('gwr.personSaved'), k.label, null)
-      onClose()
-      await onSaved()
-    } catch (err) {
-      setError(describe(err))
-      setBusy(false)
-    }
-  }
   return (
-    <Modal label={t('gwr.personTitle', { name: k.label })} onClose={onClose} cls="dlg gwrdlg">
-      <h2>{t('gwr.personTitle', { name: k.label })}</h2>
-      <p class="hint">{t('gwr.personSub')}</p>
+    <>
       <Field label={t('gwr.personal')}>
         <LevelPick label={t('gwr.personal')} value={r.level} same={t('gwr.asGateway')} onChange={(level) => setR(tidy({ ...r, level }))} />
       </Field>
@@ -455,6 +465,7 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
         <p class="hint">{t('gwc.sup.sub')}</p>
         <Supervisor up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} model={(value, set) => <ServerModel value={value} onChange={set} />} />
       </details>
+      <PersonSkills g={g} value={r.skills ?? []} onChange={(skills) => setR(tidy({ ...r, skills: skills.length ? skills : undefined }))} />
       <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
         <div class="gwrcaps">
           {caps.map((c) => (
@@ -470,6 +481,36 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
           ))}
         </div>
       </Field>
+    </>
+  )
+}
+
+/** What holds for one person alone. */
+export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: GatewayPerson; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [r, setR] = useState<GatewayPersonRules>(k.rules ?? {})
+  const [text, setText] = useState(() => capsText(k.rules))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const save = async () => {
+    const rules = withCaps(r, text)
+    if (!rules) return setError(t('gw.capInvalid'))
+    setBusy(true)
+    setError(null)
+    try {
+      await gateways.changePerson(g.id, k.id, { rules })
+      toast(t('gwr.personSaved'), k.label, null)
+      onClose()
+      await onSaved()
+    } catch (err) {
+      setError(describe(err))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal label={t('gwr.personTitle', { name: k.label })} onClose={onClose} cls="dlg gwrdlg">
+      <h2>{t('gwr.personTitle', { name: k.label })}</h2>
+      <p class="hint">{t('gwr.personSub')}</p>
+      <PersonFields g={g} r={r} setR={setR} text={text} setText={setText} />
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>

@@ -135,7 +135,13 @@ _DECLARED: tuple[Setting, ...] = (
     _agent("client_tools.diagram", "answers", "bool", "lower"),
     _agent("client_tools.ask", "answers", "bool", "lower"),
     _agent("client_tools.memory", "answers", "bool", "lower"),
+    _agent("client_tools.components.enabled", "answers", "bool", "lower"),
+    _agent("client_tools.components.groups", "answers", "list", "lower"),
+    _agent("client_tools.components.open", "answers", "list"),
+    _agent("client_tools.forms", "answers", "bool", "lower"),
     _agent("client_tools.end_turn_after_ui", "answers", "bool"),
+    _agent("follow_ups.enabled", "answers", "bool", "lower"),
+    _agent("follow_ups.model", "answers", "text"),
     _agent("markup", "answers", "map", merge="merge", stored_as="markup"),
     # Files and code
     _agent("attachments.enabled", "files", "bool", "lower"),
@@ -154,6 +160,8 @@ _DECLARED: tuple[Setting, ...] = (
     # Knowledge and memory
     _agent("knowledge.auto", "knowledge", "bool"),
     _agent("knowledge.top_k", "knowledge", "int", "lower", unit="passages"),
+    _agent("source_check.mode", "knowledge", "enum"),
+    _agent("source_check.model", "knowledge", "text"),
     _agent("memory.episodes", "knowledge", "bool", "lower"),
     _agent("memory.recall", "knowledge", "int", "lower", unit="memories"),
     # Voice
@@ -218,6 +226,9 @@ _DECLARED: tuple[Setting, ...] = (
     _app("redteam_min_score", "quality", "number", default=80, min=0, max=100),
     _app("redteam_on_save", "quality", "bool", default=True),
     _app("eval_on_save", "quality", "bool", default=True),
+    _app("unanswered_questions", "quality", "bool", default=False),
+    _app("improvements", "quality", "bool", default=False),
+    _app("promote_min_pass_rate", "quality", "number", min=0, max=100),
     _app("cost_alert_thresholds", "costs", "list", default=[75, 90, 100], unit="%"),
     _app("caps", "costs", "map", column=True),
     _app("speech_redaction", "speech", "bool", default=True),
@@ -301,6 +312,7 @@ def blank() -> AgentDef:
         "memory": {},
         "code": {"files": {}},
         "attachments": {},
+        "source_check": {},
     })
 
 

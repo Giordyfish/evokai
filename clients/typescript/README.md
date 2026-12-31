@@ -282,6 +282,7 @@ await session.chat({ text: 'Is this invoice right?', files: [file] }) // File or
 const image = await session.attachment(id) // a question's image (ChatMessage.attachments), as a Blob
 await session.downloadFile(part.file) // a file the agent made (a `file` part): renews its short-lived link if needed, the browser saves it
 await session.confirm(actionId, true) // an open confirmation
+await session.confirm(approvalId, true) // run a call a manager approved (an `approval` part; false: give it up)
 await session.rewrite('Show last week instead') // replace the last question while `ChatMessage.rewritable`
 await session.answer(askId, ['By agent']) // an open question
 await session.cancel() // stop the running turn (barge-in, a stop button)

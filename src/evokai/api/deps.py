@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from fastapi import Request
 from starlette.requests import HTTPConnection
@@ -17,6 +18,7 @@ from evokai.identity.models import AppPrincipal, SessionPrincipal
 from evokai.identity.roles import authorize, required, route_of
 from evokai.mcp_admin.tools import by_route
 from evokai.services import Services
+from evokai.shared_pages import policy as shared_pages
 
 SESSION_REQUESTS_PER_MINUTE = 240
 """Requests per session token per minute on the browser API (a token lives at most 15 minutes)."""
@@ -89,9 +91,12 @@ async def _console(request: Request) -> AppPrincipal | None:
 
 GATEWAY_ROUTES: frozenset[str] = frozenset({
     "/v1/admin/security",
+    "/v1/admin/security/alerts",
+    "/v1/admin/security/alerts/test",
     "/v1/admin/security/events",
     "/v1/admin/security/summary",
     "/v1/admin/audit",
+    "/v1/admin/audit/verify",
 })
 """The application routes a gateway answers to (``X-Evokai-Application`` naming it), besides every
 ``/v1/admin/policy/...`` route: its policy, its versions and tests, its events and its audit log."""
@@ -309,13 +314,19 @@ async def session(request: Request) -> SessionPrincipal:
     Raises:
         Unauthorized: No token.
         AppError: More than ``SESSION_REQUESTS_PER_MINUTE`` requests with this token (429).
-        Forbidden: Origin not allowed for this application.
+        Forbidden: Origin not allowed for this application, or a shared page's session on a route
+            it has no use for.
     """
     token = bearer(request.headers.get("authorization"))
     if not token:
         raise Unauthorized()
     auth = services(request).auth
     principal = await auth.session(token)
+    if principal.claims.page:
+        base = services(request).settings.base_path
+        shared_pages.check_route(principal.claims, request.method, route_of(request, base))
+        here = request.client.host if request.client else None
+        principal = replace(principal, address=here)
     if not await auth.count(f"token:{principal.claims.token_id}", SESSION_REQUESTS_PER_MINUTE, 60):
         raise AppError("Too many requests. Try again in a minute.", code="rate_limited", status=429)
     origin = request.headers.get("origin")

@@ -15,6 +15,7 @@ import {
 } from '../core/http'
 import type {
   AttachmentRef,
+  CallApproval,
   ChatMode,
   ClientToolEvent,
   ToolPart,
@@ -39,9 +40,12 @@ import type {
   MemoryList,
   MemoryState,
   SessionInfo,
+  SourceCheck,
+  SourceCheckEvent,
   SpeechChoice,
   VoiceEngineKind,
 } from '../core/types'
+import { bindForm, fillForm, formValues, type FormState, type FormValue, type FormWrite, type PageForm } from './form'
 import { readSse } from './sse'
 import { localePack, type LocaleCode, type LocalePack } from '../locales'
 import {
@@ -53,6 +57,9 @@ import {
   type SpeechStreamEvent,
 } from './speech-server'
 import { localId, seen, SessionStore, type SessionState } from './store'
+
+/** Most times the outcome of a source check is asked for (each request waits for it, up to 25 seconds). */
+const CHECK_ASKS = 4
 
 /** Runs a custom client tool: gets the call's arguments (and the event); its return value is the result. */
 export type ClientToolHandler = (args: Record<string, unknown>, event: ClientToolEvent) => unknown
@@ -106,6 +113,11 @@ export interface EvokaiSessionOptions {
    * always stops its answer. `stop()` and `abort()` stop it either way.
    */
   resumable?: boolean
+  /**
+   * While a call of the conversation waits for a manager, its state is asked this often (ms; default 15000, 0: never)
+   * when the page is visible: the decision is taken elsewhere, so no turn brings it.
+   */
+  approvalsEveryMs?: number
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
   voiceEngine?: VoiceEngineKind
   /** Language of the client's own rules and texts (speech rules, voice, syllables); default `en`. */
@@ -122,6 +134,11 @@ export interface ChatInput {
   endOfSpeechAt?: number
   /** Show the text as an answer to a question (chips). */
   answer?: boolean
+  /**
+   * The text comes from something the person pressed or filled in (a component, a suggestion): the agent chose its words,
+   * so it never answers a confirmation, in voice mode either, where a spoken «yes» does.
+   */
+  pressed?: boolean
   /**
    * Rewrite the last question with `text`: it and everything after it are replaced (see `EvokaiSession.rewrite`). With
    * external storage, `onMessages` gets `done.replacedFrom`: drop your history from that index before appending.
@@ -145,6 +162,8 @@ const REFRESH_MARGIN_S = 30
 export const FILE_LINK_MARGIN_S = 15
 /** A turn's stream silent this long (no event, no ping) is checked by replay (`streamIdleMs`). */
 export const STREAM_IDLE_MS = 45_000
+/** How often the state of a call that waits for a manager is asked (`approvalsEveryMs`). */
+export const APPROVALS_EVERY_MS = 15_000
 
 /**
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
@@ -166,9 +185,16 @@ export class EvokaiSession {
   private readonly tools = new Map<string, ClientToolHandler>()
   private readonly renderers = new Map<string, (part: ToolPart) => void>()
   private readonly controllers = new Set<AbortController>()
+  private readonly watchers = new Set<(body: Record<string, unknown>) => void>()
+  private form: PageForm | null = null
+  /** What `setForm` was given (`form` is what was made of it). */
+  private formGiven: PageForm | HTMLFormElement | null = null
+  /** What the agent last read of each form, by its id: a field the person changed since is theirs. */
+  private readonly told = new Map<string, Record<string, FormValue>>()
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
+  private disposed = false
   /** Turns `stop` takes care of. */
   private readonly cancelled = new Set<string>()
   /** The freshest link of each made file this session asked for (`fileLink`). */
@@ -192,6 +218,7 @@ export class EvokaiSession {
       if (st.messages !== messages) {
         messages = st.messages
         if (this.previews.size) this.revokePreviews(st.messages)
+        this.watchApprovals()
       }
       if (st.phase !== phase) {
         const previous = phase
@@ -248,6 +275,22 @@ export class EvokaiSession {
     this.renderEvent(event)
     if (event.type === 'client_tool') void this.runTool(event)
     if (event.type === 'done' && event.messages?.length) this.opts.onMessages?.(event.messages, event)
+    if (event.type === 'done' && event.sourceCheck === 'pending' && event.turnId) void this.sourceCheck(event.turnId)
+  }
+
+  /** Fetch whether what was read supports a turn's answer, once it is known. Without an outcome nothing is marked. */
+  private async sourceCheck(turnId: string): Promise<void> {
+    try {
+      for (let i = 0; i < CHECK_ASKS && !this.disposed; i++) {
+        const r = await this.call<SourceCheck>('/v1/session/turns/' + encodeURIComponent(turnId) + '/source-check')
+        if (r.status === 'pending') continue
+        // The answer may be gone meanwhile (another conversation, a rewrite): the outcome is for that one only.
+        if (this.state.messages.some((m) => m.role === 'assistant' && m.turnId === turnId)) this.ingest({ type: 'source_check', ...r, turnId } as SourceCheckEvent)
+        return
+      }
+    } catch {
+      // Not known: the answer stays as it is, without marks.
+    }
   }
 
   /** Revoke the preview URLs no message shows any more (a reload, a new conversation, a refused rewrite). */
@@ -258,6 +301,12 @@ export class EvokaiSession {
       this.previews.delete(url)
       URL.revokeObjectURL(url)
     }
+  }
+
+  /** Watch the body of each message as it is sent (never the token): for tools of the page's own developers. */
+  onRequest(fn: (body: Record<string, unknown>) => void): () => void {
+    this.watchers.add(fn)
+    return () => this.watchers.delete(fn)
   }
 
   private emit(event: SessionEvent): void {
@@ -370,6 +419,36 @@ export class EvokaiSession {
     return c
   }
 
+  /**
+   * The calls of this conversation that a rule sent to a manager, as they are now (also updates their cards). Asked by
+   * itself while one is pending (`approvalsEveryMs`).
+   */
+  async approvals(): Promise<CallApproval[]> {
+    const { items } = await this.call<{ items: CallApproval[] }>('/v1/session/approvals')
+    this.store.dispatch({ type: 'approvals', items })
+    return items
+  }
+
+  private approvalsTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Ask again after a while as long as a call waits for somebody else. */
+  private watchApprovals(): void {
+    const every = this.opts.approvalsEveryMs ?? APPROVALS_EVERY_MS
+    if (this.approvalsTimer !== null || this.disposed || every <= 0) return
+    const waits = this.state.messages.some((m) =>
+      m.parts.some((p) => p.kind === 'approval' && (p.approval.status === 'pending' || p.approval.status === 'running')),
+    )
+    if (!waits) return
+    this.approvalsTimer = setTimeout(() => {
+      this.approvalsTimer = null
+      const hidden = (globalThis as { document?: Document }).document?.visibilityState === 'hidden'
+      // A failure (offline, an expired token) is not the conversation's: it is asked again later.
+      const asked = hidden || this.state.busy ? Promise.resolve() : this.approvals().catch(() => undefined)
+      void asked.then(() => this.watchApprovals())
+    }, every)
+    ;(this.approvalsTimer as { unref?: () => void }).unref?.()
+  }
+
   /** Events with seq > after, in order (replay). */
   async events(after = this.state.lastSeq): Promise<EvokaiEvent[]> {
     const r = await this.call<{ events: EvokaiEvent[] }>('/v1/session/events', { query: { after } })
@@ -433,7 +512,10 @@ export class EvokaiSession {
       // The service runs its own copy of the question again.
     } else if (input.confirm) body.confirm = input.confirm
     else if (text !== undefined) body.text = text
+    if (input.pressed && body.text !== undefined) body.pressed = true
     if (page) body.page = page
+    const form = this.formState()
+    if (form) body.form = form
     if (history) body.history = history
     if (input.endOfSpeechAt) body.endOfSpeechAt = input.endOfSpeechAt
     const resumable = body.mode === 'text' && this.opts.resumable !== false
@@ -445,6 +527,7 @@ export class EvokaiSession {
     }
     if (rewrite && !input.regenerate) body.rewrite = editing?.messageId ? { messageId: editing.messageId } : {}
     const path = input.regenerate ? '/v1/session/regenerate' : '/v1/session/chat'
+    for (const fn of this.watchers) fn(body)
 
     const ctrl = new AbortController()
     this.controllers.add(ctrl)
@@ -697,7 +780,10 @@ export class EvokaiSession {
     return this.chat({ ...opts, text, rewrite: true, regenerate: true })
   }
 
-  /** Approve or reject an open confirmation. */
+  /**
+   * Approve or reject an open confirmation. With the `approvalId` of a call sent to a manager: run it once it is
+   * approved, or give the request up.
+   */
   confirm(actionId: string, approve: boolean, opts: Omit<ChatInput, 'confirm' | 'text'> = {}): Promise<DoneEvent | null> {
     return this.chat({ ...opts, confirm: { actionId, approve } })
   }
@@ -706,6 +792,35 @@ export class EvokaiSession {
   answer(askId: string, labels: string[], opts: Omit<ChatInput, 'confirm' | 'text'> = {}): Promise<DoneEvent | null> {
     this.store.dispatch({ type: 'answered', askId, labels })
     return this.chat({ ...opts, text: labels.join(', '), answer: true })
+  }
+
+  // ── the page's form ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The form of the page the agent can help fill in (its `client_tools.forms`), sent with each message from now on; null
+   * for none. A `<form>` is bound as `bindForm` does; any other form gives a `PageForm`. What the agent proposes is
+   * written where the person is not typing and has not changed the field since; submitting stays the person's. The same
+   * form given again changes nothing, so it can be given at each render.
+   */
+  setForm(form: PageForm | HTMLFormElement | null): void {
+    if (form === this.formGiven) return
+    this.form?.unbind?.()
+    this.formGiven = form
+    this.form = form && ('nodeType' in form ? bindForm(form) : form)
+  }
+
+  private formState(): FormState | null {
+    const now = this.form?.read() ?? null
+    if (now) this.told.set(now.id ?? '', formValues(now))
+    return now
+  }
+
+  private async fill(values: Record<string, FormValue>): Promise<FormWrite> {
+    if (!this.form) throw new Error('No form is open on the page.')
+    const id = this.form.read()?.id ?? ''
+    const r = await fillForm(this.form, values, this.told.get(id) ?? {})
+    this.told.set(id, r.values)
+    return r
   }
 
   // ── client tools ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -725,7 +840,7 @@ export class EvokaiSession {
   /**
    * Draw a tool's activity with your own UI code: `render` gets a `ToolPart` each time the tool starts and ends (and
    * a client tool's result once your handler answered). Server and MCP tools give their name and status only; use
-   * `ui_chart` and `ui_diagram` for the visuals. Returns an unregister function.
+   * `ui_chart` and `ui_diagram` for the visuals, `component_<name>` for a component of the answer. Returns an unregister function.
    */
   renderTool(name: string, render: (part: ToolPart) => void): () => void {
     this.renderers.set(name, render)
@@ -751,6 +866,7 @@ export class EvokaiSession {
     else if (e.type === 'client_tool') this.render({ name: e.name, status: e.wait ? 'start' : 'done', callId: e.callId, args: e.args })
     else if (e.type === 'chart') this.render({ name: 'ui_chart', status: 'done', result: e.chart })
     else if (e.type === 'diagram') this.render({ name: 'ui_diagram', status: 'done', result: e.diagram })
+    else if (e.type === 'component') this.render({ name: `component_${e.component}`, status: 'done', callId: e.id, result: e.props, ...(e.load ? { load: e.load } : {}) })
   }
 
   /** Answer a waiting client tool call yourself (when you listen to `client_tool` events instead of `handleTool`). */
@@ -759,9 +875,12 @@ export class EvokaiSession {
   }
 
   private async runTool(event: ClientToolEvent): Promise<void> {
-    const fn = this.tools.get(event.name)
+    const listened = this.listenerCount('client_tool') > 0
+    const fill: ClientToolHandler | undefined =
+      event.name === 'ui_form' && (this.form || !listened) ? (args) => this.fill((args.values ?? {}) as Record<string, FormValue>) : undefined
+    const fn = this.tools.get(event.name) ?? fill
     if (!fn) {
-      if (event.wait && this.listenerCount('client_tool') === 0) {
+      if (event.wait && !listened) {
         await this.toolResult(event.callId, { error: `No handler for ${event.name} in this client.` }).catch(() => undefined)
       }
       return
@@ -782,6 +901,18 @@ export class EvokaiSession {
 
   private listenerCount(type: string): number {
     return this.listeners.get(type)?.size ?? 0
+  }
+
+  /**
+   * Up to three short questions to go on with after an answer whose `done` has `followUps` (an agent with `follow_ups`):
+   * one small model call on the service, made once per answer. They go in the state (`followUps`) until the next message;
+   * `<evokai-chat>` asks for them by itself. An empty list when there is nothing to suggest.
+   */
+  async followUps(turnId: string): Promise<string[]> {
+    const history = await this.opts.getHistory?.()
+    const r = await this.call<{ items: string[] }>('/v1/session/follow-ups', { method: 'POST', body: { turnId, ...(history ? { history } : {}) } })
+    this.store.dispatch({ type: 'followUps', turnId, items: r.items })
+    return r.items
   }
 
   /** Thumbs up (1), down (-1) or none (null) on a stored assistant message. */
@@ -895,8 +1026,12 @@ export class EvokaiSession {
 
   /** Abort streams and drop listeners. */
   dispose(): void {
+    this.disposed = true
     this.abort()
+    if (this.approvalsTimer !== null) clearTimeout(this.approvalsTimer)
+    this.approvalsTimer = null
     this.listeners.clear()
+    this.form?.unbind?.()
   }
 
   /** Absolute URL of a service path (used by transports). */

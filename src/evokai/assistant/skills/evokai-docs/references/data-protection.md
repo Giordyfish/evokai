@@ -179,6 +179,73 @@ The older `residency` declaration (`model_regions`, `models`) keeps working besi
 why not (`reasons`: dimension and `outside`, `unknown`, `training` or `retained`). The console shows it on the Privacy
 page; the GDPR pack (section 2) states the profile and each processor's residency, jurisdiction and terms as known.
 
+### Rules on models
+
+The profile says which models an application may use at all. An application's **rules on models** say which of them may
+receive what a request holds: *personal data only to our own models*, *nothing with a password to anyone*. There are none
+at first, and without them nothing is read and nothing changes.
+
+They are an ordered list, on the console's *Permissions* page, at `PUT /v1/admin/model-rules` or as `model_rules` under
+`application` in the config file. The first rule that fits decides. A rule fits when every condition it sets holds:
+
+| Condition | Holds when |
+|---|---|
+| `data` | what is sent holds one of these: `personal` (any personal data), `secrets` (passwords and access keys), `unread` (images, files, voices or anything Evokai cannot read), or one type (`iban`, `health_card`...) |
+| `models` | it is on its way to one of these (`bedrock:*`, `claude-opus-*`) |
+| `over_chars` | its texts are longer than this, all together |
+
+Then: `only` (just the models and services in `to` may receive it), `refuse` (none may) or `pass` (it goes, and the rules
+below are not read).
+
+```yaml
+model_rules:
+  - name: Personal data stays here
+    when: {data: [personal, unread]}
+    then: only
+    to: ["ollama:*", "tts:piper"]
+```
+
+**The agent's chain goes on with the models a rule allows.** A model that may not receive the content is passed over, like
+one that does not answer, and the next is checked in its turn. When none is left the turn ends with the error `model_rule`
+and a message in the person's language; a run and the workers' route answer 403 `model_rule`.
+
+**Everything that is sent is read**, right before it leaves and every time: the whole conversation, the instructions, the
+descriptions of the tools, their answers, attachments, memories, passages of documents, the summary of a compaction. It is
+read as the model would get it, so what the guard has already replaced with a placeholder is no longer personal data. A
+retry, a fallback and a resumed turn are read again, for the model really asked.
+
+| Where | When a rule says no |
+|---|---|
+| Turns, runs, subagents, capabilities with a model of their own, workers | the next model of the chain; none left: refused (a subagent's caller is told, and goes on) |
+| The summary of a compaction, the episodes of the memory | not written; the conversation stays as it is |
+| Embeddings | a document fails with the reason; a question is searched by its words only, or refused if the base has no search by words |
+| The reranker, text recognition of scans | the order stays as found; the document fails with the reason |
+| Judges of the evals and of the red team | the check is skipped, with the reason |
+| Guard classifiers | as when they do not answer: `classifier_unavailable`, then what `classifier_on_error` says |
+| Server voices and recognition | 403 `model_rule`; in a voice session the sentence stays in writing |
+
+Services are named by their id in the [provider catalog](#the-provider-catalog): `tts:elevenlabs`, `stt:azure`,
+`azure-prompt-shields`. An `only` rule leaves out the ones it does not name, voices, embedding models and classifiers
+included.
+
+- **What runs inside Evokai receives everything**: Prompt Guard, Kokoro and Whisper in this process. Nothing leaves, and the
+  profile above treats them the same way (`in_process` in the catalog). A model with an address is read by the rules even
+  when it is on your own network: name it in `to`.
+- **When the rules cannot be read, nothing goes**: a rule written by a newer version, or a check that fails, refuses every
+  model.
+- **What Evokai cannot see.** A provider's router that chooses the model by itself (`openrouter:openrouter/auto`, Azure's
+  model router) is known by the name you wrote: do not name one in `to`. A model's own encrypted reasoning goes back only to
+  the provider that wrote it and is not counted as `unread`. Voices and recognition of the browser do not pass through the
+  server.
+- No detector finds everything: a rule on data lowers a risk and does not remove it.
+
+A refusal is a security event of the control `models.rules`, with the rule, the model and how many values of each type were
+found, never the text. *Try a text* on the console (`POST /v1/admin/model-rules/try`) shows what the rules on screen would do:
+it calls no model and keeps nothing.
+
+A gateway has rules of its own, which can also send a request to another model: see
+[rules on models](gateway.md#rules-on-models).
+
 ### The system policy's profile
 
 The deployment's [system policy](security.md#the-system-policy) may set a profile too. It holds **as well as** each

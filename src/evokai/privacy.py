@@ -244,6 +244,36 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             .scalars()
             .all()
         )
+        answer_checks = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.AnswerCheck)
+                    .where(
+                        m.AnswerCheck.application_id == who.application_id,
+                        m.AnswerCheck.subject == who.subject,
+                    )
+                    .order_by(m.AnswerCheck.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        unanswered = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.UnansweredQuestion)
+                    .where(
+                        m.UnansweredQuestion.application_id == who.application_id,
+                        m.UnansweredQuestion.subject == who.subject,
+                    )
+                    .order_by(m.UnansweredQuestion.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
         # Kept about the person by reviewers, channels and confirmations: erased with them, so
         # exported too (the reviewer's own name is a third party's data and stays out).
         review_notes = list(
@@ -286,6 +316,37 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
                         m.PendingAction.subject == who.subject,
                     )
                     .order_by(m.PendingAction.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        asked = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.WorkflowApproval)
+                    .where(
+                        m.WorkflowApproval.application_id == who.application_id,
+                        m.WorkflowApproval.subject == who.subject,
+                        m.WorkflowApproval.kind == "tool",
+                    )
+                    .order_by(m.WorkflowApproval.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        moved = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.CallAmount)
+                    .where(
+                        m.CallAmount.application_id == who.application_id,
+                        m.CallAmount.subject == who.subject,
+                    )
+                    .order_by(m.CallAmount.at)
                 )
             )
             .scalars()
@@ -471,6 +532,29 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             }
             for x in review_notes
         ],
+        "answerChecks": [
+            {
+                "conversationId": x.session_id,
+                "turnId": x.id,
+                "status": x.status,
+                "claims": x.claims,
+                "supported": x.supported,
+                "unsupported": x.unsupported,
+                "sentences": x.items or [],
+                "createdAt": _iso(x.created_at),
+            }
+            for x in answer_checks
+        ],
+        "unansweredQuestions": [
+            {
+                "conversationId": x.session_id,
+                "turnId": x.id,
+                "question": x.question,
+                "signals": x.signals or [],
+                "createdAt": _iso(x.created_at),
+            }
+            for x in unanswered
+        ],
         "channelThreads": [
             {
                 "channel": x.channel_id,
@@ -491,6 +575,30 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
                 "createdAt": _iso(x.created_at),
             }
             for x in pending
+        ],
+        "callApprovals": [
+            {
+                "agent": x.workflow_name,
+                "tool": x.tool,
+                "call": (x.summary or [""])[0],
+                "fields": (x.details or {}).get("fields") or [],
+                "status": x.status,
+                "outcome": x.outcome,
+                "comment": x.comment,
+                "createdAt": _iso(x.created_at),
+                "decidedAt": _iso(x.decided_at),
+            }
+            for x in asked
+        ],
+        "limitedCalls": [
+            {
+                "tool": x.tool,
+                "argument": x.argument,
+                "value": x.amount,
+                "currency": x.currency or None,
+                "at": _iso(x.at),
+            }
+            for x in moved
         ],
         "connections": [
             {
@@ -621,6 +729,19 @@ async def erase_subject(
             )
         )
         await s.execute(
+            sa.delete(m.WorkflowApproval).where(
+                m.WorkflowApproval.application_id == who.application_id,
+                m.WorkflowApproval.subject == who.subject,
+                m.WorkflowApproval.kind == "tool",
+            )
+        )
+        await s.execute(
+            sa.delete(m.CallAmount).where(
+                m.CallAmount.application_id == who.application_id,
+                m.CallAmount.subject == who.subject,
+            )
+        )
+        await s.execute(
             sa.delete(m.PendingAction).where(
                 m.PendingAction.application_id == who.application_id,
                 m.PendingAction.subject == who.subject,
@@ -639,6 +760,20 @@ async def erase_subject(
             )
         )
         out["reviewNotes"] = int(getattr(r, "rowcount", 0) or 0)
+        r = await s.execute(
+            sa.delete(m.AnswerCheck).where(
+                m.AnswerCheck.application_id == who.application_id,
+                m.AnswerCheck.subject == who.subject,
+            )
+        )
+        out["answerChecks"] = int(getattr(r, "rowcount", 0) or 0)
+        r = await s.execute(
+            sa.delete(m.UnansweredQuestion).where(
+                m.UnansweredQuestion.application_id == who.application_id,
+                m.UnansweredQuestion.subject == who.subject,
+            )
+        )
+        out["unansweredQuestions"] = int(getattr(r, "rowcount", 0) or 0)
         out["workflowRuns"] = await store.workflows.forget_subject(
             s, who.application_id, who.subject
         )

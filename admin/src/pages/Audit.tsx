@@ -4,14 +4,14 @@
  */
 import { useState } from 'preact/hooks'
 
-import type { AuditEntry, AuditQuery, ConsoleApplication } from '@client/core/types'
+import type { AuditCheck, AuditEntry, AuditQuery, ConsoleApplication } from '@client/core/types'
 import { describe, forApp, root } from '../api'
 import { ago, csv, dateTime, download } from '../format'
 import { Empty, toast } from '../magic'
 import { setTitle, useLoad } from '../state'
 import { Btn, Hero, Panel, Tag, type Tone } from '../ui'
 import { Loads } from './common'
-import { t, type TextKey } from '../i18n'
+import { num, t, type TextKey } from '../i18n'
 
 const ACTIONS: Array<[string, TextKey]> = [
   ['', 'audit.f.all'],
@@ -80,6 +80,68 @@ function Change({ e }: { e: AuditEntry }) {
   )
 }
 
+type Checked = AuditCheck & { application?: string | null }
+
+/** The check of the hash chain: whether an entry was changed or removed outside Evokai, and where. */
+function Integrity({ app }: { app: ConsoleApplication | null }) {
+  const [items, setItems] = useState<Checked[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const check = async () => {
+    setBusy(true)
+    try {
+      setItems(app ? [await forApp(app.id).admin.verifyAudit()] : (await root.deployment.verifyAudit()).items)
+    } catch (err) {
+      toast(t('aud.v.failed'), describe(err), null)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Panel
+      title={t('aud.v.title')}
+      actions={
+        <Btn sm busy={busy ? t('aud.v.checking') : false} onClick={() => void check()}>
+          {t('aud.v.check')}
+        </Btn>
+      }
+    >
+      <p class="hint">{t('aud.v.sub')}</p>
+      <div aria-live="polite">
+        {items?.map((r) => (
+          <div key={r.chain} style="border-top:1px solid var(--hair);padding:10px 0">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <Tag tone={r.ok ? 'ok' : 'bad'} dot>
+                {t(r.ok ? 'aud.v.ok' : 'aud.v.broken')}
+              </Tag>
+              {app ? null : <b>{r.chain === 'deployment' ? t('aud.v.deployment') : (r.application ?? r.chain)}</b>}
+              <span class="s">
+                {t('aud.v.counts', { checked: num(r.checked), before: num(r.beforeChain), erased: num(r.erased) })}
+              </span>
+            </div>
+            {r.problems.length ? (
+              <ul>
+                {r.problems.map((p, i) => (
+                  <li key={i}>
+                    {t(`aud.p.${p.kind}`)}
+                    {p.seq != null ? ` (${t('aud.v.entry', { n: num(p.seq) })})` : ''}
+                    {p.id ? <span class="mono s"> {p.id}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {r.head ? (
+              <div class="s" style="overflow-wrap:anywhere">
+                {t('aud.v.head')} <span class="mono">{r.head}</span>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {items?.some((r) => r.head) ? <p class="hint">{t('aud.v.headHint')}</p> : null}
+    </Panel>
+  )
+}
+
 /** The log with filters; `app` null shows the whole deployment (owners only). */
 export function AuditLog({ app, filename }: { app: ConsoleApplication | null; filename: string }) {
   const [q, setQ] = useState<AuditQuery>({})
@@ -104,6 +166,8 @@ export function AuditLog({ app, filename }: { app: ConsoleApplication | null; fi
     }
   }
   return (
+    <>
+    <Integrity app={app} />
     <Panel
       title={t('audit.changes')}
       cls="flat"
@@ -179,6 +243,7 @@ export function AuditLog({ app, filename }: { app: ConsoleApplication | null; fi
         }}
       </Loads>
     </Panel>
+    </>
   )
 }
 

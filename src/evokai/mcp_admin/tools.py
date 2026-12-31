@@ -57,6 +57,9 @@ APPLICATION_FIELDS = (
     "redteam_gate",
     "redteam_min_score",
     "redteam_on_save",
+    "unanswered_questions",
+    "improvements",
+    "promote_min_pass_rate",
     "cost_alert_thresholds",
 )
 """Application settings a tool may change. Not here: credentials and webhook secrets, the webhook
@@ -169,6 +172,7 @@ ADMIN_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("PATCH", "/v1/admin/grants", "change_grants"),
     ToolSpec("GET", "/v1/admin/security", "get_security_policy"),
     ToolSpec("GET", "/v1/admin/ask-rules", "get_ask_rules"),
+    ToolSpec("GET", "/v1/admin/model-rules", "get_model_rules"),
     # Traces and conversations: lists, never contents.
     ToolSpec("GET", "/v1/admin/traces", "list_traces"),
     ToolSpec("GET", "/v1/admin/conversations", "list_conversations"),

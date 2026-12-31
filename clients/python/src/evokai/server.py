@@ -7,7 +7,7 @@ convert them to shares (:func:`evokai.to_usage_shares`) before anything reaches 
 from __future__ import annotations
 
 import builtins
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from types import TracebackType
 from typing import Any, Literal, TypeVar
@@ -30,6 +30,7 @@ from evokai.models import (
     AppPatch,
     AskRule,
     AskRulesView,
+    AuditCheck,
     BugReport,
     ClientToolDef,
     CompliancePack,
@@ -52,10 +53,16 @@ from evokai.models import (
     ModuleChoice,
     NewKey,
     PromptVersion,
+    RuleSet,
+    RuleSetApplied,
+    RuleSetPreview,
     RunAttachment,
     RunMessage,
     RunRequest,
     RunResult,
+    SecurityAlertPlace,
+    SecurityAlertSettings,
+    SecurityAlertsView,
     SecurityEventPage,
     SecurityPolicy,
     SecuritySummary,
@@ -68,6 +75,8 @@ from evokai.models import (
     SubjectExport,
     SubjectLimits,
     TokenRequest,
+    ToolVersionRef,
+    ToolVersions,
     UsageReport,
     UsageSummary,
     VoiceBody,
@@ -95,6 +104,7 @@ def _run_request(
     store: bool | None,
     groups: Sequence[str] | None = None,
     client_tools: Sequence[ClientToolDef | Obj] | None = None,
+    environment: str | None = None,
 ) -> RunRequest:
     data: dict[str, Any] = {"input": input if isinstance(input, str) else list(input)}
     if subject is not None:
@@ -109,6 +119,8 @@ def _run_request(
         data["groups"] = list(groups)
     if client_tools is not None:
         data["client_tools"] = list(client_tools)
+    if environment is not None:
+        data["environment"] = environment
     return RunRequest.model_validate(data)
 
 
@@ -201,10 +213,13 @@ class EvokaiServer:
         consent: Consent | Obj | None = None,
         exit_code: str | None = None,
         groups: Sequence[str] | None = None,
+        email: str | None = None,
         memory_consent: bool | None = None,
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token for the browser (it creates the conversation).
 
@@ -223,6 +238,8 @@ class EvokaiServer:
             consent: The consent the user gave (version, accepted_at, notice_hash).
             exit_code: Kiosk sessions: a code that closes the session.
             groups: The subject's groups, for knowledge bases restricted to some groups.
+            email: The person's address, kept only as a keyed hash: it tells that whoever approves
+                a request is not the person who made it.
             memory_consent: The person's answer to long-term memory, when the application asked it
                 in its own interface (``memory_mode: ask``); False deletes what was remembered.
             modules: Prompt modules of the agent to switch on or off and fill, by name
@@ -231,6 +248,9 @@ class EvokaiServer:
             locale: The session's language, a BCP 47 tag with a shipped pack (``it-IT``).
             client_tools: Custom client tools of this session (``docs/client-tools.md``), granted
                 by ``client:session``; on a continued conversation a list replaces the earlier one.
+            developer: The chat may show its developer panel to this person.
+            environment: ``test`` to answer with the version the agent has in test (default
+                ``production``, or the conversation's own).
 
         Returns:
             The token, its expiry, the conversation, the voice engine, the storage mode, the usage
@@ -252,10 +272,13 @@ class EvokaiServer:
                 "consent": consent,
                 "exit_code": exit_code,
                 "groups": list(groups) if groups is not None else None,
+                "email": email,
                 "memory_consent": memory_consent,
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
+                "environment": environment,
             },
         )
         return self._send(calls.mint(req))
@@ -271,6 +294,7 @@ class EvokaiServer:
         store: bool | None = None,
         groups: Sequence[str] | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> RunResult:
         """Run an agent that allows the ``server`` channel and wait for its answer.
 
@@ -284,6 +308,8 @@ class EvokaiServer:
             groups: The subject's groups, for knowledge bases restricted to some groups.
             client_tools: Custom client tools of this run (none may wait): their calls come back
                 in ``client_tool_calls``.
+            environment: ``test`` to run the version the agent has in test (default
+                ``production``).
 
         Returns:
             The output (JSON when the agent has an ``output_schema``, else text), the model and
@@ -291,7 +317,10 @@ class EvokaiServer:
         """
         return self._send(
             calls.run(
-                agent, _run_request(input, subject, tags, attachments, store, groups, client_tools)
+                agent,
+                _run_request(
+                    input, subject, tags, attachments, store, groups, client_tools, environment
+                ),
             )
         )
 
@@ -304,6 +333,7 @@ class EvokaiServer:
         subject: str | None = None,
         tag: str | None = None,
         agent: str | None = None,
+        environment: Literal["production", "test", "all"] | None = None,
     ) -> UsageReport:
         """Usage of the application in a period (default: this month), with amounts.
 
@@ -314,11 +344,12 @@ class EvokaiServer:
             subject: Only this subject.
             tag: Only sessions with this tag.
             agent: Only this agent.
+            environment: ``test`` or ``all`` (default ``production``; the caps count both).
 
         Returns:
             The rows and the application's caps and spend (server to server only).
         """
-        return self._send(calls.usage(from_, to, group_by, subject, tag, agent))
+        return self._send(calls.usage(from_, to, group_by, subject, tag, agent, environment))
 
     def agents(self) -> builtins.list[AgentSummary]:
         """The application's active agents."""
@@ -437,6 +468,7 @@ class Admin:
         self.keys = AdminKeys(server)
         self.grants = AdminGrants(server)
         self.ask_rules = AdminAskRules(server)
+        self.rule_sets = AdminRuleSets(server)
         self.agents = AdminAgents(server)
         self.mcp_servers = AdminMcpServers(server)
         self.skills = AdminSkills(server)
@@ -471,6 +503,17 @@ class Admin:
     ) -> UsageSummary:
         """Turns, fallback answers, time to the first word, subjects and tags of a period."""
         return self._s._send(calls.usage_summary(from_, to, tag, agent))
+
+    def verify_audit(self, *, expect: str | None = None) -> AuditCheck:
+        """Check the hash chain of the application's audit log.
+
+        Args:
+            expect: A ``head`` noted at an earlier check: a log put back to before it is found.
+
+        Returns:
+            Whether it holds, and every problem found.
+        """
+        return self._s._send(calls.audit_verify(expect))
 
     def export(self) -> ExportedConfig:
         """The application as a config file (secrets left out)."""
@@ -539,6 +582,25 @@ class AdminAskRules:
         return self._s._send(calls.ask_rules_put(rules))
 
 
+class AdminRuleSets:
+    """Ready-made rules for customer care, sales and HR: they only add to what is there."""
+
+    def __init__(self, server: EvokaiServer) -> None:
+        self._s = server
+
+    def list(self) -> builtins.list[RuleSet]:
+        """The sets, and what each needs filled in."""
+        return self._s._send(calls.rule_sets_list())
+
+    def preview(self, set_id: str, values: Mapping[str, str] | None = None) -> RuleSetPreview:
+        """What a set would change, without changing anything."""
+        return self._s._send(calls.rule_sets_preview(set_id, values))
+
+    def apply(self, preview: RuleSetPreview, *, force: bool = False) -> RuleSetApplied:
+        """Apply what was previewed (409 ``changed`` when something changed since)."""
+        return self._s._send(calls.rule_sets_apply(preview, force))
+
+
 class AdminGrants:
     """What the application may use."""
 
@@ -602,6 +664,20 @@ class AdminMcpServers:
     def test(self, name: str, credential: str | None = None) -> McpTestResult:
         """Connect and list its tools (``credential``: a user's token, never stored)."""
         return self._s._send(calls.mcp_test(name, credential))
+
+    def tools(self, ref: str) -> ToolVersions:
+        """The approved versions of its tools and those that wait (``tools.changes``)."""
+        return self._s._send(calls.mcp_tools(ref))
+
+    def approve_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Approve exact versions of its tools, all or none."""
+        self._s._send(calls.mcp_decide_tools(ref, "approve", versions))
+
+    def hold_tools(self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]) -> None:
+        """Take an approval back: the versions wait again."""
+        self._s._send(calls.mcp_decide_tools(ref, "hold", versions))
 
     def connectors(self) -> builtins.list[ConnectorKind]:
         """The ready connectors with their configuration schemas."""
@@ -730,6 +806,18 @@ class AdminSecurity:
     def put(self, policy: SecurityPolicy | Obj) -> SecurityView:
         """Replace the policy (unset fields follow the defaults); effective from the next turn."""
         return self._s._send(calls.security_put(policy))
+
+    def alerts(self) -> SecurityAlertsView:
+        """When events become a message, where it goes, and the last ones."""
+        return self._s._send(calls.security_alerts())
+
+    def put_alerts(self, settings: SecurityAlertSettings | Mapping[str, Any]) -> SecurityAlertsView:
+        """Replace the alert rules and the webhook (without ``secret`` the one there is stays)."""
+        return self._s._send(calls.security_put_alerts(settings))
+
+    def test_alerts(self) -> builtins.list[SecurityAlertPlace]:
+        """Send a test message to every saved destination now."""
+        return self._s._send(calls.security_test_alerts())
 
     def events(
         self,
@@ -887,10 +975,13 @@ class AsyncEvokaiServer:
         consent: Consent | Obj | None = None,
         exit_code: str | None = None,
         groups: Sequence[str] | None = None,
+        email: str | None = None,
         memory_consent: bool | None = None,
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token; see :meth:`EvokaiServer.mint_session_token`.
 
@@ -913,10 +1004,13 @@ class AsyncEvokaiServer:
                 "consent": consent,
                 "exit_code": exit_code,
                 "groups": list(groups) if groups is not None else None,
+                "email": email,
                 "memory_consent": memory_consent,
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
+                "environment": environment,
             },
         )
         return await self._send(calls.mint(req))
@@ -932,13 +1026,16 @@ class AsyncEvokaiServer:
         store: bool | None = None,
         groups: Sequence[str] | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> RunResult:
         """Run a server agent and wait for its answer; see :meth:`EvokaiServer.run`.
 
         Returns:
             The run's answer.
         """
-        req = _run_request(input, subject, tags, attachments, store, groups, client_tools)
+        req = _run_request(
+            input, subject, tags, attachments, store, groups, client_tools, environment
+        )
         return await self._send(calls.run(agent, req))
 
     async def usage(
@@ -950,13 +1047,14 @@ class AsyncEvokaiServer:
         subject: str | None = None,
         tag: str | None = None,
         agent: str | None = None,
+        environment: Literal["production", "test", "all"] | None = None,
     ) -> UsageReport:
         """Usage of the application, with amounts; see :meth:`EvokaiServer.usage`.
 
         Returns:
             The usage report.
         """
-        return await self._send(calls.usage(from_, to, group_by, subject, tag, agent))
+        return await self._send(calls.usage(from_, to, group_by, subject, tag, agent, environment))
 
     async def agents(self) -> builtins.list[AgentSummary]:
         """The application's active agents."""
@@ -1077,6 +1175,7 @@ class AsyncAdmin:
         self.keys = AsyncAdminKeys(server)
         self.grants = AsyncAdminGrants(server)
         self.ask_rules = AsyncAdminAskRules(server)
+        self.rule_sets = AsyncAdminRuleSets(server)
         self.agents = AsyncAdminAgents(server)
         self.mcp_servers = AsyncAdminMcpServers(server)
         self.skills = AsyncAdminSkills(server)
@@ -1111,6 +1210,17 @@ class AsyncAdmin:
     ) -> UsageSummary:
         """Turns, fallback answers, time to the first word, subjects and tags of a period."""
         return await self._s._send(calls.usage_summary(from_, to, tag, agent))
+
+    async def verify_audit(self, *, expect: str | None = None) -> AuditCheck:
+        """Check the hash chain of the application's audit log.
+
+        Args:
+            expect: A ``head`` noted at an earlier check: a log put back to before it is found.
+
+        Returns:
+            Whether it holds, and every problem found.
+        """
+        return await self._s._send(calls.audit_verify(expect))
 
     async def export(self) -> ExportedConfig:
         """The application as a config file (secrets left out)."""
@@ -1179,6 +1289,25 @@ class AsyncAdminAskRules:
         return await self._s._send(calls.ask_rules_put(rules))
 
 
+class AsyncAdminRuleSets:
+    """Ready-made rules for customer care, sales and HR: they only add to what is there."""
+
+    def __init__(self, server: AsyncEvokaiServer) -> None:
+        self._s = server
+
+    async def list(self) -> builtins.list[RuleSet]:
+        """The sets, and what each needs filled in."""
+        return await self._s._send(calls.rule_sets_list())
+
+    async def preview(self, set_id: str, values: Mapping[str, str] | None = None) -> RuleSetPreview:
+        """What a set would change, without changing anything."""
+        return await self._s._send(calls.rule_sets_preview(set_id, values))
+
+    async def apply(self, preview: RuleSetPreview, *, force: bool = False) -> RuleSetApplied:
+        """Apply what was previewed (409 ``changed`` when something changed since)."""
+        return await self._s._send(calls.rule_sets_apply(preview, force))
+
+
 class AsyncAdminGrants:
     """What the application may use."""
 
@@ -1242,6 +1371,22 @@ class AsyncAdminMcpServers:
     async def test(self, name: str, credential: str | None = None) -> McpTestResult:
         """Connect and list its tools (``credential``: a user's token, never stored)."""
         return await self._s._send(calls.mcp_test(name, credential))
+
+    async def tools(self, ref: str) -> ToolVersions:
+        """The approved versions of its tools and those that wait (``tools.changes``)."""
+        return await self._s._send(calls.mcp_tools(ref))
+
+    async def approve_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Approve exact versions of its tools, all or none."""
+        await self._s._send(calls.mcp_decide_tools(ref, "approve", versions))
+
+    async def hold_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Take an approval back: the versions wait again."""
+        await self._s._send(calls.mcp_decide_tools(ref, "hold", versions))
 
     async def connectors(self) -> builtins.list[ConnectorKind]:
         """The ready connectors with their configuration schemas."""
@@ -1370,6 +1515,20 @@ class AsyncAdminSecurity:
     async def put(self, policy: SecurityPolicy | Obj) -> SecurityView:
         """Replace the policy (unset fields follow the defaults); effective from the next turn."""
         return await self._s._send(calls.security_put(policy))
+
+    async def alerts(self) -> SecurityAlertsView:
+        """When events become a message, where it goes, and the last ones."""
+        return await self._s._send(calls.security_alerts())
+
+    async def put_alerts(
+        self, settings: SecurityAlertSettings | Mapping[str, Any]
+    ) -> SecurityAlertsView:
+        """Replace the alert rules and the webhook (without ``secret`` the one there is stays)."""
+        return await self._s._send(calls.security_put_alerts(settings))
+
+    async def test_alerts(self) -> builtins.list[SecurityAlertPlace]:
+        """Send a test message to every saved destination now."""
+        return await self._s._send(calls.security_test_alerts())
 
     async def events(
         self,

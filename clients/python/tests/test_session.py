@@ -126,6 +126,24 @@ def test_chat_body_carries_page_mode_history_and_end_of_speech(router: respx.Moc
     }
 
 
+def test_chat_carries_the_form_of_the_page(router: respx.MockRouter) -> None:
+    response, _ = sse_response(TURN)
+    route = router.post("/v1/session/chat").mock(return_value=response)
+    form = {"id": "visit", "fields": [{"name": "company", "value": "Miralago"}]}
+    with _sync() as s:
+        s.chat("Fill it in", form=form).until_done()
+    sent = sent_json(route)
+    assert sent["form"] == form and "pressed" not in sent
+
+
+def test_a_pressed_message_says_so(router: respx.MockRouter) -> None:
+    response, _ = sse_response(TURN)
+    route = router.post("/v1/session/chat").mock(return_value=response)
+    with _sync() as s:
+        s.chat("Yes", mode="voice", pressed=True).until_done()
+    assert sent_json(route)["pressed"] is True
+
+
 def test_multi_line_data_and_event_name_without_type(router: respx.MockRouter) -> None:
     raw = (
         'event: text\ndata: {"delta": "a",\ndata:  "turnId": "t1", "seq": 1}\n\n'
@@ -504,6 +522,20 @@ def _check_json_routes(routes: dict[str, respx.Route]) -> None:
     assert sent_json(routes["feedback"]) == {"value": -1}
     assert sent_json(routes["exit"]) == {"code": "1234"}
     assert sent_json(routes["bug"]) == {"description": "Stuck", "context": {"page": "/"}}
+
+
+APPROVALS = {"items": [{"approvalId": "p1", "status": "approved", "item": "Refund 1200 EUR"}]}
+
+
+async def test_the_calls_that_wait_for_a_manager(router: respx.MockRouter) -> None:
+    router.get("/v1/session/approvals").mock(
+        side_effect=[httpx.Response(200, json=APPROVALS), httpx.Response(200, json={"items": []})]
+    )
+    with _sync() as s:
+        (one,) = s.approvals()
+        assert (one.approval_id, one.status, one.decided_by) == ("p1", "approved", None)
+    async with _async() as a:
+        assert await a.approvals() == []
 
 
 def test_session_json_calls(router: respx.MockRouter) -> None:

@@ -776,3 +776,133 @@ async def test_a_link_is_worth_nothing_once_the_group_decides_again(shop: Shop) 
     await c.patch(f"{GW}/{shop.gw}", json={"people_decide": []}, headers=OP)
     assert (await c.post(at, data=form, headers=HERE)).status_code == 409
     assert not await shop.env.svc.gateway.choices.every(shop.key_id)
+
+
+# The application's own limits
+
+
+async def _limit(shop: Shop, *rules: dict[str, Any]) -> None:
+    env = shop.env
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={"rules": list(rules)},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_the_applications_amount_limits_hold_for_a_shared_tool(shared: Shop) -> None:
+    over = {"argument": "amount", "op": ">", "value": "100"}
+    await _limit(
+        shared,
+        {"action": "orders_month", "effect": "refuse", "amount": over},
+        {"action": "orders_month", "effect": "ask", "amount": {**over, "value": "50"}},
+        {"action": "stock_*"},
+    )
+    said = await shared.call(READ, {"amount": 101})
+    assert not said.ok and "Do not retry it" in said.text
+    assert not (await shared.call(READ, {"amount": "1.500"})).ok
+    assert shared.calls == []
+    # Over the lower limit it waits for the person, though a tool that reads runs at once.
+    assert "Not done yet" in (await shared.call(READ, {"amount": 60})).text
+    assert (await shared.call(READ, {"amount": 50})).ok
+    assert shared.calls == [("orders_month", {"amount": 50})]
+
+
+async def test_a_yes_does_not_outlive_a_limit_and_a_total_counts_each_person(shared: Shop) -> None:
+    limit = {"argument": "amount", "op": ">", "value": "100", "per": "day"}
+    first = await shared.ask({"amount": 70})
+    second = await shared.ask({"amount": 60})
+    await _limit(shared, {"action": "order_refund", "effect": "refuse", "amount": limit})
+    await shared.sign_in()
+    await shared.answer(first)
+    await shared.answer(second)
+    assert shared.calls == [("order_refund", {"amount": 70})]
+    assert "Do not retry it" in (await shared.mcp().call_tool("check_request", {"id": second})).text
+
+
+async def test_a_limit_for_people_with_a_tag_holds_where_nobody_says_the_tags(shared: Shop) -> None:
+    over = {"argument": "amount", "op": ">", "value": "100"}
+    team = {"action": "orders_month", "tags": ["team:ops"]}
+    await _limit(shared, {**team, "effect": "refuse", "amount": over})
+    assert not (await shared.call(READ, {"amount": 101})).ok and shared.calls == []
+    assert (await shared.call(READ, {"amount": 100})).ok
+    await _limit(shared, {**team, "effect": "refuse"})
+    assert not (await shared.call(READ, {"amount": 1})).ok and len(shared.calls) == 1
+
+
+async def test_a_new_key_does_not_start_a_person_s_total_again(shared: Shop) -> None:
+    limit = {"argument": "amount", "op": ">", "value": "100", "per": "day"}
+    await _limit(shared, {"action": "orders_month", "effect": "refuse", "amount": limit})
+
+    async def key(label: str, email: str | None = None) -> tuple[str, str]:
+        body = {"label": label, **({"email": email} if email else {})}
+        r = await shared.env.client.post(f"{GW}/{shared.gw}/people", json=body, headers=OP)
+        assert r.status_code == 201, r.text
+        return r.json()["key"], r.json()["id"]
+
+    async def spend(key: str, amount: int) -> bool:
+        return (await shared.mcp(key).call_tool(READ, {"amount": amount})).ok
+
+    old, ident = await key("laptop", "mia@acme.example")
+    assert await spend(old, 60)
+    r = await shared.env.client.delete(f"{GW}/{shared.gw}/people/{ident}", headers=OP)
+    assert r.status_code == 200, r.text
+    new, _ = await key("new laptop", "Mia@acme.example")
+    assert not await spend(new, 60)
+    # Asked for by their address, all of it is in their export and goes with them.
+    who = {"email": "mia@acme.example"}
+    c = shared.env.client
+    r = await c.post(f"{GW}/{shared.gw}/privacy/export", json=who, headers=OP)
+    assert [(x["value"], x["tool"]) for x in r.json()["limitedCalls"]] == [("60", "orders_month")]
+    r = await c.post(f"{GW}/{shared.gw}/privacy/erase", json=who, headers=OP)
+    assert r.status_code == 200, r.text
+    async with shared.env.svc.db.read() as s:
+        assert (await s.execute(sa.select(m.CallAmount.id))).first() is None
+    # Without an address nobody knows that two keys are one person's: each has its own total.
+    for one in (shared.key, (await key("somebody"))[0]):
+        assert await spend(one, 60) and not await spend(one, 60)
+    async with shared.env.svc.db.read() as s:
+        rows = (await s.execute(sa.select(m.CallAmount.subject))).scalars().all()
+    assert set(rows) == {f"gateway:{shared.key_id}", *(x for x in rows if "e:" not in x)}
+    assert len(set(rows)) == 2
+
+
+async def test_a_rule_that_needs_a_manager_holds_for_a_shared_tool(shared: Shop) -> None:
+    await _limit(
+        shared,
+        {"action": "orders_month", "effect": "manager", "approvers": {"roles": ["owner"]}},
+    )
+    said = await shared.call(READ, {"order": 1})
+    assert "a manager" in said.text and shared.calls == []
+    rid = request_id(said.text)
+    c = shared.env.client
+    at = f"{GW}/{shared.gw}/data/requests/{rid}/confirm"
+
+    async def press(role: str, name: str) -> httpx.Response:
+        c.cookies.clear()
+        c.cookies.set(
+            "evokai_console", await console(shared.env, {"team": role}, name), path="/agent"
+        )
+        return await c.post(at, headers=CONSOLE)
+
+    r = await press("operator", "op")
+    assert (r.status_code, r.json()["error"]) == (403, "not_approver")
+    # Nothing says who the key's person is: nobody can tell that it is not them.
+    r = await press("owner", "boss")
+    assert (r.status_code, r.json()["error"]) == (403, "requester_unknown")
+
+    async def is_(email: str) -> None:
+        async with shared.env.svc.db.session() as s:
+            await s.execute(
+                sa.update(m.ApiKey).where(m.ApiKey.id == shared.key_id).values(email=email)
+            )
+
+    user = (await shared.env.svc.store.console_users.all())[0]
+    await is_(user.email)
+    r = await press("owner", "boss")
+    assert (r.status_code, r.json()["error"]) == (403, "own_request")
+    await is_("ann@acme.example")
+    r = await press("owner", "boss")
+    assert r.json() == {"state": "done"} and len(shared.calls) == 1
+    assert (await press("owner", "boss")).status_code == 409 and len(shared.calls) == 1

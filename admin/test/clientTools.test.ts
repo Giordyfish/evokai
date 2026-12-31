@@ -1,5 +1,5 @@
 /** The custom client tools editor checks each row with the service's rules before saving. */
-import { blankTool, fromRow, toolProblem, toolProblems, toRow } from '../src/clientTools'
+import { blankTool, fromComponentRow, fromRow, toolProblem, toolProblems, toRow } from '../src/clientTools'
 
 const LIGHT = { name: 'kiosk_light', description: 'Turn the kiosk light on or off.', parameters: '{"type":"object","properties":{"on":{"type":"boolean"}}}', wait: true }
 
@@ -30,5 +30,26 @@ describe('custom client tools', () => {
 
   it('a new row needs a name and a description', () => {
     expect(toolProblem(blankTool(), [])).toBe('ag.customName')
+  })
+})
+
+describe('custom components', () => {
+  it('refuses the name of a component Evokai has, and takes the names tools cannot use', () => {
+    expect(toolProblem({ ...LIGHT, name: 'gantt' }, [], 'component')).toBe('cmp.reserved')
+    expect(toolProblem({ ...LIGHT, name: 'gantt' }, [])).toBeNull()
+    expect(toolProblem({ ...LIGHT, name: 'navigate' }, [], 'component')).toBeNull()
+    expect(toolProblem({ ...LIGHT, name: 'seats' }, ['seats'], 'component')).toBe('cmp.twice')
+  })
+
+  it('has nothing to wait for', () => {
+    expect(fromComponentRow({ ...LIGHT, wait: true })).not.toHaveProperty('wait')
+  })
+
+  it('knows the names of the catalog', () => {
+    const files = import.meta.glob('../../src/evokai/tools/components/catalog.py', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+    const py = Object.values(files)[0]!
+    const names = [...py.matchAll(/Component\(\s*"([a-z_]+)"/g)].map((m) => m[1]!)
+    expect(names.length).toBe(50)
+    for (const name of names) expect(toolProblem({ ...LIGHT, name }, [], 'component'), name).toBe('cmp.reserved')
   })
 })

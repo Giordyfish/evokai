@@ -447,6 +447,7 @@ async def assistant_session(
         conversationId=body.conversationId if body else None,
         locale=body.locale if body else None,
         forwardCredential=credential,
+        email=login.email or None,
         voiceEngine="browser",
         ttlSeconds=svc.settings.session_token_max_ttl,
         tags=["evokai:console"],
@@ -484,14 +485,33 @@ def _notice_key(login: Any) -> str:
     return f"assistant-notice:{identity_of(login)}"[:120]
 
 
+async def _looks(svc: Services, login: Any) -> list[Any]:
+    """The times somebody else looked at what a console user has.
+
+    Returns:
+        Audit entries, newest first.
+    """
+    if not login.user_id or not login.email:
+        return []
+    entries = await svc.store.audit.query(
+        None, everything=True, action=privacy.VIEW, target=login.email, limit=50
+    )
+    return [
+        e
+        for e in entries
+        if (e.after or {}).get("user") == login.user_id and e.actor != login.actor
+    ]
+
+
 @console.get("/assistant/privacy")
 async def assistant_privacy(svc: Svc, a: Admin, request: Request) -> dict[str, Any]:
     """What the console tells a person about the assistant, for the selected application.
 
     The first-use notice (its version and whether this login accepted it), how long conversations
     are kept, the voice in use (``online`` only when the selected application's and the
-    assistant's data protection allow processors outside the EU, else ``device``) and every
-    inspection of this person's conversations: who, when and why.
+    assistant's data protection allow processors outside the EU, else ``device``), every
+    inspection of this person's conversations (who, when and why) and every look at what they
+    have in the console (``kind: access``, without a conversation or a reason).
 
     Returns:
         noticeVersion, accepted, acceptedAt, ttlDays, voice, inspections, unseen.
@@ -517,6 +537,7 @@ async def assistant_privacy(svc: Svc, a: Admin, request: Request) -> dict[str, A
     mine = [e for e in entries if (e.after or {}).get("author") == key]
     inspections = [
         {
+            "kind": "conversation",
             "conversationId": e.target.split()[0].removeprefix("conversation:"),
             "by": e.actor.removeprefix("sso:"),
             "at": _when(e.at).isoformat(),
@@ -524,6 +545,19 @@ async def assistant_privacy(svc: Svc, a: Admin, request: Request) -> dict[str, A
         }
         for e in mine
     ]
+    looks = await _looks(svc, login)
+    inspections += [
+        {
+            "kind": "access",
+            "conversationId": "",
+            "by": e.actor.removeprefix("sso:"),
+            "at": _when(e.at).isoformat(),
+            "reason": "",
+        }
+        for e in looks
+    ]
+    inspections.sort(key=lambda x: x["at"], reverse=True)
+    mine += looks
     # The assistant reads every application the person sees: the online voice only when all of
     # them allow it (and the assistant's own application).
     readable = [selected, *await visible_applications(svc, login)]

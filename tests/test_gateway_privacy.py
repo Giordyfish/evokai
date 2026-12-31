@@ -190,9 +190,11 @@ def test_every_table_the_gateway_erase_touches_is_exported() -> None:
         "ProxyIdentity": "proxyIdentities",
         "DesktopComputer": "computers",
         "DesktopLogin": "computerKeys",
+        "DesktopMcpServer": "mcpServers",
         "DataConnection": "dataConnections",
         "DataToken": "dataConnections",  # hashes of random values: they say nothing by themselves
         "DataRequest": "dataRequests",
+        "CallAmount": "limitedCalls",
     }
     assert touched == set(exported), touched
     out = inspect.getsource(gateway_privacy.export_person)

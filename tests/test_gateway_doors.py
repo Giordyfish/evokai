@@ -124,6 +124,23 @@ async def test_the_gemini_door_serves_only_what_it_reads(gate: Gate) -> None:
     assert not gate.up.calls
 
 
+async def test_the_model_is_told_only_where_the_request_has_a_place_for_it(gate: Gate) -> None:
+    await gate.policy({"modes": {"pii.model": "enforce"}, "gateway": {"action": "mask"}})
+    base = "/agent/gw/google/v1beta/models/g"
+    text = "write to ada" + "@" + "acme-widgets.com"
+
+    async def sent(url: str, **more: Any) -> dict[str, Any]:
+        await _post(gate, url, turns(text, **more))
+        body = json.loads(gate.up.bodies[-1])
+        assert "acme-widgets" not in json.dumps(body)
+        return body
+
+    told = await sent(f"{base}:generateContent")
+    assert "Evokai" in json.dumps(told["systemInstruction"])
+    assert "systemInstruction" not in await sent(f"{base}:generateContent", cachedContent="c/1")
+    assert set(await sent(f"{base}:countTokens")) == {"contents"}
+
+
 async def test_a_token_count_is_not_a_request(gate: Gate) -> None:
     gate.up.headers, gate.up.chunks = JSON, (b'{"totalTokens": 3}',)
     r = await _post(gate, "/agent/gw/google/v1beta/models/g:countTokens", turns("hi"))

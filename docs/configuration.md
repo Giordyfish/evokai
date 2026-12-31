@@ -32,6 +32,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_BOOTSTRAP_APPS` | `[]` | JSON: applications and keys provisioned by infrastructure (schema below) |
 | `EVOKAI_BOOTSTRAP_SERVER_KEY` / `_ADMIN_KEY` | none | Keys registered for the config file's application |
 | `EVOKAI_MODEL_ALLOW` | `["bedrock:eu.*","test:*","function:*"]` | Glob allow-list of `provider:model` (set `["bedrock:eu.*"]` in production) |
+| `EVOKAI_MODEL_SLOW_SECONDS` | `0` | A model whose streamed answers start later than this, three times in two minutes, is [left alone](#models-in-trouble) for a while like a failing one; `0`: slowness never counts |
 | `EVOKAI_AWS_REGION` | `eu-north-1` | Bedrock region; credentials from the default AWS chain (task role, env, `AWS_CONFIG_FILE` with `credential_process`) |
 | `EVOKAI_PROVIDERS_FILE` | unset | A YAML file merged over the built-in provider catalog: the deployment's own endpoints (an Azure resource, a Vertex location, a self-hosted server with its declared residency and jurisdiction), facts its contracts change, its own prices ([data protection](data-protection.md#the-provider-catalog)) |
 | `EVOKAI_PRICE_EUR_USD` | `1.2` | Dollars per euro for the catalog's prices in euros, so every cost is recorded in USD; an assumption that errs high, set your own ([costs](costs.md#prices)) |
@@ -98,6 +99,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PII_MODEL` | none (`/opt/pii-model` in an image built with `PII_MODEL=1`) | The local personal data model of [`pii.model.level: strong`](security.md#levels-of-piimodel): a folder made by `scripts/fetch-pii-model.py` |
 | `EVOKAI_PII_THREADS` | `2` | CPU threads of one inference of that model |
 | `EVOKAI_PII_TIMEOUT_MS` | `10000` | How long it may read the texts of one model call; what it did not reach follows `pii.model.on_error`. Raise it when people send long documents |
+| `EVOKAI_OCR_MODEL` | none (`/opt/ocr-model` in an image built with `OCR_MODEL=1`) | What reads the [text in pictures](security.md#text-in-pictures) (`pii.model.pictures`): a folder made by `scripts/fetch-ocr-model.py` |
+| `EVOKAI_OCR_THREADS` | `2` | CPU threads of the reading of a picture |
+| `EVOKAI_OCR_TIMEOUT_MS` | `15000` | How long one picture may take, its wait included; one not read in time follows `input.unread` |
 | `EVOKAI_EMBEDDING_ALLOW` | `["bedrock:amazon.titan-embed-text-v2:0","test:*"]` | Embedding models knowledge bases may use (the data residency applies on top) ([knowledge](knowledge.md)) |
 | `EVOKAI_EMBEDDING_MODEL` | `bedrock:amazon.titan-embed-text-v2:0` | The embedding model of a new knowledge base |
 | `EVOKAI_DOCUMENT_READER` | `none` | Who reads a scanned PDF with text recognition: `azure` (Document Intelligence) or `docling` (a docling-serve of your own), when the application's profile allows it ([knowledge](knowledge.md#formats)) |
@@ -117,7 +121,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_MEMORY_EPISODE_IDLE_MINUTES` | `30` | A conversation idle this long is finished (its episode is written) |
 | `EVOKAI_REDTEAM_ON_SAVE` | `true` | Run the attack suite on every saved agent version ([red team](redteam.md)) |
 | `EVOKAI_REDTEAM_JUDGE_MODEL` | `bedrock:eu.amazon.nova-2-lite-v1:0` | Grades the few attacks no rule can (an application's `eval_judge_model` comes first); empty: skipped |
-| `EVOKAI_ALERT_WEBHOOK_ALLOW` | `[]` | Domains a cost alert webhook may call (https, with subdomains); empty: none ([costs](costs.md)) |
+| `EVOKAI_ALERT_WEBHOOK_ALLOW` | `[]` | Domains the webhooks of cost and security alerts may call (https, with subdomains); empty: none ([costs](costs.md), [security alerts](security.md#security-alerts)) |
 | `EVOKAI_WORKFLOWS_ENABLED` | `true` | Run workflow steps and schedules in this instance ([workflows](workflows.md)) |
 | `EVOKAI_WORKFLOW_WORKERS` | `2` | Workflow steps one instance runs at the same time |
 | `EVOKAI_WORKFLOW_POLL_SECONDS` | `1` | How often an idle workflow worker looks for due steps |
@@ -350,9 +354,11 @@ in a server run's answer (server to server). `inputTokens` there includes `cache
    the old one (`/v1/admin/keys`).
 2. The backend mints a **session token** for its signed-in user:
    `POST {base}/v1/session-tokens` with `{subject, agent, forwardCredential, limits?, voiceEngine?, voice?,
-   storageMode?, model?, groups?}` (each choice within the application's grants). `groups` are the user's groups or
+   storageMode?, model?, groups?, email?, developer?}` (each choice within the application's grants; `developer: true` allows the
+   chat's [developer panel](https://github.com/Giordyfish/evokai/blob/main/clients/ui/README.md#the-developer-panel)). `groups` are the user's groups or
    roles as the application knows them: knowledge documents with access groups are found only by sessions with one of
-   them ([knowledge](knowledge.md#access)).
+   them ([knowledge](knowledge.md#access)). `email` is their address, kept only as a keyed hash inside the token: it
+   is how a [manager's approval](security.md#a-managers-approval) knows that whoever decides is somebody else.
    `subject` is the application's own user id; `forwardCredential` is that user's token, sent to
    the application's MCP server so the agent acts as the user.
 3. The browser uses the session token for `POST {base}/v1/session/chat` (SSE), cancel, replay and
@@ -376,12 +382,12 @@ which choices exist, and the console grants or revokes them one by one.
 | `mcp` (`mcp_servers`) | a registered MCP server | true / false | true |
 | `tool` (`tools`) | `server/tool` (the server's own tool name) | true / false | true |
 | `skill` (`skills`) | a skill | true / false | true |
-| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`; `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
+| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`, `components` ([interface components](components.md)), `forms` ([a form filled together](client-tools.md#a-form-filled-together)); `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
 | `voice` (`voice`) | `browser` (on-device speech), `server` (Pipecat) | true / false | true |
 | `stt` (`stt`) | a server speech-to-text engine (`EVOKAI_VOICE_STT`) | true / false | true |
 | `tts` (`tts`) | `browser/<voice id>` or `server/<voice id>` | true / false | true |
 | `storage` (`storage`) | `evokai`, `external` | true / false | the application's own `storage_mode` only |
-| `channel` (`channels`) | `browser` (session tokens, the AG-UI endpoint), `server` (server runs, the OpenAI-compatible endpoint with a server key), `a2a` (agents published over [A2A](a2a.md)), `email`, `teams`, `slack` ([channels](channels/README.md)) | true / false | true; `a2a`, `email`, `teams`, `slack` false |
+| `channel` (`channels`) | `browser` (session tokens, the AG-UI endpoint), `server` (server runs, the OpenAI-compatible endpoint with a server key), `a2a` (agents published over [A2A](a2a.md)), `email`, `teams`, `slack` ([channels](channels/README.md)), `page` ([pages shared with a link](shared-pages.md)) | true / false | true; `a2a`, `email`, `teams`, `slack`, `page` false |
 | `knowledge` (`knowledge`) | `*` (knowledge search as a whole) or a knowledge base | true / false | true |
 | `workflow` (`workflows`) | `*` (workflows run at all), `autonomous` (tool steps marked `safe` change data without an approval) | true / false | true; `autonomous` false |
 | `code` (`code`) | `*` (isolated code execution, [code](code.md)) | true / false | false |
@@ -530,11 +536,8 @@ With `EVOKAI_REDIS_URL` the instances also work together, whichever one a reques
   settings are cached for some seconds by each instance. A change tells the others to drop their copy, so it holds
   everywhere at once; if a message is lost the copies expire as they do without Redis (within 30 seconds, an MCP
   server's tool list within 5 minutes).
-- **Models in trouble.** A model that refuses calls for lack of capacity rests: for the time its provider asks (60
-  seconds at most, 15 when it does not say) after a 429, for 15 seconds after two errors or timeouts within 30 seconds.
-  Meanwhile agents with other models in their chain start from the first one that is not resting, instead of each
-  waiting for the same refusal; when all of them rest, the chain is tried in its own order. An agent with one model is
-  not affected. A single instance does the same in its own memory.
+- **Models in trouble.** See [below](#models-in-trouble): what rests on one instance rests on all of them. A single instance
+  does the same in its own memory.
 - **Spending caps.** While a model call runs, its estimated cost is held against the caps of the application and of the
   person, so calls running at the same moment count each other instead of going over a cap together. The hold is given
   back when the call's usage is recorded (after 3 minutes if its instance died).
@@ -544,6 +547,30 @@ Messages go through Redis publish/subscribe, encrypted and authenticated with th
 `EVOKAI_REDIS_PREFIX` as well as its keys (`&evokai:*` in an ACL).
 
 Still per instance, by design: the server voice connections, and the health page's latest model calls.
+
+### Models in trouble
+
+A model, or the endpoint and key several models share, is left alone while it is in trouble. Meanwhile agents with other models
+in their chain, and the [rules on models](gateway.md#rules-on-models) of a gateway that name more than one, start from the first
+that works instead of each waiting for the same refusal. When all of them rest, the chain is tried in its own order. An agent
+with one model is not affected.
+
+| What | Rests when | For how long |
+| --- | --- | --- |
+| A model | its provider says there are too many requests (429) | what the provider asks (`Retry-After`, 10 minutes at most), else 15 seconds |
+| A model | two errors (5xx), timeouts or refused connections within 30 seconds | 15 seconds |
+| A model | with `EVOKAI_MODEL_SLOW_SECONDS` set, three streamed answers within 2 minutes that start later than that | 15 seconds |
+| An endpoint with its key | two of its models fail as above within 30 seconds (429 does not count: each model has its own rate) | 15 seconds |
+| An endpoint with its key | the provider refuses the key (401) or it has no quota left (402) | 60 seconds |
+
+Then **one call tries it**, whatever the number of instances, while the others go on elsewhere. If it is answered, everything goes
+back to normal; if not, it rests again for twice as long, up to 60 seconds. A request that is wrong by itself (400, 403) says
+nothing of the model and never makes it rest.
+
+The console's Health page shows what rests now, why, and when it is tried again. For alerts, each change is a log line,
+`model_resting` (a warning, with `model`, `scope`, `why`, `seconds` and `times`) and `model_back`, and with OpenTelemetry on the
+counter `evokai.model.rests` counts them by `model`, `scope` and `why`: an alert on `why` `key` or `quota` finds an expired or
+exhausted key while the fallback still answers.
 
 ## Traces and OpenTelemetry
 
@@ -627,7 +654,7 @@ changes need operator, the routes below need owner, and a route not listed is a 
 |---|---|
 | `viewer` | read everything of its applications: agents, permissions, MCP servers, skills, keys (never their secrets), limits, usage as shares, conversations, security events, the audit log |
 | `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
-| `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices |
+| `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices, look at [what a person has](#what-a-person-has) |
 | owner of `*` | a deployment owner: also creates applications, sets the sign-in provider, disables console users, reads the whole audit log (the console's **Access** page) |
 
 ### Single sign-on
@@ -670,6 +697,35 @@ before, until it expires: lower the lifetime for a shorter window, or disable th
 once. Admin keys and the
 operator key keep working, so a wrong provider never locks the console.
 
+The company's directory can say who leaves, and end every access of theirs at once: see
+[the company's directory](directory.md).
+
+### What a person has
+
+*Permissions*, *What a person has* shows an owner which agents a person of the application reaches, with which models, tools,
+skills, knowledge bases and controls, which calls ask them first, and how much of each cap is used, as shares. Beside each is
+**why**: the permission, the policy, the confirmation rule or the agent that decides it, and whether it was set for the whole
+system, in the installation, in the application or in the agent.
+
+It is worked out from the settings, with the code a turn uses. **Nobody signs in as the person**: there is no session and no
+token of theirs, no MCP server is called, and no conversation or memory is shown. So:
+
+- the tools are those each server listed last (test it on its page to list them again); a server that answers with the person's
+  own credential may give them others;
+- tags are those of their last conversation, unless you write others; groups are what you write, because the application says
+  them at each session and Evokai does not keep them;
+- caps a session token sets for one session, and custom tools it declares, are not known before that session.
+
+On *Access*, **What they have** does the same for a console user (deployment owners): whether they can sign in, the applications
+and gateways they see and the role on each. For a gateway's people it is [*What applies*](gateway.md#profiles).
+
+Every look is in the audit log (`person.view` with the person as a keyed hash, `console_user.view`, `gateway.person_view`). A
+console user also reads who looked and when, where [the assistant](assistant.md) tells them who viewed their conversations; an
+application's own people are told nothing by Evokai: say it in your notice if you must.
+
+API: `POST /v1/admin/person-view` (`{"subject": "...", "tags": [], "groups": []}`, owner) and
+`POST /v1/console/users/{id}/view` (deployment owner).
+
 ### Audit log
 
 Every change through the console or the admin and server APIs is written to `evokai_audit_log`: when, who
@@ -679,7 +735,8 @@ target, the state before and after (secret fields masked, secret-looking values 
 hashes), the client address and the request's correlation id. Read it with `GET /v1/admin/audit` (an application's,
 any role) or `GET /v1/console/audit` (everything, deployment owners), or on the console's **Audit** tab and Access
 page. Entries are deleted after `audit_ttl_days` (application YAML, admin API) or `EVOKAI_AUDIT_TTL_DAYS` (400;
-deployment-wide entries always follow it).
+deployment-wide entries always follow it). Each entry is signed together with the one before it: the Audit tab and
+`evokai audit verify` say whether one was changed or removed ([the hash chain](security.md#the-audit-logs-hash-chain)).
 
 ## Data protection
 
@@ -715,7 +772,11 @@ content, which are enforced. `security_event_ttl_days` keeps the security events
 
 `ask_rules` (under `application` in the config file, `PUT /v1/admin/ask-rules`, the console's Permissions page) and
 `ask_rules` in an agent's definition make tool calls wait for the person's confirmation, after the deployment's
-`EVOKAI_ASK_RULES`; they only add confirmations ([ask rules](security.md#ask-rules)).
+`EVOKAI_ASK_RULES`; they only tighten: they add confirmations or refuse calls, also by their
+amount ([ask rules](security.md#ask-rules), [amount limits](security.md#amount-limits)).
+
+`model_rules` (under `application` in the config file, `PUT /v1/admin/model-rules`, the console's Permissions page) say
+which models may receive what a request holds ([rules on models](data-protection.md#rules-on-models)).
 
 ## Bootstrap from a mounted config file
 
@@ -755,6 +816,8 @@ application:
       speech: {words: {en: "the order number"}}
   ask_rules:                    # optional: calls that wait for the person's confirmation (docs/security.md)
     - {action: customer_get, argument: customer_code, resource: "VIP-*", label: {en: Key accounts, it: Clienti chiave}}
+  model_rules:                  # optional: which models may receive what (docs/data-protection.md#rules-on-models)
+    - {name: Personal data stays here, when: {data: [personal]}, then: only, to: ["ollama:*"]}
 mcp_servers:
   - name: bookshop
     description: Orders, customers and stock

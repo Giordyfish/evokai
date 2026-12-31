@@ -1,4 +1,4 @@
-/** Approvals: every decision of the workflows, taken or still to take, and the one being read beside them. */
+/** Approvals: every decision of the workflows and of the tool calls sent to a manager, taken or still to take, and the one being read beside them. */
 import { useState } from 'preact/hooks'
 
 import type { ConsoleApplication } from '@client/core/types'

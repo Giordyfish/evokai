@@ -41,6 +41,7 @@ from evokai.api.deps import services
 from evokai.core.errors import AppError, NotFound, Unauthorized
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
+from evokai.environments import enter
 from evokai.grants import grants_of
 from evokai.guard import GuardRefused
 from evokai.identity.auth import bearer
@@ -73,6 +74,8 @@ V03_METHODS = {
     "tasks/resubscribe": "unsupported",
     "agent/getAuthenticatedExtendedCard": "unsupported",
 }
+ENVIRONMENT_HEADER = "x-evokai-environment"
+"""``test`` runs the version the agent has in test; anything else, or nothing, production."""
 SUPPORTED_VERSIONS = ("0.3", "1.0")
 
 # JSON-RPC and A2A error codes.
@@ -419,6 +422,7 @@ async def rpc(
     principal = await svc.auth.application(token)
     if principal.application_id != application_id:
         raise Unauthorized("The application's server key is required.", code="key")
+    enter(request.headers.get(ENVIRONMENT_HEADER))
     app, a = await _published(svc, application_id, agent)
 
     rid: Any = None
