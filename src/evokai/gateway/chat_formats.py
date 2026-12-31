@@ -27,8 +27,10 @@ from evokai.gateway.masking import (
     Restore,
     _sse,
     _Texts,
+    _unlock,
     restore,
     restore_any,
+    restore_said,
     strip_notice,
 )
 from evokai.gateway.proxy.texts import Texts
@@ -176,6 +178,8 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
                 p for p in message["content"] if isinstance(p, dict) and p.get("type") == "text"
             )
             said, key = next(texts, {}), "text"
+        if message.get("role") == "assistant" and _unlock(message):
+            stripped = True
         if message.get("role") == "assistant" and isinstance(said.get(key), str):
             new = strip_notice(said[key])
             if new and new != said[key]:
@@ -195,7 +199,7 @@ class CompletionsEvents:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values, r.said)
+        self.ch = Channels(r.values, r.said, lock=r.lock)
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One chunk.
@@ -285,11 +289,11 @@ def _completion(data: Any, r: Restore) -> Any:
     Returns:
         The answer.
     """
-    if r.said is not None and isinstance(data, dict):
+    if (r.said is not None or r.lock) and isinstance(data, dict):
         for choice in data.get("choices") or []:
             message = choice.get("message") if isinstance(choice, dict) else None
             if isinstance(message, dict) and isinstance(message.get("content"), str):
-                message["content"] = r.said.whole(message["content"], record=True)
+                message["content"] = r.text(message["content"], record=True)
     data = restore_any(data, r.values)
     choices = data.get("choices") if isinstance(data, dict) else None
     for choice in choices if isinstance(choices, list) else []:
@@ -320,6 +324,8 @@ class Reread:
         encoding: str,
         kinds: dict[str, str] | None = None,
         locale: str = "en",
+        *,
+        lock: bool = False,
     ) -> None:
         """Start an answer.
 
@@ -328,7 +334,9 @@ class Reread:
             encoding: Empty, ``gzip`` or ``deflate``.
             kinds: Placeholder to kind, of those to mark in the person's messages.
             locale: The language of the mark.
+            lock: Whether the answers' values get a lock (``marks.Locks``).
         """
+        self.lock = lock
         self.texts = Texts(locale=locale)
         self.values = values
         self.kinds = kinds or {}
@@ -390,6 +398,10 @@ class Reread:
             )
             holder[key] = marks.within(self.texts, holder[key], hidden)
             found = found or bool(hidden)
+        for holder, key in _answers(data) if self.lock else ():
+            new = restore_said(holder[key], self.values, marks.Locks())
+            found = found or new != holder[key]
+            holder[key] = new
         return json.dumps(data) if found else text
 
 
@@ -399,18 +411,35 @@ def _own_messages(data: Any) -> list[tuple[Any, Any]]:
     Returns:
         Where each one is: its holder, and its key.
     """
+    return _messages(data, "human", "user")
+
+
+def _answers(data: Any) -> list[tuple[Any, Any]]:
+    """The answers a person reads in such a conversation: not a tool's call, nor its code.
+
+    Returns:
+        Where each text is: its holder, and its key.
+    """
+    return _messages(data, "assistant", "assistant")
+
+
+def _messages(data: Any, sender: str, role: str) -> list[tuple[Any, Any]]:
     out: list[tuple[Any, Any]] = []
     if not isinstance(data, dict):
         return out
     for m in data.get("chat_messages") or []:
-        if isinstance(m, dict) and m.get("sender") == "human":
+        if isinstance(m, dict) and m.get("sender") == sender:
             content = m.get("content")
             texts = [p for p in content or [] if isinstance(p, dict)] if content else []
             out += [(h, "text") for h in (m, *texts) if isinstance(h.get("text"), str)]
     mapping = data.get("mapping")
     for node in mapping.values() if isinstance(mapping, dict) else ():
         m = node.get("message") if isinstance(node, dict) else None
-        if isinstance(m, dict) and (m.get("author") or {}).get("role") == "user":
+        if (
+            isinstance(m, dict)
+            and (m.get("author") or {}).get("role") == role
+            and m.get("recipient", "all") == "all"
+        ):
             parts = (m.get("content") or {}).get("parts")
             if isinstance(parts, list):
                 out += [(parts, i) for i, p in enumerate(parts) if isinstance(p, str)]

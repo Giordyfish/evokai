@@ -28,7 +28,7 @@ def linux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(elsewhere, "LINUX", path)
     monkeypatch.setattr(elsewhere, "PROC", tmp_path / "proc")
     # The test's files are not an administrator's.
-    monkeypatch.setattr(elsewhere, "_administrators", Path.exists)
+    monkeypatch.setattr(elsewhere, "administrators", Path.exists)
     return path
 
 
@@ -62,16 +62,16 @@ def test_a_file_the_app_ignores_is_ignored(tmp_path: Path, monkeypatch: pytest.M
         info = real(one)
         return types.SimpleNamespace(st_uid=0, st_mode=info.st_mode)
 
-    assert elsewhere._administrators(path) is (os.getuid() == 0)
+    assert elsewhere.administrators(path) is (os.getuid() == 0)
     monkeypatch.setattr(elsewhere.os, "lstat", owned)
     path.chmod(0o644)
-    assert elsewhere._administrators(path)
+    assert elsewhere.administrators(path)
     path.chmod(0o664)
-    assert not elsewhere._administrators(path)
-    assert not elsewhere._administrators(tmp_path / "missing")
+    assert not elsewhere.administrators(path)
+    assert not elsewhere.administrators(tmp_path / "missing")
     link = tmp_path / "link"
     link.symlink_to(path)
-    assert not elsewhere._administrators(link)
+    assert not elsewhere.administrators(link)
 
 
 def test_evokais_own_address_and_one_without_a_host(linux: Path) -> None:
@@ -183,6 +183,8 @@ async def test_the_page_says_it_and_the_app_is_not_counted(
         "reload": False,
         "refused": False,
         "bypass": None,
+        "fix": None,
+        "reopen": False,
     }
     assert "claude" in (await service.protecting())["tools"]
     found = elsewhere.Bypass("managed", "egressProxyPacUrl", "/etc/x.json", "proxy.example.com")

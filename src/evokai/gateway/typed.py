@@ -115,6 +115,28 @@ def _of_the_person(body: dict[str, Any]) -> bool:
     )
 
 
+def _session_of(body: dict[str, Any]) -> str:
+    said = body.get("metadata")
+    session = said.get("user_id") if isinstance(said, dict) else None
+    return session if isinstance(session, str) else ""
+
+
+def place(body: dict[str, Any]) -> str:
+    """What a request says of the conversation it belongs to: Claude Code's session, Codex's thread.
+
+    Returns:
+        It, or an empty text.
+    """
+    said = body.get("client_metadata")
+    try:
+        turn = json.loads(said["x-codex-turn-metadata"]) if isinstance(said, dict) else None
+    except (KeyError, TypeError, ValueError):
+        turn = None
+    names = ("session_id", "thread_id", "turn_id")
+    thread = [str(turn.get(k) or "") for k in names] if isinstance(turn, dict) else []
+    return "|".join([_session_of(body), str(body.get("prompt_cache_key") or ""), *thread])
+
+
 def _digest(key_id: str, text: str) -> str:
     said = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
     return f"{key_id}:{said}"
@@ -169,18 +191,34 @@ class Typed:
         """
         if tool == "claude_code":
             heard = [p for p in parts if self._heard.get(_digest(key_id, p))]
-            if parts:
+            if parts and not parts[0].startswith("<command-"):
                 self._session(key_id, body, speaks=bool(heard))
             return heard
         if tool == "codex":
             return parts if _of_the_person(body) else []
         return parts if tool in CHATS else []
 
+    def cannot_tell(self, key_id: str, tool: str, body: dict[str, Any]) -> bool:
+        """Whether nothing tells the person's message from an agent's in this request.
+
+        Args:
+            key_id: The person's key.
+            tool: The tool.
+            body: The request.
+
+        Returns:
+            True for the tools that say nothing, and for a Claude Code session without the
+            component.
+        """
+        if tool == "claude_code":
+            session = _session_of(body)
+            return not session or not self._speaks.get(_digest(key_id, session))
+        return tool != "codex"
+
     def _session(self, key_id: str, body: dict[str, Any], *, speaks: bool) -> None:
         """Whether a Claude Code session has the component that says what the person writes."""
-        said = body.get("metadata")
-        session = said.get("user_id") if isinstance(said, dict) else None
-        if not isinstance(session, str):
+        session = _session_of(body)
+        if not session:
             return
         key = _digest(key_id, session)
         if speaks:

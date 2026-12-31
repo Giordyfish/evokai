@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import ask, command, data, elsewhere, profile, service
+from evokai.desktop import ask, command, data, elsewhere, profile, repair, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.force import Question
@@ -704,3 +704,59 @@ async def test_a_question_nobody_saw_is_not_a_no() -> None:
     assert (await asking.ask(second)).do == "stop" and said.count("decide") == 2
     late = Question("scope", "codex", ("c",), by=time.monotonic() - 1)
     assert (await asking.ask(late)).do == "stop" and said.count("decide") == 2
+
+
+async def test_a_usual_type_can_go_as_it_is(desk: Desk) -> None:
+    view = await desk.get("/protection")
+    phone, mail = "+39 333 " + "5550123", "ada@" + "example.com"
+    assert "phone" in view["hide"]["basic"] and view["hide"]["allow"] == []
+    for level in ("basic", "light"):
+        body = {"level": level, "secrets": True, "allow": ["phone"]}
+        assert (await desk.put("/hide", body))["hide"]["allow"] == ["phone"]
+        await desk.ask(f"call {phone}, write to {mail}")
+        gone = desk.sent[-1].content.decode()
+        assert phone in gone and mail not in gone, level
+    # Left out, it stays; a type that does not exist is refused.
+    assert (await desk.put("/hide", {"level": "basic"}))["hide"]["allow"] == ["phone"]
+    assert (await desk.put("/hide", {"level": "basic", "allow": ["x"]}, status=400))["error"]
+
+
+async def test_an_old_setting_is_taken_out_when_the_person_says_so(desk: Desk) -> None:
+    desk.codex.write_text(
+        'model_provider = "relay"\n[model_providers.relay]\nbase_url = "https://relay.example.com/v1"\n'
+    )
+    view = await desk.put("/tools/codex", {"choice": "protect"})
+    tool = desk.tool(view, "codex")
+    assert tool["state"] == "other"
+    assert tool["fix"]["proxy"] == "relay.example.com" and tool["fix"]["admin"] is False
+    assert desk.codex.read_text().startswith('model_provider = "relay"')  # nothing before the yes
+    r = await desk.client.post("/agent/v1/desktop/tools/codex/fix", json={}, headers=desk.operator)
+    assert r.status_code == 200, r.text
+    assert 'model_provider = "relay"' in Path(r.json()["copy"]).read_text()
+    tool = desk.tool(r.json()["protection"], "codex")
+    assert (tool["state"], tool["fix"]) == ("connected", None)
+    r = await desk.client.post("/agent/v1/desktop/tools/codex/fix", json={}, headers=desk.operator)
+    assert (r.status_code, r.json()["error"]) == (409, "nothing_wrong")
+
+
+async def test_one_choice_for_all_the_places_of_an_ai(desk: Desk) -> None:
+    view = await desk.put("/tools", {"tools": {"claude_code": "block", "claude": "block"}})
+    assert desk.tool(view, "claude_code")["choice"] == "block"
+    assert next(t for t in view["chats"]["tools"] if t["id"] == "claude")["choice"] == "block"
+    assert desk.tool(view, "codex")["choice"] == "protect"
+    for wrong in ({"nobody": "block"}, {"claude_code": "maybe"}):
+        r = await desk.client.put(
+            "/agent/v1/desktop/tools", json={"tools": wrong}, headers=desk.operator
+        )
+        assert r.status_code in {400, 422}, r.text
+
+
+async def test_an_app_that_does_not_close_is_said(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for closed, status in ((False, 409), (True, 200)):
+        monkeypatch.setattr(repair, "reopen", lambda closed=closed: closed)
+        r = await desk.client.post(
+            "/agent/v1/desktop/tools/claude/reopen", json={}, headers=desk.operator
+        )
+        assert r.status_code == status, r.text

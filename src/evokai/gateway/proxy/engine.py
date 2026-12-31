@@ -31,6 +31,7 @@ What it sets:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import tempfile
 import time
@@ -78,6 +79,24 @@ WS_LATE = "evokai_ws_late"
 STOPPED = "evokai_stopped"
 JOIN_SECONDS = 1.0
 """How long a message waits for the rest of a placeholder before it goes on as it is."""
+
+
+async def _leads_here(host: str) -> bool:
+    """Whether a name is this computer.
+
+    Returns:
+        True when one of its addresses is; False when it has none.
+    """
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(host, None)
+    except OSError:
+        return False
+    for row in found:
+        a = ipaddress.ip_address(str(row[4][0]).partition("%")[0])
+        a = getattr(a, "ipv4_mapped", None) or a
+        if a.is_loopback or a.is_unspecified:
+            return True
+    return False
 
 
 @dataclass
@@ -175,9 +194,11 @@ class EvokaiAddon:
         self.proxy = proxy
         self.overrides = overrides or {}
         self.inject: Callable[[http.HTTPFlow, bytes], None] | None = None
+        """Sends a message to the app on a WebSocket (set by the engine)."""
         self.hang_up: Callable[[http.HTTPFlow], None] | None = None
         """Closes the connection to a request's provider: the app sees its request fail."""
-        """Sends a message to the app on a WebSocket (set by the engine)."""
+        self.port: Callable[[], int] = int
+        """The port this proxy listens on (set by the engine, 0 before)."""
 
     # Connections
 
@@ -215,9 +236,16 @@ class EvokaiAddon:
             return
         data.ignore_connection = True
 
-    def server_connect(self, data: Any) -> None:
-        """Connect elsewhere for an overridden host (tests and the sizing run only)."""
-        if not self.overrides or data.server.address is None:
+    async def server_connect(self, data: Any) -> None:
+        """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""
+        if data.server.address is None:
+            return
+        if self.proxy.lets_go and data.server.address[1] == self.port():
+            # Any name may lead here: each turn would open another, until none is left.
+            if await _leads_here(str(data.server.address[0])):
+                data.server.error = "this is the proxy itself"
+                return
+        if not self.overrides:
             return
         target = self.overrides.get(str(data.server.address[0]).lower())
         if target is not None:
@@ -701,6 +729,7 @@ class Engine:
 
         addon.inject = inject
         addon.hang_up = hang_up
+        addon.port = lambda: self.port
         master.addons.add(
             core.Core(),
             server,

@@ -9633,6 +9633,8 @@ export interface components {
             action?: ("refuse" | "mask") | null;
             /** Instructions */
             instructions?: string | null;
+            /** Locks */
+            locks?: ("off" | "on") | null;
             /** Notice */
             notice?: ("off" | "on") | null;
             supervisor?: components["schemas"]["SupervisorSettings"] | null;

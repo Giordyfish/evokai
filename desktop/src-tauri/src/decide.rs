@@ -32,6 +32,9 @@ fn chosen(url: &Url) -> (String, bool) {
     (answer, always)
 }
 
+/// Whether what is around the sheet shows what is behind the window.
+const SEE_THROUGH: bool = !cfg!(target_os = "macos");
+
 /// The person closed the window: no answer. The service knows what happens to the message then.
 const CLOSED: &str = "closed";
 
@@ -40,12 +43,16 @@ pub fn open(app: &AppHandle, m: &Value) {
     let Some(id) = m["id"].as_str().filter(|x| x.bytes().all(|b| b.is_ascii_alphanumeric())) else { return };
     let rows = m["items"].as_array().map_or(0, Vec::len) + usize::from(m["more"].as_u64() > Some(0));
     // The title names the topics: it takes more lines, three at most (decide.css).
-    let title = 40 + m["detail"].as_str().map_or(0, |x| x.chars().count());
-    let height = 182.0 + 24.0 * title.div_ceil(42).min(3) as f64 + 32.0 * rows as f64 + if m["lasting"] == true { 34.0 } else { 0.0 };
+    let title = 30 + m["detail"].as_str().map_or(0, |x| x.chars().count());
+    let swap = if rows > 0 { 30.0 + 41.0 * rows as f64 } else { 0.0 };
+    let height = 290.0 + 25.0 * title.div_ceil(34).min(3) as f64 + swap + if m["lasting"] == true { 36.0 } else { 0.0 };
     let (going, asked) = (app.clone(), id.to_owned());
-    let built = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
+    let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
         .title(NAME)
-        .inner_size(470.0, height)
+        .inner_size(510.0, height)
+        // The wizard stands on the edge of a sheet: no frame around them.
+        .decorations(false)
+        .shadow(false)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -53,8 +60,14 @@ pub fn open(app: &AppHandle, m: &Value) {
         .center()
         // Whoever is writing elsewhere must not answer with the next key.
         .focused(false)
-        .initialization_script(format!("window.QUESTION = {m};"))
+        .initialization_script(format!("window.QUESTION = {m}; window.SOLID = {};", !SEE_THROUGH))
         .on_navigation(move |url| {
+            if url.as_str() == "evokai-do:drag" {
+                if let Some(window) = going.get_webview_window(&label(&asked)) {
+                    let _ = window.start_dragging();
+                }
+                return false;
+            }
             if url.scheme() == "evokai-do" {
                 let (answer, always) = chosen(url);
                 say(&going, &asked, &answer, always);
@@ -62,9 +75,11 @@ pub fn open(app: &AppHandle, m: &Value) {
             }
             matches!(url.scheme(), "tauri" | "about") || url.host_str() == Some("tauri.localhost")
         })
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build();
-    match built {
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    // On macOS it takes a private interface of the system: the sheet lies on a plain window there.
+    #[cfg(not(target_os = "macos"))]
+    let window = window.transparent(SEE_THROUGH);
+    match window.build() {
         Ok(window) => {
             let (app, id) = (app.clone(), id.to_owned());
             let told = AtomicBool::new(false);

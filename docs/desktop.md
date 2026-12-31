@@ -205,7 +205,7 @@ change your mind, what you already chose still holds.
   wrote, so there the window can also name something the app added.
 - The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
   answering.
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is and
+- *Remember the choice for this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.
 - Without that box, the choice is about that message, with all the tool does to answer it: write the same value, a
@@ -276,10 +276,9 @@ What to know:
   `egressProxyPacUrl` or `egressProxyUrl` (`/etc/claude-desktop/managed-settings.json` on Linux, a configuration profile on
   macOS, `SOFTWARE\Policies\Claude` in the registry on Windows). It then ignores the system's proxy and Evokai does not see
   its messages, while claude.ai in the browser is read as usual. *Protection* says so next to Claude and does not count it as
-  protected. Evokai never changes that setting: ask who manages the computer to remove it, then close the app completely and
-  open it again, because it keeps the proxy it was opened with. On Linux Evokai also notices an app still open since before the
-  setting was removed, if Evokai had seen it. When the setting points to your own company's Evokai, and this computer has
-  joined it, *Protection* says that instead;
+  protected, and *Fix* takes the setting out ([below](#when-an-app-goes-elsewhere)). The app keeps the proxy it was opened
+  with: *Close and reopen* appears on Linux while it is still open since before, if Evokai had seen the setting. When the
+  setting points to your own company's Evokai, and this computer has joined it, *Protection* says that instead;
 - Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
   signature protects: changed, it would be refused;
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
@@ -302,9 +301,23 @@ What to know:
   `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
 - after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
 
-### Other AI sites
+### When an app goes elsewhere
 
-**Protection, Other AI sites** blocks the AI services this computer should not reach, in the browser and in the apps: all
+An old setting (another gateway, a proxy of an editor, an administrator's file) can send an AI past Evokai, however well it
+is set up. *Protection* then says so on that AI's row, does not count it as protected, and offers *Fix*:
+
+1. it shows the file, the setting and the address the app goes to, and does nothing until you agree;
+2. it keeps a copy of the file in `old-settings`, in Evokai's folder, and takes out that setting alone;
+3. it connects the app again and looks whether it now goes through Evokai. If the file would end up saying anything else, or
+   somebody changed it meanwhile, it is left as it was.
+
+A file of the administrator's needs the computer's password, asked by the system's own window (`pkexec`, Linux only: on
+Windows and macOS the page says what to remove by hand). On a computer a company manages, Evokai never touches these files:
+the page only says what it found. What was already open has to be closed and opened again.
+
+### The other AIs
+
+**Protection, All the other AIs** blocks the AI services this computer should not reach, in the browser and in the apps: all
 the others at once, those of companies based in one part of the world, those of one kind, or one by one, with exceptions.
 The list has almost 300 services, each with what it is for, the company and its country, which is where the company is
 based and not where it processes your data. A service added by a later version follows your choice.
@@ -316,10 +329,11 @@ blocked any more.
 What to know:
 
 - the tools and chats Evokai can protect (Claude, ChatGPT, Gemini and so on) are not among «the others», protected or not:
-  each has its own choice above, and *Block all the other AIs* leaves them open. Block their sites one by one, with their
+  each has its own row above, and *Blocked* leaves them open. Block their sites one by one, with their
   own switch in this list. On the addresses Evokai is reading, that tool's choice decides; the service's other addresses
   stay blocked;
-- a service you left open is an exception to the groups: its row says so, and lets you remove it;
+- *I choose* opens the list: search it, or pick a part of the world or a kind and block the whole group. Turning off one
+  service of a blocked group leaves that one open;
 - what programs are built on (model APIs, Hugging Face) is blocked only as *For developers* or one by one;
 - a blocked site shows the browser's own connection error, not a page of Evokai's. The Protection page counts the attempts
   of the last 7 days, by service; they stay on this computer, and *Delete the record* on the Activity page deletes them too;
@@ -381,7 +395,7 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
-Below it, *Blocked AI sites on the computers* chooses the [AI services](#other-ai-sites) those computers do not reach. The
+Below it, *Blocked AI sites on the computers* chooses the [AI services](#the-other-ais) those computers do not reach. The
 providers the gateway enables are not blocked by a group, the others are. It adds up with the person's own choice: they can
 block more, not less; protecting their chats does not open a site you block, and neither does a pause. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
 rest of the rules.

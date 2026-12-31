@@ -84,6 +84,14 @@ _MONTHS = (
 _GLUE = r"\W{0,3}(?:(?:n|nr|no|num|numero|number|è|e'|is)\b\.?\W{0,3})?"
 """Between a cue and its value: punctuation, and «n.», «number», «è»."""
 _IS = r"\s*(?:[:=]|è\b|e'|is\b)\s*[\"'«]?"
+_NOT_SAID_OF_IT = (
+    r"(?!(?i:stat[ao]|scadut[ao]|sbagliat[ao]|errat[ao]|corrett[ao]|obbligatori[ao]|necessari[ao]"
+    r"|richiest[ao]|salvat[ao]|nascost[ao]|cambiat[ao]|quell[ao]|quest[ao]|troppo|sempre|nell[ao]"
+    r"|been|being|required|needed|wrong|correct|incorrect|expired|invalid|missing|stored|saved"
+    r"|hidden|changed|still|also|only|that|this|used|never|always|asked|empty|optional)"
+    r"(?=[\s.,;:?!)]|\Z))"
+)
+"""What a sentence says of a password («is wrong», «è scaduta») is not the password."""
 """A separator that must be written: without it «password dimenticata» would hide a word."""
 _UP = "A-ZÀ-ÖØ-Þ"
 _NAME = (
@@ -294,7 +302,11 @@ RULES: tuple[Rule, ...] = (
         None,
     ),
     # credentials
-    ("credential", _cue(r"\bpass(?:word|code|phrase)\b", r"[^\s\"'»,;]{4,}", _IS), None),
+    (
+        "credential",
+        _cue(r"\bpass(?:word|code|phrase)\b", _NOT_SAID_OF_IT + r"[^\s\"'»,;]{4,}", _IS),
+        None,
+    ),
     ("credential", _cue(r"\bpin\b|\botp\b|one-time code", r"\d{4,8}\b"), None),
     # devices and connections
     ("device", _rx(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w]|\.\d)"), _ip_ok),
@@ -384,7 +396,7 @@ RULES: tuple[Rule, ...] = (
         ),
         None,
     ),
-    ("phone", _rx(r"(?<![\w/+-])(0\d{1,3}/\d{5,8})(?![\w/-])"), None),
+    ("phone", _rx(r"(?<![\w/+-])(0\d{1,3}/\d{5,8})(?![\w/-]|\.\d)"), None),
     # opt-in
     ("place", _cue(r"\bcap\b|\bpostcode|\bzip(?: code)?", r"\d{5}\b"), None),
     ("place", _rx(rf"(?<![\w.,/-])(\d{{5}}\s+[{_UP}][\w'’]+)"), None),

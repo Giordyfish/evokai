@@ -1615,11 +1615,11 @@ class ProxyService:
             replace = restore = None
             if masked is not None:
                 replace = masked.body
-                notice = None
+                notice, watch, lock = None, None, None
                 if found.record:
                     r = await self.gws.restore_for(who.gw, who.person, checked, masked)
-                    notice = r.notice
-                restore = (masked.values, notice, checked.watch if found.record else None)
+                    notice, watch, lock = r.notice, checked.watch, r.lock
+                restore = (masked.values, notice, watch, lock)
             if not found.record:
                 return Frame(replace=replace, restore=restore)
             return Frame(

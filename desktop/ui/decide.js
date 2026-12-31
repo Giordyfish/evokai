@@ -2,62 +2,52 @@
 // The program puts the question in window.QUESTION.
 const TEXT = {
   en: {
-    where: 'before it goes to {tool}',
-    'input.secrets': ['This message holds a secret', 'This message holds {n} secrets'],
-    'pii.model': ['This message holds personal data', 'This message holds {n} pieces of personal data'],
+    where: 'Your message for {tool}',
+    'input.secrets': ['There is a secret here', 'There are {n} secrets here'],
+    'pii.model': ['There is personal data here', 'There are {n} pieces of personal data here'],
     'input.unread': ['This message holds an image or a file Evokai cannot read'],
     'input.size': ['This message is very long: {detail} characters'],
     scope: ['This message is about «{detail}»'],
-    hiding: ['There is something to hide in your message', 'There are {n} things to hide in your message'],
-    'gateway.tool': ['You blocked {tool}'],
+    hiding: ['Shall I hide this?', 'Shall I hide these {n}?'],
+    'gateway.tool': ['You blocked {tool}. Let it work again?'],
     line: {
-      stop: 'It is waiting. If you do not answer, it stays stopped.',
-      hide: 'It is waiting. If you do not answer, it goes with the data hidden.',
-      'gateway.tool': 'Your message is waiting. If you do not answer, it is not sent.',
+      stop: 'If you do not answer, it stays stopped.',
+      hide: 'If you do not answer, it goes hidden.',
+      'gateway.tool': 'If you do not answer, it stays blocked.',
     },
+    wrote: 'You wrote',
+    reads: 'The AI will read',
     more: 'and {n} more',
-    always: ['Do not ask me again about this data'],
+    always: ['Remember the choice for this data'],
     hide: 'Hide and send',
-    send: 'Send as it is',
+    send: 'Send in clear',
     stop: 'Cancel',
-    unblock: 'Let it work again',
+    unblock: 'Unblock and send',
     leave: 'Leave it blocked',
-    types: {
-      secret: 'secret', person_name: 'name', email: 'e-mail', phone: 'phone', address: 'address', birth_date: 'date of birth',
-      codice_fiscale: 'tax code', partita_iva: 'VAT number', iban: 'IBAN', identity_document: 'document', health_card: 'health card',
-      vehicle_plate: 'number plate', cadastral: 'land registry', bank_account: 'bank account', device: 'device', location: 'location',
-      username: 'username', customer_code: 'customer code', sensitive: 'sensitive', place: 'place', organization: 'organisation',
-    },
-    other: 'data',
   },
   it: {
-    where: 'prima che vada a {tool}',
-    'input.secrets': ['Questo messaggio contiene un segreto', 'Questo messaggio contiene {n} segreti'],
-    'pii.model': ['Questo messaggio contiene un dato personale', 'Questo messaggio contiene {n} dati personali'],
+    where: 'Il tuo messaggio per {tool}',
+    'input.secrets': ['Qui c\'è un segreto', 'Qui ci sono {n} segreti'],
+    'pii.model': ['Qui c\'è un dato personale', 'Qui ci sono {n} dati personali'],
     'input.unread': ['Questo messaggio ha un\'immagine o un file che Evokai non sa leggere'],
     'input.size': ['Questo messaggio è molto lungo: {detail} caratteri'],
     scope: ['Questo messaggio parla di «{detail}»'],
-    hiding: ['C\'è un dato da nascondere nel tuo messaggio', 'Ci sono {n} dati da nascondere nel tuo messaggio'],
-    'gateway.tool': ['Hai bloccato {tool}'],
+    hiding: ['Nascondo questo dato?', 'Nascondo questi {n} dati?'],
+    'gateway.tool': ['Hai bloccato {tool}. Lo riattivo?'],
     line: {
-      stop: 'È in attesa. Se non rispondi, resta fermo.',
-      hide: 'È in attesa. Se non rispondi, parte con i dati nascosti.',
-      'gateway.tool': 'Il tuo messaggio è in attesa. Se non rispondi, non parte.',
+      stop: 'Se non rispondi, resta fermo.',
+      hide: 'Se non rispondi, parte nascosto.',
+      'gateway.tool': 'Se non rispondi, resta bloccato.',
     },
+    wrote: 'Hai scritto',
+    reads: 'L\'IA leggerà',
     more: 'e altri {n}',
-    always: ['Non chiedermelo più per questo dato', 'Non chiedermelo più per questi dati'],
+    always: ['Ricorda la scelta per questo dato', 'Ricorda la scelta per questi dati'],
     hide: 'Nascondi e invia',
-    send: 'Invia così com\'è',
+    send: 'Invia in chiaro',
     stop: 'Annulla',
-    unblock: 'Riattivalo',
-    leave: 'Lascialo bloccato',
-    types: {
-      secret: 'segreto', person_name: 'nome', email: 'e-mail', phone: 'telefono', address: 'indirizzo', birth_date: 'data di nascita',
-      codice_fiscale: 'codice fiscale', partita_iva: 'partita IVA', iban: 'IBAN', identity_document: 'documento', health_card: 'tessera sanitaria',
-      vehicle_plate: 'targa', cadastral: 'catasto', bank_account: 'conto', device: 'dispositivo', location: 'posizione',
-      username: 'nome utente', customer_code: 'codice cliente', sensitive: 'sensibile', place: 'luogo', organization: 'organizzazione',
-    },
-    other: 'dato',
+    unblock: 'Riattiva e invia',
+    leave: 'Lascia bloccato',
   },
 }
 const q = window.QUESTION
@@ -79,14 +69,23 @@ at('alwaysText').textContent = n > 1 && alwaysMany ? alwaysMany : always
 at('lasting').hidden = !q.lasting
 at('hide').hidden = !q.canHide
 at('left').style.setProperty('--for', `${q.seconds}s`)
-const row = (label, value) => {
+// What the person wrote, and what stands in its place: the number after the kind is the message's own.
+const row = (text, reads) => {
   const li = document.createElement('li')
-  li.append(Object.assign(document.createElement('span'), { textContent: label }))
-  if (value) li.append(Object.assign(document.createElement('code'), { textContent: value }))
+  const part = (tag, textContent) => li.append(Object.assign(document.createElement(tag), { textContent }))
+  if (reads) for (const [tag, said] of [['span', text], ['i', '→'], ['span', reads]]) part(tag, said)
+  else Object.assign(li, { textContent: text, className: 'more' })
   at('items').append(li)
 }
-for (const it of q.items) row(say.types[it.type] ?? say.other, it.text)
+for (const it of q.items) row(it.text, `[${it.type.toUpperCase()}_····]`)
 if (q.more) row(fill(say.more, { n: q.more }))
+at('swap').hidden = !q.items.length
+at('wrote').textContent = say.wrote
+at('reads').textContent = say.reads
+document.documentElement.className = window.SOLID ? 'solid' : ''
+at('wizard').addEventListener('mousedown', () => {
+  location.href = 'evokai-do:drag'
+})
 
 const answers = ['hide', 'send', 'stop']
 const words = q.control === 'gateway.tool' ? { send: say.unblock, stop: say.leave } : say

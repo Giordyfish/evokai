@@ -150,7 +150,7 @@ class ChatGPTEvents:
 
     def _begin(self) -> None:
         self.starts += 1
-        self.ch = Channels(self.r.values, self.r.said)
+        self.ch = Channels(self.r.values, self.r.said, lock=self.r.lock)
         # Channel, operation and path a patch takes from the one before: as received, as sent.
         self._last: tuple[int, str, str] = (0, "add", "")
         self._sent = self._last
@@ -201,8 +201,10 @@ class ChatGPTEvents:
             self._older = message.mark
             return _written(name, new)
         if "v" not in payload:
+            # Such as ``input_message``: the person's own message, which the page then shows.
             self._note(f"type {_word(payload.get('type'))}")
-            return raw
+            back = restore_any(payload, self.r.values)
+            return raw if back == payload else _written(name, back)
         new = self._delta(payload)
         return raw if new == payload else _written(name, new)
 
@@ -328,7 +330,7 @@ class ChatGPTEvents:
         elif op == "append" and isinstance(value, str):
             if text and (key in self._raw or message.seen):
                 self._raw[key] = self._raw.get(key, "") + value
-            value = self.ch.push(key, value, said=text)
+            value = self.ch.push(key, value, said=text, lock=message.spoken)
             self._open[channel] = path
             if text and value and not message.mark and (mark := self._mark(message)):
                 message.at = path
@@ -361,7 +363,10 @@ class ChatGPTEvents:
             It, with the values and the mark it has to carry.
         """
         path = key[1]
-        text = self.r.text(self._ready(key, text))
+        text = self._ready(key, text)
+        if self.r.said is not None:
+            text = self.r.said.whole(text)
+        text = self.ch.whole(key, text, lock=message.spoken)
         if text and not message.mark and self._mark(message):
             message.at = path
         return message.mark + text if message.at == path else text
@@ -471,8 +476,8 @@ class ChatGPTEvents:
         holder, name = where
         if said is not None:
             self._raw[key] = said
-            if not ends:
-                holder[name] = restore(self._ready(key, said), self.r.values)
+            ready = said if ends else self._ready(key, said)
+            holder[name] = self.ch.whole(key, ready, lock=message.spoken)
         text = holder[name]
         if text and message.spoken and message.at in ("", key[1]) and self._mark(message):
             message.at = key[1]
@@ -525,6 +530,7 @@ class _TurnRestore(Restore):
 
     def __init__(self, turns: Turns) -> None:
         super().__init__(turns.values)
+        self.lock = getattr(turns.values, "lock", False)
         self.turns = turns
         self.events: ChatGPTEvents | None = None
         self.conversation = ""
@@ -621,7 +627,9 @@ class Turns:
             due = next((d for d in self._due if d.r is r), None)
             if due is None:
                 return
-            if due.elsewhere and self._heard < due.at - RECENT:
+            if not due.elsewhere:
+                self._unheard = None  # the page reads its answers here
+            elif self._heard < due.at - RECENT:
                 self._unheard = time.monotonic()
             stays = due.events is not None and (due.events.handed or due.events.carried)
             if stays and due.conversation:
@@ -846,7 +854,7 @@ class GuestLines:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values)
+        self.ch = Channels(r.values, lock=r.lock)
         self.mark = ""
         self.carried = False
         self.handed = False
@@ -902,7 +910,7 @@ class GuestLines:
     def _markdown(self, text: str, *, whole: bool) -> str:
         if whole:
             self.ch.flush("markdown")
-        text = self.ch.push("markdown", text)
+        text = self.ch.push("markdown", text, said=True)
         if text and (whole or not self.mark):
             self.mark = self.mark or self.r.take_notice()
             self.carried = bool(self.mark)

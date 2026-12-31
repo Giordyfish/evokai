@@ -643,13 +643,18 @@ class GatewayService:
             for token, value in masked.values.items()
             if value in found.text and value not in found.typed
         ]
-        once = f"gw:mask-notice:{person.key_id}:{found.turn or found.fingerprint}"
+        message = hashlib.sha256(found.place.encode()).hexdigest()[:24] if found.place else ""
+        once = f"gw:mask-notice:{person.key_id}:{message or found.fingerprint}"
         seen, sent = (
             [it for it in items if it.value not in found.typed]
             for items in (found.seen, found.sent)
         )
         if (hidden or seen or sent) and await self.svc.shared.set_once(once, "1", TURN_SECONDS):
-            notice = marks.block(Texts(gw), hidden, seen, sent)
+            # An agent's request is mostly what the tool adds: its notes, files, commands.
+            told = found.wrote is None or found.tool not in typed.AGENTS
+            written = [it for it in hidden if told or it.value in (found.wrote or "")]
+            added = [it for it in hidden if it not in written]
+            notice = marks.block(Texts(gw), written, seen, sent, added)
         elif owed := self._owed.get(mine):
             notice = owed
         if notice:
@@ -658,7 +663,9 @@ class GatewayService:
         def owe(text: str) -> None:
             self._owed.set(mine, text, found.tool)
 
-        return masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
+        restore = masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
+        restore.lock = found.locks
+        return restore
 
     def notice_shown(self, person: GatewayPerson, notice: str) -> None:
         """A notice owed was carried by an answer that came by another way (a WebSocket)."""
@@ -836,6 +843,7 @@ class GatewayService:
         wrote: list[str] = []
         if self.asker is not None and not count and force.can_wait.get():
             wrote = typed.words(body, view, kind, tool, text)
+            out.wrote = "\n".join(wrote)
         if blocked and not (
             wrote
             and self.unblock is not None
@@ -895,6 +903,11 @@ class GatewayService:
         key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, person.key_id))
         said = policy.settings.gateway.notice if policy.settings.gateway else None
         out.notice = said or "on"
+        out.locks = (
+            out.notice == "on"
+            and (policy.settings.gateway is None or policy.settings.gateway.locks != "off")
+            and (tool in typed.CHATS or (tool == "codex" and typed._has_tools(body)))
+        )
         if kind:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
@@ -980,6 +993,7 @@ class GatewayService:
         out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
+        out.place = f"{typed.place(body)}|{out.turn or _body_digest(body, text)}"
         out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
         out.waiting = next((p for p in parts if self._waiting.get(_typed(person, p))), "")
         if level is not None:
@@ -994,8 +1008,9 @@ class GatewayService:
         unread_names = checks.unread_names(view) if unread else ()
         can_hide = kind in masking.FORMATS and bool(body)
         first = self.typed.own(person.key_id, tool, body, wrote)
-        if first and self.typed.begins(person.key_id, out.turn or _body_digest(body, text)):
-            await self._renew(person, policy, first, key, level)
+        new = first or (wrote if self.typed.cannot_tell(person.key_id, tool, body) else [])
+        if new and self.typed.begins(person.key_id, out.place):
+            await self._renew(person, policy, new, key, level)
         if not (masking_all and hiding):
             first = []
         written = tuple(first)
@@ -1187,10 +1202,13 @@ class GatewayService:
         level = levels.open_(policy, own)
         if level is not None:
             await level.learn([text], self.svc.guard.detector)
+        held = await self.choices.every(person.key_id)
         if shown and self.asker is not None:
-            await self._renew(person, policy, [text], key, level)
+            # Not forgotten yet: the message before may still be working.
+            again = checks.values_in(policy, [text], key=key, known=known, own=own, level=level)
+            held = force.renewed(held, [it.token for it in again])
         chosen = force.held_to(
-            await self.choices.every(person.key_id),
+            held,
             force.allowed(gw.gateway, policy.floors),
             can_hide=True,
         )
@@ -1205,7 +1223,7 @@ class GatewayService:
         names = [it.token for it in hidden]
         if self.asker is not None and force.when(gw.gateway) == force.HIDING:
             may = force.allowed(gw.gateway, policy.floors)
-            if await self._unsettled(person, names, may) and self.typed.waits(
+            if self._undecided(held, names, may) and self.typed.waits(
                 person.key_id, text, now=shown
             ):
                 if shown:
@@ -1366,7 +1384,10 @@ class GatewayService:
             Their placeholders. Never one of their own words: they decided about it in their list,
             and it is hidden whatever they answer here.
         """
-        known = await self.choices.every(person.key_id)
+        return self._undecided(await self.choices.every(person.key_id), names, may)
+
+    @staticmethod
+    def _undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
         return {
             n
             for n in names

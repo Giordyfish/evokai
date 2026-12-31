@@ -154,14 +154,16 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         r = await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
         sent = json.loads(pc.up.seen[-1].body)["prompt"]
         assert MAIL not in sent and re.search(r"\[EMAIL_[0-9a-f]{8}\]", sent)
-        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("> 🪄 **Evokai**")
+        assert f"Write to {marks.LOCK}{MAIL}" in _shown(r.text) and _shown(r.text).startswith(
+            "> 🪄 **Evokai**"
+        )
         # The next message hides nothing, but its answer repeats what the first one hid.
         token = masking.TOKEN.findall(sent)[0]
         pc.up.answers[CHAT + "/completion"] = lambda _: _claude(
             json.dumps({"prompt": f"I wrote to {token}"}).encode()
         )
         r = await app.post(url + "/completion", json=fx.chat_body("Did you?"))
-        assert _shown(r.text) == f"I wrote to {MAIL}"
+        assert _shown(r.text) == f"I wrote to {marks.LOCK}{MAIL}"
         # The conversation opened again, and its title.
         saved = {"name": f"To {token}", "chat_messages": [{"text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse(saved)
@@ -228,7 +230,8 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
     pc.up.answers[GPT] = answer
     async with pc.app() as app:
         r = await app.post(
-            "https://chatgpt.com" + GPT, json=fx.chatgpt_conversation(f"Write to {MAIL} now")
+            "https://chatgpt.com" + GPT,
+            json=fx.chatgpt_conversation(f"Write to {marks.LOCK}{MAIL} now"),
         )
     assert MAIL.encode() not in pc.up.seen[-1].body
     said = "".join(
@@ -236,7 +239,7 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
         for line in r.text.splitlines()
         if line.startswith("data: {") and isinstance((e := json.loads(line[6:]))["v"], str)
     )
-    assert said.endswith(f"Write to {MAIL} now") and r.text.rstrip().endswith("[DONE]")
+    assert said.endswith(f"Write to {marks.LOCK}{MAIL} now") and r.text.rstrip().endswith("[DONE]")
     assert said.startswith("> 🪄 **Evokai**") and said.count("🪄") == 1
 
 
@@ -539,3 +542,28 @@ async def test_every_part_with_a_name_is_taken_out_of_a_refused_request(desk: De
     found = Inspection(text="\n".join(parts), parts=parts, surface="codex")
     person = GatewayPerson(gw.id, await desktop._key_id(), "me")
     assert await ProxyService(svc)._offending(gw, found, "openai", person) == {1, 2}
+
+
+async def test_nothing_goes_on_before_it_is_known_what_is_read(  # ruff: ignore[unused-async] (it needs a loop)
+    pc: Pc,
+) -> None:
+    proxy = chats.OnePerson(
+        pc.desk.app.state.services, pc.desk.app.state.desktop.chats.proxy.person
+    )
+    assert proxy.connect("claude.ai", 443) is None and proxy.connect("example.com", 443) is None
+    running = pc.desk.app.state.desktop.chats.proxy
+    proxy.serve(running.hosts, running.blocks)
+    assert proxy.connect("claude.ai", 443) == "intercept"
+    assert proxy.connect("example.com", 443) == "tunnel"
+
+
+async def test_the_proxy_never_calls_itself(pc: Pc) -> None:
+    port = pc.desk.app.state.desktop.chats.engine.port
+    for name in ("[::]", "x.localhost", "127.0.0.1"):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(
+            f"GET /a HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n".encode()
+        )
+        said = await asyncio.wait_for(reader.read(), 5)
+        assert said.startswith((b"HTTP/1.1 4", b"HTTP/1.1 5")), said[:80]
+        writer.close()

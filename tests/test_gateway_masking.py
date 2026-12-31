@@ -689,17 +689,18 @@ async def test_codex_frames_are_masked_and_the_socket_restores_answers(env: Env)
     )
     assert frame.replace is not None and EMAIL.encode() not in frame.replace
     assert frame.restore is not None and frame.pending is not None
-    values, notice, watch = frame.restore
+    values, notice, watch, lock = frame.restore
+    assert lock is False  # without tools it is not the conversation: a title, a summary
     assert watch is None  # no control of the answer is on
     assert notice is not None and notice.startswith(marks.HEAD)
     sock = masking.SocketRestore()
-    sock.add(values, notice)
+    sock.add(values, notice, None, True)
     (tok,) = values
     at = {"item_id": "m1", "output_index": 0, "content_index": 0}
     out = sock.message(
         json.dumps({"type": "response.output_text.delta", **at, "delta": f"to {tok}"}).encode()
     )
-    assert out is not None and json.loads(out)["delta"] == f"{notice}to {EMAIL}"
+    assert out is not None and json.loads(out)["delta"] == f"{notice}to {marks.LOCK}{EMAIL}"
 
 
 async def test_end_to_end_the_proxy_restores_a_streamed_answer(tmp_path: Any) -> None:

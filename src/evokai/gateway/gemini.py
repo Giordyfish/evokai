@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from evokai.gateway import defined
+from evokai.gateway import defined, marks
 from evokai.gateway.masking import (
     FORMATS,
     Channels,
@@ -95,6 +95,9 @@ def _texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for content in body.get("contents") or []:
         parts = _parts(content)
         if isinstance(content, dict) and content.get("role") == "model":
+            for p in parts:
+                if isinstance(p.get("text"), str) and marks.LOCK in p["text"]:
+                    p["text"], stripped = marks.unlocked(p["text"]), True
             for p in parts:
                 if isinstance(p.get("text"), str) and not _thinks(p):
                     new = strip_notice(p["text"])
@@ -212,7 +215,7 @@ class GeminiEvents:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values, r.said)
+        self.ch = Channels(r.values, r.said, lock=r.lock)
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One piece of the answer.

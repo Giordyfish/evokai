@@ -1213,6 +1213,23 @@ export interface DesktopDoors {
   keyed: string
 }
 
+/** A setting that sends an app past Evokai, which Evokai can take out when the person says so. */
+export interface DesktopFix {
+  /** The file it is in. */
+  where: string
+  key: string
+  /** Where it sends the app: a host, or a provider's name. */
+  proxy: string
+  /** The file is the administrator's: the computer asks for the password. */
+  admin: boolean
+}
+/** `POST /v1/desktop/tools/{tool}/fix`. */
+export interface DesktopFixed {
+  /** The copy of the old settings. */
+  copy: string
+  protection: DesktopProtection
+}
+
 export interface DesktopProtection {
   paused: boolean
   /** When it resumes by itself (seconds since 1970), or null. */
@@ -1228,6 +1245,7 @@ export interface DesktopProtection {
     problem: string
     /** What it sends elsewhere whatever its settings say. */
     notes?: string[]
+    fix?: DesktopFix | null
   }>
   /** Claude, ChatGPT and GitHub Copilot, read on the way out of this computer. */
   chats: {
@@ -1243,9 +1261,12 @@ export interface DesktopProtection {
       /** The company blocks its site (`ais`), so it is not read. */
       refused: boolean
       /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
-      bypass?: { why: 'managed' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
+      bypass?: { why: 'managed' | 'setting' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
       /** Its page was open before Evokai read the site: it has to be loaded again. */
       reload?: boolean
+      fix?: DesktopFix | null
+      /** It is open since before its settings changed, and Evokai can close and open it. */
+      reopen?: boolean
     }>
   }
   /** The AI services blocked on this computer. */
@@ -1271,8 +1292,13 @@ export interface DesktopProtection {
     active: DesktopLevel
     secrets: boolean
     types: string[] | null
+    /** The identifiers every level hides, and those of them the person lets go as they are. */
+    basic: string[]
+    allow: string[]
     /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
     notice: 'off' | 'on'
+    /** Whether a value put back in an answer gets a lock before it (with `notice` on). */
+    locks: 'off' | 'on'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }

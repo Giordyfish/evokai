@@ -324,8 +324,8 @@ class ClaudeCode:
             return False
         before, data = self._load()
         env = dict(data.get("env") or {})
-        if env.get(_CA):
-            return bool(env[_CA] == str(root))
+        if named := env.get(_CA) or os.environ.get(_CA):
+            return bool(named == str(root))
         env[_CA] = str(root)
         write_text(self.path, dump_like(before, {**data, "env": env}), backups)
         return True

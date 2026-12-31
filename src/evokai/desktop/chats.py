@@ -144,6 +144,8 @@ class Values(dict[str, str]):
         super().__init__()
         self.kinds: dict[str, str] = {}
         """Placeholder to kind, of those shown beneath the messages they were hidden in."""
+        self.lock = False
+        """Whether they get a lock in an answer (``marks.Locks``), as the last request had it."""
 
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
@@ -170,8 +172,6 @@ class Values(dict[str, str]):
 class OnePerson(ProxyService):
     """The proxy's decisions for the one person of this computer."""
 
-    lets_go = True
-
     def __init__(self, svc: Any, person: GatewayPerson) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
@@ -186,11 +186,16 @@ class OnePerson(ProxyService):
         self._unread_sockets: set[str] = set()
         self.blocks = Blocks()
         """The AI services nobody may reach from this computer."""
+        self.lets_go = False
+        """Nothing goes on before ``serve`` says what is read and what is blocked: a connection let
+        through meanwhile would stay unread as long as it lives."""
 
     def serve(self, hosts: tuple[Host, ...], blocks: Blocks) -> None:
         """Read these hosts, refuse the services blocked here and let everything else through."""
-        self.hosts = hosts
+        # The engine asks from its own thread: what lets a host go is set last.
         self.blocks = blocks
+        self.hosts = hosts
+        self.lets_go = True
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -208,7 +213,7 @@ class OnePerson(ProxyService):
             ``intercept``, ``tunnel``, ``check`` or None (refused).
         """
         role = super().connect(host, port)
-        if role is not None:
+        if role is not None or not self.lets_go:
             return role
         return "tunnel" if self.blocks.match(host) is None else None
 
@@ -415,6 +420,7 @@ class OnePerson(ProxyService):
             self.values.remember(restore.values)
             self.values.kinds |= restore.kinds
             restore.values = self.values
+            self.values.lock = restore.lock
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
@@ -508,6 +514,7 @@ class OnePerson(ProxyService):
             "" if enc == "identity" else enc,
             self.values.kinds,
             profile.language(),
+            lock=self.values.lock,
         )
 
 

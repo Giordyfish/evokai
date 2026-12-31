@@ -33,6 +33,13 @@ _BLOCK = re.compile(
 _UNDER = "🪄 Evokai · "
 _JOIN = "\u2060"
 """An invisible character: it tells what ``within`` wrote from what the person did."""
+LOCK = f"{HIDDEN}{_JOIN} "
+"""What goes before a value put back in an answer."""
+_DATA = re.compile(r"[{<]|\[[\s\"\[{\d]")
+_FENCE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})")
+_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+_GLUED = re.compile(r"(?:[\w:/=@&?#%+.\\$-]|\]\([^)\s]*|<[^>]*|://\S*)$")
+"""An address, or a longer word: the value is a part of it."""
 _WITHIN = re.compile(rf"\n*{_UNDER}{_JOIN}(?:[^\n{_JOIN}]*{_JOIN})?")
 _BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN} (?:[^\n]* → [A-Z][A-Z0-9_]*_[0-9a-f]+|\+\d+)\n?)+")
 """What 0.23 wrote at the end of a message."""
@@ -135,6 +142,7 @@ def block(
     hidden: Iterable[Touched],
     seen: Iterable[Touched],
     sent: Iterable[Touched] = (),
+    added: Iterable[Touched] = (),
 ) -> str:
     """What opens the answer: one line, however many values.
 
@@ -143,12 +151,15 @@ def block(
         hidden: The values the model did not read.
         seen: The values only reported.
         sent: The values the person chose to send.
+        added: Those hidden in what the tool put beside the message: its notes, a file, what a
+            command printed.
 
     Returns:
         The line and the blank line after it; an empty text when nothing was touched.
     """
     groups = [
         (HIDDEN, "hidden", list(hidden)),
+        (HIDDEN, "added", list(added)),
         (SEEN, "seen", list(seen)),
         (SENT, "sent", list(sent)),
     ]
@@ -197,6 +208,64 @@ def without_under(text: str) -> str:
             _WITHIN.sub("", text).replace(f"{HIDDEN}{_JOIN} ", "").replace(f"{HIDDEN}{_JOIN}", "")
         )
     return _BELOW.sub("", text) if _UNDER in text else text
+
+
+class Locks:
+    """Where a value put back in one text of an answer gets a lock before it.
+
+    Never in code, in an address, or in an answer that is itself data: there the lock would become
+    part of what is copied. What decides is only the text before the value, so an answer that
+    streams and the same answer whole get the same locks.
+    """
+
+    def __init__(self) -> None:
+        """Start a text."""
+        self._first = ""
+        self._line = ""
+        self._fence = ""
+
+    def see(self, text: str) -> None:
+        """Take the next piece of the text, as the model wrote it."""
+        if len(self._first) < 2:
+            self._first = (self._first + text).lstrip()[:2]
+        *whole, rest = text.split("\n")
+        for part in whole:
+            self._ends(self._line + part)
+            self._line = ""
+        self._line += rest
+
+    def before(self) -> str:
+        """What goes before a value that comes now.
+
+        Returns:
+            The lock, or nothing.
+        """
+        line = self._line
+        inside = (
+            _DATA.match(self._first)
+            or self._fence
+            or _FENCE.match(line)
+            or line.startswith(("    ", "\t"))
+            or "`" in _CODE.sub("", line)
+            or _GLUED.search(line)
+        )
+        return "" if inside else LOCK
+
+    def _ends(self, line: str) -> None:
+        found = _FENCE.match(line)
+        if not self._fence:
+            self._fence = found[1] if found else ""
+        elif found and found[1].startswith(self._fence) and not line[found.end() :].strip():
+            self._fence = ""
+
+
+def unlocked(text: str) -> str:
+    """A text without the locks of :class:`Locks`.
+
+    Returns:
+        The text (unchanged when it has none).
+    """
+    return text.replace(LOCK, "") if LOCK in text else text
 
 
 def starts(text: str) -> bool:

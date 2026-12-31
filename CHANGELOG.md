@@ -8,14 +8,29 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Evokai fixes an app that goes elsewhere.** When an old setting sends an AI past Evokai, *Protection* shows the file, the
+  setting and the address, and *Fix* takes out that setting alone, after a copy and with the computer's password when the file
+  is the administrator's. *Close and reopen* does the rest for Claude Desktop, on Linux.
+- **The usual kinds of data can be chosen one by one**: phone numbers, e-mail addresses, IBANs and the others can go as they
+  are, for every tool or for one.
+
 ### Changed
 
-- **Evokai asks again at every message.** Without *Do not ask me again about this data*, a choice made in the window is
+- **The Protection page is short.** One row for each AI, whatever the ways to use it, instead of three lists; Microsoft
+  Copilot has its own. All the other AIs are in one row, *Open*, *I choose* or *Blocked*, with a list to search.
+- **The window that asks has the wizard**, and shows what you wrote beside what the AI will read.
+- **Evokai asks again at every message.** Without *Remember the choice for this data*, a choice made in the window is
   about that message: until now it held for ten minutes, also for the next messages with the same value.
-- **In Claude Code the values put back in an answer have a lock**, so that they do not look like the AI's own words.
+- **The values put back in an answer have a lock**, in Claude Code, in Codex and in the chats, so that they do not look like
+  the AI's own words. Never in code; a switch turns it off (`gateway.locks`).
+- **The mark says where the data was** when you did not write it: in the tool's notes, in a file, in a command's output.
 
 ### Fixed
 
+- **Numbers in a program's output are not taken for phone numbers**: sizes, times, identifiers.
+- **Your own message in ChatGPT shows what you wrote**, not the placeholder.
 - **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what
   it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
 - **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without

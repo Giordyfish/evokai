@@ -160,12 +160,18 @@ class Checked:
     """The person's last message, as a digest: the tool's steps that follow it share it."""
     notice: Notice = "on"
     """Whether the answer says what was touched (``gateway.notice``)."""
+    locks: bool = False
+    """Whether a lock goes before each value put back in the answer (``gateway.locks``)."""
     text: str = ""
     """The new text the controls read."""
     tool: str = ""
     """The tool it comes from (``tools.tool_of``)."""
     structured: bool = False
     """The answer must be JSON: nothing can be written before it."""
+    place: str = ""
+    """What tells the person's message from the others, one with the same words included."""
+    wrote: str | None = None
+    """What the person wrote, without what their tool added (None: not known)."""
     typed: str = ""
     """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
     waiting: str = ""
