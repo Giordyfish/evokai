@@ -681,7 +681,7 @@ class EvalService:
             if not await self._budget_left(app):
                 raise EvalLimit()
             response = await model_request(
-                svc.catalog.get(str(name)),
+                svc.models.model(app, str(name)),
                 [
                     ModelRequest(
                         parts=[SystemPromptPart(content=prompt), UserPromptPart(content=content)]

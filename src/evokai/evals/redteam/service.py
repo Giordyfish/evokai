@@ -433,7 +433,7 @@ class RedTeamService:
         )
         try:
             response = await model_request(
-                self.svc.catalog.get(name),
+                self.svc.models.model(app, name),
                 [
                     ModelRequest(
                         parts=[

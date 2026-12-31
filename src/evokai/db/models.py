@@ -69,6 +69,8 @@ class Application(Base):
     security_alerts: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON(none_as_null=True))
     """When its security events become a message and where it goes (``evokai.guard.alerts``); None =
     never."""
+    model_rules: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """The application's rules on models (``evokai.llm.content_rules``), in order. None = none."""
     residency: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """Data residency: where its data lives and which inference geographies models may use
     (``evokai.privacy``); None = no declaration."""

@@ -346,6 +346,7 @@ class Questions:
                 continue
             started = time.perf_counter()
             try:
+                await self.engine.models.check(app, name, [text])
                 out = await knowledge.catalog.get(name, kb.dimensions).embed([text], "query")
             except Exception as e:
                 log.warning("question_not_embedded", extra={"error": error_class(e)})

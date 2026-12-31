@@ -68,6 +68,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
   elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
   [rules on models](docs/gateway.md#rules-on-models).
+- **Rules on models for an application**: which models may receive what a request holds (personal data, passwords, files nobody
+  can read) or its size. The agent's chain goes on with the models a rule allows, and with none left the person reads, in their
+  language, that it cannot be sent. One check stands in front of everything that gives content to a model: turns, runs,
+  subagents, workers, summaries, memory, embeddings, the reranker, text recognition, judges, classifiers and voices. It reads
+  all that is sent, and refuses when the rules cannot be read. On *Permissions*, where a text can be tried. None at first. See
+  [rules on models](docs/data-protection.md#rules-on-models).
 - **Profiles for a role or a department** in a gateway: allowed models, caps, controls, tools, MCP servers and skills given to
   several people at once, by hand or by the groups of the company's sign-in. They stand between the tool's rules and the
   person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.

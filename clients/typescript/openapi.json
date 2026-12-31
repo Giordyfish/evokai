@@ -917,6 +917,151 @@
         "title": "Answer",
         "type": "object"
       },
+      "AppModelRule": {
+        "additionalProperties": false,
+        "description": "One rule of an application.",
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "on": {
+            "default": true,
+            "title": "On",
+            "type": "boolean"
+          },
+          "then": {
+            "enum": [
+              "only",
+              "refuse",
+              "pass"
+            ],
+            "title": "Then",
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "To",
+            "type": "array"
+          },
+          "when": {
+            "$ref": "#/components/schemas/AppModelRuleWhen"
+          }
+        },
+        "required": [
+          "name",
+          "then"
+        ],
+        "title": "AppModelRule",
+        "type": "object"
+      },
+      "AppModelRuleTry": {
+        "additionalProperties": false,
+        "description": "A text to try: it is read here and goes nowhere, and nothing of it is kept.",
+        "properties": {
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AppModelRule"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 200000,
+            "title": "Text",
+            "type": "string"
+          },
+          "unread": {
+            "default": false,
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "model"
+        ],
+        "title": "AppModelRuleTry",
+        "type": "object"
+      },
+      "AppModelRuleWhen": {
+        "additionalProperties": false,
+        "description": "What a request must be for a rule to fit: every condition that is set.",
+        "properties": {
+          "data": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 23,
+            "title": "Data",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Models",
+            "type": "array"
+          },
+          "over_chars": {
+            "anyOf": [
+              {
+                "maximum": 50000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Over Chars"
+          }
+        },
+        "title": "AppModelRuleWhen",
+        "type": "object"
+      },
+      "AppModelRulesChange": {
+        "additionalProperties": false,
+        "description": "The rules of the application, whole.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppModelRule"
+            },
+            "maxItems": 50,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AppModelRulesChange",
+        "type": "object"
+      },
       "AppPatch": {
         "description": "Changeable application settings.",
         "properties": {
@@ -17924,6 +18069,116 @@
           }
         },
         "summary": "Hold Mcp Tools",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/model-rules": {
+      "get": {
+        "description": "The rules, in order.\n\nReturns:\n    items; readable (false: one was written by a newer version, and every request to a model is\n    refused); data (what a rule can look for).",
+        "operationId": "read_app_rules_agent_v1_admin_model_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read App Rules Agent V1 Admin Model Rules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read App Rules",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Replace the rules. Effective from the next turn.\n\nReturns:\n    As ``GET``.",
+        "operationId": "replace_app_rules_agent_v1_admin_model_rules_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppModelRulesChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Replace App Rules Agent V1 Admin Model Rules Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace App Rules",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/model-rules/try": {
+      "post": {
+        "description": "What would happen to a text on its way to a model. No model is called.\n\nReturns:\n    outcome (``passes`` or ``refused``), here (it runs inside Evokai: the rules are not read),\n    rule (the one that decided), then (what it says), found (what it was looking for, with how\n    many), steps (the rules read: name, fits, missed).\n\nRaises:\n    BadRequest: The saved rules cannot be read.",
+        "operationId": "try_app_rules_agent_v1_admin_model_rules_try_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppModelRuleTry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Try App Rules Agent V1 Admin Model Rules Try Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Try App Rules",
         "tags": [
           "admin"
         ]

@@ -29,6 +29,7 @@ from evokai.guard import pii, secrets
 from evokai.inheritance import defaults_of
 from evokai.knowledge.embeddings import pack, unpack
 from evokai.llm.catalog import bare, normalize
+from evokai.llm.content_rules import ModelRefused
 from evokai.llm.prices import call_cost_micro_usd, embedding_cost_micro_usd, estimate_call_usd
 from evokai.memory.consolidate import Candidate, decide, normalize_fact
 from evokai.memory.recall import DEFAULT_K, Recallable, Recalled, rank
@@ -50,6 +51,7 @@ MAX_EPISODE = 600
 EPISODE_LOOKBACK = timedelta(days=7)
 """Conversations finished longer ago than this are not summarised any more."""
 EPISODES_PER_PASS = 20
+MAX_REFUSED = 5_000
 
 SUMMARY_PROMPT = (
     "You write the memory an assistant keeps of a finished conversation with one person at work. "
@@ -134,6 +136,8 @@ class MemoryService:
     def __init__(self, svc: Services) -> None:
         """Bind to the process services."""
         self.svc = svc
+        self._refused: set[tuple[str, str]] = set()
+        """Conversations a rule on models keeps from the summary's model, with those rules."""
 
     @property
     def repo(self) -> Any:
@@ -203,6 +207,7 @@ class MemoryService:
         dims = self.svc.settings.memory_embedding_dimensions
         started = time.perf_counter()
         try:
+            await self.svc.models.check(app, model, texts)
             embedded = await self.svc.knowledge.catalog.get(model, dims).embed(texts, kind)
         except Exception as e:
             log.warning(
@@ -457,7 +462,7 @@ class MemoryService:
             return None
         started = time.perf_counter()
         response = await model_request(
-            self.svc.catalog.get(model),
+            self.svc.models.model(app, model),
             [
                 ModelRequest(
                     parts=[
@@ -542,11 +547,19 @@ class MemoryService:
             app = apps[session.application_id]
             if app is None or memory_mode(app) == "off":
                 continue
+            # A refusal is recorded once, not at every pass: only other rules can change it.
+            asked = (session.id, repr(app.model_rules))
+            if asked in self._refused:
+                continue
             try:
                 with within(session.environment):
                     kept = await self.summarize(app, session)
                 if kept:
                     written += 1
+            except ModelRefused:
+                if len(self._refused) >= MAX_REFUSED:
+                    self._refused.clear()
+                self._refused.add(asked)
             except Exception as e:
                 log.warning(
                     "memory_episode_failed",

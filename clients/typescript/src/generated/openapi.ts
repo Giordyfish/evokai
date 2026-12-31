@@ -3347,6 +3347,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/model-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read App Rules
+         * @description The rules, in order.
+         *
+         *     Returns:
+         *         items; readable (false: one was written by a newer version, and every request to a model is
+         *         refused); data (what a rule can look for).
+         */
+        get: operations["read_app_rules_agent_v1_admin_model_rules_get"];
+        /**
+         * Replace App Rules
+         * @description Replace the rules. Effective from the next turn.
+         *
+         *     Returns:
+         *         As ``GET``.
+         */
+        put: operations["replace_app_rules_agent_v1_admin_model_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/model-rules/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try App Rules
+         * @description What would happen to a text on its way to a model. No model is called.
+         *
+         *     Returns:
+         *         outcome (``passes`` or ``refused``), here (it runs inside Evokai: the rules are not read),
+         *         rule (the one that decided), then (what it says), found (what it was looking for, with how
+         *         many), steps (the rules read: name, fits, missed).
+         *
+         *     Raises:
+         *         BadRequest: The saved rules cannot be read.
+         */
+        post: operations["try_app_rules_agent_v1_admin_model_rules_try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/person-view": {
         parameters: {
             query?: never;
@@ -8008,6 +8067,64 @@ export interface components {
             sdp: string;
             /** Type */
             type: string;
+        };
+        /**
+         * AppModelRule
+         * @description One rule of an application.
+         */
+        AppModelRule: {
+            /** Name */
+            name: string;
+            /**
+             * On
+             * @default true
+             */
+            on?: boolean;
+            /**
+             * Then
+             * @enum {string}
+             */
+            then: "only" | "refuse" | "pass";
+            /** To */
+            to?: string[];
+            when?: components["schemas"]["AppModelRuleWhen"];
+        };
+        /**
+         * AppModelRuleTry
+         * @description A text to try: it is read here and goes nowhere, and nothing of it is kept.
+         */
+        AppModelRuleTry: {
+            /** Items */
+            items?: components["schemas"]["AppModelRule"][] | null;
+            /** Model */
+            model: string;
+            /** Text */
+            text: string;
+            /**
+             * Unread
+             * @default false
+             */
+            unread?: boolean;
+        };
+        /**
+         * AppModelRuleWhen
+         * @description What a request must be for a rule to fit: every condition that is set.
+         */
+        AppModelRuleWhen: {
+            /** Data */
+            data?: string[];
+            /** Models */
+            models?: string[];
+            /** Over Chars */
+            over_chars?: number | null;
+        };
+        /**
+         * AppModelRulesChange
+         * @description The rules of the application, whole.
+         */
+        AppModelRulesChange: {
+            /** Items */
+            items: components["schemas"]["AppModelRule"][];
         };
         /**
          * AppPatch
@@ -16426,6 +16543,98 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ToolVersions"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_app_rules_agent_v1_admin_model_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    replace_app_rules_agent_v1_admin_model_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppModelRulesChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_app_rules_agent_v1_admin_model_rules_try_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppModelRuleTry"];
             };
         };
         responses: {

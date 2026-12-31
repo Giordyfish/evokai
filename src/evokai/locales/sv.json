@@ -11,6 +11,7 @@
     "limit.resetsWeek": "på {weekday} kl. 00:00",
     "limit.resetsMonth": "den {day} {month} kl. 00:00",
     "turn.failed": "Något gick fel.",
+    "turn.modelRule": "Det här innehållet får inte skickas till någon av assistentens modeller, enligt en regel i det här programmet.",
     "turn.modelUnavailable": "Assistenten svarar inte. Försök igen om en liten stund.",
     "turn.confirmExpired": "Den här bekräftelsen gäller inte längre.",
     "turn.empty": "Skriv något.",

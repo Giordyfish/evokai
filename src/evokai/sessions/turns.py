@@ -123,6 +123,7 @@ from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retri
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
+from evokai.llm.content_rules import ContentRules, ModelRefused
 from evokai.llm.health import ModelHealth
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
@@ -389,6 +390,8 @@ class TurnEngine:
             catalog,
             settings,
         )
+        self.models = self.guard.rules = ContentRules(catalog, self.guard)
+        """The models as an application may use them: behind its rules (``content_rules``)."""
         self.now = now or utcnow
         self.knowledge: Any = None
         """Knowledge bases (``evokai.knowledge.service.KnowledgeService``), set by the services."""
@@ -696,7 +699,7 @@ class TurnEngine:
             inp.files,
             granted=grants.attachments(),
             config=restricted.attachments,
-            models=[self.catalog.get(n, agent.azure_api) for n in chain],
+            models=[self.models.model(app, n, agent.azure_api) for n in chain],
             carried=len(inp.kept_files),
             used_bytes=used,
         )
@@ -710,7 +713,7 @@ class TurnEngine:
             pydantic-ai models, in order.
         """
         chain = self._candidates(grants.restrict(agent), app, requested, grants)
-        return [self.catalog.get(n, agent.azure_api) for n in chain]
+        return [self.models.model(app, n, agent.azure_api) for n in chain]
 
     async def _file_blocks(
         self, run: TurnRun, inp: TurnInput, guard: TurnGuard
@@ -1544,7 +1547,7 @@ class TurnEngine:
             })
             run.status, run.reason = "failed", "model"
             return
-        rs.models = [(n, self.catalog.get(n, agent.azure_api)) for n in candidates]
+        rs.models = [(n, self.models.model(run.app, n, agent.azure_api)) for n in candidates]
 
         # Automatic retrieval: the knowledge bases are searched with the message before the model
         # answers, as if the agent had called knowledge_search itself.
@@ -1860,7 +1863,7 @@ class TurnEngine:
                 name = rs.models[0][0]
             elif not (self._allowed(scope.app, name) and scope.grants.chain([name])):
                 raise caps.CapabilityError(f"model {name} is not allowed to this application")
-            return RecordedModel(self.catalog.get(name, agent.azure_api), name, record)
+            return RecordedModel(self.models.model(scope.app, name, agent.azure_api), name, record)
 
         factories: dict[str, Any] = {
             "code_mode": lambda c: EvokaiCodeMode(
@@ -1955,7 +1958,12 @@ class TurnEngine:
                     trace=rs.trace,
                     settings=self.settings,
                     run_id=rs.run_id,
-                    models=[(candidates[0], self.catalog.get(candidates[0], target.azure_api))],
+                    models=[
+                        (
+                            candidates[0],
+                            self.models.model(scope.app, candidates[0], target.azure_api),
+                        )
+                    ],
                 ),
                 toolset=None,
             )
@@ -2024,7 +2032,7 @@ class TurnEngine:
                 trace=parent.trace,
                 settings=self.settings,
                 run_id=parent.run_id,
-                models=[(n, self.catalog.get(n, target.azure_api)) for n in candidates],
+                models=[(n, self.models.model(scope.app, n, target.azure_api)) for n in candidates],
                 prompt_cache=target.prompt_cache,
                 before_call=parent.before_call,
                 health=self.model_health,
@@ -2556,10 +2564,15 @@ class TurnEngine:
             if rs.attempt is not None and rs.attempt.span is not None:
                 rs.trace.end(rs.attempt.span, status="error", errorType=error_class(e))
             log.debug("turn_model_failed", extra={"turnId": run.turn_id, "error": error_class(e)})
+            by_rule = isinstance(e, ModelRefused)  # no model of the chain may receive this
             emit({
                 "type": "error",
-                "code": "model",
-                "message": message(run.app, "turn.modelUnavailable", session=run.session),
+                "code": e.code if by_rule else "model",
+                "message": message(
+                    run.app,
+                    "turn.modelRule" if by_rule else "turn.modelUnavailable",
+                    session=run.session,
+                ),
             })
             if rs.text or _acted(rs):
                 await self._keep_partial(run, rs.text, splitter, _acted(rs))
