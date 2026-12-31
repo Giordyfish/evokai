@@ -33,7 +33,9 @@ from evokai.guard.config import Effective, resolve
 from evokai.guard.detector import PiiDetector
 from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
+from evokai.guard.pictures import PictureReader, Shown
 from evokai.guard.text import normalize, strip_invisible
+from evokai.guard.words import Words
 from evokai.guard.written import View
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
@@ -202,6 +204,8 @@ class TurnGuard:
     """The application's inline markup made inert (``Markup.neutralise``): applied to what the
     person controls besides their typed text (attachment names and text, client tool results)
     on its way to the model, so nobody can write cues for the agent through them."""
+    pictures: dict[str, Shown] = field(default_factory=dict)
+    """The conversation's pictures this turn looked at, by id (:mod:`evokai.guard.attached`)."""
     offline: bool = False
     """A policy test (``evokai.policies``): no classifier is asked, events are neither logged
     nor traced (and never stored: nothing flushes them)."""
@@ -1037,6 +1041,27 @@ class TurnGuard:
         self._pii_event("pii.model", found, add=True)
         return out
 
+    def finds(self, text: str) -> list[pii.Span]:
+        """What ``pii.model`` hides in a text :meth:`learn` has read.
+
+        Returns:
+            Spans in text order, without overlaps.
+        """
+        return self._model_spans(text)
+
+    def looks_for(self) -> frozenset[str]:
+        """The identifiers with a checkable format the policy hides.
+
+        Returns:
+            Their types.
+        """
+        types = self._types()
+        return frozenset(pii.PII_TYPES if types is None else types) - self._allow()
+
+    def count_pii(self, found: dict[str, int]) -> None:
+        """Add personal data found outside the texts (a picture's) to the turn's event."""
+        self._pii_event("pii.model", found, add=True)
+
     def _types(self) -> frozenset[str] | None:
         s = self.policy.settings.pii
         return frozenset(s.types) if s and s.types else None
@@ -1779,6 +1804,10 @@ class Guard:
         self.classifiers = Classifiers(settings)
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
+        self.pictures = PictureReader.from_settings(settings)
+        """What reads the text of pictures (``pii.model.pictures``)."""
+        self.words: Words | None = None
+        """The words of the person whose computer this is (Evokai Desktop only)."""
         self.shared: SharedState = shared or MemoryState()
         self.clock: Callable[[], float] = time.time
         """The wall clock that rate windows are cut on, a minute each (tests pin it)."""

@@ -1069,6 +1069,7 @@ class ProxyService:
             return []
         policy = self._policy(gw, person, provider, found.surface)
         held = f"{person.key_id}\0{policy.modes}\0{policy.settings.model_dump_json()}"
+        held += f"\0{policy.words!r}" if policy.words else ""
         key = hashlib.sha256(held.encode()).digest()
         out: list[bytes] = []
         new: list[str] = []

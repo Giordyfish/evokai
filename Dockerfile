@@ -33,6 +33,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT
 ARG VOICE=0
 ARG PROMPT_GUARD=""
 ARG PII_MODEL=""
+ARG OCR_MODEL=""
 ARG IMAGE=lite
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
@@ -41,7 +42,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
  && uv sync --locked --no-dev --no-install-project --extra otel --extra azure --extra proxy \
       --extra $([ "$IMAGE" = "full" ] && echo harness || echo harness-lite) \
       $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard) \
-      $([ -n "$PII_MODEL" ] && echo --extra pii)
+      $([ -n "$PII_MODEL" ] && echo --extra pii) $([ -n "$OCR_MODEL" ] && echo --extra ocr)
 COPY src ./src
 COPY migrations ./migrations
 COPY alembic.ini ./
@@ -49,7 +50,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --extra otel --extra azure --extra proxy \
       --extra $([ "$IMAGE" = "full" ] && echo harness || echo harness-lite) \
       $([ "$VOICE" = "1" ] && echo --extra voice) $([ -n "$PROMPT_GUARD" ] && echo --extra prompt-guard) \
-      $([ -n "$PII_MODEL" ] && echo --extra pii)
+      $([ -n "$PII_MODEL" ] && echo --extra pii) $([ -n "$OCR_MODEL" ] && echo --extra ocr)
 
 # Gates image: the same dependencies plus dev tools (used by scripts/ci.sh --in-docker).
 FROM build AS test
@@ -70,10 +71,15 @@ FROM scratch AS prompt-guard-model
 # (scripts/fetch-pii-model.py).
 FROM scratch AS pii-model
 
+# The networks that read the text of pictures, the same way: --build-context ocr-model=<folder>
+# (scripts/fetch-ocr-model.py).
+FROM scratch AS ocr-model
+
 FROM python:${PYTHON_VERSION}-slim AS runtime
 ARG VOICE=0
 ARG PROMPT_GUARD=""
 ARG PII_MODEL=""
+ARG OCR_MODEL=""
 ARG IMAGE=lite
 ARG COMMIT=""
 ENV PATH=/app/.venv/bin:$PATH \
@@ -84,12 +90,13 @@ ENV PATH=/app/.venv/bin:$PATH \
     EVOKAI_PORT=8787 EVOKAI_BASE_PATH=/agent EVOKAI_PRODUCTION=true \
     EVOKAI_VOICE_ENABLED=false \
     EVOKAI_PROMPT_GUARD_MODEL=${PROMPT_GUARD:+/opt/prompt-guard} \
-    EVOKAI_PII_MODEL=${PII_MODEL:+/opt/pii-model}
+    EVOKAI_PII_MODEL=${PII_MODEL:+/opt/pii-model} \
+    EVOKAI_OCR_MODEL=${OCR_MODEL:+/opt/ocr-model}
 RUN groupadd --system --gid 1001 evokai \
  && useradd --system --uid 1001 --gid 1001 --home-dir /tmp --no-create-home evokai \
  && mkdir -p /data /updates/requests /updates/status \
  && chown 1001:1001 /data /updates/requests && chmod 700 /data \
- && if [ "$VOICE" = "1" ] || [ -n "$PROMPT_GUARD" ] || [ -n "$PII_MODEL" ]; then \
+ && if [ "$VOICE" = "1" ] || [ -n "$PROMPT_GUARD" ] || [ -n "$PII_MODEL" ] || [ -n "$OCR_MODEL" ]; then \
       apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*; \
     fi
 WORKDIR /app
@@ -98,6 +105,7 @@ COPY --chown=root:root config ./config
 COPY --from=console --chown=root:root /src/admin/dist ./admin/dist
 COPY --from=prompt-guard-model --chown=root:root / /opt/prompt-guard/
 COPY --from=pii-model --chown=root:root / /opt/pii-model/
+COPY --from=ocr-model --chown=root:root / /opt/ocr-model/
 LABEL org.opencontainers.image.title="evokai" org.opencontainers.image.source="https://github.com/Giordyfish/evokai"
 USER 1001:1001
 EXPOSE 8787

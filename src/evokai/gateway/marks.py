@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from evokai.guard import pii
+from evokai.guard.words import KIND
 
 HEAD = "> 🪄 **Evokai**"
 """How the block begins: an assistant text that starts with it loses the block."""
@@ -57,7 +58,8 @@ class Touched:
         Returns:
             True for them, and for a kind nobody knows.
         """
-        return self.kind in _ENDS or not (self.kind in pii._LABELS or self.kind in pii.EXTRA_LABELS)
+        known = self.kind in pii._LABELS or self.kind in pii.EXTRA_LABELS or self.kind == KIND
+        return self.kind in _ENDS or not known
 
 
 def ends(value: str) -> str:

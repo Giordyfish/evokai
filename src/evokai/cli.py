@@ -532,10 +532,24 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 detector.close()
             personal = "yes"
+        read = "no"
+        if settings.ocr_model:
+            from evokai.guard.ocr import NotRead
+            from evokai.guard.pictures import PictureReader
+
+            reader = PictureReader.from_settings(settings)
+            try:
+                reader.warm_up()
+            except NotRead as e:
+                sys.stderr.write(f"ocr_model: {reader.status().reason or e}\n")
+                return 1
+            finally:
+                reader.close()
+            read = "yes"
         flavour = settings.image_flavour or "dev"
         sys.stdout.write(
             f"ok flavour={flavour} voice={'yes' if voice else 'no'} prompt_guard={guard} "
-            f"pii_model={personal}\n"
+            f"pii_model={personal} ocr_model={read}\n"
         )
         return 0
     return 2

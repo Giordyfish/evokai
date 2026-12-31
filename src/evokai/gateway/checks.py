@@ -26,7 +26,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Container
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from evokai.core.util import new_id, utcnow
@@ -40,6 +40,7 @@ from evokai.gateway.model_rules import Decision, ModelRule
 from evokai.guard import pii
 from evokai.guard.config import Effective, Mode, Notice
 from evokai.guard.pii import PII_TYPES
+from evokai.guard.words import KIND
 
 log = logging.getLogger("evokai.gateway")
 
@@ -404,6 +405,24 @@ def chat_new_parts(body: dict[str, Any]) -> list[str]:
     return parts
 
 
+def last_messages(messages: list[Any]) -> list[Any]:
+    """The messages of a conversation's last turn (Messages, Chat Completions, Gemini as Messages).
+
+    Returns:
+        Them.
+    """
+    return _new_messages(messages, ("user", "tool"))
+
+
+def last_items(items: list[Any]) -> int:
+    """Where the last turn of a Responses request starts.
+
+    Returns:
+        The index of its first item.
+    """
+    return _new_range(items)[0]
+
+
 def unread_content(body: dict[str, Any]) -> dict[str, int]:
     """Content of a request's last turn the gateway cannot read: images, files, PDFs as bytes.
 
@@ -414,11 +433,26 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     """
     messages = body.get("messages")
     if isinstance(messages, list):
-        new: Any = _new_messages(messages, ("user", "tool"))
+        new: Any = last_messages(messages)
     else:
         items = body.get("input")
-        new = items[_new_range(items)[0] :] if isinstance(items, list) else []
+        new = items[last_items(items) :] if isinstance(items, list) else []
     return dict(content_strings(new)[1])
+
+
+def name_of_piece(piece: Any) -> str:
+    """What names a piece of a request that cannot be read, by its content.
+
+    Returns:
+        ``force.name_of`` it, without the marks a tool moves from one step to the next.
+    """
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+
+    return name_of("input.unread", json.dumps(plain(piece), sort_keys=True))
 
 
 def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
@@ -430,23 +464,14 @@ def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
     messages = body.get("messages")
     if isinstance(messages, list):
         pieces: list[Any] = []
-        for m in _new_messages(messages, ("user", "tool")):
+        for m in last_messages(messages):
             said = m.get("content")
             pieces += said if isinstance(said, list) else [said]
     else:
         items = body.get("input")
-        pieces = items[_new_range(items)[0] :] if isinstance(items, list) else []
-
-    def plain(value: Any) -> Any:
-        # The tool moves its cache marks from one step to the next.
-        if isinstance(value, dict):
-            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
-        return [plain(v) for v in value] if isinstance(value, list) else value
-
+        pieces = items[last_items(items) :] if isinstance(items, list) else []
     held = [p for p in pieces if content_strings(p)[1]]
-    return tuple(
-        dict.fromkeys(name_of("input.unread", json.dumps(plain(p), sort_keys=True)) for p in held)
-    )
+    return tuple(dict.fromkeys(name_of_piece(p) for p in held))
 
 
 def structured(body: dict[str, Any]) -> bool:
@@ -564,6 +589,13 @@ UNCHECKED = Block(
     "data in time (control pii.model). What was read is remembered: try again in a moment.",
 )
 """A text the local model could not read, under ``pii.model.on_error: closed``."""
+PICTURE = replace(
+    UNCHECKED,
+    message="Evokai gateway: this request was not sent because a picture in it could not be "
+    "checked for personal data, or covered, in time (control pii.model). Try again in a moment, or "
+    "take the picture out.",
+)
+"""A picture that must not go as it is, whatever ``input.unread`` says."""
 UNREAD = Block(
     "input.unread",
     400,
@@ -572,6 +604,14 @@ UNREAD = Block(
     "such as an image or a file (control input.unread). Send it as text, or take it out.",
 )
 """Something that cannot be read, with ``input.unread`` enforced."""
+OWN_WORD = Block(
+    "pii.model",
+    400,
+    "invalid_request",
+    "Evokai gateway: this request was not sent because it holds one of your own words to hide, and "
+    "what this tool sends cannot be changed. Take the word out, or off your list.",
+)
+"""A word of the person's own where nothing can be masked."""
 MASKED_CONTROLS = ("input.secrets", "pii.model")
 """The controls ``gateway.action: mask`` turns from refusing to masking."""
 
@@ -591,10 +631,17 @@ def mask_plan(
 ) -> Plan | None:
     """What a request's masking replaces: the enforced controls' values, when the policy masks.
 
+    The person's own words are masked also by a policy that refuses, and with every control off.
+
     Returns:
         The plan, or None (nothing to mask: the policy refuses, or neither control is enforced).
     """
-    return find_plan(policy, key=key, known=known, own=own) if masks(policy) else None
+    plan = find_plan(policy, key=key, known=known, own=own) if masks(policy) else None
+    if policy.words is None or not policy.words.hide:
+        return plan
+    if plan is None:
+        plan = Plan(key, secrets=False, pii_types=frozenset(), only=frozenset())
+    return replace(plan, words=policy.words)
 
 
 def find_plan(
@@ -620,6 +667,8 @@ def find_plan(
         types = frozenset(t for t in chosen if t in PII_TYPES and t not in allowed)
     if not secrets_on and not types and not (personal and open_(policy)):
         return None
+    if policy.words:
+        own = (*own, *policy.words.never)
     return Plan(key, secrets_on, types, known if secrets_on else (), own)
 
 
@@ -698,7 +747,8 @@ def text_checks(
         own: The requester's own identifiers (their e-mail, their name): never a ``pii.model``
             finding in their own request (Claude Code puts the person's e-mail in its context).
         mask: The request is masked (``mask_plan``): ``input.secrets`` and ``pii.model`` in
-            enforce record ``tokenized`` and refuse nothing.
+            enforce record ``tokenized`` and refuse nothing, when the policy masks. Without it a
+            word of the person's own (``policy.words``) refuses.
         personal: The personal data already counted in the text at a level (``Level.counts``);
             None: the identifiers with a checkable format are looked for here.
         skip: What the person chose to send anyway: ``input.size``, or a topic of ``scope``
@@ -712,7 +762,7 @@ def text_checks(
 
     def act(control: str, rule: str, details: dict[str, Any]) -> bool:
         enforce = policy.enforced(control)
-        if enforce and mask and control in MASKED_CONTROLS:
+        if enforce and mask and masks(policy) and control in MASKED_CONTROLS:
             if record is not None:
                 record(control, rule, "tokenized", details)
             return False
@@ -748,7 +798,8 @@ def text_checks(
         builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES and t not in allowed}
         counts = personal
         if counts is None and builtin:
-            counts = scan.find_pii(text, builtin, limit=PII_LIMIT, allow=own)
+            never = policy.words.never if policy.words else ()
+            counts = scan.find_pii(text, builtin, limit=PII_LIMIT, allow=(*own, *never))
         if counts:
             kinds = sorted(counts)
             if act("pii.model", kinds[0], {"types": counts}):
@@ -776,6 +827,10 @@ def text_checks(
                 detail=", ".join(hits),
                 names=tuple(name_of("scope", t) for t in hits),
             )
+    if policy.words and (n := policy.words.count(text)):
+        if record is not None:
+            record("pii.model", KIND, "tokenized" if mask else "blocked", {"types": {KIND: n}})
+        return None if mask else OWN_WORD
     return None
 
 

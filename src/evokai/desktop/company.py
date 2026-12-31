@@ -57,6 +57,7 @@ from evokai.gateway.rules import (
 from evokai.gateway.skills import SkillFile
 from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
+from evokai.guard.words import KIND
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
 from evokai.version import __version__
@@ -211,6 +212,27 @@ class Answer(BaseModel):
     own: PersonRules | None
 
 
+def with_pictures(said: Any) -> Any:
+    """The rules with ``pii.model.pictures`` back in the policies that ask for it.
+
+    A server sends the choice apart, for the computers that do not know it (``desktops``).
+
+    Returns:
+        Them.
+    """
+    asked = said.get("pictures") if isinstance(said, dict) else None
+    if not isinstance(asked, dict):
+        return said
+    out = copy.deepcopy(said)
+    for part in ("system", "gateway"):
+        if asked.get(part) is True and isinstance(out.get(part), dict):
+            security = out[part].get("security") or {}
+            pii = security.get("pii") or {}
+            pii = {**pii, "model": {**(pii.get("model") or {}), "pictures": True}}
+            out[part]["security"] = {**security, "pii": pii}
+    return out
+
+
 def checked(said: Any) -> dict[str, Any]:
     """The rules a server sent, if this version can apply them.
 
@@ -221,6 +243,7 @@ def checked(said: Any) -> dict[str, Any]:
         CannotJoin: They are not rules, or of a version this one does not know.
     """
     try:
+        said = with_pictures(said)
         answer = Answer.model_validate(said)
         for part in (answer.system, answer.gateway):
             SecurityPolicy.model_validate(part.security or {})
@@ -891,7 +914,9 @@ class Company:
             asked = m.GatewayRequest.provider.in_(self._known())
             rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
             noted = m.SecurityEvent.details[DOOR].as_boolean().is_(None)
-            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted)
+            # Nor what the person's own words hid.
+            theirs = m.SecurityEvent.rule != KIND
+            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted, theirs)
             await self._call(
                 "POST",
                 url,

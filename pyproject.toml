@@ -85,6 +85,12 @@ pii = [
     "onnxruntime>=1.32.0",
     "tokenizers>=0.22",
 ]
+# Reading the text of pictures to cover the personal data in them (evokai.guard.pictures).
+ocr = [
+    "numpy>=2.5",
+    "onnxruntime>=1.32.0",
+    "pillow>=12.0",
+]
 prompt-guard = [
     "numpy>=2.5",
     "onnxruntime>=1.32.0",

@@ -272,6 +272,20 @@ def test_what_is_the_persons() -> None:
     assert typed.words({}, {}, "claude_chat", "claude", "hi") == ["hi"]
 
 
+async def test_the_persons_own_words_are_not_asked_about(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    await desk.put("/words", {"hide": ["Aurora"], "never": []})
+    said = _window(desk, monkeypatch, {"answer": "send"})
+    assert (await write(desk, "news about Aurora")).status_code == 200
+    assert b"Aurora" not in gone(desk) and not questions(said)
+    assert (await write(desk, f"tell {EMAIL} about Aurora")).status_code == 200
+    [asked] = questions(said)
+    assert [i["type"] for i in asked["items"]] == ["email"]
+    assert EMAIL.encode() in gone(desk) and b"Aurora" not in gone(desk)
+
+
 async def test_a_blocked_tool_can_work_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await desk.put("/tools/claude_code", {"choice": "block"})
     said = _window(desk, monkeypatch, {"answer": "send"})

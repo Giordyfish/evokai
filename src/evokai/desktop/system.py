@@ -109,6 +109,14 @@ class Gnome:
         """
         return {"mode": self._get("mode"), "url": self._get("autoconfig-url")}
 
+    def pointed(self) -> bool:
+        """Whether the apps are told to come through Evokai now.
+
+        Returns:
+            True when they are.
+        """
+        return self._mine(self.current())
+
     def check(self) -> None:
         """Whether nobody else's proxy is set.
 
@@ -164,6 +172,14 @@ class Kde:
             "mode": _must(self.read, *self.GROUP, "ProxyType").strip() or "0",
             "url": _must(self.read, *self.GROUP, "Proxy Config Script").strip(),
         }
+
+    def pointed(self) -> bool:
+        """Whether the apps are told to come through Evokai now.
+
+        Returns:
+            True when they are.
+        """
+        return self._mine(self.current())
 
     def check(self) -> None:
         """Whether nobody else's proxy is set.
@@ -230,6 +246,15 @@ class Mac:
             for kind in ("-getsecurewebproxy", "-getsocksfirewallproxy")
         )
 
+    def pointed(self) -> bool:
+        """Whether the apps are told to come through Evokai now.
+
+        Returns:
+            True when they are.
+        """
+        now = [self._auto(s) for s in self._services()]
+        return bool(now) and all(on and ours(url) for url, on in now)
+
     def check(self) -> None:
         """Whether nobody else's proxy is set.
 
@@ -282,6 +307,14 @@ class Windows:
         changed, refresh = 39, 37
         for option in (changed, refresh):  # programs already open read it again
             ctypes.windll.wininet.InternetSetOptionW(0, option, 0, 0)  # ty: ignore[missing-attribute]
+
+    def pointed(self) -> bool:
+        """Whether the apps are told to come through Evokai now.
+
+        Returns:
+            True when they are.
+        """
+        return ours(str(self._read(self.VALUE) or ""))
 
     def check(self) -> None:
         """Whether nobody else's proxy is set.

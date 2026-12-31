@@ -120,6 +120,7 @@ nav:
       - The company's directory (SCIM): directory.md
       - The proxy: gateway-proxy.md
       - "Proxy: setting up the PCs": gateway-proxy-setup.md
+      - How much personal data Evokai finds: pii-benchmark.md
       - Red team: redteam.md
       - Data protection: data-protection.md
       - Privacy: privacy.md

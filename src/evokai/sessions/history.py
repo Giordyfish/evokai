@@ -190,6 +190,9 @@ def file_part(block: dict[str, Any], files: Mapping[str, Any] | None = None) -> 
             content=[TextContent(f"Attachment {label}:\n{block['text']}", metadata={"file": block})]
         )
     binary = (files or {}).get(str(f.get("id")))
+    if isinstance(binary, str):  # held back: why
+        note = f"[Attachment {label}: {binary}.]"
+        return UserPromptPart(content=[TextContent(note, metadata={"file": block})])
     if binary is None:
         note = f"[Attachment {label}: no longer available to you.]"
         return UserPromptPart(content=[TextContent(note, metadata={"file": block})])

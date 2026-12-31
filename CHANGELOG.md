@@ -93,6 +93,23 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   return, and each failed try waits longer. A provider's `Retry-After` is honoured up to 10 minutes, slowness counts if you set
   `EVOKAI_MODEL_SLOW_SECONDS`, Health shows what rests and why, and `model_resting`, `model_back` and the metric
   `evokai.model.rests` are there for alerts. See [models in trouble](docs/configuration.md#models-in-trouble).
+- **How much personal data Evokai finds**: a public test of the three levels on 170 invented texts, Italian first and English
+  too, with its script, its method and its limits. See [the results](docs/pii-benchmark.md).
+- **Your words** in Evokai Desktop: names of projects, customers or places that are always hidden, in every tool and at any
+  level, and values that never are, such as your company or your own e-mail. The descriptions of the tools a request
+  declares are looked at too. They stay in the file that holds this
+  computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
+  See [Your words](docs/desktop.md#your-words).
+- **Personal data in pictures**: with `pii.model.pictures` on, Evokai reads the text of the pictures attached to a conversation,
+  or carried by a request to a gateway, inside your deployment, and paints over the personal data and the secrets before the
+  model receives them. A picture that cannot be read follows *Requests that cannot be read* (`input.unread`), in the
+  history of a conversation too, and that control now holds for an application's pictures as well. Text recognition misses text: read the limits first. Off by default; it needs the
+  `ocr` extra and two small networks (`scripts/fetch-ocr-model.py`, `scripts/build-image.sh --with-ocr-model`). In Evokai Desktop it
+  is a switch, and they are downloaded. See [Text in pictures](docs/security.md#text-in-pictures).
+- **A check of Evokai Desktop**: `evokai-desktop --check` (`evokai desktop check` from a source tree) sends invented data through
+  each tool's own path to a provider made of code, shows what the provider would read beside what you read back, and says
+  which tools are not protected and why. No provider is called. It ends with 1 when something is not protected, and has
+  `--json`. See [Check it yourself](docs/desktop.md#check-it-yourself).
 
 ### Changed
 
@@ -104,15 +121,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **The AI knows who put the placeholders there.** With values hidden, a coding tool's request says that Evokai replaced them, so
   the model does not take a placeholder for something the person wrote. See
   [Masking instead of refusing](docs/gateway.md#masking-instead-of-refusing).
+- In Evokai Desktop *Never hide* moved from *What to hide* to *Your words*, and now also holds e-mails and phone numbers, at every
+  level. The words you had move there by themselves. For who calls the local service: `PUT /v1/desktop/hide` has no `keep` any
+  more, `PUT /v1/desktop/words` takes both lists.
+- The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the
+  postcode and town after a street, and people's names under `nome`, `name`, `dipendente` or `employee` when the rest of the
+  row is about somebody (a product's name stays). Order and batch numbers are no longer taken for documents. On texts kept
+  aside while the rules changed, `strong` went from 71 to 86 of 92 values in Italian and from 37 to 42 of 44 in English, with
+  fewer false alarms.
 
 ### Fixed
 
-- **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
-  version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
-  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
-  site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
-  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 14 and it finds 217 values of
-  276 instead of 219.
 - A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
   when the word «IBAN» was near it, or when the local model noticed.
 - Evokai Desktop did not start again after the system's language changed.
@@ -133,6 +152,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   people get, and the red team gate scored that one instead of the version waiting to be published. Each now answers with its
   own instructions, skills and model. Run again the comparisons you rely on, and the red team of versions the gate let
   through.
+- **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
+  version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
+  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
+  site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
+  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 4, and with the new rules it
+  finds 263 values of 276 instead of 219.
+- On a gateway, the words after an IBAN could be hidden with it.
+- `input.unread` did not see some content nobody can read: a picture, a sound or a file in Chat Completions, the screenshots of
+  OpenAI's computer use, a picture in a function's result for Gemini, a document by address. With `enforce` such a
+  request is now stopped, and on `monitor` it is recorded. Two pictures of a Gemini request no longer share one answer
+  of the person's.
+- A password that is also among the values never to hide (`pii.model.keep`) is hidden.
+- A long text with an unfinished string full of escapes could keep the `light` level busy for a minute.
+- `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
+  the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read
+  the same tokens on each. Docker and Evokai Desktop were not affected.
 
 ## [0.23.0] - 2026-12-30
 

@@ -453,10 +453,6 @@ def test_the_local_model_must_be_sure() -> None:
     np = pytest.importorskip("numpy")
     kinds = ["O", "PERSON_NAME"]
 
-    class Encoded:
-        ids = (0, 1)
-        offsets = ((0, 3), (4, 7))
-
     class Session:
         def __init__(self, sure: float) -> None:
             self.row = np.log(np.array([1 - sure, sure], dtype=np.float32))
@@ -467,7 +463,7 @@ def test_the_local_model_must_be_sure() -> None:
     def read(sure: float) -> list[Hit]:
         b: Any = object.__new__(OnnxBackend)
         b._np, b.kinds, b.pool = np, kinds, np.eye(2, dtype=np.float32)
-        b.tokenizer = cast(Any, SimpleNamespace(encode=lambda _: Encoded()))
+        b.tokens = cast(Any, SimpleNamespace(encode=lambda _: ((0, 1), ((0, 3), (4, 7)))))
         b.session = cast(Any, Session(sure))
         return b.find("Ada Bea")
 

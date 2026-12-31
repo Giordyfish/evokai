@@ -28,6 +28,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from evokai.guard.words import Words
+
 Mode = Literal["off", "monitor", "enforce"]
 PolicySource = Literal["default", "system", "application", "agent"]
 """Which scope decided the effective mode of a control."""
@@ -245,7 +247,8 @@ CONTROLS: tuple[Control, ...] = (
     ),
 )
 AI_TOOLS_ONLY = frozenset({"input.unread"})
-"""Controls of the gateway alone: what an application reads, it reads whole."""
+"""Controls of people's AI tools: an application reads what it receives whole, but for pictures
+(``pii.model.pictures``), whose reading may fail."""
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
 EVERY_CONTROL = "*"
@@ -387,6 +390,10 @@ class ModelPiiSettings(BaseModel):
     on_error: Literal["open", "closed"] | None = None
     """When the local model cannot read a text (missing, failed, out of time): ``open`` (the
     default) sends it with the rules and the fields applied, ``closed`` withholds it."""
+    pictures: bool | None = None
+    """Read the text of pictures with the deployment's networks (``EVOKAI_OCR_MODEL``) and paint
+    over what ``pii.model`` and ``input.secrets`` find there (default: no). A picture that could
+    not be read follows ``input.unread``."""
 
     @field_validator("types")
     @classmethod
@@ -669,6 +676,8 @@ class Effective:
     """What the agent's own policy sets to no effect, or not in full: controls it asks to be
     looser than a lock or a system minimum allows, and settings (``settings.pii.allow``) a lock
     holds."""
+    words: Words | None = None
+    """The words of the person whose computer this is (Evokai Desktop)."""
 
     def mode(self, control: str) -> Mode:
         """The mode of a control.

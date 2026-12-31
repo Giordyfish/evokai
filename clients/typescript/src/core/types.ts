@@ -1217,12 +1217,15 @@ export interface DesktopProtection {
     active: DesktopLevel
     secrets: boolean
     types: string[] | null
-    keep: string[]
     /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
     notice: 'off' | 'on'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
+  /** The person's own words: always to hide, whatever the level, and never to hide. */
+  words: { hide: string[]; never: string[] }
+  /** The reading of pictures, and the download of what reads them. */
+  pictures: { on: boolean; ready: boolean; downloading: boolean; done: number; size: number; error: string }
   /** Whether the person is asked what to do with their message, and when. */
   decide: {
     on: boolean
@@ -1890,6 +1893,8 @@ export interface SecurityView {
   moderationClassifiers?: Array<{ id: ModerationClassifierId; available: boolean; reason: string | null }>
   /** Whether this deployment has the local model of `pii.model.level: strong`, and why not. */
   piiModel?: { id: string; available: boolean; reason: string | null }
+  /** Whether this deployment can read the text of pictures (`pii.model.pictures`), and why not. */
+  pictures?: { id: string; available: boolean; reason: string | null }
   /** The types the levels of `pii.model` add to the identifiers. */
   piiExtraTypes?: SecurityPiiType[]
 }

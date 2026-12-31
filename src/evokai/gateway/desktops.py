@@ -166,17 +166,38 @@ def _before_023(security: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**security, "gateway": {**said, "notice": "mark"}}
 
 
+def _reads_pictures(security: dict[str, Any] | None) -> bool:
+    return bool((((security or {}).get("pii") or {}).get("model") or {}).get("pictures"))
+
+
+def _before_024(security: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A policy without ``pii.model.pictures``, a word that computers before 0.24 do not know.
+
+    Such a computer refuses all the rules at a word it does not know: it gets the choice apart
+    (``pictures``), and a newer one puts it back (``evokai.desktop.company``).
+
+    Returns:
+        The policy.
+    """
+    said = _before_023(security)
+    model = ((said or {}).get("pii") or {}).get("model") or {}
+    if said is None or "pictures" not in model:
+        return said
+    rest = {k: v for k, v in model.items() if k != "pictures"}
+    return {**said, "pii": {**said["pii"], "model": rest}}
+
+
 def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, Any]:
     """Everything a person's computer applies.
 
     Returns:
         company, group, person, contact, locale, every (seconds), wait (seconds a request may
         wait for a change), desktop (what the company decides there), updates (``person`` or
-        ``company``: who decides the program's version), system and gateway (their
-        policies), settings, models, own (the person's rules, their profiles' included), mcp
-        (the decisions about the tools' MCP servers, while the gateway lists them), skills
-        (the company's for this person, when there are some), model_rules (those that may
-        concern this person, as a computer applies them), and
+        ``company``: who decides the program's version), pictures (which of the two policies has
+        them read), system and gateway (their policies), settings, models, own (the person's
+        rules, their profiles' included), mcp (the decisions about the tools' MCP servers, while
+        the gateway lists them), skills (the company's for this person, when there are some),
+        model_rules (those that may concern this person, as a computer applies them), and
         revision (which rules these are).
     """
     settings = gw.gateway or {}
@@ -195,12 +216,16 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "wait": WAIT_SECONDS,
         "desktop": decided,
         "updates": "person" if by_person else "company",
+        "pictures": {
+            "system": _reads_pictures(sp.security.stored() if sp.security else None),
+            "gateway": _reads_pictures(gw.security),
+        },
         "system": {
-            "security": _before_023(sp.security.stored()) if sp.security else None,
+            "security": _before_024(sp.security.stored()) if sp.security else None,
             "data_protection": sp.data_protection.stored() if sp.data_protection else None,
         },
         "gateway": {
-            "security": _before_023(gw.security),
+            "security": _before_024(gw.security),
             "data_protection": gw.data_protection,
         },
         "settings": {

@@ -64,6 +64,9 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--check") {
+        std::process::exit(engine::check(&state::folder())); // beside the program at work, before it is asked for its window
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // A second start: `--quit` ends the running program, anything else brings its window up.

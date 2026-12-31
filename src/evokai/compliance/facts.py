@@ -28,7 +28,7 @@ from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.environments import PRODUCTION
 from evokai.grants import grants_of
-from evokai.guard import identifiers
+from evokai.guard import attached, identifiers
 from evokai.guard.config import AI_TOOLS_ONLY, CONTROLS
 from evokai.inheritance import column_of, defaults_of
 from evokai.llm.catalog import normalize
@@ -248,7 +248,11 @@ async def _agents(svc: Services, app: m.Application) -> list[dict[str, Any]]:
                 "ask": ct.ask,
                 "memory": ct.memory,
             },
-            "security": {c.id: policy.mode(c.id) for c in CONTROLS if c.id not in AI_TOOLS_ONLY},
+            "security": {
+                c.id: policy.mode(c.id)
+                for c in CONTROLS
+                if c.id not in AI_TOOLS_ONLY or attached.asked(policy)
+            },
             "ownPolicy": d.security is not None,
             "redteam": _scores(redteam, "score"),
             "evals": _scores(evals, "passRate"),

@@ -39,7 +39,9 @@ from evokai.gateway import (
     marks,
     masking,
     model_rules,
+    pictures,
     profiles,
+    rehearsal,
     rules,
     supervisor,
     targets,
@@ -68,6 +70,7 @@ from evokai.gateway.relay import (
     openai_error,
 )
 from evokai.gateway.stages import STAGES
+from evokai.guard.words import KIND
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 from evokai.llm.catalog import bare
@@ -235,8 +238,11 @@ class GatewayService:
 
         At most ``MAX_PENDING_WRITES`` are pending: past that the record is dropped, counted
         (``evokai.gateway.writes_dropped``) and logged at most once a minute. The request itself is
-        never held or refused for it.
+        never held or refused for it. Nothing is written about a rehearsal.
         """
+        if rehearsal.on():
+            write.close()
+            return
         if len(self._writes) >= MAX_PENDING_WRITES:
             write.close()
             self.dropped += 1
@@ -443,6 +449,7 @@ class GatewayService:
         url = f"{base}{path}" + (f"?{query}" if query else "")
         plain = restore is not None
         """The answer is read to put the values back: no encoding it could not read."""
+        client = rehearsal.client() or self.client
         try:
             if found.route is not None:
                 name = "the model a rule of this gateway chose"
@@ -451,10 +458,10 @@ class GatewayService:
                 )
             else:
                 name = PROVIDER_NAMES[provider]
-                req = build_request(self.client, url, request.headers.raw, body)
+                req = build_request(client, url, request.headers.raw, body)
                 if plain:
                     req.headers["accept-encoding"] = "identity"
-                answer = await self.client.send(req, stream=True)
+                answer = await client.send(req, stream=True)
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
@@ -537,6 +544,7 @@ class GatewayService:
         """
         failed: httpx.HTTPError = httpx.ConnectError("no model of the rule can answer")
         rest = self.svc.engine.model_rest
+        client = rehearsal.client() or self.client
         left = {}
         for model in rule.to:
             with contextlib.suppress(targets.Unusable):
@@ -545,7 +553,7 @@ class GatewayService:
             model = await rest.choose(list(left))
             target = left.pop(model)
             req = build_request(
-                self.client,
+                client,
                 target.url(kind, path, request.url.query),
                 await target.headers(kind, request.headers.raw),
                 target.body(kind, body),
@@ -553,7 +561,7 @@ class GatewayService:
             if plain:
                 req.headers["accept-encoding"] = "identity"
             try:
-                answer = await self.client.send(req, stream=True)
+                answer = await client.send(req, stream=True)
             except httpx.HTTPError as e:
                 log.warning(
                     "gateway_target_unreachable",
@@ -563,7 +571,8 @@ class GatewayService:
                 failed = e
                 continue
             if answer.status_code < 400:
-                await rest.answered(model)
+                if not rehearsal.on():  # a made-up answer says nothing about the model
+                    await rest.answered(model)
                 return answer, model
             error = ModelHTTPError(answer.status_code, model, None, headers=dict(answer.headers))
             await rest.failed(model, error)
@@ -615,7 +624,7 @@ class GatewayService:
         """
         notice = None
         mine = f"{person.key_id}:{found.tool}"
-        if found.notice == "off" or found.structured:
+        if found.notice == "off" or found.structured or rehearsal.on():
             if found.notice == "off":
                 self._owed.pop(mine)
             return masking.Restore(masked.values, watch=found.watch, kinds=masked.kinds)
@@ -880,11 +889,56 @@ class GatewayService:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
-        masking_all = out.mask is not None
+        masking_all = out.mask is not None and checks.masks(policy)
         level = levels.open_(policy, person.own())
         # In monitor the level only counts: it must not change a request masked for its secrets.
-        out.level = level if policy.enforced("pii.model") else None
+        # Nor does it read a request masked only for the person's own words.
+        reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
+        out.level = level if reads else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
+
+        async def over() -> bool:
+            """Whether a limit of the person's stops the request (``out`` then says so).
+
+            Returns:
+                True when it does.
+            """
+            if count or rehearsal.on():
+                return False
+            if block := await self._rate(person, policy, record):
+                out.events += events
+                out.block = block
+            elif capped := await self._caps(person, settings):
+                refuse("gateway.cap", capped[0], capped[1])
+            return out.block is not None
+
+        read, limited = body, False
+        if kind in masking.FORMATS and isinstance(body, dict) and pictures.wanted(policy, body):
+            if count:
+                out.changed = await pictures.blank(policy, body)
+            else:
+                # Reading takes this service's own processor: the limits come first.
+                if await over():
+                    return out
+                limited = True
+                may = force.allowed(settings, policy.floors)
+                let = force.held_to(await self.choices.every(person.key_id), may, can_hide=True)
+                looked = await pictures.look(
+                    self.svc.guard,
+                    policy,
+                    body,
+                    record,
+                    kind=kind,
+                    who=f"{gw.id}:{person.key_id}",
+                    own=person.own(),
+                    let=let,
+                )
+                read, out.changed = looked.view, looked.changed
+                if looked.held:
+                    out.events += events
+                    out.block = checks.PICTURE
+                    return out
+        view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(
@@ -909,13 +963,8 @@ class GatewayService:
         if count and masking_all and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
-        if not count:
-            if block := await self._rate(person, policy, record):
-                out.events += events
-                out.block = block
-                return out
-            if capped := await self._caps(person, settings):
-                return refuse("gateway.cap", capped[0], capped[1])
+        if not limited and await over():
+            return out
         if text is None:
             text = "\n".join(parts)
         out.text = text
@@ -949,7 +998,7 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 record=record,
                 own=person.own(),
-                mask=masking_all,
+                mask=out.mask is not None,
                 personal=level.counts(clean) if level is not None else None,
                 skip=chosen if long else {*chosen, "input.size"},
             )
@@ -1214,7 +1263,8 @@ class GatewayService:
                 out.mask = dataclasses.replace(out.mask, sent=send)
             hide = frozenset()
         elif hide and can_hide:
-            out.mask = dataclasses.replace(plan, only=hide)
+            out.mask = dataclasses.replace(plan, only=hide, words=policy.words)
+            out.level = level if policy.enforced("pii.model") else None
         else:
             hide = frozenset()
         cover = masking.Masker(dataclasses.replace(plan, only=send | hide), level=level)
@@ -1289,13 +1339,15 @@ class GatewayService:
         """Which values the person has not decided about yet, among those they may send.
 
         Returns:
-            Their placeholders.
+            Their placeholders. Never one of their own words: they decided about it in their list,
+            and it is hidden whatever they answer here.
         """
         known = await self.choices.every(person.key_id)
         return {
             n
             for n in names
-            if force.control_of_name(n) in may
+            if not n.startswith(f"[{KIND.upper()}_")
+            and force.control_of_name(n) in may
             and force.QUIET + n not in known
             and (n not in known or known[n]["do"] != "hide")
         }
@@ -1440,7 +1492,7 @@ class GatewayService:
             level=level,
         )
         for e in events:
-            if e["action"] == "tokenized":
+            if e["action"] == "tokenized" and e["rule"] != KIND:
                 names = [i.token for i in found if checks.control_of(i.kind) == e["control"]]
                 e["details"]["names"] = names[:20]
 
@@ -1583,6 +1635,8 @@ class GatewayService:
         Returns:
             The events to store.
         """
+        if rehearsal.on():
+            return []
         out = []
         for e in found.events:
             key = f"gw:event:{person.key_id}:{e['control']}:{e['action']}:{found.fingerprint}"
@@ -1684,6 +1738,8 @@ class GatewayService:
         surface: str | None = None,
     ) -> None:
         """One row for the request: who, what, tokens, timings, outcome (never content)."""
+        if rehearsal.on():
+            return
         try:
             await self.svc.store.gateway.add(
                 application_id=gw.id,

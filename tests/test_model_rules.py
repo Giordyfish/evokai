@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from evokai.gateway import desktops, model_rules, targets
+from evokai.gateway import desktops, model_rules, rehearsal, targets
 from evokai.identity.models import GatewayPerson
 from tests.conftest import Env
 from tests.some import some
@@ -187,6 +187,15 @@ async def test_an_image_can_be_kept_too(gate: Gate) -> None:
     })
     await gate.send(said, **API_KEY)
     assert str(gate.up.calls[0].url).startswith(LOCAL)
+
+
+async def test_a_rehearsal_stays_inside_when_a_rule_moves_the_model(gate: Gate) -> None:
+    await rules(gate, local(data=["personal"]))
+    async with rehearsal.rehearse() as stage:
+        r = await gate.send(message(f"pay {IBAN}"), **API_KEY)
+        assert r.status_code == 200, r.text
+        assert len(stage.received) == 1
+    assert not gate.up.calls  # nothing left for the real model
 
 
 async def test_codex_with_an_api_key_follows_the_rules_and_a_chatgpt_login_does_not(

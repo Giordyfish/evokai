@@ -25,10 +25,12 @@ from pathlib import Path
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from evokai.desktop.tools import (
+    Call,
     Door,
     State,
     ToolError,
     dump_like,
+    header_lines,
     keep_original,
     original,
     read_json,
@@ -66,6 +68,13 @@ class OpenCode:
         "mistral": ("mistral/v1", "MISTRAL_API_KEY"),
     }
     """Each provider's address on the gateway, and the variable its key may be in."""
+    CALLS: ClassVar = {
+        "anthropic": "messages",
+        "openai": "responses",
+        "google": "models/{model}:generateContent",
+        "mistral": "chat/completions",
+    }
+    """What OpenCode adds to each address for a message."""
     ORIGINAL: ClassVar = "opencode-before-evokai.json"
 
     def __init__(self, env: Mapping[str, str] | None = None) -> None:
@@ -160,6 +169,21 @@ class OpenCode:
             Codes the page explains.
         """
         return ["chatgpt_login"] if self._logins().get("openai") == "oauth" else []
+
+    def calls(self) -> list[Call]:
+        """Where its settings send its messages.
+
+        Returns:
+            One address for each provider with a key.
+        """
+        rows = self._load()[1].get("provider") or {}
+        out = []
+        for p, more in self.CALLS.items():
+            if p in rows and self._ours(rows[p]):
+                said = rows[p]["options"]
+                headers = {str(k).lower(): str(v) for k, v in said["headers"].items()}
+                out.append(Call(p, f"{said['baseURL']}/{more}", headers))
+        return out
 
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Point the providers with a key at the gateway.
@@ -327,6 +351,17 @@ class GeminiCli:
         """
         return ["project_env"]
 
+    def calls(self) -> list[Call]:
+        """Where its settings send its messages.
+
+        Returns:
+            One address.
+        """
+        said = dict(re.findall(r"^(\w+)=\"(.*)\"[ \t]*\r?$", read_text(self.path), re.M))
+        headers = header_lines(said.get(self.HEADERS, "").split(", "))
+        url = f"{said.get(self.URL)}/v1beta/models/{{model}}:generateContent"
+        return [Call(self.provider, url, headers)]
+
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Point the tool at the gateway.
 
@@ -416,6 +451,17 @@ class Vibe:
             Codes the page explains.
         """
         return ["voice"]
+
+    def calls(self) -> list[Call]:
+        """Where its settings send its messages.
+
+        Returns:
+            One address.
+        """
+        rows = self._parse(read_text(self.path), self.path).get("providers") or []
+        mine = next((p for p in rows if p.get("name") == "mistral"), {})
+        headers = {str(k).lower(): str(v) for k, v in (mine.get("extra_headers") or {}).items()}
+        return [Call(self.provider, f"{mine.get('api_base')}/chat/completions", headers)]
 
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Point the tool at the gateway.

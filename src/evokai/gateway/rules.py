@@ -11,6 +11,7 @@ policy's minimums and what it or the gateway locks hold whatever a rule says
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal, get_args
 
@@ -275,9 +276,8 @@ def policy(
         own(settings, person).security(),
     ):
         over = merge(over, part)
-    if not over:
-        return guard.policy(gw)
-    return guard.policy(gw, SimpleNamespace(security=over))
+    found = guard.policy(gw, SimpleNamespace(security=over)) if over else guard.policy(gw)
+    return replace(found, words=guard.words) if getattr(guard, "words", None) else found
 
 
 def _strictest(settings: dict[str, Any], base: dict[str, Any]) -> Rules:

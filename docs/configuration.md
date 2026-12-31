@@ -99,6 +99,9 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_PII_MODEL` | none (`/opt/pii-model` in an image built with `PII_MODEL=1`) | The local personal data model of [`pii.model.level: strong`](security.md#levels-of-piimodel): a folder made by `scripts/fetch-pii-model.py` |
 | `EVOKAI_PII_THREADS` | `2` | CPU threads of one inference of that model |
 | `EVOKAI_PII_TIMEOUT_MS` | `10000` | How long it may read the texts of one model call; what it did not reach follows `pii.model.on_error`. Raise it when people send long documents |
+| `EVOKAI_OCR_MODEL` | none (`/opt/ocr-model` in an image built with `OCR_MODEL=1`) | What reads the [text in pictures](security.md#text-in-pictures) (`pii.model.pictures`): a folder made by `scripts/fetch-ocr-model.py` |
+| `EVOKAI_OCR_THREADS` | `2` | CPU threads of the reading of a picture |
+| `EVOKAI_OCR_TIMEOUT_MS` | `15000` | How long one picture may take, its wait included; one not read in time follows `input.unread` |
 | `EVOKAI_EMBEDDING_ALLOW` | `["bedrock:amazon.titan-embed-text-v2:0","test:*"]` | Embedding models knowledge bases may use (the data residency applies on top) ([knowledge](knowledge.md)) |
 | `EVOKAI_EMBEDDING_MODEL` | `bedrock:amazon.titan-embed-text-v2:0` | The embedding model of a new knowledge base |
 | `EVOKAI_DOCUMENT_READER` | `none` | Who reads a scanned PDF with text recognition: `azure` (Document Intelligence) or `docling` (a docling-serve of your own), when the application's profile allows it ([knowledge](knowledge.md#formats)) |

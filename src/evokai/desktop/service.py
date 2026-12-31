@@ -34,9 +34,11 @@ from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
 from evokai.desktop.more_tools import Noting
 from evokai.desktop.others import Others
+from evokai.desktop.pictures import Pictures
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.unblock import Unblocking
 from evokai.desktop.window import Window, call_soon
+from evokai.desktop.words import Own
 from evokai.gateway import ai_services, force, rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.ai_services import AiBlocks, Blocks
@@ -49,6 +51,7 @@ from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
+from evokai.guard.words import KIND
 from evokai.identity import preferences
 from evokai.version import __version__
 
@@ -124,6 +127,8 @@ class Desktop:
     """The AI services blocked."""
     judge: Judge = field(init=False)
     asking: Asking = field(init=False)
+    words: Own = field(init=False)
+    pictures: Pictures = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _pac: str = NOTHING
@@ -137,6 +142,8 @@ class Desktop:
         self.company = Company(self)
         self.others = Others(self)
         self.judge = Judge(self)
+        self.words = Own(self)
+        self.pictures = Pictures(self)
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
@@ -188,6 +195,7 @@ class Desktop:
         await self.company.stop()
         await self.judge.stop()
         self.fetching.stop = True
+        self.pictures.stop()
         async with self._lock:
             for tool in self.tools.values():
                 try:
@@ -294,6 +302,8 @@ class Desktop:
 
     async def apply(self) -> None:
         """Make the tools' settings and the gateway follow the choices."""
+        await self.words.hold(await self._gateway())
+        self.pictures.follow(await self._gateway())
         async with self._lock:
             state = await self._state()
             paused = state.get("paused_until") is not None
@@ -688,6 +698,8 @@ class Desktop:
             return
         if TOKEN.fullmatch(name) is None:
             raise BadRequest("Not a placeholder.", code="unknown_name")
+        if name.startswith(f"[{KIND.upper()}_"):
+            raise BadRequest("Take the word off your list to send it.", code="own_word")
         if force.control_of_name(name) not in (await self.deciding())["controls"]:
             raise Conflict("The company decides about this.", code="company_decides")
         await choices.add(key_id, [name], "send", always=True)
@@ -737,7 +749,6 @@ class Desktop:
         *,
         secrets: bool,
         types: list[str] | None,
-        keep: list[str],
         notice: Notice | None = None,
     ) -> None:
         """Choose what the tools' requests hide from the AI provider.
@@ -756,12 +767,10 @@ class Desktop:
             model["level"] = "light"
         if types is not None:
             model["types"] = types
-        if keep:
-            model["keep"] = keep
         kept = {
             k: v
             for k, v in ((current.get("pii") or {}).get("model") or {}).items()
-            if k in ("fields", "on_error")
+            if k in ("fields", "on_error", "pictures")
         }
         policy = {
             **current,
@@ -886,7 +895,7 @@ class Desktop:
         done = await mask("anthropic", body, plan, level, self.svc.guard.detector)
         if done.body is None:
             return {"text": text, "counts": {}}
-        if stops and done.counts:
+        if stops and set(done.counts) - {KIND}:
             return {"text": "", "counts": done.counts, "stopped": True}
         return {"text": json.loads(done.body)["messages"][0]["content"], "counts": done.counts}
 
@@ -933,14 +942,14 @@ class Desktop:
         if not (await self._chosen()).get("strong"):
             return
         now = await self.hidden()
-        await self.hide("strong", secrets=now["secrets"], types=now["types"], keep=now["keep"])
+        await self.hide("strong", secrets=now["secrets"], types=now["types"])
 
     async def hidden(self) -> dict[str, Any]:
         """What is hidden now.
 
         Returns:
             level (what the person asked for), active (what applies until the model is there),
-            secrets, types, keep, notice, model (state of the download).
+            secrets, types, notice, model (state of the download).
         """
         gw = await self._gateway()
         policy = SecurityPolicy.model_validate(gw.security or {})
@@ -961,7 +970,6 @@ class Desktop:
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
             "notice": (policy.gateway.notice if policy.gateway else None) or "on",
-            "keep": list((model.keep if model else None) or []),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}
                 for t in EXTRA_TYPES
@@ -981,8 +989,8 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), ais (the AI services blocked: ``Others.view``), hide, rules, company
-            (who decides instead of the person, if any).
+            problem, tools), ais (the AI services blocked: ``Others.view``), hide, rules, words
+            (hide, never), pictures, decide, company (who decides instead of the person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -1020,6 +1028,8 @@ class Desktop:
             "ais": await self.others.view(state),
             "hide": await self.hidden(),
             "rules": await self.ruled(),
+            "words": self.words.view(),
+            "pictures": await self.pictures.view(),
             "decide": await self.deciding(),
             "company": await self.company.view(await self._gateway()),
         }

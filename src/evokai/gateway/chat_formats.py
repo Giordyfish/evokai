@@ -15,7 +15,7 @@ import json
 import zlib
 from typing import Any
 
-from evokai.gateway import marks
+from evokai.gateway import defined, marks
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, without_plain
 from evokai.gateway.masking import (
     FORMATS,
@@ -73,6 +73,7 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for style in body.get("personalized_styles") or []:
         if isinstance(style, dict) and isinstance(style.get("prompt"), str):
             found.add(style, "prompt")
+    found.defined = defined.texts(body)
     return found, marked
 
 
@@ -184,6 +185,7 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for key in ("prompt", "suffix"):
         if isinstance(body.get(key), str):
             found.add(body, key)
+    found.defined = defined.texts(body)
     return found, stripped
 
 

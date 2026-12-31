@@ -13,9 +13,12 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evokai import audit
+from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
 from evokai.desktop import company_skills, profile
+from evokai.desktop.check import Check
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway import mcp_servers
@@ -23,6 +26,7 @@ from evokai.gateway.ai_services import AiBlocks
 from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
+from evokai.guard.words import MOST
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -237,9 +241,6 @@ class HideChoice(BaseModel):
     secrets: bool = True
     types: list[str] | None = Field(default=None, max_length=50)
     """The types the level looks for; null: the usual ones."""
-    keep: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
-        default_factory=list, max_length=200
-    )
     notice: Notice | None = None
     """How an answer says that something was hidden; null: as it is now."""
 
@@ -251,8 +252,66 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(
-        body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
+    await desk.hide(body.level, secrets=body.secrets, types=body.types, notice=body.notice)
+    return await desk.view()
+
+
+class OwnWords(BaseModel):
+    """The person's own words (``Own.choose`` has the limits: older versions had others)."""
+
+    model_config = ConfigDict(extra="forbid")
+    hide: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
+    """Always hidden, whatever the level."""
+    never: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
+    """Never hidden as personal data."""
+
+
+@router.put("/words")
+async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str, Any]:
+    """Choose the words that are always hidden, and those that never are.
+
+    The record of changes says how many there are, never which.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = desk.words.kept()
+    await desk.words.choose(body.hide, body.never)
+    after = desk.words.kept()
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.words",
+        before={"hide": len(before.hide), "never": len(before.never)},
+        after={"hide": len(after.hide), "never": len(after.never)},
+    )
+    return await desk.view()
+
+
+class PicturesChoice(BaseModel):
+    """Whether the text of pictures is read."""
+
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+@router.put("/pictures")
+async def choose_pictures(body: PicturesChoice, desk: Desk, request: Request) -> dict[str, Any]:
+    """Read the text of pictures on this computer, to cover what is hidden in the other texts.
+
+    The first time, what reads them is downloaded.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = (await desk.pictures.view())["on"]
+    await desk.pictures.choose(body.on)
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.pictures",
+        before={"on": before},
+        after={"on": body.on},
     )
     return await desk.view()
 
@@ -333,6 +392,19 @@ async def sample(body: Sample, desk: Desk) -> dict[str, Any]:
         text, counts; ``stopped`` when the message would be refused.
     """
     return await desk.sample(body.text, body.tool)
+
+
+@router.post("/check")
+async def check(desk: Desk, request: Request) -> dict[str, Any]:
+    """Send invented data through each tool's own path to a provider made of code, here.
+
+    No AI provider is called, and nothing is recorded or changed.
+
+    Returns:
+        ok (whether everything found is protected), running, version, paused, company, written,
+        tools and chats (``evokai.desktop.check``).
+    """
+    return await Check(desk, request.app).run()
 
 
 class Pause(BaseModel):
