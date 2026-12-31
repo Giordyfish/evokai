@@ -1357,6 +1357,7 @@ export const it: Messages = {
   'ag.customTooMany': 'Al massimo 32 strumenti client.',
   'ag.customFix': 'Correggi prima gli strumenti client.',
   'perms.c.components': 'Tabelle, moduli, documenti e altri componenti di interfaccia',
+  'perms.c.forms': 'Compilazione del modulo aperto nella pagina',
   'cmp.own': 'I tuoi componenti di interfaccia',
   'cmp.ownHint': 'Parti di una risposta che ha solo la tua applicazione, come la mappa dei posti. L’agente mette i dati, la tua pagina li disegna.',
   'cmp.ownDev': 'Sono nel gruppo app. La tua pagina li disegna con toolRenderers.component_<name>; senza un renderer la persona legge i dati come testo.',

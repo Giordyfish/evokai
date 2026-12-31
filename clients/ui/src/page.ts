@@ -3,6 +3,7 @@
  * a text, and the mark around it (a small trail leaves the orb and a border with the assistant's name settles on the
  * place). `page-tools` on `<evokai-chat>` answers the client tools `read_page` and `show_on_page` with these.
  */
+import { bindForm, type PageForm } from '@evokai/evokai-client/browser'
 
 /** How long the mark stays, in milliseconds. */
 export const MARK_MS = 2400
@@ -313,4 +314,21 @@ export function showOnPage(root: HTMLElement | null, args: ShowArgs, o: MarkOpti
   const to = dir === 'top' ? 0 : dir === 'bottom' ? max : Math.min(max, Math.max(0, s.scrollTop + (dir === 'down' ? step : -step)))
   s.scrollTo({ top: to, behavior: still() ? 'auto' : 'smooth' })
   return { scrolled: dir, moreBelow: to < max - 2, moreAbove: to > 2 }
+}
+
+/** A `<form>` of the page by selector: looked for each time, so it may be drawn later or replaced (`form-selector`). */
+export function formBySelector(selector: string): PageForm {
+  let bound: { el: HTMLFormElement; form: PageForm } | null = null
+  const now = (): PageForm | null => {
+    let el: Element | null = null
+    try {
+      el = document.querySelector(selector)
+    } catch {
+      /* not a selector */
+    }
+    if (!(el instanceof HTMLFormElement)) return null
+    if (bound?.el !== el) bound = { el, form: bindForm(el) }
+    return bound.form
+  }
+  return { read: () => now()?.read() ?? null, write: (values) => now()?.write(values), editing: () => now()?.editing?.() }
 }

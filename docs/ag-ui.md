@@ -28,13 +28,14 @@ abuse limit) is an HTTP error before the stream starts, with Evokai's usual `{er
 | `context` | Becomes the page the user is looking at (each entry as `description: value`), handled like the page of a session chat: in the prompt's volatile part, scanned as untrusted content. |
 | `forwardedProps.evokai.page` | `{path, title, text}`: the open page, instead of `context`. |
 | `tools` | Not used: an Evokai agent's client tools are its own (charts, diagrams, questions, navigation), and arrive as `CUSTOM` events. |
-| `state` | Not used: Evokai keeps no frontend-writable agent state. |
+| `state.evokai.form` | The form open on the page, which the agent may fill in ([below](#the-form-in-the-state)). The rest of the state is not used. |
 
 ## The events
 
 | Evokai event | AG-UI events |
 |---|---|
-| (start) | `RUN_STARTED`, then `STATE_SNAPSHOT` `{evokai: {conversationId, agent, turnId}}` |
+| (start) | `RUN_STARTED`, then `STATE_SNAPSHOT` `{evokai: {conversationId, agent, turnId, form?}}` |
+| `client_tool` `ui_form` | `STATE_DELTA` `[{op: add, path: /evokai/form/fields/<i>/value, value}]`, one operation per field the agent fills in |
 | `text` | `TEXT_MESSAGE_START` (role `assistant`), `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END` before a tool call or at the end |
 | `tool` start, done or error | `TOOL_CALL_START` and `TOOL_CALL_END` (no arguments are streamed), then `TOOL_CALL_RESULT` whose `content` is `{"status": "done"}` or `{"status": "error"}`: a tool's output never reaches the browser. A call that has not run (`args`, `waiting`, `skipped`, an agent with `show_tool_args`) sends nothing |
 | `confirm` | `CUSTOM evokai.confirm` `{actionId, items, why, details?}`, and an interrupt at the end of the run |
@@ -91,6 +92,23 @@ accepted: as in the session chat, it leaves the open confirmation unconfirmed an
 
 Frontends that do not handle interrupts yet can render the `CUSTOM evokai.confirm` and `evokai.ask` events with their
 own components and send the decision back as `resume`.
+
+## The form in the state
+
+An agent with `client_tools.forms: true` can [fill in a form with the person](client-tools.md#a-form-filled-together).
+The frontend shares the form as `state.evokai.form`, with the fields of a `PageForm`:
+
+```json
+{"state": {"evokai": {"form": {"id": "visit", "title": "Book a visit", "fields": [
+  {"name": "company", "label": "Company", "value": "Miralago Hotel"},
+  {"name": "people", "type": "number", "min": 1, "max": 9, "value": null}]}}}}
+```
+
+The run's `STATE_SNAPSHOT` carries it back, and each value the agent writes is a `STATE_DELTA` on
+`/evokai/form/fields/<i>/value`. AG-UI has no answer in the middle of a run, so the agent is told that the values were
+sent, not what the form kept: apply a delta only to a field the person is not writing in. The next run's state says what
+the form holds. The snapshot replaces the frontend's state, so keep state of your own apart from it. An invalid form is
+refused with 400 `bad_request`.
 
 ## CopilotKit
 
@@ -172,7 +190,7 @@ curl -N "$EVOKAI/v1/session/agui" -H "Authorization: Bearer $TOKEN" -H 'Content-
 ## Not supported
 
 - the protobuf encoding (`application/vnd.ag-ui.event+proto`): events are JSON over SSE;
-- client-defined tools and frontend-writable state (see the input table);
+- client-defined tools, and state other than the form (see the input table);
 - `MESSAGES_SNAPSHOT`: the conversation is read with `GET /v1/session/conversation`;
 - streamed tool arguments (`TOOL_CALL_ARGS`) and tool outputs: a browser sees which tool runs, not its data;
 - voice: AG-UI runs are text turns (`say` segments still arrive as `CUSTOM evokai.say`).

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from evokai.agents.definitions import AgentDef
+from evokai.tools import page_form
 from evokai.tools.components import service as components
 
 CHART = {
@@ -323,6 +324,8 @@ def local_tools(agent: AgentDef, has_skills: bool, *, memory: bool = True) -> li
     if ct.ask:
         tools.append(ASK)
     tools += components.tools(agent)
+    if ct.forms:
+        tools.append(page_form.TOOL)
     if ct.memory and memory:
         tools += [REMEMBER, FORGET]
     if has_skills:

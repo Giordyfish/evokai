@@ -210,6 +210,8 @@ function builtinLabel(s: Strings, name: string): string | undefined {
       return s.toolReadPage
     case 'show_on_page':
       return s.toolShowOnPage
+    case 'ui_form':
+      return s.toolForm
     default:
       return undefined
   }

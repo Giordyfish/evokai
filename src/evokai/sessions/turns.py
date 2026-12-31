@@ -100,6 +100,7 @@ from evokai.engine.messages import (
 )
 from evokai.engine.models import USAGE_KIND as CAP_KIND
 from evokai.engine.models import RecordedModel
+from evokai.engine.page_form import form_tool
 from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope, StopRun
 from evokai.engine.subagents import EvokaiSubAgents
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
@@ -180,6 +181,7 @@ from evokai.tools.components.turn import OPEN as OPEN_COMPONENTS
 from evokai.tools.components.turn import SHOW as SHOW_COMPONENT
 from evokai.tools.components.turn import ComponentTools
 from evokai.tools.labels import confirm_card, waiting_details
+from evokai.tools.page_form import FORM, OpenForm, PageForm
 
 log = logging.getLogger("evokai.turns")
 
@@ -213,6 +215,8 @@ class TurnInput:
     text: str | None = None
     confirm: dict[str, Any] | None = None
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page (``evokai.tools.page_form``)."""
     mode: Literal["text", "voice"] = "text"
     history: list[HistoryMessage] | None = None
     """External storage: the conversation so far, sent by the application."""
@@ -1462,6 +1466,8 @@ class TurnEngine:
         )
         if resume is not None:
             rs.confirm = {"approve": resume["approve"], "waitedMs": resume["waitedMs"]}
+        if inp.form is not None and agent.client_tools.forms:
+            rs.extra["form"] = OpenForm(inp.form)
         tools = self._turn_tools(
             run, inp, rs, toolbox, skills, kbs, targets, memory_on, on_demand, preloaded, say
         )
@@ -1534,6 +1540,9 @@ class TurnEngine:
         )
         if parts.instructions:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{parts.instructions}")
+        if form := rs.extra.get("form"):
+            seen = await form.prompt(guard)
+            prompt = replace(prompt, volatile=f"{prompt.volatile}\n\n{seen}".strip())
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
         system = system_text(agent, prompt)
@@ -2788,6 +2797,9 @@ class TurnEngine:
         for t in local_tools(agent, loadable, memory=memory_on):
             if t["name"] in app_names:
                 continue
+            if t["name"] == FORM:
+                out.append(form_tool(rs, wait=inp.client_tools and inp.client_wait))
+                continue
             out.append(
                 ToolSpec(
                     name=t["name"],
@@ -3122,6 +3134,8 @@ class TurnEngine:
         async def accept(cid: str, result: Any, error: str | None) -> str:
             name = called.get(cid, "client")
             ok = error is None
+            if ok and name == FORM:
+                await rs.extra["form"].read(result, guard)
             if ok:
                 text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
             else:

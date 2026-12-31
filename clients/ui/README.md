@@ -133,6 +133,11 @@ or `scroll`: `up`, `down`, `top`, `bottom`). Declare them on the agent as
 [client tools](https://giordyfish.github.io/evokai/client-tools/#the-page-tools); a handler of yours with the same name
 in `tools` wins.
 
+**Fill in a form together.** With `form-selector="#visit"` (or the property `form`) an agent with `client_tools.forms`
+reads the form the person has open and writes values in it; what the person is typing, or has changed since, stays
+theirs, and only they submit it. Filled fields have `data-evokai-filled` until the person changes them. See
+[A form filled together](https://giordyfish.github.io/evokai/client-tools/#a-form-filled-together).
+
 **Ask about a text.** With `ask-selection`, selecting text inside `page-selector` shows a button: the text goes into the
 message box as a quote, over the question. It is sent as a Markdown quote at the start of the message, and drawn as a
 quote in the conversation. Anything under `data-evokai-ignore` is left out.
@@ -217,6 +222,7 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `greeting` | from the texts | The line over an empty conversation |
 | `ask-selection` | | A question can be asked about the text selected on the page |
 | `page-tools` | | The component answers `read_page` and `show_on_page` ([the page under the chat](#the-page-under-the-chat)) |
+| `form-selector` | | The `<form>` of the page the agent helps fill in ([the page under the chat](#the-page-under-the-chat)) |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
 | `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice, the shape and the width of the panel) in this browser; empty: nothing |
 | `page-context` | on | `off`: no page text is sent with messages |
@@ -228,7 +234,7 @@ Properties: `getToken(ctx)`, `session` (an `EvokaiSession` of yours), `listConve
 (how chart values are written: plain numbers by default, `pct` with a percent sign, `ms` as a duration (850 ms, 4.3 s); units such as `eur` are your
 application's business figures, never Evokai's costs), `voiceOptions` (microphone sound, rate, barge-in), `skin`
 (your CSS inside the component), `icons` (replaced icons), `tools` (your [client tools](#your-client-tools-and-tool-cards))
-`toolRenderers` (your own tool cards) and `fetcher`.
+`toolRenderers` (your own tool cards), `form` (the page's form, a `<form>` or a `PageForm`) and `fetcher`.
 
 ### Your client tools and tool cards
 

@@ -1359,6 +1359,7 @@ export const en = {
   'ag.customTooMany': 'At most 32 client tools.',
   'ag.customFix': 'Fix the client tools first.',
   'perms.c.components': 'Tables, forms, documents and other interface components',
+  'perms.c.forms': 'Filling in the form open on the page',
   'cmp.own': 'Your interface components',
   'cmp.ownHint': 'Parts of an answer that only your application has, such as a seat map. The agent fills in the data, your page draws them.',
   'cmp.ownDev': 'They are in the group app. Your page draws them with toolRenderers.component_<name>; without a renderer the person reads their data as text.',

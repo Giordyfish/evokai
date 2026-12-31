@@ -85,12 +85,14 @@ def chat_body(
     end_of_speech_at: float | None = None,
     rewrite: bool | str = False,
     attachments: Sequence[AttachmentInput] | None = None,
+    form: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The body of ``POST /v1/session/chat``.
 
     ``rewrite``: replace the last question with ``text`` (True), or name the stored message being
     edited (its id; the service refuses it when it is no longer the last question).
     ``attachments``: files for the model (``docs/attachments.md``), sent as base64.
+    ``form``: the form open on the page (``{id, title, fields}``, ``docs/client-tools.md``).
 
     Returns:
         The JSON body.
@@ -103,6 +105,8 @@ def chat_body(
     if page is not None:
         p = page if isinstance(page, PageContext) else PageContext.model_validate(page)
         out["page"] = p.model_dump(mode="json", exclude_none=True)
+    if form is not None:
+        out["form"] = dict(form)
     if history is not None:
         out["history"] = [calls.body(HistoryMessage, m) for m in history]
     if end_of_speech_at is not None:
@@ -569,6 +573,7 @@ class EvokaiSession(_SessionBase):
         history: Sequence[HistoryMessage | Mapping[str, Any]] | None = None,
         end_of_speech_at: float | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
+        form: Mapping[str, Any] | None = None,
     ) -> ChatStream:
         """Send a message and stream the turn.
 
@@ -580,6 +585,10 @@ class EvokaiSession(_SessionBase):
             end_of_speech_at: Seconds since the epoch when the user stopped speaking.
             attachments: Files for the model: :class:`Attachment`, paths or ``(name, bytes)``
                 (the agent's ``attachments`` and the ``attachments`` grant decide what is taken).
+            form: The form open on the page, which an agent with ``client_tools.forms`` may fill
+                in: ``{id, title, fields: [{name, label, type, value, write, ...}]}``. Answer its
+                ``client_tool`` event ``ui_form`` (``on_tool("ui_form", fn)``) with
+                ``{written, kept, values}``.
 
         Returns:
             The stream of the turn's events (iterate it, or use it in a ``with`` block).
@@ -591,6 +600,7 @@ class EvokaiSession(_SessionBase):
             history=history,
             end_of_speech_at=end_of_speech_at,
             attachments=attachments,
+            form=form,
         )
         return ChatStream(self, body)
 

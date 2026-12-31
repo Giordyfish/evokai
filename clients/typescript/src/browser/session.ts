@@ -42,6 +42,7 @@ import type {
   SpeechChoice,
   VoiceEngineKind,
 } from '../core/types'
+import { bindForm, fillForm, formValues, type FormState, type FormValue, type FormWrite, type PageForm } from './form'
 import { readSse } from './sse'
 import { localePack, type LocaleCode, type LocalePack } from '../locales'
 import {
@@ -166,6 +167,9 @@ export class EvokaiSession {
   private readonly tools = new Map<string, ClientToolHandler>()
   private readonly renderers = new Map<string, (part: ToolPart) => void>()
   private readonly controllers = new Set<AbortController>()
+  private form: PageForm | null = null
+  /** What the agent last read of the form: a field the person changed since is theirs. */
+  private told: Record<string, FormValue> = {}
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
@@ -434,6 +438,8 @@ export class EvokaiSession {
     } else if (input.confirm) body.confirm = input.confirm
     else if (text !== undefined) body.text = text
     if (page) body.page = page
+    const form = this.formState()
+    if (form) body.form = form
     if (history) body.history = history
     if (input.endOfSpeechAt) body.endOfSpeechAt = input.endOfSpeechAt
     const resumable = body.mode === 'text' && this.opts.resumable !== false
@@ -708,6 +714,31 @@ export class EvokaiSession {
     return this.chat({ ...opts, text: labels.join(', '), answer: true })
   }
 
+  // ── the page's form ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The form of the page the agent can help fill in (its `client_tools.forms`), sent with each message from now on; null
+   * for none. A `<form>` is bound as `bindForm` does; any other form gives a `PageForm`. What the agent proposes is
+   * written where the person is not typing and has not changed the field since; submitting stays the person's.
+   */
+  setForm(form: PageForm | HTMLFormElement | null): void {
+    this.form = form && ('nodeType' in form ? bindForm(form) : form)
+    this.told = {}
+  }
+
+  private formState(): FormState | null {
+    const now = this.form?.read() ?? null
+    this.told = now ? formValues(now) : {}
+    return now
+  }
+
+  private async fill(values: Record<string, FormValue>): Promise<FormWrite> {
+    if (!this.form) throw new Error('No form is open on the page.')
+    const r = await fillForm(this.form, values, this.told)
+    this.told = r.values
+    return r
+  }
+
   // ── client tools ─────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -760,9 +791,12 @@ export class EvokaiSession {
   }
 
   private async runTool(event: ClientToolEvent): Promise<void> {
-    const fn = this.tools.get(event.name)
+    const listened = this.listenerCount('client_tool') > 0
+    const fill: ClientToolHandler | undefined =
+      event.name === 'ui_form' && (this.form || !listened) ? (args) => this.fill((args.values ?? {}) as Record<string, FormValue>) : undefined
+    const fn = this.tools.get(event.name) ?? fill
     if (!fn) {
-      if (event.wait && this.listenerCount('client_tool') === 0) {
+      if (event.wait && !listened) {
         await this.toolResult(event.callId, { error: `No handler for ${event.name} in this client.` }).catch(() => undefined)
       }
       return

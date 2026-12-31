@@ -16,6 +16,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   data and computes the totals, links and pictures follow your link policy, and what a person fills in is sent as their
   message, so a change still goes through the tools and their confirmation. In Teams, Slack and e-mail the same content is
   text. Off until you turn it on, agent by agent. See [Interface components](docs/components.md).
+- **A form filled by the person and the agent together**: the agent reads the form the person has open and proposes values,
+  which appear in it; the person corrects them and submits it. What they are typing, or have changed, stays theirs. Passwords,
+  cards and codes are never read. In the browser with one attribute, and in AG-UI through its `state`. Off until you turn it on,
+  agent by agent. See [A form filled together](docs/client-tools.md#a-form-filled-together).
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
 ## [0.23.0] - 2026-12-30

@@ -5,11 +5,11 @@
  */
 import { render, type VNode } from 'preact'
 
-import { localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
+import { localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type PageForm, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
 import { type ChatState, chatState, fromEvent } from './chatstate'
 import { Ui, defaultFormat, type ToolRenderer, type UiContext, type ValueFormatter } from './context'
 import { Controller, type ConversationItem } from './controller'
-import { mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
+import { formBySelector, mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
 import { Panel, useController, VisualPart, type Layout } from './panel'
 import { VoiceStage } from './stage'
 import { baseCss } from './styles'
@@ -17,7 +17,7 @@ import { stringsFor, type Strings } from './strings'
 import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './theme'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
-const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools'] as const
+const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools', 'form-selector'] as const
 
 // Outside a browser (server rendering) the module still loads; the elements are only defined in a browser.
 const HTMLBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? (Object as unknown as typeof HTMLElement) : HTMLElement
@@ -67,6 +67,7 @@ abstract class EvokaiBase extends HTMLBase {
   private theme_: Theme | string | null = null
   private strings_: Partial<Strings> | null = null
   private tools_: Record<string, ClientToolHandler> | null = null
+  private form_: PageForm | HTMLFormElement | null = null
   private unhandle: Array<() => void> = []
   private scheduled = false
 
@@ -82,6 +83,27 @@ abstract class EvokaiBase extends HTMLBase {
     this.tools_ = v
     const c = this.controller_
     if (c) this.handleTools(c.session)
+  }
+
+  /**
+   * The form of the page the agent helps fill in (its `client_tools.forms`): a `<form>`, or a `PageForm` for one of your
+   * own making. `form-selector` names a `<form>` instead, found each time (it may come and go with the page).
+   */
+  get form(): PageForm | HTMLFormElement | null {
+    return this.form_
+  }
+
+  set form(v: PageForm | HTMLFormElement | null) {
+    this.form_ = v
+    if (this.controller_) this.bind(this.controller_.session, true)
+  }
+
+  /** `always`: also when nothing is set (a form that was taken away). A session of yours keeps the form you gave it. */
+  private bind(session: EvokaiSession, always = false): void {
+    const selector = this.getAttribute('form-selector')
+    if (this.form_) session.setForm(this.form_)
+    else if (selector) session.setForm(formBySelector(selector))
+    else if (always) session.setForm(null)
   }
 
   /** The tools the element answers by itself, under yours. */
@@ -170,13 +192,17 @@ abstract class EvokaiBase extends HTMLBase {
       if (e.type === 'navigate') this.navigate(e.path)
     })
     this.handleTools(c.session)
+    this.bind(c.session)
     this.controller_ = c
     return c
   }
 
   set controller(c: Controller | null) {
     this.controller_ = c
-    if (c) this.handleTools(c.session)
+    if (c) {
+      this.handleTools(c.session)
+      this.bind(c.session)
+    }
     this.configKey = JSON.stringify([...CONFIG.map((a) => this.getAttribute(a)), !!this.getToken, !!this.session])
     this.update()
   }
@@ -246,6 +272,7 @@ abstract class EvokaiBase extends HTMLBase {
   }
 
   attributeChangedCallback(name?: string): void {
+    if (name === 'form-selector' && this.controller_) this.bind(this.controller_.session, true)
     if (name === 'page-tools' && this.controller_) this.handleTools(this.controller_.session)
     this.update()
   }

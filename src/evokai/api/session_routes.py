@@ -39,6 +39,7 @@ from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
 from evokai.tools.custom import MAX_RESULT_CHARS
 from evokai.tools.labels import waiting_details
+from evokai.tools.page_form import PageForm
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 Svc = Annotated[Services, Depends(services)]
@@ -470,6 +471,8 @@ class ChatBody(BaseModel):
     """With ``text``: replace the last question (409 ``rewrite_after_write`` when its turn changed
     data, ``rewrite_not_last``, ``rewrite_nothing``, ``rewrite_running``)."""
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page, which the agent may fill in (its ``client_tools.forms``)."""
     mode: Literal["text", "voice"] = "text"
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first)."""
@@ -538,6 +541,7 @@ async def chat(
         text=body.text,
         confirm=body.confirm.model_dump() if body.confirm else None,
         page=body.page,
+        form=body.form,
         mode=body.mode,
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,
@@ -642,6 +646,8 @@ class RegenerateBody(BaseModel):
     """Regenerate the last answer (the question is the conversation's own)."""
 
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page, which the agent may fill in (its ``client_tools.forms``)."""
     mode: Literal["text", "voice"] = "text"
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first), with the last question and
@@ -672,6 +678,7 @@ async def regenerate(
     inp = TurnInput(
         principal=s,
         page=body.page,
+        form=body.form,
         mode=body.mode,
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,

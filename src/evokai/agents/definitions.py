@@ -212,6 +212,9 @@ class ClientToolsDef(BaseModel):
     drew, and with this on a model that would have done so does not."""
     components: ComponentsDef = Field(default_factory=ComponentsDef)
     """Interface components in answers (``docs/components.md``), off by default."""
+    forms: bool = False
+    """The agent may fill in the form open on the page, field by field, while the person sees and
+    corrects it (``docs/client-tools.md``); it never submits it."""
     custom: list[ClientToolDef] = Field(default_factory=list, max_length=32)
     """Client tools of the application's own (``docs/client-tools.md``)."""
 
@@ -685,6 +688,8 @@ class AgentDef(BaseModel):
                 ct.pop("end_turn_after_ui", None)  # and the turn that ends on its UI tools
             if ct.get("components") == ComponentsDef().model_dump():
                 ct.pop("components", None)  # and interface components
+            if not ct.get("forms"):
+                ct.pop("forms", None)  # and forms filled together
         voice = out.get("voice")
         if isinstance(voice, dict):
             # Wait phrases came later: an agent that sets none of them keeps its version.

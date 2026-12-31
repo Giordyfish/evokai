@@ -65,6 +65,8 @@ export const settingsIt: { [K in keyof typeof settingsEn]: (typeof settingsEn)[K
   "seto.client_tools.components.open.business": "Azienda",
   "seto.client_tools.components.open.people": "Persone e file",
   "seto.client_tools.components.open.app": "I tuoi",
+  "set.client_tools.forms": "Compila i moduli della pagina",
+  "set.client_tools.forms.help": "L’agente può compilare il modulo che la persona ha aperto; la persona controlla e invia.",
   "set.client_tools.end_turn_after_ui": "Chiudi dopo aver mostrato una pagina o un grafico",
   "set.client_tools.end_turn_after_ui.help": "Più veloce di circa un secondo; l’agente non commenta ciò che ha appena mostrato.",
   "set.markup": "Segnali nel testo",

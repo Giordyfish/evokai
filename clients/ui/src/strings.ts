@@ -94,6 +94,7 @@ export interface Strings {
   toolSkillLoad: string
   toolReadPage: string
   toolShowOnPage: string
+  toolForm: string
   /** Any other tool the application gives no label to: never its raw name. */
   toolGeneric: string
   /** The same step repeated one after another, shown once: `{n}` is how many times. */
@@ -343,6 +344,7 @@ export const en: Strings = {
   toolSkillLoad: 'Reading the instructions',
   toolReadPage: 'Looking at the page',
   toolShowOnPage: 'Showing the place on the page',
+  toolForm: 'Filling in the form',
   toolGeneric: 'Using a tool',
   toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
@@ -551,6 +553,7 @@ export const it: Strings = {
   toolSkillLoad: 'Leggo le istruzioni',
   toolReadPage: 'Guardo la pagina',
   toolShowOnPage: 'Mostro il punto sulla pagina',
+  toolForm: 'Compilo il modulo',
   toolGeneric: 'Uso uno strumento',
   toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',

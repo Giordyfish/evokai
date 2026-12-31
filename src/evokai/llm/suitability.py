@@ -139,6 +139,7 @@ def agent_complexity(
         ct.ask,
         ct.memory,
         ct.components.enabled,
+        ct.forms,
     ])
     builtins = (
         (1 if agent.knowledge and agent.knowledge.bases else 0)

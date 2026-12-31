@@ -63,6 +63,8 @@ export const settingsEn = {
   "seto.client_tools.components.open.business": "Business",
   "seto.client_tools.components.open.people": "People and files",
   "seto.client_tools.components.open.app": "Your own",
+  "set.client_tools.forms": "Fill in the page’s form",
+  "set.client_tools.forms.help": "The agent may fill in the form the person has open; the person checks it and submits it.",
   "set.client_tools.end_turn_after_ui": "End after showing a page or a chart",
   "set.client_tools.end_turn_after_ui.help": "Faster by about a second; the agent does not comment on what it just showed.",
   "set.markup": "Cues in the text",
