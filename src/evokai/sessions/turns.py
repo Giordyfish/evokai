@@ -2579,7 +2579,9 @@ class TurnEngine:
             | frozenset(inp.principal.claims.person),
             label=rs.label,
             emit=emit,
-            masked=rs.guard.persisted,
+            # An application that keeps its own conversations gets no copy of them here either: the
+            # call is only in its encrypted copy, until it is over.
+            masked=rs.guard.persisted if run.storage == "evokai" else lambda _: {},
             identify=inp.identify,
             own_ids=inp.own_ids,
             grant=run.grant,
@@ -2608,8 +2610,12 @@ class TurnEngine:
         if taken is None:
             return None
         if not isinstance(taken, approvals.Grant):
-            state = approvals.state_of(taken)
-            emit({"type": "approval", **approvals.view(taken, card=self.approvals.card(taken))})
+            now = self.approvals.now()
+            state = approvals.state_of(taken, now)
+            if state == "approved":
+                state = "expired"  # its call cannot be read any more (the key it had is gone)
+            shown = approvals.view(taken, now, self.approvals.card(taken))
+            emit({"type": "approval", **shown, "status": state})
             text = message(run.app, f"approval.{state}", session=run.session)
             emit({"type": "text", "delta": text})
             say(text)

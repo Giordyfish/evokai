@@ -819,3 +819,43 @@ async def test_a_yes_does_not_outlive_a_limit_and_a_total_counts_each_person(sha
     await shared.answer(second)
     assert shared.calls == [("order_refund", {"amount": 70})]
     assert "Do not retry it" in (await shared.mcp().call_tool("check_request", {"id": second})).text
+
+
+async def test_a_rule_that_needs_a_manager_holds_for_a_shared_tool(shared: Shop) -> None:
+    await _limit(
+        shared,
+        {"action": "orders_month", "effect": "manager", "approvers": {"roles": ["owner"]}},
+    )
+    said = await shared.call(READ, {"order": 1})
+    assert "a manager" in said.text and shared.calls == []
+    rid = request_id(said.text)
+    c = shared.env.client
+    at = f"{GW}/{shared.gw}/data/requests/{rid}/confirm"
+
+    async def press(role: str, name: str) -> httpx.Response:
+        c.cookies.clear()
+        c.cookies.set(
+            "evokai_console", await console(shared.env, {"team": role}, name), path="/agent"
+        )
+        return await c.post(at, headers=CONSOLE)
+
+    r = await press("operator", "op")
+    assert (r.status_code, r.json()["error"]) == (403, "not_approver")
+    # Nothing says who the key's person is: nobody can tell that it is not them.
+    r = await press("owner", "boss")
+    assert (r.status_code, r.json()["error"]) == (403, "requester_unknown")
+
+    async def is_(email: str) -> None:
+        async with shared.env.svc.db.session() as s:
+            await s.execute(
+                sa.update(m.ApiKey).where(m.ApiKey.id == shared.key_id).values(email=email)
+            )
+
+    user = (await shared.env.svc.store.console_users.all())[0]
+    await is_(user.email)
+    r = await press("owner", "boss")
+    assert (r.status_code, r.json()["error"]) == (403, "own_request")
+    await is_("ann@acme.example")
+    r = await press("owner", "boss")
+    assert r.json() == {"state": "done"} and len(shared.calls) == 1
+    assert (await press("owner", "boss")).status_code == 409 and len(shared.calls) == 1

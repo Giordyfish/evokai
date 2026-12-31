@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 
 from evokai.db import models as m
+from evokai.db.repositories import Who
 from evokai.guard.approvers import Decider, Identities, meets, same_person
 from evokai.guard.ask import AskRule, AskRules
 from evokai.identity import console, sso
@@ -354,7 +355,7 @@ async def test_two_runs_at_once_take_the_call_once(env: Env) -> None:
     tok, approval, _ = await _ask(env)
     await _decide(env, await _user(env, "boss"), approval["approvalId"])
     row = await _row(env, approval["approvalId"])
-    who = type("W", (), {"application_id": env.app_id, "subject": "u1"})()
+    who = Who(env.app_id, "u1")
     services = [env.svc.approvals, CallApprovals(env.svc)]
     taken = await asyncio.gather(
         *(s.take(who, tok["conversationId"], row.id) for s in services * 3)
@@ -516,7 +517,7 @@ async def test_asking_twice_sends_one_request_and_there_is_a_most(env: Env) -> N
 async def test_the_exact_arguments_run_when_the_history_is_masked(env: Env) -> None:
     """What is stored of a conversation is masked: the call is not."""
     r = await env.client.put(
-        f"{ADMIN}/security", json={"controls": {"pii.history": "enforce"}}, headers=_adm(env)
+        f"{ADMIN}/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
     )
     assert r.status_code == 200, r.text
     await _rules(env, RULE)
@@ -540,7 +541,7 @@ async def test_a_confirmed_change_runs_with_its_arguments_when_the_history_is_ma
     env: Env,
 ) -> None:
     r = await env.client.put(
-        f"{ADMIN}/security", json={"controls": {"pii.history": "enforce"}}, headers=_adm(env)
+        f"{ADMIN}/security", json={"modes": {"pii.history": "enforce"}}, headers=_adm(env)
     )
     assert r.status_code == 200, r.text
     tok = await env.token()
@@ -556,21 +557,26 @@ async def test_a_confirmed_change_runs_with_its_arguments_when_the_history_is_ma
 # where else a call comes from
 
 
-async def test_a_server_run_is_refused_and_asks_nobody(env: Env) -> None:
-    rule = {"action": "orders_month", "effect": "manager"}
-    await _rules(env, rule)
+async def test_a_server_run_is_never_offered_the_tool_and_asks_nobody(env: Env) -> None:
+    await _rules(env, {"action": "skill_*", "effect": "manager"})
+    cur = (await env.client.get(f"{ADMIN}/agents", headers=_adm(env))).json()["items"]
+    helper = next(a for a in cur if a["name"] == "helper")
+    helper.pop("version")
     r = await env.client.put(
-        f"{ADMIN}/mcp-servers/app",
-        json={"url": "http://app.test/mcp", "auth": "none"},
+        f"{ADMIN}/agents/helper",
+        json={**helper, "channels": ["browser", "server"]},
         headers=_adm(env),
     )
     assert r.status_code == 200, r.text
-    env.script.add("function:primary", [Tool("orders_month", {}, "a")], ["Cannot."])
+    env.script.add(
+        "function:primary", [Tool("skill_load", {"name": "procedura"}, "a")], ["Cannot."]
+    )
     r = await env.client.post(
-        "/agent/v1/runs", json={"agent": "helper", "input": "Go"}, headers=_srv(env)
+        "/agent/v1/agents/helper/run", json={"input": "Go"}, headers=_srv(env)
     )
     assert r.status_code == 200, r.text
-    assert env.mcp.calls == []
+    assert "skill_load" not in env.script.tools_seen
+    assert "secondo passo" not in str(env.script.seen)
     async with env.svc.db.session() as s:
         assert (await s.execute(sa.select(m.WorkflowApproval))).first() is None
 
@@ -602,7 +608,11 @@ async def test_agui_carries_the_request_and_resumes_with_its_id(env: Env) -> Non
 
 async def test_external_storage_asks_and_runs_too(env: Env) -> None:
     await _rules(env, RULE)
-    tok = await env.token(email="ann@acme.example", storageMode="external")
+    r = await env.client.patch(
+        f"{ADMIN}/application", json={"storage_mode": "external"}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    tok = await env.token(email="ann@acme.example")
     env.script.add("function:primary", [Tool("order_refund", CALL, "r1")])
     history: list[dict[str, Any]] = []
 
@@ -617,6 +627,8 @@ async def test_external_storage_asks_and_runs_too(env: Env) -> None:
     env.script.add("function:primary", ["Waiting."])
     ev = await turn(confirm={"actionId": confirm["actionId"], "approve": True})
     ident = next(e for e in ev if e["type"] == "approval")["approvalId"]
+    row = await _row(env, ident)
+    assert (row.summary, row.details) == (["order_refund"], {"rule": "big", "why": "Over 100"})
     assert (await _decide(env, await _user(env, "boss"), ident)).status_code == 200
     env.script.add("function:primary", ["Refunded."])
     await turn(confirm={"actionId": ident, "approve": True})
