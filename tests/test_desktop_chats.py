@@ -409,6 +409,28 @@ async def test_in_every_chat_the_own_message_is_covered_and_the_answers_are_not(
     assert MAIL in shown["a"]
 
 
+@pytest.mark.parametrize("url", GENERIC)
+async def test_an_answer_with_the_same_words_shows_the_values(pc: Pc, url: str) -> None:
+    pc.up.answers["/" + url.split("/", 3)[3]] = lambda body: JSONResponse(json.loads(body))
+    async with pc.app() as app:
+        said = {"message": f"Write to {MAIL} please"}
+        for _ in range(2):
+            assert (await app.post(url, json=said)).json() == said
+
+
+async def test_an_editor_never_gets_a_placeholder_for_code(pc: Pc) -> None:
+    """It writes the answer in a file, also one it reads again."""
+    path, line = "/api/provider/anthropic/v1/messages", f'owner = "{MAIL}"'
+    pc.up.answers[path] = lambda body: JSONResponse(json.loads(body))
+    said = {"messages": [{"role": "user", "content": line}]}
+    async with pc.app() as app:
+        assert (await app.post("https://ampcode.com" + path, json=said)).json() == said
+        sent = json.loads(pc.up.seen[-1].body)
+        assert MAIL not in json.dumps(sent)
+        pc.up.answers["/api/threads/1"] = lambda _: JSONResponse(sent)
+        assert (await app.get("https://ampcode.com/api/threads/1")).json() == said
+
+
 async def test_the_answers_of_last_month_show_the_values(pc: Pc) -> None:
     pc.up.answers[CHAT + "/completion"] = _claude
     url = "https://claude.ai" + CHAT

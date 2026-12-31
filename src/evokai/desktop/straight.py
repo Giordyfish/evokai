@@ -241,9 +241,9 @@ class Straight:
             if w is not None:
                 w.close()
 
-    async def _pass(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _pass(self, source: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         with contextlib.suppress(OSError):
-            while data := await reader.read(65536):
+            while data := await source.read(65536):
                 self.used = time.monotonic()
                 writer.write(data)
                 await writer.drain()

@@ -41,7 +41,7 @@ from urllib.parse import urlsplit
 from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.desktop.kept import Kept
-from evokai.gateway import chat_formats, checks, force, masking, rules, wire
+from evokai.gateway import chat_formats, checks, force, masking, rules, typed, wire
 from evokai.gateway.ai_services import Blocks
 from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
@@ -190,15 +190,22 @@ class Values(dict[str, str]):
         return bool(len(self) or self.unsent)
 
     def own(self, text: str, *, escape: bool) -> str:
-        """What the person wrote, as the page shows it: what is hidden stays covered.
+        """What the person wrote in a message that did not go, as the page shows it.
 
         Returns:
-            Their words in place of the request sent instead of their message, and the messages
-            sent (unchanged when the text is neither).
+            Their words, covered, in place of the request sent instead (else the text as it is).
         """
-        if not escape and _digest(text) in self.mine:
-            return masking.covered(text)
         return unasked(text, self.unsent.get, escape=escape)
+
+    def wrote(self, text: str) -> str | None:
+        """A message sent, when its conversation is opened again: what is hidden stays covered.
+
+        Never asked about an answer, where the AI may repeat the same words.
+
+        Returns:
+            It; None for any other text.
+        """
+        return masking.covered(text) if _digest(text) in self.mine else None
 
     def sent(self, texts: Iterable[str]) -> None:
         """Remember texts that went with something hidden, to know them when they come back."""
@@ -515,7 +522,9 @@ class OnePerson(ProxyService):
             The masked request, or None when nothing is masked.
         """
         masked = await super()._masked(kind, found, checked)
-        if masked is not None and masked.values and kind == wire.ANY:
+        # In an editor the same words may come back in the code.
+        chat = checked.tool in typed.CHATS
+        if masked is not None and masked.values and kind == wire.ANY and chat:
             self.values.sent(found.data["texts"])
         return masked
 
@@ -646,12 +655,12 @@ class OnePerson(ProxyService):
         resumed = host == openai.CHATGPT and openai.RESUME.match(path)
         if resumed and "event-stream" in content_type and enc in ("", "identity", "gzip"):
             return self.turns.resumed(enc)
-        # Text by text, where nobody says which ones the person wrote (``Values.own``).
+        # Text by text, where nobody says which ones the person wrote (``Values.wrote``).
         each = "json" not in content_type.lower() or (
             catalogue.provider_of(host) in catalogue.GENERIC
         )
         if each and wire.Answer.reads(content_type, encoding):
-            return wire.Answer(self.values, content_type, encoding)
+            return wire.Answer(self.values, content_type, encoding, own=self.values.wrote)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
         return chat_formats.Reread(
