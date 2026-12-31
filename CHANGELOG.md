@@ -59,7 +59,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the
   postcode and town after a street, and people's names under `nome`, `name`, `dipendente` or `employee` when the rest of the
   row is about somebody (a product's name stays). Order and batch numbers are no longer taken for documents. On texts kept
-  aside while the rules changed, `strong` went from 71 to 88 of 92 values in Italian and from 37 to 42 of 44 in English, with
+  aside while the rules changed, `strong` went from 71 to 86 of 92 values in Italian and from 37 to 42 of 44 in English, with
   fewer false alarms.
 
 ### Fixed
@@ -68,8 +68,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
   of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
   site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
-  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 14 and it finds 217 values of
-  276 instead of 219.
+  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 4, and with the new rules it
+  finds 263 values of 276 instead of 219.
 - A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
   when the word «IBAN» was near it, or when the local model noticed.
 - Evokai Desktop did not start again after the system's language changed.
