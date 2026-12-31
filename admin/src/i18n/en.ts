@@ -5598,6 +5598,7 @@ export const en = {
   'cr.then.refuse': 'To no model',
   'cr.then.pass': 'Goes on, and the rules below are not read',
   'cr.nameHint': 'You read it in the security events. The person does not.',
+  'cr.dataHint': 'Read as the model would get it: what the protection has already hidden no longer counts. No check finds everything.',
   'cr.models': 'It is on its way to one of these models',
   'cr.modelsHint': 'provider:model, or a service such as tts:elevenlabs. Use * for any characters.',
   'cr.charsHint': 'Everything that is sent, all together.',

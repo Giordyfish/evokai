@@ -158,7 +158,7 @@ function Edit({ rule, data, onClose, onDone }: { rule: AppModelRule; data: reado
       </Field>
       <h3>{t('mr.when')}</h3>
       <p class="hint">{t('mr.whenSub')}</p>
-      <Checks legend={t('mr.data')} hint={t('mr.dataHint')} options={MAJOR.map((id) => ({ id, name: dataName(id) }))} value={r.when.data} onChange={(v) => when({ data: v })} />
+      <Checks legend={t('mr.data')} hint={t('cr.dataHint')} options={MAJOR.map((id) => ({ id, name: dataName(id) }))} value={r.when.data} onChange={(v) => when({ data: v })} />
       <details class="more" open={r.when.data.some((x) => !MAJOR.includes(x))}>
         <summary>{t('mr.oneKind')}</summary>
         <Checks legend={t('mr.kinds')} options={data.filter((x) => !MAJOR.includes(x)).map((id) => ({ id, name: dataName(id) }))} value={r.when.data} onChange={(v) => when({ data: v })} />
@@ -176,7 +176,7 @@ function Edit({ rule, data, onClose, onDone }: { rule: AppModelRule; data: reado
       <p class="hint">{t(r.then === 'only' ? 'cr.do.onlySub' : r.then === 'refuse' ? 'cr.do.refuseSub' : 'mr.do.passSub')}</p>
       {r.then === 'only' ? (
         <Field label={t('cr.to')} id="cr-to" hint={t('cr.toHint')} error={badTo ? t('cr.toBad') : null}>
-          <textarea id="cr-to" class="in mono" rows={4} placeholder="provider:model" value={targets} onInput={(e) => setTargets(e.currentTarget.value)} />
+          <textarea id="cr-to" class="in mono" style="min-height:96px" placeholder="provider:model" value={targets} onInput={(e) => setTargets(e.currentTarget.value)} />
         </Field>
       ) : null}
       <div class="acts">
@@ -224,7 +224,7 @@ function Try({ app, items, draft }: { app: ConsoleApplication; items: AppModelRu
       >
         <p class="hint">{t(draft ? 'mr.try.draft' : 'mr.try.sub')}</p>
         <Field label={t('cr.try.text')} id="cr-try">
-          <textarea id="cr-try" class="in" rows={3} maxLength={200_000} value={text} onInput={(e) => setText(e.currentTarget.value)} />
+          <textarea id="cr-try" class="in" style="min-height:96px" maxLength={200_000} value={text} onInput={(e) => setText(e.currentTarget.value)} />
         </Field>
         <Field label={t('cr.try.model')} id="cr-try-model">
           <input id="cr-try-model" class="in mono" list={list} maxLength={200} placeholder="provider:model" value={model} onInput={(e) => setModel(e.currentTarget.value)} />

@@ -5596,6 +5596,7 @@ export const it: Messages = {
   'cr.then.refuse': 'A nessun modello',
   'cr.then.pass': 'Va avanti, e le regole sotto non si leggono',
   'cr.nameHint': 'La leggi negli eventi di sicurezza. La persona non la vede.',
+  'cr.dataHint': 'Si legge come lo riceverebbe il modello: ciò che la protezione ha già nascosto non conta più. Nessun controllo trova tutto.',
   'cr.models': 'È diretta a uno di questi modelli',
   'cr.modelsHint': 'provider:modello, oppure un servizio come tts:elevenlabs. Usa * per qualsiasi carattere.',
   'cr.charsHint': 'Tutto ciò che viene inviato, sommato.',

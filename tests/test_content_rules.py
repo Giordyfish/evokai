@@ -590,6 +590,13 @@ async def test_a_text_can_be_tried_and_nothing_is_kept(env: Env) -> None:
     assert await _events(env) == [] and env.script.seen == []
 
 
+async def test_a_text_tried_on_what_runs_here(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()
+    body = {"text": ADA, "model": "tts:kokoro", "items": [REFUSE]}
+    said = (await env.client.post(f"{URL}/try", json=body, headers=_adm(env))).json()
+    assert (said["outcome"], said["here"], said["steps"]) == ("passes", True, [])
+
+
 def test_the_config_file_sets_them() -> None:
     from evokai.agents.bootstrap import _model_rules
 

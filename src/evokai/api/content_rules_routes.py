@@ -110,17 +110,25 @@ async def try_app_rules(body: AppModelRuleTry, svc: Svc, a: Admin) -> dict[str, 
         BadRequest: The saved rules cannot be read.
     """
     app = await _app(svc, a)
+    if content_rules.stays_here(body.model):
+        return {
+            "outcome": "passes",
+            "here": True,
+            "rule": None,
+            "then": None,
+            "found": {},
+            "steps": [],
+        }
     try:
         rule, decided = await svc.models.decide(
             app, body.model, [body.text], unread=body.unread, rules=body.items
         )
     except model_rules.Unreadable as e:
         raise BadRequest("The saved rules cannot be read.", code="model_rules") from e
-    here = content_rules.stays_here(body.model)
-    passes = here or rule is None or rule.lets(body.model)
+    passes = rule is None or rule.lets(body.model)
     return {
         "outcome": "passes" if passes else "refused",
-        "here": here,
+        "here": False,
         "rule": rule.name if rule else None,
         "then": rule.then if rule else None,
         "found": decided.found if rule else {},

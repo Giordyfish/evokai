@@ -936,7 +936,7 @@ tr.gone td code{text-decoration:line-through}
 .gwrtools li:first-child{border-top:0}
 .gwrlead{margin-bottom:14px}
 .dlg.wide{width:min(860px,100%)}.dlg .tbl th[scope=row]{font-weight:500;text-align:left;text-transform:none;letter-spacing:0}
-.gwrdlg{max-height:calc(100dvh - 32px);overflow:auto}
+.gwrdlg{max-height:calc(88dvh - 16px);overflow:auto}
 .mrules{margin:12px 0;padding:0;list-style:none;counter-reset:mr;display:grid;gap:8px}
 .mrules>li{counter-increment:mr;display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:var(--r-md)}
 .mrules>li::before{content:counter(mr);font:600 13px var(--mono);color:var(--mu);min-width:1.5em;padding-top:2px}
