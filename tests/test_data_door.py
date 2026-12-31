@@ -821,6 +821,53 @@ async def test_a_yes_does_not_outlive_a_limit_and_a_total_counts_each_person(sha
     assert "Do not retry it" in (await shared.mcp().call_tool("check_request", {"id": second})).text
 
 
+async def test_a_limit_for_people_with_a_tag_holds_where_nobody_says_the_tags(shared: Shop) -> None:
+    over = {"argument": "amount", "op": ">", "value": "100"}
+    team = {"action": "orders_month", "tags": ["team:ops"]}
+    await _limit(shared, {**team, "effect": "refuse", "amount": over})
+    assert not (await shared.call(READ, {"amount": 101})).ok and shared.calls == []
+    assert (await shared.call(READ, {"amount": 100})).ok
+    await _limit(shared, {**team, "effect": "refuse"})
+    assert not (await shared.call(READ, {"amount": 1})).ok and len(shared.calls) == 1
+
+
+async def test_a_new_key_does_not_start_a_person_s_total_again(shared: Shop) -> None:
+    limit = {"argument": "amount", "op": ">", "value": "100", "per": "day"}
+    await _limit(shared, {"action": "orders_month", "effect": "refuse", "amount": limit})
+
+    async def key(label: str, email: str | None = None) -> tuple[str, str]:
+        body = {"label": label, **({"email": email} if email else {})}
+        r = await shared.env.client.post(f"{GW}/{shared.gw}/people", json=body, headers=OP)
+        assert r.status_code == 201, r.text
+        return r.json()["key"], r.json()["id"]
+
+    async def spend(key: str, amount: int) -> bool:
+        return (await shared.mcp(key).call_tool(READ, {"amount": amount})).ok
+
+    old, ident = await key("laptop", "mia@acme.example")
+    assert await spend(old, 60)
+    r = await shared.env.client.delete(f"{GW}/{shared.gw}/people/{ident}", headers=OP)
+    assert r.status_code == 200, r.text
+    new, _ = await key("new laptop", "Mia@acme.example")
+    assert not await spend(new, 60)
+    # Asked for by their address, all of it is in their export and goes with them.
+    who = {"email": "mia@acme.example"}
+    c = shared.env.client
+    r = await c.post(f"{GW}/{shared.gw}/privacy/export", json=who, headers=OP)
+    assert [(x["value"], x["tool"]) for x in r.json()["limitedCalls"]] == [("60", "orders_month")]
+    r = await c.post(f"{GW}/{shared.gw}/privacy/erase", json=who, headers=OP)
+    assert r.status_code == 200, r.text
+    async with shared.env.svc.db.read() as s:
+        assert (await s.execute(sa.select(m.CallAmount.id))).first() is None
+    # Without an address nobody knows that two keys are one person's: each has its own total.
+    for one in (shared.key, (await key("somebody"))[0]):
+        assert await spend(one, 60) and not await spend(one, 60)
+    async with shared.env.svc.db.read() as s:
+        rows = (await s.execute(sa.select(m.CallAmount.subject))).scalars().all()
+    assert set(rows) == {f"gateway:{shared.key_id}", *(x for x in rows if "e:" not in x)}
+    assert len(set(rows)) == 2
+
+
 async def test_a_rule_that_needs_a_manager_holds_for_a_shared_tool(shared: Shop) -> None:
     await _limit(
         shared,

@@ -65,6 +65,8 @@ def _hit(rules: AskRules, **args: Any) -> str | None:
         ("1'500.50", "1500.5"),
         ("0.500", "0.5"),
         ("1500.000", "1500"),
+        ("999,99", "999.99"),
+        ("1500,5", "1500.5"),
         ("-20", "-20"),
         (" 12 ", "12"),
     ],
@@ -80,6 +82,9 @@ def test_a_number_that_says_one_thing_is_read_exactly(written: Any, value: str) 
         "1.500",  # fifteen hundred in Italian, one and a half in English
         "1,500",
         "€ 1.500",
+        "1500,500",  # a tool that drops the commas reads a million and a half
+        "0,500",
+        "1.500,000",
         None,
         "",
         True,
@@ -223,6 +228,28 @@ def test_a_default_can_cancel_a_refusal_of_its_own_list_only() -> None:
     assert _hit(_one(*own), amount=51) == "refuse:None"
     assert check_rules(parse_rules(own), set()) == []
     assert len(check_rules(parse_rules(own[1:]), set())) == 1
+
+
+def test_where_nobody_says_the_tags_a_limit_for_some_people_is_for_everybody() -> None:
+    team = {"tags": ["team:ops"]}
+    rules = [
+        {**_over("100"), **team},
+        {
+            "action": "pay",
+            "effect": "default",
+            "amount": {"argument": "amount", "op": "<=", "value": "500"},
+            "tags": ["team:finance"],
+        },
+        {"action": "read", **team},
+    ]
+    known = AskRules.build(application=rules, tags=["team:sales"])
+    assert known.match("pay", {"amount": 200}) is None
+    unknown = AskRules.build(application=rules, tags=["a2a"], tags_known=False)
+    # The limit holds, the exception for others does not lift it, and asking stays as it was.
+    assert _hit(unknown, amount=200) == "refuse:over"
+    assert _hit(unknown.limits(), amount=200) == "refuse:over"
+    assert _hit(unknown.with_agent(None), amount=200) == "refuse:over"
+    assert unknown.match("read", {}) is None and _hit(unknown, amount=50) is None
 
 
 def test_a_stored_rule_that_does_not_read_stays_closed() -> None:

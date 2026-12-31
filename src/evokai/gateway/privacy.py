@@ -61,6 +61,8 @@ class Person:
     """How the gateway's security events name the person."""
     unidentified: set[str] = field(default_factory=set)
     """How request rows let through unidentified name the person."""
+    totals: set[str] = field(default_factory=set)
+    """How the amounts of their calls of shared tools name them (``Identities.of_person``)."""
 
     @property
     def key_ids(self) -> list[str]:
@@ -162,7 +164,8 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
     Returns:
         gateway, people (their keys, never the secret), requests, securityEvents, computers
         (with Evokai Desktop), computerKeys (of those joined by signing in, never the secret),
-        dataConnections, dataRequests, proxyIdentities (never the credential's digest).
+        dataConnections, dataRequests, limitedCalls, proxyIdentities (never the credential's
+        digest).
     """
     async with db.session() as s:
         r, e, i = m.GatewayRequest, m.SecurityEvent, m.ProxyIdentity
@@ -192,6 +195,9 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         connections = (await s.execute(q)).scalars().all()
         q = sa.select(w).where(_mine(w, gateway.id, p)).order_by(w.created_at)
         waiting = (await s.execute(q)).scalars().all()
+        a = m.CallAmount
+        q = sa.select(a).where(a.subject.in_(sorted(p.totals))).order_by(a.at)
+        moved = (await s.execute(q)).scalars().all()
     return {
         "gateway": gateway.slug,
         "people": [
@@ -275,6 +281,16 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
             }
             for x in waiting
         ],
+        "limitedCalls": [
+            {
+                "tool": x.tool,
+                "argument": x.argument,
+                "value": x.amount,
+                "currency": x.currency or None,
+                "at": _iso(x.at),
+            }
+            for x in moved
+        ],
         "proxyIdentities": [
             {
                 "provider": x.provider,
@@ -299,7 +315,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
     """
     pseudonym = f"erased:{new_id()[:8]}"
     async with db.session() as s:
-        r, e, i, k, c, g, n, t, w = (
+        r, e, i, k, c, g, n, t, w, a = (
             m.GatewayRequest,
             m.SecurityEvent,
             m.ProxyIdentity,
@@ -309,6 +325,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             m.DataConnection,
             m.DataToken,
             m.DataRequest,
+            m.CallAmount,
         )
         people = 0
         if p.key_ids:
@@ -324,9 +341,8 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             await s.execute(sa.delete(t).where(t.connection_id.in_(ids)))
             await s.execute(sa.delete(n).where(_mine(n, gateway.id, p)))
             await s.execute(sa.delete(w).where(_mine(w, gateway.id, p)))
-            # What their calls of shared tools moved, kept for the application's own limits.
-            theirs = [f"gateway:{x}" for x in p.key_ids]
-            await s.execute(sa.delete(m.CallAmount).where(m.CallAmount.subject.in_(theirs)))
+        # What their calls of shared tools moved, kept for the applications' own limits.
+        await s.execute(sa.delete(a).where(a.subject.in_(sorted(p.totals))))
         res = await s.execute(
             sa
             .update(r)

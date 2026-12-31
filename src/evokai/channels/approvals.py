@@ -14,10 +14,12 @@ of the workspace or the tenant never decide. The card stays when somebody else's
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from evokai.channels.config import SlackConfig, TeamsConfig, validate
 from evokai.channels.slack import button
@@ -37,6 +39,12 @@ log = logging.getLogger("evokai.channels")
 RECENT = timedelta(days=30)
 """A console user who has not signed in for longer does not decide from a channel: their roles are
 those of their last sign-in."""
+
+
+ROOM = 16_000
+"""How much of a call a card shows, in bytes as they are sent: Teams refuses a card over 28 KB."""
+CONSOLE = "/admin/"
+"""Where the console is, under the service's public address."""
 
 
 @dataclass(frozen=True)
@@ -74,11 +82,12 @@ class ChannelApprovals:
 
     # who
 
-    async def _profile(self, who: Person) -> tuple[str, bool]:
-        """Their e-mail address, and whether they are a full member.
+    async def _profile(self, who: Person) -> tuple[str, bool, str]:
+        """Their e-mail address, whether they are a full member, and their sign-in name.
 
         Returns:
-            ``(address, member)``; an empty address when the channel does not say it.
+            ``(address, member, name)``; an empty address when the channel does not say it. The
+            name of a Teams user may look like an address and be another one of theirs.
         """
         if isinstance(who.cfg, SlackConfig):
             u = await self.channels.slack.person(who.cfg, who.id)
@@ -95,12 +104,12 @@ class ChannelApprovals:
             own = not u.get("team_id") or u.get("team_id") == who.team
             sure = u.get("is_email_confirmed") is not False
             email = str((u.get("profile") or {}).get("email") or "")
-            return (email if sure else ""), own and not outside
+            return (email if sure else ""), not outside and own, ""
         u = await self.channels.teams.member(who.cfg, who.ref, who.id)
         same = str(u.get("aadObjectId") or u.get("objectId") or "").lower() == who.id.lower()
         guest = str(u.get("userRole") or "").lower() in {"guest", "anonymous"}
         upn = str(u.get("userPrincipalName") or "")
-        return str(u.get("email") or upn), same and not guest and "#ext#" not in upn.lower()
+        return str(u.get("email") or ""), same and not guest and "#ext#" not in upn.lower(), upn
 
     async def known(self, who: Person) -> frozenset[str]:
         """What is known of someone, hashed: their id on the channel and their e-mail address.
@@ -108,12 +117,12 @@ class ChannelApprovals:
         Returns:
             The identities.
         """
-        email = ""
+        email = name = ""
         try:
-            email, _ = await self._profile(who)
+            email, _, name = await self._profile(who)
         except Exception as e:  # without it nobody can tell them apart from a manager
             log.info("channel_profile_unknown", extra={"error": type(e).__name__})
-        return frozenset(self.svc.approvals.identities.of(who.key, email))
+        return self.svc.approvals.identities.of(who.key, name, email=email)
 
     async def decider(self, app: m.Application, who: Person) -> Decider | None:
         """The console user a click belongs to.
@@ -122,10 +131,11 @@ class ChannelApprovals:
             Them with their role on the application, or None when nobody is.
         """
         try:
-            email, member = await self._profile(who)
+            email, member, name = await self._profile(who)
         except Exception as e:
             log.info("channel_profile_unknown", extra={"error": type(e).__name__})
             return None
+        email = email or name  # it only finds the console user, whose own address counts below
         if not email or not member:
             return None
         cfg, _ = await sso.configured(self.svc.store, self.svc.settings, self.svc.keyring)
@@ -147,9 +157,9 @@ class ChannelApprovals:
         role = login.role_for(app)
         if role is None:
             return None
-        ids = self.svc.approvals.identities.of(who.key, email, user.sub)
+        ids = self.svc.approvals.identities.of(who.key, name, user.sub, email=user.email)
         via = "slack" if isinstance(who.cfg, SlackConfig) else "teams"
-        return Decider(user.name or user.email, via, role, ids=frozenset(ids))
+        return Decider(user.name or user.email, via, role, ids=ids)
 
     async def _decide(
         self, app: m.Application, who: Person, value: dict[str, Any]
@@ -163,6 +173,8 @@ class ChannelApprovals:
         if by is None:
             return None, message(app, "approval.notYou")
         ident, yes = str(value.get("approvalId") or ""), value.get("approve") is True
+        if yes and (left := await self._left_out(app, ident)):
+            return None, message(app, "approval.more", n=left)
         try:
             row = await self.svc.approvals.decide(app.id, ident, approve=yes, comment=None, by=by)
         except AppError as e:
@@ -171,6 +183,15 @@ class ChannelApprovals:
         await self._audit(row, by)
         key = "approval.decided.approved" if yes else "approval.decided.rejected"
         return row, message(app, key, who=by.name)
+
+    async def _left_out(self, app: m.Application, ident: str) -> int:
+        """How many arguments of a request its card had no room for: it is not approved from there.
+
+        Returns:
+            The number (0 for a request that is not the application's: ``decide`` says so).
+        """
+        row = await self.svc.approvals.refreshed(ident)
+        return self._lines(app, row)[1] if row and row.application_id == app.id else 0
 
     async def _audit(self, row: m.WorkflowApproval, by: Decider) -> None:
         try:
@@ -296,7 +317,13 @@ class ChannelApprovals:
         self, app: m.Application, rec: m.ChannelRecord, cfg: Any, row: m.WorkflowApproval
     ) -> None:
         title = message(app, "approval.ask")
-        lines = [row.question, *self._lines(app, row)]
+        lines, left = self._lines(app, row)
+        lines.insert(0, row.question)
+        where = (self.svc.settings.public_url or "").rstrip("/")
+        where = f"{where}{CONSOLE}#/apps/{quote(app.slug, safe='')}/approvals" if where else ""
+        if left:
+            lines.append(message(app, "approval.more", n=left))
+        whole = message(app, "approval.console")
         yes, no = message(app, "approval.yes"), message(app, "approval.no")
         if rec.kind == "slack":
             await self.channels.slack.call(
@@ -309,11 +336,19 @@ class ChannelApprovals:
                         title,
                         lines,
                         [
-                            button(
-                                yes,
-                                "evokai_approval_yes",
-                                {"approvalId": row.id, "approve": True},
-                                "primary",
+                            *(
+                                [
+                                    button(
+                                        yes,
+                                        "evokai_approval_yes",
+                                        {"approvalId": row.id, "approve": True},
+                                        "primary",
+                                    )
+                                ]
+                                if not left
+                                else [{**button(whole, "evokai_console", {}), "url": where}]
+                                if where
+                                else []
                             ),
                             button(
                                 no, "evokai_approval_no", {"approvalId": row.id, "approve": False}
@@ -328,21 +363,38 @@ class ChannelApprovals:
             "conversationId": cfg.approvals.conversation_id,
         }
         actions = [
-            submit(yes, {"evokai": "approval", "approvalId": row.id, "approve": True}, True),
+            *(
+                [submit(yes, {"evokai": "approval", "approvalId": row.id, "approve": True}, True)]
+                if not left
+                else [{"type": "Action.OpenUrl", "title": whole, "url": where}]
+                if where
+                else []
+            ),
             submit(no, {"evokai": "approval", "approvalId": row.id, "approve": False}),
         ]
         await self.channels.teams.send(
             cfg, ref, {"attachments": [card(teams_body(title, lines), actions)]}
         )
 
-    def _lines(self, app: m.Application, row: m.WorkflowApproval) -> list[str]:
+    def _lines(self, app: m.Application, row: m.WorkflowApproval) -> tuple[list[str], int]:
+        """What a card says of a call: its label, then every argument that fits whole.
+
+        Returns:
+            The lines, and how many arguments there was no room for: nobody approves from there
+            what the card could not show.
+        """
         shown = view(row, card=self.svc.approvals.card(row))
-        lines = [
-            str(shown["item"]),
-            *(f"{f.get('name')}: {f.get('value')}" for f in shown.get("details") or []),
-        ]
-        # What does not fit says how much of it is left out: the console shows it whole.
-        return [clip_text(x, max(500, 20_000 // len(lines)), app) for x in lines[:40]]
+        # Each on one line, so that a value never looks like another argument.
+        lines, left, room = [_one_line(clip_text(str(shown["item"]), 3_000, app))], 0, ROOM
+        for f in shown.get("details") or []:
+            line = _one_line(f"{f.get('name')}: {f.get('value')}")
+            size = len(json.dumps(line)) + 80
+            if size > room:
+                left += 1
+                continue
+            room -= size
+            lines.append(line)
+        return lines, left
 
     async def tell(self, row: m.WorkflowApproval) -> None:
         """Tell the person the decision, in the thread they asked in."""
@@ -360,7 +412,7 @@ class ChannelApprovals:
             return
         cfg = validate(rec.kind, rec.config)
         title = message(app, f"approval.told.{state}", who=row.decided_by or "")
-        lines = self._lines(app, row)[:1]
+        lines = self._lines(app, row)[0][:1]
         if row.comment:
             lines.append(message(app, "approval.comment", comment=row.comment))
         run, drop = message(app, "approval.run"), message(app, "approval.drop")
@@ -389,6 +441,10 @@ class ChannelApprovals:
         await self.channels.teams.send(
             cfg, ref, {"attachments": [card(body, actions if state == "approved" else [])]}
         )
+
+
+def _one_line(text: str) -> str:
+    return " ⏎ ".join(text.splitlines())
 
 
 def _aware(at: Any) -> Any:

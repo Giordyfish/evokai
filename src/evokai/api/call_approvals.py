@@ -33,7 +33,7 @@ async def console_ids(svc: Services, a: AppPrincipal) -> tuple[str, frozenset[st
     user = await svc.store.console_users.get(a.key_id.removeprefix(SSO))
     if user is None or user.disabled:
         return name, frozenset()
-    return user.name or name, svc.approvals.identities.of(user.email, user.sub)
+    return user.name or name, svc.approvals.identities.of(user.sub, email=user.email)
 
 
 async def by_console(svc: Services, a: AppPrincipal, request: Request) -> Decider:
@@ -64,7 +64,7 @@ def by_api(
     Returns:
         The decider.
     """
-    ids = svc.approvals.identities.of(check_decider(subject), email)
+    ids = svc.approvals.identities.of(check_decider(subject), email=email)
     return Decider(name, "api", groups=tuple(groups), ids=ids)
 
 
@@ -83,8 +83,8 @@ def call_view(
         console: Whether they read from the console.
 
     Returns:
-        kind, agent, tool, state, conversationId, runUntil, and summary and details; nothing for a
-        workflow's approval.
+        kind, agent, tool, state, conversationId, runUntil, the summary and, in calls, every
+        argument; only the kind for a workflow's approval.
     """
     if row.kind != TOOL:
         return {"kind": row.kind or "workflow"}
@@ -99,9 +99,15 @@ def call_view(
         "conversationId": row.session_id,
         "runUntil": shown["expiresAt"] if shown["status"] == "approved" else None,
         "summary": [shown["item"]],
-        "details": {
-            **{str(f.get("name")): f.get("value") for f in shown.get("details") or []},
-        },
+        "details": {},
+        "calls": [
+            {
+                "step": "",
+                "tool": row.tool,
+                "arguments": shown.get("details") or [],
+                "complete": True,
+            }
+        ],
         "why": (row.details or {}).get("why"),
         "approvers": {k: v for k, v in (row.approvers or {}).items() if k != "all"},
     }

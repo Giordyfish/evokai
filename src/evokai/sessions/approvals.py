@@ -41,6 +41,8 @@ from evokai.db.repositories import Who
 from evokai.guard.approvers import Decider, Identities, meets, merged, same_person
 from evokai.guard.ask import AskMatch
 from evokai.i18n import message
+from evokai.observability.correlation import get_correlation_id
+from evokai.privacy import subject_key
 
 log = logging.getLogger("evokai.approvals")
 
@@ -63,6 +65,20 @@ CHANGED = (
     "Tell the person to ask again."
 )
 TAKEN = "Not run: this approval was used already."
+
+
+def asked_by(ids: frozenset[str], *, own: bool = False, nobody: bool = False) -> dict[str, Any]:
+    """Who asked for a workflow's run, as the run keeps it.
+
+    Args:
+        ids: Their identities, hashed; none when nobody can tell who it was.
+        own: Whether their id is the application's own, so that it compares with another of its ids.
+        nobody: No person asked: a schedule started it, for nobody in particular.
+
+    Returns:
+        A JSON-able dict.
+    """
+    return {"ids": sorted(ids), "own": own, "nobody": nobody}
 
 
 def _aware(at: datetime) -> datetime:
@@ -155,13 +171,19 @@ class Grant:
         if self.started:
             return False
         self.started = await self.approvals.mark(self.row.id, "running", "taken", ran=True)
+        if self.started:
+            await self.approvals.record(self.row, "run")
         return self.started
 
     async def finish(self, ok: bool) -> None:
         """The call came back."""
         if self.started and not self.ended:
             self.ended = True
-            await self.approvals.mark(self.row.id, "done" if ok else "failed", "running")
+            await self._over("done" if ok else "failed")
+
+    async def _over(self, outcome: str) -> None:
+        if await self.approvals.mark(self.row.id, outcome, "running"):
+            await self.approvals.record(self.row, "end", outcome=outcome)
 
     async def close(self) -> None:
         """The turn is over: a call that never started may be tried again, one cut off may not."""
@@ -169,7 +191,7 @@ class Grant:
             return
         self.ended = True
         if self.started:
-            await self.approvals.mark(self.row.id, "unknown", "running")
+            await self._over("unknown")
         else:
             await self.approvals.mark(self.row.id, None, "taken")
 
@@ -188,6 +210,8 @@ class Desk:
     requester: frozenset[str]
     """What is known of the person, hashed."""
     label: Callable[[str, dict[str, Any]], dict[str, Any]]
+    fields: Callable[[dict[str, Any]], list[dict[str, str]]]
+    """Every argument of a call (``labels.call_fields``), whatever the label shows."""
     emit: Callable[[dict[str, Any]], Any]
     masked: Callable[[dict[str, Any]], dict[str, Any]]
     """What may be kept in clear of a card (``pii.history``)."""
@@ -267,12 +291,12 @@ class CallApprovals:
         now = self.now()
         a = m.WorkflowApproval
         key = self.svc.keyring
-        same = json.dumps([desk.session.id, name, args], ensure_ascii=False, sort_keys=True)
-        digest = key.mac(f"evokai-call-approval:{same}", key=key.hash_key)
-        card = desk.label(name, args)
+        digest = self.digest(desk.session.id, name, args)
+        # Beside the label, which says what its author chose, always every argument.
+        card = {"label": desk.label(name, args).get("label"), "details": desk.fields(args)}
         row_id = new_id()
         call = {"id": row_id, "tool": name, "args": args, "card": card}
-        kept = desk.masked({"label": card.get("label"), "details": card.get("details")})
+        kept = desk.masked(card)
         rule_label = asked.label("en")
         async with self.db.session() as s:
             waiting = (
@@ -330,6 +354,7 @@ class CallApprovals:
             )
             s.add(row)
         log.info("call_approval_asked", extra={"approvalId": row_id, "tool": name})
+        await self.record(row, "request", rule=asked.rule, channel=desk.channel)
         self.svc.channels.spawn(self.tell_managers(row_id))
         return row, True
 
@@ -351,6 +376,34 @@ class CallApprovals:
         """
         async with self.db.session() as s:
             return await s.get(m.WorkflowApproval, ident)
+
+    async def record(self, row: m.WorkflowApproval, step: str, **said: Any) -> None:
+        """Write what the person did with a request in the audit log, without the arguments.
+
+        The person is a keyed hash there, as everywhere in the log. A failure is logged and never
+        stops the call.
+
+        Args:
+            row: The request.
+            step: ``request``, ``withdraw``, ``run`` or ``end``.
+            said: What else to say.
+        """
+        who = subject_key(self.svc.keyring.hash_key, row.application_id, row.subject or "")[:16]
+        try:
+            await self.svc.store.audit.add(
+                application_id=row.application_id,
+                actor=f"subject:{who}",
+                actor_kind="subject",
+                role=None,
+                action=f"call.approval.{step}",
+                target=f"{row.workflow_name}/{row.tool}/{row.id}"[:300],
+                before=None,
+                after=said or None,
+                ip="",
+                correlation_id=(get_correlation_id() or "")[:64],
+            )
+        except Exception as e:
+            log.warning("audit_not_written", extra={"error": type(e).__name__})
 
     # reading
 
@@ -398,10 +451,7 @@ class CallApprovals:
         """
         if not meets((row.approvers or {}).get("all") or [row.approvers or {}], by):
             return Forbidden("You are not one of the approvers of this call.", code="not_approver")
-        asked = row.requester or {}
-        same = same_person(asked.get("ids") or [], by.ids)
-        if same is None and by.via == "api" and asked.get("own"):
-            same = False  # both are the application's own ids, and they differ
+        same = _same(row.requester or {}, by)
         if same:
             return Forbidden(
                 "Nobody approves their own request: someone else has to.", code="own_request"
@@ -540,7 +590,7 @@ class CallApprovals:
             return None
         a = m.WorkflowApproval
         async with self.db.session() as s:
-            await s.execute(
+            done = await s.execute(
                 sa
                 .update(a)
                 .where(
@@ -550,7 +600,10 @@ class CallApprovals:
                 )
                 .values(status="cancelled", call_encrypted=None)
             )
-            return await s.get(a, row.id, populate_existing=True)
+            now = await s.get(a, row.id, populate_existing=True)
+        if int(getattr(done, "rowcount", 0) or 0) == 1:
+            await self.record(row, "withdraw")
+        return now
 
     # keeping things tidy
 
@@ -661,13 +714,27 @@ class CallApprovals:
 
     # the workflows' side
 
-    def approver_problem(self, needed: list[dict[str, Any]], row: Any, run: Any) -> str | None:
+    def digest(self, *call: Any) -> str:
+        """What tells a call, with its arguments, from every other.
+
+        Returns:
+            Hex digest, keyed.
+        """
+        key = self.svc.keyring
+        text = json.dumps(call, ensure_ascii=False, sort_keys=True, default=str)
+        return key.mac(f"evokai-call-approval:{text}", key=key.hash_key)
+
+    def approver_problem(
+        self, needed: list[dict[str, Any]], row: Any, run: Any, step: str, digest: str
+    ) -> str | None:
         """Why a workflow's approval does not stand for a manager's.
 
         Args:
             needed: The approvers of each rule that sends the call to a manager.
             row: The approval step's decision, if the step has one.
             run: The run, whose person or starter never approves it.
+            step: The tool step.
+            digest: The call it is about to make (``digest``): the one that was approved, or none.
 
         Returns:
             The reason, or None when it does.
@@ -676,11 +743,43 @@ class CallApprovals:
             return "it needs an approval step decided by a person"
         if not row.decider or not meets(needed, Decider.read(row.decider)):
             return "whoever approved it is not one of the approvers of the rule"
-        started = str(run.created_by or "")
-        mine = self.identities.of(run.subject, started, started.partition(":")[2])
-        if same_person(mine, row.decider.get("ids") or []):
-            return "whoever approved it is the person who asked for it"
+        by, asked = Decider.read(row.decider), run.requester or {}
+        if not by.ids:
+            return (
+                "nobody can tell who approved it: they sign in to the console with their own "
+                "account, or the application says who they are (by.subject)"
+            )
+        if not asked.get("nobody"):
+            same = _same(asked, by)
+            if same:
+                return "whoever approved it is the person who asked for it"
+            if same is None:
+                return (
+                    "nobody can tell whether whoever approved it is the person who asked for it: "
+                    "start the run with their subject and email"
+                )
+        known = next((c for c in row.calls or [] if c.get("step") == step), None)
+        if known is None or not known.get("digest"):
+            return (
+                "not all its arguments were known when it was approved: put the approval step "
+                "after the steps they come from"
+            )
+        if known["digest"] != digest:
+            return "its arguments are not the ones that were approved"
         return None
+
+
+def _same(asked: dict[str, Any], by: Decider) -> bool | None:
+    """Whether whoever decides is the person who asked (``same_person``).
+
+    Returns:
+        True or False; None when nobody can tell.
+    """
+    same = same_person(asked.get("ids") or [], by.ids)
+    if same is None and by.via == "api" and asked.get("own"):
+        # Both are the application's own ids, and they differ.
+        return None if not any(x.startswith("i:") for x in by.ids) else False
+    return same
 
 
 def note(rows: list[m.WorkflowApproval], now: datetime | None = None) -> str:

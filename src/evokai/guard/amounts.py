@@ -7,6 +7,8 @@ caller treats it as a call the rule is about, never as one it leaves alone:
 
 - a missing argument, ``true``, an object, a text that is not one number;
 - ``1.500`` or ``1,500`` as text: fifteen hundred in one language, one and a half in another;
+- one comma with exactly three digits after it, whatever comes before (``1500,500``, ``0,500``): a
+  tool that takes commas for thousands reads a number a thousand times larger;
 - a number too long to be an amount.
 
 ``1500``, ``1500.00``, ``1500,5``, ``1.500,00``, ``1,500.00``, ``1.500.000`` and ``1 500,00`` say
@@ -76,6 +78,8 @@ def _digits(text: str) -> str | None:
     last = marks[-1]
     if last in ".,":
         whole, _, decimals = text.rpartition(last)
+        if last == "," and marks.count(",") == 1 and len(decimals) == 3:
+            return None
         if marks.count(last) == 1 and decimals.isdigit():
             if whole.isdigit():
                 # One mark. Three digits after it may be thousands (1.500), unless what comes

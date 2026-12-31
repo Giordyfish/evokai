@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Rejected by {who}.",
     "approval.over": "This request has already been decided, or has expired.",
     "approval.notYou": "You cannot decide this request.",
+    "approval.more": "{n} fields do not fit here. Read the whole request in the console and approve it there.",
+    "approval.console": "Open the console",
     "approval.comment": "Comment: {comment}",
     "alert.title": "Security alert for {application}: {rule}",
     "alert.count": "{count} events, {stopped} of them stopped.",

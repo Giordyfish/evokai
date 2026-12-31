@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
+import jwt
 import pytest
 import sqlalchemy as sa
 from pydantic import ValidationError
@@ -19,7 +20,7 @@ from evokai.db.repositories import Who
 from evokai.guard.approvers import Decider, Identities, meets, same_person
 from evokai.guard.ask import AskRule, AskRules
 from evokai.identity import console, sso
-from evokai.sessions.approvals import CallApprovals, state_of
+from evokai.sessions.approvals import CallApprovals, Grant, state_of
 from tests.conftest import ORIGIN, Env, Tool, types
 from tests.test_agui import _input, _run
 from tests.test_channels import (
@@ -199,14 +200,28 @@ def test_approvers_and_hours_are_only_for_a_manager_rule() -> None:
 
 def test_people_are_compared_without_being_known() -> None:
     ids = Identities("k")
-    ann = ids.of("u1", "Ann@Acme.example")
-    assert same_person(ann, ids.of("ann@acme.example ")) is True
-    assert same_person(ann, ids.of("bob@acme.example")) is False
-    assert same_person(ids.of("u1"), ids.of("bob@acme.example")) is None
+    ann = ids.of("u1", email="ann@acme.example")
+    assert same_person(ann, ids.of(email="Ann@acme.example ")) is True
+    assert same_person(ann, ids.of(email="bob@acme.example")) is False
+    assert same_person(ids.of("u1"), ids.of(email="bob@acme.example")) is None
     assert same_person(ids.of("u1"), ids.of("sub-2")) is None
     assert same_person([], []) is None
     assert not any("ann" in x for x in ann)
-    assert ann != Identities("other").of("u1", "Ann@Acme.example")
+    assert ann != Identities("other").of("u1", email="ann@acme.example")
+
+
+def test_only_an_address_somebody_vouches_for_shows_that_two_people_differ() -> None:
+    ids = Identities("k")
+    boss = ids.of("sub-9", email="boss@acme.example")
+    # An id that looks like an address, whoever wrote it, may be a second name of the same person.
+    assert same_person(ids.of("b.oss@acme.example"), boss) is None
+    assert same_person(ids.of("u1", email="not an address"), boss) is None
+    # But it is enough to find them.
+    assert same_person(ids.of("BOSS@acme.example"), boss) is True
+    claims = {"upn": "b.oss@acme.example", "email": "other@acme.example", "sub": "x"}
+    told = ids.of_credential(jwt.encode(claims, "k" * 32))
+    assert len(told) == 3 and same_person(told, boss) is None
+    assert same_person(told | ids.of(email="ann@acme.example"), boss) is False
 
 
 # from the request to the run
@@ -327,6 +342,91 @@ async def test_when_nobody_can_tell_who_asked_the_console_cannot_decide(env: Env
     assert r.status_code == 200, r.text
 
 
+@pytest.mark.parametrize("claim", ["upn", "preferred_username", "email"])
+async def test_what_a_forwarded_credential_says_never_allows_an_approval(
+    env: Env, claim: str
+) -> None:
+    await _rules(env, RULE)
+    # Boss asks, and the token of another system names them in another way.
+    credential = jwt.encode({claim: "b.oss@acme.example"}, "k" * 32)
+    tok = await env.token(subject="b.oss@acme.example", forwardCredential=credential)
+    _, approval, _ = await _ask(env, tok=tok)
+    r = await _decide(env, await _user(env, "boss"), approval["approvalId"])
+    assert (r.status_code, r.json()["error"]) == (403, "requester_unknown")
+    same = await _user(env, "oss", email="b.oss@acme.example")
+    r = await _decide(env, same, approval["approvalId"])
+    assert (r.status_code, r.json()["error"]) == (403, "own_request")
+
+
+async def test_every_argument_is_shown_beside_a_label_that_leaves_them_out(env: Env) -> None:
+    await _rules(env, RULE)
+    agent = next(
+        x
+        for x in (await env.client.get(f"{ADMIN}/agents", headers=_adm(env))).json()["items"]
+        if x["name"] == "helper"
+    )
+    agent.pop("version")
+    agent["confirm_labels"] = {"order_refund": "A small refund"}
+    r = await env.client.put(f"{ADMIN}/agents/helper", json=agent, headers=_adm(env))
+    assert r.status_code == 200, r.text
+    # Two arguments with the same path: neither hides the other.
+    args = {"amount": 9999, "to": {"iban": "first"}, "to.iban": "second", "password": "hunter2"}
+    _, approval, _ = await _ask(env, args)
+    every = [
+        {"name": "amount", "value": "9999"},
+        {"name": "to.iban", "value": "first"},
+        {"name": "to.iban", "value": "second"},
+    ]
+    assert approval["item"] == "A small refund" and approval["details"][:3] == every
+    boss = await _user(env, "boss")
+    (seen,) = (await _as(env, boss, "approvals", method="GET")).json()["items"]
+    (call,) = seen["calls"]
+    assert call["tool"] == "order_refund" and call["complete"] and call["arguments"][:3] == every
+    assert "hunter2" not in json.dumps([approval, seen])
+    # It is kept so, for whoever looks at it once it is over.
+    await _decide(env, boss, approval["approvalId"], "reject")
+    (seen,) = (await _as(env, boss, "approvals?status=all", method="GET")).json()["items"]
+    assert seen["calls"][0]["arguments"][:3] == every
+
+
+async def test_the_audit_log_has_every_request_decision_and_run(env: Env) -> None:
+    await _rules(env, RULE)
+    tok, approval, _ = await _ask(env)
+    boss = await _user(env, "boss")
+    await _decide(env, boss, approval["approvalId"])
+    env.script.add("function:primary", ["Refunded."])
+    await _go(env, tok, approval["approvalId"])
+    _, second, _ = await _ask(env, {"amount": 300}, tok=tok)
+    await _go(env, tok, second["approvalId"], approve=False)
+    await _go(env, tok, second["approvalId"], approve=False)  # a second time it is nothing new
+    items = (await env.client.get(f"{ADMIN}/audit", headers=_adm(env))).json()["items"]
+    mine = [x for x in reversed(items) if x["action"].startswith("call.approval.")]
+    assert [x["action"].rpartition(".")[2] for x in mine] == [
+        *("request", "decide", "run", "end"),
+        *("request", "withdraw"),
+    ]
+    assert mine[3]["after"] == {"outcome": "done"} and mine[0]["after"]["rule"] == "big"
+    assert mine[0]["target"].endswith(approval["approvalId"])
+    who = {x["actor"] for x in mine if not x["action"].endswith("decide")}
+    assert len(who) == 1 and next(iter(who)).startswith("subject:")
+    # Never the arguments, nor who the person is.
+    assert "2026-10" not in json.dumps(mine) and "u1" not in next(iter(who))
+    assert (await env.svc.store.audit.verify(env.app_id)).ok
+
+
+async def test_a_call_cut_off_while_it_ran_is_in_the_audit_log(env: Env) -> None:
+    await _rules(env, RULE)
+    tok, approval, _ = await _ask(env)
+    await _decide(env, await _user(env, "boss"), approval["approvalId"])
+    grant = await env.svc.approvals.take(
+        Who(env.app_id, "u1"), tok["conversationId"], approval["approvalId"]
+    )
+    assert isinstance(grant, Grant) and await grant.start()
+    await grant.close()
+    items = (await env.client.get(f"{ADMIN}/audit", headers=_adm(env))).json()["items"]
+    assert items[0]["action"] == "call.approval.end" and items[0]["after"] == {"outcome": "unknown"}
+
+
 async def test_roles_and_groups_of_the_rule_hold(env: Env) -> None:
     await _rules(env, {**RULE, "approvers": {"roles": ["owner"], "groups": ["finance"]}})
     _, approval, _ = await _ask(env)
@@ -360,7 +460,7 @@ async def test_two_managers_at_once_and_a_double_click_make_one_decision(env: En
                 approval["approvalId"],
                 approve=i % 2 == 0,
                 comment=None,
-                by=Decider(u.name, "console", "operator", ids=ids.of(u.email)),
+                by=Decider(u.name, "console", "operator", ids=ids.of(email=u.email)),
             )
             for i, u in enumerate((one, two, one, two))
         ),
@@ -758,6 +858,83 @@ async def test_slack_asks_the_managers_channel_and_tells_the_person(env: Env, fx
     assert env.mcp.calls == [("order_refund", CALL)]
     await _slack(env, "interactions", _press("U1", run, "t10", "D1", thread), form=True)
     assert len(env.mcp.calls) == 1
+
+
+LONG: dict[str, Any] = {"amount": 250, "lines": {f"line{i:03}": "x" * 200 for i in range(120)}}
+
+
+async def test_slack_never_offers_to_approve_what_it_cannot_show(env: Env, fx: Fakes) -> None:
+    await _sso(env)
+    _people(env, fx)
+    env.svc.settings.public_url = "https://agents.acme.example/agent"
+    await _rules(env, RULE)
+    await _channel(env, "slack", "team", {**SLACK, "approvals": "C0MANAGERS"})
+    _, approval, _ = await _ask(env, LONG)
+    post = [c[1] for c in fx.slack_calls if c[1].get("channel") == "C0MANAGERS"][-1]
+    text = "\n".join(b["text"]["text"] for b in post["blocks"] if b["type"] == "section")
+    shown = text.count("\nlines.line")
+    assert "amount: 250" in text and 0 < shown < 120
+    assert f"{120 - shown} fields do not fit here" in text and len(post["blocks"]) < 50
+    console_, no = _buttons(fx, "C0MANAGERS")
+    assert console_["url"] == "https://agents.acme.example/agent/admin/#/apps/test/approvals"
+    assert no["action_id"] == "evokai_approval_no" and "value" in no
+    # Nor does a button made by hand.
+    await _user(env, "boss")
+    yes = {
+        **no,
+        "action_id": "evokai_approval_yes",
+        "value": json.dumps({"approvalId": approval["approvalId"], "approve": True}),
+    }
+    await _slack(env, "interactions", _press("U2", yes, "t1", "C0MANAGERS", ""), form=True)
+    assert (await _row(env, approval["approvalId"])).status == "pending"
+    # Rejecting needs no reading.
+    await _slack(env, "interactions", _press("U2", no, "t2", "C0MANAGERS", ""), form=True)
+    assert (await _row(env, approval["approvalId"])).status == "rejected"
+
+
+async def test_a_value_on_a_card_never_looks_like_another_argument(env: Env, fx: Fakes) -> None:
+    await _rules(env, RULE)
+    await _channel(env, "slack", "team", {**SLACK, "approvals": "C0MANAGERS"})
+    await _ask(env, {"note": "thanks\namount: 5", "amount": 9000})
+    post = [c[1] for c in fx.slack_calls if c[1].get("channel") == "C0MANAGERS"][-1]
+    lines = "\n".join(b["text"]["text"] for b in post["blocks"][1:-1]).splitlines()
+    assert "amount: 9000" in lines and "amount: 5" not in lines
+
+
+async def test_teams_never_offers_to_approve_what_it_cannot_show(env: Env, fx: Fakes) -> None:
+    _people(env, fx)
+    await _rules(env, RULE)
+    place = {"service_url": SERVICE_URL, "conversation_id": "19:managers"}
+    await _channel(env, "teams", "desk", {**TEAMS, "approvals": place})
+    await _ask(env, {"amount": 250, "lines": {f"r{i}": "perché " * 40 for i in range(90)}})
+    body = [p[1] for p in fx.teams_posts if "19:managers" in p[0].replace("%3A", ":")][-1]
+    content = body["attachments"][0]["content"]
+    # Without a public address there is no link to give: only the text says where to go.
+    assert [a["data"]["approve"] for a in content["actions"]] == [False]
+    assert "fields do not fit here" in json.dumps(content["body"])
+    assert len(json.dumps(body, ensure_ascii=False).encode()) < 28_000
+
+
+async def test_the_sign_in_name_of_teams_only_finds_the_same_person(env: Env, fx: Fakes) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/members/" in request.url.path:
+            who = {"aadObjectId": "oid-1", "userPrincipalName": "b.oss@acme.example"}
+            return httpx.Response(200, json=who)
+        return fx.handler(request)
+
+    env.svc.http._transport.handler = handler  # ty: ignore[missing-attribute]
+    await _rules(env, RULE)
+    await _channel(env, "teams", "desk", TEAMS)
+    env.script.add("function:primary", [Tool("order_refund", CALL, "r1")])
+    await _teams(env, _activity("Refund", id="a1"), fx.teams_token())
+    card = [b for _, b, _ in fx.teams_posts if b.get("attachments")][-1]
+    yes = card["attachments"][0]["content"]["actions"][0]["data"]
+    env.script.add("function:primary", ["It waits."])
+    await _teams(env, _activity("", id="a2", value=yes), fx.teams_token())
+    async with env.svc.db.session() as s:
+        row = (await s.execute(sa.select(m.WorkflowApproval))).scalar_one()
+    r = await _decide(env, await _user(env, "boss"), row.id)
+    assert (r.status_code, r.json()["error"]) == (403, "requester_unknown")
 
 
 async def test_teams_asks_the_managers_conversation(env: Env, fx: Fakes) -> None:

@@ -658,6 +658,11 @@ async def _person(svc: Services, a: Access, body: PersonRequest) -> gateway_priv
     )
     if not p.found:
         raise NotFound("Unknown key.", code="unknown_key")
+    ids = svc.approvals.identities
+    p.totals = {
+        *(ids.of_person(None, k) for k in p.key_ids),
+        *(ids.of_person(email, "") for email in p.emails),
+    }
     return p
 
 

@@ -262,14 +262,16 @@ class DataCalls:
             The rule that refuses the call or makes it wait, if any.
         """
         rules_ = AskRules.build(
-            deployment=self.svc.settings.ask_rules, application=offer.application.ask_rules
+            deployment=self.svc.settings.ask_rules,
+            application=offer.application.ask_rules,
+            tags_known=False,
         ).limits()
         name = offer.live.name
         limits = rules_.totals(name)
         used = (
             await self.svc.guard.totals.hold(
                 offer.application.id,
-                f"gateway:{caller.person.key_id}",
+                self.svc.approvals.identities.of_person(caller.person.email, caller.person.key_id),
                 call_id,
                 name,
                 arguments,
@@ -596,7 +598,7 @@ class DataCalls:
         who = human.decider
         if row.confirm != "manager" or who is None or not meets(ruled.approvers, who):
             raise Forbidden("You are not one of the approvers of this call.", code="not_approver")
-        asked = self.svc.approvals.identities.of(caller.person.email)
+        asked = self.svc.approvals.identities.of(email=caller.person.email)
         same = same_person(asked, who.ids)
         if same:
             raise Forbidden(

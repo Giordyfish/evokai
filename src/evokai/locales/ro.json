@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Respinsă de {who}.",
     "approval.over": "Această cerere a fost deja soluționată sau a expirat.",
     "approval.notYou": "Nu puteți decide asupra acestei cereri.",
+    "approval.more": "{n} câmpuri nu încap aici. Citiți cererea completă în consolă și aprobați-o acolo.",
+    "approval.console": "Deschide consola",
     "approval.comment": "Comentariu: {comment}",
     "alert.title": "Alertă de securitate pentru {application}: {rule}",
     "alert.count": "{count} evenimente, dintre care {stopped} oprite.",

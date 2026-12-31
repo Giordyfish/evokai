@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Abgelehnt von {who}.",
     "approval.over": "Über diese Anfrage wurde bereits entschieden, oder sie ist abgelaufen.",
     "approval.notYou": "Sie können über diese Anfrage nicht entscheiden.",
+    "approval.more": "{n} Felder passen hier nicht hinein. Lesen Sie die ganze Anfrage in der Konsole und genehmigen Sie sie dort.",
+    "approval.console": "Konsole öffnen",
     "approval.comment": "Kommentar: {comment}",
     "alert.title": "Sicherheitswarnung für {application}: {rule}",
     "alert.count": "{count} Ereignisse, davon {stopped} gestoppt.",

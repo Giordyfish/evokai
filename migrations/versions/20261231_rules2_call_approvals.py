@@ -16,6 +16,7 @@ branch_labels = None
 depends_on = None
 
 TABLE = "evokai_workflow_approvals"
+RUNS = "evokai_workflow_runs"
 TS = sa.DateTime(timezone=True)
 
 
@@ -34,14 +35,19 @@ def upgrade() -> None:
         t.add_column(sa.Column("ran_at", TS))
         t.add_column(sa.Column("asked_at", TS))
         t.add_column(sa.Column("told_at", TS))
+        t.add_column(sa.Column("calls", sa.JSON()))
         t.create_index("ix_evokai_workflow_approvals_session_id", ["session_id"])
+    op.add_column(RUNS, sa.Column("requester", sa.JSON()))
 
 
 def downgrade() -> None:
     op.execute(sa.text("DELETE FROM evokai_workflow_approvals WHERE kind = 'tool'"))
+    with op.batch_alter_table(RUNS) as t:
+        t.drop_column("requester")
     with op.batch_alter_table(TABLE) as t:
         t.drop_index("ix_evokai_workflow_approvals_session_id")
         for name in (
+            "calls",
             "told_at",
             "asked_at",
             "ran_at",

@@ -1894,8 +1894,11 @@ class Guard:
         channel: str,
         instructions: str = "",
         tags: list[str] | None = None,
+        tags_known: bool = True,
     ) -> TurnGuard:
         """The guard of one turn (browser) or run (server).
+
+        ``tags_known``: whether the application says the subject's tags (``AskRules``).
 
         Returns:
             The turn guard.
@@ -1939,6 +1942,7 @@ class Guard:
                 application=getattr(app, "ask_rules", None),
                 agent=getattr(agent, "ask_rules", None) if agent is not None else None,
                 tags=list(tags or []),
+                tags_known=tags_known,
             ),
         )
 

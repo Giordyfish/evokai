@@ -1463,6 +1463,9 @@ class WorkflowRun(Base):
     cost_micro_usd: Mapped[int] = mapped_column(sa.BigInteger, default=0)
     """Its agent steps' usage (server side only: people see a share of the cap)."""
     created_by: Mapped[str | None] = mapped_column(sa.String(200))
+    requester: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """Who asked for the run, as keyed hashes (``evokai.sessions.approvals.asked_by``): they never
+    approve a call of it that a rule sends to a manager."""
     started_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(TS)
@@ -1572,6 +1575,9 @@ class WorkflowApproval(Base):
     """When the managers were told on Slack or Teams."""
     told_at: Mapped[datetime | None] = mapped_column(TS)
     """When the person was told the decision on Slack or Teams."""
+    calls: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """``workflow``: the tool calls the step covers, as they were known when it was asked:
+    ``{step, tool, arguments, digest}`` (no digest: something of the call was not known yet)."""
     __table_args__ = (
         sa.Index("ix_evokai_workflow_approvals_queue", "application_id", "status", "created_at"),
     )

@@ -304,6 +304,7 @@ class AgentRunner:
             channel=guard_channel,
             instructions=instructions.text if instructions else agent.instructions,
             tags=tags,
+            tags_known=channel not in {"a2a", "email"},
         )
         if channel == "email":
             # The reply goes to a person as it is: the controls on what a person reads apply

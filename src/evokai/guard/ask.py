@@ -563,6 +563,10 @@ class AskRules:
 
     rules: list[Placed] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    tags_known: bool = True
+    """Whether the application says who has which tag. Where it cannot (an agent that calls over
+    A2A, somebody on Slack, a person's own AI app) a limit, a manager's approval or a refusal for
+    people with a tag may be about anybody, so it applies."""
 
     @classmethod
     def build(
@@ -572,6 +576,7 @@ class AskRules:
         application: Any = None,
         agent: Any = None,
         tags: list[str] | None = None,
+        tags_known: bool = True,
     ) -> AskRules:
         """The rules of every level, in order.
 
@@ -584,7 +589,7 @@ class AskRules:
         placed: list[Placed] = []
         for level, raw in zip(LEVELS, (deployment, application, agent), strict=True):
             placed += [Placed(r, level, i) for i, r in enumerate(_kept(raw))]
-        return cls(placed, list(tags or []))
+        return cls(placed, list(tags or []), tags_known)
 
     def with_agent(self, agent: Any) -> AskRules:
         """The same deployment and application rules with another agent's (a subagent).
@@ -594,7 +599,9 @@ class AskRules:
         """
         base = [p for p in self.rules if p.level != "agent"]
         own = _kept(getattr(agent, "ask_rules", None))
-        return AskRules(base + [Placed(r, "agent", i) for i, r in enumerate(own)], self.tags)
+        return AskRules(
+            base + [Placed(r, "agent", i) for i, r in enumerate(own)], self.tags, self.tags_known
+        )
 
     def __bool__(self) -> bool:
         """Whether any rule applies.
@@ -611,13 +618,16 @@ class AskRules:
             The rules, without those that only ask about a tool or a value.
         """
         kept = [p for p in self.rules if p.rule.amount is not None or p.rule.effect != "ask"]
-        return AskRules(kept, self.tags)
+        return AskRules(kept, self.tags, self.tags_known)
 
     def _applies(self, p: Placed, name: str) -> bool:
         r = p.rule
         if not wildcard(r.action, name):
             return False
-        return not r.tags or any(wildcard(pat, t) for pat in r.tags for t in self.tags)
+        if not r.tags or any(wildcard(pat, t) for pat in r.tags for t in self.tags):
+            return True
+        limits = r.effect in {"manager", "refuse"} or (r.effect == "ask" and r.amount is not None)
+        return limits and not self.tags_known
 
     def _level(self, level: str) -> list[Placed]:
         return [p for p in self.rules if p.level == level]

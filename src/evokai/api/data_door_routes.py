@@ -249,7 +249,8 @@ async def _decide(svc: Services, a: Access, request: Request, wanted: str, *, ye
         raise NotFound("Unknown request.", code="data_request")
     # On a computer of one person, who opens the console is that person.
     mine = row.key_id if svc.settings.desktop else None
-    known = svc.approvals.identities.of(a.login.email) if a.login.kind == "sso" else frozenset()
+    sso = a.login.kind == "sso"
+    known = svc.approvals.identities.of(email=a.login.email) if sso else frozenset()
     human = Human(
         a.login.actor,
         key_id=mine,

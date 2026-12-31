@@ -32,9 +32,11 @@ from evokai.db import models as m
 from evokai.db.kinds import APPLICATION
 from evokai.guard.approvers import Decider as GuardDecider
 from evokai.identity.models import AppPrincipal
+from evokai.mcp_admin.via import via_mcp
 from evokai.observability.tracing import CONTENT_CHARS, content_mode
 from evokai.privacy import subject_key
 from evokai.services import Services
+from evokai.sessions.approvals import asked_by
 from evokai.sessions.limits import month_cap_usd
 from evokai.workflows import definitions as wd
 from evokai.workflows.cron import Cron, CronError
@@ -65,6 +67,10 @@ class StartBody(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     subject: str | None = Field(default=None, max_length=200)
     """Whose data the run handles (erased with them), when it has one."""
+    email: str | None = Field(default=None, max_length=320)
+    """The e-mail address of the person the run is started for, kept only as a keyed hash: they
+    never approve a call of theirs that a rule sends to a manager, and without it a manager who
+    decides in the console cannot be told from them."""
     tags: list[str] = Field(default_factory=list, max_length=20)
     idempotencyKey: str | None = Field(default=None, max_length=150)
     """The same key starts at most one run (the second call returns the first run)."""
@@ -234,6 +240,15 @@ def approval_view(
             if a.edit_schema is not None
             else None
         ),
+        "calls": [
+            {
+                "step": c.get("step"),
+                "tool": c.get("tool"),
+                "arguments": c.get("arguments") or [],
+                "complete": bool(c.get("digest")),
+            }
+            for c in a.calls or []
+        ],
         **_corrected(a),
         **call_view(svc, a, role=role, console=console),
         **_who(svc, app, a.subject, console),
@@ -700,7 +715,8 @@ async def decide(
         via="console",
         role=a.role,
         values=body.values,
-        ids=(await console_ids(svc, a))[1],
+        # A program that acts for a person is not that person.
+        ids=frozenset() if via_mcp(request.headers) else (await console_ids(svc, a))[1],
     )
     await audit.record(
         request,
@@ -888,6 +904,7 @@ async def start_from_console(
     """
     app = await _app(svc, a)
     name = await svc.store.workflows.name_of(app.id, name) or name
+    starter = frozenset() if via_mcp(request.headers) else (await console_ids(svc, a))[1]
     r, created = await svc.workflows.start_run(
         app,
         name,
@@ -897,6 +914,12 @@ async def start_from_console(
         trigger="manual",
         trigger_key=f"manual:{body.idempotencyKey}" if body.idempotencyKey else None,
         created_by=a.actor or a.key_id,
+        requester=asked_by(
+            # Whoever pressed the button asked; a shared key says nothing about who that was.
+            starter | svc.approvals.identities.of(body.subject, body.email)
+            if starter
+            else frozenset()
+        ),
     )
     if created:
         await audit.record(request, a, "workflow.run.start", target=f"{name}/{r.id}")
@@ -928,6 +951,9 @@ async def start_from_server(
         trigger="api",
         trigger_key=f"api:{body.idempotencyKey}" if body.idempotencyKey else None,
         created_by=a.actor or f"key:{a.key_id[:8]}",
+        requester=asked_by(
+            svc.approvals.identities.of(body.subject, email=body.email), own=bool(body.subject)
+        ),
     )
     if created:
         await audit.record(request, a, "workflow.run.start", target=f"{name}/{r.id}")
@@ -1059,7 +1085,7 @@ async def server_decide(
         via="api",
         groups=body.by.groups,
         values=body.values,
-        ids=svc.approvals.identities.of(body.by.subject, body.by.email),
+        ids=svc.approvals.identities.of(body.by.subject, email=body.by.email),
     )
     await audit.record(
         request,

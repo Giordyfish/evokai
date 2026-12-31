@@ -176,7 +176,7 @@ from evokai.sessions.threads import (
 )
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
-from evokai.tools.labels import confirm_card, waiting_details
+from evokai.tools.labels import call_fields, confirm_card, waiting_details
 
 log = logging.getLogger("evokai.turns")
 
@@ -509,6 +509,7 @@ class TurnEngine:
             turn_id=turn_id,
             channel="browser",
             tags=c.tags,
+            tags_known=inp.channel not in {"slack", "teams"},
         )
         guard.trace = self.new_trace(
             trace_id=turn_id,
@@ -2580,6 +2581,13 @@ class TurnEngine:
             requester=self.approvals.identities.of(run.who.subject)
             | frozenset(inp.principal.claims.person),
             label=rs.label,
+            fields=lambda args: call_fields(
+                args,
+                app=run.app,
+                session=run.session,
+                hide=rs.guard.hide_secrets,
+                mask=rs.guard.card_mask,
+            ),
             emit=emit,
             # An application that keeps its own conversations gets no copy of them here either: the
             # call is only in its encrypted copy, until it is over.

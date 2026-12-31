@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Refusée par {who}.",
     "approval.over": "Cette demande a déjà été traitée ou a expiré.",
     "approval.notYou": "Vous ne pouvez pas traiter cette demande.",
+    "approval.more": "{n} champs ne tiennent pas ici. Lisez la demande entière dans la console et approuvez-la là-bas.",
+    "approval.console": "Ouvrir la console",
     "approval.comment": "Commentaire : {comment}",
     "alert.title": "Alerte de sécurité pour {application} : {rule}",
     "alert.count": "{count} événements, dont {stopped} arrêtés.",

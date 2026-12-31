@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Rechazada por {who}.",
     "approval.over": "Esta solicitud ya se ha decidido o ha caducado.",
     "approval.notYou": "No puedes decidir esta solicitud.",
+    "approval.more": "Aquí no caben {n} campos. Lee la solicitud completa en la consola y apruébala allí.",
+    "approval.console": "Abrir la consola",
     "approval.comment": "Comentario: {comment}",
     "alert.title": "Alerta de seguridad de {application}: {rule}",
     "alert.count": "{count} eventos, {stopped} de ellos detenidos.",

@@ -289,7 +289,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     known = svc.approvals.identities
     # A console session (the playground) is its signed-in person's, whatever subject they test as.
     own = (await console_ids(svc, app))[1]
-    if person := known.of(body.email) | known.of_credential(body.forwardCredential) | own:
+    if person := known.of(email=body.email) | known.of_credential(body.forwardCredential) | own:
         claims["per"] = sorted(person)
     if body.groups:
         claims["grp"] = sorted(set(body.groups))

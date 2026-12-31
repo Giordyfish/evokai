@@ -5,7 +5,8 @@ The person who asked can never approve their own call, whatever their roles: wha
 (the application's id of them, their e-mail, their id on Slack or Teams) is kept as keyed hashes
 with the request and compared with whoever decides. When the two cannot be compared (an application
 that never says the person's e-mail and a manager in the console), nobody can tell them apart, so
-the decision is refused.
+the decision is refused. Only two addresses that somebody vouches for (the application, the identity
+provider, the channel) show that two people differ; every other id can only show that they do not.
 """
 
 from __future__ import annotations
@@ -135,30 +136,42 @@ class Identities:
         """
         self.key = hash_key.encode()
 
-    def one(self, value: str) -> str:
-        """An identity's hash; an e-mail address is told apart by its prefix.
-
-        Returns:
-            ``e:`` (an address) or ``i:`` (any other id) and 32 hex digits.
-        """
+    def _one(self, value: str) -> str:
         v = value.strip().lower()
-        mac = hmac.new(self.key, f"evokai-person\n{v}".encode(), hashlib.sha256).hexdigest()
-        name, _, host = v.partition("@")
-        return f"{'e' if name and '.' in host else 'i'}:{mac[:32]}"
+        return hmac.new(self.key, f"evokai-person\n{v}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    def of(self, *values: str | None) -> frozenset[str]:
+    def of(self, *ids: str | None, email: str | None = None) -> frozenset[str]:
         """The hashes of what is known of a person.
 
+        Args:
+            ids: Their ids, wherever they come from, also when they look like an address: they can
+                find that two people are the same one, never that they are not.
+            email: Their address as somebody vouches for it.
+
         Returns:
-            The set (empty values left out).
+            ``i:`` (an id) or ``e:`` (the address) and 32 hex digits each; empty values left out.
         """
-        return frozenset(self.one(v) for v in values if v and v.strip())
+        out = {f"i:{self._one(v)}" for v in ids if v and v.strip()}
+        if email and email.strip():
+            name, _, host = email.strip().partition("@")
+            out.add(f"{'e' if name and '.' in host else 'i'}:{self._one(email)}")
+        return frozenset(out)
+
+    def of_person(self, email: str | None, key_id: str) -> str:
+        """Whose the calls of shared tools are, for the limits on a total.
+
+        One person's, whichever key of a gateway they use.
+
+        Returns:
+            Their address as a keyed hash, or the key when it has none.
+        """
+        return f"gateway:{min(self.of(email=email), default=key_id)}"
 
     def of_credential(self, credential: str | None) -> frozenset[str]:
         """Who a forwarded credential says the person is, when it is a JWT.
 
-        Its signature is not checked: the application's own server sent it for the person, and
-        what it adds can only stop an approval, never allow one.
+        Its signature is not checked, so what it says, an address too, is an id like any other:
+        it can only stop an approval, never allow one.
 
         Returns:
             The hashes (none for an opaque credential).
@@ -180,9 +193,8 @@ def same_person(requester: Iterable[str], decider: Iterable[str]) -> bool | None
         can tell.
     """
     a, b = set(requester), set(decider)
-    if a & b:
+    if {x[2:] for x in a} & {x[2:] for x in b}:
         return True
-    kinds = {x.partition(":")[0] for x in a} & {x.partition(":")[0] for x in b}
     # Two addresses compare. Two other ids say nothing by themselves: they may come from different
     # systems, so only whoever knows they do not says so (two ids of the application's own).
-    return False if "e" in kinds else None
+    return False if all(any(x.startswith("e:") for x in ids) for ids in (a, b)) else None

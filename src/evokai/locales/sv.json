@@ -68,6 +68,8 @@
     "approval.decided.rejected": "Avslagen av {who}.",
     "approval.over": "Begäran har redan avgjorts eller gått ut.",
     "approval.notYou": "Du kan inte avgöra den här begäran.",
+    "approval.more": "{n} fält får inte plats här. Läs hela begäran i konsolen och godkänn den där.",
+    "approval.console": "Öppna konsolen",
     "approval.comment": "Kommentar: {comment}",
     "alert.title": "Säkerhetsvarning för {application}: {rule}",
     "alert.count": "{count} händelser, varav {stopped} stoppade.",
