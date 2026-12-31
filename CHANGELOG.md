@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-31
+
 ### Added
 
 - **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
@@ -229,6 +231,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - A message sent the moment the last answer ended could leave the chat on «Thinking» for ever: its events took numbers
   already used, and the browser dropped them as already seen. A turn now keeps the conversation's channel until it ends, however long it is
   silent.
+
+### Not yet tried for real
+
+The automatic tests cover these with stand-ins, so try them before you rely on them: the company's directory with a real Entra ID or
+Okta, security alerts and approvals on a real Slack or Teams, text recognition on real photos (its figures come from invented
+pages), the Evokai mark in ChatGPT with a signed-in account, single sign-on on a shared page, and interface components, the
+check of the sources and the proposed improvements with your own model.
 
 ## [0.23.0] - 2026-12-30
 
