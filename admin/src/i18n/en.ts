@@ -3112,6 +3112,7 @@ export const en = {
   "capw.report_remaining_budget": "the run's usage limits only: spend_limits' budgets are not passed to it yet",
   "capw.tool_bridge": "a tool that changes data fails the run behind it (Evokai's confirmation): bridge read-only tools only (tools)",
   "capw.stream_guardrail": "never built yet: a guard function (a turn's answer already passes Evokai's output filter as it streams)",
+  "capw.artifact_scanner": "never built: not a capability by itself but a part for the harness's memory and skill folders (Evokai's guard already reads what an agent stores and loads)",
   "capw.deny_unanswered": "never built: a call waiting for confirmation waits for the person, or for the caller of a server run",
   "capw.goal": "a verifier of the final output (without one the goal is only stated)",
   "capw.model_router": "never built yet: a menu of models resolved within the allow-lists, and Evokai's own model choice (fallbacks, caps)",

@@ -5,11 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from pydantic_ai.messages import ModelRequest, SystemPromptPart, ToolReturnPart
 from pydantic_ai.toolsets import FunctionToolset
 
 from evokai.capabilities import harness
+from evokai.capabilities.catalog import ENTRIES
 from evokai.db import models as m
 from tests.conftest import Env, Tool
 from tests.test_capabilities import _adm, _enable, _trace
@@ -485,6 +487,31 @@ def test_cache_bust_marks_are_shared_across_the_turns_of_a_process() -> None:
     a = harness.warn_on_cache_busts(ctx, {})  # ty: ignore[invalid-argument-type]
     b = harness.warn_on_cache_busts(ctx, {})  # ty: ignore[invalid-argument-type]
     assert a._store is b._store
+
+
+# every capability an agent can turn on by itself, in a real turn
+
+ALONE = [
+    e
+    for e in ENTRIES
+    if e.group in {"evokai", "context", "safety", "flow", "data"}
+    and not (e.credentials or e.host or e.extra or e.wiring or e.inert)
+]
+
+
+@pytest.mark.parametrize("entry", ALONE, ids=lambda e: e.id)
+async def test_an_agent_answers_with_the_capability_on(env: Env, entry: Any) -> None:
+    """A library's update can break one from the inside: building it is not enough to know."""
+    config = {k: "test" if k in entry.models else v for k, v in entry.sample.items()}
+    await _enable(env, entry.id, config)
+    env.script.add("function:primary", [Tool("orders_month", {"period": "2026-10"})], ["Done."])
+    tok = await env.token()
+    first = await env.chat(tok["token"], text="Orders of October")
+    env.script.add("function:primary", ["Again."])
+    second = await env.chat(tok["token"], text="And now?")
+    for events in (first, second):
+        assert not [e for e in events if e["type"] == "error"], entry.id
+        assert events[-1]["type"] == "done"
 
 
 # capability tools follow Evokai's tool rules

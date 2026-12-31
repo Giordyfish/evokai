@@ -3110,6 +3110,7 @@ export const it: Messages = {
   "capw.report_remaining_budget": "solo i limiti d’uso dell’esecuzione: i budget di spend_limits non gli vengono ancora passati",
   "capw.tool_bridge": "uno strumento che modifica dati, dietro di lui, fa fallire l’esecuzione (la conferma di Evokai): metti dietro solo strumenti in sola lettura (tools)",
   "capw.stream_guardrail": "non ancora costruita: una funzione di controllo (la risposta di un turno passa già dal filtro di uscita di Evokai mentre viene scritta)",
+  "capw.artifact_scanner": "mai costruita: non è una capacità a sé ma un pezzo per la memoria e le cartelle di skills della libreria (la guardia di Evokai legge già ciò che un agente salva e carica)",
   "capw.deny_unanswered": "mai costruita: una chiamata in attesa di conferma aspetta la persona, o chi ha avviato un’esecuzione lato server",
   "capw.goal": "un verificatore della risposta finale (senza, l’obiettivo viene solo dichiarato)",
   "capw.model_router": "non ancora costruita: un elenco di modelli risolti entro le liste consentite, e la scelta del modello fatta da Evokai (fallback, limiti)",

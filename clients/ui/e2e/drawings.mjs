@@ -48,7 +48,12 @@ await Promise.all(
             texts += x.texts
             for (const y of x.wrong) seen.set(`${name} ${x.what}: ${y}`, [...(seen.get(`${name} ${x.what}: ${y}`) || []), `${w}/${font}`])
           }
-          if (font === 16 && [240, 330, 402, 708].includes(w)) await p.screenshot({ path: `${out}/${name}-${page}-${w}.png`, fullPage: true })
+          if (font === 16 && [240, 330, 402, 708].includes(w)) {
+            // In parts: an engine refuses a picture taller than 32767 pixels, and all the components in a narrow column are.
+            const height = await p.evaluate(() => document.documentElement.scrollHeight)
+            for (let y = 0, i = 1; y < height; y += 16_000, i++)
+              await p.screenshot({ path: `${out}/${name}-${page}-${w}${height > 16_000 ? `-${i}` : ''}.png`, fullPage: true, clip: { x: 0, y, width: 1000, height: Math.min(16_000, height - y) } })
+          }
         }
       await p.close()
     }

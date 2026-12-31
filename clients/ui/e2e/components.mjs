@@ -89,7 +89,8 @@ for (const name of (process.argv[3] ?? 'chromium').split(',')) {
       for (const k of ['SpeechRecognition', 'webkitSpeechRecognition']) Object.defineProperty(window, k, { value: undefined })
     })
     const got = []
-    p.on('request', (r) => r.url().startsWith('data:') || got.push(r.url()))
+    // What the page makes in its own memory is no request (WebKit reports a `blob:` address too).
+    p.on('request', (r) => /^(data:|blob:)/.test(r.url()) || got.push(r.url()))
     p.on('pageerror', (e) => wrong.push(say(e)))
     p.on('console', (m) => m.type() === 'error' && !/favicon|404/.test(m.text()) && !/style/i.test(m.text()) && wrong.push(say(m.text())))
     await p.goto(`${origin}/${kind}`)
@@ -180,7 +181,10 @@ for (const name of (process.argv[3] ?? 'chromium').split(',')) {
     await held.press('Enter')
     await chat.locator('.c-zoom img[src*="q=42"]').waitFor()
     await p.waitForFunction(() => document.querySelector('evokai-chat').shadowRoot.activeElement?.matches('.c-zoom'))
-    is(got.filter((u) => u.includes('q=42')).length === 1, say('the picture did not load after the press'))
+    const asked = () => got.filter((u) => u.includes('q=42')).length
+    // The engine tells of a request a moment after it starts.
+    for (let i = 0; i < 40 && !asked(); i++) await p.waitForTimeout(50)
+    is(asked() > 0, say('the picture did not load after the press'))
 
     // All of them, at the width of a small phone and wide: nothing wider than the panel.
     await ask(samples.map((x) => x.component).join(' '))

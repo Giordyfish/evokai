@@ -192,6 +192,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **An agent with the capability `warn_on_cache_busts` or `artifact_scanner` on answered every message with an error**, in 0.23.0
+  and since pydantic-ai-harness 1.1. The first works again; the second is a part for a memory, not a capability of an agent, so
+  it is left out of the run and no longer offered.
 - A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
   when the word «IBAN» was near it, or when the local model noticed.
 - Evokai Desktop did not start again after the system's language changed.
