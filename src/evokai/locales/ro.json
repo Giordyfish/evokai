@@ -11,6 +11,7 @@
     "limit.resetsWeek": "{weekday} la ora 00:00",
     "limit.resetsMonth": "pe {day} {month} la ora 00:00",
     "turn.failed": "Ceva nu a funcționat.",
+    "turn.modelRule": "Acest conținut nu poate fi trimis niciunui model al asistentului, conform unei reguli a acestei aplicații.",
     "turn.modelUnavailable": "Asistentul nu răspunde. Încercați din nou peste puțin timp.",
     "turn.confirmExpired": "Această confirmare nu mai este valabilă.",
     "turn.empty": "Scrieți ceva.",

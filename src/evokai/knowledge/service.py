@@ -56,6 +56,7 @@ from evokai.knowledge.search import (
     relevance,
 )
 from evokai.llm.catalog import bare
+from evokai.llm.content_rules import ModelRefused
 from evokai.llm.prices import embedding_cost_micro_usd
 from evokai.sessions.limits import cap_state
 
@@ -507,6 +508,14 @@ class KnowledgeService:
             raise Unreadable("the original file is gone")
         return doc.source, doc.mime, data
 
+    async def _may_embed(self, app: m.Application, model: str, texts: list[str]) -> None:
+        try:
+            await self.svc.models.check(app, model, texts)
+        except ModelRefused as e:
+            raise Unreadable(
+                f"a rule on models of the application keeps this document from {model}"
+            ) from e
+
     async def _extract(
         self, app: m.Application, name: str, mime: str | None, data: bytes
     ) -> Extracted:
@@ -531,6 +540,13 @@ class KnowledgeService:
                     "the PDF has no text layer (a scan?) and the application's data protection "
                     f"profile does not allow text recognition by {self.reader.processor}"
                 ) from None
+            try:
+                await self.svc.models.check(app, self.reader.processor, [name], unread=True)
+            except ModelRefused as e:
+                raise Unreadable(
+                    "the PDF has no text layer (a scan?) and a rule on models of the application "
+                    f"does not allow text recognition by {self.reader.processor}"
+                ) from e
             try:
                 return await self.reader.read(name, mime, data)
             except httpx.HTTPError as e:
@@ -575,6 +591,7 @@ class KnowledgeService:
             estimate = embedding_cost_micro_usd(kb.embedding_model, sum(len(t) // 3 for t in texts))
             if caps.hit(estimate / 1e6):
                 raise Unreadable("the application's spending cap is reached")
+            await self._may_embed(app, kb.embedding_model, texts)
             embedder = self.catalog.get(kb.embedding_model, kb.dimensions)
             embedded = await embedder.embed(texts, "document")
             await self._record(
@@ -661,6 +678,8 @@ class KnowledgeService:
     ) -> list[Found]:
         """Hybrid search over some bases, as a caller with these groups.
 
+        A question that a rule on models keeps from the embedding model is searched by its words.
+
         Args:
             app: The application.
             kbs: The bases to search (the caller's own access to each is checked here).
@@ -676,6 +695,10 @@ class KnowledgeService:
 
         Returns:
             The passages, best first.
+
+        Raises:
+            ModelRefused: The question may not go to the embedding model, and the base is not
+                searched by words.
         """
         query = query.strip()[:2_000]
         kbs = [kb for kb in kbs if matches(kb.access, groups)]
@@ -699,6 +722,12 @@ class KnowledgeService:
             by_model.setdefault((kb.embedding_model, kb.dimensions), []).append(kb)
         for (model, dims), group in by_model.items():
             started = time.perf_counter()
+            try:
+                await self.svc.models.check(app, model, [query])
+            except ModelRefused:
+                if not settings.hybrid:
+                    raise
+                continue  # the words of the question are still searched here
             embedded = await self.catalog.get(model, dims).embed([query], "query")
             await self._record(
                 app.id,
@@ -786,7 +815,12 @@ class KnowledgeService:
             return {}
         rows = {c.id: c for c in await self.repo.chunks(candidates)}
         ids = [c for c in candidates if c in rows]
-        scores = await self.reranker.rerank(self.svc.http, query, [rows[c].text for c in ids])
+        passages = [rows[c].text for c in ids]
+        try:
+            await self.svc.models.check(app, self.reranker.model, [query, *passages])
+        except ModelRefused:
+            return {}
+        scores = await self.reranker.rerank(self.svc.http, query, passages)
         return dict(zip(ids, scores, strict=True)) if scores is not None else {}
 
     # ── links and citations ──────────────────────────────────────────────────────────────────────

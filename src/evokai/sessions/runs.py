@@ -516,7 +516,7 @@ class AgentRunner:
             max_tokens=settings.get("max_tokens"),
             op_tags={"runId": run_id},
             prompt_cache=agent.prompt_cache,
-            models=[(n, eng.catalog.get(n, agent.azure_api)) for n in candidates],
+            models=[(n, eng.models.model(app, n, agent.azure_api)) for n in candidates],
             expired=eng.expired_callback(app.id, subject),
         )
         specs = self._tools(

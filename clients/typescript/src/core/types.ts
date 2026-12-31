@@ -2016,6 +2016,38 @@ export interface ModelRules {
   /** What a rule can look for. */
   data: string[]
 }
+/** A rule on models of an application (`/v1/admin/model-rules`): which models may receive what a request holds. */
+export interface AppModelRule {
+  name: string
+  on: boolean
+  when: {
+    /** What the request holds: `personal`, `secrets`, `unread` or one type of personal data. */
+    data: string[]
+    /** The models it is about to go to (`bedrock:*`). */
+    models: string[]
+    over_chars: number | null
+  }
+  then: 'only' | 'refuse' | 'pass'
+  /** For `only`: `provider:model`, or the id of a service (`tts:elevenlabs`), with `*`. */
+  to: string[]
+}
+export interface AppModelRules {
+  items: AppModelRule[]
+  /** False: one was written by a newer version, and every request to a model is refused. */
+  readable: boolean
+  /** What a rule can look for. */
+  data: string[]
+}
+/** What would happen to a text on its way to a model (`POST /v1/admin/model-rules/try`). */
+export interface AppModelRuleTrial {
+  outcome: 'passes' | 'refused'
+  /** It runs inside Evokai: the rules are not read. */
+  here: boolean
+  rule: string | null
+  then: AppModelRule['then'] | null
+  found: Record<string, number>
+  steps: Array<{ name: string; fits: boolean; missed: string }>
+}
 /** What would happen to a request (`POST .../model-rules/try`). */
 export interface ModelRuleTrial {
   outcome: 'as_is' | 'sent' | 'refused'

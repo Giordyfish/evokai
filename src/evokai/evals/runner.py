@@ -606,7 +606,7 @@ class EvalService:
         async def judge(grading: Grading) -> Verdict:
             if not await self._budget_left(app):
                 raise EvalLimit()
-            model = svc.catalog.get(str(name))
+            model = svc.models.model(app, str(name))
             prompt, content = judge_prompt(grading)
             response = await model_request(
                 model,

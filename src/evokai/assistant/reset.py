@@ -81,6 +81,7 @@ FRESH: dict[str, Any] = {
     "storage_mode": "evokai",
     "security": None,
     "ask_rules": None,
+    "model_rules": None,
     "residency": None,
     "data_protection": None,
     "security_event_ttl_days": None,

@@ -68,7 +68,7 @@ from evokai.gateway.relay import (
 from evokai.gateway.stages import STAGES
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
-from evokai.llm.catalog import bare
+from evokai.llm.catalog import bare, normalize
 from evokai.llm.errors import is_capacity_error
 from evokai.llm.prices import call_cost_micro_usd
 from evokai.llm.rest import refuses_key
@@ -1309,6 +1309,8 @@ class GatewayService:
         verdict = protection.model_verdict(gw, model, self.svc.settings.aws_region)
         if verdict is not None and not verdict.allowed:
             raise supervisor.Unavailable(f"{model}: data protection")
+        if not await self._supervised_by(gw, person, tool, model, text):
+            raise supervisor.Unavailable(f"{model}: a rule on models")
         said, usage = await supervisor.asked(self.svc.catalog.get(model), prompt, text)
         self._later(
             self.svc.store.usage.record(
@@ -1323,6 +1325,37 @@ class GatewayService:
             )
         )
         return said
+
+    async def _supervised_by(
+        self, gw: m.Application, person: GatewayPerson, tool: str, model: str, text: str
+    ) -> bool:
+        """Whether the gateway's rules on models let the supervisor's model read an action.
+
+        Returns:
+            True when no rule fits, it passes, or it sends such a request to that same model.
+        """
+        try:
+            every = model_rules.of(gw.gateway)
+        except model_rules.Unreadable:
+            return False
+        if not every:
+            return True
+        theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
+        asked = model_rules.Asked(model, tool, person.key_id, [text], False, theirs, bare(model))
+        look = functools.partial(
+            model_rules.look,
+            asked,
+            policy=rules.policy(self.svc.guard, gw, person, tool),
+            detector=self.svc.guard.detector,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+        )
+        rule = (await model_rules.decide(every, asked, look)).rule
+        return (
+            rule is None
+            or rule.then == "pass"
+            or (rule.then == "send" and normalize(model) in rule.to)
+        )
 
     def _owe_result(self, response: str, result: dict[str, Any]) -> None:
         if response:

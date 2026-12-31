@@ -66,6 +66,8 @@ class Application(Base):
     ask_rules: Mapped[list[Any] | None] = mapped_column(sa.JSON)
     """The application's ask rules (``evokai.guard.ask``): calls that wait for the person's
     confirmation, read after the deployment's and before each agent's. None = none."""
+    model_rules: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """The application's rules on models (``evokai.llm.content_rules``), in order. None = none."""
     residency: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """Data residency: where its data lives and which inference geographies models may use
     (``evokai.privacy``); None = no declaration."""

@@ -21,6 +21,7 @@ from evokai.guard import Guard
 from evokai.guard.logfilter import configure as configure_log_masking
 from evokai.identity.auth import Authenticator
 from evokai.llm.catalog import ModelCatalog
+from evokai.llm.content_rules import ContentRules
 from evokai.mcp.registry import McpRegistry
 from evokai.sessions.cancel import TurnRegistry
 from evokai.sessions.events import ChannelHub
@@ -51,6 +52,12 @@ class Services:
     """Rung when the gateways' rules change, on whichever instance (``evokai.core.changes``)."""
     bus: Any = None
     """Messages between the instances (``evokai.core.bus.Bus``)."""
+
+    @property
+    def models(self) -> ContentRules:
+        """The language models as an application may use them, behind its rules on models."""
+        return self.engine.models
+
     voice: Any = None
     """The WebRTC voice server, created on the first voice offer when voice is enabled."""
     speech_streams: set[tuple[str, str, str]] = field(default_factory=set)
