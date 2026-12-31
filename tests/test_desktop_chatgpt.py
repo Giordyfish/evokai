@@ -571,10 +571,8 @@ async def test_a_shape_nobody_knows_is_logged_and_its_notice_owed(
             pc.up.answers[path] = lambda _: JSONResponse(saved)
             got = (await app.get(f"https://chatgpt.com{path}")).json()
             parts = [n["message"]["content"]["parts"][0] for n in got["mapping"].values()]
-            assert (
-                parts[0].startswith(f"Write to 🔒\u2060 {MAIL}\n\n🪄 Evokai")
-                and parts[1] == f"Ok, {marks.LOCK}{MAIL}"
-            )
+            assert parts == [f"Write to {masking.covered(token)}", f"Ok, {marks.LOCK}{MAIL}"]
+            assert MAIL not in parts[0]
             half = "".join(delta(p=PART, o="append", v=token[i : i + 4]) for i in range(0, 20, 4))
             pc.up.answers[GPT + "/resume"] = lambda _: Response(
                 START + half, media_type="text/event-stream"
@@ -712,7 +710,7 @@ def test_an_owed_notice_is_never_given_up_in_silence(
     assert said.__dict__["tool"] == "claude" and owed.get("k1:claude") is None
 
 
-def test_the_persons_own_message_comes_back_with_its_value() -> None:
+def test_the_persons_own_message_comes_back_covered() -> None:
     """The page shows what the site says the person wrote, in place of what they typed."""
     token, value = next(iter(VALUES.items()))
     events = ChatGPTEvents(masking.Restore(VALUES))
@@ -722,8 +720,8 @@ def test_the_persons_own_message_comes_back_with_its_value() -> None:
     }
     raw = f"data: {json.dumps(said)}\n\n".encode()
     out = events.event(None, said, raw)
-    assert token.encode() not in out
     back = json.loads(out.decode().split("data: ", 1)[1])
-    assert back["input_message"]["content"]["parts"] == [f"for {value}"]
+    assert back["input_message"]["content"]["parts"] == [f"for {masking.covered(token)}"]
+    assert value.encode() not in out and "🔒" in masking.covered(token)
     other = {"type": "title_generation", "title": "x"}
     assert events.event(None, other, b"same") == b"same"
