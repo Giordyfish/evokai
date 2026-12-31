@@ -39,7 +39,7 @@ from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.gateway import chat_formats, checks, force, masking, wire
 from evokai.gateway.ai_services import Blocks
-from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns
+from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -180,6 +180,9 @@ class OnePerson(ProxyService):
         self.values = Values()
         self.turns = Turns(self.values, self._shown)
         """The answers ChatGPT sends on its WebSocket."""
+        self.reload: Callable[[], None] = lambda: None
+        """Told once that ChatGPT's page has to be loaded again."""
+        self._told_reload = False
         self._unread_sockets: set[str] = set()
         self.blocks = Blocks()
         """The AI services nobody may reach from this computer."""
@@ -319,6 +322,16 @@ class OnePerson(ProxyService):
         super().unsaid(pending, transform, content_type, outcome)
         if pending.restore is not None:
             self.turns.ended(pending.restore[1])
+            with contextlib.suppress(RuntimeError):  # the service is stopping
+                self.home.call_soon_threadsafe(self.home.call_later, QUIET + 1, self._stale)
+
+    def _stale(self) -> None:
+        if not self.turns.stale:
+            self._told_reload = False
+        elif not self._told_reload:
+            self._told_reload = True
+            log.warning("chatgpt_page_opened_before")
+            self.reload()
 
     def joiner(self, adapter: FrameAdapter) -> Any:
         """What puts the values back in the server's messages.
@@ -605,13 +618,24 @@ class Chats:
     service's loop, where the database is (``OnePerson``).
     """
 
-    def __init__(self, svc: Any) -> None:
-        """Nothing runs yet."""
+    def __init__(self, svc: Any, reload: Callable[[], None] = lambda: None) -> None:
+        """Nothing runs yet.
+
+        Args:
+            svc: The service.
+            reload: ``OnePerson.reload``.
+        """
         self.svc = svc
+        self.reload = reload
         self.proxy: OnePerson | None = None
         self.engine: Engine | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    @property
+    def stale(self) -> bool:
+        """Whether ChatGPT's page has to be loaded again (``Turns.stale``)."""
+        return self.running and self.proxy is not None and self.proxy.turns.stale
 
     @property
     def running(self) -> bool:
@@ -633,6 +657,7 @@ class Chats:
             return self.engine.port
         person = GatewayPerson(application_id=gw.id, key_id=key_id, label=label, email=None)
         self.proxy = OnePerson(self.svc, person)
+        self.proxy.reload = self.reload
         problem = ""
         for candidate in dict.fromkeys((free_port(port), 0)):
             engine = Engine(self.proxy, authority, host=profile.HOST, port=candidate, exits=False)

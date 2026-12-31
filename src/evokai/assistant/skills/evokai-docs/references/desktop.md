@@ -88,7 +88,7 @@ sent to the AI. It is written in the language you chose for these pages.
 
 | Where | In your message | In the answer |
 | --- | --- | --- |
-| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined, with a lock |
 | Codex and the other tools | as you wrote it | one line opens it |
 | Claude and ChatGPT | when you open the conversation again: 🔒 before each value, while Evokai still knows them | one line opens it |
 

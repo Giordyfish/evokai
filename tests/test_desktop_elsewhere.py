@@ -180,6 +180,7 @@ async def test_the_page_says_it_and_the_app_is_not_counted(
         "id": "claude",
         "name": "Claude",
         "choice": "protect",
+        "reload": False,
         "refused": False,
         "bypass": None,
     }

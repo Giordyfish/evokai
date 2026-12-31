@@ -1244,6 +1244,8 @@ export interface DesktopProtection {
       refused: boolean
       /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
       bypass?: { why: 'managed' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
+      /** Its page was open before Evokai read the site: it has to be loaded again. */
+      reload?: boolean
     }>
   }
   /** The AI services blocked on this computer. */

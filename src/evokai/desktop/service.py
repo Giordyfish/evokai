@@ -503,7 +503,7 @@ class Desktop:
         if self.chats is not None and self.chats.running:
             return
         await asyncio.to_thread(system.trust().add, certificate.root)
-        self.chats = self.chats or Chats(self.svc)
+        self.chats = self.chats or Chats(self.svc, lambda: self.window.say("reload"))
         last = profile.read(self.home).get("chats_port")
         port = await self.chats.start(
             authority,
@@ -1025,6 +1025,7 @@ class Desktop:
                         "name": NAMES[t],
                         "choice": self._choice(state, t),
                         "bypass": await self._bypass(t),
+                        "reload": t == "chatgpt" and self.chats is not None and self.chats.stale,
                         "refused": self.others.refuses(t),
                     }
                     for t in CHATS

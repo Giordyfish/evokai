@@ -4719,6 +4719,7 @@ export const en = {
   'dk.chats.by.company': "Whoever manages this computer sends it to {proxy}, where your company's rules hold. This Evokai reads {name} in the browser. There is nothing to change.",
   'dk.chats.by.managed': 'A setting of whoever manages this computer sends the {name} app through another proxy ({proxy}), so Evokai does not see its messages. If it is no longer needed, ask them to remove {key} from {where}, then close the app completely and open it again.',
   'dk.chats.by.restart': 'The {name} app was opened before its settings changed, and may still follow the old proxy. Close it completely and open it again.',
+  'dk.chats.reload': 'The {name} page was open before Evokai, and its answers do not come through here: your data stays hidden, but you see placeholders and no mark. Load the page again.',
   'dk.chats.limits': "Pictures and files are not read: «Unread requests», below, says what happens to them. If Evokai restarts, older conversations show a placeholder where the data was. Claude's Cowork is stopped when a message holds data to hide.",
   'dk.chats.ask': 'Protect chats and editors?',
   'dk.chats.ask1': 'These apps cannot be pointed at Evokai, so it reads their messages on the way out of this computer. It needs two settings of yours: a certificate made here, and the address your apps use to go online.',

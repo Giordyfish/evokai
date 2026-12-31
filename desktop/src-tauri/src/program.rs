@@ -310,6 +310,13 @@ fn hear(app: &AppHandle, m: &Value) {
                 "La tua azienda ha installato skill nei tuoi strumenti. Apri Evokai per leggerle.",
             ),
         ),
+        Some("reload") => notify(
+            app,
+            t(
+                "The ChatGPT page was open before Evokai: its answers do not come through here. Load it again.",
+                "La pagina di ChatGPT era aperta da prima di Evokai: le sue risposte non passano da qui. Ricaricala.",
+            ),
+        ),
         Some("confirm") => notify(
             app,
             t(

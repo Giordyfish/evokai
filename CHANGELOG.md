@@ -12,6 +12,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - **Evokai asks again at every message.** Without *Do not ask me again about this data*, a choice made in the window is
   about that message: until now it held for ten minutes, also for the next messages with the same value.
+- **In Claude Code the values put back in an answer have a lock**, so that they do not look like the AI's own words.
 
 ### Fixed
 
@@ -19,6 +20,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
 - **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without
   opening the window, and nothing said why.
+- **Evokai says when the ChatGPT page has to be loaded again.** A page open since before Evokai read the site gets its
+  answers on a connection Evokai does not see: the data was hidden, but the answer showed placeholders and no mark.
 
 ## [0.24.0] - 2026-12-31
 

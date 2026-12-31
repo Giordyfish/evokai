@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -44,6 +45,10 @@ log = logging.getLogger("evokai.gateway")
 
 KEPT = 3600
 """Seconds a notice waits for its answer on the WebSocket: a long reasoning comes late."""
+QUIET = 15
+"""Seconds after an answer went on elsewhere: the page's WebSocket has said something by then."""
+RECENT = 600
+"""A page whose WebSocket spoke here this long before is read."""
 MAX_TURNS = 50
 MAX_ITEMS = 20_000
 MAX_LINE = 8 * 1024 * 1024
@@ -498,6 +503,13 @@ class _Due:
         return self._conversation or (self.events.conversation if self.events else "")
 
     @property
+    def elsewhere(self) -> bool:
+        """Whether the request's own answer had no message: it can only come on the WebSocket."""
+        return self.left or (
+            self.events is not None and not self.events.carried and not self.events._messages
+        )
+
+    @property
     def left(self) -> bool:
         """Whether the notice waits for the WebSocket alone."""
         return self.events is not None and self.events.handed and not self.events.carried
@@ -568,6 +580,8 @@ class Turns:
         self.values = values
         self.shown = shown
         self._due: list[_Due] = []
+        self._heard = -math.inf
+        self._unheard: float | None = None
         self._turns: OrderedDict[str, _Turn] = OrderedDict()
         self._lock = threading.Lock()  # requests are decided on another thread
 
@@ -607,12 +621,22 @@ class Turns:
             due = next((d for d in self._due if d.r is r), None)
             if due is None:
                 return
+            if due.elsewhere and self._heard < due.at - RECENT:
+                self._unheard = time.monotonic()
             stays = due.events is not None and (due.events.handed or due.events.carried)
             if stays and due.conversation:
                 return
             self._due.remove(due)
         if due.left:
             due.owed()  # nobody can tell which answer is its own
+
+    @property
+    def stale(self) -> bool:
+        """Whether the page gets its answers on a WebSocket that does not come through here.
+
+        It opened it before Evokai read the site, and keeps it until it is loaded again.
+        """
+        return self._unheard is not None and time.monotonic() - self._unheard >= QUIET
 
     def take(self, conversation: str) -> str:
         """The notice an answer on the WebSocket has to carry.
@@ -661,6 +685,7 @@ class Turns:
             The message to give the app.
         """
         del read_
+        self._heard, self._unheard = time.monotonic(), None
         try:
             message = json.loads(data)
         except (ValueError, UnicodeDecodeError):

@@ -4717,6 +4717,7 @@ export const it: Messages = {
   'dk.chats.by.company': "Chi gestisce questo computer la manda a {proxy}, dove valgono le regole della tua azienda. Questo Evokai legge {name} nel browser. Non c'è niente da cambiare.",
   'dk.chats.by.managed': "Un'impostazione di chi gestisce questo computer manda l'app {name} attraverso un altro proxy ({proxy}), quindi Evokai non vede i suoi messaggi. Se non serve più, chiedi di togliere {key} da {where}, poi chiudi del tutto l'app e riaprila.",
   'dk.chats.by.restart': "L'app {name} è stata aperta prima che le sue impostazioni cambiassero, e può seguire ancora il vecchio proxy. Chiudila del tutto e riaprila.",
+  'dk.chats.reload': 'La pagina di {name} era aperta da prima di Evokai e le sue risposte non passano da qui: i tuoi dati restano nascosti, ma vedi i segnaposto e nessun segno. Ricarica la pagina.',
   'dk.chats.limits': 'Immagini e file non vengono letti: «Richieste non lette», qui sotto, dice che cosa succede. Se Evokai si riavvia, le vecchie conversazioni mostrano un segnaposto al posto del dato. Cowork di Claude viene fermato quando un messaggio contiene dati da nascondere.',
   'dk.chats.ask': 'Proteggere chat ed editor?',
   'dk.chats.ask1': 'Queste app non si possono collegare a Evokai, quindi legge i loro messaggi mentre escono da questo computer. Servono due tue impostazioni: un certificato creato qui, e l\'indirizzo che le app usano per andare in rete.',

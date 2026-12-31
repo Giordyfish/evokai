@@ -18,7 +18,7 @@ import pytest
 import websockets
 from starlette.responses import JSONResponse, Response
 
-from evokai.gateway import masking
+from evokai.gateway import chatgpt_stream, masking
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns, plain
 from evokai.gateway.owed import Owed
 from tests import proxy_fixtures as fx
@@ -337,6 +337,30 @@ def test_an_answer_read_again_from_its_start_is_the_same() -> None:
     # Another answer of the same conversation has the values, and no notice.
     other = json.loads(turns.push(json.dumps(steps("t2")).encode())[0])
     assert shown(other) == "Hello Ada, written."
+
+
+def test_a_page_open_since_before_is_told_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its answer comes on a WebSocket opened before Evokai read the site: nothing passes here."""
+    now = [10_000.0]
+    monkeypatch.setattr(chatgpt_stream.time, "monotonic", lambda: now[0])
+    turns = Turns(VALUES, lambda _: None)
+
+    def sent() -> None:
+        r = masking.Restore(VALUES, MARK)
+        turns.expect(r, CONV)
+        turns.follow(r, chatgpt_stream.ChatGPTEvents(r))
+        turns.ended(r)
+
+    sent()
+    assert not turns.stale  # the page may still take it up here
+    now[0] += chatgpt_stream.QUIET
+    assert turns.stale
+    turns.push(json.dumps(steps()).encode())  # loaded again
+    assert not turns.stale
+    now[0] += 60
+    sent()
+    now[0] += chatgpt_stream.QUIET
+    assert not turns.stale  # stopped by the person, on a page that is read
 
 
 def test_what_is_held_goes_out_before_the_end_and_the_rest_passes() -> None:

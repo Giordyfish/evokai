@@ -291,6 +291,7 @@ function ChatsPanel({ chats, choices, by, company, paused, busy, put }: { chats:
                   ) : (
                     <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
                   )}
+                  {x.reload && x.choice === 'protect' && !paused ? <span class="dkline warn">{t('dk.chats.reload', { name: x.name })}</span> : null}
                 </div>
                 <Seg
                   options={choices}
