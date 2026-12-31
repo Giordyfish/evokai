@@ -49,6 +49,7 @@ function Servers({ u, reload }: { u: McpInUse; reload: () => void }) {
   }
   return (
     <Panel title={t('aiu.mcp')} cls="flat" actions={u.servers.length ? <Tag>{tn('aiu.mcp.n', u.servers.length)}</Tag> : undefined}>
+      <div style="padding:4px 20px 14px">
       <p class="hint">{t('aiu.mcp.sub')}</p>
       <ul class="dktools">
         {u.gateways.map((g) => (
@@ -67,6 +68,7 @@ function Servers({ u, reload }: { u: McpInUse; reload: () => void }) {
           </li>
         ))}
       </ul>
+      </div>
       {u.servers.length ? (
         <div class="wx">
           <table class="tbl">
@@ -89,7 +91,7 @@ function Servers({ u, reload }: { u: McpInUse; reload: () => void }) {
           </table>
         </div>
       ) : on.length ? (
-        <p class="hint">{on.some((g) => g.computers) ? t('aiu.mcp.none') : t('aiu.mcp.noComputers')}</p>
+        <p class="hint" style="padding:0 20px 16px">{on.some((g) => g.computers) ? t('aiu.mcp.none') : t('aiu.mcp.noComputers')}</p>
       ) : null}
       {asking ? (
         <Modal label={t(asking.inventory ? 'aiu.mcp.offAsk' : 'aiu.mcp.onAsk', { gateway: asking.name })} onClose={() => (busy ? undefined : setAsking(null))} cls="dlg">
