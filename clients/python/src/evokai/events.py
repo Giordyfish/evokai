@@ -141,6 +141,9 @@ class ComponentEvent(BaseEvent):
     """Its data, checked by the service, with what it computed (totals, changes)."""
     text: str = ""
     """The same thing in words, for an application that does not draw it."""
+    load: list[str] = Field(default_factory=list)
+    """The addresses in ``props`` a page may load by itself (the application's own domains); any
+    other one waits for the person's press."""
 
 
 class AskEvent(BaseEvent):

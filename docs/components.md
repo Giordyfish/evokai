@@ -59,14 +59,21 @@ conversations.
   are computed by the service. What the model wrote in their place is ignored. With
   `chart_from_tools` every figure must also come from a tool's answer in the same turn, like a chart's.
 - **Addresses** of links, pictures, films and recordings follow the application's `output.links` policy, like the links in a
-  text. One that is not allowed is left out; a component that is only that address is refused.
-- **Texts** go through the same output controls as the answer, personal data included.
+  text. One that is not allowed is left out, a button with it; a component that is only that address is refused.
+- **What loads by itself** is stricter than what can be opened: a browser asks for a picture without anybody pressing, and an
+  address can carry out what the agent knows. Only your page's own site and the domains your application allows (its origins
+  and `links.allow` in the [security policy](security.md)) load at once, whatever mode `output.links` is in. In the place of
+  any other picture, film or recording there is a box with the site's name, and it loads when the person presses it.
+- **Texts** go through the same output controls as the answer, personal data included. A component that repeats the agent's
+  instructions (`output.system_prompt`) is refused.
 - **Sizes**: 64 KB a component, 40 parts inside one another, three levels.
 
 A button or a form never changes data by itself. What the person fills in or presses is sent as **their message**
 («Book a visit», then one line per field); the agent then calls its tools, and a tool that asks for a
-[confirmation](architecture.md) still asks. Once the person has answered, or the conversation has gone on, the form
-closes.
+[confirmation](architecture.md) still asks. A «Yes» on a button is never a yes to a confirmation that waits, in voice mode
+either (`pressed` in `POST /v1/session/chat`). What was proposed and the person cleared is in the message too («Phone: left
+empty»). Once the person has answered, or the conversation has gone on, the form closes, and so do the buttons that speak for
+them; links and copies stay.
 
 ## In the chat
 
@@ -121,7 +128,9 @@ client_tools:
             free: {type: array, items: {type: string}}
 ```
 
-A client without a drawing for it shows its data as text.
+A client without a drawing for it shows its data as text. A field that holds an address is checked as one, whatever it is
+called. If your drawing loads it by itself (an `<img>`, a map), do so only when it is on your own site or in `load`, beside
+`result`; for any other, wait for a press.
 
 ## Where there is no page
 
@@ -137,6 +146,8 @@ Every component carries the same content in words, computed figures included. Te
  "props": {"label": "Sales in December", "value": 41250.5, "previous": 37800, "unit": "EUR", "change": 9.1},
  "text": "Sales in December: 41,250.50 EUR (+9.1%)"}
 ```
+
+`load`, when there is one, lists the addresses of `props` that may load by themselves (`["https://files.example.com/a.jpg"]`).
 
 The shape follows [A2UI](https://a2ui.org) where it can: a component by name with its properties as data, never code. It
 is stored with the answer, so a reloaded conversation shows it in the same place.

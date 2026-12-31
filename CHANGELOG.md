@@ -13,12 +13,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Fifty interface components in answers**: forms, tables to sort, quotes with their totals, calendars, Gantt charts, orders,
   shipments and more, drawn by the chat with your theme, in the light and in the dark, from a phone up. The agent sees one
   line per group and opens the ones it needs; you choose which it may open and which are always open. The service checks the
-  data and computes the totals, links and pictures follow your link policy, and what a person fills in is sent as their
-  message, so a change still goes through the tools and their confirmation. In Teams, Slack and e-mail the same content is
+  data and computes the totals, links follow your link policy, and a picture, film or recording of a site that is not yours
+  loads only when the person presses it. What a person fills in is sent as their message, so a change still goes through the
+  tools and their confirmation, which a component can never give. In Teams, Slack and e-mail the same content is
   text. Off until you turn it on, agent by agent. See [Interface components](docs/components.md).
 - **A form filled by the person and the agent together**: the agent reads the form the person has open and proposes values,
   which appear in it; the person corrects them and submits it. What they are typing, or have changed, stays theirs. Passwords,
-  cards and codes are never read. In the browser with one attribute, and in AG-UI through its `state`. Off until you turn it on,
+  card numbers and one-time codes are left out, by type, by `autocomplete` and by name. In the browser with one attribute, and in AG-UI through its `state`. Off until you turn it on,
   agent by agent. See [A form filled together](docs/client-tools.md#a-form-filled-together).
 - **Suggestions after an answer**: up to three short questions to go on with, in the person's language, under the last answer.
   The answer never waits for them, they count in the caps, and one that needs a tool the agent does not have is not shown. Off
@@ -29,7 +30,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   [chat's README](clients/ui/README.md#the-developer-panel).
 - **Pages shared with a link**: one agent on a page hosted by Evokai, with your logo and colours, for whoever has the link.
   It can expire, be closed at once and ask people to sign in with single sign-on. Visitors are anonymous, never see each
-  other's conversations, are held to limits per visitor and per day, and use no tool that acts as a person. Off until you
+  other's conversations, are held to limits per visitor, per address and per day, and use no tool that acts as a person. Off until you
   grant it to the application and make a page. See [Pages shared with a link](docs/shared-pages.md).
 - `<evokai-chat layout="page">`: the chat fills the element's own box, for a page that is only the chat.
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
@@ -37,7 +38,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 ### Fixed
 
 - A message sent the moment the last answer ended could leave the chat on «Thinking» for ever: its events took numbers
-  already used, and the browser dropped them as already seen. A turn now keeps the conversation's channel until it ends.
+  already used, and the browser dropped them as already seen. A turn now keeps the conversation's channel until it ends, however long it is
+  silent.
 
 ## [0.23.0] - 2026-12-30
 

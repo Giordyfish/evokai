@@ -1231,6 +1231,53 @@ class TurnGuard:
             return True
         return content.url_allowed(url, self._link_domains())
 
+    def link_inside(self, url: str) -> bool:
+        """Whether an address is one the application allows, whatever ``output.links`` does.
+
+        Returns:
+            True for its own origins, a path on them and the allowed domains.
+        """
+        return content.url_allowed(url, self._link_domains())
+
+    def without_links(self, text: str) -> tuple[str, list[str]]:
+        """A text shown to the person outside the answer's own, as ``output.links`` leaves it.
+
+        Returns:
+            The text, and the addresses taken out of it (none unless the control is enforced).
+        """
+        if not self.to_person or not self.policy.enforced("output.links"):
+            return text, []
+        text, bad = content.defuse_links(text, self._link_domains())
+        return text, [x.url for x in bad]
+
+    def component_leaks(self, text: str) -> bool:
+        """The answer's own checks on an interface component's words, before it is shown.
+
+        What a control on monitor finds is recorded as for the answer. The leak check adds up with
+        what the turn said before; a component it stops is not shown, so it does not count.
+
+        Args:
+            text: Everything the component says, addresses included.
+
+        Returns:
+            True when it repeats the agent's instructions and must not be shown.
+        """
+        f = self.output_filter()
+        f.push(text)
+        f.flush()
+        if not f.blocked:
+            self.after_output(f)
+            return False
+        self.record(
+            "output.system_prompt",
+            "instructions_repeated",
+            "blocked",
+            snippet=text[-400:],
+            details={"in": "component"},
+            direction="output",
+        )
+        return True
+
     def file_refusal(self, text: str, inert: str = "") -> str | None:
         """Whether a file made for the person may reach them, read as an answer would be.
 

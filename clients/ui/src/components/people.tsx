@@ -5,7 +5,7 @@ import { useRef, useState } from 'preact/hooks'
 import { accept, size, useFiles } from '../attach'
 import type { Drawings } from './index'
 import { Options } from './fields'
-import { Actions, Avatar, Badge, Card, Closed, Facts, fill, href, Ic, linkProps, pct, said, useAnswer, useHost, useKit, useMore, type Action, type Fact, type Status } from './kit'
+import { Actions, Avatar, Badge, Card, Closed, Facts, fill, href, Ic, linkProps, pct, said, Sent, useAnswer, useHost, useKit, useMore, type Action, type Fact, type Status } from './kit'
 
 function Person({ p }: { p: { name: string; role?: string; status?: Status; until?: string; fields?: Fact[]; actions?: Action[] } }) {
   return (
@@ -172,9 +172,7 @@ function Checklist({ p }: { p: { title?: string; items: Array<{ label: string; d
           </button>
         </div>
       ) : a.sent ? (
-        <p class="c-s" role="status">
-          {w.sent}
-        </p>
+        <Sent />
       ) : null}
     </Card>
   )

@@ -310,7 +310,7 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | GET, PATCH, DELETE | `/v1/session/memories[/{id}]` | session | what the agents remember about the person: list, rewrite, delete |
 | POST | `/v1/session/memory-consent` | session | the person's answer (a no deletes what was remembered) |
 | GET | `/v1/session/conversation` | session | messages (with their `turnId` and [ordered parts](#what-a-reload-shows)), open confirmation, last seq, running turn |
-| POST | `/v1/session/chat` | session | a turn: `{text?, confirm?, rewrite?, page?, mode: text\|voice, history?, endOfSpeechAt?, resumable?}` → SSE (or JSON); `rewrite` replaces the last question ([below](#rewriting-the-last-question)) |
+| POST | `/v1/session/chat` | session | a turn: `{text?, confirm?, rewrite?, page?, form?, mode: text\|voice, pressed?, history?, endOfSpeechAt?, resumable?}` → SSE (or JSON); `rewrite` replaces the last question ([below](#rewriting-the-last-question)); `pressed`: the text comes from a component or a suggestion the person pressed, so in voice mode too it never answers a confirmation |
 | POST | `/v1/session/regenerate` | session | regenerate the last answer: `{page?, mode?, history?, resumable?}` → SSE (or JSON), 409 `not_regenerable` ([regenerating](#regenerating-the-last-answer)) |
 | POST | `/v1/session/tool-results` | session | answer a waiting custom client tool: `{callId, result \| error}` ([client tools](client-tools.md)) |
 | POST | `/v1/session/turns/{id}/cancel` | session | cancel a turn (barge-in) |

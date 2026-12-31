@@ -51,8 +51,20 @@ _FIGURES = frozenset({
     "total", "average", "shipping", "count",
 })  # fmt: skip
 """Fields that hold a figure of the data (``chart_from_tools`` checks them)."""
+_CODE = frozenset({"component", "tone", "type", "style", "key", "currency"})
+"""Fields whose value is a word for the drawing, not for the person."""
 _PARTS = re.compile(r"\b(fact|status|action|part|unit)\b")
 _BIDI = _paragraphs(6_000)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+_FOLLOWED = re.compile(
+    # A path, or a scheme with its address right after it. «Note: row 3» is a text; so is
+    # «Data: 12 marzo», but not a data: address written with a space.
+    r"[/\\]|(?:java|vb)script\s*:|data:\s*(?:[a-z]+/|[;,])|[a-z][a-z0-9+.-]*:(?=\S)",
+    re.I,
+)
+
+
+_LEAKS = "Not shown: it repeats your instructions. Say what the person needs in your own words."
 
 
 class Refused(ValueError):
@@ -71,8 +83,15 @@ class Checks:
     """What the tools returned in this turn, when every figure must come from them."""
     uploads: bool = False
     """The person may attach files to this agent."""
+    near: Callable[[str], bool] = lambda _url: False
+    """Whether an address is the application's own or of a domain it allows."""
+    leaks: Callable[[str], bool] = lambda _text: False
+    """Whether what a component says must not be shown (the answer's output checks)."""
     dropped: list[str] = field(default_factory=list)
     """Optional addresses left out."""
+    load: list[str] = field(default_factory=list)
+    """The media addresses the browser may load by itself (``near``); any other waits for the
+    person: an address can carry data out as soon as it is loaded."""
     parts: int = 0
 
 
@@ -283,6 +302,36 @@ def _address(url: str, checks: Checks, *, media: bool) -> bool:
     return checks.link(url)
 
 
+def _media(url: str, checks: Checks) -> bool:
+    if not _address(url, checks, media=True):
+        return False
+    if not url.startswith("/") and url not in checks.load and checks.near(url):
+        checks.load.append(url)
+    return True
+
+
+def _actions(items: list[Any], checks: Checks, component: str) -> list[Any]:
+    """Buttons without the ones whose address is not allowed.
+
+    A button without its address would send its label as the person's message instead.
+
+    Returns:
+        The rest.
+
+    Raises:
+        Refused: None is left of a component made of buttons.
+    """
+    out = []
+    for x in items:
+        if (url := x.get("url")) and not _address(url, checks, media=False):
+            checks.dropped.append(url[:120])
+        else:
+            out.append(x)
+    if items and not out and component == "button":
+        raise Refused(f"the address {checks.dropped[-1]} is not allowed by this application")
+    return out
+
+
 def _scrub(value: Any, checks: Checks, *, component: str = "", key: str = "") -> Any:
     """Check the addresses and clean the texts of checked data (nested parts did theirs).
 
@@ -299,7 +348,7 @@ def _scrub(value: Any, checks: Checks, *, component: str = "", key: str = "") ->
         for k, v in value.items():
             if isinstance(v, str) and (k == "url" or k in _MEDIA_KEYS):
                 media = k in _MEDIA_KEYS or component in _MEDIA_COMPONENTS
-                if _address(v, checks, media=media):
+                if _media(v, checks) if media else _address(v, checks, media=False):
                     out[k] = v
                     continue
                 if component in _MEDIA_COMPONENTS and k in _REQUIRED:
@@ -317,9 +366,11 @@ def _scrub(value: Any, checks: Checks, *, component: str = "", key: str = "") ->
         return out
     if isinstance(value, list):
         if key in _MEDIA_KEYS and all(isinstance(x, str) for x in value):
-            good = [x for x in value if _address(x, checks, media=True)]
+            good = [x for x in value if _media(x, checks)]
             checks.dropped += [x[:120] for x in value if x not in good]
             return good
+        if key == "actions":
+            value = _actions(value, checks, component)
         return [_scrub(x, checks, component=component, key=key) for x in value]
     return checks.clean(value) if isinstance(value, str) else value
 
@@ -459,7 +510,10 @@ def check(
             raise Refused(_why(e)) from None
     _grounded(name, data, checks)
     if spec.finish is not None:
-        data = spec.finish(data, checks.now)
+        try:
+            data = spec.finish(data, checks.now)
+        except (ArithmeticError, ValueError):
+            raise Refused("its figures are too large to be counted") from None
     data = _scrub(_children(data, part), checks, component=name)
     return {"component": name, "props": _without_none(data)}
 
@@ -471,15 +525,17 @@ def _scrub_own(value: Any, checks: Checks) -> Any:
         return [_scrub_own(v, checks) for v in value]
     if not isinstance(value, str):
         return value
-    # Any text that is an address, whatever its field is called.
-    if re.match(r"\s*(?:[a-z][a-z0-9+.-]*:|//)\S+\s*$", value, re.I) and not re.match(
-        r"\s*\d{1,2}:\d{2}", value
-    ):
-        if _address(value.strip(), checks, media=False):
-            return value.strip()
-        checks.dropped.append(value[:120])
+    # Any text a browser would follow, whatever its field is called: it reads one without its
+    # control characters (``java\\tscript:``).
+    url = _CONTROL.sub("", value).strip()
+    if not _FOLLOWED.match(url):
+        return checks.clean(value)
+    if not _address(url, checks, media=False):
+        checks.dropped.append(url[:120])
         return ""
-    return checks.clean(value)
+    if not url.startswith("/") and url not in checks.load and checks.near(url):
+        checks.load.append(url)
+    return url
 
 
 def _without_none(value: Any) -> Any:
@@ -499,14 +555,28 @@ class Shown:
     event: dict[str, Any] | None = None
 
 
-def _event(call_id: str, part: dict[str, Any], w: words.Words) -> dict[str, Any]:
+def _event(call_id: str, part: dict[str, Any], w: words.Words, load: list[str]) -> dict[str, Any]:
     return {
         "type": "component",
         "id": f"cmp_{call_id}",
         "component": part["component"],
         "props": part["props"],
         "text": words.text_of(part["component"], part["props"], w),
+        **({"load": load} if load else {}),
     }
+
+
+def _strings(value: Any) -> list[str]:
+    """Every text in a component's data, in order (without the words the drawing reads).
+
+    Returns:
+        Them.
+    """
+    if isinstance(value, dict):
+        return [y for k, x in value.items() if k not in _CODE for y in _strings(x)]
+    if isinstance(value, list):
+        return [y for x in value for y in _strings(x)]
+    return [value] if isinstance(value, str) else []
 
 
 def _told(part: dict[str, Any], checks: Checks) -> str:
@@ -600,7 +670,9 @@ def show(
         ungrounded = str(e).startswith("no tool returned")
         if again and props and not ungrounded:
             part = as_text(props, checks)
-            return Shown(True, f"Shown as plain text ({e}).", _event(call_id, part, w))
+            if checks.leaks("\n".join(_strings(part))):
+                return Shown(False, _LEAKS)
+            return Shown(True, f"Shown as plain text ({e}).", _event(call_id, part, w, []))
         known = name in available(agent, uploads=checks.uploads)
         hint = (
             ""
@@ -610,7 +682,9 @@ def show(
             else "Components: " + ", ".join(available(agent, uploads=checks.uploads))
         )
         return Shown(False, f"Not shown: {e}.\n{hint}".strip())
-    return Shown(True, _told(part, checks), _event(call_id, part, w))
+    if checks.leaks("\n".join(_strings(part))):
+        return Shown(False, _LEAKS)
+    return Shown(True, _told(part, checks), _event(call_id, part, w, checks.load))
 
 
 def checks_for(
@@ -621,15 +695,27 @@ def checks_for(
     Returns:
         The checks.
     """
+    dropped: list[str] = []
 
     def clean(text: str) -> str:
         if guard is None:
             return text
-        text = guard.hide_secrets(text)
+        text, gone = guard.without_links(guard.hide_secrets(text))
+        dropped.extend(x[:120] for x in gone)
         mask = guard.card_mask
         return mask(text) if mask is not None else text
 
     def link(url: str) -> bool:
         return guard is None or (guard.link_allowed(url) and guard.hide_secrets(url) == url)
 
-    return Checks(link=link, clean=clean, now=now, others=others, uploads=uploads, figures=figures)
+    return Checks(
+        link=link,
+        clean=clean,
+        now=now,
+        others=others,
+        uploads=uploads,
+        figures=figures,
+        near=lambda url: guard is not None and guard.link_inside(url),
+        leaks=lambda text: guard is not None and guard.component_leaks(text),
+        dropped=dropped,
+    )

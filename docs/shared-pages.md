@@ -84,5 +84,5 @@ share one. They follow the application's retention.
   /64). Behind a proxy, let the service see the visitors' addresses ([deployment](deployment.md)), or they all count as one.
 - Search engines are told not to index it (`X-Robots-Tag` and the `robots` tag), and no site may show it in a frame.
 - Its `Content-Security-Policy` allows only Evokai's own scripts, styles and requests. So a picture an answer takes from
-  another site is not shown there.
+  another site is not shown there, also when the person asks for it.
 - Under the chat the page says that the answers come from an AI assistant.

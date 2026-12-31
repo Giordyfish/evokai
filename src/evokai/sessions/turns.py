@@ -219,6 +219,9 @@ class TurnInput:
     form: PageForm | None = None
     """The form open on the page (``evokai.tools.page_form``)."""
     mode: Literal["text", "voice"] = "text"
+    pressed: bool = False
+    """The text comes from something pressed (a component, a suggestion), not from the person's own
+    words: it is never read as a spoken yes or no."""
     history: list[HistoryMessage] | None = None
     """External storage: the conversation so far, sent by the application."""
     end_of_speech_at: float | None = None
@@ -1330,7 +1333,7 @@ class TurnEngine:
         resume: dict[str, Any] | None = None
         """A confirmation being carried out: the pending state, the decision and the wait."""
         shown = [{"role": x.role, "text": x.text, "events": x.events} for x in recent]
-        if inp.mode == "voice" and inp.confirm is None and inp.text:
+        if inp.mode == "voice" and inp.confirm is None and inp.text and not inp.pressed:
             inp = self._spoken(inp, pending, shown, run.rules)
 
         if inp.confirm is not None:

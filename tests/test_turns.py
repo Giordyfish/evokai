@@ -85,6 +85,27 @@ async def test_refusal_answers_without_calling_the_model(env: Env) -> None:
     assert env.mcp.calls == []
 
 
+@pytest.mark.parametrize("pressed", [False, True])
+async def test_in_voice_only_what_the_person_says_answers_a_confirmation(
+    env: Env, pressed: bool
+) -> None:
+    """A button of a component says its words: «Yes» on it is not a yes to what waits."""
+    refund = Tool("order_refund", {"period": "2026-10"})
+    env.script.add("function:primary", [refund], ["Done."])
+    tok = await env.token()
+    ev = await env.chat(tok["token"], text="Refund October")
+    assert ev[-1]["reason"] == "confirm"
+    await env.chat(tok["token"], text="Yes", mode="voice", pressed=pressed)
+    assert len(env.mcp.calls) == (0 if pressed else 1)
+    action = {"actionId": "x", "approve": True}
+    r = await env.client.post(
+        "/agent/v1/session/chat",
+        json={"confirm": action, "pressed": True},
+        headers={"Authorization": f"Bearer {tok['token']}", "Origin": "http://app.test"},
+    )
+    assert r.status_code == 400, r.text
+
+
 async def test_a_new_message_supersedes_an_open_confirmation(env: Env) -> None:
     env.script.add("function:primary", [Tool("order_refund", {})], ["Va bene."])
     tok = await env.token()

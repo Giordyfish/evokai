@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from evokai import attachments as files_
 from evokai.agents.prompts import PageContext
@@ -477,6 +477,10 @@ class ChatBody(BaseModel):
     form: PageForm | None = None
     """The form open on the page, which the agent may fill in (its ``client_tools.forms``)."""
     mode: Literal["text", "voice"] = "text"
+    pressed: bool = False
+    """The person pressed or filled in something that sends this text (a component of the answer, a
+    suggestion): the agent, not the person, chose its words. It never answers a confirmation, in
+    ``mode: voice`` either, where a spoken «yes» does."""
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first)."""
     endOfSpeechAt: float | None = None
@@ -488,6 +492,12 @@ class ChatBody(BaseModel):
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=10)
     """Files for the model (``docs/attachments.md``): the ``attachments`` grant and the agent's
     ``attachments`` say which and how many; the text is still required."""
+
+    @model_validator(mode="after")
+    def _said(self) -> ChatBody:
+        if self.pressed and self.confirm is not None:
+            raise ValueError("a decision is made on the confirmation, never by a pressed message")
+        return self
 
 
 class ChatResult(BaseModel):
@@ -548,6 +558,7 @@ async def chat(
         page=body.page,
         form=body.form,
         mode=body.mode,
+        pressed=body.pressed,
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,
         rewrite=body.rewrite.model_dump() if body.rewrite else None,

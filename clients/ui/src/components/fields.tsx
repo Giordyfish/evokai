@@ -73,12 +73,16 @@ export function problem(s: FieldSpec, v: Value, kit: Kit): string {
   }
 }
 
-/** A field's answer in words, as the person's message has it; empty when there is nothing. */
+/**
+ * A field's answer in words, as the person's message has it; empty when there is nothing to say: what was proposed and the
+ * person unticked or cleared is said too.
+ */
 export function spoken(s: FieldSpec, v: Value, { w, f }: Kit): string {
-  if (typeof v === 'boolean') return v ? w.yes : s.required ? w.no : ''
-  if (Array.isArray(v)) return v.join(', ')
+  const start = initial(s, f)
+  if (typeof v === 'boolean') return v ? w.yes : s.required || start === true ? w.no : ''
+  if (Array.isArray(v)) return v.join(', ') || (start as string[]).length ? v.join(', ') || w.emptied : ''
   const t = v.trim()
-  if (!t) return ''
+  if (!t || t === 'T') return start ? w.emptied : ''
   if (s.type === 'date') return f.long(t)
   if (s.type === 'time') return f.time(t)
   if (s.type === 'datetime') {

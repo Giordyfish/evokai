@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'preact/hooks'
 
 import type { Drawings } from './index'
 import { day, isoDay } from './format'
-import { Card, fill, Ic, pct, useAnswer, useKit, useMore } from './kit'
+import { Card, fill, Ic, pct, Sent, useAnswer, useKit, useMore } from './kit'
 import { Month } from './month'
 import { StepList, type Step } from './steps'
 
@@ -320,11 +320,7 @@ function Kanban({ p }: { p: { title?: string; columns: Array<{ title: string; ca
           </button>
         </div>
       ) : null}
-      {a.sent ? (
-        <p class="c-s" role="status">
-          {w.sent}
-        </p>
-      ) : null}
+      {a.sent ? <Sent /> : null}
     </Card>
   )
 }

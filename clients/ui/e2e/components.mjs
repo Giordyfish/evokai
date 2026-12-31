@@ -13,8 +13,8 @@ const out = process.argv[2] ?? 'test-results/components'
 mkdirSync(out, { recursive: true })
 const here = (p) => fileURLToPath(new URL(p, import.meta.url))
 const samples = JSON.parse(readFileSync(here('../test/components.json'), 'utf8'))
-const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="#b9c4a0"/></svg>')}`
-const drawn = JSON.parse(JSON.stringify(samples).replace(/https:[^"]*\.jpg/g, PICTURE).replace(/https:[^"]*\/(\w+)\.webm/g, '/$1.wav'))
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="#b9c4a0"/></svg>'
+const drawn = JSON.parse(JSON.stringify(samples).replace(/https:[^"]*\.jpg/g, '/plate.svg').replace(/https:[^"]*\/(\w+)\.webm/g, '/$1.wav'))
 // A second of a low tone, for the audio player.
 const tone = Buffer.alloc(44 + 8000, 128)
 tone.write('RIFF', 0)
@@ -33,7 +33,9 @@ defineElements()
 const usage = { dayPct: 1, monthPct: 1, companyPct: 1, monthOut: false }
 const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
 const SAMPLES = ${JSON.stringify(drawn)}
-const parts = (q) => q.split(' ').flatMap((n) => SAMPLES.filter((x) => x.component === n))
+// A picture of another site (the same server under another name).
+SAMPLES.push({ type: 'component', component: 'far', drawn: 'image', id: 'far', props: { url: location.origin.replace('127.0.0.1', 'localhost') + '/plate.svg?q=42', alt: 'A plate' }, text: 'A plate' })
+const parts = (q) => q.split(' ').flatMap((n) => SAMPLES.filter((x) => x.component === n)).map((x) => ({ ...x, component: x.drawn ?? x.component }))
 const kept = () => JSON.parse(sessionStorage.kept ?? '[]')
 let seq = 0
 document.querySelector('evokai-chat').fetcher = async (input, init) => {
@@ -64,10 +66,11 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname
   const js = files.get(path)
   if (path === '/call.wav') return res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': tone.length }).end(tone)
+  if (path === '/plate.svg') return res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(PICTURE)
   if (!js && !['/app', '/single'].includes(path)) return res.writeHead(404).end()
   res.writeHead(200, {
     'Content-Type': js ? 'text/javascript' : 'text/html',
-    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'",
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: http://localhost:*; media-src 'self'; base-uri 'none'; form-action 'none'",
   })
   res.end(js ?? page(path.slice(1)))
 })
@@ -167,6 +170,18 @@ for (const name of (process.argv[3] ?? 'chromium').split(',')) {
     await player.getByRole('button', { name: /^Play/ }).waitFor()
     await chat.locator('[data-component=video]', { hasText: 'cannot be played' }).waitFor()
 
+    // A picture of another site: nothing is asked until the person presses, then the keyboard goes on from it.
+    await ask('far')
+    const held = chat.locator('.c-held').last()
+    await held.waitFor()
+    await p.waitForTimeout(100)
+    is(!got.some((u) => u.includes('q=42')), say('a picture of another site loaded by itself'))
+    await p.screenshot({ path: `${out}/${name}-${kind}-held.png` })
+    await held.press('Enter')
+    await chat.locator('.c-zoom img[src*="q=42"]').waitFor()
+    await p.waitForFunction(() => document.querySelector('evokai-chat').shadowRoot.activeElement?.matches('.c-zoom'))
+    is(got.filter((u) => u.includes('q=42')).length === 1, say('the picture did not load after the press'))
+
     // All of them, at the width of a small phone and wide: nothing wider than the panel.
     await ask(samples.map((x) => x.component).join(' '))
     for (const width of [320, 390, 768, 1200]) {
@@ -192,7 +207,7 @@ for (const name of (process.argv[3] ?? 'chromium').split(',')) {
     const again = await chat.locator('[data-component]').count()
     is(again === all, say(`${all} components, ${again} after a reload`))
     is((await chat.locator('.c-closed').first().innerText()).includes('Sent'), say('a form that was sent does not say so after a reload'))
-    const out_ = got.filter((u) => !u.startsWith(origin))
+    const out_ = got.filter((u) => !u.startsWith(origin) && !u.includes('q=42'))
     is(!out_.length, say(`went elsewhere: ${out_}`))
     await p.context().close()
   }

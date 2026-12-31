@@ -7,7 +7,7 @@ import { safeHref } from '../markdown'
 import { fill } from '../strings'
 import { ComponentView } from './index'
 import { format, type Format } from './format'
-import { Host, Inside, useHost, type Shown } from './host'
+import { Gate, Host, Inside, siteOf, useHost, type Shown } from './host'
 import { wordsFor, type ComponentWords } from './words'
 
 export { fill, Inside, useHost }
@@ -99,6 +99,15 @@ export function Head({ title, sub, id }: { title?: string | null | undefined; su
   )
 }
 
+/** The keyboard's place for something that takes the place of what the person just used. */
+function useFocus<E extends HTMLElement>(on: boolean) {
+  const box = useRef<E>(null)
+  useEffect(() => {
+    if (on) box.current?.focus({ preventScroll: true })
+  }, [on])
+  return box
+}
+
 export interface CardProps {
   title?: string | null | undefined
   sub?: string | null | undefined
@@ -110,15 +119,18 @@ export interface CardProps {
   class?: string
   /** The name of a frame without a title of its own. */
   label?: string | undefined
+  /** The keyboard comes here when it appears: what the person was in is gone. */
+  focus?: boolean
 }
 
 /** The frame of a component; inside another one it is only a group with its name. */
-export function Card({ title, sub, aside, lead, children, class: cls = '', label }: CardProps): VNode {
+export function Card({ title, sub, aside, lead, children, class: cls = '', label, focus = false }: CardProps): VNode {
   const inside = useContext(Inside)
   const id = useId()
+  const box = useFocus<HTMLDivElement>(focus)
   const head = <Head title={title} sub={sub} id={id} />
   return (
-    <div class={`${inside ? 'c-in' : 'c-card'} ${cls}`} part={inside ? 'component-group' : 'component-card'} role="group" {...(title ? { 'aria-labelledby': id } : label ? { 'aria-label': label } : {})}>
+    <div ref={box} {...(focus ? { tabIndex: -1 } : {})} class={`${inside ? 'c-in' : 'c-card'} ${cls}`} part={inside ? 'component-group' : 'component-card'} role="group" {...(title ? { 'aria-labelledby': id } : label ? { 'aria-label': label } : {})}>
       {lead || aside ? (
         <div class="c-row">
           {lead}
@@ -195,11 +207,19 @@ function Copy({ a, cls }: { a: Action; cls: string }): VNode {
   )
 }
 
+/** A button that speaks for the person belongs to its answer: it closes when the conversation goes on. */
+export function useChoice(): { disabled: boolean; title?: string } {
+  const h = useHost()
+  const { w } = useKit()
+  return { disabled: h.busy || h.closed, ...(h.closed ? { title: w.closed } : {}) }
+}
+
 /**
  * What the person can do: open an address, copy a text, or say the button's words. Nothing here changes data: the
  * agent answers the message, and what changes data passes through its tool and the usual confirmation.
  */
 export function Actions({ items, end }: { items?: Action[] | undefined; end?: boolean }): VNode | null {
+  const choice = useChoice()
   const h = useHost()
   if (!items?.length) return null
   return (
@@ -207,6 +227,8 @@ export function Actions({ items, end }: { items?: Action[] | undefined; end?: bo
       {items.map((a, i) => {
         const cls = `c-btn ${a.style === 'primary' || a.style === 'danger' ? a.style : ''}`
         const to = href(a.url)
+        // Without its address it would write its label as the person.
+        if (a.url && !to) return null
         if (to) {
           const icon: Pic | null = to.startsWith('mailto:') ? 'mail' : to.startsWith('tel:') ? 'phone' : /^https?:/i.test(to) ? 'out' : null
           return (
@@ -218,7 +240,7 @@ export function Actions({ items, end }: { items?: Action[] | undefined; end?: bo
         }
         if (a.copy_text) return <Copy key={i} a={a} cls={cls} />
         return (
-          <button key={i} type="button" class={cls} part="component-button" disabled={h.busy} onClick={() => void h.send(a.label)}>
+          <button key={i} type="button" class={cls} part="component-button" {...choice} onClick={() => void h.send(a.label)}>
             {a.label}
           </button>
         )
@@ -267,7 +289,7 @@ export function Closed({ title, sent }: { title: string; sent: boolean }): VNode
   const { next } = useHost()
   const done = sent || !!next?.includes(title)
   return (
-    <Card class="c-closed" label={title}>
+    <Card class="c-closed" label={title} focus={sent}>
       <div class="c-row">
         <span class="c-tick">
           <Ic d={done ? 'check' : 'minus'} size={13} />
@@ -283,13 +305,75 @@ export function Closed({ title, sent }: { title: string; sent: boolean }): VNode
   )
 }
 
+/** «Sent», where a component stays open to read after its answer went. */
+export function Sent({ of }: { of?: string }): VNode {
+  const { w } = useKit()
+  const box = useFocus<HTMLParagraphElement>(true)
+  return (
+    <p ref={box} tabIndex={-1} class="c-s c-sent" role="status">
+      {of ? `${of} ` : ''}
+      {w.sent}
+    </p>
+  )
+}
+
 /** «Label: value», or the question and its answer. */
 export const said = (label: string, value: string): string => `${label.trim()}${/[?:.!]$/.test(label.trim()) ? '' : ':'} ${value}`
 
-/** A picture; one that cannot be loaded says what it was. */
+/** Whether a picture, a film or a recording may load now. */
+export const useMay = (): ((url: string) => boolean) => useContext(Gate).may
+
+/** Takes the keyboard to what comes in the place of an element, which may go with the boxes around it. */
+function successor(el: Element): () => void {
+  const path: Array<[Element, number]> = []
+  for (let x = el; x.parentElement; x = x.parentElement) path.push([x.parentElement, [...x.parentElement.children].indexOf(x)])
+  return () => {
+    const [box, at] = path.find(([p]) => p.isConnected) ?? []
+    const now = box?.children[at ?? 0] as HTMLElement | undefined
+    if (!now) return
+    const can = 'button,video,input'
+    const next = now.matches(can) ? now : (now.querySelector<HTMLElement>(can) ?? now)
+    if (next === now && !now.matches(can)) now.tabIndex = -1
+    next.focus({ preventScroll: true })
+  }
+}
+
+/**
+ * In the place of something of another site: its name, and a press that loads it. An address the agent wrote can carry
+ * what it knows to that site as soon as the browser asks for it, so nothing is asked before.
+ */
+export function Held({ url, name, children }: { url: string; name: string; children?: ComponentChildren }): VNode {
+  const { w } = useKit()
+  const gate = useContext(Gate)
+  const site = siteOf(url)
+  const label = `${fill(w.loadFrom, { site })}${name ? `: ${name}` : ''}`
+  return (
+    <button
+      type="button"
+      class="c-held"
+      part="component-held"
+      aria-label={label}
+      title={label}
+      onClick={(e) => {
+        const follow = successor(e.currentTarget)
+        gate.allow(url)
+        requestAnimationFrame(follow)
+      }}
+    >
+      <Ic d="out" size={18} />
+      <span>{site}</span>
+      <b>{w.load}</b>
+      {children}
+    </button>
+  )
+}
+
+/** A picture; one that cannot be loaded says what it was, one of another site waits (`Held`). */
 export function Photo({ src, alt, class: cls = '' }: { src: string; alt: string; class?: string }): VNode {
   const { w } = useKit()
+  const may = useMay()
   const [gone, setGone] = useState(false)
+  if (!may(src)) return <Held url={src} name={alt} />
   if (gone) return <span class={`c-gone ${cls}`}>{alt ? fill(w.noPicture, { name: alt }) : null}</span>
   return <img class={`c-img ${cls}`} src={src} alt={alt} loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setGone(true)} />
 }

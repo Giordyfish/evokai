@@ -3,7 +3,7 @@ import { fromHistory, fromStored, initialState, reduce, type ChatMessage, type S
 
 const chart = { type: 'donut', title: 'Q', subtitle: '', unit: 'count', points: [{ label: 'A', value: 3 }, { label: 'B', value: 1 }] }
 
-const part = { type: 'component', id: 'cmp_1', component: 'steps', props: { steps: [{ label: 'Asked', state: 'done' }] }, text: '1. Asked (done)' }
+const part = { type: 'component', id: 'cmp_1', component: 'steps', props: { steps: [{ label: 'Asked', state: 'done' }] }, text: '1. Asked (done)', load: ['https://files.app.example/a.jpg'] }
 
 /** A turn as it streamed: text, a tool, more text and a chart, a citation, a component, a last sentence. */
 const live: EvokaiEvent[] = [
@@ -125,7 +125,7 @@ describe('ordered parts', () => {
       .filter((m) => m.id !== 'u1')
       .map((m) => ({ role: m.role, text: m.text, events: m.events as unknown as Record<string, unknown>[], content: [] }))
     const msgs = fromHistory([{ role: 'user', text: 'Go', events: [], content: [] }, ...history])
-    expect(msgs[1]!.parts.map((p) => p.kind)).toEqual(['text', 'tool', 'text', 'chart', 'text'])
+    expect(msgs[1]!.parts.map((p) => p.kind)).toEqual(['text', 'tool', 'text', 'chart', 'component', 'text'])
   })
 })
 

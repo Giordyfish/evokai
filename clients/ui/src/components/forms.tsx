@@ -126,12 +126,13 @@ function Picking({ p, type, start }: { p: { label: string; options: Choice[]; su
   const { w } = useKit()
   const a = useAnswer()
   const id = useId()
-  const [v, setV] = useState(() => start.filter((x) => p.options.some((o) => o.label === x)))
+  const [first] = useState(() => start.filter((x) => p.options.some((o) => o.label === x)))
+  const [v, setV] = useState(first)
   if (a.done) return <Closed title={p.label} sent={a.sent} />
   // In the order of the options, not of the presses.
   const answer = p.options.filter((o) => v.includes(o.label)).map((o) => o.label)
   return (
-    <Sending label={p.label} submit={p.submit ?? w.send} busy={a.busy || !v.length} onSend={() => void a.send(said(p.label, answer.join(', ')))}>
+    <Sending label={p.label} submit={p.submit ?? w.send} busy={a.busy || !(v.length || first.length)} onSend={() => void a.send(said(p.label, answer.join(', ') || w.emptied))}>
       <fieldset>
         <legend>{p.label}</legend>
         <Options items={p.options} value={v} onValue={setV} type={type} name={id} />

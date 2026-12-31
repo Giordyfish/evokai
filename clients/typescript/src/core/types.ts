@@ -239,6 +239,11 @@ export interface ComponentEvent extends EventMeta {
   component: string
   props: Record<string, unknown>
   text: string
+  /**
+   * The addresses in `props` that a page may load by itself (a picture, a film): of the application's own domains. Any
+   * other address waits for the person's press, whoever draws the component: loading it can carry data out.
+   */
+  load?: string[]
 }
 /** The agent gives the person a file it made (`MadeFile`): show it with a download button. Kept in history like `chart`. */
 export interface FileEvent extends EventMeta { type: 'file'; file: MadeFile }
@@ -269,6 +274,8 @@ export interface ToolPart {
   args?: Record<string, unknown>
   result?: unknown
   error?: string
+  /** `component_<name>`: the addresses in `result` the page may load by itself (`ComponentEvent.load`). */
+  load?: string[]
 }
 export interface ClientToolEvent extends EventMeta {
   type: 'client_tool'

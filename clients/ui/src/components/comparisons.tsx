@@ -2,7 +2,7 @@
 import { useId, useMemo, useState } from 'preact/hooks'
 
 import type { Drawings } from './index'
-import { Actions, Card, fill, Ic, pct, Photo, said, Sideways, useAnswer, useKit, useMore, type Action } from './kit'
+import { Actions, Card, fill, Ic, pct, Photo, said, Sent, Sideways, useAnswer, useKit, useMay, useMore, type Action } from './kit'
 
 function Comparison({ p }: { p: { title?: string; subtitle?: string; columns: string[]; rows: Array<{ label: string; values: string[]; best?: string | null }> } }) {
   const { w } = useKit()
@@ -55,6 +55,7 @@ function Comparison({ p }: { p: { title?: string; subtitle?: string; columns: st
 
 function BeforeAfter({ p }: { p: { title?: string; changes?: Array<{ label: string; before: string; after: string }>; before_image?: string; after_image?: string; alt?: string; actions?: Action[] } }) {
   const { w } = useKit()
+  const may = useMay()
   const [x, setX] = useState(50)
   return (
     <Card title={p.title}>
@@ -76,7 +77,21 @@ function BeforeAfter({ p }: { p: { title?: string; changes?: Array<{ label: stri
           ))}
         </ul>
       ) : null}
-      {p.before_image && p.after_image ? (
+      {p.before_image && p.after_image && !(may(p.before_image) && may(p.after_image)) ? (
+        <div class="c-pair">
+          {[
+            [p.before_image, w.before],
+            [p.after_image, w.after],
+          ].map(([src, name]) => (
+            <figure key={name}>
+              <div class="c-shot">
+                <Photo src={src as string} alt={`${name}${p.alt ? `: ${p.alt}` : ''}`} />
+              </div>
+              <figcaption class="c-s">{name}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : p.before_image && p.after_image ? (
         <div>
           <div class="c-ba" style={{ '--x': `${x}%` }}>
             <div>
@@ -223,9 +238,13 @@ function Rating({ p }: { p: { title?: string; average?: number; count?: number; 
           </div>
         </form>
       ) : p.ask ? (
-        <p class="c-s" role="status">
-          {p.ask} {a.sent ? w.sent : w.closed}
-        </p>
+        a.sent ? (
+          <Sent of={p.ask} />
+        ) : (
+          <p class="c-s" role="status">
+            {p.ask} {w.closed}
+          </p>
+        )
       ) : null}
     </Card>
   )

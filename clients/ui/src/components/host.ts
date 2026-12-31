@@ -8,6 +8,8 @@ export interface Shown {
   component: string
   props: Record<string, unknown>
   text?: string | undefined
+  /** The addresses the service says a page may load by itself. */
+  load?: string[] | undefined
 }
 
 export interface ComponentHost {
@@ -28,6 +30,31 @@ export interface ComponentHost {
 export const Host = createContext<ComponentHost>({ send: async () => false, busy: false, closed: true, files: null, dense: false })
 
 export const useHost = (): ComponentHost => useContext(Host)
+
+/** Which pictures, films and recordings load by themselves. The others wait for the person's press. */
+export interface MediaGate {
+  may: (url: string) => boolean
+  allow: (url: string) => void
+}
+
+/** The page's own site: nothing is told to anybody else. */
+export function ownSite(url: string): boolean {
+  try {
+    return new URL(url, document.baseURI).origin === location.origin
+  } catch {
+    return false
+  }
+}
+
+export const siteOf = (url: string): string => {
+  try {
+    return new URL(url, document.baseURI).hostname
+  } catch {
+    return ''
+  }
+}
+
+export const Gate = createContext<MediaGate>({ may: ownSite, allow: () => undefined })
 
 /** Inside another component: the frame is the outer one's. */
 export const Inside = createContext(false)

@@ -411,7 +411,7 @@ function Parts({
     return <Trace key={i} steps={heads.map((j) => step(m.parts[j] as Extract<Part, { kind: 'tool' | 'navigate' }>, j))} working={working} />
   }
   const host: ComponentHost = {
-    send: (text, files) => p.c.send(text, false, files),
+    send: (text, files) => p.c.send(text, false, files, true),
     busy: p.busy,
     closed: !!p.next,
     next: p.next?.parts.map((x) => (x.kind === 'text' ? x.text : '')).join(''),
@@ -462,7 +462,7 @@ export function VisualPart({ p, c, st, busy }: { p: Part; c: Controller; st: Con
   if (p.kind === 'diagram') return <DiagramView diagram={p.diagram} />
   if (p.kind !== 'component') return null
   return (
-    <Host.Provider value={{ send: (text, files) => c.send(text, false, files), busy, closed: false, files: st.files, dense: true }}>
+    <Host.Provider value={{ send: (text, files) => c.send(text, false, files, true), busy, closed: false, files: st.files, dense: true }}>
       <ComponentView part={p} callId={p.id} />
     </Host.Provider>
   )
@@ -1293,7 +1293,7 @@ export function Panel(props: PanelProps): VNode {
                           </div>
                         ) : null}
                         {st.suggestions.map((q) => (
-                          <button key={q} type="button" class="starter" part="starter" onClick={() => void c.send(q)}>
+                          <button key={q} type="button" class="starter" part="starter" onClick={() => void c.send(q, false, [], true)}>
                             {q}
                           </button>
                         ))}
@@ -1359,7 +1359,7 @@ export function Panel(props: PanelProps): VNode {
                     {ss.followUps?.items.length && !busy && !editing && last?.role === 'assistant' ? (
                       <div class="after" part="follow-ups" role="group" aria-label={s.followUps} aria-live="off">
                         {ss.followUps.items.map((q) => (
-                          <button key={q} type="button" class="starter" part="follow-up" onClick={() => void c.send(q)}>
+                          <button key={q} type="button" class="starter" part="follow-up" onClick={() => void c.send(q, false, [], true)}>
                             {q}
                           </button>
                         ))}

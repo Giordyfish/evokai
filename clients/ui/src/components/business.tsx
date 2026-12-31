@@ -4,7 +4,7 @@ import { useId, useState } from 'preact/hooks'
 import type { Drawings } from './index'
 import { day } from './format'
 import { Chips } from './fields'
-import { Actions, Avatar, Badge, Card, Closed, Facts, fill, Ic, Photo, said, useAnswer, useHost, useKit, useMore, type Action, type Fact, type Status } from './kit'
+import { Actions, Avatar, Badge, Card, Closed, Facts, fill, Ic, Photo, said, useAnswer, useChoice, useHost, useKit, useMore, type Action, type Fact, type Status } from './kit'
 import { StepList, type Step } from './steps'
 
 interface Line {
@@ -236,6 +236,7 @@ interface Due {
 function DueDates({ p }: { p: { title?: string; currency: string; groups: Array<{ when: 'overdue' | 'week' | 'later'; total: number; items: Due[] }> } }) {
   const { w, f } = useKit()
   const h = useHost()
+  const choice = useChoice()
   const money = (v: number) => f.num(v, p.currency, true)
   return (
     <Card title={p.title}>
@@ -263,7 +264,7 @@ function DueDates({ p }: { p: { title?: string; currency: string; groups: Array<
                       <span class="c-s c-num">{x.detail ? `${x.detail}, ${money(x.amount)}` : money(x.amount)}</span>
                     </span>
                     {x.action ? (
-                      <button type="button" class="c-btn" disabled={h.busy} aria-label={`${x.action}: ${x.title}`} onClick={() => void h.send(said(x.action as string, [x.title, x.detail, f.short(x.date), money(x.amount)].filter(Boolean).join(', ')))}>
+                      <button type="button" class="c-btn" {...choice} aria-label={`${x.action}: ${x.title}`} onClick={() => void h.send(said(x.action as string, [x.title, x.detail, f.short(x.date), money(x.amount)].filter(Boolean).join(', ')))}>
                         {x.action}
                       </button>
                     ) : null}

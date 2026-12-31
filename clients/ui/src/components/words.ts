@@ -13,7 +13,7 @@ export interface ComponentWords {
   /** What asked the person something: they answered it, or the conversation went on. */
   sent: string
   closed: string
-  /** A wait: the agent is answering. */
+  /** «2 of 5». */
   of: string
   /** Table. */
   scroll: string
@@ -23,6 +23,8 @@ export interface ComponentWords {
   optional: string
   choose: string
   required: string
+  /** In the message: what was there and the person took away. */
+  emptied: string
   badEmail: string
   badUrl: string
   badNumber: string
@@ -48,6 +50,9 @@ export interface ComponentWords {
   transcript: string
   noVideo: string
   noAudio: string
+  /** One of another site, before the person asks for it. */
+  load: string
+  loadFrom: string
   /** Figures. */
   better: string
   worse: string
@@ -128,6 +133,7 @@ const en: ComponentWords = {
   optional: 'optional',
   choose: 'Choose',
   required: 'This is needed.',
+  emptied: 'left empty',
   badEmail: 'Write a whole e-mail address.',
   badUrl: 'Write a whole web address, starting with https://.',
   badNumber: 'Write a number.',
@@ -151,6 +157,8 @@ const en: ComponentWords = {
   transcript: 'Transcript',
   noVideo: 'The video cannot be played.',
   noAudio: 'The recording cannot be played.',
+  load: 'Load',
+  loadFrom: 'Load from {site}',
   better: 'better',
   worse: 'worse',
   reached: 'Reached',
@@ -226,6 +234,7 @@ const it: ComponentWords = {
   optional: 'facoltativo',
   choose: 'Scegli',
   required: 'Questo dato serve.',
+  emptied: 'lasciato vuoto',
   badEmail: 'Scrivi un indirizzo e-mail completo.',
   badUrl: 'Scrivi un indirizzo web completo, che inizia con https://.',
   badNumber: 'Scrivi un numero.',
@@ -249,6 +258,8 @@ const it: ComponentWords = {
   transcript: 'Trascrizione',
   noVideo: 'Il video non si può riprodurre.',
   noAudio: 'La registrazione non si può riprodurre.',
+  load: 'Carica',
+  loadFrom: 'Carica da {site}',
   better: 'meglio',
   worse: 'peggio',
   reached: 'Raggiunto',

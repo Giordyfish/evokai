@@ -59,6 +59,8 @@ def test_a_value_is_given_as_its_field_takes_it(name: str, given: Any, kept: Any
 @pytest.mark.parametrize(
     ("name", "given", "why"),
     [
+        ("people", 10**400, "give a number"),
+        ("people", "9" * 400, "give a number"),
         ("company", {"a": 1}, "a text"),
         ("email", "ada at example", "e-mail"),
         ("people", "many", "a number"),

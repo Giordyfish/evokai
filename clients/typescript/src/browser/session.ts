@@ -124,6 +124,11 @@ export interface ChatInput {
   /** Show the text as an answer to a question (chips). */
   answer?: boolean
   /**
+   * The text comes from something the person pressed or filled in (a component, a suggestion): the agent chose its words,
+   * so it never answers a confirmation, in voice mode either, where a spoken «yes» does.
+   */
+  pressed?: boolean
+  /**
    * Rewrite the last question with `text`: it and everything after it are replaced (see `EvokaiSession.rewrite`). With
    * external storage, `onMessages` gets `done.replacedFrom`: drop your history from that index before appending.
    */
@@ -446,6 +451,7 @@ export class EvokaiSession {
       // The service runs its own copy of the question again.
     } else if (input.confirm) body.confirm = input.confirm
     else if (text !== undefined) body.text = text
+    if (input.pressed && body.text !== undefined) body.pressed = true
     if (page) body.page = page
     const form = this.formState()
     if (form) body.form = form
@@ -796,7 +802,7 @@ export class EvokaiSession {
     else if (e.type === 'client_tool') this.render({ name: e.name, status: e.wait ? 'start' : 'done', callId: e.callId, args: e.args })
     else if (e.type === 'chart') this.render({ name: 'ui_chart', status: 'done', result: e.chart })
     else if (e.type === 'diagram') this.render({ name: 'ui_diagram', status: 'done', result: e.diagram })
-    else if (e.type === 'component') this.render({ name: `component_${e.component}`, status: 'done', callId: e.id, result: e.props })
+    else if (e.type === 'component') this.render({ name: `component_${e.component}`, status: 'done', callId: e.id, result: e.props, ...(e.load ? { load: e.load } : {}) })
   }
 
   /** Answer a waiting client tool call yourself (when you listen to `client_tool` events instead of `handleTool`). */

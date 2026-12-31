@@ -63,7 +63,8 @@ def _number(v: Any) -> Any:
         if not re.fullmatch(r"-?\d+(?:\.\d+)?", s):
             raise ValueError("write the number without separators, sign or unit, like 1234.5")
         v = float(s)
-    if not isinstance(v, (int, float)) or not math.isfinite(v) or abs(v) > 1e15:
+    # The size first: an integer too large for a float has no other test.
+    if not isinstance(v, (int, float)) or not abs(v) <= 1e15 or not math.isfinite(v):
         raise ValueError("a finite number is needed")
     return int(v) if float(v).is_integer() else float(v)
 

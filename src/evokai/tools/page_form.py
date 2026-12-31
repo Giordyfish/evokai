@@ -169,7 +169,7 @@ def _option(v: Any, f: FormField) -> str:
 def _number(v: Any, f: FormField) -> float | int:
     try:
         n = float(v) if not isinstance(v, bool) else math.nan
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = math.nan
     if not math.isfinite(n):
         raise Rejected("give a number")

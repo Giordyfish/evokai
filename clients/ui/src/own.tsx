@@ -22,6 +22,6 @@ export function OwnPart({ render, part, children }: { render: ToolRenderer; part
     }
     // The part is a new object on every render: its fields say whether it changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [render, part.name, part.status, part.callId, part.args, part.result, part.error])
+  }, [render, part.name, part.status, part.callId, part.args, part.result, part.error, part.load])
   return el ? <Own el={el} /> : children
 }

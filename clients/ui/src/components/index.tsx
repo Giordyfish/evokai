@@ -11,7 +11,7 @@ import type { Chart } from '@evokai/evokai-client/browser'
 import { useUi } from '../context'
 import { OwnPart } from '../own'
 import { ChartView } from '../visuals'
-import { Inside, type Shown } from './host'
+import { Gate, Inside, ownSite, siteOf, type MediaGate, type Shown } from './host'
 
 // Each component reads the shape the service checked: the props' types are the drawings' own.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -100,15 +100,30 @@ class Safe extends Base<{ instead: VNode; children: ComponentChildren }, { faile
   }
 }
 
+/** What the parts of one component may load: the service's list, and the sites the person said yes to. */
+function Gated({ load, children }: { load: string[] | undefined; children: VNode }): VNode {
+  const [sites, setSites] = useState<string[]>([])
+  const gate = useMemo<MediaGate>(
+    () => ({
+      may: (url) => ownSite(url) || !!load?.includes(url) || sites.includes(siteOf(url)),
+      allow: (url) => setSites((x) => [...x, siteOf(url)]),
+    }),
+    [load, sites],
+  )
+  return <Gate.Provider value={gate}>{children}</Gate.Provider>
+}
+
 /** One component of an answer, or one inside another. */
 export function ComponentView({ part, callId }: { part: Shown; callId?: string | undefined }): VNode {
   const { toolRenderer } = useUi()
   const name = part.component
   const own = toolRenderer?.(`component_${name}`)
-  const view = <Drawn key={name} part={part} />
+  const inside = useContext(Inside)
+  const drawn = <Drawn key={name} part={part} />
+  const view = inside ? drawn : <Gated load={part.load}>{drawn}</Gated>
   if (!own) return view
   return (
-    <OwnPart render={own} part={{ name: `component_${name}`, status: 'done', ...(callId ? { callId } : {}), result: part.props }}>
+    <OwnPart render={own} part={{ name: `component_${name}`, status: 'done', ...(callId ? { callId } : {}), result: part.props, ...(part.load ? { load: part.load } : {}) }}>
       {view}
     </OwnPart>
   )

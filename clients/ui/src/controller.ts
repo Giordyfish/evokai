@@ -322,11 +322,14 @@ export class Controller {
     }
   }
 
-  /** Send a message. Resolves false when the service refused it or could not be reached (not when stopped). */
-  async send(text: string, answer = false, files: File[] = []): Promise<boolean> {
+  /**
+   * Send a message. Resolves false when the service refused it or could not be reached (not when stopped). `pressed`: it
+   * comes from a component or a suggestion, so the service never takes it for a yes to a confirmation.
+   */
+  async send(text: string, answer = false, files: File[] = [], pressed = false): Promise<boolean> {
     const t = text.trim()
     if (!t) return false
-    const done = await this.session.chat({ text: t, mode: this.st.voiceOn ? 'voice' : 'text', ...(answer ? { answer } : {}), ...(files.length ? { files } : {}) })
+    const done = await this.session.chat({ text: t, mode: this.st.voiceOn ? 'voice' : 'text', ...(answer ? { answer } : {}), ...(pressed ? { pressed } : {}), ...(files.length ? { files } : {}) })
     return done !== null || !this.session.state.error
   }
 

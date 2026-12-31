@@ -38,7 +38,7 @@ def _finite(v: Any) -> float | int | None:
         return None
     try:
         n = float(v.replace(",", ".")) if isinstance(v, str) else float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(n):
         return None

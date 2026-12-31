@@ -203,7 +203,88 @@ describe('what the person answers', () => {
     const { $, root } = await shown([event(sample('button'), { actions: [{ label: 'Go', url: 'javascript:alert(1)' }] })])
     await until(() => $('[data-component=button]'))
     expect(root.querySelector('[data-component=button] a')).toBeNull()
-    expect(button(root, 'Go')).toBeTruthy()
+    // Nor a button that would write «Go» as the person.
+    expect(button(root, 'Go')).toBeUndefined()
+  })
+
+  it('a message sent from a component says so: it never answers a confirmation', async () => {
+    const { $, root, calls, el } = await shown([event(sample('button'), { actions: [{ label: 'Yes' }] })])
+    await until(() => button(root, 'Yes'))
+    button(root, 'Yes')!.click()
+    const chats = () => calls.filter((c) => c.url.endsWith('/v1/session/chat')).map((c) => c.body as { text: string; pressed?: boolean })
+    await until(() => chats().length === 2)
+    expect(chats()[1]).toMatchObject({ text: 'Yes', pressed: true })
+    await until(() => !$('.composer')?.hasAttribute('data-busy'))
+    await el.send('Yes')
+    expect(chats()[2]).not.toHaveProperty('pressed')
+  })
+
+  it('what was proposed and taken away is said', async () => {
+    const fields = [
+      { name: 'news', label: 'Newsletter', type: 'checkbox', value: true },
+      { name: 'lunch', label: 'Lunch', type: 'checkbox' },
+      { name: 'phone', label: 'Phone', type: 'tel', value: '555 0100' },
+      { name: 'topics', label: 'Topics', type: 'choices', options: ['Bowls', 'Plates'], value: ['Bowls'] },
+      { name: 'notes', label: 'Notes', type: 'long_text' },
+    ]
+    const { $, root, messages } = await shown([event(sample('form'), { title: 'Contact', fields })])
+    await until(() => $('[data-component=form]'))
+    $<HTMLInputElement>('[data-field=news] input')!.click()
+    $<HTMLInputElement>('[data-field=topics] input')!.click()
+    type($<HTMLInputElement>('[data-field=phone] input')!, '')
+    await tick()
+    sendForm(root)
+    await until(() => messages().length === 2)
+    expect(messages()[1]).toBe('Contact\nNewsletter: no\nPhone: left empty\nTopics: left empty')
+    document.body.replaceChildren()
+    const m = await shown([event(sample('multiple_choice'), { label: 'Which?', options: [{ label: 'A' }, { label: 'B' }], values: ['A'] })])
+    await until(() => m.$('[data-component=multiple_choice]'))
+    m.$<HTMLInputElement>('.c-opt input')!.click()
+    await tick()
+    sendForm(m.root)
+    await until(() => m.messages().length === 2)
+    expect(m.messages()[1]).toBe('Which? left empty')
+  })
+
+  it.each([
+    ['form', '.c-closed'],
+    ['checklist', '[role=status][tabindex]'],
+    ['kanban', '[role=status][tabindex]'],
+    ['rating', '[role=status][tabindex]'],
+  ])('the keyboard stays where the person was after sending a %s', async (name, box) => {
+    const { $, $$, root, messages } = await shown([event(sample(name))])
+    await until(() => $(`[data-component=${name}]`))
+    if (name === 'form') type($<HTMLInputElement>('[data-field=email] input')!, `irene${String.fromCharCode(64)}studio.example`)
+    if (name === 'form') type($<HTMLInputElement>('[data-field=day] input')!, '1/11/2027')
+    if (name === 'checklist') $$<HTMLInputElement>('.c-opt input')[2]!.click()
+    if (name === 'rating') $$<HTMLInputElement>('.c-stars input')[3]!.click()
+    if (name === 'kanban') {
+      const s = $<HTMLSelectElement>('[data-card="0"] select')!
+      s.value = '2'
+      s.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    await tick()
+    if (name === 'form') sendForm(root)
+    else if (name === 'rating') $('.c-vote')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    else button(root, name === 'kanban' ? 'Save' : 'Save the list')!.click()
+    await until(() => messages().length === 2)
+    await until(() => root.activeElement?.matches(box))
+    expect(root.activeElement!.textContent).toContain('Sent')
+  })
+
+  it('the buttons of an old answer no longer speak; its links and copies stay', async () => {
+    const { $, root, messages, el } = await shown([event(sample('card')), event(sample('due_dates'))])
+    await until(() => $('[data-component=card]') && $('[data-component=due_dates]'))
+    const spoken = () => [button(root, 'Tell me why it is late')!, ...root.querySelectorAll<HTMLButtonElement>('[data-component=due_dates] .c-btn')]
+    expect(spoken().length).toBeGreaterThan(1)
+    expect(spoken().some((b) => b.disabled)).toBe(false)
+    await el.send('Something else')
+    await until(() => spoken().every((b) => b.disabled))
+    spoken()[0]!.click()
+    await tick()
+    expect(messages()).toHaveLength(2)
+    expect(button(root, 'Copy the number')!.disabled).toBe(false)
+    expect($('[data-component=card] a')!.getAttribute('href')).toBe('/orders/2048')
   })
 
   it('cards moved on a kanban are sent together, and can be put back', async () => {
@@ -291,6 +372,50 @@ describe('what the person answers', () => {
     await el.send('Never mind')
     await until(() => $('.c-closed'))
     expect($('.c-closed')!.textContent).toContain('No longer open')
+  })
+})
+
+describe('pictures, films and recordings of another site', () => {
+  const far = 'https://else.example/x?q=42'
+  const near = 'https://files.app.example/a.jpg'
+  const loads = (root: ShadowRoot) => [...root.querySelectorAll('img,video,audio')].flatMap((x) => [x.getAttribute('src'), x.getAttribute('poster')]).filter(Boolean)
+
+  it.each([
+    ['image', { url: far, alt: 'A plate' }],
+    ['gallery', { images: [{ url: far, alt: 'A plate' }, { url: far, alt: 'A bowl' }] }],
+    ['video', { url: far, title: 'The kiln', poster: far }],
+    ['audio', { url: far, title: 'The call' }],
+    ['card', { title: 'A', image: far }],
+    ['carousel', { items: [{ title: 'A', image: far }, { title: 'B', image: far }] }],
+    ['product', { name: 'Bowl', image: far }],
+    ['order', { number: 'OR-1', images: [far] }],
+    ['before_after', { before_image: far, after_image: far }],
+    ['box', { title: 'B', children: [{ component: 'image', props: { url: far, alt: 'A plate' } }] }],
+  ])('%s waits for the person', async (name, props) => {
+    const { $, root } = await shown([event({ type: 'component', component: name, props, text: 'x' })])
+    await until(() => $('.c-held'))
+    expect(loads(root)).toEqual([])
+    expect(root.innerHTML).not.toContain('q=42')
+    const box = $<HTMLButtonElement>('.c-held')!
+    expect(box.getAttribute('aria-label')).toContain('Load from else.example')
+    expect(root.querySelector('button button, a button')).toBeNull()
+    box.click()
+    await until(() => loads(root).includes(far))
+    // The others of the same site come with it, and the keyboard is on what took the place of the box.
+    expect($('.c-held')).toBeNull()
+    // (jsdom does not give the focus to a film, a browser does).
+    if (name !== 'video') await until(() => root.activeElement?.closest('[data-component]'))
+  })
+
+  it('what the service says is the application’s, and what is on the page’s own site, loads at once', async () => {
+    const a = await shown([event({ type: 'component', component: 'gallery', props: { images: [{ url: near, alt: 'a' }, { url: '/b.jpg', alt: 'b' }, { url: far, alt: 'c' }] }, text: 'x' }, {}), { ...event({ type: 'component', component: 'video', props: { url: near, title: 'v', poster: far }, text: 'x' }), load: [near] } as never])
+    await until(() => a.$('video'))
+    // A list of its own for each component: without it nothing of another site loads.
+    expect(loads(a.root)).toEqual(['/b.jpg', near])
+    document.body.replaceChildren()
+    const b = await shown([{ ...event({ type: 'component', component: 'box', props: { title: 'x', children: [{ component: 'image', props: { url: near, alt: 'a' } }] }, text: 'x' }), load: [near] } as never], { lang: 'it' })
+    await until(() => b.$('img'))
+    expect(loads(b.root)).toEqual([near])
   })
 })
 

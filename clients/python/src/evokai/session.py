@@ -86,6 +86,7 @@ def chat_body(
     rewrite: bool | str = False,
     attachments: Sequence[AttachmentInput] | None = None,
     form: Mapping[str, Any] | None = None,
+    pressed: bool = False,
 ) -> dict[str, Any]:
     """The body of ``POST /v1/session/chat``.
 
@@ -93,6 +94,7 @@ def chat_body(
     edited (its id; the service refuses it when it is no longer the last question).
     ``attachments``: files for the model (``docs/attachments.md``), sent as base64.
     ``form``: the form open on the page (``{id, title, fields}``, ``docs/client-tools.md``).
+    ``pressed``: the text comes from a component or a suggestion: it never answers a confirmation.
 
     Returns:
         The JSON body.
@@ -107,6 +109,8 @@ def chat_body(
         out["page"] = p.model_dump(mode="json", exclude_none=True)
     if form is not None:
         out["form"] = dict(form)
+    if pressed and confirm is None:
+        out["pressed"] = True
     if history is not None:
         out["history"] = [calls.body(HistoryMessage, m) for m in history]
     if end_of_speech_at is not None:
@@ -574,6 +578,7 @@ class EvokaiSession(_SessionBase):
         end_of_speech_at: float | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         form: Mapping[str, Any] | None = None,
+        pressed: bool = False,
     ) -> ChatStream:
         """Send a message and stream the turn.
 
@@ -589,6 +594,9 @@ class EvokaiSession(_SessionBase):
                 in: ``{id, title, fields: [{name, label, type, value, write, ...}]}``. Answer its
                 ``client_tool`` event ``ui_form`` (``on_tool("ui_form", fn)``) with
                 ``{written, kept, values}``.
+            pressed: The text comes from something the person pressed or filled in (a component, a
+                suggestion), not from their own words: it never answers a confirmation, with
+                ``mode="voice"`` either.
 
         Returns:
             The stream of the turn's events (iterate it, or use it in a ``with`` block).
@@ -601,6 +609,7 @@ class EvokaiSession(_SessionBase):
             end_of_speech_at=end_of_speech_at,
             attachments=attachments,
             form=form,
+            pressed=pressed,
         )
         return ChatStream(self, body)
 
