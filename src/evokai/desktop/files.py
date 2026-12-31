@@ -95,6 +95,8 @@ class Checker:
     decided: dict[str, frozenset[str]] = field(default_factory=dict)
     """What the person said of the files a conversation repeats at every message, by digest: the
     values that go in clear. Empty for a file sent alone: each time it is asked about."""
+    hid: bool = False
+    """Something was hidden in a file that goes."""
     repeats: bool = False
     """Whether the files are inside a message, and come again with the next ones."""
 
@@ -194,6 +196,7 @@ class Checker:
             it.why = f"unwritable_{e}"
             return it.file if await self._unread(it, items) else None
         self.remember(masker.values)
+        self.hid = True
         named = new[-1] + dot + end if dot else new[-1]
         return dataclasses.replace(it.file, data=done.data, name=named)
 

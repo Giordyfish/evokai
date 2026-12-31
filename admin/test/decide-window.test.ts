@@ -48,6 +48,22 @@ describe('the window that asks', () => {
     expect(rows).toEqual([['a', '→', '[EMAIL_····]'], ['b', '→', '[SECRET_····]'], ['and 2 more']])
   })
 
+  it('names the file, and says what of it goes as it is', () => {
+    const file = { ...hiding, file: 'offer.docx', more: 0 }
+    const read = open(file, '#it')
+    expect(read).toMatchObject({ title: 'Nascondo questi 2 dati in «offer.docx»?', line: 'Se non rispondi, parte nascosto.' })
+    expect(read.made.where!.textContent).toBe('Il tuo file per Claude Code')
+    expect(read.made.note!.hidden).toBe(true)
+    const some = open({ ...file, otherwise: 'stop', unread: { image: 2, file: 1 } }, '#it')
+    expect(some.made.note!.textContent).toContain('2 immagini e un file allegato')
+    expect(some.line).toBe('Se non rispondi, il file non parte.')
+    const none = open({ control: 'input.unread', file: 'a.png', unread: { picture: 1 } })
+    expect(none).toMatchObject({ title: 'Evokai cannot read «a.png»', hide: null, send: 'Send in clear', stop: 'Cancel' })
+    expect(none.made.note!.textContent).toBe('If you send it, the AI gets it as it is.')
+    const stuck = open({ control: 'input.unread', items: hiding.items, file: 'a.pdf', unread: { unwritable_layout: 1 } })
+    expect(stuck.title).toBe('Evokai cannot hide the data in «a.pdf»')
+  })
+
   it('tells what the tool added from what the person wrote', () => {
     const [a, b] = hiding.items
     const mixed = open({ ...hiding, more: 0, items: [a, { ...b, added: true }] }, '#it')

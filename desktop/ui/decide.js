@@ -3,6 +3,27 @@
 const TEXT = {
   en: {
     where: 'Your message for {tool}',
+    file: {
+      where: 'Your file for {tool}',
+      hiding: ['Shall I hide this in «{file}»?', 'Shall I hide these {n} in «{file}»?'],
+      wrote: 'In the file',
+      unread: 'Evokai cannot read «{file}»',
+      some: 'Evokai cannot read all of «{file}»',
+      unwritable: 'Evokai cannot hide the data in «{file}»',
+      sends: 'If you send it, the AI gets it as it is.',
+      only: 'It holds {parts}: the AI gets them as they are.',
+      parts: 'It also holds {parts} that Evokai cannot read: the AI gets them as they are.',
+      stop: 'If you do not answer, the file does not go.',
+      hide: 'If you do not answer, it goes hidden.',
+      waits: 'The file waits for your answer.',
+    },
+    kinds: {
+      image: ['a picture', '{n} pictures'],
+      page: ['a scanned page', '{n} scanned pages'],
+      media: ['a recording', '{n} recordings'],
+      file: ['an attached file', '{n} attached files'],
+    },
+    and: ' and ',
     'input.secrets': ['There is a secret here', 'There are {n} secrets here'],
     'pii.model': ['There is personal data here', 'There are {n} pieces of personal data here'],
     'input.unread': ['This message holds an image or a file Evokai cannot read'],
@@ -36,6 +57,27 @@ const TEXT = {
   },
   it: {
     where: 'Il tuo messaggio per {tool}',
+    file: {
+      where: 'Il tuo file per {tool}',
+      hiding: ['Nascondo questo dato in «{file}»?', 'Nascondo questi {n} dati in «{file}»?'],
+      wrote: 'Nel file',
+      unread: 'Evokai non sa leggere «{file}»',
+      some: 'Evokai non sa leggere tutto «{file}»',
+      unwritable: 'Evokai non riesce a nascondere i dati in «{file}»',
+      sends: 'Se lo invii, l\'IA lo riceve così com\'è.',
+      only: 'Contiene {parts}: l\'IA riceve tutto questo così com\'è.',
+      parts: 'Contiene anche {parts} che Evokai non sa leggere: l\'IA riceve tutto questo così com\'è.',
+      stop: 'Se non rispondi, il file non parte.',
+      hide: 'Se non rispondi, parte nascosto.',
+      waits: 'Il file aspetta la tua risposta.',
+    },
+    kinds: {
+      image: ['un\'immagine', '{n} immagini'],
+      page: ['una pagina scansionata', '{n} pagine scansionate'],
+      media: ['una registrazione', '{n} registrazioni'],
+      file: ['un file allegato', '{n} file allegati'],
+    },
+    and: ' e ',
     'input.secrets': ['Qui c\'è un segreto', 'Qui ci sono {n} segreti'],
     'pii.model': ['Qui c\'è un dato personale', 'Qui ci sono {n} dati personali'],
     'input.unread': ['Questo messaggio ha un\'immagine o un file che Evokai non sa leggere'],
@@ -75,7 +117,13 @@ const say = TEXT[lang]
 const at = (id) => document.getElementById(id)
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k])
 const n = q.items.length + q.more
-const [one, many] = say[q.control]
+// A file: its own words, and what of it goes as it is because nobody could read it.
+const unread = Object.entries(q.unread ?? {})
+const parts = unread.filter(([kind]) => say.kinds[kind]).map(([kind, k]) => fill(say.kinds[kind][k > 1 ? 1 : 0], { n: k }))
+const listed = parts.length > 1 ? parts.slice(0, -1).join(', ') + say.and + parts.at(-1) : parts.join('')
+const asked = !q.file ? say[q.control] : q.control === 'hiding' ? say.file.hiding : [q.items.length ? say.file.unwritable : listed ? say.file.some : say.file.unread]
+const [one, many] = asked
+const note = !q.file ? '' : q.control === 'hiding' ? (listed ? fill(say.file.parts, { parts: listed }) : '') : listed && !q.items.length ? fill(say.file.only, { parts: listed }) : say.file.sends
 const [always, alwaysMany] = say.always
 const detail = q.control === 'input.size' ? Number(q.detail).toLocaleString(lang) : q.detail
 
@@ -84,9 +132,12 @@ const each = q.canHide && q.items.length > 1
 const clear = new Set()
 const root = document.documentElement
 root.lang = lang
-at('where').textContent = fill(say.where, { tool: q.tool })
-at('title').textContent = fill(n > 1 && many ? many : one, { n, detail, tool: q.tool })
-at('line').textContent = q.seconds ? (say.line[q.control] ?? say.line[q.otherwise] ?? say.line.stop) : say.line.waits
+at('where').textContent = fill(q.file ? say.file.where : say.where, { tool: q.tool })
+at('title').textContent = fill(n > 1 && many ? many : one, { n, detail, tool: q.tool, file: q.file })
+const line = q.file ? say.file : say.line
+at('note').textContent = note
+at('note').hidden = !note
+at('line').textContent = q.seconds ? (say.line[q.control] ?? line[q.otherwise] ?? line.stop) : line.waits
 at('alwaysText').textContent = n > 1 && alwaysMany ? alwaysMany : always
 at('lasting').hidden = !q.lasting
 at('hide').hidden = !q.canHide
@@ -111,7 +162,7 @@ const change = (it, i, cell, said) => {
     draw()
     at('hide').textContent = clear.size ? say.mixed : say.hide
     at('send').textContent = clear.size ? say.all : say.send
-    at('title').textContent = clear.size ? fill(say.some, { k: n - clear.size, n }) : fill(many, { n, detail, tool: q.tool })
+    at('title').textContent = clear.size ? fill(say.some, { k: n - clear.size, n }) : fill(many, { n, detail, tool: q.tool, file: q.file })
   })
   draw()
 }
@@ -136,7 +187,7 @@ q.items.forEach((it, i) => {
 })
 if (q.more) at('items').append(make('li', { textContent: fill(say.more, { n: q.more }), className: 'more' }))
 at('swap').hidden = !q.items.length
-at('wrote').textContent = added === 0 ? fill(say.added, { tool: q.tool }) : say.wrote
+at('wrote').textContent = added === 0 ? fill(say.added, { tool: q.tool }) : q.file ? say.file.wrote : say.wrote
 at('reads').textContent = q.canHide ? (each ? say.change : say.reads) : ''
 
 // The wizard: it moves, it stands still, or it is not there. It moves only where the computer lets things move.

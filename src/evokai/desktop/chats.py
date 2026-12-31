@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import copy
 import datetime as dt
 import functools
@@ -46,6 +47,7 @@ from evokai.gateway import (
     chat_formats,
     checks,
     force,
+    marks,
     masking,
     rules,
     typed,
@@ -132,6 +134,11 @@ _CONVERSATIONS = {
 """Where a chat app writes and reads again what the person typed."""
 
 
+_CLAUDE_TALK = re.compile(r"^/api/organizations/[^/]+/chat_conversations/([^/]+)/completion$")
+_talk: contextvars.ContextVar[str] = contextvars.ContextVar("evokai_talk", default="")
+"""The conversation of the message being read, where its address names it."""
+
+
 def conversation(host: str, path: str) -> bool:
     """Whether a path holds a person's conversations (titles, projects, what they saved).
 
@@ -163,6 +170,7 @@ _CHECK = {
 
 
 def _digest(text: str) -> str:
+    text = marks.without_note(text)
     return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
@@ -212,7 +220,7 @@ class Values(dict[str, str]):
         Returns:
             Their words, covered, in place of the request sent instead (else the text as it is).
         """
-        return unasked(text, self.unsent.get, escape=escape)
+        return unasked(marks.without_note(text), self.unsent.get, escape=escape)
 
     def wrote(self, text: str) -> str | None:
         """A message sent, when its conversation is opened again: what is hidden stays covered.
@@ -303,6 +311,10 @@ class OnePerson(ProxyService):
         """The names of the files the next requests send."""
         self.repeated: dict[str, frozenset[str]] = {}
         """What the person said of the files inside messages (``Checker.decided``)."""
+        self.hid_file = False
+        """A file went with something hidden, and the AI was not told yet."""
+        self.explained: dict[str, None] = {}
+        """The conversations whose AI knows what a placeholder is."""
         self.turns = Turns(self.values, self._shown)
         """The answers ChatGPT sends on its WebSocket."""
         self.reload: Callable[[], None] = lambda: None
@@ -561,6 +573,7 @@ class OnePerson(ProxyService):
         files = await checker.files(upload)
         if checker.events:
             self.gws._later(self.svc.guard.store_events(checker.events))
+        self.hid_file = self.hid_file or checker.hid
         if files is None:
             said = self.texts(who.gw).get("cancelled")
             return Decision(adapter.failed(req, said), adapter=adapter.name)
@@ -598,6 +611,8 @@ class OnePerson(ProxyService):
         return decision
 
     async def _message(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
+        named = _CLAUDE_TALK.match(req.path) if req.host == "claude.ai" else None
+        _talk.set(named[1] if named else "")
         decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
         if adapter.hides == chat_formats.CHATGPT and conversation(req.host, req.path):
@@ -634,7 +649,35 @@ class OnePerson(ProxyService):
         chat = checked.tool in typed.CHATS
         if masked is not None and masked.values and kind == wire.ANY and chat:
             self.values.sent(found.data["texts"])
-        return masked
+        return self._explained(kind, found, masked) if chat and not checked.block else masked
+
+    def _explained(
+        self, kind: str, found: Inspection, masked: masking.Masked | None
+    ) -> masking.Masked | None:
+        """Tell the AI of a chat what the placeholders are, once in each conversation.
+
+        Returns:
+            The masked request.
+        """
+        if found.count or not isinstance(found.data, dict):
+            return masked
+        files, talk = self.hid_file, _talk.get() or str(found.data.get("conversation_id") or "")
+        if not files and (masked is None or not masked.values):
+            return masked
+        if talk and talk in self.explained:
+            return masked
+        at = _message_of(kind, found.data, files=files)
+        if at is None:
+            return masked
+        holder, key = at
+        holder[key] = f"{holder[key]}\n\n{marks.NOTE}"
+        self.hid_file = False
+        if talk:
+            self.explained[talk] = None
+            while len(self.explained) > MAX_UNSENT:
+                del self.explained[next(iter(self.explained))]
+        body = json.dumps(found.data, ensure_ascii=False, separators=(",", ":")).encode()
+        return replace(masked, body=body) if masked else masking.Masked(body, {}, {})
 
     async def _covered(self, found: Inspection, checked: checks.Checked) -> str | None:
         """What the person wrote in a message that does not go, with its data covered.
@@ -782,6 +825,36 @@ class OnePerson(ProxyService):
             "" if enc == "identity" else enc,
             lock=self.values.lock,
         )
+
+
+def _message_of(kind: str, data: dict[str, Any], *, files: bool) -> tuple[Any, Any] | None:
+    """Where the message the person wrote is in a chat's request.
+
+    Args:
+        kind: The request's format.
+        data: The parsed request, with its values hidden.
+        files: Whether they gave a file: the message may hold no placeholder.
+
+    Returns:
+        Its holder and its key, or None when nothing tells it from the rest.
+    """
+    if isinstance(data.get("prompt"), str):
+        return data, "prompt"
+    if kind == chat_formats.CHATGPT:
+        try:
+            parts = data["messages"][-1]["content"]["parts"]
+        except (KeyError, IndexError, TypeError):
+            return None
+        at = [i for i, p in enumerate(parts) if isinstance(p, str)]
+        return (parts, at[-1]) if at else None
+    texts = data.get("texts") if kind == wire.ANY else None
+    if not isinstance(texts, list):
+        return None
+    hidden = [i for i, t in enumerate(texts) if masking.TOKEN.search(t)]
+    if hidden:
+        return texts, max(hidden, key=lambda i: len(texts[i]))
+    said = [i for i, t in enumerate(texts) if len(t.split()) > 1 and not t.startswith("Mozilla/")]
+    return (texts, said[0]) if files and len(said) == 1 else None
 
 
 def _place(host: str) -> tuple[str, str]:

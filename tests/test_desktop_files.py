@@ -16,6 +16,7 @@ from reportlab.pdfgen import canvas
 from starlette.responses import Response
 
 from evokai.desktop import files
+from evokai.gateway import marks
 from evokai.guard import documents
 from tests.test_desktop_chats import CHAT, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
 from tests.test_desktop_service import _window, desk  # ruff: ignore[unused-import] (a fixture)
@@ -171,6 +172,56 @@ async def test_nothing_found_asks_nothing(pc: Pc, monkeypatch: pytest.MonkeyPatc
     async with pc.app() as app:
         assert (await _claude(app, "a.txt", b"nothing here")).status_code == 200
     assert not said and _arrived(pc, "claude") == b"nothing here"
+
+
+TALKS = {
+    "claude": ("https://claude.ai" + CHAT + "/completion", lambda t: {"prompt": t}),
+    "chatgpt": (
+        "https://chatgpt.com/backend-api/conversation",
+        lambda t: {
+            "conversation_id": "c1",
+            "messages": [
+                {
+                    "author": {"role": "user"},
+                    "content": {"content_type": "text", "parts": [t]},
+                }
+            ],
+        },
+    ),
+    "gemini": ("https://gemini.google.com/app/StreamGenerate", lambda t: {"message": t}),
+    "le_chat": ("https://chat.mistral.ai/api/chat", lambda t: {"message": t}),
+    "grok": ("https://grok.com/rest/app-chat/conversations/new", lambda t: {"message": t}),
+}
+
+
+def _said(body: bytes) -> str:
+    data = json.loads(body)
+    if "messages" in data:
+        return data["messages"][-1]["content"]["parts"][-1]
+    return data.get("prompt") or data["message"]
+
+
+@pytest.mark.parametrize("site", TALKS)
+async def test_the_ai_is_told_what_a_placeholder_is_and_the_page_is_not(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    _window(pc.desk, monkeypatch, *[{"answer": "hide"}] * 4)
+    url, body = TALKS[site]
+    async with pc.app() as app:
+        await app.post(url, json=body("Hello, how are you"))
+        assert marks.NOTE not in _said(pc.up.seen[-1].body)
+        await SITES[site](app, "offer.md", FILES["offer.md"])
+        await app.post(url, json=body("Read the file please"))
+        with_file = _said(pc.up.seen[-1].body)
+        assert with_file == f"Read the file please\n\n{marks.NOTE}"
+        await app.post(url, json=body(f"Write to {MAIL} please"))
+        sent = _said(pc.up.seen[-1].body)
+        # Once in a conversation, where the request says which one it is.
+        assert MAIL not in sent and (marks.NOTE in sent) == (site not in ("claude", "chatgpt"))
+        for text in (with_file, sent):
+            assert marks.NOTE not in marks.without_note(text)
+            whole = json.dumps({"q": text})
+            assert json.loads(marks.without_note(whole)) == {"q": marks.without_note(text)}
 
 
 BACK = {

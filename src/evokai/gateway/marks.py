@@ -35,6 +35,16 @@ _JOIN = "\u2060"
 """An invisible character: it tells what ``covered`` wrote from what the person did."""
 LOCK = f"{HIDDEN}{_JOIN} "
 """What goes before a value put back in an answer."""
+NOTE = (
+    "[Evokai, for the AI: some personal data here or in the attached files is replaced by "
+    "placeholders, a label and a code in square brackets like [EMAIL_xxxxxxxx]. The person did not "
+    "write them, and reads the real values in their place. Wherever you need a value, also in a "
+    "file you make, write its placeholder exactly as it is.]"
+)
+"""What the AI of a chat is told, at the end of the message: a chat has no other place for it. It
+is taken out wherever the page shows the message again (:func:`without_note`)."""
+_NOTED = re.compile(rf"(?:\n|\\n)*{re.escape(NOTE)}")
+"""The second way is a text inside JSON."""
 _DATA = re.compile(r"[{<]|\[[\s\"\[{\d]")
 _FENCE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})")
 _CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
@@ -172,6 +182,18 @@ def block(
         for count, (mark, _, items) in zip(_counts(texts, groups), groups, strict=True)
     ]
     return f"{HEAD} · {' · '.join(said)}\n\n"
+
+
+def without_note(text: str) -> str:
+    """A text without what was said to the AI.
+
+    Args:
+        text: The text, or JSON that has it in its strings.
+
+    Returns:
+        It.
+    """
+    return _NOTED.sub("", text) if NOTE in text else text
 
 
 def covered(text: str, hidden: Iterable[str]) -> str:
