@@ -28,7 +28,7 @@ from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
 from evokai.gateway.proxy.service import ProxyService
-from evokai.gateway.proxy.texts import Texts
+from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
@@ -315,6 +315,72 @@ async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.Monk
         await app.post(url, json=fx.chat_body("hello there"))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == "hello there"
     assert asked()[2:] == ["gateway.tool"]
+
+
+async def test_a_message_that_does_not_go_stays_as_it_was_written(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The site has the request that went instead: its page must not show it."""
+    _window(pc.desk, monkeypatch, {"answer": "stop"}, {"answer": "stop"})
+    await pc.desk.put("/decide", {"when": "hiding"})
+    wrote = f'Write "hi" to {MAIL}\nand è'
+    asked: list[str] = []
+
+    def chatgpt(_: Any) -> Response:
+        asked.append(json.loads(pc.up.seen[-1].body)["messages"][-1]["content"]["parts"][0])
+        parts = {"author": {"role": "user"}, "content": {"parts": [asked[-1]]}}
+        said = {"type": "input_message", "input_message": parts}
+        return Response(f"data: {json.dumps(said)}\n\n", media_type="text/event-stream")
+
+    def again(_: Any) -> JSONResponse:
+        parts = {"author": {"role": "user"}, "content": {"parts": [asked[-1]]}}
+        return JSONResponse({"mapping": {"a": {"message": parts}}})
+
+    pc.up.answers[GPT] = chatgpt
+    pc.up.answers[GPT + "/c1"] = again
+    body = {
+        "model": "gpt",
+        "messages": [
+            {"author": {"role": "user"}, "content": {"content_type": "text", "parts": [wrote]}}
+        ],
+    }
+    async with pc.app() as app:
+        r = await app.post("https://chatgpt.com" + GPT, json=body)
+        assert "(ref " in asked[0] and MAIL not in asked[0]
+        said = json.loads(r.text.split("data: ", 1)[1])
+        assert said["input_message"]["content"]["parts"] == [wrote]
+        r = await app.get("https://chatgpt.com" + GPT + "/c1")
+        assert r.json()["mapping"]["a"]["message"]["content"]["parts"] == [wrote]
+        # Started again, Evokai no longer knows the words: it still hides what went instead.
+        pc.desk.app.state.desktop.chats.proxy.values.unsent.clear()
+        r = await app.get("https://chatgpt.com" + GPT + "/c1")
+        [left] = r.json()["mapping"]["a"]["message"]["content"]["parts"]
+        assert left == "✋ Message not sent"
+        # The same in Claude, whose page reads the conversation again.
+        pc.up.answers[CHAT + "/completion"] = _claude
+        await app.post(f"https://claude.ai{CHAT}/completion", json=fx.chat_body(wrote))
+        prompt = json.loads(pc.up.seen[-1].body)["prompt"]
+        messages = [{"sender": "human", "text": prompt}]
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": messages})
+        r = await app.get(f"https://claude.ai{CHAT}")
+        assert MAIL not in prompt and r.json()["chat_messages"][0]["text"] == wrote
+
+
+@pytest.mark.parametrize("lang", ["en", "it"])
+def test_the_request_that_went_instead_is_told_from_its_words(lang: str) -> None:
+    said = Texts(locale=lang)
+    old = said.instruction(said.get("cancelled"))
+    said.ref = "0a1b2c3d"
+    new = said.instruction(said.get("cancelled"))
+    words = {"0a1b2c3d": 'a "b"\nc'}.get
+    assert unasked(old, words) == said.get("unsent")
+    assert unasked(new, words) == 'a "b"\nc'
+    for ascii_ in (True, False):
+        whole = json.dumps({"a": new, "b": [old], "c": "x"}, ensure_ascii=ascii_)
+        back = {"a": 'a "b"\nc', "b": [said.get("unsent")], "c": "x"}
+        assert json.loads(unasked(whole, words, escape=True)) == back
+    asks = old.partition(":")[0]
+    assert unasked(f'{asks}: "mine"', words) == f'{asks}: "mine"'
 
 
 async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:

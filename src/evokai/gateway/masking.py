@@ -731,6 +731,9 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
     Returns:
         The text (unknown placeholders stay as they are).
     """
+    own = getattr(values, "own", None)
+    if own is not None:
+        text = own(text, escape=escape)
     if "[" not in text or not values:
         return text
 

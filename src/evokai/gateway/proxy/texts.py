@@ -8,6 +8,9 @@ value that matched.
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Callable
 from typing import Any
 
 from evokai.i18n import locale_of
@@ -25,8 +28,9 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "instruction": (
             "Reply by repeating exactly the text between quotes, adding nothing and using no "
-            'tools: "{refusal}"'
+            'tools{ref}: "{refusal}"'
         ),
+        "unsent": "✋ Message not sent",
         "marker": "[Message removed by the company policy]",
         "tool_notice": (
             "[Output removed by the company policy. Reply by repeating exactly the text between "
@@ -110,8 +114,9 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "instruction": (
             "Rispondi ripetendo esattamente il testo tra virgolette, senza aggiungere altro e "
-            'senza usare strumenti: "{refusal}"'
+            'senza usare strumenti{ref}: "{refusal}"'
         ),
+        "unsent": "✋ Messaggio non inviato",
         "marker": "[Messaggio rimosso dalla policy aziendale]",
         "tool_notice": (
             "[Output rimosso dalla policy aziendale. Rispondi ripetendo esattamente il testo tra "
@@ -286,6 +291,8 @@ class Texts:
         self.personal = bool(settings.get("personal"))
         if self.personal:
             self._own = {**PERSONAL[self.lang], **self._own}
+        self.ref = ""
+        """The number of a message that does not go, in the ``instruction`` that goes instead."""
         self.contact = str(settings.get("contact") or contact or self.get("contact"))
 
     def get(self, key: str, **params: Any) -> str:
@@ -326,6 +333,38 @@ class Texts:
         """The prompt that makes the real model repeat a refusal (rewrite adapters).
 
         Returns:
-            The text.
+            The text, with ``ref`` when there is one.
         """
-        return self.get("instruction", refusal=refusal)
+        ref = f" (ref {self.ref})" if self.ref else ""
+        return self.get("instruction", refusal=refusal, ref=ref)
+
+
+_ASKS = {t["instruction"].partition("{ref}")[0]: t["unsent"] for t in TEXTS.values()}
+_ASKED = re.compile(
+    rf"({'|'.join(map(re.escape, _ASKS))})(?: \(ref ([0-9a-f]{{8}})\))?"
+    r': (\\*)"(?:🪄|\\+ud83e).{1,2000}?\3"(?=\\*"|\Z)',
+    re.DOTALL,
+)
+
+
+def unasked(text: str, wrote: Callable[[str], str | None], *, escape: bool = False) -> str:
+    """A text with what the person wrote in place of each ``instruction`` that went instead.
+
+    Args:
+        text: The text, or JSON that has it in its strings.
+        wrote: The number of a message to its words, or None when nobody knows them any more: then
+            the text only says that it did not go.
+        escape: The text is JSON.
+
+    Returns:
+        The text (unchanged when it has none).
+    """
+    if not any(ask in text for ask in _ASKS):
+        return text
+
+    def sub(found: re.Match[str]) -> str:
+        said = wrote(found[2]) if found[2] else None
+        said = _ASKS[found[1]] if said is None else said
+        return json.dumps(said, ensure_ascii=False)[1:-1] if escape else said
+
+    return _ASKED.sub(sub, text)

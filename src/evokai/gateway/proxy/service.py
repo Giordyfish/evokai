@@ -906,12 +906,24 @@ class ProxyService:
             ):
                 refusal += " " + texts.get("mask_unsupported")
             refusal = _with_link(refusal, block, texts)
-            verdict = (
-                adapter.failed(req, refusal)
+            verdict, restore = (
+                (adapter.failed(req, refusal), None)
                 if generic
-                else adapter.refuse(req, found, texts, refusal)
+                else self.refuse(adapter, req, found, texts, refusal)
             )
             decision.verdict = verdict
+            if restore is not None:
+                decision.pending = Pending(
+                    who.gw,
+                    who.person,
+                    provider,
+                    found.model,
+                    found.surface,
+                    size,
+                    t0,
+                    restore=restore,
+                    record=False,
+                )
             if found.record:
                 # Off the request's path, as every record: the database never delays a person.
                 self.gws._later(
@@ -1185,6 +1197,23 @@ class ProxyService:
             The transform, or None.
         """
         return None
+
+    def refuse(
+        self, adapter: Adapter, req: Request, found: Inspection, said: Texts, refusal: str
+    ) -> tuple[Verdict, tuple[str, masking.Restore] | None]:
+        """Refuse a request in its surface's own way.
+
+        Args:
+            adapter: Its adapter.
+            req: The request.
+            found: What the adapter read.
+            said: The gateway's wording.
+            refusal: What the person reads.
+
+        Returns:
+            What goes instead, and how its answer is changed, if it is.
+        """
+        return adapter.refuse(req, found, said, refusal), None
 
     async def _masked(
         self, kind: str, found: Any, checked: checks.Checked

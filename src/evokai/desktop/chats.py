@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import functools
 import gzip
 import json
 import logging
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -57,6 +59,7 @@ from evokai.gateway.proxy.adapters import (
 from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.engine import Engine
 from evokai.gateway.proxy.service import Decision, Pending, ProxyService, Stream, Who
+from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.gateway.service import GatewayPerson
 
 log = logging.getLogger("evokai.desktop")
@@ -84,6 +87,8 @@ HOSTS: dict[str, tuple[Host, ...]] = {
 }
 """Each chat tool's hosts. Not the ones that only name an account: there is one person here."""
 MAX_VALUES = 50_000
+MAX_UNSENT = 500
+"""Messages that did not go whose words are remembered."""
 _ADDRESS_BYTES = 100_000
 MESSAGE_SECONDS = 30
 """A message of a stream that nobody could check in this time ends its request."""
@@ -146,6 +151,37 @@ class Values(dict[str, str]):
         """Placeholder to kind, of those shown beneath the messages they were hidden in."""
         self.lock = False
         """Whether they get a lock in an answer (``marks.Locks``), as the last request had it."""
+        self.unsent: dict[str, str] = {}
+        """What the person wrote in the messages that did not go, by the number of the request that
+        went instead (``Texts.ref``)."""
+
+    def __bool__(self) -> bool:
+        """Whether an answer may hold something to put back.
+
+        Returns:
+            True for a value, or for a message that did not go.
+        """
+        return bool(len(self) or self.unsent)
+
+    def own(self, text: str, *, escape: bool) -> str:
+        """The person's words in place of the request sent instead of their message.
+
+        Returns:
+            The text (unchanged when it has none).
+        """
+        return unasked(text, self.unsent.get, escape=escape)
+
+    def not_sent(self, text: str) -> str:
+        """Keep a message that does not go.
+
+        Returns:
+            Its number.
+        """
+        ref = secrets.token_hex(4)
+        self.unsent[ref] = text
+        while len(self.unsent) > MAX_UNSENT:
+            del self.unsent[next(iter(self.unsent))]
+        return ref
 
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
@@ -429,6 +465,28 @@ class OnePerson(ProxyService):
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
 
+    def refuse(
+        self, adapter: Adapter, req: Request, found: Inspection, said: Texts, refusal: str
+    ) -> tuple[Verdict, tuple[str, masking.Restore] | None]:
+        """In a chat the page goes on showing what the person wrote.
+
+        The site has the request that went instead, and its page draws the message from there.
+
+        Returns:
+            What goes instead, and what puts the person's words back in its answer.
+        """
+        kind = self.masks(adapter, req)
+        if kind not in CHAT_FORMATS or kind == wire.ANY:
+            return super().refuse(adapter, req, found, said, refusal)
+        numbered = copy.copy(said)
+        numbered.ref = self.values.not_sent(_written(found))
+        verdict, _ = super().refuse(adapter, req, found, numbered, refusal)
+        if not isinstance(verdict, Rewrite):
+            return verdict, None
+        restore = masking.Restore({})
+        restore.lock = self.values.lock
+        return Rewrite(verdict.body, {"accept-encoding": "identity"}), (kind, restore)
+
     def messages(self, head: Request, who: Who) -> Callable[[bytes], bytes | None]:
         """The messages of a stream, masked one by one.
 
@@ -481,7 +539,7 @@ class OnePerson(ProxyService):
         return None if new == req.body else Rewrite(new)
 
     def rereads(self, method: str, host: str, path: str) -> bool:
-        """Conversations opened again, while some value is known.
+        """Conversations opened again; elsewhere, while some value is known.
 
         Returns:
             True for them.
@@ -489,8 +547,9 @@ class OnePerson(ProxyService):
         del method
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return True
-        return bool(self.values) and (
-            conversation(host, path) or catalogue.provider_of(host) in catalogue.GENERIC
+        # A message that did not go is told from its words, also after Evokai was started again.
+        return conversation(host, path) or (
+            bool(self.values) and catalogue.provider_of(host) in catalogue.GENERIC
         )
 
     def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:
@@ -516,6 +575,22 @@ class OnePerson(ProxyService):
             profile.language(),
             lock=self.values.lock,
         )
+
+
+def _written(found: Inspection) -> str:
+    """What the person wrote in the message of a chat, without its files.
+
+    Returns:
+        The text.
+    """
+    data = found.data if isinstance(found.data, dict) else {}
+    if isinstance(data.get("prompt"), str):
+        return data["prompt"]
+    try:
+        parts = data["messages"][-1]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        return found.text
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 def _conversation_of(req: Request) -> str:
