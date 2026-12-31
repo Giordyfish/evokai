@@ -53,25 +53,33 @@ async def _tested(svc: Services, app: m.Application, agent: str, version: str) -
 
     Returns:
         cases (enabled ones, at most what a run takes), passRate (None: they did not run to the
-        end on this version, or one was added or changed since), runId, against (the version it was
-        compared with), at.
+        end on this version, one was added or changed since, or one had no check that could be
+        made), unjudged (how many of those the last run had, when no run counts), runId, against
+        (the version it was compared with), at.
     """
     enabled = [c for c in await svc.store.evals.cases(app.id, agent) if c.enabled]
     cases = min(len(enabled), runner.MAX_CASES)
     changed = max((c.updated_at for c in enabled), default=None)
+    out: dict[str, Any] = {"cases": cases, "passRate": None, "unjudged": 0}
+    out |= {"runId": None, "against": None, "at": None}
     for run in await svc.store.evals.runs(app.id, agent, 50):
-        done = ((run.summary or {}).get("versions") or {}).get(version) or {}
-        if run.version != version or run.status != "done" or done.get("total", 0) < cases:
+        done = runner.figures(run, version) if run.version == version else None
+        if done is None or done["total"] < cases:
             continue
-        if changed is None or run.started_at >= changed:
-            return {
-                "cases": cases,
-                "passRate": done.get("passRate"),
-                "runId": run.id,
-                "against": run.baseline,
-                "at": run.started_at.isoformat(),
-            }
-    return {"cases": cases, "passRate": None, "runId": None, "against": None, "at": None}
+        if changed is not None and run.started_at < changed:
+            continue
+        if done["unjudged"]:  # counted as passed with nothing checked: it proves nothing
+            out["unjudged"] = out["unjudged"] or done["unjudged"]
+            continue
+        return {
+            "cases": cases,
+            "passRate": done["passRate"],
+            "unjudged": 0,
+            "runId": run.id,
+            "against": run.baseline,
+            "at": run.started_at.isoformat(),
+        }
+    return out
 
 
 def _least(app: m.Application) -> float | None:

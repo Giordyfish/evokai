@@ -127,9 +127,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """A version's figures over its results.
 
     Returns:
-        total, passed, failed, errors, skippedChecks, passRate (0-100), latencyMs (the median
-        turn) and latencyP90Ms, meanScore (of the graded rubrics, None without one) and
-        scoredChecks, inputTokens, outputTokens and costMicroUsd (server side only).
+        total, passed, failed, errors, skippedChecks, unjudged (cases whose checks were all
+        skipped: they count as passed), passRate (0-100), latencyMs (the median turn) and
+        latencyP90Ms, meanScore (of the graded rubrics, None without one) and scoredChecks,
+        inputTokens, outputTokens and costMicroUsd (server side only).
     """
     total = len(rows)
     passed = sum(1 for r in rows if r["passed"])
@@ -152,6 +153,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "skippedChecks": sum(
             1 for r in rows for c in r.get("checks") or [] if c.get("outcome") == "skipped"
         ),
+        "unjudged": sum(
+            1
+            for r in rows
+            if r.get("checks") and all(c.get("outcome") == "skipped" for c in r["checks"])
+        ),
         "passRate": round(passed / total * 100, 1) if total else None,
         "latencyMs": round(statistics.median(latencies)) if latencies else None,
         "latencyP90Ms": percentile(latencies, 90),
@@ -161,6 +167,24 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "outputTokens": sum(r["output_tokens"] for r in rows),
         "costMicroUsd": sum(r["cost_micro_usd"] for r in rows),
     }
+
+
+PINNED = "pinned"
+"""Marks the summary of a run in which each side answered with its own version. A run from before
+0.24.0 has no mark: it could have answered with the active version, whichever one it named."""
+
+
+def figures(run: m.EvalRun, version: str) -> dict[str, Any] | None:
+    """What a finished run found about a version, for a decision that rests on it.
+
+    Returns:
+        Its figures (``summarize``), or None: not finished, without this version, or not marked
+        as run on it (``PINNED``).
+    """
+    summary = run.summary or {}
+    if run.status != "done" or summary.get(PINNED) is not True:
+        return None
+    return (summary.get("versions") or {}).get(version)
 
 
 class EvalService:
@@ -259,7 +283,11 @@ class EvalService:
             log.exception("eval_failed", extra={"runId": run.id, "error_type": type(e).__name__})
             status = "failed"
         finally:
-            summary = {"versions": {v: summarize(rows[v]) for v in versions}, "cases": len(cases)}
+            summary = {
+                "versions": {v: summarize(rows[v]) for v in versions},
+                "cases": len(cases),
+                PINNED: True,
+            }
             with contextlib.suppress(Exception):
                 await asyncio.shield(store.evals.finish_run(run.id, status, summary))
             log.info("eval_run", extra={"runId": run.id, "agent": run.agent_name, "status": status})

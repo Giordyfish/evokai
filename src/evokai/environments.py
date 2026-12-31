@@ -102,19 +102,49 @@ async def put(
     *,
     previous: str | None = None,
 ) -> None:
-    """Point an environment to a version, in the caller's transaction."""
-    row = await get(s, application_id, agent, environment)
-    if row is None:
-        row = m.AgentEnvironment(
-            id=new_id(), application_id=application_id, agent_name=agent, environment=environment
+    """Point an environment to a version, in the caller's transaction.
+
+    One statement, so two saves at once of an agent that has no row yet do not collide on it.
+
+    Args:
+        s: The caller's session.
+        application_id: Owner application.
+        agent: The agent's name.
+        environment: Which one.
+        version: What it answers with from now on.
+        by: Who changed it.
+        previous: The version before; None: the one the row had.
+    """
+    if s.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    e = m.AgentEnvironment
+    who = (by or "")[:200]
+    before = sa.case((e.version != version, e.version), else_=e.previous_version)
+    now = utcnow()
+    await s.execute(
+        insert(e)
+        .values(
+            id=new_id(),
+            application_id=application_id,
+            agent_name=agent,
+            environment=environment,
+            version=version,
+            previous_version=previous,
+            updated_at=now,
+            updated_by=who,
         )
-        s.add(row)
-    elif previous is None and row.version != version:
-        previous = row.version
-    elif previous is None:
-        previous = row.previous_version
-    row.version, row.previous_version = version, previous
-    row.updated_at, row.updated_by = utcnow(), (by or "")[:200]
+        .on_conflict_do_update(
+            index_elements=[e.application_id, e.agent_name, e.environment],
+            set_={
+                "version": version,
+                "previous_version": before if previous is None else previous,
+                "updated_at": now,
+                "updated_by": who,
+            },
+        )
+    )
 
 
 async def get(

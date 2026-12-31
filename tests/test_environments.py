@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -545,3 +546,83 @@ async def test_a_renamed_server_is_followed_by_an_older_version_in_test(env: Env
     assert tested.mcp_servers == ["shop"] and tested.instructions != "Newer."
     kept = await env.svc.store.agents.version(env.app_id, "helper", old)
     assert kept is not None and kept.definition["mcp_servers"] == ["app"]
+
+
+async def _run_cases(env: Env, version: str) -> None:
+    """Run the agent's test cases on a version to the end."""
+    r = await env.client.post(f"{HELPER}/evals/runs", json={"version": version}, headers=_adm(env))
+    assert r.status_code == 202, r.text
+    while env.svc.evals.tasks:
+        await asyncio.wait(list(env.svc.evals.tasks))
+
+
+async def _condition(env: Env, *checks: dict[str, Any]) -> str:
+    """A version in test, one test case, and the condition that every case passes."""
+    r = await env.client.patch(
+        "/agent/v1/admin/application", json={"promote_min_pass_rate": 100}, headers=_adm(env)
+    )
+    assert r.status_code == 200, r.text
+    r = await env.client.put(
+        f"{HELPER}/evals/cases/greets",
+        json={"input": "Hello", "checks": list(checks)},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    return await _in_test(env)
+
+
+async def test_a_run_that_judged_nothing_does_not_promote(env: Env) -> None:
+    # The application has no judge: the rubric is skipped, and the case counts as passed.
+    rubric = {"type": "rubric", "rubric": "It is kind."}
+    version = await _condition(env, rubric)
+    env.script.add("function:primary", ["Good day."])
+    await _run_cases(env, version)
+    tests = (await _view(env))["test"]["tests"]
+    assert (tests["passRate"], tests["unjudged"]) == (None, 1)
+    r = await _post(env, "promote", version=version)
+    assert (r.status_code, r.json()["error"]) == (409, "evals_not_passed")
+
+
+async def test_a_skipped_check_beside_one_that_was_made_promotes(env: Env) -> None:
+    # Nothing was read, so there is nothing to compare the answer with: not a defect of the run.
+    version = await _condition(env, {"type": "contains", "value": "Good"}, {"type": "sources"})
+    env.script.add("function:primary", ["Good day."])
+    await _run_cases(env, version)
+    tests = (await _view(env))["test"]["tests"]
+    assert (tests["passRate"], tests["unjudged"]) == (100, 0)
+    assert (await _post(env, "promote", version=version)).status_code == 200
+
+
+async def test_a_run_from_before_this_release_does_not_promote(env: Env) -> None:
+    """Runs used to answer with the active version whatever they said: they carry no mark."""
+    version = await _condition(env, {"type": "contains", "value": "Good"})
+    env.script.add("function:primary", ["Good day."])
+    await _run_cases(env, version)
+    async with env.svc.db.session() as s:
+        run = (await s.execute(sa.select(m.EvalRun))).scalar_one()
+        run.summary = {k: run.summary[k] for k in ("versions", "cases")}
+    assert (await _view(env))["test"]["tests"]["passRate"] is None
+    r = await _post(env, "promote", version=version)
+    assert (r.status_code, r.json()["error"]) == (409, "evals_not_passed")
+
+
+async def test_two_first_saves_at_once_do_not_collide(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both read that the agent has no row yet; the second one writes after the first."""
+    before = (await _view(env))["production"]["version"]
+
+    with monkeypatch.context() as at_once:
+        at_once.setattr(environments, "get", AsyncMock(return_value=None))
+        for text in ("One.", "Two."):
+            body = {**await _definition(env), "instructions": text}
+            r = await env.client.put(HELPER, json=body, headers=_adm(env))
+            assert r.status_code == 200, r.text
+        # Test keeps what it had before too, from a second save there.
+        await env.svc.store.agents.set_test(env.app_id, "helper", before, "ada")
+        await env.svc.store.agents.set_test(env.app_id, "helper", r.json()["version"], "ada")
+        await env.svc.store.agents.set_test(env.app_id, "helper", r.json()["version"], "bob")
+    row = await env.svc.store.agents.environment(env.app_id, "helper", environments.PRODUCTION)
+    assert row is not None and row.version == r.json()["version"] != row.previous_version
+    test = await env.svc.store.agents.environment(env.app_id, "helper", environments.TEST)
+    assert test is not None and (test.previous_version, test.updated_by) == (before, "bob")

@@ -822,8 +822,8 @@ export interface AgentEnvironments {
     updatedAt: string
     updatedBy: string | null
     publishState: 'pending' | 'blocked' | 'draft' | null
-    /** The last time all its test cases ran on it (`passRate` null: they did not). */
-    tests: { cases: number; passRate: number | null; runId: string | null; against: string | null; at: string | null }
+    /** The last time all its test cases ran on it (`passRate` null: they did not, or `unjudged` of them had no check that could be made). */
+    tests: { cases: number; passRate: number | null; unjudged: number; runId: string | null; against: string | null; at: string | null }
     /** What it uses that production uses as it is, by kind: `prompts`, `modules`, `skills`, `mcpServers`, `knowledge`. */
     shared: Record<string, string[]>
   } | null
@@ -2510,6 +2510,8 @@ export interface EvalSummary {
   failed: number
   errors: number
   skippedChecks: number
+  /** Cases whose checks were all skipped: they count as passed (missing in runs from before 0.24.0). */
+  unjudged?: number
   passRate: number | null
   /** The median latency of a turn, and its 90th percentile. */
   latencyMs: number | null

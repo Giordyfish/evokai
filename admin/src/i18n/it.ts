@@ -4763,6 +4763,7 @@ export const it: Messages = {
   'env.same': 'Test e produzione hanno la stessa versione.',
   'env.needsCases': 'Per promuoverla servono dei casi di prova dell’agente, e deve superarne il {min}%.',
   'env.needsRun': 'Per promuoverla esegui i casi di prova su questa versione: deve superarne il {min}%.',
+  'env.unjudged': 'Per promuoverla ogni caso di prova deve avere almeno un controllo eseguito: in {n} sono stati saltati tutti. Guarda l’esecuzione e il modello giudice degli eval.',
   'env.below': 'Ha superato il {rate}% dei casi di prova: per promuoverla serve il {min}%.',
   'env.condition': 'Si può promuovere: ha superato almeno il {min}% dei casi di prova.',
   'env.ready': 'Promuovendola la ricevono tutti, dal messaggio successivo.',

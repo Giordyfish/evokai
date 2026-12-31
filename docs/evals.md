@@ -13,7 +13,7 @@ An input, optionally the page the user would be looking at, and the checks its a
 | `regex` | The pattern matches somewhere in the answer (`ignore_case`). |
 | `json_schema` | The answer is JSON (the whole text, a fenced block or the first object) valid against the schema. |
 | `tool_called` / `tool_not_called` | The agent called (or did not call) a tool; `args` (optional) must match one call's arguments. Client tools count: `ui_chart`, `ui_ask`, `ui_navigate`... |
-| `rubric` | A judge model says the answer meets the rubric (pass or fail), or grades it (`scale: "0-2"`, below). **Off by default**: set the application's judge model (`eval_judge_model`); without one the check is skipped and does not count. |
+| `rubric` | A judge model says the answer meets the rubric (pass or fail), or grades it (`scale: "0-2"`, below). **Off by default**: set the application's judge model (`eval_judge_model`); without one the check is skipped and does not count. A run in which all the checks of a case were skipped (`unjudged`) does not [promote a version](environments.md#promote-and-roll-back). |
 | `sources` | What the tools returned supports the answer, sentence by sentence, but for `allow` sentences (default 0). Read by the same judge model ([how](quality.md#is-the-answer-supported-by-its-sources)); skipped without one, when no tool returned anything, or when a sentence could not be checked. |
 
 A case passes when no check failed and the turn ended without an error. A case with a page sends it like a browser

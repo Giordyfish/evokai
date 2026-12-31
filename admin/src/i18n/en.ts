@@ -4765,6 +4765,7 @@ export const en = {
   'env.same': 'Test and production have the same version.',
   'env.needsCases': 'To promote it, the agent needs test cases, and {min}% of them must pass.',
   'env.needsRun': 'To promote it, run the test cases on it: {min}% must pass.',
+  'env.unjudged': 'To promote it, a check must be made on every test case: on {n} all were skipped. Look at the run, and at the evals\' judge model.',
   'env.below': '{rate}% of the test cases passed: {min}% are needed to promote it.',
   'env.condition': 'It can be promoted: at least {min}% of its test cases passed.',
   'env.ready': 'Promoting it gives it to everybody, from their next message.',

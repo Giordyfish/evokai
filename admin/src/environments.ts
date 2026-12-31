@@ -8,10 +8,10 @@ export function heldBack(e: AgentEnvironments): string | null {
   if (!e.test) return t('env.testEmpty')
   if (e.test.version === e.production.version) return t('env.same')
   if (e.minPassRate == null) return null
-  const { cases, passRate } = e.test.tests
+  const { cases, passRate, unjudged } = e.test.tests
   const min = num(e.minPassRate)
   if (!cases) return t('env.needsCases', { min })
-  if (passRate == null) return t('env.needsRun', { min })
+  if (passRate == null) return unjudged ? t('env.unjudged', { n: num(unjudged) }) : t('env.needsRun', { min })
   return passRate < e.minPassRate ? t('env.below', { rate: num(passRate, { maximumFractionDigits: 1 }), min }) : null
 }
 
