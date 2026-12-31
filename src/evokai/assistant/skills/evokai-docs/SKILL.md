@@ -39,6 +39,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/modules.md`: Modules
 - `references/naming.md`: Names, ids and descriptions
 - `references/openai-compatible.md`: OpenAI-compatible API
+- `references/pii-benchmark.md`: How much personal data Evokai finds
 - `references/privacy.md`: Privacy and data protection
 - `references/prompt-modules.md`: Prompt modules
 - `references/quickstart.md`: Quick start: Evokai in five minutes

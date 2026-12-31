@@ -308,8 +308,8 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
-- Images, PDFs and files sent as bytes (or by a provider file id) are neither read nor masked: what they show reaches
-  the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
+- PDFs and files sent as bytes (or by a provider file id) are neither read nor masked, nor are images unless
+  [the text in pictures](security.md#text-in-pictures) is read: what they show reaches the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
   the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
   format cannot be masked.

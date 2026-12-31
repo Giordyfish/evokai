@@ -30,6 +30,7 @@ the agents.
 | [Deployment](deployment.md) | Running it, Docker, database setup, CI gates, images, SBOMs and signing |
 | [Security](security.md) | Threat model and the security layer's controls, mapped to the OWASP LLM Top 10 |
 | [Data protection](data-protection.md) | Residency, jurisdiction and retention rules for every processor |
+| [How much personal data Evokai finds](pii-benchmark.md) | The three levels measured on invented texts, with the method and its limits |
 | [Connectors](connectors/README.md) | Ready MCP servers: SQL, REST/OpenAPI, Google Drive, SharePoint and OneDrive, IMAP and Microsoft 365 mailboxes |
 | [Gateway](gateway.md) | Claude Code, Codex and the other AI tools of a company through one place, with its rules |
 | [Company data in people's AI apps](data-door.md) | Tools and knowledge bases shared with Claude, ChatGPT, Claude Code and Codex |

@@ -96,12 +96,82 @@ In Claude Code it is a small component that Evokai writes in its own folder and 
 same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
 *Let through* and with *Quit*.
 
+### Text in pictures
+
+*Text in pictures*, on the *Protection* page, is off at first. Turned on, Evokai reads the text of the pictures your tools
+send (a screenshot, a photo of a document), on this computer, and paints over what it hides in messages, your own words
+included. What reads them is downloaded once (18 MB). Until it is here, and for a picture that cannot be read, *Unread requests*
+says what happens.
+
+Text recognition misses text: small, blurred or handwritten writing may go as it is, and faces and signatures are never
+covered. The pictures you add to a chat in the browser or in an editor are sent on their own, before the message, and are
+not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
+
+### Your words
+
+*Your words*, on the *Protection* page, holds what only you know, in one place:
+
+- **Always hide**: the name of a project, a customer, a place. Each word is replaced wherever it is written whole, with or
+  without capitals, in every tool and chat, at any level and also with the level at *Nothing*. `Aurora` is found in
+  `aurora_config`, not in `auroral`. It becomes `[OWN_WORD_...]`, and comes back in the answer you read. Where a tool sends
+  something Evokai cannot change (the messages of Claude's Cowork), a message with one of them is not sent.
+- **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
+  would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
+- **Sent as they are, from now on**: the values you chose when a message was stopped or from *Activity*, by the name that took
+  their place.
+
+A word needs at least three letters or digits, and there is room for 200 in each list. The lists are in the same file as this
+computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
+record only counts how many times a word was hidden. They are not looked for in files a tool sends as they are, and in pictures
+only when [their text is read](#text-in-pictures).
+In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
+and your words to hide still hold: the company does not learn that you have any.
+
+### Check it yourself
+
+`evokai-desktop --check` in a terminal, with Evokai running, shows what would reach the AI providers now:
+
+```text
+Invented data, sent through each tool's own path to a provider made of code, here.
+No AI provider was called.
+
+Written:
+  My name is Giulia Ferretti, write to ...
+
+Claude Code: protected
+  The provider reads: My name is [NAME_1b2c3d4e], write to [EMAIL_5f6a7b8c] ...
+  You read back:      My name is Giulia Ferretti, write to ...
+Codex: NOT PROTECTED, you let it through
+
+Not protected: Codex.
+```
+
+A made-up name, e-mail, phone number, IBAN and access key take the real path of each tool: the address and the key written in
+the tool's own settings, then the gateway, its controls and your choices. At the end, in place of the provider, there is a
+piece of code that repeats what it received. No provider is called, nothing is recorded, and your own words are tried too but
+only counted.
+
+- **It ends with 0** when every tool found on this computer is protected, and with **1** when something is not: a tool you let
+  through or that points elsewhere, a value that your choices hide and the provider would read, the pause, or Evokai not
+  running. `--json` gives the same as data, for a script.
+- What your choices leave out (the level at *Basic* leaves names) is listed as *Not hidden, by your choices*, and is not a failure.
+- With the protection of the chats on, each app's message goes through the same decision as a real one, and the check looks at the
+  computer's network settings and at the proxy. With it off, it says so and does not count it. It cannot see whether an app
+  accepts the certificate: open `https://evokai.check` in that app's browser for that.
+- It reads settings files. A variable set in one terminal, or a project with settings of its own, can still send that
+  session elsewhere.
+
+On macOS the program is `"/Applications/Evokai Desktop.app/Contents/MacOS/evokai-desktop" --check`. On Windows a program with a
+window writes nothing in the terminal: use its engine,
+`& (Resolve-Path "$env:LOCALAPPDATA\Evokai\Desktop\engine\*\python\python.exe")[-1] -I -m evokai.cli desktop check`. From a
+source tree it is `evokai desktop check`.
+
 ### When a control stops a message
 
 If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
 *Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
 
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
+- *Do not ask me again about this data* remembers the choice for that value. *Protection, Your words* lists what goes as it is, and hides
   it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
   that took its place, never the value.
 - Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the

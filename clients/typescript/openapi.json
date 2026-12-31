@@ -4429,6 +4429,17 @@
             ],
             "title": "On Error"
           },
+          "pictures": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pictures"
+          },
           "types": {
             "anyOf": [
               {

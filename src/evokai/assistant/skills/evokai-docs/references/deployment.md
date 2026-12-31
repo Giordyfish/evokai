@@ -242,7 +242,7 @@ docker compose up -d
 | `evokai connectors list\|check FILE\|serve FILE` | The ready connectors and their keys; check a connector's configuration and list its tools; or serve one as a standalone MCP server (`--port`, `--token-env`) |
 | `evokai updater` | Installs new versions of a Docker Compose install when an owner asks from the console; it runs in its own container (`docker-compose.updates.yml`, [new versions](#new-versions)) |
 | `evokai purge` | Deletes conversations past their application's time to live (the service also does it hourly) |
-| `evokai selftest` | Builds the app, imports the voice stack if installed and loads and runs the Prompt Guard model when `EVOKAI_PROMPT_GUARD_MODEL` is set, and the local personal data model when `EVOKAI_PII_MODEL` is (used on read-only images) |
+| `evokai selftest` | Builds the app, imports the voice stack if installed and loads and runs the Prompt Guard model when `EVOKAI_PROMPT_GUARD_MODEL` is set, and the local personal data model when `EVOKAI_PII_MODEL` is, and what reads pictures when `EVOKAI_OCR_MODEL` is (used on read-only images) |
 
 
 ## Gates and images
@@ -253,7 +253,8 @@ scripts/ci.sh                    # ruff, ty, pytest (SQLite; Postgres too with E
                                  # the UI components: lint, typecheck, test, build with the size budget,
                                  # then the console: typecheck, test, build
 scripts/build-image.sh <registry/repo> <tag> [--flavour lite|full] [--cache-ref <ref>] [--with-voice]
-                       [--with-prompt-guard <model folder>] [--with-pii-model <model folder>] [--no-push]
+                       [--with-prompt-guard <model folder>] [--with-pii-model <model folder>]
+                       [--with-ocr-model <model folder>] [--no-push]
                                  # linux/arm64, smoke-tested read-only, pushed; prints the digest
 ```
 
@@ -351,6 +352,21 @@ scripts/build-image.sh <registry/repo> <tag> --with-pii-model models/pii
 The build installs the `pii` extra (the same libraries as `prompt-guard`), copies the folder to `/opt/pii-model` and sets
 `EVOKAI_PII_MODEL`; the smoke test loads and runs it with no network. Give each instance about 0.8 GB of memory more.
 Without Docker: `pip install 'evokai[pii]'` and `EVOKAI_PII_MODEL=models/pii`.
+
+### An image that reads the text in pictures
+
+[Text in pictures](security.md#text-in-pictures) needs two small networks the default image does not have:
+
+```bash
+python scripts/fetch-ocr-model.py models/ocr      # 18 MB, pinned revisions, checked file by file
+scripts/build-image.sh <registry/repo> <tag> --with-ocr-model models/ocr     # with --with-pii-model too, if you like
+# which is: docker buildx build --target runtime --build-arg OCR_MODEL=1 --build-context ocr-model=models/ocr .
+```
+
+The build installs the `ocr` extra (ONNX Runtime, NumPy, Pillow), copies the folder to `/opt/ocr-model` and sets
+`EVOKAI_OCR_MODEL`; the smoke test loads and runs it with no network. Give each instance about 1 GB of memory
+more: a screenshot takes 0.2 to 0.6 GB while it is read, the largest picture accepted about 0.9 GB.
+Without Docker: `pip install 'evokai[ocr]'` and `EVOKAI_OCR_MODEL=models/ocr`.
 
 The image (with the console built in) runs as uid 1001 on a read-only root filesystem with a tmpfs `/tmp`, listens on 8787
 and has a health check on `{EVOKAI_BASE_PATH}/health`. Released images are published to

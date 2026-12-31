@@ -8109,6 +8109,8 @@ export interface components {
             level?: ("basic" | "light" | "strong") | null;
             /** On Error */
             on_error?: ("open" | "closed") | null;
+            /** Pictures */
+            pictures?: boolean | null;
             /** Types */
             types?: string[] | null;
         };
