@@ -98,10 +98,12 @@ def findings(d: dict[str, Any], threshold: int) -> list[str]:
         Rule ids; empty when the score is under the threshold.
     """
     text = "\n".join([d["description"], *_strings(d["input"]), *_strings(d["output"])])
+    # What is too long to be read whole is a finding too: silence would say that it was read.
+    unread = [TOO_LARGE] if len(text) > MAX_SCAN else []
     verdict = injection.scan(text[:MAX_SCAN])
     if not verdict.flagged(threshold):
-        return []
-    return [*verdict.rules, *verdict.obfuscation] or ["flagged"]
+        return unread
+    return [*(list(dict.fromkeys([*verdict.rules, *verdict.obfuscation])) or ["flagged"]), *unread]
 
 
 def changed(before: dict[str, Any] | None, after: dict[str, Any]) -> list[str]:
@@ -249,8 +251,12 @@ class ToolChanges:
                         "tool": v.key[0],
                         "fingerprint": v.fingerprint,
                         "definition": kept,
-                        "findings": findings(v.body, threshold)
-                        + ([TOO_LARGE] if kept.get("tooLarge") else []),
+                        "findings": list(
+                            dict.fromkeys([
+                                *findings(v.body, threshold),
+                                *([TOO_LARGE] if kept.get("tooLarge") else []),
+                            ])
+                        ),
                     }
                     for v in new
                     for kept in [v.kept()]

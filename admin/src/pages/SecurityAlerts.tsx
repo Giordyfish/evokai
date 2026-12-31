@@ -160,7 +160,7 @@ function Alerts({ app, gateway, view, ids, onSaved }: { app: PolicyOwner; gatewa
       <p class="hint">{view.destinations.length ? t('sal.places', { places: view.destinations.map(place).join(', ') }) : t(gateway ? 'sal.noPlaceGateway' : 'sal.noPlace')}</p>
       {view.items.length ? (
         <>
-          <h4>{t('sal.last')}</h4>
+          <h4 style="margin:14px 0 4px">{t('sal.last')}</h4>
           <div class="wx">
             <table class="tbl">
               <thead>

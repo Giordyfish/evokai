@@ -36,6 +36,7 @@ from evokai.core.errors import AppError
 from evokai.core.util import new_id, utcnow
 from evokai.costs import alerts as webhook
 from evokai.db import models as m
+from evokai.db.kinds import applications_only, gateways_only
 from evokai.guard.config import CONTROL_IDS
 from evokai.i18n import message
 
@@ -180,8 +181,11 @@ class SecurityAlerts:
         """
         now = now or utcnow()
         async with self.svc.db.read() as s:
-            q = sa.select(m.Application).where(m.Application.security_alerts.is_not(None))
-            apps = list((await s.execute(q)).scalars().all())
+            told = sa.select(m.Application).where(m.Application.security_alerts.is_not(None))
+            apps = [
+                *(await s.execute(applications_only(told))).scalars(),
+                *(await s.execute(gateways_only(told))).scalars(),
+            ]
         for app in apps:
             try:
                 rules = AlertSettings.of(app).rules

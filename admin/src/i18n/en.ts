@@ -833,7 +833,7 @@ export const en = {
   'rs.none': 'none',
   'rs.matches': 'About: {tools}',
   'rs.noTool': 'None of the application’s tools has this name: write the names of yours above.',
-  'rs.reads': '{tools} only reads: with this rule it would need an approval too.',
+  'rs.reads': { one: '{tools} only reads: with this rule it would need an approval too.', other: '{tools} only read: with this rule they would need an approval too.' },
   'rs.kept': 'Already there, left as they are: {ids}',
   'rs.agents': 'Agents whose own policy is looser, and stays so: {agents}',
   'rs.applied': 'Rules applied',

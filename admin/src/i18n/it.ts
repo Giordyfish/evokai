@@ -831,7 +831,7 @@ export const it: Messages = {
   'rs.none': 'nessuna',
   'rs.matches': 'Riguarda: {tools}',
   'rs.noTool': 'Nessuno strumento dell’applicazione ha questo nome: scrivere sopra i nomi dei propri.',
-  'rs.reads': '{tools} legge soltanto: con questa regola richiederebbe anch’esso un’approvazione.',
+  'rs.reads': { one: '{tools} legge soltanto: con questa regola richiederebbe anch’esso un’approvazione.', other: '{tools} leggono soltanto: con questa regola richiederebbero anch’essi un’approvazione.' },
   'rs.kept': 'Già presenti, lasciate come sono: {ids}',
   'rs.agents': 'Agenti con una politica propria meno severa, che resta tale: {agents}',
   'rs.applied': 'Regole applicate',

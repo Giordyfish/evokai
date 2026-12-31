@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,6 +17,7 @@ from evokai.core.util import new_id
 from evokai.costs import alerts as webhook
 from evokai.db import models as m
 from evokai.guard.alerts import RETRIES, AlertRule, AlertSettings, SecurityAlerts, reached
+from evokai.identity import console
 from tests.conftest import Env
 from tests.test_call_approvals import ADMIN, _adm, _as, _srv, _user
 from tests.test_channels import SERVICE_URL, SLACK, TEAMS, Fakes, _channel
@@ -419,16 +421,31 @@ async def test_only_an_owner_changes_where_alerts_go(env: Env) -> None:
 
 
 async def test_a_gateway_has_its_own_alerts_and_its_own_log(env: Env, hook: Hook) -> None:
-    key = env.svc.settings.operator_key = "operator-key-of-the-test-0001"
-    auth = {"Authorization": f"Bearer {key}", "X-Evokai-Console": "1"}
+    env.svc.settings.operator_key = "operator-key-of-the-test-0001"
     r = await env.client.post(
         "/agent/v1/admin/gateways",
         json={"name": "Desk tools", "slug": "desk-tools", "providers": ["openai"]},
-        headers=auth,
+        headers={"Authorization": f"Bearer {env.svc.settings.operator_key}"},
     )
-    assert r.status_code < 300, r.text
-    gateway = r.json().get("id") or r.json()["gateway"]["id"]
-    named = {**auth, "X-Evokai-Application": gateway}
+    assert r.status_code == 201, r.text
+    gateway = r.json()["id"]
+    user = await env.svc.store.console_users.signed_in(
+        "https://idp.example", "sub-olga", "olga@acme.example", "olga", {"desk-tools": "owner"}
+    )
+    login = console.ConsoleLogin(
+        "sso",
+        None,
+        int(time.time()) + 600,
+        user_id=user.id,
+        email=user.email,
+        name=user.name,
+        roles=dict(user.roles),
+    )
+    named = {
+        "X-Evokai-Console": "1",
+        "X-Evokai-Application": gateway,
+        "Cookie": f"{console.COOKIE}={console.issue(env.svc.keyring, login)}",
+    }
     body = {"rules": [RULE], "webhook": "https://hooks.example.org/x", "secret": "s3cret"}
     r = await env.client.put(ALERTS, json=body, headers=named)
     assert r.status_code == 200, r.text
@@ -440,3 +457,6 @@ async def test_a_gateway_has_its_own_alerts_and_its_own_log(env: Env, hook: Hook
     assert [b["count"] for b in hook.bodies()] == [3]
     r = await env.client.get(f"{ADMIN}/audit/verify", headers=named)
     assert r.status_code == 200 and r.json()["ok"] and r.json()["checked"] >= 1
+    # Ready-made rules are for applications: a gateway has no tools of its own.
+    r = await env.client.get(f"{ADMIN}/rule-sets", headers=named)
+    assert r.status_code == 404

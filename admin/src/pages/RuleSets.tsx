@@ -3,7 +3,6 @@ import { useState } from 'preact/hooks'
 
 import type { ConsoleApplication, RuleSet, RuleSetPreview } from '@client/core/types'
 import { describe, forApp } from '../api'
-import { controlName } from '../controlRules'
 import { done, sparkle, toast } from '../magic'
 import { type PolicyTestResult, testFailures } from '../policy'
 import { useLoad } from '../state'
@@ -11,8 +10,8 @@ import { Btn, Field, Panel, Seg, Tag } from '../ui'
 import { RuleList } from './AskRules'
 import { Loads } from './common'
 import { TestFailures } from './PolicyTools'
-import { modeName, modeTone } from './SecurityControls'
-import { has, num, t, type TextKey } from '../i18n'
+import { controlText, modeName, modeTone } from './SecurityControls'
+import { has, num, t, tn, type TextKey } from '../i18n'
 
 export function RuleSetsPanel({ app, onApplied }: { app: ConsoleApplication; onApplied: () => void }) {
   const api = forApp(app.id)
@@ -25,6 +24,7 @@ export function RuleSetsPanel({ app, onApplied }: { app: ConsoleApplication; onA
 }
 
 const defaults = (s: RuleSet): Record<string, string> => Object.fromEntries(s.fields.map((f) => [f.id, f.default]))
+const controlName = (id: string): string => controlText('ctl', id, id)
 const label = (key: string, fallback: string): string => (has(key) ? t(key as TextKey) : fallback)
 
 function Sets({ app, sets, onApplied }: { app: ConsoleApplication; sets: RuleSet[]; onApplied: () => void }) {
@@ -131,7 +131,7 @@ function Changes({ p }: { p: RuleSetPreview }) {
     <>
       {p.modes.length ? (
         <>
-          <h4>{t('rs.modes')}</h4>
+          <h4 style="margin:14px 0 4px">{t('rs.modes')}</h4>
           <ul>
             {p.modes.map((m) => (
               <li key={m.control}>
@@ -143,7 +143,7 @@ function Changes({ p }: { p: RuleSetPreview }) {
       ) : null}
       {p.settings.length ? (
         <>
-          <h4>{t('rs.settings')}</h4>
+          <h4 style="margin:14px 0 4px">{t('rs.settings')}</h4>
           <ul>
             {p.settings.map((s) => (
               <li key={s.setting}>
@@ -155,7 +155,7 @@ function Changes({ p }: { p: RuleSetPreview }) {
       ) : null}
       {p.rules.length ? (
         <>
-          <h4>{t('rs.rules')}</h4>
+          <h4 style="margin:14px 0 4px">{t('rs.rules')}</h4>
           {p.rules.map(({ rule, tools }) => {
             const reads = tools.filter((x) => !x.mutating).map((x) => x.name)
             return (
@@ -163,8 +163,12 @@ function Changes({ p }: { p: RuleSetPreview }) {
                 <RuleList rules={[rule]} />
                 <p class="hint" style="margin:0 0 8px 18px">
                   {tools.length ? t('rs.matches', { tools: tools.map((x) => x.name).join(', ') }) : t('rs.noTool')}
-                  {reads.length ? ` ${t('rs.reads', { tools: reads.join(', ') })}` : ''}
                 </p>
+                {reads.length ? (
+                  <p class="hint" style="margin:0 0 8px 18px;color:var(--s-warn)">
+                    {tn('rs.reads', reads.length, { tools: reads.join(', ') })}
+                  </p>
+                ) : null}
               </div>
             )
           })}

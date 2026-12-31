@@ -47,9 +47,6 @@ from evokai.models import (
     McpServerBody,
     McpServerInfo,
     McpTestResult,
-    SecurityAlertsView,
-    ToolVersionRef,
-    ToolVersions,
     MemoryConsentResult,
     MemoryFact,
     NewKey,
@@ -57,6 +54,7 @@ from evokai.models import (
     RunAttachment,
     RunMessage,
     RunResult,
+    SecurityAlertsView,
     SecurityEventPage,
     SecurityPolicy,
     SecuritySummary,
@@ -65,6 +63,8 @@ from evokai.models import (
     SkillFile,
     SkillInfo,
     SubjectExport,
+    ToolVersionRef,
+    ToolVersions,
     UsageReport,
     UsageSummary,
     VoiceBody,
@@ -815,6 +815,35 @@ CASES = [
         {"ok": False, "error": "refused"},
         body={},
         admin=True,
+    ),
+    Case(
+        "admin.security.alerts",
+        lambda c: c.admin.security.alerts(),
+        "GET",
+        "/v1/admin/security/alerts",
+        {
+            "settings": {"rules": [], "webhook": None},
+            "hasSecret": False,
+            "destinations": [],
+            "items": [
+                {
+                    "id": "al1",
+                    "rule": "Attacks",
+                    "ruleId": "attacks",
+                    "at": "2026-12-31T10:03:00+00:00",
+                    "count": 3,
+                    "stopped": 3,
+                    "controls": {"input.injection": 3},
+                    "firstAt": "2026-12-31T10:00:00+00:00",
+                    "lastAt": "2026-12-31T10:02:00+00:00",
+                    "deliveries": [
+                        {"kind": "webhook", "name": "", "state": "pending", "attempts": 1}
+                    ],
+                }
+            ],
+        },
+        admin=True,
+        check=_type(SecurityAlertsView),
     ),
     Case(
         "admin.security.put_alerts",
