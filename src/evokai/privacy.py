@@ -291,6 +291,21 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             .scalars()
             .all()
         )
+        moved = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.CallAmount)
+                    .where(
+                        m.CallAmount.application_id == who.application_id,
+                        m.CallAmount.subject == who.subject,
+                    )
+                    .order_by(m.CallAmount.at)
+                )
+            )
+            .scalars()
+            .all()
+        )
     by_session: dict[str, list[dict[str, Any]]] = {}
     for x in messages:
         by_session.setdefault(x.session_id, []).append({
@@ -492,6 +507,16 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             }
             for x in pending
         ],
+        "limitedCalls": [
+            {
+                "tool": x.tool,
+                "argument": x.argument,
+                "value": x.amount,
+                "currency": x.currency or None,
+                "at": _iso(x.at),
+            }
+            for x in moved
+        ],
         "connections": [
             {
                 "provider": c.provider,
@@ -618,6 +643,12 @@ async def erase_subject(
         await s.execute(
             sa.delete(m.Turn).where(
                 m.Turn.application_id == who.application_id, m.Turn.subject == who.subject
+            )
+        )
+        await s.execute(
+            sa.delete(m.CallAmount).where(
+                m.CallAmount.application_id == who.application_id,
+                m.CallAmount.subject == who.subject,
             )
         )
         await s.execute(

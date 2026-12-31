@@ -715,7 +715,8 @@ content, which are enforced. `security_event_ttl_days` keeps the security events
 
 `ask_rules` (under `application` in the config file, `PUT /v1/admin/ask-rules`, the console's Permissions page) and
 `ask_rules` in an agent's definition make tool calls wait for the person's confirmation, after the deployment's
-`EVOKAI_ASK_RULES`; they only add confirmations ([ask rules](security.md#ask-rules)).
+`EVOKAI_ASK_RULES`; they only tighten: they add confirmations or refuse calls, also by their
+amount ([ask rules](security.md#ask-rules), [amount limits](security.md#amount-limits)).
 
 ## Bootstrap from a mounted config file
 

@@ -776,3 +776,46 @@ async def test_a_link_is_worth_nothing_once_the_group_decides_again(shop: Shop) 
     await c.patch(f"{GW}/{shop.gw}", json={"people_decide": []}, headers=OP)
     assert (await c.post(at, data=form, headers=HERE)).status_code == 409
     assert not await shop.env.svc.gateway.choices.every(shop.key_id)
+
+
+# The application's own limits
+
+
+async def _limit(shop: Shop, *rules: dict[str, Any]) -> None:
+    env = shop.env
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={"rules": list(rules)},
+        headers={"Authorization": f"Bearer {env.admin_key}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_the_applications_amount_limits_hold_for_a_shared_tool(shared: Shop) -> None:
+    over = {"argument": "amount", "op": ">", "value": "100"}
+    await _limit(
+        shared,
+        {"action": "orders_month", "effect": "refuse", "amount": over},
+        {"action": "orders_month", "effect": "ask", "amount": {**over, "value": "50"}},
+        {"action": "stock_*"},
+    )
+    said = await shared.call(READ, {"amount": 101})
+    assert not said.ok and "Do not retry it" in said.text
+    assert not (await shared.call(READ, {"amount": "1.500"})).ok
+    assert shared.calls == []
+    # Over the lower limit it waits for the person, though a tool that reads runs at once.
+    assert "Not done yet" in (await shared.call(READ, {"amount": 60})).text
+    assert (await shared.call(READ, {"amount": 50})).ok
+    assert shared.calls == [("orders_month", {"amount": 50})]
+
+
+async def test_a_yes_does_not_outlive_a_limit_and_a_total_counts_each_person(shared: Shop) -> None:
+    limit = {"argument": "amount", "op": ">", "value": "100", "per": "day"}
+    first = await shared.ask({"amount": 70})
+    second = await shared.ask({"amount": 60})
+    await _limit(shared, {"action": "order_refund", "effect": "refuse", "amount": limit})
+    await shared.sign_in()
+    await shared.answer(first)
+    await shared.answer(second)
+    assert shared.calls == [("order_refund", {"amount": 70})]
+    assert "Do not retry it" in (await shared.mcp().call_tool("check_request", {"id": second})).text

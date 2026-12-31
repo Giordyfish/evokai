@@ -111,8 +111,8 @@ The call itself runs with the real values.
 
 ### Ask rules
 
-Borrowed from OpenCode's permissions, with one limit: a rule can only **add** a confirmation (`evokai.guard.ask`). A
-rule makes a tool that only reads, or a call with certain arguments, wait for the person like a change:
+Borrowed from OpenCode's permissions, with one limit: a rule can only **tighten** (`evokai.guard.ask`). A rule makes a
+tool that only reads, or a call with certain arguments, wait for the person like a change, or refuses the call:
 
 ```yaml
 - action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
@@ -126,20 +126,26 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   argument: url
   part: host                    # match the host of a URL in the argument (lower case), not the whole value
   resource: "*.internal"
+- action: order_refund
+  effect: refuse                # nobody can confirm it; the agent reads why and goes on
+  amount: {argument: amount, op: ">", value: "5000.00", currency: EUR, currency_argument: currency}
 ```
 
 - **Levels.** Three lists: the deployment's defaults (`EVOKAI_ASK_RULES`), the application's (the console's
   Permissions page, `PUT /v1/admin/ask-rules`, `ask_rules` under `application` in the config file) and the agent's
-  (`ask_rules` in its definition, the agent editor). Each list is read on its own and in it **the last rule that
-  matches a call wins**; a call waits when **any** list says `ask`. A lower level (application below deployment, agent
-  below both) can therefore only add confirmations: it never lifts an `ask` of a higher one. A list argument matches
-  when one of its items does; a call without the argument does not match a rule on it.
-- **Effects.** `ask` makes the call wait for the person; `default` does nothing of its own: it is a narrower exception
-  that cancels an `ask` above it **in the same list** (ask for every `crm_*` tool, then `default` for `crm_ping`).
-  Neither ever removes the confirmation of a tool that changes data: such a tool always asks. Refused when the rules
+  (`ask_rules` in its definition, the agent editor). Each list is read on its own: a `default` that matches a call
+  cancels the rules above it, and of what is left **the strictest holds** (`refuse`, then `ask`), whatever the order.
+  Then the strictest answer of the three lists holds. A lower level (application below deployment, agent below both)
+  can therefore only tighten: it never lifts or softens what a higher one asks or refuses. A list argument matches
+  when one of its items does; a call without the argument does not match a pattern on it.
+- **Effects.** `ask` makes the call wait for the person. `refuse` stops it: nobody is asked and nobody can confirm it,
+  a confirmation given before the rule was written included; the agent reads which rule refused and why, and goes on
+  (a [security event](#security-events) `tools.rules` is recorded, without the arguments). `default` does nothing of
+  its own: it is a narrower exception that cancels a rule above it **in the same list** (ask for every `crm_*` tool,
+  then `default` for `crm_ping`). None ever removes the confirmation of a tool that changes data: such a tool always asks. Refused when the rules
   are saved (400 `ask_rules`, with the rule's position and why; a `ConfigError` for the config file and
   `EVOKAI_ASK_RULES`): `allow`, `deny` or any other effect; a `default` rule that names a tool that changes data exactly
-  (no wildcard); and a `default` rule with no `ask` above it in its own list whose tool pattern could match the same
+  (no wildcard); and a `default` rule with no `ask` or `refuse` above it in its own list whose tool pattern could match the same
   names, since it could only mean lifting another level. A `default` that passes this check but would still only touch
   another level's `ask` (a different argument, say) simply does nothing.
 - **Who.** Rules only add confirmations, so the usual roles apply: an operator may change an application's and an
@@ -161,8 +167,53 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
 - **Workflows.** A tool step on a call a rule asks for is treated exactly like a change: it needs an approval step,
   unless the step is `safe: true` and the application holds the `workflows.autonomous` grant, which skip the approval
   for a change too.
+- **A stored rule that no longer reads** (written by a newer version, say) stays closed for its tools: an `ask` still
+  asks, anything else refuses.
 - **Always on.** Ask rules apply even with the guard switched off (`EVOKAI_GUARD_ENABLED=false`) or its controls in
   `monitor`: they only add confirmations, so there is nothing to observe instead of enforce.
+
+### Amount limits
+
+`amount` on an ask rule compares a number of the call exactly, with decimal arithmetic and no model involved
+(`evokai.guard.amounts`):
+
+```yaml
+- action: order_refund
+  effect: ask                   # ask, refuse, or default (an exception: small amounts of a tool that asks)
+  amount:
+    argument: amount            # dots reach into objects; with a list (lines.amount) every item, and their sum
+    op: ">"                     # >, >=, <, <=, or between (value and to, both included)
+    value: "500.00"             # plain digits, a dot for the decimals; kept as text, never as a float
+    currency: EUR               # optional
+    currency_argument: currency # the argument that names the call's currency (or it is written in the amount)
+- action: order_refund
+  effect: refuse
+  amount: {argument: amount, op: ">", value: "2000", currency: EUR, currency_argument: currency, per: day}
+```
+
+- **What cannot be read never passes silently.** A missing argument, a text that is not one number, and a number that
+  can be read in two ways (`1.500` is fifteen hundred in Italian and one and a half in English) count as amounts the
+  rule is about: it asks, or it refuses and tells the agent to write plain digits. `1500`, `1500.00`, `1500,5`,
+  `1.500,00`, `1,500.00`, `1.500.000` and `1 500,00` say one thing only and are read. An exception (`default`) works
+  the other way round: it needs an amount it can read.
+- **The sign does not hide an amount**: `-5000` counts like `5000` too.
+- **Currencies are never converted.** With `currency`, a call in another currency, or one that does not say, cannot be
+  compared and counts as over the limit. Write the same rule once per currency you accept: each then judges its own.
+  `$` and `¥` belong to several currencies, so they name none. Without `currency` only the number counts.
+- **A call split into smaller ones.** A limit on each call does not see five refunds of 400. `per: day`, `week` or
+  `month` compares what **the person's** calls moved in the last 1, 7 or 30 days (a window that moves: nothing starts
+  again at midnight), this call included, over every conversation and agent of the application and the tools the rule
+  names. A call counts when it is sent, also when the tool then answers with an error, since Evokai cannot know whether
+  the money moved; it does not count while it waits or when it is refused. Two calls at the same moment, on any copy of
+  the service, see each other: at worst both are stopped. Calls without a person (a server run with no subject, a
+  scheduled workflow) share one total per workflow or for the application. Only a person's own calls add up: several
+  people, or amounts split between two tools under different argument names, need their own rules.
+- **It counts from when the rule is saved**, and only amounts it could read: a call the person confirmed though its
+  amount was unclear adds nothing. The amounts are kept for 31 days in `evokai_call_amounts`; erasing the person
+  erases them.
+- **Everywhere.** Amount limits and refusals of the deployment and the application also hold in
+  [workflows](workflows.md) (a refusal whatever the approval, `safe` or the grants say) and for tools an application
+  [shares with people's AI apps](data-door.md), where any other rule is the sharing owner's choice.
 
 ### How the checks work
 

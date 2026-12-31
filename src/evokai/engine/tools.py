@@ -255,7 +255,7 @@ class GuardedToolset(WrapperToolset[RunState]):
         attrs: dict[str, Any] = {"tool": name, "callId": cid}
         if spec is not None and spec.server:
             attrs["server"] = spec.server
-        asked = guard.asks(name, args) if spec is not None else None
+        asked = await guard.judge(name, args, cid) if spec is not None else None
         if asked is not None:
             attrs.update(askedBy="rule", askRule=asked.rule, askRuleLevel=asked.level)
         if approved and st.confirm is not None:
@@ -284,6 +284,10 @@ class GuardedToolset(WrapperToolset[RunState]):
             if not decision.allowed:
                 ts.set(outcome="blocked", rule=decision.rule)
                 r = ToolResult(ok=False, text=blocked_text(decision))
+            elif asked is not None and asked.refused:
+                # Whoever confirmed it: a refusal is not theirs to lift.
+                ts.set(outcome="blocked", rule=asked.rule)
+                r = ToolResult(ok=False, text=guard.refused(name, asked))
             elif spec is not None and (spec.mutating or asked is not None) and not approved:
                 if st.nested:
                     # Inside a program nobody can confirm: such a tool is never offered there
@@ -302,6 +306,7 @@ class GuardedToolset(WrapperToolset[RunState]):
                     })
                     raise ApprovalRequired()
             else:
+                await guard.sent(cid)
                 token = _SPAN.set(ts)
                 try:
                     r = await self.wrapped.call_tool(
@@ -328,6 +333,7 @@ class GuardedToolset(WrapperToolset[RunState]):
             ts.status = "cancelled"
             raise
         finally:
+            await guard.dropped(cid)
             tr.pop(ts)
             tr.end(ts)
         st.ok[cid] = r.ok

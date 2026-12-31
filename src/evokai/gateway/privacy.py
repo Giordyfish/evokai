@@ -324,6 +324,9 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             await s.execute(sa.delete(t).where(t.connection_id.in_(ids)))
             await s.execute(sa.delete(n).where(_mine(n, gateway.id, p)))
             await s.execute(sa.delete(w).where(_mine(w, gateway.id, p)))
+            # What their calls of shared tools moved, kept for the application's own limits.
+            theirs = [f"gateway:{x}" for x in p.key_ids]
+            await s.execute(sa.delete(m.CallAmount).where(m.CallAmount.subject.in_(theirs)))
         res = await s.execute(
             sa
             .update(r)

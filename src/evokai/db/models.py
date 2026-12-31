@@ -394,6 +394,34 @@ class PendingAction(Base):
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
 
 
+class CallAmount(Base):
+    """An amount a person's tool call moved, for the limits on a total (``evokai.guard.totals``).
+
+    Written only for calls that a limit over a period is about, and deleted once no limit looks
+    that far back. The amount is a decimal text, never a float.
+    """
+
+    __tablename__ = "evokai_call_amounts"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    subject: Mapped[str] = mapped_column(SUBJECT, default="", server_default="")
+    """Whose call it was; empty for calls nobody is named for, which share one total."""
+    call_id: Mapped[str] = mapped_column(sa.String(200))
+    tool: Mapped[str] = mapped_column(sa.String(200))
+    argument: Mapped[str] = mapped_column(sa.String(200))
+    currency: Mapped[str] = mapped_column(sa.String(3), default="", server_default="")
+    """The limit's currency; empty for a limit that looks at the number alone."""
+    amount: Mapped[str] = mapped_column(sa.String(64))
+    counted: Mapped[bool] = mapped_column(sa.Boolean, default=False, server_default=sa.false())
+    """The call was sent. Until then the amount is held for a few minutes, so two calls at the
+    same moment see each other."""
+    at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.Index("ix_evokai_call_amounts_person", "application_id", "subject", "at"),
+        sa.Index("ix_evokai_call_amounts_at", "at"),
+    )
+
+
 class SessionCredential(Base):
     """The end user's credential for `forward_user` MCP servers.
 

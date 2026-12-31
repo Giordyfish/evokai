@@ -331,6 +331,33 @@ async def test_a_tool_that_changes_data_needs_an_approval_unless_safe_and_grante
     assert detail["status"] == "done" and detail["output"]["orders"] == 24
 
 
+async def test_a_rule_that_refuses_holds_in_a_workflow_whatever_its_grants(env: Env) -> None:
+    await _setup(env)
+    limit = {"argument": "amount", "op": ">", "value": "100"}
+    r = await env.client.put(
+        "/agent/v1/admin/ask-rules",
+        json={"rules": [{"action": "order_refund", "effect": "refuse", "amount": limit}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    r = await env.client.patch(
+        "/agent/v1/admin/grants",
+        json={"changes": [{"kind": "workflow", "name": "autonomous", "value": True}]},
+        headers=_adm(env),
+    )
+    assert r.status_code == 200, r.text
+    for amount, status in ((101, "failed"), ("1.500", "failed"), (100, "done")):
+        defn = _mutating(safe=True)
+        defn["steps"][-1]["arguments"] = {"amount": amount}
+        await _put(env, defn)
+        run = await _start(env, "close")
+        await env.svc.workflows.drain()
+        detail = await _run(env, run["id"])
+        assert detail["status"] == status, detail
+        assert detail["reason"] == ("blocked" if status == "failed" else None)
+    assert env.mcp.calls == [("order_refund", {"amount": 100})]
+
+
 async def test_tool_steps_refuse_servers_that_act_as_a_user(env: Env) -> None:
     await _setup(env)
     await _put(

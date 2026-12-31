@@ -8,6 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Amount limits.** A confirmation rule can compare an amount of the call exactly: more than, at least, less than, at most or
+  between, with a currency when you name one. Over the limit the call waits for the person, or is refused and the agent is told
+  why, so it goes on. A missing amount, or one that can be read in two ways such as `1.500`, never passes silently. A limit can
+  also be on a person's total over a day, a week or a month, which catches an amount split into several calls. A lower level
+  still cannot lift what a higher one asks or refuses. Edit the rules in Permissions and in the agent editor. See
+  [Amount limits](docs/security.md#amount-limits).
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

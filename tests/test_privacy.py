@@ -365,6 +365,7 @@ def test_every_table_erase_deletes_has_a_place_in_the_export() -> None:
         "BugReport": "bugReports",
         "Turn": "turns",
         "PendingAction": "pendingConfirmations",
+        "CallAmount": "limitedCalls",
         "Trace": "traces",
         "ReviewNote": "reviewNotes",
         "OAuthConnection": "connections",

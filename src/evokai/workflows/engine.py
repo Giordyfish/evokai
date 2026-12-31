@@ -1378,11 +1378,15 @@ class WorkflowService:
             channel="server",
         )
         args = ex.render(sdef.arguments, ctx)
+        ruled = await guard.judge(name, args, row.id)
+        if ruled is not None and ruled.refused:
+            await guard.dropped(row.id)
+            text = guard.refused(name, ruled)
+            await guard.flush()
+            raise StepFailed(text, code="blocked", retry=False)
         # A tool an ask rule makes wait for a person needs an approval step, like one that
         # changes data.
-        mutating = (
-            tool.mutating or guard.forced_confirmation(name) or guard.asks(name, args) is not None
-        )
+        mutating = tool.mutating or guard.forced_confirmation(name) or ruled is not None
         if mutating:
             by_timeout = isinstance(approval, dict) and approval.get("via") == "timeout"
             autonomous = grants.workflow("autonomous")
@@ -1390,6 +1394,7 @@ class WorkflowService:
                 autonomous and (sdef.safe or (approved and by_timeout))
             )
             if not allowed:
+                await guard.dropped(row.id)
                 raise StepFailed(
                     f"The tool {sdef.tool} changes data: it needs an approval step decided by a "
                     "person (or safe: true and the workflows.autonomous grant).",
@@ -1398,10 +1403,12 @@ class WorkflowService:
                 )
         decision = await guard.check_call(name, args, tool.input_schema)
         if not decision.allowed:
+            await guard.dropped(row.id)
             await guard.flush()
             raise StepFailed(
                 f"Blocked by the security policy: {decision.reason}", code="blocked", retry=False
             )
+        await guard.sent(row.id)
         result = await box.call(name, guard.call_args(args))
         text = await guard.tool_result(name, result.text)
         await guard.flush()
