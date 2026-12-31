@@ -11,7 +11,9 @@ it, the TTS and the output drop what was queued, and the agent cancels its turn.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
@@ -77,6 +79,7 @@ def agent_chain(
     history: list[HistoryMessage] | None = None,
     app: Any = None,
     speech_tags: bool = False,
+    may_say: Callable[[list[str]], Awaitable[None]] | None = None,
 ) -> list[FrameProcessor]:
     """STT → agent → TTS: the part of a voice pipeline that does not depend on the transport.
 
@@ -89,6 +92,7 @@ def agent_chain(
         history: External storage: the conversation so far.
         app: The application (locale and messages).
         speech_tags: The TTS performs speech tags: segments go to it in their ``tagged`` form.
+        may_say: Reads a sentence with the application's rules on models before the voice gets it.
 
     Returns:
         The processors, in order.
@@ -105,6 +109,7 @@ def agent_chain(
         is_speech_error=from_tts,
         app=app,
         speech_tags=speech_tags,
+        may_say=may_say,
     )
     return [stt, agent, tts]
 
@@ -187,6 +192,11 @@ class VoiceServer:
             RuntimeError: The connection produced no answer.
         """
         self._check(principal, pc_id)
+        if pc_id is None:
+            await self._may_hear(
+                await self.svc.store.applications.get(principal.claims.application_id),
+                principal.claims.speech_stt or self.svc.settings.voice_stt,
+            )
 
         async def started(connection: SmallWebRTCConnection) -> None:  # ruff: ignore[unused-async] (Pipecat awaits it)
             task = asyncio.create_task(self._run(connection, principal, history))
@@ -235,12 +245,18 @@ class VoiceServer:
         stt_name = c.speech_stt or settings.voice_stt
         tts_name = c.speech_tts or settings.voice_tts
         language = speech_language(app, sess)
+        await self._may_hear(app, stt_name)
         stt = make_stt(stt_caps(stt_name).realtime or stt_name, language=language)
         voice = await self._voice(principal, sess)
         record = await self.svc.store.voices.get(tts_name, voice) if voice else None
         tuning = record.settings if record else None
         own = {"settings": tuning} if tuning else {}
         tts = make_tts(tts_name, voice=voice, language=language, **own)
+        may_say = (
+            None
+            if app is None
+            else functools.partial(self.svc.models.check, app, f"tts:{tts_name}")
+        )
         chain = agent_chain(
             self.svc,
             principal,
@@ -250,6 +266,7 @@ class VoiceServer:
             history=history,
             app=app,
             speech_tags=tts_caps(tts_name, voice_model(tts_name, tuning)).speech_tags,
+            may_say=may_say,
         )
         worker = PipelineWorker(
             Pipeline([
@@ -276,6 +293,11 @@ class VoiceServer:
             self._owners.pop(connection.pc_id, None)
             await close_service(tts)
             await close_service(stt)
+
+    async def _may_hear(self, app: Any, engine: str) -> None:
+        """Read the rules on models before a voice goes to a recogniser (nobody can read it)."""
+        if app is not None:
+            await self.svc.models.check(app, f"stt:{engine}", [], unread=True)
 
     async def _voice(self, principal: SessionPrincipal, sess: Any) -> str | None:
         """The session's voice: the token's, else its agent's, else the engine's.

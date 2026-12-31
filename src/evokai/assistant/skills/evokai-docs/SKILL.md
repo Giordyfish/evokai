@@ -33,7 +33,6 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/gateway-proxy-setup.md`: Proxy: setting up the PCs
 - `references/gateway-proxy.md`: The proxy
 - `references/gateway.md`: Gateways for coding tools
-- `references/index.md`: Evokai
 - `references/inheritance.md`: Settings that inherit
 - `references/knowledge.md`: Knowledge bases
 - `references/markup.md`: Inline markup

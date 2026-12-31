@@ -114,6 +114,8 @@ async def bootstrap(
         await _system(store, data.get("system"))
     if "ask_rules" in spec:
         fields["ask_rules"] = _ask_rules(spec.get("ask_rules"))
+    if "model_rules" in spec:
+        fields["model_rules"] = _model_rules(spec.get("model_rules"))
     if "residency" in spec:
         fields["residency"] = _residency(spec.get("residency"))
     if "data_protection" in spec:
@@ -633,6 +635,26 @@ def _ask_rules(raw: Any) -> list[dict[str, Any]] | None:
     if problems := check_rules(rules, set()):
         raise ConfigError(f"bootstrap: invalid ask rules: {'; '.join(problems)}")
     return stored(rules) or None
+
+
+def _model_rules(raw: Any) -> list[dict[str, Any]] | None:
+    """The application's rules on models from a config file, validated (``llm.content_rules``).
+
+    Returns:
+        The rules as stored (None for none).
+
+    Raises:
+        ConfigError: An invalid rule.
+    """
+    from pydantic import ValidationError
+
+    from evokai.llm.content_rules import parse
+
+    try:
+        return [r.model_dump(exclude_defaults=True) for r in parse(raw or [])] or None
+    except ValidationError as e:
+        said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+        raise ConfigError(f"bootstrap: invalid model rules: {said}") from e
 
 
 def _data_protection(raw: Any) -> dict[str, Any] | None:

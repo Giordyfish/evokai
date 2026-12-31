@@ -201,6 +201,8 @@ class TurnGuard:
     _pii_unread_noted: bool = False
     _classifier_left: int | None = None
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
+    app: Any = None
+    """The application, for its rules on models."""
     protection: dict[str, Any] | None = None
     """The application's data protection profile and residency (``evokai.protection``): a
     processor it excludes (a classifier, the code sandbox) is never sent data."""
@@ -467,6 +469,7 @@ class TurnGuard:
             return
         t0 = time.perf_counter()
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source=source, budget=budget), clf.timeout + 0.5
             )
@@ -647,6 +650,7 @@ class TurnGuard:
             )
             return None
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source="user", budget=len(text)), clf.timeout + 0.5
             )
@@ -1918,6 +1922,8 @@ class Guard:
         self.totals = CallTotals(getattr(store, "db", None))
         """What people's calls moved, for the ask rules that limit a total."""
         self.classifiers = Classifiers(settings)
+        self.rules: Any = None
+        """The applications' rules on models (``evokai.llm.content_rules``), set by the engine."""
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
         self.pictures = PictureReader.from_settings(settings)
@@ -2013,6 +2019,7 @@ class Guard:
             instructions=instructions or getattr(agent, "instructions", "") or "",
             tags=list(tags or []),
             protection=_protection(app),
+            app=app,
             ask=AskRules.build(
                 deployment=getattr(self.settings, "ask_rules", None),
                 application=getattr(app, "ask_rules", None),
@@ -2177,6 +2184,25 @@ class Guard:
             )
         except Exception as e:
             log.warning("guard_usage_not_recorded", extra={"error": type(e).__name__})
+
+    async def may_read(self, app: Any, classifier: str, text: str) -> None:
+        """Read the application's rules on models before a classifier gets a text.
+
+        Args:
+            app: The application (None: nobody's, as in a policy tried by hand).
+            classifier: Its id.
+            text: The text.
+
+        Raises:
+            RuntimeError: It has rules, and nothing here reads them.
+        """
+        if app is None or not getattr(app, "model_rules", None):
+            return
+        if self.rules is None:
+            raise RuntimeError("the rules on models cannot be read")
+        from evokai.guard.classifiers import PROCESSORS
+
+        await self.rules.check(app, PROCESSORS.get(classifier, classifier), [text])
 
     async def store_events(self, rows: Iterable[dict[str, Any]]) -> None:
         """Store events (never raises: a failing store must not fail a turn)."""

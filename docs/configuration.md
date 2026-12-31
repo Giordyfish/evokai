@@ -775,6 +775,9 @@ content, which are enforced. `security_event_ttl_days` keeps the security events
 `EVOKAI_ASK_RULES`; they only tighten: they add confirmations or refuse calls, also by their
 amount ([ask rules](security.md#ask-rules), [amount limits](security.md#amount-limits)).
 
+`model_rules` (under `application` in the config file, `PUT /v1/admin/model-rules`, the console's Permissions page) say
+which models may receive what a request holds ([rules on models](data-protection.md#rules-on-models)).
+
 ## Bootstrap from a mounted config file
 
 Infrastructure provisions an application with a read-only file and environment variables only:
@@ -813,6 +816,8 @@ application:
       speech: {words: {en: "the order number"}}
   ask_rules:                    # optional: calls that wait for the person's confirmation (docs/security.md)
     - {action: customer_get, argument: customer_code, resource: "VIP-*", label: {en: Key accounts, it: Clienti chiave}}
+  model_rules:                  # optional: which models may receive what (docs/data-protection.md#rules-on-models)
+    - {name: Personal data stays here, when: {data: [personal]}, then: only, to: ["ollama:*"]}
 mcp_servers:
   - name: bookshop
     description: Orders, customers and stock

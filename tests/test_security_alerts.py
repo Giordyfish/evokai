@@ -421,7 +421,7 @@ async def test_only_an_owner_changes_where_alerts_go(env: Env) -> None:
 
 
 async def test_a_gateway_has_its_own_alerts_and_its_own_log(env: Env, hook: Hook) -> None:
-    env.svc.settings.operator_key = "operator-key-of-the-test-0001"
+    env.svc.settings.operator_key = "operator-key-of-the-test-0001"  # gitleaks:allow
     r = await env.client.post(
         "/agent/v1/admin/gateways",
         json={"name": "Desk tools", "slug": "desk-tools", "providers": ["openai"]},

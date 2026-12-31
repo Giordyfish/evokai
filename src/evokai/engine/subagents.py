@@ -39,6 +39,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import SubAgent, SubAgents
 
 from evokai.engine.state import RunState
+from evokai.llm.content_rules import ModelRefused
 
 TOOL_NAME = "delegate_task"
 """The tool the model calls to delegate a task."""
@@ -168,6 +169,12 @@ class EvokaiSubAgents(SubAgents[RunState]):
             ts.set(outcome="ok", type="subagent")
             tr.put(ts, result=out if isinstance(out, str) else str(out))
             return out
+        except ModelRefused:
+            ts.set(outcome="error", errorType="model_rule")
+            return (
+                "Not run: a rule of this application does not let that agent's models receive "
+                "this content. Answer with what you have."
+            )
         except BaseException:
             ts.status = "error"
             raise

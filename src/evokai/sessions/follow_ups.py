@@ -271,7 +271,7 @@ async def _ask(
     started = time.perf_counter()
     try:
         response = await model_request(
-            svc.catalog.get(model, agent.azure_api),
+            svc.models.model(app, model, agent.azure_api),
             [
                 ModelRequest(
                     parts=[

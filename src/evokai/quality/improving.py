@@ -27,6 +27,7 @@ from evokai.grants import grants_of
 from evokai.guard import secrets
 from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare
+from evokai.llm.content_rules import ModelRefused
 from evokai.llm.policy import agent_settings, enforce_settings, request_settings
 from evokai.llm.prices import call_cost_micro_usd
 from evokai.observability.logging import error_class
@@ -303,14 +304,21 @@ class ImprovementService:
             raise EvalLimit()
         base = agent_settings(effective) if bare(model) == bare(effective.model) else {}
         top = max(OUTPUT_TOKENS, int(base.get("max_tokens") or 0))
-        response = await model_request(
-            svc.catalog.get(model, agent.azure_api),
-            [ModelRequest(parts=[SystemPromptPart(content=system), UserPromptPart(content=text)])],
-            model_settings=cast(
-                ModelSettings,
-                enforce_settings({**request_settings(base, top), "max_tokens": top}),
-            ),
-        )
+        try:
+            response = await model_request(
+                svc.models.model(app, model, agent.azure_api),
+                [
+                    ModelRequest(
+                        parts=[SystemPromptPart(content=system), UserPromptPart(content=text)]
+                    )
+                ],
+                model_settings=cast(
+                    ModelSettings,
+                    enforce_settings({**request_settings(base, top), "max_tokens": top}),
+                ),
+            )
+        except ModelRefused as e:  # a rule on models keeps these cases from it
+            raise CannotDraft("model") from e
         u = response.usage
         await svc.store.usage.record(
             Who(app.id, subject_of(agent.name)),

@@ -49,6 +49,7 @@ from evokai.engine.state import Attempt, RunState
 from evokai.engine.tools import UNKNOWN_TOOL
 from evokai.llm.caching import cache_label, cache_settings
 from evokai.llm.catalog import bare
+from evokai.llm.content_rules import ModelRefused
 from evokai.llm.errors import is_capacity_error, is_context_overflow
 from evokai.llm.policy import enforce_settings
 from evokai.llm.rest import refuses_key
@@ -239,9 +240,10 @@ class EvokaiCapability(AbstractCapability[RunState]):
         if a is not None and a.span is not None:
             st.trace.end(a.span, status="error", errorType=error_class(error))
         _op(st, name, a, outcome="error", error=error)
-        if st.health is not None:
+        by_rule = isinstance(error, ModelRefused)  # the model was never asked: it is well
+        if st.health is not None and not by_rule:
             st.health.record(bare(name), ok=False, error=error_class(error))
-        if st.rest is not None:
+        if st.rest is not None and not by_rule:
             await st.rest.failed(name, error)
         log.warning(
             "model_failed",
@@ -264,7 +266,11 @@ class EvokaiCapability(AbstractCapability[RunState]):
                 st.extra["model_error"] = None
                 st.extra["reviewed"] = True
                 raise RetryModelRequest(model=request_context.model) from error
-        next_may = is_capacity_error(error) or refuses_key(error)
+        next_may = (
+            (isinstance(error, ModelRefused) and error.another)
+            or is_capacity_error(error)
+            or refuses_key(error)
+        )
         if not st.shown and next_may and (following := await next_model(st)):
             st.extra["model_error"] = None
             raise RetryModelRequest(model=following[1]) from error

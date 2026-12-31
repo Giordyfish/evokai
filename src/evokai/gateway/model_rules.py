@@ -180,6 +180,8 @@ class Asked:
     """It holds images or files nobody can read."""
     profiles: frozenset[str] = frozenset()
     """The ids of the person's profiles."""
+    also: str = ""
+    """Another name of the model."""
 
 
 Look = Callable[[frozenset[str]], Awaitable[dict[str, int]]]
@@ -408,7 +410,9 @@ def _missed(r: ModelRule, asked: Asked) -> str:
         return "profiles"
     if w.tools and asked.tool not in w.tools:
         return "tools"
-    if w.models and not any(fnmatch.fnmatchcase(asked.model, g) for g in w.models):
+    if w.models and not any(
+        fnmatch.fnmatchcase(name, g) for g in w.models for name in (asked.model, asked.also) if name
+    ):
         return "models"
     if w.over_chars is not None and sum(map(len, asked.texts)) <= w.over_chars:
         return "over_chars"

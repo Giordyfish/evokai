@@ -11,6 +11,7 @@
     "limit.resetsWeek": "on {weekday} at 00:00",
     "limit.resetsMonth": "on {day} {month} at 00:00",
     "turn.failed": "Something went wrong.",
+    "turn.modelRule": "This content cannot be sent to any of the assistant's models, by a rule of this application.",
     "turn.modelUnavailable": "The assistant is not answering. Try again shortly.",
     "turn.confirmExpired": "This confirmation is no longer valid.",
     "turn.empty": "Write something.",
