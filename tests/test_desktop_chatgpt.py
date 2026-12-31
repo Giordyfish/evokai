@@ -924,3 +924,25 @@ def test_a_placeholder_cut_in_more_texts_is_one() -> None:
     }
     assert drawn.patch("/constants", "append", {"7": half}, "")[1] == {"7": ""}
     assert drawn.patch("/constants", "append", {"8": " end"}, "")[1] == {"7": half, "8": " end"}
+
+
+def test_what_the_pages_say_by_themselves_is_no_request() -> None:
+    from evokai.gateway.proxy.adapters import anything, openai
+    from evokai.gateway.proxy.adapters.base import FormatUnknown
+
+    about = {"codex_usage_system_name": "web", "codex_usage_user_agent": "Mozilla/5.0 (X11; Linux)"}
+    command: dict[str, object] = {"type": "presence", "state": "foreground", "metadata": about}
+    socket = openai.ChatGPTSocket()
+    assert socket.inspect(json.dumps([{"command": command, "id": 5}]).encode()) is None
+    mail = "ada" + "@" + "acme-widgets.com"
+    for more in (
+        {**command, "metadata": {**about, "note": "a text of theirs"}},
+        {**command, "metadata": {"codex_usage_user_agent": f"write to {mail}"}},
+        {**command, "type": "say"},
+    ):
+        with pytest.raises(FormatUnknown):
+            socket.inspect(json.dumps([{"command": more, "id": 5}]).encode())
+    assert anything.asks("/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate")
+    assert not anything.asks("/_/BardChatUi/cspreport")
+    assert anything.surface_of("ws.chatgpt.com") == anything.surface_of("chatgpt.com") == "chatgpt"
+    assert anything.surface_of("api.openai.com") == "codex"

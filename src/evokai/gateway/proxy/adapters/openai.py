@@ -583,6 +583,28 @@ def _without_messages(state: str) -> str:
     return json.dumps({**said, "messages": []}, separators=(",", ":"))
 
 
+def _about_the_browser(content: bytes) -> set[str]:
+    """What ChatGPT's page says of the browser it is in, every time it comes to the front.
+
+    Returns:
+        The texts of a ``presence`` command's ``codex_usage_`` fields.
+    """
+    try:
+        said = json.loads(content)
+    except ValueError:
+        return set()
+    out: set[str] = set()
+    for one in said if isinstance(said, list) else [said]:
+        command = one.get("command") if isinstance(one, dict) else None
+        if not isinstance(command, dict) or command.get("type") != "presence":
+            continue
+        more = command.get("metadata")
+        for name, value in more.items() if isinstance(more, dict) else ():
+            if name.startswith("codex_usage_") and isinstance(value, str) and "@" not in value:
+                out.add(value)
+    return out
+
+
 class ChatGPTSocket(FrameAdapter):
     """ChatGPT's WebSocket: the server's answers come on it, the app only asks for them.
 
@@ -614,7 +636,7 @@ class ChatGPTSocket(FrameAdapter):
         return _key(upgrade)
 
     def inspect(self, content: bytes) -> Inspection | None:
-        """A command (subscribe to an answer, a ping) has no text of the person's.
+        """A command (subscribe, a ping, that the page is open) has no text of the person's.
 
         Returns:
             None.
@@ -626,6 +648,9 @@ class ChatGPTSocket(FrameAdapter):
             body = wire.read(content)
         except wire.Unreadable as e:
             raise FormatUnknown(str(e)) from e
-        if body.unread or any(" " in t.strip() or "@" in t for t in body.texts):
+        about = _about_the_browser(content)
+        if body.unread or any(
+            (" " in t.strip() or "@" in t) and t not in about for t in body.texts
+        ):
             raise FormatUnknown("a text on the WebSocket")
         return None

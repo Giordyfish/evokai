@@ -43,8 +43,11 @@ _MODEL = re.compile(
 )
 """Paths that ask a model something: the others (settings, telemetry, titles) are read the same
 way, and are no request in the usage."""
+_NO_MODEL = re.compile(r"/batchexecute$|/cspreport$")
+"""Paths of Gemini's site that ask nothing: its own name has ``Chat`` in it."""
 _SURFACE = {catalogue.GOOGLE: "gemini", catalogue.MISTRAL: "le_chat"}
 """Providers whose name alone is another tool's."""
+_CHATGPT = re.compile(r"(?:^|\.)(?:chatgpt|oaiusercontent)\.com$")
 _AUTH_HOST = re.compile(r"^(?:auth|authentication|accounts?|login|sso)\.|\.auth\.")
 _OTHERS = Mask()
 _STREAMS = ("application/grpc", "application/connect+")
@@ -56,7 +59,7 @@ def asks(path: str) -> bool:
     Returns:
         True when it looks like it.
     """
-    return not path.endswith("/batchexecute") and _MODEL.search(path) is not None
+    return _NO_MODEL.search(path) is None and _MODEL.search(path) is not None
 
 
 def surface_of(host: str) -> str:
@@ -65,6 +68,8 @@ def surface_of(host: str) -> str:
     Returns:
         Its surface.
     """
+    if _CHATGPT.search(host):
+        return "chatgpt"  # Codex has addresses of its own there, and says so
     provider = catalogue.provider_of(host) or ""
     return _SURFACE.get(provider) or tools.tool_of(provider)
 
