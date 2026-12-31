@@ -2,7 +2,8 @@
  * The gateway proxy's status (gateway module; the operator key, or an operator or owner of every gateway): whether it
  * runs (its instances' heartbeats), the last day's PCs, people and requests, format alerts, refused organisations and
  * unidentified requests, and the `proxy` console settings (allowed organisations per provider, unidentified requests,
- * default gateway, and the list of other sites to block or pass unread, with their attempts over 7 days), which
+ * default gateway, the AI services blocked, and the list of other sites to block or pass unread, with their attempts
+ * over 7 days), which
  * deployment owners change here. The proxy itself is never switched from the console. Both settings panels are drafts
  * until saved: changed fields and rows are marked, and the shell's unsaved-changes bar saves or discards them.
  */
@@ -12,12 +13,13 @@ import type { ProxySettings, ProxySite, ProxyStatus } from '@client/core/types'
 import { describe } from '../api'
 import { ago, dateTime } from '../format'
 import { proxy, PROXY_APPS } from '../gateway'
-import { siteKey, SUGGESTED_SITES, unlisted } from '../sites'
+import { siteKey } from '../sites'
 import { sparkle, toast } from '../magic'
 import { setTitle, useLoad } from '../state'
 import { Btn, ChangedMark, Field, Hero, Panel, Seg, Tag } from '../ui'
 import { useUnsaved } from '../unsaved'
 import { has, num, rich, t, type TextKey } from '../i18n'
+import { AiServicesPanel } from './AiServices'
 import { Loads } from './common'
 
 export function Proxy() {
@@ -216,6 +218,23 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
 
       <SettingsPanel key={JSON.stringify(s.settings)} s={s} reload={reload} />
 
+      <AiServicesPanel
+        key={JSON.stringify([s.settings.value.block_ais, s.providers])}
+        title={t('px.ais')}
+        sub={t('px.aisSub')}
+        saved={s.settings.value.block_ais}
+        edit={s.canEdit}
+        use={{ read: s.providers, spare: s.providers }}
+        attempts={s.ais}
+        tour="px-ais"
+        done={t('px.sitesSavedSub')}
+        save={async (block_ais) => {
+          // The other settings go back as they apply now: a save replaces the whole console setting.
+          const v = s.settings.value
+          await proxy.save({ allowed_orgs: v.allowed_orgs, unidentified: v.unidentified, default_gateway: knownGateway(s), block_ais })
+          await reload()
+        }}
+      />
       <SitesPanel key={JSON.stringify(s.settings.value.sites)} s={s} reload={reload} />
 
       <p class="hint" style="margin-top:16px">
@@ -530,7 +549,6 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
     }
   }
   useUnsaved(edit && changed, { label: t('px.sites'), save: () => save(), discard })
-  const offered = unlisted(SUGGESTED_SITES, list)
   const labels = { block: t('px.siteBlock'), pass: t('px.sitePass') }
   return (
     <Panel
@@ -674,17 +692,6 @@ function SitesPanel({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
               </Btn>
             </div>
           </div>
-          {offered.length ? (
-            <Field label={t('px.suggested')} hint={t('px.suggestedHint')}>
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
-                {offered.map((h) => (
-                  <Btn key={h} sm kind="ghost" onClick={() => add(h, 'block')}>
-                    <code>{h}</code>
-                  </Btn>
-                ))}
-              </div>
-            </Field>
-          ) : null}
         </>
       ) : null}
       {error ? (

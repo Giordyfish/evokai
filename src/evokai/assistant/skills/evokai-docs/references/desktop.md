@@ -182,6 +182,31 @@ What to know:
   `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
 - after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
 
+### Other AI sites
+
+**Protection, Other AI sites** blocks the AI services this computer should not reach, in the browser and in the apps: all
+the others at once, those of companies based in one part of the world, those of one kind, or one by one, with exceptions.
+The list has almost 300 services, each with what it is for, the company and its country, which is where the company is
+based and not where it processes your data. A service added by a later version follows your choice.
+
+It works on its own, with the chats protected or not, and asks for no certificate: Evokai opens nothing, it only refuses the
+connection. For this it sets the system's automatic proxy address, as for the chats, and puts it back when nothing is
+blocked any more.
+
+What to know:
+
+- the tools and chats Evokai can protect are not among «the others»: each has its own choice above. You can still block their
+  sites one by one, and that holds while Evokai is not reading them;
+- what programs are built on (model APIs, Hugging Face) is blocked only as *For developers* or one by one;
+- a blocked site shows the browser's own connection error, not a page of Evokai's. The Protection page counts the attempts
+  of the last 7 days, by service; they stay on this computer, and *Delete the record* on the Activity page deletes them too;
+- a pause opens everything, and so does quitting Evokai. If the program stops by itself, the system goes online directly
+  once it reads the proxy address again; until then a blocked site stays blocked;
+- it holds for the programs that follow the system's proxy: browsers and most apps do, a program of the terminal usually
+  does not. A proxy already set on the computer is never replaced: nothing is blocked then, and the page says so;
+- it knows services by their addresses: one that is not in the list, or an AI inside another product (a search engine's
+  answers), stays reachable.
+
 ### Your agreement with the AI providers
 
 Evokai does not take, keep or share your sign-in to an AI service: the request goes on with the login your own tool put
@@ -233,6 +258,11 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
+Below it, *Blocked AI sites on the computers* chooses the [AI services](#other-ai-sites) those computers do not reach. The
+providers the gateway enables are not blocked by a group, the others are. It adds up with the person's own choice: they can
+block more, not less. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
+rest of the rules.
+
 A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
 change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.
 When the server does not answer, the last rules hold and the computer tries again by itself. The person can
@@ -278,8 +308,8 @@ seconds (the usual limit is 60). A server that goes to sleep when nobody uses it
 | | |
 | --- | --- |
 | Data | Linux `~/.local/share/evokai-desktop`, macOS `~/Library/Application Support/Evokai Desktop`, Windows `%LOCALAPPDATA%\Evokai\Desktop` |
-| Ports | 18787 for the console and the tools, 18788 for the chats, on this computer only (`127.0.0.1`) |
-| Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address. A copy of each file is kept in `backups` |
+| Ports | 18787 for the console and the tools, 18788 for the chats, 18789 for refusing the blocked sites (another free one if one of the last two is taken), on this computer only (`127.0.0.1`) |
+| Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address; with AI sites blocked, the proxy address. A copy of each file is kept in `backups` |
 
 To remove it: Windows Settings, or `sh install.sh --remove` for what the terminal command installed. With a `.deb`, an
 `.rpm` or a `.dmg`, quit Evokai and run `evokai-desktop --restore` first (on macOS

@@ -910,6 +910,18 @@ tr.gone td code{text-decoration:line-through}
 .dkline.ok{color:var(--ok)}.dkline.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.dkline.bad{color:var(--bad)}
 .dkswitch{display:flex;gap:12px;align-items:flex-start;margin:16px 0}
 .dkswitch p{margin:2px 0 0}
+.ais>.in{margin:12px 0 4px}
+.aikinds{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.aikinds .s{width:100%}
+.airegions{margin:8px 0 12px;border:1px solid var(--hair);border-radius:var(--r-md);overflow:hidden}
+.airegions .acc+.acc{border-top:1px solid var(--hair)}
+.airegions summary.item{border-bottom:0}
+.airegions .dktools{margin:0;padding:0 16px 0 48px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));column-gap:32px;max-height:456px;overflow-y:auto;border-top:1px solid var(--hair)}
+.airegions .dktools li{flex-wrap:nowrap;padding:9px 0}
+.airegions .dktools li,.airegions .dktools li:first-child{border-top:0;border-bottom:1px solid var(--hair2);padding-top:9px}
+.airegions .dktools li>div{flex:1 1 0}
+.airegions .dktools b{font-size:14px}
+.aino{margin:0;padding:14px 16px}
 .dkwhy{display:block;margin-top:6px;overflow-wrap:anywhere}
 .dkprog{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .dkprog>div{flex:1 1 280px;min-width:0}.dkprog p{margin:2px 0 0}

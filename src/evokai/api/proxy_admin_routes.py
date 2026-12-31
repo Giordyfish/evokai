@@ -11,9 +11,10 @@
   before it starts; each writes an audit row (``proxy.legal_acknowledge``,
   ``proxy.legal_withdraw``).
 - ``PUT /settings`` and ``DELETE /settings`` (deployment owners): the console setting ``proxy``
-  (``allowed_orgs`` per provider, ``unidentified``, ``default_gateway``, ``sites``), which
-  overrides the environment; each change writes an audit row. The proxy reads it within 30
-  seconds; the PAC served by this API process changes at once (PCs read it again within minutes).
+  (``allowed_orgs`` per provider, ``unidentified``, ``default_gateway``, ``sites``,
+  ``block_ais``), which overrides the environment; each change writes an audit row. The proxy
+  reads it within 30 seconds; the PAC served by this API process changes at once (PCs read it
+  again within minutes).
 
 The proxy itself is never switched from here: ``EVOKAI_PROXY=on`` on its own process. Gateway
 module routes (404 ``module_disabled`` while it is off). See ``docs/gateway-proxy.md``.
@@ -34,6 +35,7 @@ from evokai.api.proxy_routes import forget
 from evokai.core import changes
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db.kinds import GATEWAY
+from evokai.gateway import ai_services
 from evokai.gateway.proxy import catalogue, legal, sites, status
 from evokai.gateway.proxy.service import SETTING
 from evokai.identity import console
@@ -97,10 +99,12 @@ async def _settings_view(svc: Services) -> dict[str, Any]:
         "unidentified": s.proxy_unidentified,
         "default_gateway": s.proxy_default_gateway,
         "sites": [x.as_dict() for x in sites.parse(s.proxy_sites, strict=False)],
+        ai_services.SETTING: ai_services.chosen(s, None).stored(),
     }
     stored = await svc.store.console_settings.get(SETTING)
     effective = dict(environment)
     effective["sites"] = [x.as_dict() for x in sites.effective(s, stored)]
+    effective[ai_services.SETTING] = ai_services.chosen(s, stored).stored()
     if isinstance(stored, dict):
         if isinstance(stored.get("allowed_orgs"), dict):
             effective["allowed_orgs"] = stored["allowed_orgs"]
@@ -126,7 +130,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
         no instance counts PCs),
         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
-        last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,
+        last 7 days), ais (the same per blocked AI service, by id), settings,
+        gateways, catalogue, canEdit, legal (the legal checklist's record,
         with ``warning`` while a proxy runs without it).
 
     Raises:
@@ -145,6 +150,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
     # None: no running instance counts PCs (the addresses it sees are not the PCs' own).
     day["pcs"] = sum(counted) if counted else None
     s = svc.settings
+    attempts = status.site_attempts(beats)
+    ais = {k: v for k, v in attempts.items() if k.startswith(ai_services.ENTRY)}
     return {
         "switch": s.proxy,
         "configured": bool((s.proxy_public_address or "").strip() and s.proxy_ca_cert),
@@ -154,7 +161,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         "providers": await _enabled(svc),
         "pacFallback": s.proxy_pac_fallback,
         "lastDay": day,
-        "sites": status.site_attempts(beats),
+        "sites": {k: v for k, v in attempts.items() if k not in ais},
+        "ais": {k.removeprefix(ai_services.ENTRY): v.get(sites.BLOCK, 0) for k, v in ais.items()},
         "settings": await _settings_view(svc),
         "gateways": [{"id": g.id, "slug": g.slug, "name": g.name} for g in gws],
         "catalogue": list(catalogue.INTERCEPTED),
@@ -182,7 +190,7 @@ ORG = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]{1,80}$")]
 
 
 class ProxySite(BaseModel):
-    """A site outside the catalogue that the PAC sends to the proxy."""
+    """A site the PAC sends to the proxy: not one of a provider a gateway enables."""
 
     model_config = ConfigDict(extra="forbid")
     host: str = Field(max_length=260)
@@ -208,6 +216,9 @@ class ProxySettings(BaseModel):
     sites: list[ProxySite] | None = None
     """The site list (at most 500). Left out, the list saved before is kept (or, with none saved,
     ``EVOKAI_PROXY_SITES`` keeps applying); sent, even empty, it replaces it."""
+    block_ais: ai_services.AiBlocks | None = None
+    """The AI services blocked (``GET /v1/admin/ai-services`` lists them). Left out, the choice
+    saved before is kept (or, with none saved, ``EVOKAI_PROXY_BLOCK_AIS``)."""
 
 
 @router.put("/settings")
@@ -223,8 +234,11 @@ async def put_proxy_settings(
         BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a
             site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,
             ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,
-            ``proxy_site_duplicate``, ``proxy_sites_too_many``).
+            ``proxy_site_duplicate``, ``proxy_sites_too_many``), or an AI service the catalogue
+            does not have (``ai_service_unknown``).
     """
+    from evokai.api.proxy_routes import _enabled
+
     authorize(request, deployment_role(login), svc.settings.base_path)
     orgs: dict[str, list[str]] = {}
     for provider, values in body.allowed_orgs.items():
@@ -248,7 +262,10 @@ async def put_proxy_settings(
             listed = [
                 x.as_dict()
                 for x in sites.parse(
-                    [x.model_dump(exclude_none=True) for x in body.sites], strict=True
+                    [x.model_dump(exclude_none=True) for x in body.sites],
+                    strict=True,
+                    served=await _enabled(svc),
+                    kept=[x.entry for x in sites.effective(svc.settings, stored)],
                 )
             ]
         except sites.SiteError as e:
@@ -265,6 +282,10 @@ async def put_proxy_settings(
     }
     if listed is not None:
         value["sites"] = listed
+    if body.block_ais is not None:
+        value[ai_services.SETTING] = ai_services.checked(body.block_ais)
+    elif isinstance(stored, dict) and ai_services.SETTING in stored:
+        value[ai_services.SETTING] = stored[ai_services.SETTING]
     await svc.store.console_settings.put(SETTING, value, login.actor)
     forget()
     changes.announce(svc, "proxy")

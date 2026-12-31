@@ -11,13 +11,14 @@ import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, Desk
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, copy, day as dayText } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
-import { DOORS } from '../gateway'
+import { DOORS, PROVIDERS } from '../gateway'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { proposes } from '../updates'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { AiServices } from './AiServices'
 import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
@@ -171,6 +172,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
         </Panel>
         <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
+        <OtherAis v={v} by={c?.name ?? null} busy={busy === 'ais'} put={put} />
         {c ? (
           <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
         ) : (
@@ -310,6 +312,26 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
           </div>
         </Modal>
       ) : null}
+    </Panel>
+  )
+}
+
+/** The AI services this computer does not reach: the person's own choice, over their company's. */
+function OtherAis({ v, by, busy, put }: { v: DesktopProtection; by: string | null; busy: boolean; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+  const a = v.ais
+  const above = by && a.company ? { name: by, choice: a.company, use: { read: a.read, spare: a.allowed } } : null
+  return (
+    <Panel title={t('dk.ais')} actions={a.running && !v.paused ? <Tag tone="ok" dot>{t('dk.ais.on')}</Tag> : null}>
+      <p class="hint">{by ? t('dk.ais.company', { company: by }) : t('dk.ais.sub')}</p>
+      {a.problem ? (
+        <p class="callout warn" role="alert">
+          <span>
+            {t(`dk.ais.p.${a.problem}`)}
+            {a.problem === 'refused' && a.detail ? <code class="dkwhy">{a.detail}</code> : null}
+          </span>
+        </p>
+      ) : null}
+      <AiServices choice={a.choice} onChange={(choice) => void put('/ais', choice, 'ais')} use={{ read: a.read, spare: PROVIDERS }} attempts={a.attempts} above={above} disabled={busy} />
     </Panel>
   )
 }

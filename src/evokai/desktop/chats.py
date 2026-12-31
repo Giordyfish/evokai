@@ -22,7 +22,6 @@ import asyncio
 import contextlib
 import datetime as dt
 import functools
-import hashlib
 import logging
 import re
 import socket
@@ -171,14 +170,6 @@ class OnePerson(ProxyService):
         """Read these tools (``HOSTS``) and let the others through."""
         self.hosts = tuple(h for t in read for h in HOSTS[t])
         self.passed = tuple(h for t, hosts in HOSTS.items() if t not in read for h in hosts)
-
-    def pac(self, port: int) -> str:
-        """The PAC file of this computer: the hosts read go to the proxy, the rest direct.
-
-        Returns:
-            Its JavaScript.
-        """
-        return catalogue.pac(self.hosts, f"{profile.HOST}:{port}")
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -478,7 +469,7 @@ class Certificate:
             (self.folder / name).unlink(missing_ok=True)
 
 
-def _free(port: int) -> int:
+def free_port(port: int) -> int:
     """The port when nothing holds it, else 0 (any free one).
 
     Returns:
@@ -531,7 +522,7 @@ class Chats:
         person = GatewayPerson(application_id=gw.id, key_id=key_id, label=label, email=None)
         self.proxy = OnePerson(self.svc, person)
         problem = ""
-        for candidate in dict.fromkeys((_free(port), 0)):
+        for candidate in dict.fromkeys((free_port(port), 0)):
             engine = Engine(self.proxy, authority, host=profile.HOST, port=candidate, exits=False)
             problem = await self._live(engine)
             if not problem:
@@ -588,26 +579,16 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def pac(self) -> str:
-        """The PAC file served now.
-
-        Returns:
-            Its JavaScript (everything direct when nothing runs).
-        """
-        if self.proxy is None or self.engine is None:
-            return NOTHING
-        return self.proxy.pac(self.engine.port)
-
-    def serve(self, read: list[str]) -> str:
+    def serve(self, read: list[str]) -> tuple[tuple[Host, ...], str]:
         """Read these tools and let the others through.
 
         Returns:
-            A mark of the PAC's new content: with it the address changes, and the apps read the
-            PAC again.
+            The hosts read and the address they go to, for the PAC file.
         """
-        if self.proxy is not None:
-            self.proxy.serve(read)
-        return hashlib.sha256(self.pac().encode()).hexdigest()[:8]
+        if self.proxy is None or self.engine is None:
+            return (), ""
+        self.proxy.serve(read)
+        return self.proxy.hosts, f"{profile.HOST}:{self.engine.port}"
 
 
 NOTHING = 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}\n'

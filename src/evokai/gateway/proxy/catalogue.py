@@ -11,8 +11,8 @@ Three sets:
   proxy, and as whom).
 
 Any other host is refused with 403: the proxy is never an open proxy. An administrator may add
-sites outside the catalogue to block or to pass unread (``evokai.gateway.proxy.sites``); neither
-opens TLS. The CA's Name Constraints
+sites to block or to pass unread (``evokai.gateway.proxy.sites``) and block AI services
+(``evokai.gateway.ai_services``); none of it opens TLS. The CA's Name Constraints
 (``evokai.gateway.proxy.ca``) cover every provider's domains here plus the check host, so turning a
 provider on later needs no new CA.
 """
@@ -20,7 +20,7 @@ provider on later needs no new CA.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 CHECK_HOST = "evokai.check"
@@ -211,13 +211,17 @@ def pac(
     fallback: str = "block",
     blocked: Iterable[Host] = (),
     passed: Iterable[Host] = (),
+    services: Mapping[str, bool] | None = None,
+    refuser: str = "",
 ) -> str:
     """The PAC file: the catalogue's hosts, the listed sites and the check host go to the proxy.
 
     Exact names are tested first, then domains from the longest, so an exact site wins over a
     wildcard as it does in the proxy (``sites.SiteList``). A passed site goes to the proxy over
     HTTPS only (the proxy tunnels port 443 alone): plain HTTP to it stays direct. A blocked site
-    names only the proxy whatever the fallback: an unreachable proxy never opens it.
+    names only the proxy whatever the fallback: an unreachable proxy never opens it. The domains of
+    the AI services come last, in one table looked up by the host's name and those above it: the
+    list is long, and every request of the PC goes through here.
 
     Args:
         hosts: The intercepted hosts.
@@ -225,6 +229,9 @@ def pac(
         fallback: ``block`` (only the proxy) or ``direct`` (direct when it cannot be reached).
         blocked: The sites the proxy refuses (``sites.BLOCK``).
         passed: The sites the proxy tunnels unread (``sites.PASS``).
+        services: The domains of blocked AI services (``ai_services.Blocks.domains``): True is
+            refused, False goes direct though a domain above it is refused.
+        refuser: What refuses those domains (default: the proxy).
 
     Returns:
         The JavaScript of the PAC file.
@@ -240,7 +247,8 @@ def pac(
         rules[h.name, h.wildcard] = only_proxy
     for h in hosts:
         rules[h.name, h.wildcard] = to_proxy
-    rules[CHECK_HOST, False] = to_proxy
+    if address:
+        rules[CHECK_HOST, False] = to_proxy
     exact = sorted((name, r) for (name, wild), r in rules.items() if not wild)
     domains = sorted(
         ((name, r) for (name, wild), r in rules.items() if wild),
@@ -249,6 +257,7 @@ def pac(
     lines = [
         "// Evokai gateway proxy: AI hosts and listed sites go through the company proxy,",
         "// everything else direct.",
+        *_table(services),
         "function FindProxyForURL(url, host) {",
         "  host = host.toLowerCase();",
     ]
@@ -256,5 +265,21 @@ def pac(
         lines.append('  var https = shExpMatch(url, "https:*");')
     lines += [f'  if (host == "{name}") return {r};' for name, r in exact]
     lines += [f'  if (dnsDomainIs(host, ".{name}")) return {r};' for name, r in domains]
+    if services:
+        lines += [
+            '  for (var name = host.replace(/\\.$/, ""); name; ) {',
+            f'    if (ais[name] === 1) return "PROXY {refuser or address}";',
+            "    if (ais[name] === 0) break;",
+            '    var dot = name.indexOf(".");',
+            '    name = dot < 0 ? "" : name.substring(dot + 1);',
+            "  }",
+        ]
     lines += ['  return "DIRECT";', "}", ""]
     return "\n".join(lines)
+
+
+def _table(services: Mapping[str, bool] | None) -> list[str]:
+    if not services:
+        return []
+    names = ", ".join(f'"{d}": {int(refused)}' for d, refused in sorted(services.items()))
+    return [f"var ais = {{{names}}};"]

@@ -194,6 +194,7 @@ class Answer(BaseModel):
         tokens_per_month: int = 0
         contact: str = ""
         proxy_messages: dict[str, Any] = {}
+        block_ais: dict[str, Any] = {}
 
     company: str = Field(min_length=1, max_length=200)
     group: str = Field(max_length=200)

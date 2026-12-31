@@ -622,6 +622,71 @@
         "title": "AiActAnswers",
         "type": "object"
       },
+      "AiBlocks": {
+        "additionalProperties": false,
+        "description": "Which AI services are blocked.",
+        "properties": {
+          "all": {
+            "default": false,
+            "title": "All",
+            "type": "boolean"
+          },
+          "allowed": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Allowed",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "enum": [
+                "chat",
+                "search",
+                "writing",
+                "images",
+                "voice",
+                "meetings",
+                "coding",
+                "agents",
+                "companions",
+                "developer"
+              ],
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Kinds",
+            "type": "array"
+          },
+          "regions": {
+            "items": {
+              "enum": [
+                "cn",
+                "eu",
+                "us",
+                "other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Regions",
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "title": "AiBlocks",
+        "type": "object"
+      },
       "Answer": {
         "description": "The WebRTC answer.",
         "properties": {
@@ -3205,6 +3270,16 @@
             ],
             "title": "Allowed Models"
           },
+          "block_ais": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiBlocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "blocked_tools": {
             "anyOf": [
               {
@@ -5774,6 +5849,16 @@
             "title": "Allowed Orgs",
             "type": "object"
           },
+          "block_ais": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiBlocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_gateway": {
             "anyOf": [
               {
@@ -5815,7 +5900,7 @@
       },
       "ProxySite": {
         "additionalProperties": false,
-        "description": "A site outside the catalogue that the PAC sends to the proxy.",
+        "description": "A site the PAC sends to the proxy: not one of a provider a gateway enables.",
         "properties": {
           "action": {
             "title": "Action",
@@ -10545,6 +10630,30 @@
         "summary": "Patch Agent",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/ai-services": {
+      "get": {
+        "description": "The AI services that can be blocked.\n\nReturns:\n    regions and kinds (in the order to show them), items (id, name, company, country and region\n    of the company, kinds, domains, and provider for a service Evokai itself can read).",
+        "operationId": "list_ai_services_agent_v1_admin_ai_services_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ai Services Agent V1 Admin Ai Services Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Ai Services",
+        "tags": [
+          "gateway proxy"
         ]
       }
     },
@@ -15550,7 +15659,7 @@
     },
     "/agent/v1/admin/proxy": {
       "get": {
-        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,\n    with ``warning`` while a proxy runs without it).\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), ais (the same per blocked AI service, by id), settings,\n    gateways, catalogue, canEdit, legal (the legal checklist's record,\n    with ``warning`` while a proxy runs without it).\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
         "operationId": "proxy_status_agent_v1_admin_proxy_get",
         "responses": {
           "200": {
@@ -15662,7 +15771,7 @@
         ]
       },
       "put": {
-        "description": "Set the ``proxy`` console setting (deployment owners), with an audit row.\n\nReturns:\n    The settings, as the status page shows them.\n\nRaises:\n    BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a\n        site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,\n        ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,\n        ``proxy_site_duplicate``, ``proxy_sites_too_many``).",
+        "description": "Set the ``proxy`` console setting (deployment owners), with an audit row.\n\nReturns:\n    The settings, as the status page shows them.\n\nRaises:\n    BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a\n        site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,\n        ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,\n        ``proxy_site_duplicate``, ``proxy_sites_too_many``), or an AI service the catalogue\n        does not have (``ai_service_unknown``).",
         "operationId": "put_proxy_settings_agent_v1_admin_proxy_settings_put",
         "requestBody": {
           "content": {

@@ -8,6 +8,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Block the AI services you do not use.** Evokai now knows almost 300 of them, the Chinese ones included, each with what it
+  is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
+  (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
+  the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
+  you ask. In the company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  certificate and a company can choose for its people's computers. See
+  [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
+
+### Fixed
+
+- A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
+  (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
+  saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added
