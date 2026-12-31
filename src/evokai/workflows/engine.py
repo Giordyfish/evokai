@@ -2037,7 +2037,11 @@ class WorkflowService:
                 raise NotFound("Unknown approval.", code="unknown_approval")
             if row.status != "pending":
                 raise Conflict("This approval was already decided.", code="decided")
-            shown = {"question": row.question, "summary": row.summary, "details": row.details}
+            shown: dict[str, Any] = {
+                "question": row.question,
+                "summary": row.summary,
+                "details": row.details,
+            }
             correction = await self._correction(s, row, True, values)
             if correction:
                 shown |= await self._recorded(s, row, correction["corrected"])

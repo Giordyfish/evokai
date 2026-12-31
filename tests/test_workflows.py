@@ -1515,6 +1515,34 @@ async def test_what_is_approved_in_a_run_is_what_runs(env: Env) -> None:
     assert len(env.mcp.calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("old", "says"),
+    [("requester", "nobody can tell whether"), ("calls", "not all its arguments")],
+)
+async def test_an_approval_from_before_the_update_does_not_stand_for_a_manager_s(
+    env: Env, old: str, says: str
+) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    defn = _mutating(approval="ok")
+    defn["steps"].insert(0, OK)
+    await _put(env, defn)
+    run = await _start(env, "close", subject="u1")
+    await env.svc.workflows.drain()
+    (a,) = await _approvals(env)
+    # The columns are new: what waited when the service was updated has them empty.
+    kind, ident = (
+        (m.WorkflowRun, run["id"]) if old == "requester" else (m.WorkflowApproval, a["id"])
+    )
+    async with env.svc.db.session() as s:
+        await s.execute(sa.update(kind).where(kind.id == ident).values({old: None}))
+    assert [x["id"] for x in await _approvals(env)] == [a["id"]]
+    await _api_decides(env, a["id"], subject="u2")
+    status, error = await _outcome(env, run)
+    assert status == "failed" and says in error
+    assert env.mcp.calls == []
+
+
 async def test_a_manager_s_correction_is_what_runs(env: Env) -> None:
     await _setup(env)
     await _ask_rules(env, MANAGER)
