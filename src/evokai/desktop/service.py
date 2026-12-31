@@ -33,6 +33,7 @@ from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
 from evokai.desktop.more_tools import Noting
 from evokai.desktop.tools import Door, ToolError, tools
+from evokai.desktop.unblock import Unblocking
 from evokai.desktop.window import Window, call_soon
 from evokai.gateway import force, rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
@@ -125,6 +126,7 @@ class Desktop:
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
+        self.svc.gateway.unblock = Unblocking(self).ask
 
     @property
     def model(self) -> Path:
@@ -486,11 +488,29 @@ class Desktop:
 
     # Messages a control stops
 
-    async def decide(self, *, on: bool) -> None:
-        """Choose whether Evokai asks what to do with a message it would stop."""
+    async def blocked(self, tool: str) -> bool:
+        """Whether a tool's requests are refused now, whoever chose it.
+
+        Returns:
+            True for a blocked tool.
+        """
+        return tool in (((await self._gateway()).gateway or {}).get("blocked_tools") or [])
+
+    async def blocked_here(self, tool: str) -> bool:
+        """Whether the person blocked a tool, and nobody else did.
+
+        Returns:
+            True when they can let it work again.
+        """
+        company = ((self.company.rules or {}).get("settings") or {}).get("blocked_tools") or []
+        return tool not in company and self._choice(await self._chosen(), tool) == "block"
+
+    async def decide(self, when: force.When) -> None:
+        """Choose when Evokai asks what to do with a message."""
         self.company.deciding()
         gw = await self._gateway()
-        settings = {**(gw.gateway or {}), force.ASKS: on}
+        said = {"never": False, "stopped": True}.get(when, force.HIDING)
+        settings = {**(gw.gateway or {}), force.ASKS: said}
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
@@ -498,18 +518,29 @@ class Desktop:
         """What the person decides on, for the Protection page.
 
         Returns:
-            on, controls (those they may decide on), window (without one nobody is asked), sent
-            (what goes as it is from now on: name and when it was chosen).
+            on, when (``force.when``), controls (those they may decide on), window (without one
+            nobody is asked), sent (what goes as it is from now on: name and when it was chosen),
+            hidden (what goes hidden without asking, the same way).
         """
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
         may = force.allowed(gw.gateway, policy.floors)
         return {
             "on": bool(may) and force.asks(gw.gateway),
+            "when": force.when(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
             "sent": await self.svc.gateway.choices.lasting(await self._key_id()),
+            "hidden": await self.svc.gateway.choices.unasked(await self._key_id()),
         }
+
+    async def ask_again(self, name: str) -> None:
+        """Ask again before hiding a value that went hidden without asking.
+
+        Args:
+            name: Its placeholder.
+        """
+        await self.svc.gateway.choices.remove(await self._key_id(), force.QUIET + name)
 
     async def let_through(self, name: str, *, on: bool) -> None:
         """Send a value as it is from now on, or hide it again.

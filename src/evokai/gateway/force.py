@@ -8,7 +8,9 @@ question never travels in the conversation: a pasted text could answer it.
 What is remembered is the placeholder of a value (a keyed digest, never the value) and what the
 person chose for it: a value sent once is asked about again after some minutes, one the person
 chose to stop being asked about is not, and one they hid stays hidden for as long as its
-conversation repeats it. Every message sent this way is recorded, with the kind of data only.
+conversation repeats it. On a computer of their own a person can also be asked before a value is
+hidden, and about a tool they blocked. Every message sent this way is recorded, with the kind of
+data only.
 """
 
 from __future__ import annotations
@@ -41,10 +43,19 @@ VALUES = ("input.secrets", "pii.model")
 SETTING = "people_decide"
 """The gateway's setting: the controls its people decide on."""
 ASKS = "people_asked"
-"""On a computer of one's own, ``False``: the person does not want to be asked."""
+"""On a computer of one's own, when the person is asked: ``False`` never, ``"hiding"`` also before
+their message goes with something hidden; anything else, when a control stops it."""
+HIDING = "hiding"
+"""The question before a message goes with values hidden, and the choice to be asked it."""
+TOOL = "gateway.tool"
+"""The question about a tool the person blocked."""
+QUIET = "hidden:"
+"""What goes before a value's placeholder, for one that goes hidden without asking."""
 RULE = "sent_anyway"
 """The rule of the event of a message sent by the person's choice."""
 HIDDEN_RULE = "hidden_by_choice"
+CANCELLED = "cancelled"
+"""The rule of the event of a message the person did not send, asked before something was hidden."""
 ONCE_SECONDS = 600
 """How long a value sent once is not asked about again: the tool's other requests about the same
 message, or the time to send it again after a link."""
@@ -58,6 +69,7 @@ KEEP = 2000
 SHARED_SECONDS = 86_400
 
 Do = Literal["send", "hide", "stop"]
+When = Literal["never", "stopped", "hiding"]
 
 can_wait: contextvars.ContextVar[bool] = contextvars.ContextVar("evokai_can_wait", default=True)
 """False where a request cannot wait for a person (one message of a stream already under way)."""
@@ -81,6 +93,8 @@ class Question:
     """What tells this message from the person's next one."""
     by: float = math.inf
     """When the message stops waiting (``time.monotonic``), however many questions it needs."""
+    otherwise: Do = "stop"
+    """What happens when nobody answers."""
 
     @property
     def lasting(self) -> bool:
@@ -89,7 +103,7 @@ class Question:
         Returns:
             True for them.
         """
-        return self.control in VALUES
+        return self.control in (*VALUES, HIDING)
 
 
 @dataclass(frozen=True)
@@ -98,6 +112,8 @@ class Reply:
 
     do: Do
     always: bool = False
+    given: bool = True
+    """False when nobody answered: it is what happens then (``Question.otherwise``)."""
 
 
 def allowed(
@@ -133,6 +149,19 @@ def asks(settings: dict[str, Any] | None) -> bool:
     return not (settings.get("personal") and settings.get(ASKS) is False)
 
 
+def when(settings: dict[str, Any] | None) -> When:
+    """When the person is asked, on a computer of their own.
+
+    Returns:
+        ``never``, ``stopped`` (a control stops their message), or ``hiding`` (also before
+        something in it is hidden).
+    """
+    settings = settings or {}
+    if not asks(settings):
+        return "never"
+    return "hiding" if settings.get("personal") and settings.get(ASKS) == HIDING else "stopped"
+
+
 def held_to(
     chosen: dict[str, dict[str, Any]], may: Iterable[str], *, can_hide: bool
 ) -> dict[str, dict[str, Any]]:
@@ -151,6 +180,8 @@ def held_to(
     """
     may, now, out = set(may), time.time(), {}
     for name, c in chosen.items():
+        if name.startswith(QUIET):
+            continue
         there = c.get("where_not_hidden")
         if c["do"] == "hide" and not can_hide and there is not None:
             if there["until"] is None or there["until"] > now:
@@ -243,6 +274,38 @@ class Choices:
                     new = {**before, "where_not_hidden": {"until": until, "at": int(now)}}
                 held[name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
+
+    async def leave_hidden(self, key_id: str, names: Iterable[str], *, always: bool) -> None:
+        """Remember that values go hidden without asking.
+
+        Args:
+            key_id: The person's gateway key.
+            names: Their placeholders.
+            always: From now on; else for ``ONCE_SECONDS``.
+        """
+        now = time.time()
+        new = {"do": "hide", "until": None if always else now + ONCE_SECONDS, "at": int(now)}
+        async with self._lock:
+            held = await self.every(key_id)
+            for name in names:
+                if (held.pop(QUIET + name, None) or {"until": 0})["until"] is None:
+                    held[QUIET + name] = {**new, "until": None}
+                else:
+                    held[QUIET + name] = new
+            await self._write(key_id, dict(list(held.items())[-KEEP:]))
+
+    async def unasked(self, key_id: str) -> list[dict[str, Any]]:
+        """What goes hidden without asking from now on, the latest first.
+
+        Returns:
+            name and at (seconds) of each.
+        """
+        out = [
+            {"name": name.removeprefix(QUIET), "at": c["at"]}
+            for name, c in (await self.every(key_id)).items()
+            if name.startswith(QUIET) and c["until"] is None
+        ]
+        return sorted(out, key=lambda x: -x["at"])
 
     async def remove(self, key_id: str, name: str) -> bool:
         """Forget a choice to send; what was hidden before it stays hidden.

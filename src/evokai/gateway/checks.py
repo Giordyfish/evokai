@@ -141,6 +141,8 @@ class Block:
     """What the person's answer about it is remembered under (``force.name_of``)."""
     link: str = ""
     """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
+    cancelled: bool = False
+    """The person chose not to send it, before something in it was hidden."""
 
 
 @dataclass

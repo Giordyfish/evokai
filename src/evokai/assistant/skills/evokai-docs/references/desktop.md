@@ -98,23 +98,41 @@ same settings file as its address. It changes what is drawn, never what is store
 
 ### When a control stops a message
 
-If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
-*Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
+A small window can ask what to do with your message before it goes. *When Evokai asks you*, on the *Protection* page,
+says when it opens:
 
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
-  it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
-  that took its place, never the value.
-- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the
-  tool adds is asked about again.
+| Choice | The window opens | Without an answer |
+| --- | --- | --- |
+| *Never* | never: a stopped message stays stopped, data goes hidden | |
+| *When it stops a message* (the default) | when a control set to `enforce` stops your message, and when you write in a tool you blocked | the message is not sent |
+| *Also before it hides data* | the same, and before a message of yours goes with something hidden | what would only be hidden goes hidden |
+
+Passwords and personal data are normally hidden, not stopped: with the default choice they open no window. When you
+change your mind, what you already chose still holds.
+
+- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send as it is* or *Cancel*. It
+  covers passwords, personal data, requests Evokai cannot read, long texts and topics; a forbidden command or an address
+  is never asked about.
+- **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
+  blocked*. Then it is not asked again for ten minutes, however often the tool tries. A tool your company blocks is not
+  asked about.
+- **Before hiding**, only what you write counts: not files, notes a tool adds, tool results, earlier messages, titles or
+  token counts. It asks once per message, for all its data together. In Claude Code the message gets its mark once you
+  have answered. Apps whose format nobody publishes (Gemini, Copilot, Grok and the others) do not say which part you
+  wrote, so there the window can also name something the app added.
+- The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
+  answering.
+- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is and
+  what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
+  as it is next time*). What is kept is the name that took its place, never the value.
+- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else
+  the tool adds is asked about again.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
-- With several questions about one message, the 55 seconds are for all of them.
-- *Ask me what to do*, on the *Protection* page, turns the window off: what you already chose still holds. It covers passwords, personal data, requests Evokai
-  cannot read, long texts and topics. A forbidden command, an address or a blocked tool is never asked about.
-- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. When it takes a control back, what
-  you chose about it no longer counts. Each time it gets the
-  kind of data, never the data.
+- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked
+  before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
+  data, never the data.
 - An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
-- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped.
+- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped, or go hidden.
 
 ### Other controls and your instructions
 

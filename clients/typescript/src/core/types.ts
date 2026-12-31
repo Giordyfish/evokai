@@ -1039,14 +1039,18 @@ export interface DesktopProtection {
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
-  /** Whether the person is asked what to do with a message a control would stop. */
+  /** Whether the person is asked what to do with their message, and when. */
   decide: {
     on: boolean
+    /** Never, when a control stops it (or its tool is blocked), or also before something in it is hidden. */
+    when: 'never' | 'stopped' | 'hiding'
     controls: PeopleDecide[]
     /** Without Evokai Desktop's window nobody can be asked. */
     window: boolean
     /** What goes as it is from now on: a placeholder, never the value, and when it was chosen (seconds). */
     sent: Array<{ name: string; at: number }>
+    /** What goes hidden without asking from now on, the same way. */
+    hidden: Array<{ name: string; at: number }>
   }
   rules: {
     /** What holds for every tool, everything said. */

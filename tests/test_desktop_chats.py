@@ -29,7 +29,7 @@ from evokai.gateway.proxy.service import ProxyService
 from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
-from tests.test_desktop_service import Desk, desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_desktop_service import Desk, _window, desk  # ruff: ignore[unused-import] (a fixture)
 
 MAIL = "henry.marsh@example.com"
 CHAT = f"/api/organizations/{fx.ORG}/chat_conversations/{fx.CONV}"
@@ -251,6 +251,28 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
     assert 'host == "claude.ai"' not in pac and 'host == "chatgpt.com"' in pac
     assert pc.computer.url != first  # a new address: the apps read it again
     assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
+
+
+async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT + "/completion"
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"}, {"answer": "send"})
+    asked = lambda: [v["control"] for e, v in said if e == "decide"]  # ruff: ignore[lambda-assignment]
+    await pc.desk.put("/decide", {"when": "hiding"})
+    async with pc.app() as app:
+        await app.post(url.replace("completion", "title"), json={"message_content": MAIL})
+        assert MAIL.encode() not in pc.up.seen[-1].body and not said
+        await app.post(url, json=fx.chat_body(f"Write to {MAIL}"))
+        assert json.loads(pc.up.seen[-1].body)["prompt"].endswith(f"Write to {MAIL}")
+        other = "bob" + "@" + "acme-widgets.com"
+        await app.post(url, json=fx.chat_body(f"Write to {other}"))
+        prompt = json.loads(pc.up.seen[-1].body)["prompt"]
+        assert other not in prompt and "you cancelled this message" in prompt
+        assert asked() == ["hiding", "hiding"]
+        await pc.desk.put("/tools/claude", {"choice": "block"})
+        await app.post(url, json=fx.chat_body("hello there"))
+        assert json.loads(pc.up.seen[-1].body)["prompt"] == "hello there"
+    assert asked()[2:] == ["gateway.tool"]
 
 
 async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:

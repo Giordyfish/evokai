@@ -18,6 +18,7 @@ from evokai.data_door.texts import language
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
 from evokai.version import __version__
@@ -118,20 +119,20 @@ async def protection(desk: Desk) -> dict[str, Any]:
 
 
 class Deciding(BaseModel):
-    """Whether Evokai asks the person about a message it would stop."""
+    """When Evokai asks the person what to do with their message."""
 
     model_config = ConfigDict(extra="forbid")
-    on: bool
+    when: When
 
 
 @router.put("/decide")
-async def decide_on_stopped(body: Deciding, desk: Desk) -> dict[str, Any]:
-    """Choose whether a message a control stops may be sent after the person says so.
+async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
+    """Choose when Evokai asks: never, when it stops a message, or also before it hides something.
 
     Returns:
         The Protection page's data.
     """
-    await desk.decide(on=body.on)
+    await desk.decide(body.when)
     return await desk.view()
 
 
@@ -151,6 +152,24 @@ async def send_as_it_is(body: Through, desk: Desk) -> dict[str, Any]:
         ``decide`` of the Protection page's data.
     """
     await desk.let_through(body.name, on=body.on)
+    return await desk.deciding()
+
+
+class Named(BaseModel):
+    """A value, by its placeholder."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=80)
+
+
+@router.put("/ask-again")
+async def ask_again(body: Named, desk: Desk) -> dict[str, Any]:
+    """Ask again before hiding a value that goes hidden without asking.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.ask_again(body.name)
     return await desk.deciding()
 
 

@@ -411,8 +411,8 @@ async def test_nobody_answers_and_it_stays_stopped(
         assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 4
     assert (await desk.ask("is project falcon late?")).status_code == 451 and len(said) == 6
     # Told not to ask, it does not.
-    view = await desk.put("/decide", {"on": False})
-    assert view["decide"]["on"] is False
+    view = await desk.put("/decide", {"when": "never"})
+    assert view["decide"]["on"] is False and view["decide"]["when"] == "never"
     assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 6
 
 

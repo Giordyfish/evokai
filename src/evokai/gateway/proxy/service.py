@@ -866,7 +866,9 @@ class ProxyService:
                 found.offending = await self._offending(who.gw, found, provider, who.person) or None
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
-            if (
+            if block.cancelled:
+                refusal = texts.get("cancelled")
+            elif (
                 not kind
                 and block.control in checks.MASKED_CONTROLS
                 and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
@@ -1550,6 +1552,8 @@ class ProxyService:
             found.offending = await self._offending(who.gw, found, provider, who.person) or None
         self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
+        if block.cancelled:
+            notice = texts.get("cancelled")
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})
         if found.record:
             self.gws._later(
