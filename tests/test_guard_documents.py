@@ -14,6 +14,7 @@ from openpyxl.comments import Comment
 from pptx import Presentation
 
 from evokai.guard import documents
+from evokai.guard.texts import Unreadable, spread
 
 MAIL = "ada" + "@" + "acme-widgets.com"
 PHONE = "3331234567"
@@ -158,7 +159,7 @@ def test_powerpoint_opens_it() -> None:
     ],
 )
 def test_what_cannot_be_opened_is_said(name: str, data: bytes, why: str) -> None:
-    with pytest.raises(documents.Unreadable, match=why):
+    with pytest.raises(Unreadable, match=why):
         documents.rewrite(name, data, hide)
 
 
@@ -166,7 +167,7 @@ def test_entities_are_refused() -> None:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("[Content_Types].xml", '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
-    with pytest.raises(documents.Unreadable, match="entities"):
+    with pytest.raises(Unreadable, match="entities"):
         documents.rewrite("a.docx", out.getvalue(), hide)
 
 
@@ -188,4 +189,4 @@ def test_a_picture_inside_is_said() -> None:
     ],
 )
 def test_each_piece_keeps_its_look(old: list[str], new: str, pieces: list[str]) -> None:
-    assert documents.spread(old, new) == pieces
+    assert spread(old, new) == pieces

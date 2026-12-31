@@ -7,11 +7,13 @@ XML and replaced where they are.
 
 - Word, Excel and PowerPoint (``.docx``, ``.xlsx``, ``.pptx`` and their templates and macros),
   OpenDocument (``.odt``, ``.ods``, ``.odp``) and EPUB: zip archives of XML;
+- PDF (:mod:`evokai.guard.pdf`);
 - plain text in any of its forms: notes, Markdown, CSV, JSON, web pages, calendars, contacts.
 
 What is in a document and cannot be read (a picture, an embedded file) is said in
-:attr:`Document.unread`: the person decides about it. A file that cannot be opened raises
-:class:`Unreadable`: an old ``.doc``, one with a password, a damaged one.
+:attr:`~evokai.guard.texts.Document.unread`: the person decides about it. A file that cannot be
+opened raises :class:`~evokai.guard.texts.Unreadable`: an old ``.doc``, one with a password, a
+damaged one.
 """
 
 from __future__ import annotations
@@ -21,10 +23,12 @@ import io
 import re
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from collections.abc import Callable
+from dataclasses import dataclass
 from xml.parsers import expat
+
+from evokai.guard import pdf
+from evokai.guard.texts import Document, Unreadable, spread
 
 Change = Callable[[list[str]], list[str]]
 """Takes the texts of a document and gives them back, changed or not, in the same order."""
@@ -68,22 +72,6 @@ _UNREAD = (
 )
 
 
-class Unreadable(ValueError):
-    """A file that cannot be opened. The message says why, for a log: it holds nothing of it."""
-
-
-@dataclass
-class Document:
-    """A document, with its texts changed."""
-
-    data: bytes
-    """The file: the very same bytes when nothing changed."""
-    texts: list[str] = field(default_factory=list)
-    """Its texts, as they were."""
-    unread: Counter[str] = field(default_factory=Counter)
-    """What it holds that was not read, by kind: ``image``, ``media``, ``file``."""
-
-
 def extension(name: str) -> str:
     """The end of a file's name.
 
@@ -112,6 +100,8 @@ def rewrite(name: str, data: bytes, change: Change) -> Document:
         if kind in ARCHIVES or (kind not in TEXTS and _office(data)):
             return _archive(data, change)
         raise Unreadable("archive")
+    if kind == "pdf" or data[:5] == b"%PDF-":
+        return pdf.rewrite(data, change)
     if kind in ARCHIVES:
         # With a password, an Office file becomes another kind of file that keeps its name.
         raise Unreadable("password" if data[:4] == b"\xd0\xcf\x11\xe0" else "damaged")
@@ -422,53 +412,3 @@ def _of_a_number(tokens: list[str], at: int) -> int | None:
         if re.match(r"<(?:\w+:)?c[\s>]", tokens[i]):
             return i
     return None
-
-
-def spread(old: list[str], new: str) -> list[str]:
-    """Give each piece of a text its part of the new one, so that its look stays.
-
-    A value in bold in the middle of a line is one piece, or several. What replaces it goes where
-    it began, and every word that did not change stays in its own piece.
-
-    Args:
-        old: The pieces, in order.
-        new: The whole new text.
-
-    Returns:
-        As many pieces: together they are the new text.
-    """
-    whole = "".join(old)
-    out = [""] * len(old)
-    ends, end = [], 0
-    for piece in old:
-        end += len(piece)
-        ends.append(end)
-
-    def owner(at: int) -> int:
-        return next((i for i, e in enumerate(ends) if at < e), len(old) - 1)
-
-    for kind, a, b, c, d in _operations(whole, new):
-        if kind == "equal":
-            while a < b:
-                i = owner(a)
-                stop = min(b, ends[i]) if ends[i] > a else b
-                out[i] += new[c : c + stop - a]
-                a, c = stop, c + stop - a
-        elif c < d:
-            out[owner(a)] += new[c:d]
-    return out
-
-
-def _operations(old: str, new: str) -> Iterator[tuple[str, int, int, int, int]]:
-    """What changes from a text to another, word by word: a value is never cut in letters.
-
-    Yields:
-        As ``SequenceMatcher.get_opcodes``, with places counted in letters.
-    """
-    a, b = (re.findall(r"\w+|\s+|[^\w\s]", t) for t in (old, new))
-    at_a, at_b = [0], [0]
-    for words, at in ((a, at_a), (b, at_b)):
-        for w in words:
-            at.append(at[-1] + len(w))
-    for kind, i, j, k, m in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        yield kind, at_a[i], at_a[j], at_b[k], at_b[m]
