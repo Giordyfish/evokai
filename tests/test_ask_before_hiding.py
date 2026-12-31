@@ -631,10 +631,10 @@ async def test_the_data_in_the_notes_is_asked_about_once_in_a_conversation(
     # The conversation goes on as they chose, however long it lasts.
     later = force.time.time() + 10 * force.ONCE_SECONDS
     monkeypatch.setattr(force.time, "time", lambda: later)
-    first = noted("hello")
-    talk = [*first["messages"], {"role": "assistant", "content": "hi"}, user("thanks")]
+    first: dict[str, Any] = noted("hello")
+    talk = [*first.pop("messages"), {"role": "assistant", "content": "hi"}, user("thanks")]
     await marks(desk, "thanks", shown=True)
-    await send(desk, **{**first, "messages": talk})
+    await send(desk, messages=talk, **first)
     assert len(questions(said)) == 1 and OTHER.encode() in gone(desk)
     # Another conversation asks again: what they wrote comes first.
     await marks(desk, f"to {EMAIL}", shown=True)

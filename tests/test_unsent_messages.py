@@ -206,17 +206,20 @@ async def test_another_conversation_keeps_its_own(
     assert "project falcon" in gone
 
 
-class _Shared(dict[str, Any]):
-    async def get(self, key: str) -> Any:  # type: ignore[override]
-        return dict.get(self, key)
+class _Shared:
+    def __init__(self) -> None:
+        self.held: dict[str, Any] = {}
+
+    async def get(self, key: str) -> Any:
+        return self.held.get(key)
 
     async def set(self, key: str, value: Any, seconds: int) -> None:
         del seconds
-        self[key] = value
+        self.held[key] = value
 
     async def put(self, key: str, value: Any, by: str) -> None:
         del by
-        self[key] = value
+        self.held[key] = value
 
 
 def _mine() -> unsent.Unsent:

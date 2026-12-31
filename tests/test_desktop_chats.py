@@ -384,7 +384,8 @@ async def _again(pc: Pc) -> None:
     await old.stop()
     mine.chats = None
     await mine.apply()
-    assert mine.chats.running and mine.chats.proxy.values is not old.proxy.values
+    new = pc.desk.app.state.desktop.chats
+    assert new.running and new.proxy.values is not old.proxy.values
 
 
 @pytest.mark.parametrize("url", GENERIC)
