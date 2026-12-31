@@ -782,6 +782,7 @@ export const en = {
   'aud.p.link': 'An entry does not follow the one before it',
   'aud.p.missing': 'Entries are missing from here',
   'aud.p.moved': 'An entry was moved from another application',
+  'aud.p.loose': 'An entry has no valid place in the log',
   'aud.p.outside': 'There are entries without a signature written after the chain began (also by an older version of Evokai still running)',
   'aud.p.beyond_head': 'An entry was added after the last one',
   'aud.p.head_missing': 'The record of the last entry is gone',

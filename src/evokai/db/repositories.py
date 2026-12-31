@@ -3080,12 +3080,14 @@ class AuditRepository(_Repo):
                 continue
             if system:
                 days = max(int(days), SYSTEM_AUDIT_MIN_DAYS)
-            owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
             cutoff = now - timedelta(days=int(days))
             # A transaction for each: a chain is held only while its own entries are deleted.
-            if self.keys is not None and await audit_chain.outlived(self.db, app_id, cutoff):
-                async with self.db.session() as s:
-                    deleted += await audit_chain.trim(s, self.keys, app_id, cutoff)
+            if self.keys is not None:
+                if await audit_chain.outlived(self.db, app_id, cutoff):
+                    async with self.db.session() as s:
+                        deleted += await audit_chain.trim(s, self.keys, app_id, cutoff)
+                continue
+            owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
             async with self.db.session() as s:
                 old = (owner, a.at < cutoff, a.chain_seq.is_(None))
                 deleted += _rowcount(await s.execute(sa.delete(a).where(*old)))

@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.Column("base_seq", sa.BigInteger(), nullable=False),
         sa.Column("base_mac", sa.String(64), nullable=False),
         sa.Column("before", sa.BigInteger(), nullable=False),
+        sa.Column("marks", sa.JSON(), nullable=False),
         sa.Column("key", sa.String(12), nullable=False),
         sa.Column("sig", sa.String(64), nullable=False),
         sa.Column("started_at", TS, nullable=False),

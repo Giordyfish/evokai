@@ -1666,7 +1666,7 @@ export interface SecurityControl {
   /** What enforce does. */
   enforce: string
 }
-export type AuditProblem = 'changed' | 'link' | 'missing' | 'moved' | 'outside' | 'beyond_head' | 'head_missing' | 'head_changed' | 'other_key' | 'erased_unrecorded' | 'not_the_noted_head'
+export type AuditProblem = 'changed' | 'link' | 'missing' | 'moved' | 'loose' | 'outside' | 'beyond_head' | 'head_missing' | 'head_changed' | 'other_key' | 'erased_unrecorded' | 'not_the_noted_head'
 /** The check of one hash chain of the audit log. */
 export interface AuditCheck {
   /** The application's id, or `deployment`. */

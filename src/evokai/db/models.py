@@ -1016,7 +1016,9 @@ class AuditChain(Base):
     """The last entry that retention deleted (0: none)."""
     base_mac: Mapped[str] = mapped_column(sa.String(64))
     before: Mapped[int] = mapped_column(sa.BigInteger)
-    """How many entries there were without a chain when it began."""
+    """How many entries without a chain there are from before it began (retention lowers it)."""
+    marks: Mapped[dict[str, int]] = mapped_column(sa.JSON, default=dict)
+    """What was found wrong when the log went on (``audit_chain.MARKS``): never taken away."""
     key: Mapped[str] = mapped_column(sa.String(12))
     sig: Mapped[str] = mapped_column(sa.String(64))
     started_at: Mapped[datetime] = mapped_column(TS, default=utcnow)

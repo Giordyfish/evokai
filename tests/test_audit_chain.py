@@ -173,6 +173,129 @@ async def test_another_key_is_named_and_a_former_signing_key_still_reads(env: En
     assert await _kinds(env) == []
 
 
+# tampering, and then the log goes on: nothing it writes may cover what was done
+
+
+C = m.AuditChain
+
+
+async def _entry(env: Env, n: int) -> m.AuditEntry:
+    async with env.svc.db.read() as s:
+        return (await s.execute(sa.select(E).where(*_at(env, n)))).scalar_one()
+
+
+async def _tamper(env: Env, **values: Any) -> None:
+    await _sql(env, sa.update(C).where(C.id == env.app_id).values(**values))
+
+
+def _forged(env: Env, **values: Any) -> dict[str, Any]:
+    row = {"id": new_id(), "at": utcnow(), "application_id": env.app_id, "actor": WHO}
+    row |= {"actor_kind": "sso", "action": "agent.put", "target": "", "ip": ""}
+    return {**row, "correlation_id": "", **values}
+
+
+async def test_the_last_entries_removed_and_the_head_moved_back_stay_reported(env: Env) -> None:
+    await _write(env, 6)
+    n, _ = await _head(env)
+    last = await _entry(env, n - 3)
+    await _sql(env, sa.delete(E).where(E.chain == env.app_id, E.chain_seq > n - 3))
+    await _tamper(env, seq=n - 3, mac=last.chain_mac)
+    assert await _kinds(env) == [("head_changed", n - 3)]
+    await _write(env, 2)
+    # The log goes on, whole from here, and what was done is never covered.
+    r = await env.svc.store.audit.verify(env.app_id)
+    assert not r.ok and r.last == n - 1
+    assert [(p["kind"], p["seq"]) for p in r.problems] == [("head_changed", n - 3)]
+    # Nor can the mark be taken away: the head's signature covers it.
+    await _tamper(env, marks={})
+    await _write(env)
+    assert [k for k, _ in await _kinds(env)] == ["head_changed"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"before": 40},
+        {"started_at": utcnow() + timedelta(days=400)},
+        {"sig": "0" * 64},
+        {"key": "nobody"},
+        {"seq": 2**62},
+        {"seq": -4},
+        {"base_seq": 2**62, "base_mac": "1" * 64},
+    ],
+)
+async def test_any_change_of_the_head_is_marked_when_the_log_goes_on(
+    env: Env, change: dict[str, Any]
+) -> None:
+    await _write(env, 3)
+    n, _ = await _head(env)
+    await _tamper(env, **change)
+    await _write(env, 2)
+    r = await env.svc.store.audit.verify(env.app_id)
+    kind = "other_key" if "key" in change else "head_changed"
+    assert [p["kind"] for p in r.problems] == [kind]
+    assert r.last == n + 2 and r.checked == n + 2  # both were written, after the true last one
+
+
+async def test_the_first_entries_removed_and_the_base_moved_stay_reported(env: Env) -> None:
+    await _write(env, 6)
+    n, _ = await _head(env)
+    base = await _entry(env, n - 3)
+    await _sql(env, sa.delete(E).where(E.chain == env.app_id, E.chain_seq <= n - 3))
+    await _tamper(env, base_seq=n - 3, base_mac=base.chain_mac)
+    await _write(env)
+    assert [k for k, _ in await _kinds(env)] == ["head_changed"]
+
+
+async def test_a_head_that_was_deleted_is_marked_and_the_log_goes_on(env: Env) -> None:
+    await _write(env, 3)
+    n, _ = await _head(env)
+    await _sql(env, sa.delete(C).where(C.id == env.app_id))
+    assert [k for k, _ in await _kinds(env)] == ["head_missing"]
+    await _write(env)
+    r = await env.svc.store.audit.verify(env.app_id)
+    assert [p["kind"] for p in r.problems] == ["head_missing"] and r.last == n + 1
+
+
+async def test_an_entry_put_where_the_next_one_goes_does_not_stop_the_log(env: Env) -> None:
+    await _write(env, 2)
+    n, _ = await _head(env)
+    planted = _forged(env, chain=env.app_id, chain_seq=n + 1, chain_mac="0" * 64)
+    planted |= {"chain_key": audit_chain.key_name(env.svc.store.audit.keys.current)}
+    await _sql(env, sa.insert(E).values(**planted))
+    await _write(env, 2)
+    r = await env.svc.store.audit.verify(env.app_id)
+    assert {p["kind"] for p in r.problems} == {"beyond_head", "loose"} and r.last == n + 2
+    assert [p["id"] for p in r.problems if p["kind"] == "loose"] == [planted["id"]]
+
+
+@pytest.mark.parametrize("where", ["no chain", "zero", "negative", "no number"])
+async def test_an_entry_in_no_place_of_the_chain_is_found_and_retention_goes_on(
+    env: Env, where: str
+) -> None:
+    await _write(env, 3)
+    n, _ = await _head(env)
+    place: dict[str, Any] = {
+        "no chain": {"chain": None, "chain_seq": n + 40},
+        "zero": {"chain": env.app_id, "chain_seq": 0},
+        "negative": {"chain": env.app_id, "chain_seq": -3},
+        "no number": {"chain": env.app_id, "chain_seq": None},
+    }[where]
+    await _sql(env, sa.insert(E).values(**_forged(env, **place)))
+    assert [k for k, _ in await _kinds(env)] == ["loose"]
+    async with env.svc.db.session() as s:
+        keys = env.svc.store.audit.keys
+        soon = utcnow() + timedelta(seconds=1)
+        await _sqlin(s, sa.update(E).where(E.chain_seq <= 0).values(at=soon))
+        assert await audit_chain.trim(s, keys, env.app_id, utcnow()) >= n
+    r = await env.svc.store.audit.verify(env.app_id)
+    assert r.deleted == n and (r.ok if where == "no number" else not r.ok)
+
+
+async def _sqlin(s: Any, statement: Any) -> None:
+    await s.execute(statement.execution_options(synchronize_session=False))
+
+
 # retention
 
 
@@ -183,7 +306,7 @@ async def test_retention_deletes_from_the_start_and_the_rest_still_holds(env: En
     # Two old ones, a recent one, then an old one again: the clocks of two copies.
     keys = env.svc.store.audit.keys
     async with env.svc.db.session() as s:
-        head = await audit_chain._locked(s, env.app_id, env.app_id)
+        head = await audit_chain._locked(s, env.svc.store.audit.keys, env.app_id, env.app_id)
         rows = (
             (await s.execute(sa.select(E).where(E.chain == env.app_id).order_by(E.chain_seq)))
             .scalars()
@@ -204,6 +327,58 @@ async def test_retention_deletes_from_the_start_and_the_rest_still_holds(env: En
     await _write(env)
     assert await _kinds(env) == [] and await env.svc.store.audit.purge(400) == 0
     assert (n, noted) != await _head(env)
+
+
+@pytest.mark.parametrize("change", ["at", "target", "actor", "link"])
+async def test_retention_deletes_nothing_when_an_entry_was_changed(env: Env, change: str) -> None:
+    await _write(env, 4)
+    n, _ = await _head(env)
+    old = utcnow() - timedelta(days=900)
+    values: dict[str, Any] = {"at": {}, "target": {"target": "x"}, "actor": {"actor": "sso:x@y.z"}}
+    values["link"] = {"chain_prev": "0" * 64}
+    # Made old, so that the next purge deletes them and signs what is left.
+    await _sql(env, sa.update(E).where(E.chain == env.app_id).values(at=old))
+    await _sql(env, sa.update(E).where(*_at(env, n)).values(at=old, **values[change]))
+    assert await env.svc.store.audit.purge(400) == 0
+    r = await env.svc.store.audit.verify(env.app_id)
+    assert r.deleted == 0 and r.checked == n and ("changed", n) in await _kinds(env)
+
+
+async def test_retention_goes_on_past_a_lost_key_and_keeps_a_mark(env: Env) -> None:
+    await _write(env, 3)
+    n, _ = await _head(env)
+    env.svc.store.audit.keys = audit_chain.Keys(b"y" * 32)  # and the former one is lost
+    async with env.svc.db.session() as s:
+        soon = utcnow() + timedelta(days=1)
+        assert await audit_chain.trim(s, env.svc.store.audit.keys, env.app_id, soon) == n
+    await _write(env)
+    assert [k for k, _ in await _kinds(env)] == ["other_key"]
+
+
+async def test_no_room_is_left_for_false_entries_from_before_the_chain(env: Env) -> None:
+    app = new_id()
+    for days in (900, 800, 2):
+        at = utcnow() - timedelta(days=days)
+        await _sql(env, sa.insert(E).values(**_forged(env, application_id=app, at=at)))
+    await _write(env, app=app)
+    async with env.svc.db.session() as s:
+        keys = env.svc.store.audit.keys
+        cutoff = utcnow() - timedelta(days=400)
+        assert await audit_chain.trim(s, keys, app, cutoff) == 2
+    r = await env.svc.store.audit.verify(app)
+    assert r.ok and r.before == 1
+    false = _forged(env, application_id=app, at=utcnow() - timedelta(days=1))
+    await _sql(env, sa.insert(E).values(**false))
+    assert await _kinds(env, app=app) == [("outside", None)]
+    # In the place of the true one, but written after the chain began.
+    await _sql(
+        env,
+        sa.delete(E).where(E.application_id == app, E.id != false["id"], E.chain_seq.is_(None)),
+    )
+    assert await _kinds(env, app=app) == []  # a date from before: nothing is known of those
+    await _sql(env, sa.update(E).where(E.id == false["id"]).values(at=utcnow()))
+    r = await env.svc.store.audit.verify(app)
+    assert [(p["kind"], p["id"]) for p in r.problems] == [("outside", false["id"])]
 
 
 async def test_retention_can_empty_a_chain(env: Env) -> None:

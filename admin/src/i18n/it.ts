@@ -780,6 +780,7 @@ export const it: Messages = {
   'aud.p.link': 'Una voce non segue quella che la precede',
   'aud.p.missing': 'Da qui mancano delle voci',
   'aud.p.moved': 'Una voce è stata spostata da un’altra applicazione',
+  'aud.p.loose': 'Una voce non ha un posto valido nel registro',
   'aud.p.outside': 'Ci sono voci senza firma scritte dopo l’inizio della catena (anche da una versione precedente di Evokai ancora in esecuzione)',
   'aud.p.beyond_head': 'Una voce è stata aggiunta dopo l’ultima',
   'aud.p.head_missing': 'Manca il riferimento all’ultima voce',

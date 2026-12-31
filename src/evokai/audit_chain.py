@@ -10,12 +10,16 @@ head:     the last number and mac, the last deleted number and mac, signed too
 
 - **Writers.** An entry takes its number with an ``UPDATE`` of the head, in the transaction that
   writes it: the row lock (the database's write lock on SQLite) puts writers and copies in line.
-- **Retention** deletes only from the start of a chain, and the head remembers where it now begins.
+- **Retention** deletes only from the start of a chain, after checking what it deletes, and the head
+  remembers where it now begins.
+- **A head that was changed** is never signed again as if nothing happened: before every entry its
+  signature is checked, and one that does not hold leaves a mark in the head for good.
 - **A person's erasure.** The actor and the address are not in the mac themselves: a commitment
   to them is, with a random salt. Erasing them deletes the salt, so nobody can try names against
   the commitment, and writes down which entries were erased. A data subject is only ever in the
   log as a keyed hash, so their erasure changes no entry.
-- **Entries from before** have no number. How many there were is in the head: one more is a problem.
+- **Entries from before** have no number. How many there are and when the chain began are in the
+  head: one more, or a later one, is a problem.
 
 It shows tampering by whoever can write to the database but does not have ``EVOKAI_HASH_KEY``. It
 does not stop them, and it does not show: a change by somebody with the key; a database put back
@@ -29,6 +33,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 from collections.abc import Iterable
@@ -41,6 +46,8 @@ import sqlalchemy as sa
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 
+log = logging.getLogger("evokai.audit")
+
 DEPLOYMENT = "deployment"
 """The chain of the changes to the deployment itself."""
 START = "0" * 64
@@ -49,6 +56,9 @@ ERASED = "erased"
 PAGE = 1_000
 MAX_PROBLEMS = 50
 EXPECT = re.compile(r"^(\d{1,18}):([0-9a-f]{64})$")
+MARKS = frozenset({"head_changed", "head_missing", "beyond_head", "other_key"})
+"""What a head remembers for good, each with the number it was found at."""
+_LAST = 2**53
 _SIGNED = ("role", "actor_kind", "action", "target", "before", "after", "correlation_id")
 
 
@@ -96,8 +106,12 @@ def _mac(key: bytes, *parts: Any) -> str:
     return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
 
 
+def _utc(value: datetime) -> datetime:
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
+
+
 def _at(value: datetime) -> str:
-    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+    return _utc(value).isoformat()
 
 
 def plain(value: Any) -> Any:
@@ -135,31 +149,149 @@ def head_mac(key: bytes, h: m.AuditChain) -> str:
     Returns:
         Hex.
     """
-    return _mac(key, "head", h.id, h.seq, h.mac, h.base_seq, h.base_mac, h.before, h.key)
+    where = (h.id, h.seq, h.mac, h.base_seq, h.base_mac)
+    return _mac(key, "head", *where, h.before, _at(h.started_at), h.marks, h.key)
 
 
-async def _locked(s: Any, chain: str, application_id: str | None) -> m.AuditChain:
-    """The head of a chain, held until the transaction ends (made the first time).
+def _head_problem(keys: Keys, h: m.AuditChain) -> str | None:
+    """What is wrong with a head's signature.
 
     Returns:
-        The head.
+        ``other_key`` or ``head_changed``; None when it holds.
+    """
+    key = keys.named(h.key)
+    if key is None:
+        return "other_key"
+    return None if hmac.compare_digest(head_mac(key, h), h.sig) else "head_changed"
+
+
+def _unsigned(application_id: str | None) -> tuple[Any, ...]:
+    """Which entries of an application are from before the chain (or written past it).
+
+    Returns:
+        The conditions.
+    """
+    e = m.AuditEntry
+    owner = (
+        e.application_id.is_(None) if application_id is None else e.application_id == application_id
+    )
+    return owner, e.chain_seq.is_(None), e.chain.is_(None)
+
+
+async def _locked(s: Any, keys: Keys, chain: str, application_id: str | None) -> m.AuditChain:
+    """The head of a chain, held until the transaction ends (made the first time).
+
+    A head that was changed behind Evokai's back is never signed again as if nothing happened: the
+    log goes on, and the head keeps a mark, signed with it, that every later check reports.
+
+    Returns:
+        The head, whose signature holds.
     """
     c, e = m.AuditChain, m.AuditEntry
     # A write first: it takes the row's lock, and on SQLite the database's, before anything is read.
     hold = sa.update(c).where(c.id == chain).values(touched_at=utcnow())
-    if not (await s.execute(hold)).rowcount:
-        s.add(c(id=chain, seq=0, mac=START, base_seq=0, base_mac=START, before=0, key="", sig=""))
-        await s.flush()
-        owner = (
-            e.application_id.is_(None)
-            if application_id is None
-            else e.application_id == application_id
+    made = not (await s.execute(hold)).rowcount
+    if made:
+        s.add(
+            c(
+                id=chain,
+                seq=0,
+                mac=START,
+                base_seq=0,
+                base_mac=START,
+                before=0,
+                marks={},
+                key="",
+                sig="",
+                started_at=utcnow(),
+            )
         )
-        q = sa.select(sa.func.count()).where(owner, e.chain_seq.is_(None))
-        before = (await s.execute(q)).scalar_one()
-        await s.execute(sa.update(c).where(c.id == chain).values(before=before))
+        await s.flush()
     q = sa.select(c).where(c.id == chain).execution_options(populate_existing=True)
-    return (await s.execute(q)).scalar_one()
+    head = (await s.execute(q)).scalar_one()
+    if made:
+        q = sa.select(sa.func.count(), sa.func.max(e.at)).where(*_unsigned(application_id))
+        head.before, latest = (await s.execute(q)).one()
+        if latest is not None:  # the clock of another copy may be a little ahead
+            head.started_at = max(_utc(latest), _utc(head.started_at))
+    problem = None if made else _head_problem(keys, head)
+    q = sa.select(e.id).where(e.chain == chain, e.chain_seq > head.seq).limit(1)
+    if problem is None and (await s.execute(q)).first() is not None:
+        # Numbers after the last one: with a head just made, the one there was is gone.
+        problem = "head_missing" if made else "beyond_head"
+    if problem is not None:
+        await _go_on(s, keys, head, application_id, problem)
+    if made or problem is not None:
+        _sign(keys, head)
+        await s.flush()
+    return head
+
+
+async def _go_on(
+    s: Any, keys: Keys, head: m.AuditChain, application_id: str | None, problem: str
+) -> None:
+    """Mark a head that does not match its signature or its entries, and find where to go on.
+
+    The entries stay as they are, except those that stand in the way without a valid mac: they
+    lose their number (and are reported as ``loose``), or nothing could be written any more.
+    """
+    e = m.AuditEntry
+    log.error("audit_chain_broken", extra={"chain": head.id, "problem": problem})
+    kept = head.marks if isinstance(head.marks, dict) else {}
+    marks = {k: v for k, v in kept.items() if k in MARKS and isinstance(v, int)}
+    if problem != "beyond_head":
+        q = sa.select(sa.func.count()).where(*_unsigned(application_id))
+        head.before = min(max(head.before, 0), (await s.execute(q)).scalar_one())
+        head.started_at = min(_utc(head.started_at), utcnow())
+    end = await _end(s, keys, head.id, last=True)
+    stop = 0 if end is None else int(end.chain_seq or 0)
+    head.marks = {problem: stop if problem == "head_missing" else min(max(head.seq, 0), _LAST)}
+    head.marks |= marks
+    if end is not None:
+        head.seq, head.mac = stop, str(end.chain_mac)
+    elif not 0 <= head.seq <= _LAST:
+        head.seq, head.mac = 0, START
+    await s.execute(
+        sa
+        .update(e)
+        .where(e.chain == head.id, e.chain_seq > head.seq)
+        .values(chain_seq=None)
+        .execution_options(synchronize_session=False)
+    )
+    if end is None:
+        head.base_seq, head.base_mac = head.seq, head.mac
+        return
+    q = sa.select(e.chain_prev).where(e.chain == head.id, e.chain_seq == head.base_seq + 1)
+    if head.base_seq == stop and head.base_mac == head.mac:
+        return
+    if (await s.execute(q)).scalar_one_or_none() != head.base_mac:
+        first = await _end(s, keys, head.id, last=False) or end
+        head.base_seq, head.base_mac = int(first.chain_seq or 1) - 1, str(first.chain_prev)
+
+
+async def _end(s: Any, keys: Keys, chain: str, *, last: bool) -> m.AuditEntry | None:
+    """The last (or first) entry of a chain that is not a false one.
+
+    An entry signed with a key this deployment does not have cannot be told from a true one.
+
+    Returns:
+        The entry, or None.
+    """
+    e = m.AuditEntry
+    at = _LAST + 1 if last else 0
+    while True:
+        q = sa.select(e).where(
+            e.chain == chain, e.chain_seq < at if last else e.chain_seq > at, e.chain_seq >= 1
+        )
+        q = q.order_by(e.chain_seq.desc() if last else e.chain_seq).limit(PAGE)
+        rows = list((await s.execute(q)).scalars().all())
+        for row in rows:
+            key = keys.named(row.chain_key)
+            if row.chain_mac and (key is None or mac_of(key, row) == row.chain_mac):
+                return row
+            at = int(row.chain_seq or 0)
+        if len(rows) < PAGE:
+            return None
 
 
 async def append(s: Any, keys: Keys, fields: dict[str, Any]) -> m.AuditEntry:
@@ -169,7 +301,7 @@ async def append(s: Any, keys: Keys, fields: dict[str, Any]) -> m.AuditEntry:
         The entry.
     """
     chain = fields.get("application_id") or DEPLOYMENT
-    head = await _locked(s, chain, fields.get("application_id"))
+    head = await _locked(s, keys, chain, fields.get("application_id"))
     given = {
         "target": "",
         "ip": "",
@@ -199,7 +331,7 @@ def _sign(keys: Keys, head: m.AuditChain) -> None:
 
 
 async def outlived(db: Any, application_id: str | None, cutoff: datetime) -> bool:
-    """Whether a chain has entries older than a moment.
+    """Whether an application has entries older than a moment, in the chain or from before it.
 
     Asked on its own, before ``trim``: a transaction that reads first and writes later is refused
     by SQLite when another one wrote in between.
@@ -210,41 +342,85 @@ async def outlived(db: Any, application_id: str | None, cutoff: datetime) -> boo
     e = m.AuditEntry
     chain = application_id or DEPLOYMENT
     async with db.read() as s:
-        q = sa.select(e.id).where(e.chain == chain, e.at < cutoff).limit(1)
-        return (await s.execute(q)).first() is not None
+        q = sa.select(e.id).where(e.at < cutoff).limit(1)
+        for mine in ((e.chain == chain,), _unsigned(application_id)):
+            if (await s.execute(q.where(*mine))).first() is not None:
+                return True
+    return False
 
 
 async def trim(s: Any, keys: Keys, application_id: str | None, cutoff: datetime) -> int:
-    """Delete the entries of a chain older than a moment, from its start only.
+    """Delete the entries older than a moment: from the start of the chain, and from before it.
 
     An entry with an earlier time after a later one (the clocks of two copies differ) waits for
-    the one before it.
+    the one before it. What is about to go is checked first: when an entry was changed (its time,
+    to have it deleted) nothing of the chain is deleted, and the check goes on reporting it. An
+    entry signed with a key this deployment does not have cannot be checked: it goes, and the head
+    keeps a mark.
 
     Returns:
         How many.
     """
-    c, e = m.AuditChain, m.AuditEntry
+    e = m.AuditEntry
     chain = application_id or DEPLOYMENT
-    head = await _locked(s, chain, application_id)
-    first = sa.select(sa.func.min(e.chain_seq)).where(e.chain == chain, e.at >= cutoff)
+    head = await _locked(s, keys, chain, application_id)
+    n = await _trim_before(s, head, application_id, cutoff)
+    n += await _trim_chain(s, keys, head, cutoff)
+    if n:
+        _sign(keys, head)
+        await s.flush()
+    # Entries that lost their number (``_go_on``).
+    loose = sa.delete(e).where(e.chain == chain, e.chain_seq.is_(None), e.at < cutoff)
+    r = await s.execute(loose.execution_options(synchronize_session=False))
+    return n + int(r.rowcount or 0)
+
+
+async def _trim_before(
+    s: Any, head: m.AuditChain, application_id: str | None, cutoff: datetime
+) -> int:
+    unsigned = _unsigned(application_id)
+    old = sa.delete(m.AuditEntry).where(*unsigned, m.AuditEntry.at < cutoff)
+    r = await s.execute(old.execution_options(synchronize_session=False))
+    gone = int(r.rowcount or 0)
+    if gone:
+        # No room is left for others in their place.
+        left = (await s.execute(sa.select(sa.func.count()).where(*unsigned))).scalar_one()
+        head.before = min(max(head.before - gone, 0), left)
+    return gone
+
+
+async def _trim_chain(s: Any, keys: Keys, head: m.AuditChain, cutoff: datetime) -> int:
+    e = m.AuditEntry
+    mine = (e.chain == head.id, e.chain_seq > head.base_seq)
+    first = sa.select(sa.func.min(e.chain_seq)).where(*mine, e.at >= cutoff)
     keep = (await s.execute(first)).scalar_one_or_none()
-    upto = head.seq if keep is None else keep - 1
+    upto = head.seq if keep is None else min(keep - 1, head.seq)
+    at, mac, unknown = head.base_seq, head.base_mac, None
+    while at < upto:
+        q = sa.select(e).where(e.chain == head.id, e.chain_seq > at, e.chain_seq <= upto)
+        rows = list((await s.execute(q.order_by(e.chain_seq).limit(PAGE))).scalars().all())
+        for row in rows:
+            problem = _entry_problem(keys, row)
+            if problem == "other_key":
+                unknown = unknown or int(row.chain_seq or 0)
+            elif problem is not None:
+                return 0
+            if row.chain_seq != at + 1 or row.chain_prev != mac:
+                return 0
+            at, mac = at + 1, str(row.chain_mac)
+            s.expunge(row)
+        if not rows:
+            return 0
     if upto <= head.base_seq:
         return 0
-    q = sa.select(e.chain_mac).where(e.chain == chain, e.chain_seq == upto)
-    mac = (await s.execute(q)).scalar_one_or_none()
-    if mac is None:
-        return 0  # a hole where the chain would begin: left for the check to find
+    if upto == head.seq and mac != head.mac:
+        return 0
     r = await s.execute(
-        sa
-        .delete(e)
-        .where(e.chain == chain, e.chain_seq <= upto)
-        .execution_options(synchronize_session=False)
+        sa.delete(e).where(*mine, e.chain_seq <= upto).execution_options(synchronize_session=False)
     )
+    if unknown is not None:
+        head.marks = {"other_key": unknown, **head.marks}
     head.base_seq, head.base_mac = upto, mac
-    _sign(keys, head)
-    await s.flush()
-    await s.execute(sa.update(c).where(c.id == chain).values(touched_at=utcnow()))
     return int(r.rowcount or 0)
 
 
@@ -295,9 +471,10 @@ async def forget(
     gone = {"actor": ERASED, "ip": ""}
     n = 0
     for chain, application_id in chains:
-        await _locked(s, chain, application_id)
+        await _locked(s, keys, chain, application_id)
         mine = (e.chain == chain, e.actor == actor)
-        numbers = (await s.execute(sa.select(e.chain_seq).where(*mine))).scalars().all()
+        numbered = sa.select(e.chain_seq).where(*mine, e.chain_seq.is_not(None))
+        numbers = (await s.execute(numbered)).scalars().all()
         if not numbers:
             continue
         change = sa.update(e).where(*mine).values(**gone, chain_salt=None)
@@ -325,6 +502,24 @@ async def forget(
 
 
 # verification
+
+
+def _entry_problem(keys: Keys, row: m.AuditEntry) -> str | None:
+    """What is wrong with an entry by itself.
+
+    Returns:
+        ``other_key`` or ``changed``; None when it is as it was written.
+    """
+    key = keys.named(row.chain_key)
+    if key is None:
+        return "other_key"
+    if not hmac.compare_digest(mac_of(key, row), str(row.chain_mac)):
+        return "changed"
+    if row.chain_salt is None:
+        same = row.actor == ERASED and not row.ip
+    else:
+        same = person_of(key, row.chain_salt, row.actor, row.ip) == row.chain_person
+    return None if same else "changed"
 
 
 @dataclass
@@ -435,24 +630,37 @@ async def _verify(
     )
     async with db.read() as s:
         head = (await s.execute(sa.select(c).where(c.id == chain))).scalar_one_or_none()
-        q = sa.select(sa.func.count()).where(owner, e.chain_seq.is_(None))
-        out.before = (await s.execute(q)).scalar_one()
+        unsigned = _unsigned(application_id)
+        out.before = (await s.execute(sa.select(sa.func.count()).where(*unsigned))).scalar_one()
         # An entry moved to another application, or whose chain was renamed, is in neither.
         stray = sa.select(e.id).where(owner, e.chain_seq.is_not(None), e.chain != chain).limit(1)
         if (lost := (await s.execute(stray)).scalar_one_or_none()) is not None:
             out.found("moved", None, lost)
+        # A number without a chain, or a chain without a number: in no place at all.
+        nowhere = sa.or_(
+            sa.and_(owner, e.chain_seq.is_not(None), e.chain.is_(None)),
+            sa.and_(e.chain == chain, e.chain_seq.is_(None)),
+        )
+        q = sa.select(e.id).where(nowhere).limit(1)
+        if (lost := (await s.execute(q)).scalar_one_or_none()) is not None:
+            out.found("loose", None, lost)
         if head is None:
             some = sa.select(e.id).where(e.chain == chain).limit(1)
             if (await s.execute(some)).first() is not None or wanted is not None:
                 out.found("head_missing")
             return out, None
-        key = keys.named(head.key)
-        if key is None:
-            out.found("other_key", head.seq)
-        elif not hmac.compare_digest(head_mac(key, head), head.sig):
-            out.found("head_changed", head.seq)
-        if out.before > head.before:
-            out.found("outside")
+        if (problem := _head_problem(keys, head)) is not None:
+            out.found(problem, head.seq)
+        for kind, seq in head.marks.items() if isinstance(head.marks, dict) else ():
+            if kind in MARKS and kind != problem:
+                out.found(kind, seq)
+        q = sa.select(e.id).where(*unsigned, e.at > head.started_at).limit(1)
+        late = (await s.execute(q)).scalar_one_or_none()
+        if late is not None or out.before > head.before:
+            out.found("outside", None, late)
+        q = sa.select(e.chain_seq, e.id).where(e.chain == chain, e.chain_seq <= head.base_seq)
+        if (low := (await s.execute(q.limit(1))).first()) is not None:
+            out.found("loose", *low)
         out.deleted, out.head = head.base_seq, f"{head.seq}:{head.mac}" if head.seq else None
         prev, at = head.base_mac, head.base_seq
         erased: dict[int, str] = {}
@@ -508,18 +716,10 @@ def _check(
 ) -> None:
     """Check one entry against its own mac."""
     n = int(row.chain_seq or 0)
-    key = keys.named(row.chain_key)
-    if key is None:
-        out.found("other_key", n, row.id)
-        return
-    if not hmac.compare_digest(mac_of(key, row), str(row.chain_mac)):
-        out.found("changed", n, row.id)
+    if (problem := _entry_problem(keys, row)) is not None:
+        out.found(problem, n, row.id)
         return
     if row.chain_salt is None:
         erased[n] = row.id
-        if row.actor != ERASED or row.ip:
-            out.found("changed", n, row.id)
-    elif person_of(key, row.chain_salt, row.actor, row.ip) != row.chain_person:
-        out.found("changed", n, row.id)
     if row.action == FORGET and isinstance(row.after, dict):
         noted += [x for x in row.after.get("entries") or [] if isinstance(x, list) and len(x) == 2]

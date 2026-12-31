@@ -1098,19 +1098,24 @@ evokai audit verify                                   # every chain
 evokai audit verify --application desk --expect 412:9f...   # and that this earlier head is still there
 ```
 
-The answer says where a chain breaks: an entry changed, missing, added, moved from another application, or signed with a key the
-deployment does not have.
+The answer says where a chain breaks: an entry changed, missing, added, moved from another application, without a valid place, or
+signed with a key the deployment does not have.
 
 - **One chain for each application, and one for the deployment.** Each application chooses how long its entries are kept; in one
   chain for all, the first deletion would look like tampering.
 - **Several copies.** An entry takes its place in the transaction that writes it, holding the chain's record: two copies never take
   the same place.
-- **Retention** deletes only from the start of a chain, and the signed record says up to where.
+- **The log goes on, the mark stays.** The signed record is checked before each entry is written. When it was changed or deleted, the
+  entry is written all the same, after the last true one, and the record keeps a mark that every later check reports
+  (`head_changed`, `head_missing`, `beyond_head`, `other_key`). There is no command that takes a mark away.
+- **Retention** deletes only from the start of a chain, and the signed record says up to where. What is about to be deleted is
+  checked first: when an entry was changed, nothing of that chain is deleted until somebody has looked. Entries signed with a key
+  that is lost cannot be checked: they are deleted in time and leave the mark `other_key` (`EVOKAI_HASH_KEY` never changes).
 - **Erasing a person.** A data subject is in the log only as a keyed hash, so erasing them changes no entry. Who *made* a change
   (an e-mail address) can be erased with `evokai audit forget sso:<e-mail>`: the name and the address go, what was changed stays,
   the chain stays intact, and the erasure is an entry (`audit.forget`) with the numbers of the entries and not the name.
-- **Entries from before 0.24.0** stay as they are and are counted apart: nothing can be said of them. During an update an older copy
-  still running may write entries without a signature; the check reports them (`outside`).
+- **Entries from before 0.24.0** stay as they are and are counted apart: nothing can be said of what they say. One more of them, or
+  one later than the start of the chain, is reported (`outside`): during an update, also those an older copy still running writes.
 
 **What it does not protect against.** It shows tampering, it does not prevent it. Whoever has `EVOKAI_HASH_KEY` and can write to the
 database can sign a false log: keep the key away from those who manage the database. A database put back whole to an earlier moment, or
