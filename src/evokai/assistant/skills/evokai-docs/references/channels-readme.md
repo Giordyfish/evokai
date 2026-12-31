@@ -138,9 +138,11 @@ config:                      # teams
   approvals: {service_url: "https://smba.trafficmanager.net/emea/", conversation_id: "19:...@thread.tacv2"}
 ```
 
-- The message says what would run, with **Approve** and **Reject**. Everybody in that conversation reads it: choose one
+- The message says what would run and every argument, with **Approve** and **Reject**. When there is no room for all of them it
+  says how many are left out and has no **Approve**: that request is approved in the console, which it links when
+  `EVOKAI_PUBLIC_URL` is set. It can still be rejected there. Everybody in that conversation reads it: choose one
   for managers only.
-- A click counts only for a full member of the workspace or tenant whose address is the one of a single enabled console
+- A click counts only for a full member of the workspace or tenant whose profile address is the one of a single enabled console
   user who signed in with single sign-on in the last 30 days. Their console role decides, and never on their own request.
   Anybody else is told no, and the request stays open.
 - The person who asked is told in their own thread: **Run now** or **Give up** once it is approved.

@@ -9726,6 +9726,8 @@ export interface components {
          * @description A run to start.
          */
         StartBody: {
+            /** Email */
+            email?: string | null;
             /** Idempotencykey */
             idempotencyKey?: string | null;
             /** Input */

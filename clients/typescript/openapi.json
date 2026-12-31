@@ -8119,6 +8119,18 @@
       "StartBody": {
         "description": "A run to start.",
         "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "idempotencyKey": {
             "anyOf": [
               {
