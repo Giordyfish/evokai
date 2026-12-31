@@ -49,6 +49,7 @@ from pydantic_ai.tool_manager import ToolManager
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 from pydantic_ai.usage import UsageLimits
 
+from evokai import environments
 from evokai.agents.definitions import AgentDef, ClientToolDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
@@ -394,7 +395,7 @@ class AgentRunner:
             except Exception as e:
                 log.warning("trace_failed", extra={"runId": run_id, "error": type(e).__name__})
             await eng.store_trace(row)
-            if origin is None:
+            if origin is None and environments.current() == environments.PRODUCTION:
                 await self._announce(app, agent, run_id, status, result, subject)
 
     async def _announce(

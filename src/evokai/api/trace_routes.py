@@ -69,6 +69,7 @@ def summary(row: Any, app: m.Application) -> dict[str, Any]:
         "subjectKey": row.subject_key,
         "agent": row.agent_name,
         "version": row.agent_version,
+        "environment": row.environment,
         "mode": row.mode,
         "status": row.status,
         "reason": row.reason,
@@ -125,6 +126,7 @@ async def traces(
     feedback: Annotated[str | None, Query(pattern="^(up|down|any)$")] = None,
     minMs: Annotated[int | None, Query(ge=0)] = None,
     errors: bool = False,
+    environment: Annotated[str | None, Query(pattern="^(production|test)$")] = None,
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
@@ -160,6 +162,7 @@ async def traces(
         feedback=feedback,
         min_ms=minMs,
         errors=errors,
+        environment=environment,
     )
     items = [summary(r, app) for r in rows]
     return {
@@ -244,9 +247,11 @@ async def version_stats(
     a: Admin,
     start: Annotated[datetime | None, Query(alias="from")] = None,
     end: Annotated[datetime | None, Query(alias="to")] = None,
+    environment: Annotated[str, Query(pattern="^(production|test|all)$")] = "production",
 ) -> dict[str, Any]:
     """Each version of an agent side by side, over a period (default: the last 30 days).
 
+    Production only, unless ``environment`` is ``test`` or ``all``.
     Eval cases are left out (they are not people's turns). Shares only: ``usageShare`` is the
     version's part of the agent's usage in the period, in percent.
 
@@ -266,8 +271,9 @@ async def version_stats(
         raise NotFound()
     end = end or utcnow() + timedelta(seconds=1)
     start = start or end - timedelta(days=30)
-    rows = await svc.store.traces.for_versions(app.id, name, start, end)
-    checks = await svc.store.quality.check_totals(app.id, name, start, end)
+    wanted = None if environment == "all" else environment
+    rows = await svc.store.traces.for_versions(app.id, name, start, end, environment=wanted)
+    checks = await svc.store.quality.check_totals(app.id, name, start, end, wanted)
     total_cost = sum(r.cost_micro_usd for r in rows) or 0
     by: dict[str, list[Any]] = {}
     for r in rows:
@@ -313,7 +319,14 @@ async def version_stats(
             "avgOutputTokens": round(sum(r.output_tokens for r in rs) / n) if n else None,
             "outcomes": outcomes,
         })
-    return {"agent": name, "items": items, "from": start.isoformat(), "to": end.isoformat()}
+    in_test = await svc.store.traces.count_test(app.id, name, start, end)
+    return {
+        "agent": name,
+        "items": items,
+        "testTurns": in_test,
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+    }
 
 
 class NoteBody(BaseModel):

@@ -124,7 +124,85 @@ async def _new_agent_versions(
             out.append(f"agent {row.name}: {row.publish_state} version {row.version}")
             continue
         out.append(f"agent {row.name}: " + await _agent_version(s, row, definition, by))
+    return out + await _in_test(s, application_id, change, by, skip=skip)
+
+
+async def _in_test(
+    s: Any, application_id: str, change: Rewrite, by: str, *, skip: str | None
+) -> list[str]:
+    """Move ``test`` to a new version where it points to an earlier one that ``change`` alters.
+
+    An earlier version keeps what it was: the new one is kept aside.
+
+    Returns:
+        One line per agent changed.
+    """
+    from evokai import environments
+
+    a, e = m.AgentRecord, m.AgentEnvironment
+    q = (
+        sa
+        .select(a)
+        .join(
+            e,
+            sa.and_(
+                e.application_id == a.application_id,
+                e.agent_name == a.name,
+                e.version == a.version,
+            ),
+        )
+        .where(
+            a.application_id == application_id,
+            e.environment == environments.TEST,
+            a.active.is_(False),
+            sa.or_(a.publish_state.is_(None), a.publish_state == "blocked"),
+        )
+    )
+    out: list[str] = []
+    for row in (await s.execute(q)).scalars().all():
+        definition = copy.deepcopy(row.definition)
+        if (skip is not None and row.name == skip) or not change(definition):
+            continue
+        version = await _aside(s, row, {**definition, "name": row.name}, by)
+        await environments.put(s, application_id, row.name, environments.TEST, version, by)
+        out.append(f"agent {row.name}: test version {version}")
     return out
+
+
+async def _aside(s: Any, row: m.AgentRecord, definition: dict[str, Any], by: str) -> str:
+    """Store ``definition`` as a version of the agent of ``row`` that is kept aside.
+
+    Returns:
+        The version.
+
+    Raises:
+        Conflict: The definition no longer passes its checks (409 ``reference_invalid``).
+    """
+    from evokai.agents.definitions import AgentDef
+
+    try:
+        agent = AgentDef.model_validate(definition).with_version()
+    except ValueError as e:
+        raise Conflict(_stale("agent", row.name, e), code="reference_invalid") from e
+    a = m.AgentRecord
+    same = (a.application_id == row.application_id, a.name == row.name)
+    known = await s.execute(sa.select(a.id).where(*same, a.version == agent.version))
+    if known.first() is None:
+        s.add(
+            a(
+                id=new_id(),
+                application_id=row.application_id,
+                agent_id=row.agent_id or new_id(),
+                description=row.description or "",
+                name=row.name,
+                version=agent.version,
+                definition=agent.content(),
+                created_by=by[:80],
+                active=False,
+                publish_state="draft",
+            )
+        )
+    return agent.version
 
 
 async def _agent_version(s: Any, row: m.AgentRecord, definition: dict[str, Any], by: str) -> str:
@@ -361,6 +439,7 @@ async def rename_agent(svc: Any, application_id: str, ref: str, name: str, by: s
                 (),
             ),
             (m.Improvement, m.Improvement.agent_name, "proposed improvements", ()),
+            (m.AgentEnvironment, m.AgentEnvironment.agent_name, "environments", ()),
             (m.ChannelRecord, m.ChannelRecord.agent, "channels", ()),
         ):
             q = sa.update(table).where(

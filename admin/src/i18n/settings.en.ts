@@ -120,6 +120,8 @@ export const settingsEn = {
   "set.unanswered_questions.help": "Keeps the questions the knowledge bases could not answer, with personal data masked, and groups them by subject.",
   "set.improvements": "Propose improvements",
   "set.improvements.help": "On an agent's Evals page a person can ask for changes proposed from what went wrong. A model reads the masked cases; nothing changes until a person applies it.",
+  "set.promote_min_pass_rate": "Pass rate to promote",
+  "set.promote_min_pass_rate.help": "The lowest share of an agent's test cases that a version in test must pass to go to production, in percent. Empty: no condition. Saving straight to production does not check it.",
   "set.cost_alert_thresholds": "Warn at these shares of a cap",
   "set.cost_alert_thresholds.help": "When the forecast for the end of the month reaches them.",
   "set.caps": "Spending caps",

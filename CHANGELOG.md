@@ -26,6 +26,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   not. It never touches tools, permissions, security or caps, and what people wrote in a conversation cannot be copied into an
   agent. Off by default (`improvements`), and only on request. See
   [Proposed improvements](docs/quality.md#proposed-improvements).
+- **Test and production per agent.** Save a change to test and people keep the version they have. Your backend asks for
+  `environment: "test"` when it mints a session token or starts a run; a browser cannot. Promote and roll back are one action
+  each, in the audit log, and `promote_min_pass_rate` can require the test cases to pass first (no condition by default).
+  Conversations, usage and traces say where they come from, and production figures leave test out. Skills, prompt modules, MCP
+  servers, knowledge and memories are shared, and tools act for real in test too. Everything stays on production unless told
+  otherwise. See [Test and production](docs/environments.md).
 - The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
 ### Fixed

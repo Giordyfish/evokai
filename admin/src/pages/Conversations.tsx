@@ -8,7 +8,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, EvokaiEvent, ReviewNote, SourceCheckView, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
+import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, Environment, EvokaiEvent, ReviewNote, SourceCheckView, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
 import { Markdown } from '@ui/markdown'
 import { Sources } from '../cite'
 import { shownParts } from '../shown'
@@ -24,6 +24,7 @@ import { appHref, go, setTitle, useLoad } from '../state'
 import { labelText, LABELS } from '../traces'
 import { Btn, Field, Icon, Panel, Tag } from '../ui'
 import { Loads } from './common'
+import { TestTag } from './Environments'
 import { Filters, Visual } from './shared'
 import { OutcomeTag } from './Traces'
 import { num, t, tn } from '../i18n'
@@ -75,7 +76,7 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
     if (to) go(hrefOf(app, query, to.id))
   }
   useKeys({ j: () => move(1), k: () => move(-1) })
-  const active = [query.subject, query.noted].filter(Boolean).length
+  const active = [query.subject, query.noted, query.environment].filter(Boolean).length
   if (load.data?.storage === 'external')
     return (
       <Panes cls="solo">
@@ -112,9 +113,16 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
               ]}
               onChange={(v) => set({ feedback: (v || undefined) as AdminConversationQuery['feedback'] })}
             />
-            <Filters active={active} onClear={() => set({ subject: undefined, noted: undefined })}>
+            <Filters active={active} onClear={() => set({ subject: undefined, noted: undefined, environment: undefined })}>
               <Field label={t('cv.subject')}>
                 <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
+              </Field>
+              <Field label={t('env.title')}>
+                <select class="in" value={query.environment ?? ''} onChange={(e) => set({ environment: (e.currentTarget.value || undefined) as Environment | undefined })}>
+                  <option value="">{t('tr.any')}</option>
+                  <option value="production">{t('env.production')}</option>
+                  <option value="test">{t('env.test')}</option>
+                </select>
               </Field>
               <label class="affix">
                 <input type="checkbox" checked={!!query.noted} onChange={(e) => set({ noted: e.currentTarget.checked || undefined })} />
@@ -136,6 +144,7 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
                   top={c.agent}
                   meta={
                     <>
+                      <TestTag of={c.environment} />
                       {c.thumbsDown ? <span class="bad">{Icon({ name: 'thumbdown' })}</span> : null}
                       {c.thumbsUp ? <span class="ok">{Icon({ name: 'thumbup' })}</span> : null}
                       {c.notes ? Icon({ name: 'note' }) : null}
@@ -343,7 +352,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
               <b>{c.agent}</b>
               {t('cv.with', { version: c.agentVersion.slice(0, 7), subject: c.subject })}
             </span>
-            <span class="x">{inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}</span>
+            <span class="x"><TestTag of={c.environment} /> {inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}</span>
           </div>
           {turns.map((x, i) => {
             const on = x.id === turnId

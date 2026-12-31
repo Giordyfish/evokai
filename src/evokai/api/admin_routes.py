@@ -52,6 +52,7 @@ from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFou
 from evokai.core.security import generate_key
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.environments import TEST, Environment
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
@@ -148,6 +149,9 @@ class AppPatch(BaseModel):
     """The least security score a version needs (80 by default)."""
     redteam_on_save: bool | None = None
     """Run the red team suite when a new version is saved (default true)."""
+    promote_min_pass_rate: float | None = Field(default=None, ge=0, le=100)
+    """The lowest pass rate of an agent's test cases on a version to promote it from test to
+    production (null: no condition). Saving straight to production does not check it."""
     unanswered_questions: bool | None = None
     """Collect the questions the knowledge bases could not answer (default false;
     ``evokai.quality.questions``)."""
@@ -198,6 +202,7 @@ QUALITY_KEYS = (
     "redteam_on_save",
     "unanswered_questions",
     "improvements",
+    "promote_min_pass_rate",
     "cost_alert_thresholds",
     "cost_alert_webhook",
     "cost_alert_secret",
@@ -318,6 +323,7 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "memory_ttl_days": (app.defaults or {}).get("memory_ttl_days"),
         "unanswered_questions": (app.defaults or {}).get("unanswered_questions", False),
         "improvements": (app.defaults or {}).get("improvements", False),
+        "promote_min_pass_rate": (app.defaults or {}).get("promote_min_pass_rate"),
         "redteam_gate": (app.defaults or {}).get("redteam_gate", "off"),
         "redteam_min_score": (app.defaults or {}).get("redteam_min_score", 80),
         "redteam_on_save": (app.defaults or {}).get("redteam_on_save", True),
@@ -730,21 +736,37 @@ def _check_builtin_tools(app: Any, body: AgentDef) -> None:
 
 @router.put("/agents/{name}")
 async def put_agent(
-    name: str, body: AgentDef, svc: Svc, a: Admin, request: Request
+    name: str,
+    body: AgentDef,
+    svc: Svc,
+    a: Admin,
+    request: Request,
+    environment: Environment = "production",
 ) -> dict[str, Any]:
     """Create or update an agent; a changed definition becomes a new active version.
+
+    With ``environment=test`` the version goes to test only (``docs/environments.md``): what
+    people get stays as it is, the description included.
 
     Returns:
         version and whether it is new.
 
     Raises:
         BadRequest: Name mismatch; what else a save refuses is on ``save_agent``.
+        Conflict: To test, an agent that is not in production yet (409 ``unknown_agent``).
     """
     name = await _agent(svc, a.application_id, name)
     if body.name != name:
         raise BadRequest(
             "The name in the path and in the body must be the same (PATCH renames an agent)."
         )
+    if environment == TEST:
+        if await svc.store.agents.active(a.application_id, name) is None:
+            raise Conflict("Save the agent once before trying a change.", code="unknown_agent")
+        out = await save_agent(name, body, svc, a, request, aside=True)
+        await svc.store.agents.set_test(a.application_id, name, out["version"], a.actor or a.key_id)
+        svc.agents.invalidate(a.application_id, name)
+        return {**out, "environment": TEST}
     return await save_agent(name, body, svc, a, request, await _sent_description(request))
 
 
@@ -758,6 +780,7 @@ async def save_agent(
     *,
     aside: bool = False,
     compared: bool = False,
+    audited: bool = True,
 ) -> dict[str, Any]:
     """Save an agent's definition as its active version: every check, the gate, evals and audit.
 
@@ -774,6 +797,7 @@ async def save_agent(
         aside: Keep the version aside to be tried, after the same checks: nobody gets it by
             default, and it still has to pass the gate to be published.
         compared: The agent's test cases already ran on it against the version in use.
+        audited: Write it down in the audit log (False: the caller does, as its own action).
 
     Returns:
         version, created, published, and publishState, evalRunId, redteamRunId when there are.
@@ -886,9 +910,10 @@ async def save_agent(
         await _describe_agent(svc, a, request, name, description)
     run = redteam = None
     if created:
-        await audit.record(
-            request, a, "agent.put", target=name, before=before, after=agent.content()
-        )
+        if audited:
+            await audit.record(
+                request, a, "agent.put", target=name, before=before, after=agent.content()
+            )
         previous = current.version if current else None
         if not compared:
             run = await svc.evals.on_save(app, name, agent.version, previous, a.key_id)

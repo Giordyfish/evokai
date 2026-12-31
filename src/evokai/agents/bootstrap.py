@@ -128,6 +128,7 @@ async def bootstrap(
             "eval_on_save",
             "unanswered_questions",
             "improvements",
+            "promote_min_pass_rate",
         )
         if k in spec
     }

@@ -122,6 +122,8 @@ export const settingsIt: { [K in keyof typeof settingsEn]: (typeof settingsEn)[K
   "set.unanswered_questions.help": "Conserva le domande a cui le basi di conoscenza non hanno saputo rispondere, con i dati personali mascherati, e le raggruppa per argomento.",
   "set.improvements": "Proponi miglioramenti",
   "set.improvements.help": "Nella pagina Evals di un agente si possono chiedere modifiche proposte a partire da ciò che è andato male. Un modello legge i casi mascherati; niente cambia finché una persona non applica le modifiche.",
+  "set.promote_min_pass_rate": "Casi di prova per promuovere",
+  "set.promote_min_pass_rate.help": "La quota minima di casi di prova che una versione in test deve superare per andare in produzione, in percentuale. Vuoto: nessuna condizione. Il salvataggio diretto in produzione non la controlla.",
   "set.cost_alert_thresholds": "Avvisa a queste quote di un tetto",
   "set.cost_alert_thresholds.help": "Quando la previsione di fine mese le raggiunge.",
   "set.caps": "Tetti di spesa",

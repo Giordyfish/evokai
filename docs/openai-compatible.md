@@ -112,6 +112,11 @@ An error after the stream started (a cap reached between two steps, a model fail
 `{"error": {...}}` followed by `[DONE]`; openai-python raises it as an `APIError`. Comments (`: ping`) keep idle
 connections open while tools run.
 
+### The version in test
+
+`evokai: {"environment": "test"}` in the request, with the server key, asks for the version the agent has
+[in test](environments.md). With a session token, the token decides.
+
 ### Errors
 
 Errors use OpenAI's shape, so OpenAI clients raise their usual exceptions:

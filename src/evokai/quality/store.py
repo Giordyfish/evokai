@@ -13,6 +13,7 @@ from sqlalchemy.orm import defer
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
+from evokai.environments import PRODUCTION
 from evokai.inheritance import column_of
 
 if TYPE_CHECKING:
@@ -106,9 +107,14 @@ class QualityRepository:
             return {r.id: r for r in (await s.execute(q)).scalars()}
 
     async def check_totals(
-        self, application_id: str, agent: str, start: datetime, end: datetime
+        self,
+        application_id: str,
+        agent: str,
+        start: datetime,
+        end: datetime,
+        environment: str | None = PRODUCTION,
     ) -> dict[str, dict[str, int]]:
-        """How the answers of each version of an agent went.
+        """How the answers of each version of an agent went, in an environment (None: in all).
 
         Returns:
             Version to answers, notChecked, claims, supported, unsupported, withUnsupported.
@@ -133,6 +139,11 @@ class QualityRepository:
             )
             .group_by(c.agent_version)
         )
+        if environment:
+            t = m.Trace  # a check whose trace is gone counts as production's
+            q = q.outerjoin(t, t.id == c.id).where(
+                sa.func.coalesce(t.environment, PRODUCTION) == environment
+            )
         names = ("answers", "notChecked", "claims", "supported", "unsupported", "withUnsupported")
         async with self.db.read() as s:
             rows = (await s.execute(q)).all()
@@ -375,6 +386,7 @@ class QualityRepository:
                         t.agent_name == agent,
                         t.kind == "turn",
                         t.feedback < 0,
+                        t.environment == PRODUCTION,
                         t.started_at >= since,
                     )
                     .order_by(t.started_at.desc())

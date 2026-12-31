@@ -4,7 +4,7 @@
  */
 import { useState } from 'preact/hooks'
 
-import type { ConsoleApplication, ConsoleUsageRow } from '@client/core/types'
+import type { ConsoleApplication, ConsoleUsageRow, Environment } from '@client/core/types'
 import { forApp } from '../api'
 import { bar, csv, day, download, modelName, monthShort, monthSoFar, ms, pct1, pl, sharePct } from '../format'
 import { num, t } from '../i18n'
@@ -12,6 +12,7 @@ import { Empty } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { AppAvatar, Bar, Btn, Hero, Panel, Seg, Tag } from '../ui'
 import { Loads } from './common'
+import { EnvironmentPick } from './Environments'
 import { CacheHints, Forecast } from './Forecast'
 
 const VIEWS = ['day', 'user', 'agent', 'model'] as const
@@ -119,17 +120,18 @@ export function AppUsage({ app }: { app: ConsoleApplication }) {
   const api = forApp(app.id)
   const [view, setView] = useState<View>('day')
   const [tag, setTag] = useState('')
+  const [environment, setEnvironment] = useState<Environment | 'all'>('production')
   const load = useLoad(async () => {
     const only = tag || undefined
     const [days, users, agents, models, summary] = await Promise.all([
-      api.consoleUsage({ groupBy: 'day', tag: only }),
-      api.consoleUsage({ groupBy: ['subject', 'tags'], tag: only }),
-      api.consoleUsage({ groupBy: 'agent', tag: only }),
-      api.consoleUsage({ groupBy: 'model', tag: only }),
-      api.admin.usageSummary({ tag: only }),
+      api.consoleUsage({ groupBy: 'day', tag: only, environment }),
+      api.consoleUsage({ groupBy: ['subject', 'tags'], tag: only, environment }),
+      api.consoleUsage({ groupBy: 'agent', tag: only, environment }),
+      api.consoleUsage({ groupBy: 'model', tag: only, environment }),
+      api.admin.usageSummary({ tag: only, environment }),
     ])
     return { days, users, agents, models, summary }
-  }, [app.id, tag])
+  }, [app.id, tag, environment])
 
   const exportCsv = () => {
     const d = load.data
@@ -165,6 +167,7 @@ export function AppUsage({ app }: { app: ConsoleApplication }) {
             </option>
           ))}
         </select>
+        <EnvironmentPick value={environment} shown={!!load.data?.summary.testCalls} onChange={setEnvironment} />
         <span style="margin-left:auto" class="hint">
           {monthSoFar()}
         </span>

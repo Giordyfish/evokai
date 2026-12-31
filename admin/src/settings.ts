@@ -254,7 +254,7 @@ export function split<T>(rows: T[], idOf: (r: T) => string, keep: (r: T) => bool
 /** The settings of the application itself, not of its agents. */
 export const APPLICATION_SETTINGS: ReadonlySet<string> = new Set([
   'locale', 'timezone', 'currency', 'exchange_rate', 'conversation_ttl_days', 'audit_ttl_days', 'security_event_ttl_days', 'memory_mode',
-  'memory_ttl_days', 'tracing_content', 'redteam_gate', 'redteam_min_score', 'redteam_on_save', 'eval_on_save', 'unanswered_questions', 'improvements', 'cost_alert_thresholds', 'caps',
+  'memory_ttl_days', 'tracing_content', 'redteam_gate', 'redteam_min_score', 'redteam_on_save', 'eval_on_save', 'unanswered_questions', 'improvements', 'promote_min_pass_rate', 'cost_alert_thresholds', 'caps',
   'speech_redaction', 'stt_filter',
 ])
 /** The ids of the settings with a name (the capabilities and permissions are found on their pages). */
@@ -271,6 +271,7 @@ export const PAGE_OF: Readonly<Record<string, Tab>> = {
   eval_on_save: 'limits',
   unanswered_questions: 'limits',
   improvements: 'limits',
+  promote_min_pass_rate: 'limits',
   memory_mode: 'privacy',
   memory_ttl_days: 'privacy',
   security_event_ttl_days: 'privacy',

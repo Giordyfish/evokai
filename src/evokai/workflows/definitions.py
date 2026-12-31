@@ -20,6 +20,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from evokai.core import schemas
+from evokai.environments import Environment
 from evokai.workflows import expressions as ex
 from evokai.workflows.cron import Cron, CronError, zone
 
@@ -86,6 +87,8 @@ class AgentStep(_Step):
 
     kind: Literal["agent"]
     agent: str = Field(min_length=1, max_length=80)
+    environment: Environment = "production"
+    """``test``: the version the agent has in test (``docs/environments.md``)."""
     input: str | list[dict[str, Any]] = Field(min_length=1)
     """A template of the run's input text, or of its messages (``[{role, text}]``)."""
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)

@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from evokai.environments import TEST, current
 from evokai.guard import secrets
 from evokai.inheritance import defaults_of
 from evokai.knowledge.embeddings import cosine, pack, unpack
@@ -249,7 +250,9 @@ class Questions:
         )
 
     def note(self, signal: str, **fields: Any) -> None:
-        """Keep a question in the background (see ``add``)."""
+        """Keep a question in the background (see ``add``), unless it was asked in test."""
+        if current() == TEST:
+            return
         self._start(self._safely(signal, fields))
 
     async def _safely(self, signal: str, fields: dict[str, Any]) -> None:

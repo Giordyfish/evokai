@@ -37,6 +37,7 @@ from evokai.core.security import generate_key
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
+from evokai.environments import TEST
 from evokai.grants import YAML_SECTIONS
 from evokai.identity import console
 from evokai.identity.auth import bearer
@@ -470,8 +471,8 @@ async def agent_versions(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     """Every version of an agent, newest first (for history and diffs); its name or its id.
 
     Returns:
-        items: version, active, createdAt, createdBy (``config``, ``operator`` or an admin key's
-        id), definition.
+        items: version, active, test (it is the one in test), publishState, createdAt, createdBy
+        (``config``, ``operator`` or an admin key's id), definition.
 
     Raises:
         NotFound: No such agent.
@@ -480,11 +481,14 @@ async def agent_versions(name: str, svc: Svc, a: Admin) -> dict[str, Any]:
     rows = await svc.store.agents.versions(a.application_id, name)
     if not rows:
         raise NotFound()
+    test = await svc.store.agents.environment(a.application_id, name, TEST)
     return {
         "items": [
             {
                 "version": r.version,
                 "active": r.active,
+                "test": test is not None and test.version == r.version,
+                "publishState": r.publish_state,
                 "createdAt": r.created_at.isoformat(),
                 "createdBy": r.created_by,
                 "definition": r.definition,
@@ -557,6 +561,7 @@ async def conversations(
     feedback: Annotated[str | None, Query(pattern="^(up|down|any)$")] = None,
     noted: bool = False,
     before: datetime | None = None,
+    environment: Annotated[str | None, Query(pattern="^(production|test)$")] = None,
     limit: int = 50,
 ) -> dict[str, Any]:
     """Conversations kept in Evokai, newest first, with their counts (the console's review).
@@ -593,6 +598,7 @@ async def conversations(
         noted=noted,
         before=before,
         limit=limit,
+        environment=environment,
     )
     if mine is not None:
         items = [
@@ -704,6 +710,7 @@ async def conversation_view(
         "title": row.title,
         "agent": row.agent_name,
         "agentVersion": row.agent_version,
+        "environment": row.environment,
         "voiceEngine": row.voice_engine,
         "messages": [
             {
@@ -1090,24 +1097,29 @@ async def usage_summary(
     end: Annotated[datetime | None, Query(alias="to")] = None,
     tag: str | None = None,
     agent: str | None = None,
+    environment: Annotated[str, Query(pattern="^(production|test|all)$")] = "production",
 ) -> dict[str, Any]:
     """Turns and subjects of a period (default: this month), for the console's usage page.
+
+    Production only, unless ``environment`` is ``test`` or ``all``.
 
     Returns:
         turns, fallbackTurns, medianFirstTokenMs, subjects, tags (every tag seen), from, to.
     """
+    wanted = None if environment == "all" else environment
     now = utcnow()
     end = end or now + timedelta(seconds=1)
     start = start or _month(now)
     turns = await svc.store.turns.stats(
-        a.application_id, start=start, end=end, tag=tag, agent=agent
+        a.application_id, start=start, end=end, tag=tag, agent=agent, environment=wanted
     )
     subjects, tags = await svc.store.usage.subjects_and_tags(
-        a.application_id, start=start, end=end, tag=tag, agent=agent
+        a.application_id, start=start, end=end, tag=tag, agent=agent, environment=wanted
     )
     return {
         **turns,
         "subjects": subjects,
+        "testCalls": await svc.store.usage.count_test(a.application_id, start, end),
         "tags": tags,
         "from": start.isoformat(),
         "to": end.isoformat(),
@@ -1171,6 +1183,7 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("eval_on_save", d.get("eval_on_save")),
         ("unanswered_questions", d.get("unanswered_questions")),
         ("improvements", d.get("improvements")),
+        ("promote_min_pass_rate", d.get("promote_min_pass_rate")),
         ("max_output_tokens", d.get("max_output_tokens")),
         ("wait_phrases", d.get("wait_phrases") or None),
     )

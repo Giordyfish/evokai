@@ -45,6 +45,7 @@ from evokai.core.util import new_id
 from evokai.db import models as m
 from evokai.db.kinds import APPLICATION
 from evokai.db.repositories import Who
+from evokai.environments import enter, named
 from evokai.grants import grants_of
 from evokai.i18n import message
 from evokai.identity.models import SessionPrincipal
@@ -323,6 +324,7 @@ class ChannelService:
             tags=[f"channel:{rec.kind}"],
             storage_mode="evokai",
             issued_at=time.time(),
+            environment=named((rec.config or {}).get("environment")),
         )
         inp = TurnInput(
             principal=SessionPrincipal(claims=claims),
@@ -490,6 +492,7 @@ class ChannelService:
             ]
         body = strip_quoted(msg.text) if history else msg.text
         attachments = await self._attachments(app, cfg, msg)
+        enter(sess.environment if sess is not None else cfg.environment)
         agent = await self.svc.agents.active(app.id, rec.agent)
         result = await self.runner.run(
             app,
@@ -1083,7 +1086,7 @@ class ChannelService:
         grants = await grants_of(self.svc.store, app)
         out.append({"check": "granted", "ok": grants.channel(rec.kind), "detail": rec.kind})
         try:
-            agent = await self.svc.agents.active(app.id, rec.agent)
+            agent = await self.svc.agents.active(app.id, rec.agent, cfg.environment)
             ok = rec.kind in agent.channels
             out.append({"check": "agent", "ok": ok, "detail": rec.agent})
         except AppError as e:

@@ -11,6 +11,7 @@ import time
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from evokai.environments import PRODUCTION, enter
 from evokai.observability.correlation import correlation_id_context, generate_correlation_id
 from evokai.observability.logging import logger
 
@@ -38,6 +39,7 @@ class CorrelationMiddleware:
         incoming = headers.get(CORRELATION_HEADER, "")
         cid = incoming if _SAFE.match(incoming) else generate_correlation_id()
         token = correlation_id_context.set(cid)
+        enter(PRODUCTION)  # until the caller proves to be a session in test
         otel_token = _attach_trace(headers)
         started = time.perf_counter()
         status = {"code": 0}

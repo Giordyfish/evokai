@@ -103,6 +103,7 @@ stops with status `limit`. People see only shares of it, never an amount.
 | `eval_monthly_usd` | 2 | The evals' monthly budget, apart from the caps |
 | `eval_judge_model` | none | The model that judges `rubric` checks (within the allow-lists) |
 | `eval_on_save` | true | Run an agent's cases when a new version is saved |
+| `promote_min_pass_rate` | none | The lowest pass rate, in percent, to [promote a version from test to production](environments.md#promote-and-roll-back) |
 | `eval_credential` | none | A test user's token for MCP servers called as the user (write-only; `""` clears it) |
 
 Set them with `PATCH /v1/admin/application` (owner) or on the console's Limits page.

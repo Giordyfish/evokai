@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
+from evokai import environments
 from evokai.agents.definitions import AgentDef
 from evokai.core.errors import AppError, ConfigError
 from evokai.core.security import Keyring
@@ -468,6 +469,7 @@ class McpRegistry:
                 "mcl": calls,
                 "lim": limits or None,
                 "scp": subject_caps,
+                "env": environments.current(),
             },
             ttl=WORKER_TOKEN_TTL,
         )

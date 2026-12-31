@@ -153,6 +153,30 @@ class AgentRecord(Base):
     )
 
 
+class AgentEnvironment(Base):
+    """The version an environment of an agent points to (``evokai.environments``).
+
+    ``production`` follows the active version, which stays the truth: its row says which version
+    a rollback goes back to. An agent never changed since the upgrade has none.
+    """
+
+    __tablename__ = "evokai_agent_environments"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent_name: Mapped[str] = mapped_column(sa.String(80))
+    environment: Mapped[str] = mapped_column(sa.String(16))
+    """``production`` or ``test``."""
+    version: Mapped[str] = mapped_column(sa.String(40))
+    previous_version: Mapped[str | None] = mapped_column(sa.String(40))
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(sa.String(200), default="", server_default="")
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "application_id", "agent_name", "environment", name="uq_evokai_agent_environment"
+        ),
+    )
+
+
 class McpServerRecord(Base):
     """An MCP server registered by an application. A static secret, if any, is encrypted."""
 
@@ -254,6 +278,10 @@ class Session(Base):
     client_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(sa.JSON)
     """Custom client tools the session token declared (``evokai.tools.custom``): too big for the
     token, kept with the conversation and replaced by a later mint that sends them."""
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """``production`` or ``test``, chosen by the application's backend (``evokai.environments``)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="active")
     last_seq: Mapped[int] = mapped_column(sa.Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
@@ -498,6 +526,10 @@ class UsageRecord(Base):
     dedup_key: Mapped[str | None] = mapped_column(sa.String(200))
     """Set for a call that may be presented twice (a durable step's model call replayed after a
     resume): the second record with the same key is not written."""
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """What was being served (``evokai.environments``)."""
     __table_args__ = (
         sa.Index("ix_evokai_usage_app_time", "application_id", "created_at"),
         sa.Index("ix_evokai_usage_subject_time", "application_id", "subject", "created_at"),
@@ -1088,6 +1120,10 @@ class Trace(Base):
     content: Mapped[str] = mapped_column(sa.String(8), default="none")
     """What content the spans hold: ``none``, ``masked`` or ``full``."""
     spans: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """What was being served (``evokai.environments``)."""
     __table_args__ = (
         sa.Index("ix_evokai_traces_app_time", "application_id", "started_at"),
         sa.Index(

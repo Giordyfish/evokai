@@ -156,6 +156,7 @@ subagents, output schema, channels, A2A, confirmation labels and anything secret
 | `eval_on_save` | bool | `true` | fixed |
 | `unanswered_questions` | bool | `false` | fixed |
 | `improvements` | bool | `false` | fixed |
+| `promote_min_pass_rate` | number 0 to 100 | none | fixed |
 | `cost_alert_thresholds` | list (%) | `[75, 90, 100]` | fixed |
 | `caps` | map | none | fixed |
 | `speech_redaction` | bool | `true` | fixed |

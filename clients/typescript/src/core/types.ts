@@ -81,6 +81,8 @@ export interface SessionToken {
   voiceEngine: VoiceEngineKind
   /** Where the conversation lives: in Evokai, or kept by the application. */
   storageMode: StorageMode
+  /** What the conversation answers from (services older than 0.24 leave it out). */
+  environment?: Environment
   /** The subject's shares of the caps at minting time. */
   usage: UsageShares
   /** The agent's starter questions, to show before the first message. */
@@ -90,6 +92,8 @@ export interface SessionToken {
 }
 
 export type StorageMode = 'evokai' | 'external'
+/** Which version of an agent answers: what everybody gets, or the one being tried. */
+export type Environment = 'production' | 'test'
 
 // ── visuals ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -767,6 +771,8 @@ export interface Application {
   unanswered_questions?: boolean
   /** Let a person ask for changes to an agent proposed from what went wrong (default false). */
   improvements?: boolean
+  /** The lowest pass rate of an agent's test cases to promote it from test to production (null: no condition). */
+  promote_min_pass_rate?: number | null
   /** Shares of a cap a month-end forecast fires an alert at (75, 90, 100 by default). */
   cost_alert_thresholds?: number[]
   /** The https address that receives cost alerts (signed with the alert secret). */
@@ -800,7 +806,29 @@ export interface AgentVersion {
   createdAt: string
   /** `config` (the config file), `operator`, or the id of the admin key that saved it. */
   createdBy: string | null
+  /** The one in the `test` environment. */
+  test?: boolean
+  /** `draft`: kept aside, never in production; `pending`, `blocked`: held by the red team gate. */
+  publishState?: 'pending' | 'blocked' | 'draft' | null
   definition: AgentDef
+}
+/** What an agent answers with in each environment. */
+export interface AgentEnvironments {
+  /** `previousVersion`: where a rollback goes (null: not known). */
+  production: { version: string; previousVersion: string | null; updatedAt: string; updatedBy: string | null }
+  /** Null: test answers with production's version. */
+  test: {
+    version: string
+    updatedAt: string
+    updatedBy: string | null
+    publishState: 'pending' | 'blocked' | 'draft' | null
+    /** The last time all its test cases ran on it (`passRate` null: they did not). */
+    tests: { cases: number; passRate: number | null; runId: string | null; against: string | null; at: string | null }
+    /** What it uses that production uses as it is, by kind: `prompts`, `modules`, `skills`, `mcpServers`, `knowledge`. */
+    shared: Record<string, string[]>
+  } | null
+  /** The lowest pass rate to promote (`promote_min_pass_rate`), null without a condition. */
+  minPassRate: number | null
 }
 export interface McpTestResult {
   ok: boolean
@@ -833,6 +861,7 @@ export interface AdminConversation {
   own?: boolean
   agent: string
   agentVersion: string
+  environment?: Environment
   status: string
   voiceEngine: VoiceEngineKind
   /** Null for conversations older than per-conversation storage modes (the application's mode). */
@@ -851,6 +880,7 @@ export interface AdminConversationQuery {
   feedback?: 'up' | 'down' | 'any'
   /** Only conversations with a reviewer's note. */
   noted?: boolean
+  environment?: Environment
   /** The `next` of the previous page. */
   before?: string
   limit?: number
@@ -862,6 +892,7 @@ export interface AdminConversationDetail {
   title: string
   agent: string
   agentVersion: string
+  environment?: Environment
   voiceEngine: VoiceEngineKind
   messages: Array<StoredMessage & { interrupted: boolean; turnId?: string | null }>
   turns: AdminTurn[]
@@ -904,6 +935,7 @@ export interface TraceSummary {
   subjectKey: string
   agent: string
   version: string
+  environment?: Environment
   mode: ChatMode
   status: string
   reason: string | null
@@ -952,6 +984,7 @@ export interface TraceQuery {
   to?: Date | string
   agent?: string
   version?: string
+  environment?: Environment
   /** A subject, or its key as a trace shows it. */
   subject?: string
   /** A status (`done`, `failed`, `blocked`, `interrupted`) or a reason (`end_turn`, `confirm`, `limit`...). */
@@ -1080,7 +1113,14 @@ export interface Improvement {
 }
 export interface Improvements { enabled: boolean; version: string; testCases: number; items: Improvement[] }
 
-export interface VersionComparison { agent: string; items: VersionStats[]; from: string; to: string }
+export interface VersionComparison {
+  agent: string
+  items: VersionStats[]
+  /** Turns in test in the period, whatever `items` counts. */
+  testTurns?: number
+  from: string
+  to: string
+}
 export interface Health { database: string; voiceEnabled: boolean; modelAllow: string[]; version: string }
 export type ConsoleRole = 'viewer' | 'operator' | 'owner'
 export interface ConsoleMe {
@@ -1642,6 +1682,8 @@ export interface UsageSummary {
   fallbackTurns: number
   medianFirstTokenMs: number | null
   subjects: number
+  /** Calls in test in the period, whatever the rest counts. */
+  testCalls?: number
   /** Every tag seen in the period. */
   tags: string[]
   from: string

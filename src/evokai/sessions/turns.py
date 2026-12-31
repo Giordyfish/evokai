@@ -49,6 +49,7 @@ from pydantic_ai.tools import DeferredToolResults, ToolDenied
 from pydantic_ai.usage import UsageLimits
 
 from evokai import attachments as files_
+from evokai import environments
 from evokai.agents.definitions import AgentDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import (
@@ -472,6 +473,8 @@ class TurnEngine:
         if session is None and await self.store.sessions.exists(c.conversation_id):
             raise NotFound("This conversation has expired.", code="expired_conversation")
         created = session is None
+        # The conversation's environment, else the token's: every call of this turn follows it.
+        environments.enter(session.environment if session else c.environment)
         storage = (
             (session.storage_mode if session else c.storage_mode) or app.storage_mode or "evokai"
         )
@@ -955,6 +958,7 @@ class TurnEngine:
             run: The opened run.
             inp: The input.
         """
+        environments.enter(run.session.environment)  # perhaps in another task than ``open``
         t0 = time.perf_counter()
         run.timings["startedAt"] = self.now().isoformat()
         if inp.end_of_speech_at:
