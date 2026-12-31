@@ -89,6 +89,12 @@ pub fn restore(folder: &Path, home: &Path) {
     let _ = command(folder, home, &["restore"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
+/// With no service coming back, let the sessions still open reach their providers without Evokai.
+/// A service of before this one existed does not know the word, and nothing happens.
+pub fn straight(folder: &Path, home: &Path) {
+    let _ = command(folder, home, &["straight"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
 /// Say in the terminal what would reach the AI providers now, with the service that is at work.
 pub fn check(home: &Path) -> i32 {
     let works = crate::state::Remembered::read(home).works;
@@ -179,6 +185,7 @@ impl Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
         restore(&self.folder, &self.home);
+        straight(&self.folder, &self.home);
     }
 }
 

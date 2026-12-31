@@ -29,6 +29,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **Closing Evokai Desktop no longer stops the sessions already open.** Claude Code, Codex and the others read their
+  settings when they start, so an open session went on calling an address where nobody answered. A small process now
+  takes Evokai's place and passes everything straight to the provider, without reading it, until Evokai is opened
+  again. A pause no longer cuts the Claude Code inside Claude Desktop either.
 - **A tool with a parameter called `type` no longer stops every message.** With the text in pictures read, Evokai failed on
   it and Claude Code showed *500 Something went wrong*. A request Evokai cannot read is now refused once, with a sentence
   that says so, instead of being repeated ten times.

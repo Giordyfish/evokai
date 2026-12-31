@@ -222,7 +222,10 @@ def test_codex_providers_on_one_line_are_left_alone(codex: Codex) -> None:
     assert codex.path.read_text() == before
 
 
-def test_claude_code_is_told_the_certificate(tmp_path: Path) -> None:
+def test_claude_code_is_told_the_certificate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NODE_EXTRA_CA_CERTS", raising=False)  # Evokai may protect this computer
     tool = ClaudeCode({"CLAUDE_CONFIG_DIR": str(tmp_path / "c")})
     root = tmp_path / "root.crt"
     if shutil.which("claude") is None:

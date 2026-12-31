@@ -47,7 +47,10 @@ sessions already open: the tools read their settings when they start. From then 
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
 lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
-were, and so does removing the program. If Evokai stops by accident, it starts again by itself, and so does the page in
+were, and so does removing the program. The sessions that are open at that moment go on working, unprotected: they still
+call the address they read when they started, so a small process stays there and passes everything on to the provider,
+without reading, changing or recording it. It leaves when you open Evokai again (the same sessions are then protected
+again), when you remove the program, when the computer is turned off, or after a week without use. If Evokai stops by accident, it starts again by itself, and so does the page in
 its window. A window that cannot show its page says so, with *Try again* and *Open in the browser*.
 
 ### The tools

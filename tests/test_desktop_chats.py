@@ -321,7 +321,7 @@ async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -
     root = pc.computer.trusted[0]
     await pc.desk.put("/pause", {"paused": True, "minutes": 5})
     assert (pc.computer.url, pc.computer.trusted) == (None, [root])
-    assert pc.desk.app.state.desktop.chats.running is False
+    assert pc.desk.app.state.desktop.chats.reading is False
     await pc.desk.put("/pause", {"paused": False})
     assert pc.computer.url and pc.computer.trusted == [root]
     await pc.desk.put("/chats", {"on": False})

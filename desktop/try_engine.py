@@ -16,6 +16,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -23,6 +24,17 @@ import zstandard
 
 ENGINE = Path(__file__).resolve().parent / "src-tauri" / "engine"
 SETTINGS = '{"model": "opus"}'
+
+
+def answers(url: str, tries: int = 100) -> bool:
+    for left in reversed(range(tries)):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                return b"DIRECT" in r.read()
+        except OSError:
+            if left:
+                time.sleep(0.1)
+    return False
 
 
 def main() -> int:
@@ -74,6 +86,12 @@ def main() -> int:
         late.cancel()
         assert code == 0, f"the service ended with {code}"
         assert claude.read_text(encoding="utf-8") == SETTINGS, "Claude Code was not put back"
+        # A session that was already open still has somebody to answer it, until the program is removed.
+        pac = page.replace("/admin/", "/v1/desktop/proxy.pac")
+        assert answers(pac), "nobody took the place of the service"
+        restore = [str(python), "-I", "-m", "evokai.cli", "desktop", "restore"]
+        subprocess.run(restore, env=env, cwd=tmp, check=True, timeout=60)
+        assert not answers(pac, tries=1), "what took its place is still there"
         print(f"the packed service {ready['version']} works")
     return 0
 

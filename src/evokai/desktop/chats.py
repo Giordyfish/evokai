@@ -649,6 +649,11 @@ class Chats:
         """Whether it is listening."""
         return self._thread is not None and self._thread.is_alive() and self.engine is not None
 
+    @property
+    def reading(self) -> bool:
+        """Whether it opens what a chat sends: in a pause everything passes unopened."""
+        return self.running and self.proxy is not None and bool(self.proxy.hosts)
+
     async def start(
         self, authority: ca.Authority, gw: m.Application, key_id: str, label: str, port: int
     ) -> int:

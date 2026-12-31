@@ -204,6 +204,8 @@ class Desktop:
                 except Exception as e:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
             await self._network_off()
+            if self.chats is not None:
+                await self.chats.stop()
 
     @property
     def key(self) -> str:
@@ -370,7 +372,7 @@ class Desktop:
             paused, chats (read or not), tools (the ids).
         """
         state = await self._state()
-        chats = self.chats is not None and self.chats.running
+        chats = self.chats is not None and self.chats.reading
         return {
             "paused": state.get("paused_until") is not None,
             "chats": chats,
@@ -562,6 +564,8 @@ class Desktop:
             if certificate.root.is_file():
                 await asyncio.to_thread(system.trust().remove, certificate.root)
             authority = certificate.make()
+            if self.chats is not None:
+                await self.chats.stop()  # it would go on with the certificate of before
         if self.chats is not None and self.chats.running:
             return
         await asyncio.to_thread(system.trust().add, certificate.root)
@@ -595,7 +599,9 @@ class Desktop:
                 except system.NotPossible as e:
                     log.warning("network_not_restored", extra={"error": str(e)[:200]})
         if chats and self.chats is not None and self.chats.running:
-            await self.chats.stop()
+            # It stays, and opens nothing: the Claude Code inside Claude Desktop keeps the proxy
+            # it was started with, and would lose its connection.
+            self.chats.serve((), Blocks())
         if blocks:
             await self.others.stop()
 
@@ -1109,7 +1115,7 @@ class Desktop:
             ],
             "chats": {
                 "on": bool(state.get("chats")),
-                "running": self.chats is not None and self.chats.running,
+                "running": self.chats is not None and self.chats.reading,
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "tools": [

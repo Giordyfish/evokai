@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
 import dataclasses
 import functools
@@ -61,6 +59,7 @@ from evokai.gateway.marks import Touched
 from evokai.gateway.owed import Owed
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
+    CHATGPT,
     KEY_HEADER,
     Relay,
     Usage,
@@ -69,6 +68,7 @@ from evokai.gateway.relay import (
     elapsed_ms,
     gemini_error,
     openai_error,
+    openai_login,
 )
 from evokai.gateway.stages import STAGES
 from evokai.guard.words import KIND
@@ -86,10 +86,6 @@ FELL = (TypeError, AttributeError, KeyError, IndexError, ValueError, RecursionEr
 CLOSE_WAIT = 10.0
 """Seconds the shutdown waits for records still being written."""
 
-CHATGPT = "chatgpt"
-"""The upstream of a Codex request made with a ChatGPT login (provider ``openai``)."""
-CHATGPT_CLAIM = "https://api.openai.com/auth"
-"""The claim a ChatGPT login's token carries (with ``chatgpt_account_id``)."""
 APP_TTL = 5
 """Seconds a process trusts its copy of a gateway's settings and policy."""
 EVENT_ONCE_SECONDS = 300
@@ -1975,22 +1971,3 @@ def _reason_text(r: protection.Reason) -> str:
     value = f" ({r.value})" if r.value not in (None, "", []) else ""
     source = " [system policy]" if r.source == "system" else ""
     return f"{r.dimension} {r.code}{value}{source}"
-
-
-def openai_login(authorization: str) -> str | None:
-    """Which login a Codex request carries, from its ``Authorization`` header.
-
-    Returns:
-        ``chatgpt`` (a ChatGPT login's token), ``openai`` (an API key), or None.
-    """
-    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
-    if token.startswith("sk-"):
-        return OPENAI
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (ValueError, binascii.Error):
-        return None
-    return CHATGPT if isinstance(claims, dict) and CHATGPT_CLAIM in claims else None

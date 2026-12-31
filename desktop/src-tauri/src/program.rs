@@ -210,6 +210,14 @@ pub fn supervise(app: AppHandle) {
                 ends.pop_front();
             }
             if error == "running" || ends.len() >= 5 {
+                if error != "running" {
+                    let (home, version) = {
+                        let program = app.state::<Program>();
+                        let inner = program.lock();
+                        (inner.home.clone(), inner.version.clone())
+                    };
+                    engine::straight(&engine::unpacked(&home, &version), &home);
+                }
                 window::failed(&app, if error.is_empty() { "the service keeps stopping" } else { &error });
                 tray::refresh(&app);
                 return;

@@ -1,8 +1,9 @@
 """The program that shows the window, seen from the service: a line of JSON per message.
 
 The window starts ``evokai desktop run --window`` and keeps its input open. Closing that input, on
-purpose or because the window died, stops the service, which puts the tools back: no process is
-left behind and no tool points at nothing. Nothing here opens a port or needs a key.
+purpose or because the window died, stops the service, which puts the tools back and leaves the
+sessions already open a way to their providers (``evokai.desktop.straight``): no tool points at
+nothing. Nothing here opens a port or needs a key.
 
 To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}``,
 ``{"do": "decide", "id": ..., "answer": "send" | "hide" | "stop" | "closed", "always": false}`` and
