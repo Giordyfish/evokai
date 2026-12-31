@@ -8,6 +8,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Files in the chats are protected.** Evokai Desktop reads a file before it leaves (PDF, Word, Excel, PowerPoint,
+  OpenDocument, EPUB, CSV, text and code), asks in its window, and hides the data inside the file, which keeps its look. A
+  file it cannot read, or one with pictures and scans inside, goes only with your yes. It covers Claude, ChatGPT, Gemini,
+  Le Chat and Grok, and the documents that coding tools send whole.
+- **Files the AI makes come back with your values**, in the same formats, when you download them from a chat.
+- **The AI of a chat is told what a placeholder is**, with a few lines at the end of the message that the page does not show.
+  Coding tools had it already.
+
 ### Changed
 
 - **The Program page of Evokai Desktop is now called *Settings***.
