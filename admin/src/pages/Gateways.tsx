@@ -54,6 +54,7 @@ import { has, num, rich, t, type TextKey } from '../i18n'
 import { Loads } from './common'
 import { DataDoor } from './DataDoor'
 import { GatewaySkills } from './GatewaySkills'
+import { ModelRules } from './ModelRules'
 import { Computers, ComputersLine, Deciders, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
@@ -607,6 +608,7 @@ function GatewayPolicy({ g, owner, reload }: { g: Gateway; owner: PolicyOwner; r
     <>
       <GatewaySettings g={g} reload={reload} options={others.data?.providers ?? PROVIDERS} />
       <ToolRules key={JSON.stringify([g.toolRules, g.blockedTools, g.providers])} g={g} reload={reload} />
+      <ModelRules g={g} />
       <DesktopSettings key={JSON.stringify(g.desktop)} g={g} reload={reload} />
       <Deciders key={g.peopleDecide?.join()} g={g} reload={reload} />
       <Loads load={load} what={t('what.securityPolicy')}>

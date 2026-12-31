@@ -22,6 +22,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   the files and what they can run before saying yes, or the company installs them and the person is told. A skill the person wrote
   or changed is never touched, and leaving takes away only what Evokai installed. See
   [the company's skills](docs/gateway.md#the-companys-skills).
+- **Rules on models** for a gateway: in order, by what a request holds (personal data, passwords, files nobody can read), who
+  sends it, the tool, the model it asks for and its size, send it to another model of the deployment (what is sensitive only to
+  your own), stop it or let it go. The whole conversation is read, the data protection profile is checked on the model that gets
+  the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
+  elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
+  [rules on models](docs/gateway.md#rules-on-models).
 
 ## [0.23.0] - 2026-12-30
 

@@ -923,6 +923,16 @@ tr.gone td code{text-decoration:line-through}
 .gwrtools li:first-child{border-top:0}
 .gwrlead{margin-bottom:14px}
 .gwrdlg{max-height:calc(100dvh - 32px);overflow:auto}
+.mrules{margin:12px 0;padding:0;list-style:none;counter-reset:mr;display:grid;gap:8px}
+.mrules>li{counter-increment:mr;display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:var(--r-md)}
+.mrules>li::before{content:counter(mr);font:600 13px var(--mono);color:var(--mu);min-width:1.5em;padding-top:2px}
+.mrules>li>div:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}.mrules>li.off>div:first-of-type{opacity:.55}
+.mract{display:flex;gap:2px;align-items:center;flex:none}
+.mrchecks{border:0;padding:0;margin:0 0 14px;min-width:0}.mrchecks>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:8px 14px;margin:6px 0;max-height:220px;overflow:auto}
+.mrchecks label{display:flex;gap:8px;align-items:baseline}.mrchecks input{accent-color:var(--vi)}
+.mrto{display:grid;gap:8px;justify-items:start}.mrto .inrow{width:100%}.mrto .in{flex:1;min-width:0}
+.mrout{margin-top:12px}.mrout p{margin:4px 0}
+@media(max-width:620px){.mrules>li{flex-wrap:wrap}.mract{width:100%;justify-content:flex-end}}
 /* What a gateway shares with people's AI apps (src/pages/DataDoor.tsx) */
 .dd{display:flex;flex-direction:column;gap:16px}
 .dd .panel{margin:0}

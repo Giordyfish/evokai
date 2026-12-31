@@ -3,7 +3,7 @@
  * their tool, and the employee notice. A gateway's policy is edited with the application policy routes, the gateway
  * named in `X-Evokai-Application` (see `src/pages/Gateways.tsx`).
  */
-import type { CompanySkillCheck, CompanySkillFile, CompanySkills, CompanySkillText, Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, GatewayUsage, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
+import type { CompanySkillCheck, CompanySkillFile, CompanySkills, CompanySkillText, Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, GatewayUsage, ModelRule, ModelRules, ModelRuleTrial, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
@@ -61,6 +61,12 @@ export const gateways = {
   changePerson: (id: string, keyId: string, body: { label?: string; email?: string; rules?: GatewayPersonRules }) =>
     consoleJson<{ id: string; label: string; email: string | null }>('PATCH', `${one(id)}/people/${encodeURIComponent(keyId)}`, body),
   revoke: (id: string, keyId: string) => consoleJson<{ ok: boolean }>('DELETE', `${one(id)}/people/${encodeURIComponent(keyId)}`),
+  /** Which model answers a request, by rules. */
+  modelRules: {
+    get: (id: string) => consoleJson<ModelRules>('GET', `${one(id)}/model-rules`),
+    put: (id: string, items: ModelRule[]) => consoleJson<ModelRules>('PUT', `${one(id)}/model-rules`, { items }),
+    try: (id: string, body: { text: string; tool: string; model: string; person: string | null; subscription: boolean; items?: ModelRule[] }) => consoleJson<ModelRuleTrial>('POST', `${one(id)}/model-rules/try`, body),
+  },
   usage: (id: string, days = 30) => consoleJson<GatewayUsage>('GET', `${one(id)}/usage?days=${days}`),
   /** The company's skills for people's coding tools. */
   skills: {

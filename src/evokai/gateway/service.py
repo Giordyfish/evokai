@@ -35,8 +35,10 @@ from evokai.gateway import (
     levels,
     marks,
     masking,
+    model_rules,
     rules,
     supervisor,
+    targets,
     tools,
 )
 from evokai.gateway.checks import (
@@ -327,7 +329,15 @@ class GatewayService:
             model = str(parsed.get("model") or "")
         count = path.endswith(("/count_tokens", ":countTokens"))
         found = await self._controls(
-            gw, person, provider, model, parsed, count=count, kind=kind, surface=surface
+            gw,
+            person,
+            provider,
+            model,
+            parsed,
+            count=count,
+            kind=kind,
+            surface=surface,
+            movable=not targets.of_subscription(kind, request.headers),
         )
         if events := await self._first_seen(person, found):
             self._later(self.svc.guard.store_events(events))
@@ -382,12 +392,20 @@ class GatewayService:
         base = upstream or self.upstreams[provider]
         query = request.url.query
         url = f"{base}{path}" + (f"?{query}" if query else "")
-        req = build_request(self.client, url, request.headers.raw, body)
-        if restore is not None:
-            # The answer is read to put the values back: no encoding it could not read.
-            req.headers["accept-encoding"] = "identity"
+        plain = restore is not None
+        """The answer is read to put the values back: no encoding it could not read."""
         try:
-            answer = await self.client.send(req, stream=True)
+            if found.route is not None:
+                name = "the model a rule of this gateway chose"
+                answer, model = await self._elsewhere(
+                    gw, found.route, request, kind, path, body, plain
+                )
+            else:
+                name = PROVIDER_NAMES[provider]
+                req = build_request(self.client, url, request.headers.raw, body)
+                if plain:
+                    req.headers["accept-encoding"] = "identity"
+                answer = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
@@ -397,8 +415,7 @@ class GatewayService:
             return error(
                 504 if isinstance(e, httpx.TimeoutException) else 502,
                 "api",
-                f"Evokai gateway: {PROVIDER_NAMES[provider]} could not be reached "
-                f"({type(e).__name__}). Try again.",
+                f"Evokai gateway: {name} could not be reached ({type(e).__name__}). Try again.",
             )
         first_byte = elapsed_ms(t0)
         usage = Usage(
@@ -439,6 +456,55 @@ class GatewayService:
             )
 
         return Relay(answer, usage, done, transform)
+
+    async def _elsewhere(
+        self,
+        gw: m.Application,
+        rule: model_rules.ModelRule,
+        request: Request,
+        kind: str,
+        path: str,
+        body: bytes,
+        plain: bool,
+    ) -> tuple[httpx.Response, str]:
+        """Send a request to the first model of a rule that answers, with the deployment's key.
+
+        Args:
+            gw: The gateway.
+            rule: The rule that sends it.
+            request: The tool's request.
+            kind: Its format.
+            path: The path the tool called.
+            body: What to send, already checked and masked.
+            plain: The answer will be read: no encoding.
+
+        Returns:
+            The answer and the model that gives it. When none of them can be reached the last
+            error is raised: the request goes nowhere else.
+        """
+        failed: httpx.HTTPError = httpx.ConnectError("no model of the rule can answer")
+        for model in rule.to:
+            try:
+                target = targets.find(self.svc, gw, model, kind)
+            except targets.Unusable:
+                continue
+            req = build_request(
+                self.client,
+                target.url(kind, path, request.url.query),
+                await target.headers(kind, request.headers.raw),
+                target.body(kind, body),
+            )
+            if plain:
+                req.headers["accept-encoding"] = "identity"
+            try:
+                return await self.client.send(req, stream=True), model
+            except httpx.HTTPError as e:
+                log.warning(
+                    "gateway_target_unreachable",
+                    extra={"model": model, "error_type": type(e).__name__},
+                )
+                failed = e
+        raise failed
 
     async def masked(
         self, kind: str, body: dict[str, Any], found: checks.Checked
@@ -601,6 +667,7 @@ class GatewayService:
         check_model: bool = True,
         kind: str | None = None,
         surface: str | None = None,
+        movable: bool = False,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -622,6 +689,8 @@ class GatewayService:
             kind: The format the request can be changed in (default: the door's); empty: none, and
                 the masked controls refuse as in ``refuse``.
             surface: Where the request comes from through the proxy.
+            movable: Whether a rule may send it to another model: it came to this server's own
+                address, with no sign-in that belongs to its provider.
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -686,7 +755,12 @@ class GatewayService:
                     f"gateway. Allowed: {allowed}.",
                 ),
             )
-        verdict = self._verdict(gw, provider, model)
+        if settings.get(model_rules.SETTING):
+            form = format_of(provider) if kind is None else kind
+            stop = await self._by_rule(out, gw, person, tool, model, body, text, form, movable)
+            if stop is not None:
+                return refuse(model_rules.CONTROL, *stop)
+        verdict = self._verdict(gw, provider, model) if out.route is None else None
         if verdict is not None and not verdict.allowed:
             reasons = "; ".join(_reason_text(r) for r in verdict.reasons)
             return refuse(
@@ -822,6 +896,75 @@ class GatewayService:
                 )
         out.events += events
         return out
+
+    async def _by_rule(
+        self,
+        out: checks.Checked,
+        gw: m.Application,
+        person: GatewayPerson,
+        tool: str,
+        model: str,
+        body: Any,
+        text: str | None,
+        kind: str,
+        movable: bool,
+    ) -> tuple[str, Block] | None:
+        """Read the gateway's rules on models (``evokai.gateway.model_rules``).
+
+        ``out.route`` says which rule sends the request to another model.
+
+        Returns:
+            What stops the request: the reason and the block; None when it goes on.
+        """
+        try:
+            rules_ = model_rules.of(gw.gateway)
+        except model_rules.Unreadable:
+            return "rule_not_readable", _stopped_by_rule("", "rule_not_readable")
+        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        parts = [text] if text is not None else checks.new_parts(view, kind)
+        texts, unread, cleaned = model_rules.texts_of(kind, body, parts)
+        out.changed = cleaned or out.changed
+        asked = model_rules.Asked(model, tool, person.key_id, texts, unread)
+        look = functools.partial(
+            model_rules.look,
+            asked,
+            policy=rules.policy(self.svc.guard, gw, person, tool),
+            detector=self.svc.guard.detector,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+        )
+        out.decided = await model_rules.decide(rules_, asked, look)
+        rule = out.decided.rule
+        if rule is None or rule.then == "pass":
+            return None
+        if rule.then == "refuse":
+            return "refused", _stopped_by_rule(rule.name, "refused")
+        if not movable:
+            if rule.subscriptions == "pass":
+                return None
+            return "not_movable", _stopped_by_rule(rule.name, "not_movable")
+        if self.first_target(gw, rule, kind) is None:
+            return "no_model", _stopped_by_rule(rule.name, "no_model")
+        out.route = rule
+        return None
+
+    def first_target(self, gw: Any, rule: model_rules.ModelRule, kind: str) -> str | None:
+        """The model a rule would send a request to.
+
+        Args:
+            gw: The gateway.
+            rule: The rule.
+            kind: The request's format.
+
+        Returns:
+            The first that can take it, or None.
+        """
+        for name in rule.to:
+            try:
+                return targets.find(self.svc, gw, name, kind).model
+            except targets.Unusable as e:
+                log.info("gateway_target_unusable", extra={"model": name, "reason": e.reason})
+        return None
 
     async def marks(
         self, gw: m.Application, person: GatewayPerson, text: str, *, shown: bool
@@ -1299,6 +1442,27 @@ class GatewayService:
             )
         except Exception as e:
             log.warning("gateway_not_recorded", extra={"error_type": type(e).__name__})
+
+
+_BY_RULE = {
+    "refused": "a rule of this gateway stops requests like this one",
+    "not_movable": "a rule of this gateway sends requests like this one to another model, which "
+    "a sign-in with a subscription does not allow (an API key does)",
+    "no_model": "a rule of this gateway sends requests like this one to another model, which "
+    "cannot answer now. It was sent nowhere else",
+    "rule_not_readable": "a rule of this gateway cannot be read by this version of Evokai",
+}
+
+
+def _stopped_by_rule(name: str, why: str) -> Block:
+    """The refusal of a rule on models.
+
+    Returns:
+        The block.
+    """
+    rule = f" (rule: {name})" if name else ""
+    said = f"Evokai gateway: {_BY_RULE[why]}{rule}. Ask your administrator."
+    return Block(model_rules.CONTROL, 400, "invalid_request", said)
 
 
 CATALOGUE = {GOOGLE: "google-gla"}

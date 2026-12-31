@@ -120,6 +120,7 @@ In order, before anything is forwarded; the first that refuses ends them.
 | A personal key, not revoked, of an active gateway | 401 `authentication_error` |
 | The provider is enabled on the gateway | 400, 451 on the Anthropic door (control `gateway.provider`) |
 | The model is allowed (the gateway's allowed models, globs such as `claude-sonnet-*`; none set: every model) | 400, 451 on the Anthropic door (`gateway.model`) |
+| [The rules on models](#rules-on-models), when there are some: they stop a request or choose another model | 400, 451 on the Anthropic door (`gateway.route`) |
 | Data protection: the gateway's profile and the system policy's both let the provider have the data | 400, 451 on the Anthropic door (`gateway.protection`, with the reasons) |
 | The person's requests per minute (`abuse.requests_per_minute` of the policy, control `abuse.rate`) | 429 with `retry-after` |
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
@@ -361,6 +362,57 @@ A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
 
+## Rules on models
+
+Under *Policy*, *Rules on models*: an ordered list that says which model answers a request. The first rule that fits
+decides. There are none at first, and nothing changes until an owner writes one.
+
+A rule fits when every condition it sets holds:
+
+| Condition | Holds when |
+| --- | --- |
+| `data` | the request holds one of these: `personal` (any personal data), `secrets` (passwords and access keys), `unread` (images or files nobody can read), or one type (`iban`, `health_card`...) |
+| `people` | it comes from one of these people |
+| `tools` | it comes from one of these tools |
+| `models` | the tool asks for one of these models (`claude-opus-*`) |
+| `over_chars` | its texts are longer than this, all together |
+
+Then it does one thing:
+
+- `send`: the request goes to another model, the first of up to five that can answer.
+- `refuse`: it goes nowhere, and the person reads the name of the rule.
+- `pass`: it goes to the model it asks for, and the rules below are not read (an exception).
+
+What is looked for is looked for in the **whole request**, its history included, before anything is replaced: a tool sends
+its history again with every message, so what was kept from a provider yesterday must not reach it with today's question.
+The detectors are the guard's; no detector finds everything, so a rule on data lowers a risk and does not remove it.
+
+**Where a request can be sent.** To a model this deployment allows (`EVOKAI_MODEL_ALLOW`) and is connected to, with an
+endpoint of its [provider catalog](data-protection.md#the-provider-catalog) or the provider's usual variables
+(`OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, `ANTHROPIC_API_KEY`...). It goes with the deployment's own key: the person's
+credentials, cookies and account headers stay behind. Nothing is translated: the model must be served in the format the tool
+speaks, Anthropic's Messages for Claude Code, OpenAI's Responses for Codex, chat completions, or Gemini's. Many servers of open
+models answer more than one of them. Bedrock and Vertex are not reached this way. What a model thought in earlier turns is
+signed for its own provider, so it is left out when another provider's model answers.
+
+**What a rule never does:**
+
+- It does not lift a control. The data protection profile is checked on the model that gets the data, and the other controls
+  read the request as before: a gateway that masks still masks what goes to your own model.
+- It does not take a **subscription sign-in** elsewhere. A tool signed in with a subscription (Claude Code with a Claude
+  account, Codex with ChatGPT, Gemini CLI with Google) belongs to its provider. The same holds where the request does not come to
+  this server's own address: a computer with Evokai Desktop, which calls the provider by itself, and the apps read by the
+  [gateway proxy](gateway-proxy.md). For these a `send` rule says what happens (`subscriptions`): `refuse`, the default, or
+  `pass`, to their own provider. Evokai Desktop applies the rules from version 0.24; older ones do not know them.
+- It does not go back. When none of its models can be reached, the request is refused (502 when they do not answer), never sent
+  to the one it was taken from.
+
+*Try a request* shows what would happen to a text with the rules on screen, saved or not: which rule decides, what it found,
+who would answer. It runs the same checks as a real request, calls no model and keeps nothing.
+
+The usage counts such a request under the model that answered (`ollama:qwen3:8b`), and it counts towards the person's token
+caps. A rule written by a newer version that this one cannot read makes the gateway refuse every request until it is replaced.
+
 ## Computers with Evokai Desktop
 
 A person can also join from [Evokai Desktop](desktop.md#in-a-company): the same rules, applied on their computer, with
@@ -467,6 +519,7 @@ deleted with them.
 | `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `blocked_tools`, `tool_rules`, `desktop`, `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
 | `PATCH /v1/admin/gateways/{id}/mcp`: the [MCP servers](#the-mcp-servers-on-peoples-computers) of the AI tools | owner |
+| `GET /v1/admin/gateways/{id}/model-rules`, `PUT` (`items`, whole), `POST .../model-rules/try`: the [rules on models](#rules-on-models) | viewer / owner / operator |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
 | `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |
 

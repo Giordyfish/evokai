@@ -1933,6 +1933,46 @@ export interface AiUseCounts {
   blocked: number
   last?: string
 }
+/** A rule on models of a gateway (`/v1/admin/gateways/{id}/model-rules`): the first that fits a request decides. */
+export interface ModelRule {
+  name: string
+  on: boolean
+  when: {
+    /** What the request holds: `personal`, `secrets`, `unread` or one type of personal data. */
+    data: string[]
+    /** Ids of gateway keys. */
+    people: string[]
+    tools: string[]
+    models: string[]
+    over_chars: number | null
+  }
+  then: 'send' | 'refuse' | 'pass'
+  /** `provider:model`, the first that can answer. */
+  to: string[]
+  /** For `send`, when the tool is signed in with a subscription, or its requests do not come to the server. */
+  subscriptions: 'refuse' | 'pass'
+}
+export interface ModelRules {
+  items: ModelRule[]
+  /** False: one was written by a newer version, and every request is refused. */
+  readable: boolean
+  /** For each model named, the formats of the tools and what prevents it there (null: nothing). */
+  models: Record<string, Record<string, 'not_allowed' | 'protection' | 'connection' | 'format' | null>>
+  /** What a rule can look for. */
+  data: string[]
+}
+/** What would happen to a request (`POST .../model-rules/try`). */
+export interface ModelRuleTrial {
+  outcome: 'as_is' | 'sent' | 'refused'
+  model: string | null
+  control: string | null
+  message: string | null
+  rule: string | null
+  found: Record<string, number>
+  steps: Array<{ name: string; fits: boolean; missed: string }>
+  hides: boolean
+  subscriptionKept: boolean
+}
 /** The company's skills for people's coding tools (`GET /v1/admin/gateways/{id}/skills`). */
 export interface CompanySkills {
   /** `auto`: the computers install them by themselves and tell the person. */

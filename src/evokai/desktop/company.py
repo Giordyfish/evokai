@@ -41,6 +41,7 @@ from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.desktop import company_skills, managed, mcp_servers, profile
 from evokai.gateway import mcp_servers as decisions
+from evokai.gateway import model_rules
 from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS
 from evokai.gateway.relay import KEY_HEADER
 from evokai.gateway.rules import (
@@ -650,6 +651,8 @@ class Company:
         gw = await self.desk._gateway()
         apps = self.svc.store.applications
         settings = {**said["settings"], "personal": False, "contact": said["contact"]}
+        if on_models := said.get(model_rules.SETTING):
+            settings[model_rules.SETTING] = on_models
         if shared := (gw.gateway or {}).get(SHARED):
             settings[SHARED] = shared  # what this computer shares with its own apps stays
         fields = {

@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import force, mcp_servers, rules, skills
+from evokai.gateway import force, mcp_servers, model_rules, rules, skills
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -175,7 +175,8 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         ``company``: who decides the program's version), system and gateway (their
         policies), settings, models, own (the person's rules), mcp
         (the decisions about the tools' MCP servers, while the gateway lists them), skills
-        (the company's for this person, when there are some), and
+        (the company's for this person, when there are some), model_rules (those that may
+        concern this person, as a computer applies them), and
         revision (which rules these are).
     """
     settings = gw.gateway or {}
@@ -230,6 +231,8 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
                 for n, s in mine.items()
             ],
         }
+    if on_models := model_rules.for_computer(settings, person.key_id):
+        said[model_rules.SETTING] = on_models
     whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
     return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
 

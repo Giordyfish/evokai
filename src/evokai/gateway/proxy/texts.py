@@ -84,6 +84,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.gateway.model": "the model {model} is not allowed",
         "reason.gateway.provider": "this provider is not enabled",
         "reason.gateway.tool": "this tool is not allowed",
+        "reason.gateway.route": "a rule of the company does not allow this request here",
         "reason.gateway.protection": "the data protection profile does not allow this provider",
         "reason.abuse.rate": "too many requests in a minute, wait a moment",
         "reason.gateway.cap": "you have used your token cap",
@@ -162,6 +163,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "reason.gateway.model": "il modello {model} non è consentito",
         "reason.gateway.provider": "questo provider non è abilitato",
         "reason.gateway.tool": "questo strumento non è consentito",
+        "reason.gateway.route": "una regola dell'azienda non consente questa richiesta qui",
         "reason.gateway.protection": (
             "il profilo di protezione dei dati non consente questo provider"
         ),
