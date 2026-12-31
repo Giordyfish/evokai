@@ -436,7 +436,14 @@ class EvokaiAddon:
                     flow.request.host,
                     flow.request.path.partition("?")[0],
                 )
-            flow.response.stream = True if again is None else self._changed(flow, again)
+            if again is None:
+                flow.response.stream = True
+                return
+            change = self._read(flow, again)
+            waits = getattr(again, "may_wait", False)
+            flow.response.stream = False if waits else change
+            if waits:
+                flow.metadata[HELD] = (again, None)
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
@@ -457,9 +464,7 @@ class EvokaiAddon:
             return
         if usage is not None:
             flow.metadata["evokai_usage"] = usage
-        if (expects := getattr(transform, "expects", None)) is not None:
-            expects(headers.get("content-length", ""), content_type)
-        change = None if transform is None else self._changed(flow, transform)
+        change = None if transform is None else self._read(flow, transform)
         if transform is not None and transform.may_wait:
             # Nothing can be awaited while an answer streams here: the supervisor reads it whole,
             # and the tool gets it at the end (``response``).
@@ -473,6 +478,17 @@ class EvokaiAddon:
             return chunk if change is None else change(chunk)
 
         flow.response.stream = tap
+
+    def _read(self, flow: http.HTTPFlow, transform: Any) -> Callable[[bytes], bytes | list[bytes]]:
+        """Pass an answer through a transform that may want to know first how long it is.
+
+        Returns:
+            The stream callback, for one that does not wait for the whole answer.
+        """
+        headers = flow.response.headers if flow.response is not None else {}
+        if (expects := getattr(transform, "expects", None)) is not None:
+            expects(headers.get("content-length", ""), headers.get("content-type", ""))
+        return self._changed(flow, transform)
 
     @staticmethod
     def _changed(flow: http.HTTPFlow, transform: Any) -> Callable[[bytes], bytes | list[bytes]]:

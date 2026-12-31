@@ -262,3 +262,27 @@ def test_a_long_text_takes_no_time() -> None:
     ).data
     assert time.monotonic() - begun < 5
     assert MAIL not in "".join(documents.rewrite("a.docx", data, list).texts)
+
+
+def test_a_picture_called_thumbnail_is_a_picture() -> None:
+    parts = {"word/document.xml": f"<a>{MAIL}</a>", "word/media/thumbnail1.png": "picture"}
+    done = documents.rewrite("a.docx", _zip(parts), hide)
+    assert done.unread == {"image": 1}
+    assert zipfile.ZipFile(io.BytesIO(done.data)).read("word/media/thumbnail1.png") == b"picture"
+
+
+def test_a_name_left_where_nobody_reads_is_not_passed_for_done() -> None:
+    token = "[NAME_00000001]"
+    xml = '<s><c><v>Ada Rossi</v></c><x prompt="Ask Ada Rossi" odd="{}"/></s>'
+
+    def named(odd: str) -> bytes:
+        return documents.rewrite(
+            "a.xlsx",
+            _zip({"xl/a.xml": xml.format(odd)}),
+            lambda ts: [t.replace("Ada Rossi", token) for t in ts],
+            {token: "Ada Rossi"},
+        ).data
+
+    assert documents.rewrite("a.xlsx", named("none"), list).texts == [token, f"Ask {token}"]
+    with pytest.raises(Unreadable):
+        named("for Ada Rossi")

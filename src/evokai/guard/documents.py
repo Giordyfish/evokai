@@ -68,7 +68,7 @@ _SAID = frozenset(
     {
         "descr", "alt", "title", "tooltip", "author", "initials", "lastModifiedBy", "name",
         "displayName", "userId", "string-value", "stringValue", "href", "Target", "v", "display",
-        "displayText", "instr",
+        "displayText", "instr", "prompt", "promptTitle", "error", "errorTitle", "caption",
     }
 )  # fmt: skip
 """Attributes that hold words of the person's: a picture's description, who wrote a comment."""
@@ -84,8 +84,9 @@ _UNREAD = (
     (re.compile(r"(?i)\.(?:png|jpe?g|gif|bmp|tiff?|webp|emf|wmf|svg|heic)$"), "image"),
     (re.compile(r"(?i)\.(?:mp3|m4a|wav|wma|mp4|mov|avi|wmv)$"), "media"),
 )
+_SMALL = re.compile(r"(?i)^(?:docProps|Thumbnails)/thumbnail\.")
 _HARMLESS = re.compile(
-    r"(?i)(?:thumbnail|(?:^|/)mimetype$|printerSettings\d*\.bin$|(?:^|/)layout-cache$"
+    r"(?i)(?:^docProps/thumbnail\.|^Thumbnails/thumbnail\.|(?:^|/)mimetype$|printerSettings\d*\.bin$|(?:^|/)layout-cache$"
     r"|\.(?:ttf|otf|ttc|odttf|fntdata|woff2?|css)$)"
 )
 """Parts that hold nothing of the person's: letters, a printer's settings, the first page small."""
@@ -266,21 +267,29 @@ def _gone(parts: dict[str, bytes], old: list[str], new: list[str], values: Value
         Unreadable: Some of it is still there, in a place that was not read.
     """
     before, now = "\n".join(old), "\n".join(new)
-    # A short word may be a piece of another one: those that name somebody are looked for.
     taken = [
         v
         for v in (values.get(t, "") for t in set(TOKEN.findall(now)) - set(TOKEN.findall(before)))
-        if (("@" in v and len(v) > _LONG) or sum(c.isdigit() for c in v) >= _LONG) and v not in now
+        if len(v) >= _LONG and v not in now
     ]
     if not taken:
         return
     for body in parts.values():
         text = html.unescape(body.decode("utf-8", "replace"))
-        if any(v in text for v in taken):
+        if any(v in text for v in taken) and _whole(taken).search(text):
             raise Unreadable("layout")
 
 
-_LONG = 6
+def _whole(words: list[str]) -> re.Pattern[str]:
+    """Some words, and not a piece of a longer one.
+
+    Returns:
+        What finds them.
+    """
+    return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, words))})(?!\w)")
+
+
+_LONG = 4
 
 
 def _zipped(z: zipfile.ZipFile, parts: list[zipfile.ZipInfo], changed: dict[str, bytes]) -> bytes:
@@ -288,7 +297,7 @@ def _zipped(z: zipfile.ZipFile, parts: list[zipfile.ZipInfo], changed: dict[str,
     with zipfile.ZipFile(out, "w") as new:
         for part in parts:
             # The small picture of the first page shows the words that were there.
-            if "thumbnail" in part.filename.lower() and not _xml(part):
+            if _SMALL.search(part.filename):
                 body = _BLANK if part.filename.lower().endswith((".jpeg", ".jpg")) else b""
             else:
                 body = changed.get(part.filename)

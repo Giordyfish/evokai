@@ -136,6 +136,8 @@ _CONVERSATIONS = {
 
 
 _CLAUDE_TALK = re.compile(r"^/api/organizations/[^/]+/chat_conversations/([^/]+)/completion$")
+_stopped: contextvars.ContextVar[bool] = contextvars.ContextVar("evokai_stopped", default=False)
+"""Whether the message being decided was refused: its files may have gone with it."""
 _talk: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
     "evokai_talk", default=("", "")
 )
@@ -548,7 +550,7 @@ class OnePerson(ProxyService):
 
     async def _files(
         self, req: Request, adapter: Adapter
-    ) -> tuple[Request, Callable[[bytes], bytes] | None] | Decision:
+    ) -> tuple[Request, uploads.Back | None] | Decision:
         """The files a request sends: each is hidden, or the person says what to do with it.
 
         Returns:
@@ -623,14 +625,27 @@ class OnePerson(ProxyService):
         if isinstance(told, Decision):
             return told
         rest, back = told
+        _stopped.set(False)
         decision = await self._message(rest, adapter)
         if back is not None and not isinstance(decision.verdict, Answer):
             now = decision.verdict or Rewrite(rest.body)
-            decision.verdict = replace(now, body=await asyncio.to_thread(back, now.body))
+            try:
+                body = await asyncio.to_thread(back, now.body, whole=not _stopped.get())
+            except ValueError:
+                log.warning("file_out_of_place", extra={"adapter": adapter.name})
+                said = self.texts(None).get("unread_content", contact="")
+                return Decision(adapter.failed(req, said), adapter=adapter.name)
+            decision.verdict = replace(now, body=body)
         if headers and not isinstance(decision.verdict, Answer):
             now = decision.verdict or Rewrite(req.body)
             decision.verdict = replace(now, headers={**now.headers, **headers})
         return decision
+
+    @staticmethod
+    def refused(reason: str, adapter: str = "") -> None:
+        """The same, remembered while the message is being decided."""
+        _stopped.set(True)
+        ProxyService.refused(reason, adapter)
 
     async def _message(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         named = _CLAUDE_TALK.match(req.path) if req.host == "claude.ai" else None

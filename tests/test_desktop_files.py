@@ -10,6 +10,7 @@ import functools
 import gzip
 import io
 import json
+import threading
 from typing import Any
 
 import httpx
@@ -520,3 +521,79 @@ def test_an_answer_in_two_pieces_of_gzip() -> None:
     long = files.Returned({}, "")
     long.expects(str(files.RETURNED + 1), PDF)
     assert not long.may_wait and long.feed(b"abc") == b"abc" and long.finish() == b""
+
+
+@pytest.mark.parametrize("beside", [{"title": f"Write to {MAIL} please"}, {"name": MAIL}])
+async def test_the_words_beside_a_picture_are_the_message(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, beside: dict[str, str]
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "hide"})
+    url = "https://grok.com/rest/app-chat/conversations/new"
+    picture = f"data:image/png;base64,{_b64(PNG)}"
+    async with pc.app() as app:
+        r = await app.post(url, json={"message": "look", "image": picture, "size": 9, **beside})
+    said = json.loads(pc.up.seen[-1].body)
+    assert r.status_code == 200 and MAIL not in str(said)
+    assert (said["image"], said["size"]) == (picture, 9)
+
+
+async def test_the_name_of_a_file_nobody_read_is_hidden(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "send"})
+    async with pc.app() as app:
+        await SITES["claude"](app, f"{MAIL}.png", PNG)
+    assert MAIL.encode() not in pc.up.seen[-1].body and PNG in pc.up.seen[-1].body
+
+
+async def test_a_yes_to_a_piece_is_for_that_file(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    url = "https://chat.mistral.ai/api/upload"
+    head = {"content-type": PDF, "content-range": "bytes 0-9/99"}
+    async with pc.app() as app:
+        first = await app.post(url, content=b"%PDF-1.4 one", headers=head)
+        other = await app.post(url, content=b"%PDF-1.4 two", headers=head)
+    assert (first.status_code, other.status_code, len(_asked(said))) == (200, 403, 2)
+
+
+async def test_a_file_without_its_place_does_not_vanish(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "hide"})
+    monkeypatch.setattr(uploads, "_LETTERS", "0")
+    real = uploads.Upload.without
+
+    def lost(it: uploads.Upload, given: list[uploads.File]) -> Any:
+        body, back = real(it, given)
+        return body.replace(b"0" * 24, b"gone"), back
+
+    monkeypatch.setattr(uploads.Upload, "without", lost)
+    async with pc.app() as app:
+        r = await app.post(
+            "https://chat.mistral.ai/api/files",
+            files={"file": ("offer.csv", FILES["offer.csv"])},
+            data={"note": "x"},
+        )
+    assert r.status_code == 403 and not pc.up.seen
+
+
+async def test_a_file_is_restored_beside_the_other_requests(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where: list[bool] = []
+    real = files.Returned.finish
+
+    def finish(it: files.Returned) -> bytes:
+        if it.held:
+            where.append(threading.current_thread().name.startswith("asyncio_"))
+        return real(it)
+
+    monkeypatch.setattr(files.Returned, "finish", finish)
+    _window(pc.desk, monkeypatch, {"answer": "hide"})
+    async with pc.app() as app:
+        await SITES["claude"](app, "offer.pdf", FILES["offer.pdf"])
+        made = _arrived(pc, "claude")
+        path = "/" + BACK["claude"].split("/", 3)[3]
+        pc.up.answers[path] = lambda _: Response(made, media_type=PDF)
+        assert MAIL in _texts("offer.pdf", (await app.get(BACK["claude"])).content)
+    assert where == [True]

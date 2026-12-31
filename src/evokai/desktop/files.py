@@ -175,7 +175,7 @@ class Checker:
         if it.why == "picture" and (seen := await self._picture(it.file)) is not None:
             return seen
         if it.why or plan is None:
-            return it.file if await self._unread(it) else None
+            return self._titled(it.file, plan) if await self._unread(it) else None
         # Its name says something of the person too.
         name, dot, end = it.file.name.rpartition(".")
         stem = name if dot else end
@@ -185,7 +185,7 @@ class Checker:
             await level.learn(texts, self.gws.svc.guard.detector)
             if level.unchecked:
                 it.why = "unchecked"
-                return it.file if await self._unread(it) else None
+                return self._titled(it.file, plan) if await self._unread(it) else None
         else:
             level = None
         found = masking.Masker(plan, level=level)
@@ -217,12 +217,30 @@ class Checker:
             why = str(e) if isinstance(e, Unreadable) else "damaged"
             log.warning("file_not_changed", extra={"kind": it.file.kind, "why": why})
             it.why = f"unwritable_{why}"
-            return it.file if await self._unread(it, items) else None
+            return self._titled(it.file, plan) if await self._unread(it, items) else None
         self.remember(masker.values)
         self.values |= masker.values
         self.kinds |= masker.kinds
         named = new[-1] + dot + end if dot else new[-1]
-        return dataclasses.replace(it.file, data=done.data, name=named)
+        return dataclasses.replace(it.file, data=done.data, name=named, raw="")
+
+    def _titled(self, file: File, plan: masking.Plan | None) -> File:
+        """A file nobody read, whose name was not asked about: its data is hidden.
+
+        Returns:
+            It.
+        """
+        if plan is None or not file.name:
+            return file
+        masker = masking.Masker(plan)
+        name, dot, end = file.name.rpartition(".")
+        [new] = masker.texts([name if dot else end])
+        if not masker.values:
+            return file
+        self.remember(masker.values)
+        self.values |= masker.values
+        self.kinds |= masker.kinds
+        return dataclasses.replace(file, name=new + dot + end if dot else new)
 
     async def _hiding(self, it: Read, items: tuple[Touched, ...]) -> frozenset[str] | None:
         """Ask what to do with the values of a file.
@@ -333,7 +351,9 @@ class Checker:
         )
         if shown.unread or shown.held:
             return None
-        return file if shown.data is file.data else dataclasses.replace(file, data=shown.data)
+        if shown.data is file.data:
+            return self._titled(file, self.plan)
+        return self._titled(dataclasses.replace(file, data=shown.data, raw=""), self.plan)
 
     def _note(self, items: tuple[Touched, ...], send: frozenset[str]) -> None:
         for sent, rule, action in ((True, force.RULE, "logged"), (False, "file", "tokenized")):

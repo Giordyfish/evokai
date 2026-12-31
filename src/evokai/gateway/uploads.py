@@ -22,7 +22,7 @@ import secrets
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qsl, unquote
 
 from evokai.gateway.proxy.adapters.base import Request
@@ -84,8 +84,10 @@ class File:
     """What tells the pieces of a file from those of another."""
     safe: bool = False
     """Whether its base64 is the one for addresses."""
+    raw: str = ""
+    """How the request had it, when it is not as this would write it."""
     long: int = 0
-    """The size to say, where the request says one; 0 for the size it has."""
+    """The size to say, where the request says one: 0 for the size it has, -1 for what is there."""
 
     def __post_init__(self) -> None:
         """Tell the kind: from the first bytes, else from the name."""
@@ -124,6 +126,26 @@ class File:
         return f"file.{self.kind}" if self.kind else "file"
 
 
+class Back(Protocol):
+    """Puts the files back in a body (:meth:`Upload.without`)."""
+
+    def __call__(self, body: bytes, *, whole: bool = True) -> bytes:
+        """Put them.
+
+        Args:
+            body: The body with the marks.
+            whole: Whether every file must find its place: not in a message that was refused.
+
+        Returns:
+            The body with the files.
+        """
+        ...
+
+
+_LETTERS = "ghjkmnpqrstuvwxyz"
+"""What a mark is made of: with no digit, it is no number of anybody's."""
+
+
 @dataclass
 class Upload:
     """The files of a request."""
@@ -140,7 +162,7 @@ class Upload:
     titled: Callable[[str], bytes] = str.encode
     """And its name."""
 
-    def without(self, files: list[File]) -> tuple[bytes, Callable[[bytes], bytes]]:
+    def without(self, files: list[File]) -> tuple[bytes, Back]:
         """The body with a few letters in the place of each file, for whoever checks the rest.
 
         What was decided about a file is not decided again, and nothing of it is read twice.
@@ -149,18 +171,24 @@ class Upload:
             files: The files that go.
 
         Returns:
-            The body, and what puts the files back in it.
+            The body, and what puts the files back in it: it raises a ``ValueError`` when one has
+            lost its place, unless it is told that the message is not ``whole``.
         """
-        marks = [secrets.token_hex(12) for _ in files]  # 24 letters: base64 needs no padding
-        bare = [
-            replace(f, data=m.encode(), name=f.name and f"{m[::-1]}.txt", long=len(f.data))
-            for f, m in zip(files, marks, strict=True)
-        ]
+        bare = []
+        for old, file in zip(self.files, files, strict=True):
+            mark = "".join(secrets.choice(_LETTERS) for _ in range(24))  # base64 adds nothing to it
+            # A name that did not change stays, and is checked with the rest.
+            name = f"{mark[::-1]}.txt" if file.name != old.name else file.name
+            long = len(file.data) if file.data is not old.data else -1
+            bare.append(replace(file, data=mark.encode(), name=name, long=long))
 
-        def back(body: bytes) -> bytes:
-            for it, file in zip(bare, files, strict=True):
-                body = body.replace(self.coded(it), self.coded(file))
-                if it.name:
+        def back(body: bytes, *, whole: bool = True) -> bytes:
+            for old, it, file in zip(self.files, bare, files, strict=True):
+                mark = self.coded(it)
+                if whole and mark not in body:
+                    raise ValueError("a file has no place in the message any more")
+                body = body.replace(mark, self.coded(file))
+                if it.name != old.name:
                     body = body.replace(it.name.encode(), self.titled(file.name))
             return body
 
@@ -320,7 +348,8 @@ def _body(req: Request, kind: str, told: Announced) -> Upload:
     name = _said(req.header("content-disposition")) or told.names.get(total, "")
     promised = told.promised.get(total, 0) if "finalize" in command else 0
     file = File(name, req.body, not piece, kind_of(kind))
-    if piece:
+    if piece and (parts.get("upload_id") or req.host.endswith(STORAGE)):
+        # Only an address of its own tells a file from the next one.
         file.session = f"{req.host}{req.path}?{parts.get('upload_id', '')}"
     return Upload([file], lambda new: new[0].data, size=max(0, promised - before))
 
@@ -436,7 +465,7 @@ def _json(body: bytes) -> Upload | None:
         files,
         write,
         only=False,
-        coded=_coded,
+        coded=lambda f: dumped(_coded(f).decode())[1:-1],
         titled=lambda n: dumped(n)[1:-1],
     )
 
@@ -551,6 +580,8 @@ def _said_kind(holder: dict[str, Any], head: str) -> str:
 
 
 def _coded(file: File) -> bytes:
+    if file.raw:
+        return file.raw.encode("utf-8", "surrogatepass")
     return (base64.urlsafe_b64encode if file.safe else base64.b64encode)(file.data)
 
 
@@ -559,14 +590,36 @@ def _bytes(value: str) -> bytes:
     return base64.b64decode(value + "=" * (-len(value) % 4), validate=True)
 
 
+def _named(holder: Any) -> str:
+    """Which field beside a file is its name: a title or a person's name are part of the message.
+
+    Returns:
+        Its key; empty when none is.
+    """
+    if not isinstance(holder, dict):
+        return ""
+    return next(
+        (
+            k
+            for k in _NAMES
+            if isinstance(holder.get(k), str)
+            and (k not in ("name", "title") or _ENDS.search(holder[k]))
+        ),
+        "",
+    )
+
+
+_ENDS = re.compile(r"\.(?!com$|it$|org$|net$|eu$)[A-Za-z][A-Za-z0-9]{0,7}$")
+
+
 def _putter(holder: Any, key: Any, head: str) -> Callable[[File], None]:
     def put(new: File) -> None:
         holder[key] = head + _coded(new).decode()
-        named = next((n for n in _NAMES if isinstance(holder, dict) and holder.get(n)), None)
-        if named is not None and new.name:
+        named = _named(holder)
+        if named and new.name:
             holder[named] = new.name
         for size in _SIZES:
-            if isinstance(holder, dict) and type(holder.get(size)) is int:
+            if isinstance(holder, dict) and type(holder.get(size)) is int and new.long >= 0:
                 holder[size] = new.long or len(new.data)
 
     return put
@@ -589,7 +642,7 @@ def _inside(holder: Any, key: Any, value: str) -> tuple[File, str] | None:
     if (m := _DATA_URL.fullmatch(value)) is not None:
         head, value = m[1], m[2]
     beside = holder if isinstance(holder, dict) else {}
-    name = next((beside[k] for k in _NAMES if isinstance(beside.get(k), str)), "")
+    name = beside[named] if (named := _named(holder)) else ""
     kind = documents.extension(name)
     # A short text is a key or an id, unless a file's name is beside it and it is called a file.
     words = kind in documents.TEXTS and str(key).lower() in _HOLD
@@ -610,7 +663,9 @@ def _inside(holder: Any, key: Any, value: str) -> tuple[File, str] | None:
     if words and not known and not head and not documents.words(data):
         return None
     safe = "-" in value or "_" in value
-    return File(name, data, kind=_KINDS.get(_said_kind(beside, head), ""), safe=safe), head
+    file = File(name, data, kind=_KINDS.get(_said_kind(beside, head), ""), safe=safe)
+    file.raw = value if _coded(file).decode() != value else ""
+    return file, head
 
 
 _SAFE = str.maketrans("-_", "+/")
