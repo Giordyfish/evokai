@@ -37,7 +37,7 @@ from evokai.core.errors import AppError, Unauthorized
 from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
 from evokai.db.engine import once_more_on_conflict
-from evokai.gateway import desktops, rules, supervisor
+from evokai.gateway import desktops, mcp_servers, rules, supervisor
 from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
 from evokai.gateway.relay import gemini_error
 from evokai.gateway.service import KEY_HEADER
@@ -341,6 +341,27 @@ async def desktop_activity(
     await once_more_on_conflict(lambda: computers.seen(person, body.state))
     await computers.used(request.headers.get(KEY_HEADER, ""))
     return {"new": await once_more_on_conflict(lambda: computers.take(person, body))}
+
+
+@router.post("/desktop/mcp")
+async def desktop_mcp(body: mcp_servers.Report, request: Request, who: Member) -> dict[str, int]:
+    """The MCP servers of a computer's AI tools: names only, and only while the list is on.
+
+    Returns:
+        servers (how many were kept).
+
+    Raises:
+        AppError: More deliveries in a minute than a computer has any reason to send.
+    """
+    svc = request.app.state.services
+    gw, person = who
+    if not mcp_servers.of(gw.gateway).inventory:
+        return {"servers": 0}
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:mcp:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
+    kept = await once_more_on_conflict(lambda: svc.store.mcp_seen.take(person, body))
+    return {"servers": kept}
 
 
 @router.delete("/desktop")

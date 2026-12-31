@@ -3689,8 +3689,10 @@ class Store:
 
         self.gateway = GatewayRepository(db)
         from evokai.gateway.desktops import Desktops
+        from evokai.gateway.mcp_servers import McpServers
 
         self.desktops = Desktops(db)
+        self.mcp_seen = McpServers(db)
         from evokai.data_door.store import DataDoorRepository
 
         self.door = DataDoorRepository(db)

@@ -161,7 +161,8 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
 
     Returns:
         gateway, people (their keys, never the secret), requests, securityEvents, computers
-        (with Evokai Desktop), computerKeys (of those joined by signing in, never the secret),
+        (with Evokai Desktop), mcpServers (of their AI tools), computerKeys (of those
+        joined by signing in, never the secret),
         dataConnections, dataRequests, proxyIdentities (never the credential's digest).
     """
     async with db.session() as s:
@@ -192,6 +193,9 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         connections = (await s.execute(q)).scalars().all()
         q = sa.select(w).where(_mine(w, gateway.id, p)).order_by(w.created_at)
         waiting = (await s.execute(q)).scalars().all()
+        v = m.DesktopMcpServer
+        q = sa.select(v).where(_mine(v, gateway.id, p)).order_by(v.first_seen)
+        servers = (await s.execute(q)).scalars().all()
     return {
         "gateway": gateway.slug,
         "people": [
@@ -251,6 +255,18 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
             }
             for x in computers
         ],
+        "mcpServers": [
+            {
+                "tool": x.tool,
+                "name": x.name,
+                "kind": x.kind,
+                "target": x.target,
+                "state": x.state,
+                "firstSeen": _iso(x.first_seen),
+                "lastSeen": _iso(x.last_seen),
+            }
+            for x in servers
+        ],
         "computerKeys": [
             {"prefix": f"evk_pc_{x.prefix}", "createdAt": _iso(x.created_at)} for x in logins
         ],
@@ -299,7 +315,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
     """
     pseudonym = f"erased:{new_id()[:8]}"
     async with db.session() as s:
-        r, e, i, k, c, g, n, t, w = (
+        r, e, i, k, c, g, n, t, w, v = (
             m.GatewayRequest,
             m.SecurityEvent,
             m.ProxyIdentity,
@@ -309,6 +325,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             m.DataConnection,
             m.DataToken,
             m.DataRequest,
+            m.DesktopMcpServer,
         )
         people = 0
         if p.key_ids:
@@ -320,6 +337,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             people = int(getattr(res, "rowcount", 0) or 0)
             await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))
             await s.execute(sa.delete(g).where(g.key_id.in_(p.key_ids)))
+            await s.execute(sa.delete(v).where(_mine(v, gateway.id, p)))
             ids = sa.select(n.id).where(_mine(n, gateway.id, p))
             await s.execute(sa.delete(t).where(t.connection_id.in_(ids)))
             await s.execute(sa.delete(n).where(_mine(n, gateway.id, p)))

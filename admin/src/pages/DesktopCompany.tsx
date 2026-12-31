@@ -5,10 +5,10 @@
 import { toolName } from './GatewayRules'
 import { useEffect, useState } from 'preact/hooks'
 
-import type { DesktopCompany, DesktopLook, DesktopProtection, DesktopSignIn } from '@client/core/types'
+import type { DesktopCompany, DesktopLook, DesktopMcpServer, DesktopProtection, DesktopSignIn } from '@client/core/types'
 import { consoleJson, describe, EvokaiError } from '../api'
 import { ago, day } from '../format'
-import { has, t, type TextKey } from '../i18n'
+import { has, t, tn, type TextKey } from '../i18n'
 import { toast } from '../magic'
 import { Btn, Field, Modal, Panel, Tag } from '../ui'
 import { CONTROL_IDS, controlName } from '../controlRules'
@@ -56,6 +56,7 @@ export function CompanyRules({ c, tools }: { c: DesktopCompany; tools: string[] 
           </li>
         ))}
       </ul>
+      {c.mcp ? <p class="hint">{t('dk.co.w.mcp')}</p> : null}
       <p class="hint">{t('dk.co.ask', { contact: c.contact })}</p>
     </Panel>
   )
@@ -230,6 +231,7 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
             <li>{t('dk.co.w.rules')}</li>
             <li>{t(look.desktop.pause ? 'dk.co.w.pause' : 'dk.co.w.noPause')}</li>
             <li>{t('dk.co.w.sees')}</li>
+            {look.mcp ? <li>{t('dk.co.w.mcp')}</li> : null}
             <li>{t('dk.co.w.never')}</li>
             <li>{t('dk.co.w.leave')}</li>
           </ul>
@@ -242,6 +244,41 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
         </Modal>
       ) : null}
     </Panel>
+  )
+}
+
+/** The MCP servers the company is told about, word for word. */
+function Sent({ servers }: { servers: DesktopMcpServer[] }) {
+  return (
+    <details>
+      <summary>{tn('dk.co.mcp', servers.length)}</summary>
+      {servers.length ? (
+        <div class="wx">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>{t('gwr.tool')}</th>
+                <th>{t('dk.co.mcp.name')}</th>
+                <th>{t('dk.co.mcp.target')}</th>
+                <th>{t('dk.co.mcp.state')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {servers.map((s) => (
+                <tr key={`${s.tool}/${s.kind}/${s.target}/${s.name}`}>
+                  <td>{toolName(s.tool)}</td>
+                  <td>{s.name}</td>
+                  <td>
+                    {t(`aiu.mcp.${s.kind}`)} <code>{s.target}</code>
+                  </td>
+                  <td class="s">{t(`dk.co.mcp.${s.state}`)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </details>
   )
 }
 
@@ -274,8 +311,10 @@ function Joined({ c, set }: { c: DesktopCompany; set: (v: DesktopProtection) => 
       <ul class="dkbul">
         <li>{t(c.pause ? 'dk.co.w.pause' : 'dk.co.w.noPause')}</li>
         <li>{t('dk.co.w.sees')}</li>
+        {c.mcp ? <li>{t('dk.co.w.mcp')}</li> : null}
         <li>{t('dk.co.w.never')}</li>
       </ul>
+      {c.mcp ? <Sent servers={c.mcp} /> : null}
       {asking ? (
         <Modal label={t('dk.co.leaveAsk', { company: c.name })} onClose={() => setAsking(false)} cls="dlg">
           <h2>{t('dk.co.leaveAsk', { company: c.name })}</h2>

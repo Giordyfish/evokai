@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import force, rules
+from evokai.gateway import force, mcp_servers, rules
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -173,8 +173,9 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         company, group, person, contact, locale, every (seconds), wait (seconds a request may
         wait for a change), desktop (what the company decides there), updates (``person`` or
         ``company``: who decides the program's version), system and gateway (their
-        policies), settings, models, own (the person's rules), and revision (which rules these
-        are).
+        policies), settings, models, own (the person's rules), mcp
+        (the decisions about the tools' MCP servers, while the gateway lists them), and
+        revision (which rules these are).
     """
     settings = gw.gateway or {}
     sp = policies.system()
@@ -217,6 +218,8 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "models": gw.allowed_models or [],
         "own": rules.of_person(person.rules).stored(),
     }
+    if (servers := mcp_servers.of(settings)).inventory:
+        said["mcp"] = servers.model_dump()
     whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
     return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
 
@@ -298,6 +301,8 @@ class Desktops:
             old = list((await s.execute(q.offset(MAX_COMPUTERS))).scalars())
             if old:
                 await s.execute(sa.delete(c).where(c.id.in_(old)))
+                servers = m.DesktopMcpServer
+                await s.execute(sa.delete(servers).where(servers.computer_id.in_(old)))
 
     async def code(self, shared: Any, key_id: str, challenge: str) -> str:
         """A code for the computer whose person has just signed in: one use, two minutes.
@@ -389,6 +394,10 @@ class Desktops:
         c = m.DesktopComputer
         async with self.db.session() as s:
             await s.execute(sa.delete(c).where(c.id == computer, c.key_id == person.key_id))
+            v = m.DesktopMcpServer
+            await s.execute(
+                sa.delete(v).where(v.computer_id == computer, v.key_id == person.key_id)
+            )
 
     async def of(self, gateway_id: str) -> dict[str, list[dict[str, Any]]]:
         """A gateway's computers, by the person's key.

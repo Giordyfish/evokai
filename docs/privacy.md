@@ -42,6 +42,7 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Calls of a shared tool that wait for a confirmation: person, app, tool, state; the values encrypted | `evokai_data_requests` | an app calls a tool that asks first | the values until the decision or 15 minutes; the row one day | the person's label; what the call would write |
 | Gateway proxy identities: which account a desktop app's session belongs to (a digest of its credential, never the value) | `evokai_gateway_proxy_identities` | the gateway proxy sees an account | 30 days after last seen (15 minutes for an address binding) | the account's e-mail and ids |
 | Computers with Evokai Desktop: version, system, when it was last seen, whether the protection is paused, the tools connected, which rules it has; the hash of its own key when the person signed in | `evokai_desktop_computers`, `evokai_desktop_logins` | a person joins with [Evokai Desktop](desktop.md#in-a-company) | until they leave, their key is revoked and the person erased, or the gateway is deleted | the person's key; no name of the computer |
+| MCP servers of the AI tools on a joined computer, only while the gateway [lists them](gateway.md#the-mcp-servers-on-peoples-computers): tool, server name, program or host, whether it is blocked, first and last seen | `evokai_desktop_mcp_servers` | Evokai Desktop reads the tools' settings | the computer leaves, the list is turned off, the person is erased, or the gateway's `security_event_ttl_days` after it was last seen | which servers the person uses; never a key, an argument or a path |
 
 With **external storage** (`storage_mode: external`) the application keeps the conversation: Evokai stores no
 message, event, title or memory, only turns, traces without content, usage, security events and a pending confirmation
@@ -115,10 +116,10 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
   apps they connected to the [shared data](data-door.md) and the calls that waited for a confirmation, and the
   proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
   credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
-  found by its e-mail. Also their own rules and their computers with Evokai Desktop.
+  found by its e-mail. Also their own rules, their computers with Evokai Desktop and the MCP servers of the AI tools there.
 - **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
-  totals stay right; their connected apps and waiting calls are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
+  totals stay right; their connected apps, waiting calls and MCP servers are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
   are deleted (each proxy replica forgets its cached copy within minutes). Running it again is harmless.
 - **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails; a
   deployment owner (the operator key, or `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on

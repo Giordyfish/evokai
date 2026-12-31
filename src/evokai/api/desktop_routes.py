@@ -18,6 +18,7 @@ from evokai.data_door.texts import language
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway import mcp_servers
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
 from evokai.version import __version__
@@ -362,7 +363,8 @@ async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
     """Who a code is from and what they would decide, before joining (nothing changes).
 
     Returns:
-        company, group, person, server, desktop (pause, chats, version).
+        company, group, person, server, desktop (pause, chats, version), mcp (whether it asks
+        which MCP servers the AI tools have).
     """
     return _look(*await desk.company.look(*body.link(desk)))
 
@@ -371,6 +373,7 @@ def _look(at: str, said: dict[str, Any]) -> dict[str, Any]:
     return {
         **{k: said[k] for k in ("company", "group", "person", "desktop")},
         "server": urlsplit(at).hostname,
+        "mcp": mcp_servers.of(said).inventory,
     }
 
 

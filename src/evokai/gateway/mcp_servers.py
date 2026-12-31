@@ -1,0 +1,257 @@
+"""The MCP servers of the AI tools on people's computers: what a gateway knows of them and decides.
+
+A computer with Evokai Desktop that joined a gateway reads the configuration of the AI tools it
+knows (``evokai.desktop.mcp_servers``) and says which MCP servers are there: the tool, the server's
+name, whether it runs on the computer or at an address, and the program's name or the host. Never
+its arguments, its environment, its keys or a path. It does so only once an owner turned the list
+on, which the notice to the people must say first (``docs/gateway.md``).
+
+A server is known by what it connects to: a remote one by its host, whatever each person calls it; a
+local one by its program and name, because half of them are started by ``npx`` or ``uvx``.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Annotated, Any, Literal
+
+import sqlalchemy as sa
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from evokai.core.util import utcnow
+from evokai.db import models as m
+from evokai.gateway.tools import TOOLS
+from evokai.guard import secrets
+from evokai.identity.models import GatewayPerson
+
+SETTING = "mcp"
+"""The gateway's setting with the list's switch and the decisions."""
+MAX_SERVERS = 200
+"""Servers one computer says it has."""
+MAX_RULES = 1_000
+HIDDEN = "(hidden)"
+"""In the place of a name that holds what reads as a key."""
+
+Decision = Literal["allow", "review", "block"]
+"""``review`` changes nothing on the computer: the server works, and waits for somebody's look."""
+Kind = Literal["local", "remote"]
+
+_KEY = re.compile(r"(?:remote:[a-z0-9.:\[\]-]{1,253}|local:[^:\x00-\x1f]{1,80}:[^\x00-\x1f]{1,80})")
+_HOST = re.compile(r"[a-z0-9.:\[\]-]{1,253}")
+
+
+def clean_name(name: str) -> str:
+    """A server's name as it may leave the computer.
+
+    Returns:
+        One line of 80 characters at most, or ``HIDDEN`` when it holds what reads as a key.
+    """
+    line = "".join(c for c in str(name) if c.isprintable()).strip()
+    return (HIDDEN if secrets.find(line) else line[:80]) or "-"
+
+
+def clean_target(kind: str, target: str) -> str:
+    """The program's name or the host, without anything else.
+
+    Returns:
+        It; empty when nothing of it can be said.
+    """
+    if kind == "remote":
+        host = target.strip().lower()
+        return host if _HOST.fullmatch(host) else ""
+    name = re.split(r"[\\/]", target.strip())[-1].replace(":", "")
+    return clean_name(re.sub(r"\.(exe|cmd|bat|ps1)$", "", name, flags=re.IGNORECASE))
+
+
+def key_of(kind: str, name: str, target: str) -> str:
+    """What a decision is about.
+
+    Returns:
+        ``remote:<host>``, or ``local:<program>:<name>``.
+    """
+    return f"remote:{target}" if kind == "remote" else f"local:{target.lower()}:{name.lower()}"
+
+
+def _known_key(key: str) -> str:
+    if not _KEY.fullmatch(key):
+        raise ValueError("not a server of the list")
+    return key
+
+
+ServerKey = Annotated[str, AfterValidator(_known_key)]
+
+
+class Decisions(BaseModel):
+    """What a gateway decides about the MCP servers of its people's tools."""
+
+    model_config = ConfigDict(extra="ignore")
+    inventory: bool = False
+    """Computers say which servers they have; off, nothing is read and nothing is stopped."""
+    new: Decision = "allow"
+    """For a server nobody decided about."""
+    rules: dict[ServerKey, Decision] = Field(default_factory=dict, max_length=MAX_RULES)
+
+    def of(self, key: str) -> Decision:
+        """What holds for a server.
+
+        Returns:
+            The decision.
+        """
+        return self.rules.get(key, self.new)
+
+
+def of(settings: Any) -> Decisions:
+    """A gateway's decisions.
+
+    Returns:
+        Them (the defaults, which read nothing, when nothing valid is stored).
+    """
+    try:
+        return Decisions.model_validate((settings or {}).get(SETTING) or {})
+    except ValueError:
+        return Decisions()
+
+
+class Seen(BaseModel):
+    """One MCP server as a computer says it."""
+
+    model_config = ConfigDict(extra="ignore")
+    tool: str = Field(max_length=24)
+    name: str = Field(max_length=400)
+    kind: Kind
+    target: str = Field(max_length=400)
+    state: Literal["on", "blocked", "cannot"] = "on"
+    """``cannot``: the gateway blocks it, and it is where Evokai does not change the settings."""
+
+
+class Report(BaseModel):
+    """The MCP servers of a computer, all of them."""
+
+    model_config = ConfigDict(extra="ignore")
+    computer: str = Field(min_length=8, max_length=36, pattern=r"^[A-Za-z0-9_-]+$")
+    servers: list[Seen] = Field(default_factory=list, max_length=MAX_SERVERS)
+
+
+class McpServers:
+    """What the computers said, and when."""
+
+    def __init__(self, db: Any) -> None:
+        """Hold the database."""
+        self.db = db
+
+    async def take(self, person: GatewayPerson, report: Report) -> int:
+        """Keep what a computer of the person's has now.
+
+        What it no longer has stays, with the day it was last seen, until the records' retention.
+
+        Returns:
+            How many servers it has; 0 for a computer that is not theirs.
+        """
+        t, c = m.DesktopMcpServer, m.DesktopComputer
+        now = utcnow()
+        async with self.db.session() as s:
+            computer = await s.get(c, report.computer)
+            if computer is None or computer.key_id != person.key_id:
+                return 0
+            q = sa.select(t).where(t.computer_id == report.computer)
+            have = {(r.tool, r.server): r for r in (await s.execute(q)).scalars()}
+            seen: set[tuple[str, str]] = set()
+            for x in report.servers:
+                # Cleaned here too: a server does not trust what a computer calls clean.
+                name, target = clean_name(x.name), clean_target(x.kind, x.target)
+                if x.tool not in TOOLS or not target:
+                    continue
+                key = (x.tool, key_of(x.kind, name, target))
+                if key in seen:
+                    continue
+                seen.add(key)
+                row = have.get(key)
+                if row is None:
+                    s.add(
+                        t(
+                            id=str(uuid.uuid4()),
+                            application_id=person.application_id,
+                            key_id=person.key_id,
+                            computer_id=report.computer,
+                            tool=x.tool,
+                            server=key[1],
+                            name=name,
+                            kind=x.kind,
+                            target=target,
+                            state=x.state,
+                            first_seen=now,
+                            last_seen=now,
+                        )
+                    )
+                else:
+                    row.name, row.state, row.last_seen = name, x.state, now
+            for key, row in have.items():
+                if key not in seen:
+                    row.state = "gone"
+        return len(seen)
+
+    async def listed(self, gateway_ids: list[str]) -> list[dict[str, Any]]:
+        """The servers of some gateways' computers, one row for each server of each gateway.
+
+        Returns:
+            gateway, key, names, kind, target, tools, people, computers (that have it now),
+            blocked and cannot (on how many it is), first, last; the most used first.
+        """
+        if not gateway_ids:
+            return []
+        t, k = m.DesktopMcpServer, m.ApiKey
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(t, k.label)
+                .join(k, k.id == t.key_id)
+                .where(t.application_id.in_(gateway_ids))
+                .order_by(t.last_seen.desc())
+            )
+            found = [(r[0], r[1]) for r in (await s.execute(q)).all()]
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for r, person in found:
+            row = out.setdefault(
+                (r.application_id, r.server),
+                {
+                    "gateway": r.application_id,
+                    "key": r.server,
+                    "kind": r.kind,
+                    "target": r.target,
+                    "names": set(),
+                    "tools": set(),
+                    "people": set(),
+                    "computers": set(),
+                    "blocked": set(),
+                    "cannot": set(),
+                    "first": r.first_seen,
+                    "last": r.last_seen,
+                },
+            )
+            row["names"].add(r.name)
+            row["tools"].add(r.tool)
+            row["people"].add(person)
+            row["first"] = min(row["first"], r.first_seen)
+            row["last"] = max(row["last"], r.last_seen)
+            if r.state != "gone":
+                row["computers"].add(r.computer_id)
+            if r.state in ("blocked", "cannot"):
+                row[r.state].add(r.computer_id)
+        return sorted(
+            (
+                {
+                    **row,
+                    **{x: sorted(row[x]) for x in ("names", "tools", "people")},
+                    **{x: len(row[x]) for x in ("computers", "blocked", "cannot")},
+                }
+                for row in out.values()
+            ),
+            key=lambda x: (-x["computers"], x["key"]),
+        )
+
+    async def clear(self, gateway_id: str) -> None:
+        """Forget every server of a gateway's computers (its owner turned the list off)."""
+        t = m.DesktopMcpServer
+        async with self.db.session() as s:
+            await s.execute(sa.delete(t).where(t.application_id == gateway_id))

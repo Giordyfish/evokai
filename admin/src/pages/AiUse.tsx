@@ -12,6 +12,7 @@ import { num, t, tn } from '../i18n'
 import { Empty } from '../magic'
 import { appHref, setTitle, useLoad } from '../state'
 import { Hero, Panel, Seg, Tag } from '../ui'
+import { McpPanel } from './AiUseMcp'
 import { Loads } from './common'
 import { typeName } from './Desktop'
 import { toolName } from './GatewayRules'
@@ -32,6 +33,7 @@ export function AiUsePage() {
       <Loads load={load} what={t('what.aiUse')}>
         {(u) => <Tables u={u} />}
       </Loads>
+      <McpPanel />
     </>
   )
 }

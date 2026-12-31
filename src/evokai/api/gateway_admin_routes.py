@@ -28,7 +28,7 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, force, rules
+from evokai.gateway import desktops, force, mcp_servers, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import ProviderId, initial_policy
@@ -125,8 +125,9 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
 
     Returns:
         id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
-        tokensPerMonth, toolRules, desktop, data (what it shares with people's AI apps),
-        createdAt, and the caller's role and the count of active people when known.
+        tokensPerMonth, toolRules, desktop, mcpServers (whether computers say which ones their
+        tools have), data (what it shares with people's AI apps), createdAt, and the
+        caller's role and the count of active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -142,6 +143,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "tokensPerMonth": g.get("tokens_per_month"),
         "toolRules": g.get("tool_rules") or {},
         "desktop": rules.of_desktops(g).model_dump(),
+        "mcpServers": mcp_servers.of(g).inventory,
         "peopleDecide": list(force.allowed(g)),
         "data": g.get(rules.SHARED) or {},
         "createdAt": gw.created_at.isoformat(),
@@ -380,6 +382,59 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         **gateway_view(fresh or gw, a.role),
         "rules": rules.full(svc.guard.policy(fresh or gw)),
     }
+
+
+class McpChange(BaseModel):
+    """A change of what the gateway decides about MCP servers (unset fields stay)."""
+
+    model_config = ConfigDict(extra="forbid")
+    inventory: bool | None = None
+    """Whether joined computers say which MCP servers their AI tools have. Off, the list is
+    deleted and every computer puts back what was blocked."""
+    new: mcp_servers.Decision | None = None
+    """What holds for a server nobody decided about."""
+    rules: dict[mcp_servers.ServerKey, mcp_servers.Decision | None] = Field(
+        default_factory=dict, max_length=mcp_servers.MAX_RULES
+    )
+    """Decisions to add or change; null: as for a new one."""
+
+
+@one.patch("/mcp")
+async def decide_mcp(body: McpChange, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+    """Decide about the MCP servers of the people's AI tools (owners).
+
+    Returns:
+        inventory, new, rules.
+
+    Raises:
+        BadRequest: Too many decisions.
+    """
+    settings = dict(a.gateway.gateway or {})
+    before = mcp_servers.of(settings)
+    decided = {k: v for k, v in {**before.rules, **body.rules}.items() if v is not None}
+    if len(decided) > mcp_servers.MAX_RULES:
+        raise BadRequest("Too many decisions.", code="too_many")
+    after = mcp_servers.Decisions(
+        inventory=before.inventory if body.inventory is None else body.inventory,
+        new=body.new or before.new,
+        rules=decided,
+    )
+    settings[mcp_servers.SETTING] = after.model_dump()
+    await svc.store.applications.update(a.gateway.id, by=a.login.actor, gateway=settings)
+    if not after.inventory:
+        await svc.store.mcp_seen.clear(a.gateway.id)
+    svc.gateway.forget(a.gateway.id)
+    touched = {k: before.rules.get(k) for k in body.rules}
+    await audit.record(
+        request,
+        a.login,
+        "gateway.mcp",
+        application_id=a.gateway.id,
+        target=a.gateway.slug,
+        before={"inventory": before.inventory, "new": before.new, "rules": touched},
+        after={"inventory": after.inventory, "new": after.new, "rules": dict(body.rules)},
+    )
+    return after.model_dump()
 
 
 @one.get("/people")

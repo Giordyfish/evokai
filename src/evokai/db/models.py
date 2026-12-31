@@ -594,6 +594,37 @@ class DesktopLogin(Base):
     __table_args__ = (sa.Index("ix_evokai_desktop_logins_key", "key_id"),)
 
 
+class DesktopMcpServer(Base):
+    """An MCP server in the settings of an AI tool, on a computer that joined a gateway.
+
+    Names only (``evokai.gateway.mcp_servers``), and only while the gateway's list is on.
+    """
+
+    __tablename__ = "evokai_desktop_mcp_servers"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    computer_id: Mapped[str] = mapped_column(ID)
+    tool: Mapped[str] = mapped_column(sa.String(24))
+    server: Mapped[str] = mapped_column(sa.String(270))
+    """What a decision is about: ``remote:<host>`` or ``local:<program>:<name>``."""
+    name: Mapped[str] = mapped_column(sa.String(80))
+    kind: Mapped[str] = mapped_column(sa.String(8))
+    """``local`` or ``remote``."""
+    target: Mapped[str] = mapped_column(sa.String(255))
+    """The program's name, or the host."""
+    state: Mapped[str] = mapped_column(sa.String(8))
+    """``on``, ``blocked``, ``cannot`` (blocked, where Evokai changes no settings) or ``gone``."""
+    first_seen: Mapped[datetime] = mapped_column(TS)
+    last_seen: Mapped[datetime] = mapped_column(TS)
+    __table_args__ = (
+        sa.UniqueConstraint("computer_id", "tool", "server", name="uq_evokai_desktop_mcp_server"),
+        sa.Index("ix_evokai_desktop_mcp_servers_app", "application_id"),
+    )
+
+
 class DataClient(Base):
     """An AI app that registered itself to reach the data door (``evokai.data_door``, RFC 7591).
 

@@ -167,6 +167,9 @@ class GatewayService:
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
+        self.blocked_servers: dict[str, frozenset[str]] = {}
+        """For each tool, the MCP servers its company blocks (Evokai Desktop: a server does not
+        know what a name stands for on each computer)."""
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
@@ -1094,6 +1097,7 @@ class GatewayService:
             say=say,
             known=self.svc.guard.known_secrets,
             supervised=chosen is not None,
+            servers=self.blocked_servers.get(tools.tool_of(provider, surface), frozenset()),
         )
         if chosen is not None and out.watch is not None:
             supervisor.Supervisor(

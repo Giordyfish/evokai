@@ -124,6 +124,7 @@ def restore(home: Path) -> list[str]:
     Returns:
         The tools changed.
     """
+    from evokai.desktop.mcp_servers import Keeper
     from evokai.desktop.tools import ToolError, tools
 
     done = []
@@ -131,6 +132,7 @@ def restore(home: Path) -> list[str]:
         with contextlib.suppress(ToolError, OSError):
             if tool.disconnect(home / "backups"):
                 done.append(tool.id)
+    Keeper(home).restore()
     with contextlib.suppress(system.NotPossible):
         system.network().clear()
     return done

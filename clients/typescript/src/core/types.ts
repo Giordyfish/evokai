@@ -1095,6 +1095,16 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   hides: Record<string, GatewayHides>
   /** The tools its rules let through for nobody, or not for this person: the tool, or its provider, is not allowed. */
   refuses?: Record<string, 'tool' | 'provider'>
+  /** The MCP servers of the tools here, exactly as the company is told; null when it does not ask. */
+  mcp?: DesktopMcpServer[] | null
+}
+export interface DesktopMcpServer {
+  tool: string
+  name: string
+  kind: 'local' | 'remote'
+  target: string
+  /** `cannot`: blocked, where Evokai does not change the settings. */
+  state: 'on' | 'blocked' | 'cannot'
 }
 /** Joining with the work account (`GET /v1/desktop/company/sign-in`). */
 export interface DesktopSignIn {
@@ -1109,6 +1119,8 @@ export interface DesktopLook {
   person: string
   server: string
   desktop: GatewayDesktop
+  /** Whether it asks which MCP servers the AI tools have. */
+  mcp?: boolean
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {
@@ -1723,6 +1735,8 @@ export interface Gateway {
   /** What holds for every tool of the gateway, in the words of a rule. */
   rules?: GatewayRules
   desktop?: GatewayDesktop
+  /** Whether joined computers say which MCP servers their AI tools have. */
+  mcpServers?: boolean
   /** The controls whose stopped messages the person may send anyway, after they are asked. */
   peopleDecide?: PeopleDecide[]
 }
@@ -1914,6 +1928,33 @@ export interface AiUseCounts {
   hidden: number
   blocked: number
   last?: string
+}
+/** What a gateway decides about an MCP server; `review` changes nothing on the computer. */
+export type McpDecision = 'allow' | 'review' | 'block'
+/** The MCP servers of the AI tools on people's computers (`GET /v1/admin/ai-use/mcp-servers`): names only. */
+export interface McpInUse {
+  gateways: Array<{ id: string; slug: string; name: string; mayDecide: boolean; inventory: boolean; new: McpDecision; computers: number }>
+  servers: McpServerInUse[]
+}
+export interface McpServerInUse {
+  gateway: string
+  /** What a decision is about: `remote:<host>` or `local:<program>:<name>`. */
+  key: string
+  names: string[]
+  kind: 'local' | 'remote'
+  /** The program's name, or the host. */
+  target: string
+  tools: string[]
+  people: string[]
+  computers: number
+  /** On how many computers the block holds in the tool's settings, and on how many it cannot. */
+  blocked: number
+  cannot: number
+  first: string
+  last: string
+  decision: McpDecision
+  /** Whether somebody chose it for this server. */
+  decided: boolean
 }
 /** Requests and tokens of a person or a model through a gateway (never an amount). */
 export interface GatewayTokens {

@@ -30,6 +30,7 @@ RANK: dict[str, int] = {r: i for i, r in enumerate(ROLES)}
 OWNER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("PATCH", "/v1/admin/application"),
     ("PATCH", "/v1/admin/gateways/{gateway_id}"),
+    ("PATCH", "/v1/admin/gateways/{gateway_id}/mcp"),
     ("PUT", "/v1/admin/proxy/settings"),
     ("DELETE", "/v1/admin/proxy/settings"),
     ("PUT", "/v1/admin/proxy/legal"),

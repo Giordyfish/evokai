@@ -294,4 +294,7 @@ class GatewayRepository:
                     m.GatewayRequest.created_at < now - timedelta(days=int(days)),
                 )
                 deleted += _rowcount(await s.execute(q))
+                v = m.DesktopMcpServer
+                old = v.last_seen < now - timedelta(days=int(days))
+                await s.execute(sa.delete(v).where(v.application_id == gateway_id, old))
         return deleted

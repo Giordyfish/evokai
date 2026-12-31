@@ -8,6 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **The MCP servers on people's computers**, in *AI use*: an owner of a gateway can ask the computers with Evokai Desktop which
+  MCP servers their AI tools have (the tool, the name, the program or host; never keys, arguments or paths) and allow, block or
+  leave each to review. A blocked server is taken out of the tool's settings and goes back when the block ends or the computer
+  leaves. Off until turned on; the person sees exactly what is sent and the notice has its paragraph. See
+  [the list](docs/gateway.md#the-mcp-servers-on-peoples-computers) and
+  [where a block cannot reach](docs/desktop.md#the-mcp-servers-of-the-ai-tools).
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

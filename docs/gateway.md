@@ -372,6 +372,7 @@ the requests going straight to the provider. The code to join is shown once, wit
 | `POST {base}/gw/desktop/enter` | the computer's own key, for the code the browser brought back and the secret only that computer has (PKCE) |
 | `GET {base}/gw/desktop/rules` | with `have` (a `revision`) and `wait` (seconds) it is answered when the rules change; everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
 | `POST {base}/gw/desktop/activity` | the computer's state and the counts since the last time: request rows and security events as below, never a text. The same row sent twice is kept once |
+| `POST {base}/gw/desktop/mcp` | the MCP servers of the computer's AI tools, names only; nothing is kept while the gateway does not list them |
 | `DELETE {base}/gw/desktop?computer=` | the computer has left |
 
 `desktop` on a gateway: `company` (the name people read), `pause` (`true`: they may pause), `chats` (`choice`, `on`,
@@ -385,6 +386,26 @@ last 90 days only, always under the person's own name.
 **Gateways, AI use** (`GET /v1/admin/ai-use?days=30`) puts on one page every way AI is used: the people's tools, through
 the gateway, the proxy or Evokai Desktop, and the applications' agents. Requests, tokens, hidden values and refusals by
 tool, person, gateway and agent; never a text, never an amount. Each login sees the gateways and applications it can see.
+
+### The MCP servers on people's computers
+
+The same page lists the MCP servers in the settings of the AI tools, on the computers with Evokai Desktop
+(`GET /v1/admin/ai-use/mcp-servers`): what is read, what is never read and where a block cannot reach is in
+[Evokai Desktop](desktop.md#the-mcp-servers-of-the-ai-tools). It is **off** until an owner of the gateway turns it on, because it is
+one more thing recorded about people: the **Notice** page has the paragraph to give them.
+
+`PATCH /v1/admin/gateways/{id}/mcp` (owner):
+
+| Field | Meaning |
+| --- | --- |
+| `inventory` | whether the computers say which servers they have. Off, the list is deleted and the blocked servers go back |
+| `new` | what holds for a server nobody decided about: `allow` (the default), `review` (it works, and is marked), `block` |
+| `rules` | decisions by server: `remote:<host>`, whatever name each person gave it, or `local:<program>:<name>`; `null` removes one |
+
+A local server is known by its program's name and its own: whoever renames it makes a new one, which `new` decides
+about. With `block` for the new ones, only what was allowed works. A server no longer on any computer stays in the list with the
+day it was last seen, as long as the gateway's records are kept. A person's servers are in their export and are
+deleted with them.
 
 ## Records
 
@@ -414,6 +435,7 @@ tool, person, gateway and agent; never a text, never an amount. Each login sees 
 | `GET /v1/admin/gateways/{id}` (id or slug) | viewer |
 | `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `blocked_tools`, `tool_rules`, `desktop`, `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
+| `PATCH /v1/admin/gateways/{id}/mcp`: the [MCP servers](#the-mcp-servers-on-peoples-computers) of the AI tools | owner |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
 | `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |
 

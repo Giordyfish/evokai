@@ -1242,6 +1242,7 @@ function noticeText(g: Gateway, days: number | null, viaProxy: boolean, onComput
     t('gw.n.notRecorded'),
     ...(viaProxy ? [t('gw.n.proxy')] : []),
     ...(onComputers ? [t('gw.n.desktop')] : []),
+    ...(g.mcpServers ? [t('gw.n.mcp')] : []),
     t('gw.n.checks'),
     keep,
     t('gw.n.purpose'),

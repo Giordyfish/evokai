@@ -242,6 +242,30 @@ Revoking the key gives the computer back to the person, at once when it is on.
 A tool that the company does not allow, or whose AI provider it has not enabled, says so on the Protection page: its
 requests are refused.
 
+### The MCP servers of the AI tools
+
+An owner of the gateway can ask the computers which MCP servers their AI tools have (**AI use**, off by default). The
+program then reads the settings of Claude Code, the Claude app, Codex, Gemini CLI, OpenCode, Mistral Vibe, Cursor,
+Windsurf, Kiro, Amp and Visual Studio Code, and tells the company's server only, for each server: the tool, the server's name, whether it
+is a program or an address, the program's name or the host, and whether it is blocked. Never a key, an argument, an
+environment value or a path; a name that reads as a key is sent as `(hidden)`. The person reads exactly what is sent in
+**Program, Your company**, and the program says so before joining.
+
+A server the company blocks is taken out of the tool's settings and kept, whole, in Evokai's folder
+(`mcp-blocked.json`, readable by the person only); in Codex's settings it is turned off in place. It goes back when the company
+allows it, when it stops asking, when the computer leaves, when the key is revoked, and with `evokai desktop restore`. A
+server that was added again with the same name in the meantime stays as the person wrote it.
+
+Where a block does not reach the settings, the list says so (*still in the tool's settings*):
+
+- a project's `.mcp.json`, which belongs to everyone who shares the project;
+- a settings file with comments, which writing would lose, and Mistral Vibe's list;
+- a tool, or a place, that is not in the list above: it is not seen at all.
+
+There, and in a session that was already open, Evokai still stops the actions of the tools whose requests pass through
+it, when they name the server (`mcp__<server>__...`, as Claude Code and Codex do). A block does not hold while Evokai Desktop is
+closed for a server added in the meantime: it is taken out at the next start.
+
 What to know:
 
 - it is a tool for people who agree to use it, not a lock: whoever runs the computer can quit the program or leave;
