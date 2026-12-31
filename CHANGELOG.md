@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-31
+
 ### Added
 
 - **Evokai fixes an app that goes elsewhere.** When an old setting sends an AI past Evokai, *Protection* shows the file, the
