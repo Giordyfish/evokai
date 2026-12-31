@@ -32,10 +32,8 @@ fn chosen(url: &Url) -> (String, bool) {
     (answer, always)
 }
 
-/// What happens to the message without an answer: closing the window gives none.
-fn otherwise(m: &Value) -> &'static str {
-    if m["otherwise"] == "hide" { "hide" } else { "stop" }
-}
+/// The person closed the window: no answer. The service knows what happens to the message then.
+const CLOSED: &str = "closed";
 
 /// Ask. The question goes to the page as it is made, and is in no address and no file.
 pub fn open(app: &AppHandle, m: &Value) {
@@ -44,7 +42,6 @@ pub fn open(app: &AppHandle, m: &Value) {
     // The title names the topics: it takes more lines, three at most (decide.css).
     let title = 40 + m["detail"].as_str().map_or(0, |x| x.chars().count());
     let height = 182.0 + 24.0 * title.div_ceil(42).min(3) as f64 + 32.0 * rows as f64 + if m["lasting"] == true { 34.0 } else { 0.0 };
-    let none = otherwise(m);
     let (going, asked) = (app.clone(), id.to_owned());
     let built = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
         .title(NAME)
@@ -74,11 +71,11 @@ pub fn open(app: &AppHandle, m: &Value) {
             window.on_window_event(move |event| {
                 // Closed by the person. After an answer it says nothing new.
                 if matches!(event, WindowEvent::CloseRequested { .. }) && !told.swap(true, Ordering::Relaxed) {
-                    say(&app, &id, none, false);
+                    say(&app, &id, CLOSED, false);
                 }
             });
         }
-        Err(_) => say(app, id, none, false),
+        Err(_) => say(app, id, CLOSED, false),
     }
 }
 
@@ -103,9 +100,9 @@ mod tests {
     }
 
     #[test]
-    fn closing_it_never_sends() {
-        assert_eq!(otherwise(&json!({"otherwise": "hide"})), "hide");
-        assert_eq!(otherwise(&json!({"otherwise": "send"})), "stop");
-        assert_eq!(otherwise(&json!({})), "stop");
+    fn closing_it_is_not_an_answer() {
+        assert!(!["send", "hide", "stop"].contains(&CLOSED));
+        // Only the window says it: the page cannot.
+        assert_eq!(chosen(&"evokai-do:decide?answer=closed".parse().unwrap()), ("stop".into(), false));
     }
 }

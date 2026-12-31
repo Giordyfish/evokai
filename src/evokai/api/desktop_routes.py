@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
@@ -122,7 +122,15 @@ class Deciding(BaseModel):
     """When Evokai asks the person what to do with their message."""
 
     model_config = ConfigDict(extra="forbid")
-    when: When
+    when: When | None = None
+    on: bool | None = None
+    """What 0.23 took: ``true`` is ``stopped``, ``false`` is ``never``."""
+
+    @model_validator(mode="after")
+    def _one(self) -> Deciding:
+        if (self.when is None) == (self.on is None):
+            raise ValueError("Say when.")
+        return self
 
 
 @router.put("/decide")
@@ -132,7 +140,7 @@ async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.decide(body.when)
+    await desk.decide(body.when or ("stopped" if body.on else "never"))
     return await desk.view()
 
 

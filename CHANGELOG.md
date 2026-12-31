@@ -13,10 +13,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
   when it stops a message (as until now, and the default), or also before a message of yours goes with something hidden. Then
   the window shows what: hide and send, send as it is, or cancel, with a box not to be asked again about that data. It asks
-  once per message and only about what you write; without an answer the data goes hidden. See
+  once per message and only about what you write, in the tools where Evokai can tell you from an agent (Claude Code with
+  its mark, Codex, the chats); without an answer the data goes hidden. See
   [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message).
 - **Writing in a tool you blocked** opens the same window: let it work again, or leave it blocked. It is not asked again
-  while the tool keeps trying, and never when a company blocks the tool.
+  while the tool keeps trying, and never on a computer that joined a company.
 
 ### Changed
 

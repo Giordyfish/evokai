@@ -36,6 +36,13 @@ async def send(desk: Desk, *messages: dict[str, Any], path: str = "", **more: An
     )
 
 
+async def write(desk: Desk, *texts: str, **more: Any) -> Any:
+    """What the person types in Claude Code: its component says so first."""
+    for text in texts:
+        await marks(desk, text, shown=True)
+    return await send(desk, *map(user, texts), **more)
+
+
 async def marks(desk: Desk, text: str, *, shown: bool) -> dict[str, Any]:
     env = json.loads(desk.claude.read_text())["env"]
     written = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
@@ -70,7 +77,7 @@ async def test_nothing_changes_for_who_does_not_choose(
 async def test_hide_and_send(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     said = _window(desk, monkeypatch, {"answer": "hide"})
-    assert (await send(desk, user(f"write to {EMAIL}, the key is {KEY}"))).status_code == 200
+    assert (await write(desk, f"write to {EMAIL}, the key is {KEY}")).status_code == 200
     assert EMAIL.encode() not in gone(desk) and KEY.encode() not in gone(desk)
     [asked] = questions(said)  # one question for the two kinds
     assert (asked["control"], asked["otherwise"]) == ("hiding", "hide")
@@ -78,17 +85,17 @@ async def test_hide_and_send(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Non
     assert sorted(i["type"] for i in asked["items"]) == ["email", "secret"]
     assert KEY not in json.dumps(asked)
     # The tool's other requests about it, and the same value a moment later.
-    await send(desk, user(f"and again {EMAIL}"))
+    await write(desk, f"and again {EMAIL}")
     assert len(questions(said)) == 1 and EMAIL.encode() not in gone(desk)
     # Another value is another question.
-    await send(desk, user(f"write to {EMAIL} and {OTHER}"))
+    await write(desk, f"write to {EMAIL} and {OTHER}")
     assert [i["text"] for i in questions(said)[1]["items"]] == [OTHER]
 
 
 async def test_send_as_it_is(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     _window(desk, monkeypatch, {"answer": "send"})
-    r = await send(desk, user(f"write to {EMAIL}"))
+    r = await write(desk, f"write to {EMAIL}")
     assert r.status_code == 200 and EMAIL.encode() in gone(desk)
     recent = (await desk.get("/activity"))["recent"]
     assert [r["kind"] for r in recent] == ["sent"]
@@ -98,11 +105,11 @@ async def test_send_as_it_is(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Non
 async def test_cancel(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     said = _window(desk, monkeypatch, {"answer": "stop"})
-    r = await send(desk, user(f"write to {EMAIL}"))
+    r = await write(desk, f"write to {EMAIL}")
     assert r.status_code == 451 and not desk.sent
     assert "you cancelled this message" in r.json()["error"]["message"]
     # The tool tries again: still cancelled, with no other window.
-    assert (await send(desk, user(f"write to {EMAIL}"))).status_code == 451
+    assert (await write(desk, f"write to {EMAIL}")).status_code == 451
     assert len(questions(said)) == 1
     recent = (await desk.get("/activity"))["recent"]
     assert {(r["kind"], r["control"]) for r in recent} == {("blocked", "pii.model")}
@@ -117,12 +124,12 @@ async def test_not_asked_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> N
         {"answer": "send", "always": True},
         {"answer": "hide"},
     )
-    await send(desk, user(f"write to {EMAIL}"))
-    await send(desk, user(f"write to {OTHER}"))
+    await write(desk, f"write to {EMAIL}")
+    await write(desk, f"write to {OTHER}")
     later = force.time.time() + 90 * 86_400
     with monkeypatch.context() as m:
         m.setattr(force.time, "time", lambda: later)
-        await send(desk, user(f"tell {EMAIL} and {OTHER}"))
+        await write(desk, f"tell {EMAIL} and {OTHER}")
     assert EMAIL.encode() not in gone(desk) and OTHER.encode() in gone(desk)
     assert len(questions(said)) == 2
     decide = (await desk.get("/protection"))["decide"]
@@ -130,17 +137,17 @@ async def test_not_asked_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> N
     assert EMAIL not in json.dumps(decide)
     again = await desk.put("/ask-again", {"name": decide["hidden"][0]["name"]})
     assert again["hidden"] == [] and len(again["sent"]) == 1
-    await send(desk, user(f"write to {EMAIL}"))
+    await write(desk, f"write to {EMAIL}")
     assert len(questions(said)) == 3
 
 
 async def test_a_choice_for_a_moment_ends(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     said = _window(desk, monkeypatch, {"answer": "hide"}, {"answer": "hide"})
-    await send(desk, user(f"write to {EMAIL}"))
+    await write(desk, f"write to {EMAIL}")
     later = force.time.time() + force.ONCE_SECONDS + 1
     monkeypatch.setattr(force.time, "time", lambda: later)
-    await send(desk, user(f"write to {EMAIL}"))
+    await write(desk, f"write to {EMAIL}")
     assert len(questions(said)) == 2
 
 
@@ -150,7 +157,7 @@ async def test_nobody_answers_and_it_goes_hidden(
     await hiding(desk)
     said = _window(desk, monkeypatch)
     service.of(desk.app).asking.seconds = 0.2
-    both = await asyncio.gather(*(send(desk, user(f"write to {EMAIL}")) for _ in range(2)))
+    both = await asyncio.gather(*(write(desk, f"write to {EMAIL}") for _ in range(2)))
     assert [r.status_code for r in both] == [200, 200]
     assert all(EMAIL.encode() not in r.content for r in desk.sent)
     assert len(questions(said)) == 1
@@ -159,7 +166,7 @@ async def test_nobody_answers_and_it_goes_hidden(
 async def test_without_a_window_it_goes_hidden(desk: Desk) -> None:
     await hiding(desk)
     start = time.monotonic()
-    assert (await send(desk, user(f"write to {EMAIL}"))).status_code == 200
+    assert (await write(desk, f"write to {EMAIL}")).status_code == 200
     assert EMAIL.encode() not in gone(desk) and time.monotonic() - start < 5
 
 
@@ -167,6 +174,8 @@ async def test_only_what_the_person_writes(desk: Desk, monkeypatch: pytest.Monke
     await hiding(desk)
     said = _window(desk, monkeypatch, {"answer": "send"})
     wrote = user(f"write to {EMAIL}")
+    await marks(desk, "read it", shown=True)
+    await marks(desk, "hello", shown=True)
     call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cat a"}}
     result = {"type": "tool_result", "tool_use_id": "t1", "content": f"mail {EMAIL}"}
     note = f"<system-reminder>\nThe user is {EMAIL}\n</system-reminder>"
@@ -187,6 +196,7 @@ async def test_only_what_the_person_writes(desk: Desk, monkeypatch: pytest.Monke
     await send(desk, wrote, path="/count_tokens")
     assert len(desk.sent) == 6 and all(EMAIL.encode() not in r.content for r in desk.sent)
     assert not said
+    await marks(desk, f"write to {EMAIL}", shown=True)
     await send(desk, {"role": "user", "content": [*added["content"], *wrote["content"]]})
     assert len(questions(said)) == 1
 
@@ -213,7 +223,7 @@ async def test_what_claude_code_shows_is_what_was_typed(
 
 def test_what_is_the_persons() -> None:
     def said(kind: str, body: dict[str, Any], tool: str = "other") -> str:
-        return typed.words(body, body, kind, tool, None)
+        return "\n".join(typed.words(body, body, kind, tool, None))
 
     guide = "# AGENTS.md instructions for /home/ada\n\n<INSTRUCTIONS>be kind</INSTRUCTIONS>"
     where = "<environment_context>\n<cwd>/home/ada</cwd>\n</environment_context>"
@@ -225,6 +235,10 @@ def test_what_is_the_persons() -> None:
     call = {"type": "function_call", "call_id": "c", "name": "sh", "arguments": "{}"}
     out = {"type": "function_call_output", "call_id": "c", "output": "done"}
     assert said("responses", {"input": [mine, call, out]}) == ""
+    after = {**mine, "content": [{"type": "input_text", "text": "no, wait"}]}
+    assert said("responses", {"input": [mine, call, out, after]}) == "no, wait"
+    lite = {"type": "additional_tools", "role": "developer", "tools": [{"name": "sh"}]}
+    assert said("responses", {"input": [lite, mine]}, "codex") == "hi"
     assert said("responses", {"input": "hello"}) == "hello"
     chat = [{"role": "system", "content": "be kind"}, {"role": "user", "content": "hi"}]
     assert said("completions", {"messages": chat}) == "hi"
@@ -232,7 +246,7 @@ def test_what_is_the_persons() -> None:
     steps = [*chat, {"role": "assistant", "content": ""}, {"role": "tool", "content": "x"}]
     assert said("completions", {"messages": steps}) == ""
     assert said("anthropic", {"messages": [user("<b>bold</b>")]}) == "<b>bold</b>"
-    assert typed.words({}, {}, "claude_chat", "claude", "hi") == "hi"
+    assert typed.words({}, {}, "claude_chat", "claude", "hi") == ["hi"]
 
 
 async def test_a_blocked_tool_can_work_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -284,12 +298,182 @@ async def test_a_blocked_tool_is_not_asked_about(
     await desk.put("/decide", {"when": "never"})
     assert (await send(desk, user("hello"))).status_code == 451
     await desk.put("/decide", {"when": "stopped"})
-    # Their company blocks it too.
+    # The computer joined a company.
     mine = service.of(desk.app)
-    theirs = {"settings": {"blocked_tools": ["claude_code"]}}
+    theirs = {"settings": {"blocked_tools": []}}  # also when only the person blocked it
     monkeypatch.setattr(type(mine.company), "rules", property(lambda _: theirs))
     assert (await send(desk, user("hello"))).status_code == 451
     assert not said and not desk.sent
+
+
+async def test_after_a_step_that_was_interrupted(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "x"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": f"mail {OTHER}"}
+    note = "[Request interrupted by user for tool use]"
+    text = f"no, write to {EMAIL}"
+    await marks(desk, text, shown=True)
+    await send(
+        desk,
+        user("do it"),
+        {"role": "assistant", "content": [call]},
+        {"role": "user", "content": [result, {"type": "text", "text": note}]},
+        user(text),
+    )
+    [asked] = questions(said)
+    assert [i["text"] for i in asked["items"]] == [EMAIL]
+
+
+async def test_a_blocked_tool_is_asked_about_after_no_answer(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time in which a "no" answers the tool's other tries turns no silence into one."""
+    await desk.put("/tools/claude_code", {"choice": "block"})
+    said = _window(desk, monkeypatch)
+    asking = service.of(desk.app).asking
+    asking.seconds = 0.2
+    await send(desk, user("hello"))
+    await send(desk, user("are you there"))  # within the five seconds
+    asking._refused.clear()  # a moment later
+    await send(desk, user("a third message"))
+    assert len(questions(said)) == 2
+
+
+@pytest.mark.parametrize("control", [force.HIDING, force.TOOL, "pii.model"])
+async def test_closing_the_window_is_not_an_answer(control: str) -> None:
+    otherwise: force.Do = "hide" if control == force.HIDING else "stop"
+
+    def say(event: str, **values: Any) -> None:
+        if event == "decide":
+            asking.answer({"id": values["id"], "answer": "closed", "always": False})
+
+    asking = ask.Asking(say, lambda: True)
+    reply = await asking.ask(Question(control, "codex", ("a",), otherwise=otherwise))
+    assert (reply.do, reply.given, reply.seen) == (otherwise, False, True)
+
+
+async def test_closing_it_does_not_leave_the_tool_blocked_for_a_while(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await desk.put("/tools/claude_code", {"choice": "block"})
+    said = _window(desk, monkeypatch, {"answer": "closed"}, {"answer": "send"})
+    assert (await send(desk, user("hello"))).status_code == 451
+    service.of(desk.app).asking._refused.clear()
+    assert (await send(desk, user("hello"))).status_code == 451  # never twice for one message
+    assert (await send(desk, user("hello again"))).status_code == 200
+    assert len(questions(said)) == 2
+
+
+async def test_an_agents_prompt_is_never_asked_about(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    await send(desk, user(f"look for {OTHER}"))  # nobody said the person typed it
+    await marks(desk, "find Bob", shown=True)
+    later = time.monotonic() + 3600
+    monkeypatch.setattr(typed.time, "monotonic", lambda: later)
+    await send(desk, user(f"look for {OTHER}"))
+    assert not said and all(OTHER.encode() not in r.content for r in desk.sent)
+    # With the mark off its component is not there: what it said before still counts.
+    await desk.put("/hide", {"level": "light", "notice": "off"})
+    assert (await marks(desk, f"write to {EMAIL}", shown=True))["items"] == []
+    await send(desk, user(f"look for {OTHER}"))
+    assert not said
+    await send(desk, user(f"write to {EMAIL}"))
+    assert len(questions(said)) == 1
+
+
+def test_who_wrote_it() -> None:
+    who = typed.Typed()
+
+    def codex(**turn: Any) -> list[str]:
+        said = {"client_metadata": {"x-codex-turn-metadata": json.dumps(turn)}}
+        return who.own("k", "codex", said, ["hi"])
+
+    assert codex(thread_source="user", agent_name="/root", request_kind="turn") == ["hi"]
+    assert codex(thread_source="user", agent_name="/root/explorer") == []
+    assert codex(thread_source="subagent") == []
+    assert codex(thread_source="user", request_kind="compaction") == []
+    assert who.own("k", "codex", {}, ["hi"]) == who.own("k", "opencode", {}, ["hi"]) == []
+    assert who.own("k", "chatgpt", {}, ["hi"]) == ["hi"]
+    who.note("k", "hi")
+    assert who.own("k", "claude_code", {}, ["hi", "look"]) == ["hi"]
+    assert who.own("other", "claude_code", {}, ["hi"]) == []
+
+
+async def test_a_cancelled_message_does_not_go_as_a_title(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "stop"})
+    text = f"the secret plan for {EMAIL}"
+    title = user(f"Write a title for: {text}")
+    await marks(desk, text, shown=True)
+    # The title leaves first: it waits for the answer about the message.
+    early = asyncio.create_task(send(desk, title, tools=[]))
+    await asyncio.sleep(0.1)
+    assert (await send(desk, user(text))).status_code == 451
+    assert (await early).status_code == 451
+    assert (await send(desk, title, tools=[])).status_code == 451
+    assert (await send(desk, user(text), path="/count_tokens")).status_code == 451
+    assert len(questions(said)) == 1 and not desk.sent
+    # Another title goes.
+    assert (await send(desk, user("Write a title for: hello"), tools=[])).status_code == 200
+
+
+async def test_a_title_goes_after_the_message(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    await hiding(desk)
+    _window(desk, monkeypatch, {"answer": "hide"})
+    text = f"the plan for {EMAIL}"
+    await marks(desk, text, shown=True)
+    early = asyncio.create_task(send(desk, user(text), tools=[]))
+    await asyncio.sleep(0.1)
+    assert not desk.sent
+    assert (await send(desk, user(text))).status_code == 200
+    assert (await asyncio.wait_for(early, 5)).status_code == 200
+    assert all(EMAIL.encode() not in r.content for r in desk.sent)
+
+
+async def test_a_question_nobody_saw_is_asked_later(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    asking = service.of(desk.app).asking
+    asking.seconds = 0.3
+    async with asking._turn:  # another question is on the screen all the time
+        assert (await write(desk, f"write to {EMAIL}")).status_code == 200
+    assert not said and EMAIL.encode() not in gone(desk)
+    asking.seconds = ask.SECONDS
+    await write(desk, f"now to {EMAIL}")
+    assert len(questions(said)) == 1
+
+
+async def test_a_value_is_in_one_list_only(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    await hiding(desk)
+    _window(desk, monkeypatch, {"answer": "hide", "always": True})
+    await write(desk, f"write to {EMAIL}")
+    [hidden] = (await desk.get("/protection"))["decide"]["hidden"]
+    await desk.put("/sent", {"name": hidden["name"], "on": True})
+    decide = (await desk.get("/protection"))["decide"]
+    assert (decide["hidden"], [x["name"] for x in decide["sent"]]) == ([], [hidden["name"]])
+    mine = service.of(desk.app)
+    key_id = await mine._key_id()
+    await mine.svc.gateway.choices.leave_hidden(key_id, [hidden["name"]], always=True)
+    decide = (await desk.get("/protection"))["decide"]
+    assert (decide["sent"], [x["name"] for x in decide["hidden"]]) == ([], [hidden["name"]])
+
+
+async def test_what_a_page_of_0_23_sends(desk: Desk) -> None:
+    assert (await desk.put("/decide", {"on": False}))["decide"]["when"] == "never"
+    assert (await desk.put("/decide", {"on": True}))["decide"]["when"] == "stopped"
+    for body in ({}, {"on": True, "when": "never"}):
+        r = await desk.client.put("/agent/v1/desktop/decide", headers=desk.operator, json=body)
+        assert r.status_code == 400, r.text
 
 
 async def test_the_window_says_what_happens_without_an_answer(
@@ -300,7 +484,7 @@ async def test_the_window_says_what_happens_without_an_answer(
     assert (asked["otherwise"], asked["lasting"], asked["language"]) == ("hide", True, "it")
     nobody = ask.Asking(lambda *_, **__: None, lambda: False)
     reply = await nobody.ask(Question(force.HIDING, "codex", ("a",), otherwise="hide"))
-    assert (reply.do, reply.given) == ("hide", False)
+    assert (reply.do, reply.given, reply.seen) == ("hide", False, False)
 
 
 def test_only_on_ones_own_computer() -> None:

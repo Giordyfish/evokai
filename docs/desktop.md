@@ -114,11 +114,15 @@ change your mind, what you already chose still holds.
   covers passwords, personal data, requests Evokai cannot read, long texts and topics; a forbidden command or an address
   is never asked about.
 - **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
-  blocked*. Then it is not asked again for ten minutes, however often the tool tries. A tool your company blocks is not
-  asked about.
+  blocked*. Then it is not asked again for ten minutes, however often the tool tries. In a company
+  nobody is asked about a blocked tool.
 - **Before hiding**, only what you write counts: not files, notes a tool adds, tool results, earlier messages, titles or
   token counts. It asks once per message, for all its data together. In Claude Code the message gets its mark once you
-  have answered. Apps whose format nobody publishes (Gemini, Copilot, Grok and the others) do not say which part you
+  have answered. A title the app asks for waits for your answer too: a message you cancel does not go that way.
+- **An agent that writes to another agent** is not you. Evokai can tell the two apart in Claude Code (while it shows
+  Evokai's mark in the conversation), in Codex, and in the chats: Claude, ChatGPT, Gemini, Microsoft 365 Copilot, Le Chat
+  and Grok. In every other tool, and in Claude Code with the mark off, it does not ask before hiding: the data goes
+  hidden. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
   wrote, so there the window can also name something the app added.
 - The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
   answering.
@@ -132,7 +136,8 @@ change your mind, what you already chose still holds.
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
   data, never the data.
 - An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
-- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped, or go hidden.
+- Messages in a stream that cannot wait (Cursor's conversations, and any WebSocket, as Copilot and Grok use) are not
+  asked about: they stay stopped, or go hidden.
 
 ### Other controls and your instructions
 

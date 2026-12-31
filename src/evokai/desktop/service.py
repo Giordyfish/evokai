@@ -497,13 +497,12 @@ class Desktop:
         return tool in (((await self._gateway()).gateway or {}).get("blocked_tools") or [])
 
     async def blocked_here(self, tool: str) -> bool:
-        """Whether the person blocked a tool, and nobody else did.
+        """Whether the person blocked a tool, on a computer where they decide.
 
         Returns:
             True when they can let it work again.
         """
-        company = ((self.company.rules or {}).get("settings") or {}).get("blocked_tools") or []
-        return tool not in company and self._choice(await self._chosen(), tool) == "block"
+        return self.company.rules is None and self._choice(await self._chosen(), tool) == "block"
 
     async def decide(self, when: force.When) -> None:
         """Choose when Evokai asks what to do with a message."""

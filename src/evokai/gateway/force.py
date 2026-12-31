@@ -114,6 +114,8 @@ class Reply:
     always: bool = False
     given: bool = True
     """False when nobody answered: it is what happens then (``Question.otherwise``)."""
+    seen: bool = True
+    """False when this question was never on the screen."""
 
 
 def allowed(
@@ -268,6 +270,8 @@ class Choices:
         async with self._lock:
             held = await self.every(key_id)
             for name in names:
+                if do == "send" and always:
+                    held.pop(QUIET + name, None)
                 before = held.pop(name, None) or {}
                 new: dict[str, Any] = {"do": do, "until": until, "at": int(now)}
                 if answer and do == "send" and before.get("do") == "hide":
@@ -288,6 +292,10 @@ class Choices:
         async with self._lock:
             held = await self.every(key_id)
             for name in names:
+                if always and name in held:
+                    held[name].pop("where_not_hidden", None)
+                    if held[name]["do"] == "send":
+                        del held[name]
                 if (held.pop(QUIET + name, None) or {"until": 0})["until"] is None:
                     held[QUIET + name] = {**new, "until": None}
                 else:

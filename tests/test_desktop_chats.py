@@ -268,6 +268,13 @@ async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.Monk
         await app.post(url, json=fx.chat_body(f"Write to {other}"))
         prompt = json.loads(pc.up.seen[-1].body)["prompt"]
         assert other not in prompt and "you cancelled this message" in prompt
+        # Its title does not go either: what the person cancelled is in it.
+        sent = len(pc.up.seen)
+        title = url.replace("completion", "title")
+        r = await app.post(title, json={"message_content": f"Write to {other}"})
+        assert len(pc.up.seen) == sent and r.status_code >= 400
+        await app.post(title, json={"message_content": "Something else"})
+        assert len(pc.up.seen) == sent + 1
         assert asked() == ["hiding", "hiding"]
         await pc.desk.put("/tools/claude", {"choice": "block"})
         await app.post(url, json=fx.chat_body("hello there"))

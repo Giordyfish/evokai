@@ -1,7 +1,7 @@
 """Asks about a tool its person blocked, when they write in it anyway.
 
-It is asked once: a tool that tries again, or works by itself, finds the answer already given. Where
-a company blocks the tool there is nothing to choose, and nobody is asked.
+It is asked once: a tool that tries again, or works by itself, finds the answer already given. On a
+computer that joined a company nobody is asked.
 """
 
 from __future__ import annotations
@@ -48,8 +48,10 @@ class Unblocking:
             force.Question(force.TOOL, tool, (name,), message=message, by=by)
         )
         if reply.do != "send":
-            # Left blocked on purpose, it is not asked about again for a while.
-            self._left.set(tool if reply.given else same, True)
+            if reply.given:
+                self._left.set(tool, True)  # left blocked on purpose: not asked for a while
+            elif reply.seen:
+                self._left.set(same, True)
             return False
         if await self.desk.blocked_here(tool):
             await self.desk.choose(tool, "protect")

@@ -810,7 +810,10 @@ class ProxyService:
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
-            if found.data is not None:
+            wait = time.monotonic() + (force.WAIT_SECONDS if force.can_wait.get() else 0)
+            if who.person and await self.gws.typed.cancelled(who.person.key_id, found.text, wait):
+                decision.verdict = adapter.failed(req, texts.get("cancelled"))
+            elif found.data is not None:
                 decision.verdict = await self._mask(req, found, who, provider)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):

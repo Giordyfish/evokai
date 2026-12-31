@@ -4353,7 +4353,7 @@ export const en = {
   'dk.decide.hiding': 'Also before it hides data',
   'dk.decide.never.hint': 'No window opens. A stopped message stays stopped, a tool you blocked stays blocked, and data goes hidden.',
   'dk.decide.stopped.hint': 'A window opens when one of your limits stops a message, or when you write in a tool you blocked. The message waits for you; without an answer it is not sent. No window opens when data is only hidden, as passwords and personal data normally are.',
-  'dk.decide.hiding.hint': 'Before a message of yours goes with something hidden, a window shows what: hide and send, send as it is, or cancel. Without an answer it goes hidden. It opens once per message and only for what you write, not for files, tool results or earlier messages. It also opens when Evokai stops a message, or when you write in a tool you blocked.',
+  'dk.decide.hiding.hint': 'Before a message of yours goes with something hidden, a window shows what: hide and send, send as it is, or cancel. Without an answer it goes hidden. It opens once per message and only for what you write, not for files, tool results or earlier messages. In tools where Evokai cannot tell you from an agent it does not open, and the data goes hidden. It also opens when Evokai stops a message, or when you write in a tool you blocked.',
   'dk.decide.noWindow': 'Evokai was started without its window, so it cannot ask: a stopped message stays stopped, and data goes hidden.',
   'dk.decide.co': '{company} lets you decide about: {what}. Each time it records that you chose to, and the kind of data, never the data.',
   'dk.decide.coNone': '{company} does not let people send a stopped message.',

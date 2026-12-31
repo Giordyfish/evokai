@@ -14,6 +14,7 @@ import asyncio
 import secrets
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from evokai.desktop import profile
@@ -31,8 +32,10 @@ LEAST_SECONDS = 8
 """A question is not put on the screen for less than this."""
 MOST = 4
 """Values named in the window; the others are counted."""
+CLOSED = "closed"
+"""What the window says when the person closes it: no answer."""
 UNANSWERED = Reply("stop", given=False)
-NOT_ASKED = Reply("stop", given=False)
+NOT_ASKED = Reply("stop", given=False, seen=False)
 """The time ran out before the question was on the screen: nobody has said no."""
 
 
@@ -74,7 +77,7 @@ class Asking:
         self.seconds: float = SECONDS
         self._turn = asyncio.Lock()
         self._same: dict[tuple[str, ...], asyncio.Task[Reply]] = {}
-        self._refused: dict[tuple[str, ...], float] = {}
+        self._refused: dict[tuple[str, ...], tuple[float, Reply]] = {}
         self._open: tuple[str, asyncio.Future[Reply]] | None = None
 
     async def ask(self, question: Question) -> Reply:
@@ -86,25 +89,26 @@ class Asking:
         """
         nobody = Reply(question.otherwise, given=False)
         if not self.there():
-            return nobody
+            return replace(nobody, seen=False)
         key = (question.control, *sorted(question.names))
         now = time.monotonic()
-        self._refused = {k: at for k, at in self._refused.items() if at > now}
+        self._refused = {k: no for k, no in self._refused.items() if no[0] > now}
         same = (*key, question.message)
-        if key in self._refused or same in self._refused:
-            return Reply("stop")
+        if no := self._refused.get(same) or self._refused.get(key):
+            return no[1]
         task = self._same.get(key)
         if task is None:
             task = self._same[key] = asyncio.create_task(self._on_screen(question))
             task.add_done_callback(lambda _: self._same.pop(key, None))
         reply = await asyncio.shield(task)
         if reply is NOT_ASKED:
-            return nobody
+            return replace(nobody, seen=False)
         if reply is UNANSWERED:
             reply = nobody
         if reply.do == "stop":
             now = time.monotonic()
-            self._refused |= {key: now + ASIDE_SECONDS, same: now + AGAIN_SECONDS}
+            no = replace(reply, seen=False)  # for the requests it answers without a window
+            self._refused |= {key: (now + ASIDE_SECONDS, no), same: (now + AGAIN_SECONDS, no)}
         return reply
 
     async def _on_screen(self, question: Question) -> Reply:
@@ -137,5 +141,7 @@ class Asking:
         do = message.get("answer")
         if self._open is None or message.get("id") != self._open[0] or self._open[1].done():
             return
-        if do in ("send", "hide", "stop"):
+        if do == CLOSED:
+            self._open[1].set_result(UNANSWERED)
+        elif do in ("send", "hide", "stop"):
             self._open[1].set_result(Reply(do, always=message.get("always") is True))

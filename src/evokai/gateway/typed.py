@@ -2,13 +2,17 @@
 
 Evokai asks before it hides something (``evokai.gateway.force``), and about a blocked tool, only
 when the person has just written: never for the steps of a tool, its results, the files and notes it
-adds, a title it asks for, or a token count.
+adds, a title it asks for, or a token count. Before hiding it also has to know that nobody else
+wrote it: an agent's prompt to another agent looks the same (:meth:`Typed.own`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import re
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -19,18 +23,20 @@ from evokai.gateway.masking import content_strings
 AGENTS = ("claude_code", "codex", "opencode", "gemini_cli", "vibe")
 """The tools that work by themselves: a request of theirs without tools (a title, a summary, a page
 they read) is not the person's message."""
+CHATS = ("claude", "chatgpt", "gemini", "m365_copilot", "le_chat", "grok")
+"""Where every new message is the person's."""
 _NOTE, _NOTE_END = "<system-reminder>", "</system-reminder>"
 _TAG = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)>")
 """How a tool wraps a text of its own: where the person is, what a command printed."""
-_GUIDE = "# AGENTS.md instructions"
-_PASTED = "[Pasted text"
-SECONDS = 600
+_ADDED = ("# AGENTS.md instructions", "[Request interrupted by user")
+HEARD_SECONDS = 6 * 3600
 WAITING_SECONDS = 120
+"""How long a message sent waits for its answer, and one cancelled is not sent in a title."""
 
 
 def words(
     body: dict[str, Any], view: dict[str, Any], kind: str, tool: str, text: str | None
-) -> str:
+) -> list[str]:
     """What the person wrote in a request, without what their tool added.
 
     Args:
@@ -41,31 +47,41 @@ def words(
         text: The new text, when a proxy's adapter read it.
 
     Returns:
-        It; empty when the request is a step of the tool, or something it asks for itself.
+        Its texts; none when the request is a step of the tool, or something it asks for itself.
     """
-    if checks.structured(body) or (tool in AGENTS and not body.get("tools")):
-        return ""
+    if checks.structured(body) or (tool in AGENTS and not _has_tools(body)):
+        return []
+    said: list[Any] = []
     if kind in ("anthropic", "gemini", "completions"):
-        rows = checks._new_messages(view.get("messages"), ("user", "tool"))
-        step = any(m.get("role") == "tool" or _result(m.get("content")) for m in rows)
-        said = [m.get("content") for m in rows if m.get("role") == "user"]
+        for m in checks._new_messages(view.get("messages"), ("user", "tool")):
+            content = m.get("content")
+            if m.get("role") == "tool":
+                said = []  # what the person writes comes after a tool's result
+            elif m.get("role") == "user":
+                for block in content if isinstance(content, list) else [content]:
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        said = []
+                    else:
+                        said.append(block if isinstance(block, str) else [block])
     elif kind == "responses" and isinstance(view.get("input"), list):
         items = view["input"]
         start, last = checks._new_range(items)
-        rows = [i for i in items[start : last + 1] if isinstance(i, dict)]
-        step = any(str(i.get("type")).endswith("_output") for i in rows)
-        said = [i.get("content") for i in rows if i.get("role") == "user"]
+        for item in items[start : last + 1]:
+            if isinstance(item, dict) and str(item.get("type")).endswith("_output"):
+                said = []
+            elif isinstance(item, dict) and item.get("role") == "user":
+                said.append(item.get("content"))
     else:
-        return text or str(view.get("input") or "")
-    if step:
-        return ""
+        said = [text or str(view.get("input") or "")]
     parts = [s for c in said for s in ([c] if isinstance(c, str) else content_strings(c)[0])]
-    return "\n".join(filter(None, map(_own, parts)))
+    return [own for p in parts if (own := _own(p))]
 
 
-def _result(content: Any) -> bool:
-    return isinstance(content, list) and any(
-        isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+def _has_tools(body: dict[str, Any]) -> bool:
+    items = body.get("input")
+    return bool(body.get("tools")) or (
+        isinstance(items, list)
+        and any(isinstance(i, dict) and i.get("type") == "additional_tools" for i in items)
     )
 
 
@@ -73,40 +89,68 @@ def _own(part: str) -> str:
     first, *rest = part.split(_NOTE)
     part = (first + "".join(r.partition(_NOTE_END)[2] for r in rest)).strip()
     tag = _TAG.match(part)
-    if part.startswith(_GUIDE) or (tag and part.endswith(f"</{tag[1]}>")):
+    if part.startswith(_ADDED) or (tag and part.endswith(f"</{tag[1]}>")):
         return ""
     return part
 
 
-class Typed:
-    """What Claude Code said its person typed, by the placeholders of the values in it.
+def _of_the_person(body: dict[str, Any]) -> bool:
+    """Whether Codex says that a request is a turn of the conversation its person writes in.
 
-    Its component (``evokai.desktop.claude_code``) sends each message before Claude Code does: while
-    it does so, a value it never showed comes from an agent or a file, not from the person.
+    Returns:
+        False for another agent's, and when it does not say.
     """
+    said = body.get("client_metadata")
+    try:
+        turn = json.loads(said["x-codex-turn-metadata"]) if isinstance(said, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (
+        isinstance(turn, dict)
+        and turn.get("thread_source") == "user"
+        and turn.get("agent_name") in (None, "/root")
+        and turn.get("request_kind") in (None, "turn")
+    )
+
+
+def _digest(key_id: str, text: str) -> str:
+    said = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{key_id}:{said}"
+
+
+class Typed:
+    """What each person typed, and what they answered about it (in this process, for a while)."""
 
     def __init__(self) -> None:
         """Nobody has typed yet."""
-        self._names: TtlCache[str, frozenset[str] | None] = TtlCache(10_000, SECONDS)
-        self._heard: TtlCache[str, bool] = TtlCache(10_000, SECONDS)
+        self._heard: TtlCache[str, bool] = TtlCache(10_000, HEARD_SECONDS)
         self._waiting: TtlCache[str, bool] = TtlCache(10_000, WAITING_SECONDS)
+        self._cancelled: TtlCache[str, tuple[tuple[str, ...], ...]] = TtlCache(
+            1000, WAITING_SECONDS
+        )
+        self._open: dict[tuple[str, tuple[str, ...]], tuple[float, asyncio.Event]] = {}
 
-    def note(self, key_id: str, text: str, names: Iterable[str]) -> None:
-        """Remember the values of a message the person is about to send."""
-        if _PASTED in text:  # the tool may show less than it sends
-            self._names.set(key_id, None)
-        elif not self._heard.get(key_id) or self._names.get(key_id) is not None:
-            self._names.set(key_id, (self._names.get(key_id) or frozenset()) | frozenset(names))
-        self._heard.set(key_id, True)
+    def note(self, key_id: str, text: str) -> None:
+        """Remember a message Claude Code's component says the person is about to send."""
+        self._heard.set(_digest(key_id, text), True)
 
-    def of_person(self, key_id: str, name: str) -> bool:
-        """Whether a value may come from what the person typed.
+    def own(self, key_id: str, tool: str, body: dict[str, Any], parts: list[str]) -> list[str]:
+        """The texts that surely are the person's, and not what an agent wrote to another.
+
+        Args:
+            key_id: The person's key.
+            tool: The tool.
+            body: The request.
+            parts: :func:`words` of it.
 
         Returns:
-            False when the tool says what they type, and this was not in it.
+            Them; none where nothing tells the two apart.
         """
-        said = self._names.get(key_id)
-        return not self._heard.get(key_id) or said is None or name in said
+        if tool == "claude_code":
+            return [p for p in parts if self._heard.get(_digest(key_id, p))]
+        if tool == "codex":
+            return parts if _of_the_person(body) else []
+        return parts if tool in CHATS else []
 
     def waits(self, key_id: str, text: str, *, now: bool) -> bool:
         """Whether a message waits for the person's answer.
@@ -117,10 +161,57 @@ class Typed:
             now: It is about to be sent.
 
         Returns:
-            True for a moment after it was sent.
+            True for a moment after it was sent, or until it goes.
         """
-        digest = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
-        key = f"{key_id}:{digest}"
+        key = _digest(key_id, text)
         if now:
             self._waiting.set(key, True)
+            self.asking(key_id, [text])
         return self._waiting.get(key) is True
+
+    def asking(self, key_id: str, parts: Iterable[str]) -> None:
+        """The person is about to be asked about a message."""
+        now = time.monotonic()
+        for k in [k for k, (at, _) in self._open.items() if at < now - WAITING_SECONDS]:
+            self._open.pop(k)[1].set()
+        key = (key_id, tuple(p.strip() for p in parts))
+        self._open.setdefault(key, (now, asyncio.Event()))
+
+    def answered(self, key_id: str, parts: Iterable[str], *, cancelled: bool) -> None:
+        """A message waits no more.
+
+        Args:
+            key_id: The person's key.
+            parts: Its texts.
+            cancelled: The person chose not to send it.
+        """
+        said = tuple(p.strip() for p in parts)
+        if cancelled:
+            before = self._cancelled.get(key_id) or ()
+            self._cancelled.set(key_id, (*before[-4:], said))
+        else:
+            for p in said:
+                self._waiting.pop(_digest(key_id, p))
+        for key in [k for k in self._open if k[0] == key_id and set(k[1]) <= set(said)]:
+            self._open.pop(key)[1].set()
+
+    async def cancelled(self, key_id: str, text: str, by: float) -> bool:
+        """Whether what a tool sends by itself repeats a message the person did not send.
+
+        While they are asked about that message, this waits for the answer.
+
+        Args:
+            key_id: The person's key.
+            text: A title request, a summary, a token count.
+            by: Until when it can wait (``time.monotonic``).
+
+        Returns:
+            True when it must not go.
+        """
+        for (key, said), (_, event) in list(self._open.items()):
+            if key == key_id and all(p in text for p in said):
+                try:
+                    await asyncio.wait_for(event.wait(), max(0.0, by - time.monotonic()))
+                except TimeoutError:
+                    return False
+        return any(all(p in text for p in said) for said in self._cancelled.get(key_id) or ())
