@@ -37,6 +37,11 @@ The local personal data model of the "strong" level (security.pii.model) is not 
 downloads it with scripts/fetch-pii-model.py. It is EU PII Anonimization Multilingual Detector v3 by bards.ai
 (https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3), under the Apache License 2.0.
 
+The networks that read the text of pictures (security.pii.model.pictures) are not part of this product either: an operator
+downloads them with scripts/fetch-ocr-model.py, Evokai Desktop when a person turns the reading on. They are PP-OCRv6 small
+(detection) and PP-OCRv5 mobile Latin (recognition) of the PaddleOCR project (https://github.com/PaddlePaddle/PaddleOCR),
+under the Apache License 2.0.
+
 The list of AI services in src/evokai/gateway/ai_services.json starts from the category-ai-cn and category-ai-!cn
 lists of domain-list-community (https://github.com/v2fly/domain-list-community), used under the MIT License, whose
 text is above:
