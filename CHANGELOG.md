@@ -8,6 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- **The Evokai mark is one line.** It opens the answer with what was hidden, reported or sent, instead of a list. In Claude Code the
+  message is coloured in its place, the line beneath says what the AI read, the values in the answer are underlined, and a
+  message that was stopped says so. Claude and ChatGPT show 🔒 before each value in your message when you open the conversation
+  again. On your own computer it is written in the language chosen in the console, not in the system's.
+- **The AI knows who put the placeholders there.** With values hidden, a coding tool's request says that Evokai replaced them, so
+  the model does not take a placeholder for something the person wrote. See
+  [Masking instead of refusing](docs/gateway.md#masking-instead-of-refusing).
+
+### Fixed
+
+- **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
+  version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
+  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
+  site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
+  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 14 and it finds 217 values of
+  276 instead of 219.
+- A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
+  when the word «IBAN» was near it, or when the local model noticed.
+- Evokai Desktop did not start again after the system's language changed.
+- A message edited in Claude or ChatGPT keeps what you added on the mark's line, and loses the mark wherever it is.
+- The mark in the answer of a subagent no longer reaches the model.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

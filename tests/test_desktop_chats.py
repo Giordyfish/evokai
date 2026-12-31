@@ -23,9 +23,10 @@ from starlette.responses import JSONResponse, Response
 
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
-from evokai.gateway import chat_formats, masking
+from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
 from evokai.gateway.proxy.service import ProxyService
+from evokai.gateway.proxy.texts import Texts
 from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
@@ -170,7 +171,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
         shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
-        assert shown == f"Write to {MAIL}\n\n🪄 Evokai · 🔒 {MAIL} → {token[1:-1]}"
+        assert shown.replace("\u2060", "") == f"Write to 🔒 {MAIL}\n\n🪄 Evokai · 1 value hidden"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
@@ -348,7 +349,18 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
-    assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
+    assert parts[0].replace("\u2060", "") == "Hi 🔒 Ada\n\n🪄 Evokai · 1 value hidden"
+    assert marks.without_under(parts[0]) == "Hi Ada"
+    # Edited: what the person added stays, wherever it is, and so does their own padlock.
+    assert marks.without_under(parts[0] + " and more") == "Hi Ada and more"
+    assert marks.without_under(parts[0] + "\nand more") == "Hi Ada\nand more"
+    assert marks.without_under(parts[0].split("\n")[0]) == "Hi Ada"
+    for own in ("🔒 lock it", "Look\n\n🪄 Evokai · 3 things I like about it"):
+        assert marks.without_under(own) == own
+        marked = marks.within(Texts("en"), f"{token} {own}", [token])
+        assert marks.without_under(marked) == f"{token} {own}"
+    old = "Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000\n🔒 +2"
+    assert marks.without_under(old) == "Hi Ada"
     # Half an emoji, as in a title cut by the app: the conversation opens all the same.
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())

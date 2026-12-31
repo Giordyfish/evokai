@@ -82,19 +82,23 @@ default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the
 answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
 [Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
 
-**The mark** shows what Evokai touched, once for each message you write: 🔒 what it hid and the name the AI read instead,
-👀 what it only reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off,
-and it is never sent to the AI.
+**The mark** shows what Evokai touched, on one line, once for each message you write: 🔒 what it hid, 👀 what it only
+reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off, and it is never
+sent to the AI. It is written in the language you chose for these pages.
 
 | Where | In your message | In the answer |
 | --- | --- | --- |
-| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath | the values put back are coloured |
-| Codex and the other tools | as you wrote it | a short list opens it |
-| Claude and ChatGPT | when you open the conversation again: a line beneath, while Evokai still knows the values | a short list opens it |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined |
+| Codex and the other tools | as you wrote it | one line opens it |
+| Claude and ChatGPT | when you open the conversation again: 🔒 before each value, while Evokai still knows them | one line opens it |
 
 In Claude Code it is a small component that Evokai writes in its own folder and names in `CLAUDE_CODE_PLUGIN_DIRS`, in the
 same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
-*Let through* and with *Quit*.
+*Let through* and with *Quit*. The sessions that were open when Evokai connected Claude Code show the line in the answer instead:
+open a new one to see the colours.
+
+The coding tools' AI is told that Evokai put the placeholders there, so it does not take them for something you wrote. In the
+chats there is no place to tell it.
 
 ### When a control stops a message
 

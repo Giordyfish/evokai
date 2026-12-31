@@ -4346,7 +4346,7 @@ export const en = {
   'dk.secrets': 'Passwords and access keys',
   'dk.secretsHint': 'Keys of cloud services, tokens, private keys and connection strings.',
   'dk.notice': 'Evokai mark',
-  'dk.noticeHint': 'When Evokai touches something, the answer opens with 🪄 Evokai: 🔒 what was hidden, 👀 what was only reported, ⚠️ what you chose to send. Once for each of your messages.',
+  'dk.noticeHint': 'When Evokai touches something, one line opens the answer: {wand} Evokai, then 🔒 what was hidden, 👀 what was only reported, ⚠️ what you chose to send. Once for each of your messages. Claude Code colours the values in the message itself, in the sessions opened from now on.',
   'dk.decide': 'When Evokai stops a message',
   'dk.decide.ask': 'Ask me what to do',
   'dk.decide.hint': 'A small window opens: hide the data and send, send as it is, or cancel. The message waits for you; without an answer it stays stopped. Evokai never asks about what it only hides.',

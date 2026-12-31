@@ -32,6 +32,9 @@ PORT = 18787
 MAIL = "henry.marsh@example.com"
 
 
+CONSOLE = {"X-Evokai-Console": "1"}
+
+
 @dataclass
 class Desk:
     """A running Evokai Desktop, its person's tools and the provider they reach."""
@@ -124,7 +127,8 @@ async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
         folder.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
     monkeypatch.setenv("CODEX_HOME", str(codex))
-    monkeypatch.setattr(profile, "language", lambda: "en")
+    monkeypatch.setattr(profile, "_computers", lambda: "en")
+    monkeypatch.setattr(profile, "_chosen", [])
     monkeypatch.setattr(pii_files, "fetch", _never)
     (claude / "settings.json").write_text('{"model": "opus"}')
     settings = apply_state(profile.settings(home, PORT)).settings
@@ -181,6 +185,22 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     text = r.json()["content"][0]["text"]
     assert MAIL in text and "Henry Marsh" in text
     assert text.startswith("> 🪄 **Evokai** · 2 ") and "🔒" in text
+
+
+async def test_the_mark_speaks_the_language_of_the_console(desk: Desk) -> None:
+    async def choose(language: str) -> str:
+        url = "/agent/v1/console/me/preferences"
+        r = await desk.client.put(url, json={"language": language}, headers=CONSOLE)
+        assert r.status_code == 200, r.text
+        return (await desk.ask(f"In {language or 'none'} to {MAIL}")).json()["content"][0]["text"]
+
+    code = await desk.client.post("/agent/v1/console/login-code", headers=desk.operator)
+    entered = await desk.client.post(
+        "/agent/v1/console/login", json={"code": code.json()["code"]}, headers=CONSOLE
+    )
+    assert entered.status_code == 204
+    assert "1 dato nascosto" in await choose("it")
+    assert "1 dato nascosto" not in await choose("auto")
 
 
 async def test_the_mark_in_the_answers_is_the_persons_choice(desk: Desk) -> None:

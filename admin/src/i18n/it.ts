@@ -4344,7 +4344,7 @@ export const it: Messages = {
   'dk.secrets': 'Password e chiavi di accesso',
   'dk.secretsHint': 'Chiavi di servizi cloud, token, chiavi private e stringhe di connessione.',
   'dk.notice': 'Marcatura Evokai',
-  'dk.noticeHint': 'Quando Evokai tocca qualcosa, la risposta si apre con 🪄 Evokai: 🔒 cosa ha nascosto, 👀 cosa ha solo segnalato, ⚠️ cosa hai scelto di inviare. Una volta per ogni tuo messaggio.',
+  'dk.noticeHint': 'Quando Evokai tocca qualcosa, una riga apre la risposta: {wand} Evokai, poi 🔒 cosa ha nascosto, 👀 cosa ha solo segnalato, ⚠️ cosa hai scelto di inviare. Una volta per ogni tuo messaggio. Claude Code colora i dati nel messaggio stesso, nelle sessioni aperte da ora in poi.',
   'dk.decide': 'Quando Evokai ferma un messaggio',
   'dk.decide.ask': 'Chiedimi cosa fare',
   'dk.decide.hint': 'Si apre una piccola finestra: nascondi il dato e invia, invia così com\'è, o annulla. Il messaggio ti aspetta; se non rispondi resta fermo. Per i dati che nasconde e basta, Evokai non chiede niente.',
