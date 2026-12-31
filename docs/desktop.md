@@ -347,12 +347,12 @@ documents a coding tool sends whole.
 | Scans, recordings, old Office files (`.doc`, `.xls`, `.ppt`), files with a password, archives | cannot read them |
 
 - **The window always asks**, for a file with data in it as for a message: you choose what to hide, value by value.
-- **A file Evokai cannot read goes only with your yes**, and so does one with pictures or scanned pages inside: the window
-  says which. No answer means no. *Unread requests* set to `off` stops the question.
+- **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages or other files inside:
+  the window says which. No answer means no. *Unread requests* set to `off` stops the question.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
   file's own layout may stay a placeholder.
 - In a coding tool the question comes once for each file. If you say no, the AI finds a line in its place that says so,
-  and the work goes on.
+  and the work goes on; with your next message about that file you are asked again.
 - Hidden words in a PDF are written with the nearest common font. When Evokai cannot change a PDF safely, it says so and
   asks, as for a file it cannot read.
 
