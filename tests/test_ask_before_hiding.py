@@ -224,6 +224,34 @@ async def test_a_session_that_cannot_ask_is_said(
     assert EMAIL.encode() not in gone(desk)
 
 
+async def test_with_the_mark_off_no_session_is_blamed(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Then no Claude Code session can ask, new or old: opening it again changes nothing."""
+    _window(desk, monkeypatch, {"answer": "hide"})
+    await hiding(desk)
+    await desk.put("/hide", {"level": "light", "notice": "off"})
+    await send(desk, user(f"write to {EMAIL}"), metadata={"user_id": "old"})
+    tools = (await desk.get("/protection"))["tools"]
+    assert "reopen" not in next(t["notes"] for t in tools if t["id"] == "claude_code")
+    assert EMAIL.encode() not in gone(desk)
+
+
+async def test_a_choice_stays_in_its_conversation(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "hide"})
+    text = f"write to {EMAIL}"
+    await write(desk, text, metadata={"user_id": "one"})
+    assert EMAIL.encode() in gone(desk)
+    # The same words in another conversation, typed there and then not.
+    await write(desk, text, metadata={"user_id": "two"})
+    assert len(questions(said)) == 2 and EMAIL.encode() not in gone(desk)
+    await send(desk, user(f"look for {EMAIL}"), metadata={"user_id": "three"})
+    assert len(questions(said)) == 2 and EMAIL.encode() not in gone(desk)
+
+
 async def test_a_choice_for_a_moment_ends(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     said = _window(desk, monkeypatch, {"answer": "hide"}, {"answer": "hide"})

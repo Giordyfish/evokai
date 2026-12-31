@@ -87,7 +87,7 @@ _IS = r"\s*(?:[:=]|è\b|e'|is\b)\s*[\"'«]?"
 _NOT_SAID_OF_IT = (
     r"(?!(?i:stat[ao]|scadut[ao]|sbagliat[ao]|errat[ao]|corrett[ao]|obbligatori[ao]|necessari[ao]"
     r"|richiest[ao]|salvat[ao]|nascost[ao]|cambiat[ao]|quell[ao]|quest[ao]|troppo|sempre|nell[ao]"
-    r"|been|being|required|needed|wrong|correct|incorrect|expired|invalid|missing|stored|saved"
+    r"|been|being|required|needed|wrong|incorrect|expired|invalid|missing|stored|saved"
     r"|hidden|changed|still|also|only|that|this|used|never|always|asked|empty|optional)"
     r"(?=[\s.,;:?!)]|\Z))"
 )
