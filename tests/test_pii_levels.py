@@ -465,7 +465,7 @@ def test_the_local_model_must_be_sure() -> None:
             return [np.array([[self.row, self.row]])]
 
     def read(sure: float) -> list[Hit]:
-        b = object.__new__(OnnxBackend)
+        b: Any = object.__new__(OnnxBackend)
         b._np, b.kinds, b.pool = np, kinds, np.eye(2, dtype=np.float32)
         b.tokenizer = cast(Any, SimpleNamespace(encode=lambda _: Encoded()))
         b.session = cast(Any, Session(sure))
@@ -526,6 +526,22 @@ def test_only_a_plain_word_after_password_is_ordinary() -> None:
         e = extras("strong", code=True)
         e.note(f"password: {value}")
         assert value not in hide(f"I use {value} at home", e)
+
+
+@pytest.mark.parametrize(
+    ("said", "is_home"),
+    [
+        ("http://127.0.0.1:8080/agent", False),
+        ("https://docs.example.com/guide", False),
+        ("https://maps.example.com/?q=Via+Roma+12", True),
+        ("Via Roma 12, 20121 Milano", True),
+    ],
+)
+def test_the_address_of_a_site_is_not_a_home(said: str, is_home: bool) -> None:
+    text = f"See {said} today"
+    e = extras("strong")
+    e.model_found(text, View(text), [(4, 4 + len(said), "address")])
+    assert (said not in hide(text, e)) is is_home
 
 
 def test_a_short_party_name_is_a_sensitive_fact() -> None:

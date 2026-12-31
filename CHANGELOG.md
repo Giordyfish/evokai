@@ -22,7 +22,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
   version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
-  of a run or a process are no longer phones, at every level; a birth date needs a digit; an ordinary word after `password:` is not looked for in the
+  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
+  site is not a home, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
   rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 14 and it finds 217 values of
   276 instead of 219.
 - A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only

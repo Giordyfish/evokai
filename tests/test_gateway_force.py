@@ -322,13 +322,14 @@ async def test_the_mark_of_another_answer_never_reaches_the_model(gate: Gate) ->
         assert "🪄" not in json.dumps(sent, ensure_ascii=False)
 
 
-@pytest.mark.parametrize("do", ["send", "hide", "stop"])
+@pytest.mark.parametrize("reply", [Reply("send"), Reply("hide"), Reply("stop")])
 async def test_how_a_stopped_message_ended_is_remembered(
-    gate: Gate, monkeypatch: pytest.MonkeyPatch, do: str
+    gate: Gate, monkeypatch: pytest.MonkeyPatch, reply: Reply
 ) -> None:
     await gate.policy(REFUSE)
     await people_decide(gate, "input.secrets")
-    person(gate, Reply(do))
+    person(gate, reply)
+    do = reply.do
     said = f"the key is {SECRET}"
 
     async def ask(shown: bool) -> dict[str, Any]:

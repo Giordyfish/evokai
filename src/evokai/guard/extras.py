@@ -119,10 +119,11 @@ def _digits(least: int) -> Callable[[str], bool]:
 
 def _ip_ok(value: str) -> bool:
     try:
-        ipaddress.ip_address(value)
+        address = ipaddress.ip_address(value)
     except ValueError:
         return False
-    return True
+    # «This computer» and «any address» are the same everywhere: they name nobody.
+    return not (address.is_loopback or address.is_unspecified)
 
 
 def _coords_ok(value: str) -> bool:
@@ -1052,6 +1053,8 @@ _HANDLE = re.compile(
 
 _QUOTED = "`.,:;()\"'"
 """What is around a word in a sentence and is not part of it."""
+_SITE = re.compile(r"(?:https?|wss?)://[^\s?%+]+", re.I)
+"""The address of a site or of a program, with nothing searched in it: not where somebody lives."""
 _LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
 
 
@@ -1233,8 +1236,10 @@ class Extras:
         """
         for a, b, kind in hits:
             s = part.span(a, b, kind)
-            if kind not in self.wanted or (
-                kind == "address" and not any(c.isalpha() for c in s.value)
+            if kind not in self.wanted:
+                continue
+            if kind == "address" and (
+                not any(c.isalpha() for c in s.value) or _SITE.fullmatch(s.value.strip())
             ):
                 continue
             if source.is_word(s.value) or not _telling_word(kind, s.value):
