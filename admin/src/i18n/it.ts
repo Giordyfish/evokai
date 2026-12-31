@@ -4815,6 +4815,7 @@ export const it: Messages = {
   'imp.why.reply': 'Il modello non ha dato una risposta utilizzabile.',
   'imp.why.timeout': 'Il modello ha impiegato troppo.',
   'imp.why.interrupted': 'Interrotta: chiedila di nuovo.',
+  'imp.why.erased': 'Una conversazione da cui partiva è stata eliminata nel frattempo. Chiedila di nuovo.',
   'imp.why.error': 'Non è stato possibile scriverla. Riprova.',
   'imp.outdated': 'L’agente è cambiato dopo questa proposta: chiedine una nuova.',
   'imp.f.instructions': 'Istruzioni',

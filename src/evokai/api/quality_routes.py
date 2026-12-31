@@ -21,6 +21,8 @@ from evokai.api.deps import admin_app, services
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.db.repositories import _aware
+from evokai.evals import runner
 from evokai.identity.models import AppPrincipal
 from evokai.quality import improving, questions
 from evokai.quality.improvements import build
@@ -192,7 +194,9 @@ async def delete_question(group_id: str, svc: Svc, a: Admin, request: Request) -
 
 
 def _stale(row: m.Improvement) -> bool:
-    return row.status == improving.DRAFTING and row.created_at < utcnow() - improving.STALE
+    if row.status != improving.DRAFTING:
+        return False
+    return _aware(row.created_at) < utcnow() - improving.STALE  # SQLite gives it without a zone
 
 
 def _improvement(row: m.Improvement, titles: dict[str, str]) -> dict[str, Any]:
@@ -407,7 +411,8 @@ async def apply_improvement(
 
     Raises:
         Conflict: Off, closed, the agent changed since, or its test cases did not finish on
-            exactly these changes and ``untested`` is not given (``improvement_untested``).
+            exactly these changes, or one had no check that could be made, and ``untested`` is
+            not given (``improvement_untested``).
     """
     app = await _enabled(svc, a)
     row = await _one(svc, a, improvement_id)
@@ -415,7 +420,11 @@ async def apply_improvement(
     version = agent.with_version().version
     runs = await svc.store.evals.runs(app.id, record.name, 50)
     compared = any(
-        r.version == version and r.baseline == record.version and r.status == "done" for r in runs
+        r.version == version
+        and r.baseline == record.version
+        and (figures := runner.figures(r, version)) is not None
+        and not figures["unjudged"]
+        for r in runs
     )
     cases = any(c.enabled for c in await svc.store.evals.cases(app.id, record.name))
     if cases and not compared and not body.untested:

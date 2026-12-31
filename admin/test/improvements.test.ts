@@ -27,10 +27,13 @@ it('reads an unknown failure as an error', () => {
 
 it('the test cases count only for exactly the changes they ran on, once finished', () => {
   const x = { chosen: [1, 2] }
-  expect(triedOn(x, new Set([2, 1]), { status: 'done' })).toBe(true)
-  expect(triedOn(x, new Set([1]), { status: 'done' })).toBe(false)
-  expect(triedOn(x, new Set([1, 2]), { status: 'limit' })).toBe(false)
+  const ran = (status: string, unjudged = 0) => ({ status, version: 'b', summary: { b: { unjudged } } }) as never
+  expect(triedOn(x, new Set([2, 1]), ran('done'))).toBe(true)
+  expect(triedOn(x, new Set([1]), ran('done'))).toBe(false)
+  expect(triedOn(x, new Set([1, 2]), ran('limit'))).toBe(false)
   expect(triedOn(x, new Set([1, 2]), null)).toBe(false)
+  // A case whose checks were all skipped says nothing of the changes.
+  expect(triedOn(x, new Set([1, 2]), ran('done', 1))).toBe(false)
 })
 
 it('says better or worse only when the run compared both versions', () => {

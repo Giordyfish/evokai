@@ -4817,6 +4817,7 @@ export const en = {
   'imp.why.reply': 'The model gave no usable reply.',
   'imp.why.timeout': 'The model took too long.',
   'imp.why.interrupted': 'Interrupted: ask again.',
+  'imp.why.erased': 'A conversation it was made from was deleted meanwhile. Ask again.',
   'imp.why.error': 'It could not be written. Try again.',
   'imp.outdated': 'The agent changed since this was proposed: ask for a new one.',
   'imp.f.instructions': 'Instructions',

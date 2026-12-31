@@ -34,8 +34,8 @@ export function verdict(run: Pick<EvalRun, 'status' | 'comparison'> | null): { t
   return d > 0 ? { tone: 'ok', text: t('imp.better', { n }) } : { tone: 'bad', text: t('imp.worse', { n }) }
 }
 
-/** Whether the test cases ran to the end on exactly the changes ticked now. */
-export const triedOn = (x: Pick<Improvement, 'chosen'>, picked: ReadonlySet<number>, run: Pick<EvalRun, 'status'> | null): boolean =>
-  run?.status === 'done' && x.chosen.length === picked.size && x.chosen.every((c) => picked.has(c))
+/** Whether the test cases ran to the end, each with something checked, on exactly the changes ticked now. */
+export const triedOn = (x: Pick<Improvement, 'chosen'>, picked: ReadonlySet<number>, run: Pick<EvalRun, 'status' | 'version' | 'summary'> | null): boolean =>
+  run?.status === 'done' && !run.summary[run.version]?.unjudged && x.chosen.length === picked.size && x.chosen.every((c) => picked.has(c))
 
 export const changesCount = (n: number): string => tn('imp.changes', n)

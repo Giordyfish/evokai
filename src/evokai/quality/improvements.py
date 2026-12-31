@@ -11,7 +11,8 @@ instructions. The model's word is never enough:
 - a change can only touch ``FIELDS``; ``build`` checks that everything else of the definition
   stays equal;
 - personal data is masked before the model reads a case, and a text that tries to give
-  instructions is left out; one person gives at most ``PER_PERSON`` cases;
+  instructions is left out; one person is in at most ``PER_PERSON`` cases, with one question in
+  each (``chosen``);
 - what a change adds is refused when it repeats the words of a case, tries to give orders the way
   an injection does, or brings in a link, an address or a template expression the agent did not
   have (``refused``).
@@ -25,7 +26,7 @@ import re
 import secrets as _secrets
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from evokai.agents.definitions import AgentDef
@@ -43,6 +44,9 @@ MAX_WHY = 400
 MAX_SUGGESTION = 120
 MAX_CASES = 30
 PER_PERSON = 2
+"""Cases one person is in."""
+QUOTES = 3
+"""Questions of a group the model reads, each of another person."""
 COPIED_WORDS = 6
 """This many words in a row, the same as in a case, are a copy."""
 CASE_SUSPECT = 2
@@ -72,6 +76,15 @@ INSTRUCTIONS = (
 )
 
 
+@dataclass(frozen=True)
+class Quote:
+    """One question of a group, masked."""
+
+    subject: str
+    session: str
+    text: str
+
+
 @dataclass
 class Case:
     """Something that went wrong, as the model reads it."""
@@ -83,8 +96,11 @@ class Case:
     text: str
     """Masked."""
     subjects: list[str] = field(default_factory=list)
-    """The people it comes from (never stored nor sent)."""
+    """The people whose words it holds (never stored nor sent)."""
     sessions: list[str] = field(default_factory=list)
+    """The conversations those words are from."""
+    quotes: list[Quote] = field(default_factory=list)
+    """The questions of a group, newest first: ``chosen`` takes the ones the model reads."""
     key: str = ""
     """How a proposal names it: q1, d1, e1."""
 
@@ -100,8 +116,34 @@ class Case:
 _KEY = {"question": "q", "thumbs_down": "d", "eval": "e"}
 
 
+def _gives_orders(text: str) -> bool:
+    return injection.scan(text).score >= CASE_SUSPECT
+
+
+def _quoting(case: Case, quotes: Iterable[Quote], by_person: Counter[str]) -> Case:
+    """A group with the questions the model reads: one a person, of who still has room.
+
+    Returns:
+        The case with their words, people and conversations (none: nobody has room).
+    """
+    by: dict[str, Quote] = {}
+    for q in quotes:
+        if len(by) < QUOTES and by_person[q.subject] < PER_PERSON:
+            by.setdefault(q.subject, q)
+    return replace(
+        case,
+        text="\n".join([case.text, *(f"- {q.text}" for q in by.values())]),
+        subjects=list(by),
+        sessions=list(dict.fromkeys(q.session for q in by.values())),
+        quotes=[],
+    )
+
+
 def chosen(cases: Iterable[Case]) -> tuple[list[Case], int]:
     """The cases the model reads: no more than a few of one person, none that gives orders.
+
+    Everybody whose words are read counts, alone in a case or not: joining a group of other
+    people's questions gives nobody more room.
 
     Returns:
         (cases with their keys, how many were left out because they looked like an injection).
@@ -113,14 +155,21 @@ def chosen(cases: Iterable[Case]) -> tuple[list[Case], int]:
     for c in cases:
         if len(out) >= MAX_CASES:
             break
-        if injection.scan(c.text).score >= CASE_SUSPECT:
+        if c.quotes:
+            clean = [q for q in c.quotes if not _gives_orders(q.text)]
+            if not clean:
+                suspect += 1
+                continue
+            c = _quoting(c, clean, by_person)
+            if not c.subjects:
+                continue
+        if _gives_orders(c.text):
             suspect += 1
             continue
-        # A case of several people counts for none of them alone.
-        if len(set(c.subjects)) == 1:
-            if by_person[c.subjects[0]] >= PER_PERSON:
-                continue
-            by_person[c.subjects[0]] += 1
+        people = set(c.subjects)
+        if any(by_person[p] >= PER_PERSON for p in people):
+            continue
+        by_person.update(people)
         numbers[c.kind] += 1
         c.key = f"{_KEY[c.kind]}{numbers[c.kind]}"
         out.append(c)

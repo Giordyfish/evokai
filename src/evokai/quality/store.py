@@ -438,6 +438,26 @@ class QualityRepository:
                 sa.update(m.Improvement).where(m.Improvement.id == improvement_id).values(**fields)
             )
 
+    async def finish_improvement(
+        self, improvement_id: str, sessions: Sequence[str], **fields: Any
+    ) -> None:
+        """Store what became of a proposal being drafted.
+
+        One made from a conversation deleted meanwhile fails (``erased``) without its texts: the
+        deletion found nothing to delete here. The two exclude each other: this holds the
+        conversations until it is written, and a deletion reads the proposals after it holds them
+        (``forget_improvements``). SQLite has one writer at a time, so the write comes first.
+        """
+        i, wanted = m.Improvement, sorted(set(sessions))
+        change = sa.update(i).where(i.id == improvement_id)
+        async with self.db.session() as s:
+            await s.execute(change.values(status=fields["status"]))
+            q = sa.select(m.Session.id).where(m.Session.id.in_(wanted)).order_by(m.Session.id)
+            there = (await s.execute(q.with_for_update(read=True))).scalars().all()
+            if len(there) < len(wanted):
+                fields = {"status": "failed", "reason": "erased"}
+            await s.execute(change.values(**fields))
+
     async def improvement(self, application_id: str, improvement_id: str) -> m.Improvement | None:
         """One proposal of the application.
 
@@ -506,10 +526,20 @@ async def forget_improvements(s: Any, session_ids: Sequence[str]) -> None:
     """Conversations are being deleted: what was proposed from them goes too.
 
     A proposal nobody decided on is deleted; one that was applied or dismissed keeps its changes
-    (the agent's version has them) and loses the way back to those conversations.
+    (the agent's version has them) and loses the way back to those conversations. One being drafted
+    says nothing yet: it finds out when it ends (``finish_improvement``).
+
+    Called in the deletion's transaction, right before the conversations themselves go.
     """
     gone = set(session_ids)
-    apps = sa.select(m.Session.application_id).where(m.Session.id.in_(gone)).distinct()
+    held = (
+        sa
+        .select(m.Session.id, m.Session.application_id)
+        .where(m.Session.id.in_(gone))
+        .order_by(m.Session.id)
+        .with_for_update()
+    )
+    apps = {app_id for _, app_id in (await s.execute(held)).all()}
     q = sa.select(m.Improvement).where(m.Improvement.application_id.in_(apps))
     for row in (await s.execute(q)).scalars().all():
         if not any(gone & set(c.get("sessions") or []) for c in row.cases or []):

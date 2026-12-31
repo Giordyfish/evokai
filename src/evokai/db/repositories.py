@@ -3972,7 +3972,6 @@ async def _forget_proposals(s: Any, ids: list[str]) -> None:
 
 async def _forget_sessions(s: Any, ids: list[str]) -> None:
     """Delete everything a conversation holds; keep usage and bug reports, unlinked."""
-    await _forget_proposals(s, ids)
     await s.execute(
         sa
         .update(m.UsageRecord)
@@ -3997,4 +3996,5 @@ async def _forget_sessions(s: Any, ids: list[str]) -> None:
         m.UnansweredQuestion,
     ):
         await s.execute(sa.delete(model).where(model.session_id.in_(ids)))
+    await _forget_proposals(s, ids)
     await s.execute(sa.delete(m.Session).where(m.Session.id.in_(ids)))

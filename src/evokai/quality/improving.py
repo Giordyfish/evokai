@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -31,7 +30,16 @@ from evokai.llm.catalog import bare
 from evokai.llm.policy import agent_settings, enforce_settings, request_settings
 from evokai.llm.prices import call_cost_micro_usd
 from evokai.observability.logging import error_class
-from evokai.quality.improvements import SETTING, Case, Subject, chosen, message, read
+from evokai.quality.improvements import (
+    QUOTES,
+    SETTING,
+    Case,
+    Quote,
+    Subject,
+    chosen,
+    message,
+    read,
+)
 
 if TYPE_CHECKING:
     from evokai.guard import TurnGuard
@@ -47,7 +55,9 @@ STALE = timedelta(minutes=10)
 LOOK_BACK = timedelta(days=90)
 OUTPUT_TOKENS = 6_000
 GROUPS, ANSWERS, FAILURES = 15, 40, 15
-MAX_ANSWER = 1_200
+MAX_QUESTION, MAX_ANSWER = 500, 1_200
+CANDIDATES = QUOTES * 2
+"""Questions masked in each group: some of their people may have no room left."""
 
 
 class CannotDraft(Exception):
@@ -102,9 +112,10 @@ class ImprovementService:
 
     async def _draft(self, app: m.Application, record: m.AgentRecord, row_id: str) -> None:
         out: dict[str, Any] = {"status": FAILED, "reason": "error"}
+        sessions: list[str] = []
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
-                out = await self.propose(app, record)
+                out, sessions = await self.propose(app, record)
         except CannotDraft as e:
             out = {"status": EMPTY if str(e) == "no_cases" else FAILED, "reason": str(e)}
         except EvalLimit:
@@ -118,7 +129,9 @@ class ImprovementService:
             log.warning("improvement_failed", extra={"id": row_id, "error": error_class(e)})
         finally:
             with contextlib.suppress(Exception):
-                await asyncio.shield(self.svc.store.quality.set_improvement(row_id, **out))
+                await asyncio.shield(
+                    self.svc.store.quality.finish_improvement(row_id, sessions, **out)
+                )
 
     async def subject(self, app: m.Application, record: m.AgentRecord) -> Subject:
         """What a change to an agent may name.
@@ -141,11 +154,13 @@ class ImprovementService:
                 modules[ref.name] = prompt.parameters
         return Subject(agent, skills, modules)
 
-    async def propose(self, app: m.Application, record: m.AgentRecord) -> dict[str, Any]:
+    async def propose(
+        self, app: m.Application, record: m.AgentRecord
+    ) -> tuple[dict[str, Any], list[str]]:
         """Read what went wrong and ask the model for changes.
 
         Returns:
-            The fields of the finished proposal.
+            (the fields of the finished proposal, every conversation the model read a part of).
 
         Raises:
             CannotDraft: No case to read, no model allowed, or a reply that is not one.
@@ -166,7 +181,7 @@ class ImprovementService:
         if suspect:
             dropped["suspect_case"] = suspect
         used = {k for c in changes for k in c["cases"]}
-        return {
+        fields = {
             "status": READY if changes else EMPTY,
             "reason": "" if changes else "nothing",
             "changes": changes,
@@ -174,6 +189,7 @@ class ImprovementService:
             "cases": [c.stored() for c in cases if c.key in used],
             "model": bare(model),
         }
+        return fields, [x for c in cases for x in c.sessions]
 
     async def cases(self, app: m.Application, record: m.AgentRecord) -> list[Case]:
         """What went wrong with an agent: open questions, thumbs down, failed test cases.
@@ -193,16 +209,10 @@ class ImprovementService:
         )
         out: list[Case] = []
 
-        async def add(
-            kind: str,
-            ref: str,
-            text: str,
-            subjects: Sequence[str] = (),
-            sessions: Sequence[str] = (),
-        ) -> None:
-            masked = await self._masked(guard, text)
-            if masked:
-                out.append(Case(kind, ref, masked, list(subjects), list(sessions)))
+        async def masked(text: str, limit: int) -> str | None:
+            # Masked whole, then cut: an address across the cut would no longer be recognised.
+            whole = await self._masked(guard, text)
+            return whole[:limit] if whole is not None else None
 
         seen: set[str] = set()
         for group, rows in await store.quality.question_groups(app.id, "open"):
@@ -210,33 +220,39 @@ class ImprovementService:
             seen |= {r.id for r in mine}
             if not mine or len(seen) > GROUPS * 20:
                 continue
-            asked = "\n".join(f"- {q}" for q in list(dict.fromkeys(r.question for r in mine))[:3])
+            newest: dict[str, m.UnansweredQuestion] = {}
+            for r in mine:
+                newest.setdefault(r.subject, r)
+            quotes = [
+                Quote(r.subject, r.session_id, text)
+                for r in list(newest.values())[:CANDIDATES]
+                if (text := await masked(r.question, MAX_QUESTION))
+            ]
             why = ", ".join(sorted({s for r in mine for s in r.signals or []}))
-            await add(
-                "question",
-                group.id,
-                f"Asked by {len({r.subject for r in mine})} people, not answered ({why}):\n{asked}",
-                subjects=[r.subject for r in mine],
-                sessions=list(dict.fromkeys(r.session_id for r in mine)),
-            )
+            if quotes:
+                head = f"Asked by {len(newest)} people, not answered ({why}):"
+                out.append(Case("question", group.id, head, quotes=quotes))
         for t in await store.quality.disliked(app.id, name, utcnow() - LOOK_BACK, ANSWERS):
             if t.turn_id in seen:
                 continue
-            await add(
-                "thumbs_down",
-                t.session_id,
-                f"The person asked: {t.question[:500]}\nThe assistant answered, and the person "
-                f"disliked it: {t.answer[:MAX_ANSWER]}",
-                subjects=[t.subject],
-                sessions=[t.session_id],
-            )
-        for case, wrong, answer in await self._failed(app, record):
-            await add(
-                "eval",
-                case,
-                f"Test case. Asked: {wrong[0][:500]}\nThe assistant answered: "
-                f"{answer[:MAX_ANSWER]}\nWhat was wrong: {wrong[1][:500]}",
-            )
+            question = await masked(t.question, MAX_QUESTION)
+            answer = await masked(t.answer, MAX_ANSWER)
+            if question and answer:
+                text = (
+                    f"The person asked: {question}\nThe assistant answered, and the person "
+                    f"disliked it: {answer}"
+                )
+                out.append(Case("thumbs_down", t.session_id, text, [t.subject], [t.session_id]))
+        for case, (asked, why), said in await self._failed(app, record):
+            question = await masked(asked, MAX_QUESTION)
+            answer = await masked(said, MAX_ANSWER)
+            wrong = await masked(why, MAX_QUESTION)
+            if question is not None and answer is not None and wrong is not None:
+                text = (
+                    f"Test case. Asked: {question}\nThe assistant answered: {answer}\n"
+                    f"What was wrong: {wrong}"
+                )
+                out.append(Case("eval", case, text))
         return out
 
     async def _failed(

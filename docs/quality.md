@@ -118,13 +118,13 @@ A question is collected from then on, never from conversations that are already 
 | `unsupported` | The [check above](#is-the-answer-supported-by-its-sources) found a sentence no source supports. It needs `source_check`. |
 | `thumbs_down` | The person gave the answer a thumbs down. Taking it back removes the reason. |
 
-Greetings, thanks and one-word messages are left out. So are evals, the console assistant, conversations kept in external
-storage, and server runs without a conversation.
+Greetings, thanks and one-word messages are left out. So are turns that stopped before an answer (waiting for a confirmation,
+or at a cap), evals, the console assistant, conversations kept in external storage, and server runs without a conversation.
 
 ### What is kept
 
-The question (its first 500 characters) and what the agent searched for, with **known identifiers masked for good**, whatever `pii.history`
-says; when the data protection could not check the text, nothing is kept. The console never shows who asked: it links the
+The question and what the agent searched for, with **known identifiers masked for good**, whatever `pii.history` says, and then
+cut to 500 characters; when the data protection could not check the text, nothing is kept. The console never shows who asked: it links the
 conversation, which opens on its own page, with that page's rules. A question goes with its conversation, with the
 person's data when they are erased, and after `conversation_ttl_days`; it is part of the person's export.
 
@@ -172,8 +172,9 @@ to eight changes, each shown as a difference, with its reason and the cases behi
 3. **Apply** saves a new version as the editor does, with the same checks, the [red team gate](redteam.md) included.
    Restoring the version before undoes it.
 
-Applying without having run the test cases on exactly those changes needs a confirmation, and is recorded. When the agent
-has changed in the meantime, the proposal no longer applies: ask for a new one.
+Applying needs a confirmation, and is recorded as untested, when the test cases have not run on exactly those changes, or all
+the checks of a case were skipped. When the agent has changed in the meantime, the proposal no longer applies: ask for a new
+one. The console assistant can neither ask for a proposal nor apply one.
 
 ### A conversation cannot write an agent
 
@@ -181,7 +182,9 @@ What people write is untrusted. A person could dictate a rule in the hope that t
 so the model's word is never enough:
 
 - the cases go to the model with personal data masked, between marks they cannot know, as data;
-- a case that tries to give orders is not read, and one person gives two cases at most;
+- a case that tries to give orders is not read;
+- one person is in two cases at most, and of a group of questions the model reads three at most, each of another person:
+  asking the same thing again gives nobody more room;
 - a change is left out when it repeats six words in a row of a case, reads like an injected order, or brings in a link, an
   address, personal data or a template field the agent did not have. The page says how many were left out, and why.
 
@@ -190,4 +193,5 @@ difference before applying it.
 
 The call is paid from the [eval budget](evals.md) and goes to `eval_judge_model`, or to the agent's own model, only when the
 application's [data protection](data-protection.md) allows it. A proposal keeps where its cases are, not their text. Until
-somebody decides, it goes when one of those conversations is deleted; after `conversation_ttl_days` it goes in any case.
+somebody decides, it goes when one of those conversations is deleted (one deleted while the proposal is being drafted makes it
+fail); after `conversation_ttl_days` it goes in any case.
