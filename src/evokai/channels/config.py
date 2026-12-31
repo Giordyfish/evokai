@@ -171,6 +171,15 @@ class EmailConfig(_Strict):
         return self
 
 
+class TeamsApprovals(_Strict):
+    """The Teams conversation where managers decide the calls a rule sends to them."""
+
+    service_url: str = Field(min_length=8, max_length=300)
+    """The conversation's ``serviceUrl`` (on ``service_url_hosts``)."""
+    conversation_id: str = Field(min_length=1, max_length=300)
+    """The channel's or the group chat's id (the bot must be in it)."""
+
+
 class TeamsConfig(_Strict):
     """``kind: teams``: a Microsoft Teams bot (an Azure Bot resource with the Teams channel)."""
 
@@ -187,6 +196,9 @@ class TeamsConfig(_Strict):
         default_factory=lambda: ["smba.trafficmanager.net", "*.botframework.com"], max_length=20
     )
     """Hosts replies may be posted to (the activity's serviceUrl must be one of them)."""
+    approvals: TeamsApprovals | None = None
+    """Where the calls a rule sends to a manager are decided (None: only in the console and through
+    the API)."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 
@@ -200,6 +212,10 @@ class SlackConfig(_Strict):
     """The workspace allowed to write (None: any workspace the app is installed in)."""
     api_url: str = Field(default="https://slack.com/api", max_length=200)
     """Slack's Web API (changed only for tests)."""
+    approvals: str | None = Field(default=None, pattern=r"^[CG][A-Z0-9]{5,20}$")
+    """The id of the Slack channel where the calls a rule sends to a manager are decided (None:
+    only in the console and through the API). The app needs ``users:read.email`` to know who
+    decides."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 

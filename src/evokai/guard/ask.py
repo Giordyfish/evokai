@@ -1,4 +1,4 @@
-"""Ask rules: ordered rules that make a tool call wait for the person's confirmation, or refuse it.
+"""Ask rules: ordered rules that make a tool call wait for the person or a manager, or refuse it.
 
 Borrowed from OpenCode's permissions, with one limit: a rule can only **tighten**. A tool that
 changes data (MCP ``destructiveHint``, or not ``readOnlyHint``, or the guard's ``tools.confirm``)
@@ -16,9 +16,11 @@ A rule is ``{action, resource, effect}``:
 - ``amount``: an exact comparison on a number of the call, or on the person's total over a period
   (``evokai.guard.amounts``). A value that is missing or cannot be read with certainty counts as
   one the rule is about, so it never passes silently;
-- ``effect``: ``ask`` (wait for the person), ``refuse`` (the call does not run, the agent is told
-  why and goes on) or ``default`` (a narrower exception: it cancels the rules above it in the same
-  list, never one of another level and never the confirmation of a tool that changes data).
+- ``effect``: ``ask`` (wait for the person), ``manager`` (wait for the person, then for someone
+  else who may approve it: ``approvers`` and ``wait_hours``, ``evokai.sessions.approvals``),
+  ``refuse`` (the call does not run, the agent is told why and goes on) or ``default`` (a narrower
+  exception: it cancels the rules above it in the same list, never one of another level and never
+  the confirmation of a tool that changes data).
   ``allow`` and ``deny`` are refused: allow and deny lists belong to the security policy, and a
   rule never removes a confirmation.
 
@@ -29,11 +31,12 @@ only to people with one of them).
 Levels: the deployment's defaults (``EVOKAI_ASK_RULES``), the application's
 (``PUT /v1/admin/ask-rules``, the console's Permissions page), the agent's (``ask_rules`` in its
 definition). Each level is read on its own: of the rules that match a call after the last
-``default`` that matches it, **the strictest wins** (``refuse``, then ``ask``), whatever their
-order. The strictest answer of the three levels then holds. So a lower level can only tighten: it
-can never lift an ``ask`` or a ``refuse`` of a higher one. A ``default`` rule with nothing above it
-in its own list that could match the same tools would only make sense as lifting another level, so
-it is refused when the rules are saved (``check_rules``); one that slipped through does nothing.
+``default`` that matches it, **the strictest wins** (``refuse``, then ``manager``, then ``ask``),
+whatever their order. Every ``manager`` rule that matches must accept whoever approves. The
+strictest answer of the three levels then holds. So a lower level can only tighten: it can never
+lift what a higher one asks or refuses. A ``default`` rule with nothing above it in its own list
+that could match the same tools would only make sense as lifting another level, so it is refused
+when the rules are saved (``check_rules``); one that slipped through does nothing.
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from functools import cache
 from typing import Any, Literal
@@ -58,16 +61,21 @@ from pydantic import (
 )
 
 from evokai.guard.amounts import AmountLimit, Read, amounts, meets
+from evokai.guard.approvers import Approvers
 from evokai.i18n import pack
 
 log = logging.getLogger("evokai.security")
 
 LEVELS = ("deployment", "application", "agent")
-EFFECTS = ("ask", "refuse", "default")
-STRENGTH = {"default": 0, "ask": 1, "refuse": 2}
+EFFECTS = ("ask", "manager", "refuse", "default")
+STRENGTH = {"default": 0, "ask": 1, "manager": 2, "refuse": 3}
 """How strict an effect is: the strictest of the rules that apply holds."""
 REASON_RULE = "confirm.why.rule"
 """The i18n key of a confirmation asked by a rule (clients show the rule's label with it)."""
+REASON_MANAGER = "confirm.why.manager"
+"""The i18n key of a confirmation that sends the call to a manager."""
+WAIT_HOURS = 7 * 24
+"""How long a manager has to decide, unless the rule says otherwise."""
 REASON_WRITES = "confirm.why.writes"
 """The i18n key of a confirmation of a tool that changes data."""
 REASON_POLICY = "confirm.why.policy"
@@ -113,7 +121,13 @@ class AskRule(BaseModel):
     """A whole-value pattern over the argument (``*``: every call of the tool)."""
     amount: AmountLimit | None = None
     """An exact comparison on a number of the call; the rule applies when both match."""
-    effect: Literal["ask", "refuse", "default"] = "ask"
+    effect: Literal["ask", "manager", "refuse", "default"] = "ask"
+    approvers: Approvers | None = None
+    """With ``manager``: who may approve (default: the console's operators and owners, or a user the
+    application vouches for)."""
+    wait_hours: int | None = Field(default=None, ge=1, le=30 * 24)
+    """With ``manager``: how long the request waits before it expires (default 7 days). The person
+    has as long to run the call once it is approved."""
     label: dict[str, str] = Field(default_factory=dict)
     """Why the person is asked, per language (``en``, ``it``), shown on the confirmation."""
     tags: list[str] = Field(default_factory=list, max_length=20)
@@ -125,9 +139,9 @@ class AskRule(BaseModel):
         if isinstance(v, str) and v not in EFFECTS:
             raise ValueError(
                 f"effect {v!r} is not allowed: a rule can only ask for the person's confirmation "
-                "(ask), refuse the call (refuse) or leave the tool as it is (default). A rule "
-                "never removes the confirmation of a tool that changes data; allow and deny lists "
-                "are in the security policy."
+                "(ask), send the call to a manager (manager), refuse it (refuse) or leave the "
+                "tool as it is (default). A rule never removes the confirmation of a tool that "
+                "changes data; allow and deny lists are in the security policy."
             )
         return v
 
@@ -169,6 +183,8 @@ class AskRule(BaseModel):
             raise ValueError("part: host needs the argument that holds the URL")
         if self.effect == "default" and self.amount is not None and self.amount.per is not None:
             raise ValueError("a total over a period cannot be an exception (default)")
+        if self.effect != "manager" and (self.approvers or self.wait_hours):
+            raise ValueError("approvers and wait_hours are for the effect manager")
         return self
 
     @property
@@ -368,6 +384,40 @@ class AskMatch:
     why: str | None = None
     """With an amount: ``over`` (the comparison holds), ``unreadable`` (the amount is missing or
     can be read in two ways) or ``currency`` (the call's is missing or not the limit's)."""
+    managers: tuple[Placed, ...] = ()
+    """Every ``manager`` rule that is about the call: whoever approves must suit them all."""
+
+    @property
+    def manager(self) -> bool:
+        """Whether someone else must approve the call after the person confirms it.
+
+        Returns:
+            True for a ``manager`` rule.
+        """
+        return self.placed.rule.effect == "manager"
+
+    @property
+    def approvers(self) -> list[dict[str, Any]]:
+        """Who may approve the call, one entry per rule that asks.
+
+        Returns:
+            Each rule's approvers, as data.
+        """
+        out: list[dict[str, Any]] = []
+        for p in self.managers:
+            a = (p.rule.approvers or Approvers()).model_dump()
+            if a not in out:
+                out.append(a)
+        return out
+
+    @property
+    def wait_hours(self) -> int:
+        """How long the request waits: the shortest of the rules that ask.
+
+        Returns:
+            Hours.
+        """
+        return min((p.rule.wait_hours or WAIT_HOURS for p in self.managers), default=WAIT_HOURS)
 
     @property
     def refused(self) -> bool:
@@ -434,7 +484,8 @@ class AskMatch:
         Returns:
             ``{key, rule, level, label?}``.
         """
-        out: dict[str, Any] = {"key": REASON_RULE, "rule": self.rule, "level": self.level}
+        key = REASON_MANAGER if self.manager else REASON_RULE
+        out: dict[str, Any] = {"key": key, "rule": self.rule, "level": self.level}
         if lab := self.label(locale) or self._amount(locale):
             out["label"] = lab
         return out
@@ -642,21 +693,35 @@ class AskRules:
             The match, or None when the call follows the tool's own behaviour.
         """
         best: AskMatch | None = None
+        managers: list[Placed] = []
         for level in LEVELS:
             last: AskMatch | None = None
+            sent: list[Placed] = []
             for p in self._level(level):
                 why = self._matches(p, name, args, used)
                 if why is None:
                     continue
                 if p.rule.effect == "default":
-                    last = None
-                elif last is None or _strength(p) >= _strength(last.placed):
+                    last, sent = None, []
+                    continue
+                if p.rule.effect == "manager":
+                    sent.append(p)
+                if last is None or _strength(p) >= _strength(last.placed):
                     last = AskMatch(p, why or None)
+            managers += sent
             if last is not None and (
                 best is None or _strength(last.placed) > _strength(best.placed)
             ):
                 best = last
-        return best
+        return replace(best, managers=tuple(managers)) if best is not None else None
+
+    def sends(self) -> bool:
+        """Whether some rule sends calls to a manager.
+
+        Returns:
+            True when one does.
+        """
+        return any(p.rule.effect == "manager" for p in self.rules)
 
     def totals(self, name: str) -> list[Placed]:
         """The limits on a person's total that are about a tool.

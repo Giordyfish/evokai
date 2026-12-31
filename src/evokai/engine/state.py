@@ -117,6 +117,9 @@ class RunState:
     """Publishes an event to the session (turns only)."""
     say: Callable[[str], None] | None = None
     """Speaks a sentence in a voice turn (a question a capability shows, for instance)."""
+    approvals: Any = None
+    """Where a call a rule sends to a manager is asked (``evokai.sessions.approvals.Desk``); None
+    where nobody can come back to run it (server runs, evaluations): such a call is refused."""
     label: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
     """The confirmation card of a mutating call (``evokai.tools.labels.confirm_card``)."""
     health: Any = None

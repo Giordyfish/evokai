@@ -205,6 +205,29 @@ class ChannelRepository:
             )
             return (await s.execute(q)).scalar_one_or_none()
 
+    async def of_conversation(
+        self, application_id: str, subject: str, conversation_id: str
+    ) -> m.ChannelThread | None:
+        """The thread a person's conversation goes on in.
+
+        Returns:
+            The latest one, or None.
+        """
+        t = m.ChannelThread
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(t)
+                .where(
+                    t.application_id == application_id,
+                    t.subject == subject,
+                    t.conversation_id == conversation_id,
+                )
+                .order_by(t.updated_at.desc())
+                .limit(1)
+            )
+            return (await s.execute(q)).scalar_one_or_none()
+
     async def link(
         self,
         channel: m.ChannelRecord,

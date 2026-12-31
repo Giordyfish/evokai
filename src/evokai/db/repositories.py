@@ -1362,6 +1362,7 @@ class SessionRepository(_Repo):
                 m.Thread,
                 m.Trace,
                 m.ReviewNote,
+                m.WorkflowApproval,
             ):
                 await s.execute(sa.delete(model).where(model.session_id == session_id))
             await s.execute(sa.delete(m.Session).where(m.Session.id == session_id))
@@ -3830,6 +3831,7 @@ async def _forget_sessions(s: Any, ids: list[str]) -> None:
         m.Thread,
         m.Trace,
         m.ReviewNote,
+        m.WorkflowApproval,
     ):
         await s.execute(sa.delete(model).where(model.session_id.in_(ids)))
     await s.execute(sa.delete(m.Session).where(m.Session.id.in_(ids)))

@@ -33,6 +33,7 @@ from evokai.engine.batches import PARALLEL, current_slot
 from evokai.engine.state import FREE_SKILL_LOADS, RunState
 from evokai.guard.ask import REASON_POLICY, REASON_WRITES, AskMatch
 from evokai.mcp.client import ToolResult
+from evokai.sessions.approvals import ELSEWHERE, gate
 from evokai.tools.client_tools import SKILL_LOAD
 
 log = logging.getLogger("evokai.engine")
@@ -288,6 +289,9 @@ class GuardedToolset(WrapperToolset[RunState]):
                 # Whoever confirmed it: a refusal is not theirs to lift.
                 ts.set(outcome="blocked", rule=asked.rule)
                 r = ToolResult(ok=False, text=guard.refused(name, asked))
+            elif asked is not None and asked.manager and st.approvals is None:
+                ts.set(outcome="blocked", rule=asked.rule)
+                r = ToolResult(ok=False, text=ELSEWHERE)
             elif spec is not None and (spec.mutating or asked is not None) and not approved:
                 if st.nested:
                     # Inside a program nobody can confirm: such a tool is never offered there
@@ -305,6 +309,10 @@ class GuardedToolset(WrapperToolset[RunState]):
                         "why": confirm_reason(guard, name, asked, st.locale),
                     })
                     raise ApprovalRequired()
+            elif approved and (held := await gate(st, name, args, cid, asked)) is not None:
+                # Confirmed by the person: it waits for a manager, or its approval is no good.
+                ts.set(outcome="approval", rule=asked.rule if asked else "approval")
+                r = ToolResult(ok=False, text=held)
             else:
                 await guard.sent(cid)
                 token = _SPAN.set(ts)
@@ -319,6 +327,8 @@ class GuardedToolset(WrapperToolset[RunState]):
                         st.wrote.add(cid)
                 if not isinstance(r, ToolResult):
                     r = ToolResult(ok=True, text=str(r))
+                if st.approvals is not None:
+                    await st.approvals.ended(cid, r.ok)
                 if "outcome" not in ts.attrs:
                     ts.set(outcome="ok" if r.ok else "error")
             if slot is not None:
@@ -326,7 +336,9 @@ class GuardedToolset(WrapperToolset[RunState]):
                 # checks has its result here, one that ran already waited in its handler).
                 await slot.results()
             tr.put(ts, result=r.text)
-        except (ApprovalRequired, CallDeferred):
+        except (ApprovalRequired, CallDeferred) as e:
+            if isinstance(e, CallDeferred) and st.approvals is not None:
+                await st.approvals.ended(cid, True)  # handed to the client application
             # Waits for the person (a confirmation) or the client application (a client tool).
             raise
         except BaseException:

@@ -221,6 +221,9 @@ class SessionClaims:
     groups: list[str] = field(default_factory=list)
     """The subject's groups or roles, as the application vouches for them: knowledge documents
     with access groups are found only when one of them matches."""
+    person: list[str] = field(default_factory=list)
+    """What is known of the person beside the subject (their e-mail, who a forwarded credential
+    names), as keyed hashes: nobody approves their own request (``evokai.guard.approvers``)."""
 
 
 def _limits(raw: Any) -> dict[str, Any]:
@@ -521,4 +524,5 @@ class Keyring:
             storage_mode=str(p["stm"]) if p.get("stm") in {"evokai", "external"} else None,
             issued_at=int(p["ims"]) / 1000 if p.get("ims") else float(p["iat"]),
             groups=[str(x) for x in p.get("grp") or []],
+            person=[str(x) for x in p.get("per") or []],
         )

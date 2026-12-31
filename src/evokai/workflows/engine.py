@@ -46,6 +46,7 @@ from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
 from evokai.grants import NotGranted, grants_of
 from evokai.guard import credentials, pii, secrets
+from evokai.guard.approvers import Decider
 from evokai.i18n import message
 from evokai.identity.roles import at_least
 from evokai.inheritance import defaults_of
@@ -1384,6 +1385,16 @@ class WorkflowService:
             text = guard.refused(name, ruled)
             await guard.flush()
             raise StepFailed(text, code="blocked", retry=False)
+        if ruled is not None and ruled.manager:
+            decided = await self._decision(run, sdef.approval)
+            if why := self.svc.approvals.approver_problem(ruled.approvers, decided, run):
+                await guard.dropped(row.id)
+                await guard.flush()
+                raise StepFailed(
+                    f"A rule sends {sdef.tool} to a manager: {why}.",
+                    code="approval_required",
+                    retry=False,
+                )
         # A tool an ask rule makes wait for a person needs an approval step, like one that
         # changes data.
         mutating = tool.mutating or guard.forced_confirmation(name) or ruled is not None
@@ -1415,6 +1426,25 @@ class WorkflowService:
         if not result.ok:
             raise StepFailed(f"The tool answered with an error: {text[:200]}", code="tool_error")
         return Outcome(output=_json_or_text(text), input=args, meta={**meta, "mutating": mutating})
+
+    async def _decision(self, run: m.WorkflowRun, step: str | None) -> m.WorkflowApproval | None:
+        """The latest decision of a run's approval step.
+
+        Returns:
+            The approval, or None.
+        """
+        if not step:
+            return None
+        a = m.WorkflowApproval
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(a)
+                .where(a.run_id == run.id, a.step_id == step, a.status != "cancelled")
+                .order_by(a.created_at.desc())
+                .limit(1)
+            )
+            return (await s.execute(q)).scalar_one_or_none()
 
     @staticmethod
     def _known_args(
@@ -1796,6 +1826,7 @@ class WorkflowService:
         role: str | None = None,
         groups: list[str] | None = None,
         values: Any = None,
+        ids: frozenset[str] = frozenset(),
     ) -> m.WorkflowApproval:
         """Approve or reject: the run goes on from the approval step.
 
@@ -1808,6 +1839,8 @@ class WorkflowService:
             via: ``console`` or ``api``.
             role: The console role of whoever decided (``console``).
             groups: The groups the application vouches the user is in (``api``).
+            ids: What is known of whoever decides, hashed (``evokai.guard.approvers``): a tool step
+                whose call a rule sends to a manager needs an approval of someone else.
             values: The approver's correction of the proposal (``edit``): the changed fields, or
                 the whole text of a text answer. Refused (400) with a rejection
                 (``values_on_reject``), on an approval with nothing to correct (``not_editable``)
@@ -1825,7 +1858,7 @@ class WorkflowService:
         a, st = m.WorkflowApproval, m.WorkflowStep
         async with self.db.session() as s:
             row = await s.get(a, approval_id)
-            if row is None or row.application_id != app_id:
+            if row is None or row.application_id != app_id or row.kind != "workflow":
                 raise NotFound("Unknown approval.", code="unknown_approval")
             if row.status != "pending":
                 raise Conflict("This approval was already decided.", code="decided")
@@ -1856,6 +1889,7 @@ class WorkflowService:
                     status="approved" if approve else "rejected",
                     decided_by=by[:200],
                     decided_via=via,
+                    decider=Decider(by, via, role, tuple(groups or ()), ids).stored(),
                     comment=(comment or None) and comment[:2000],
                     decided_at=now,
                 )
@@ -1912,7 +1946,7 @@ class WorkflowService:
         """
         async with self.db.session() as s:
             row = await s.get(m.WorkflowApproval, approval_id)
-            if row is None or row.application_id != app_id:
+            if row is None or row.application_id != app_id or row.kind != "workflow":
                 raise NotFound("Unknown approval.", code="unknown_approval")
             if row.status != "pending":
                 raise Conflict("This approval was already decided.", code="decided")

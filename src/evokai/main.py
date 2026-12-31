@@ -104,6 +104,7 @@ async def _housekeeping(svc: Services) -> None:
             await svc.store.pending.purge()
             await svc.store.door.purge()
             await svc.guard.totals.purge()
+            await svc.approvals.sweep()
             # A revocation matters only while a token minted before it could still be alive.
             horizon = svc.settings.session_token_max_ttl + 300
             await purge_revocations(svc.store, utcnow() - timedelta(seconds=horizon))

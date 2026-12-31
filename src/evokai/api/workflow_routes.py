@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from evokai import audit, renames
+from evokai.api.call_approvals import by_api, by_console, call_view, console_ids
 from evokai.api.deps import admin_app, server_app, services
 from evokai.api.renaming import ResourcePatch, apply
 from evokai.connectors.catalog import is_mailbox
@@ -29,6 +30,7 @@ from evokai.core.errors import BadRequest, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.kinds import APPLICATION
+from evokai.guard.approvers import Decider as GuardDecider
 from evokai.identity.models import AppPrincipal
 from evokai.observability.tracing import CONTENT_CHARS, content_mode
 from evokai.privacy import subject_key
@@ -92,6 +94,11 @@ class Decider(BaseModel):
     """How they appear in the record (a name or the application's own id)."""
     groups: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=50)
     """Their groups or roles: approval steps that name groups need one of them."""
+    subject: str | None = Field(default=None, max_length=200)
+    """The application's own id of the person (their ``subject``). Needed for a tool call that a
+    rule sends to a manager: nobody approves their own request."""
+    email: str | None = Field(default=None, max_length=320)
+    """Their e-mail address, compared (as a keyed hash) with the one of the person who asked."""
 
 
 class ServerDecisionBody(DecisionBody):
@@ -193,7 +200,12 @@ def run_view(
 
 
 def approval_view(
-    svc: Services, app: m.Application, a: m.WorkflowApproval, *, console: bool
+    svc: Services,
+    app: m.Application,
+    a: m.WorkflowApproval,
+    *,
+    console: bool,
+    role: str | None = None,
 ) -> dict[str, Any]:
     """An approval as the queue shows it.
 
@@ -223,6 +235,7 @@ def approval_view(
             else None
         ),
         **_corrected(a),
+        **call_view(svc, a, role=role, console=console),
         **_who(svc, app, a.subject, console),
     }
 
@@ -610,7 +623,54 @@ async def list_approvals(
     rows = await svc.store.workflows.approvals(
         app.id, status=None if status == "all" else status, workflow=workflow
     )
-    return {"items": [approval_view(svc, app, x, console=a.console) for x in rows]}
+    return {"items": [approval_view(svc, app, x, console=a.console, role=a.role) for x in rows]}
+
+
+async def _call(svc: Services, app: m.Application, approval_id: str) -> bool:
+    """Whether an approval is a tool call's, not a workflow's.
+
+    Returns:
+        True for a tool call.
+    """
+    x = await svc.store.workflows.approval(app.id, approval_id)
+    return x is not None and x.kind == "tool"
+
+
+async def _decided_call(
+    svc: Services,
+    a: AppPrincipal,
+    request: Request,
+    approval_id: str,
+    body: DecisionBody,
+    by: GuardDecider,
+) -> m.WorkflowApproval:
+    """Decide a tool call for a person, audited.
+
+    Returns:
+        The approval.
+
+    Raises:
+        BadRequest: Values to correct (``not_editable``).
+    """
+    if body.values is not None:
+        raise BadRequest(
+            "A tool call runs as it was asked: nothing to correct.", code="not_editable"
+        )
+    x = await svc.approvals.decide(
+        a.application_id,
+        approval_id,
+        approve=body.decision == "approve",
+        comment=body.comment,
+        by=by,
+    )
+    await audit.record(
+        request,
+        a,
+        "call.approval.decide",
+        target=f"{x.workflow_name}/{x.tool}/{x.id}",
+        after={"decision": x.status, "comment": bool(x.comment), "via": by.via},
+    )
+    return x
 
 
 @admin.post("/approvals/{approval_id}")
@@ -619,12 +679,18 @@ async def decide(
 ) -> dict[str, Any]:
     """Approve or reject in the console; the run goes on.
 
-    The approval step names the console roles that may decide.
+    The approval step names the console roles that may decide. For a tool call that a rule sent to
+    a manager the rule does, and only a person signed in with single sign-on, who is not the one
+    who asked, decides.
 
     Returns:
         The decided approval.
     """
     app = await _app(svc, a)
+    if await _call(svc, app, approval_id):
+        by = await by_console(svc, a, request)
+        x = await _decided_call(svc, a, request, approval_id, body, by)
+        return approval_view(svc, app, x, console=a.console, role=a.role)
     x = await svc.workflows.decide(
         app.id,
         approval_id,
@@ -634,6 +700,7 @@ async def decide(
         via="console",
         role=a.role,
         values=body.values,
+        ids=(await console_ids(svc, a))[1],
     )
     await audit.record(
         request,
@@ -972,12 +1039,17 @@ async def server_decide(
 ) -> dict[str, Any]:
     """Approve or reject for one of the application's users; the run goes on.
 
-    The application vouches for the user's groups.
+    The application vouches for the user's groups. For a tool call that a rule sent to a manager it
+    also says who the user is (``by.subject``): the person who asked never decides.
 
     Returns:
         The decided approval.
     """
     app = await _app(svc, a)
+    if await _call(svc, app, approval_id):
+        who = by_api(svc, body.by.name, body.by.groups, body.by.subject, body.by.email)
+        x = await _decided_call(svc, a, request, approval_id, body, who)
+        return approval_view(svc, app, x, console=a.console)
     x = await svc.workflows.decide(
         app.id,
         approval_id,
@@ -987,6 +1059,7 @@ async def server_decide(
         via="api",
         groups=body.by.groups,
         values=body.values,
+        ids=svc.approvals.identities.of(body.by.subject, body.by.email),
     )
     await audit.record(
         request,

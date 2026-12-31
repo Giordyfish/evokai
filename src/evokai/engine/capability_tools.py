@@ -42,6 +42,7 @@ from evokai.engine.tools import (
     blocked_text,
     confirm_reason,
 )
+from evokai.sessions.approvals import ELSEWHERE, gate
 
 OWN_TOOLS = frozenset({"run_code", "delegate_task"})
 """Tools of Evokai's own capabilities (Code Mode, subagents): they keep their own spans."""
@@ -156,6 +157,9 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
             elif asked is not None and asked.refused:
                 ts.set(outcome="blocked", rule=asked.rule)
                 out = guard.refused(name, asked)
+            elif asked is not None and asked.manager and st.approvals is None:
+                ts.set(outcome="blocked", rule=asked.rule)
+                out = ELSEWHERE
             elif shared and writes(tool.tool_def) and approved and st.confirm is None:
                 # A write through a shared account is confirmed by the person, never by a
                 # capability (approval_reviewer).
@@ -182,6 +186,9 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                         "why": confirm_reason(guard, name, asked, st.locale),
                     })
                     raise ApprovalRequired()
+            elif approved and (held := await gate(st, name, args, cid, asked)) is not None:
+                ts.set(outcome="approval", rule=asked.rule if asked else "approval")
+                out = held
             else:
                 await guard.sent(cid)
                 if st.emit is not None:
@@ -195,6 +202,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                         st.wrote.add(cid)
                     if st.emit is not None:
                         st.emit({"type": "tool", "name": name, "status": "done" if ok else "error"})
+                    if ok and st.approvals is not None:
+                        await st.approvals.ended(cid, True)
                 if isinstance(out, str):
                     out = clip(await guard.tool_result(name, out), st.settings.tool_result_chars)
                 ts.set(outcome="ok")

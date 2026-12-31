@@ -303,6 +303,20 @@ async def drop(store: Store, who: Who, session_id: str, thread_id: str, plan: Pl
             )
             .values(status="rewritten")
         )
+        if plan.turn_ids:
+            # A call the replaced answer sent to a manager is no longer asked.
+            ap = m.WorkflowApproval
+            await s.execute(
+                sa
+                .update(ap)
+                .where(
+                    ap.session_id == session_id,
+                    ap.turn_id.in_(plan.turn_ids),
+                    ap.status.in_(("pending", "approved")),
+                    ap.outcome.is_(None),
+                )
+                .values(status="cancelled", call_encrypted=None)
+            )
         await s.execute(
             sa.delete(cs).where(
                 cs.session_id == session_id,

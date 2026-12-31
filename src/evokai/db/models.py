@@ -1395,7 +1395,12 @@ class WorkflowStep(Base):
 
 
 class WorkflowApproval(Base):
-    """A decision a person owes a run: the question, what will happen, who may decide."""
+    """A decision a person owes: the question, what will happen, who may decide.
+
+    ``kind`` says to whom: a run's approval step (``workflow``), or a tool call of a conversation
+    that a rule sent to a manager (``tool``, ``evokai.sessions.approvals``), whose ``run_id`` is
+    empty and whose ``workflow_name`` is the agent.
+    """
 
     __tablename__ = "evokai_workflow_approvals"
     id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
@@ -1428,6 +1433,26 @@ class WorkflowApproval(Base):
     changes: Mapped[list[Any] | None] = mapped_column(sa.JSON)
     """``[{field, before, after}]``, the top-level fields the approver changed."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    kind: Mapped[str] = mapped_column(sa.String(16), default="workflow", server_default="workflow")
+    session_id: Mapped[str | None] = mapped_column(ID, index=True)
+    """``tool``: the conversation that asked."""
+    turn_id: Mapped[str | None] = mapped_column(ID)
+    tool: Mapped[str | None] = mapped_column(sa.String(200))
+    call_encrypted: Mapped[str | None] = mapped_column(sa.Text)
+    """The call exactly as it was asked and will run; emptied once it can no longer run."""
+    call_digest: Mapped[str | None] = mapped_column(sa.String(64))
+    requester: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """Who asked, as keyed hashes (``evokai.guard.approvers.Identities``) and where."""
+    decider: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """The role and the groups whoever decided had, and who they are as keyed hashes."""
+    run_until: Mapped[datetime | None] = mapped_column(TS)
+    outcome: Mapped[str | None] = mapped_column(sa.String(16))
+    """An approved call's: ``running``, ``done``, ``failed``, ``expired`` or ``unknown``."""
+    ran_at: Mapped[datetime | None] = mapped_column(TS)
+    asked_at: Mapped[datetime | None] = mapped_column(TS)
+    """When the managers were told on Slack or Teams."""
+    told_at: Mapped[datetime | None] = mapped_column(TS)
+    """When the person was told the decision on Slack or Teams."""
     __table_args__ = (
         sa.Index("ix_evokai_workflow_approvals_queue", "application_id", "status", "created_at"),
     )

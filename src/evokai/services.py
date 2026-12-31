@@ -77,6 +77,8 @@ class Services:
     """Isolated code execution (``evokai.sandbox.tool.CodeService``)."""
     connections: Any = None
     """Per-user OAuth connections (``evokai.connections.service.ConnectionService``)."""
+    approvals: Any = None
+    """Tool calls that wait for a manager (``evokai.sessions.approvals.CallApprovals``)."""
     channels: Any = None
     """E-mail, Teams and Slack (``evokai.channels.service.ChannelService``)."""
     gateway: Any = None
@@ -234,8 +236,10 @@ def build_services(
     )
     mcp.connections = built.connections
     from evokai.channels.service import ChannelService
+    from evokai.sessions.approvals import CallApprovals
 
     built.channels = ChannelService(built)
+    built.approvals = engine.approvals = CallApprovals(built)
     from evokai.gateway.service import GatewayService
 
     built.gateway = GatewayService(built)

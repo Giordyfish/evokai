@@ -96,6 +96,10 @@ class TokenRequest(BaseModel):
     """The subject's groups or roles (``finance``, ``role:agent``...), as the application knows
     them. Knowledge documents that carry access groups are found only by sessions with one of
     them; documents without access groups are found by everyone. Signed into the token."""
+    email: str | None = Field(default=None, max_length=320)
+    """The person's e-mail address, for calls that a rule sends to a manager
+    (``docs/security.md``): Evokai compares it with whoever decides, so that nobody approves their
+    own request. Only a keyed hash of it is signed into the token, and nothing else uses it."""
     ttlSeconds: int | None = Field(default=None, ge=30)
     forwardCredential: str | None = Field(default=None, max_length=8_000)
     """The end user's credential for forward_user MCP servers.
@@ -281,6 +285,9 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         claims["sps"] = body.speech.stt
     if body.forwardCredential:
         claims["crd"] = True
+    known = svc.approvals.identities
+    if person := known.of(body.email) | known.of_credential(body.forwardCredential):
+        claims["per"] = sorted(person)
     if body.groups:
         claims["grp"] = sorted(set(body.groups))
     token, exp, jti = svc.keyring.mint(claims, body.ttlSeconds)
