@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import ask, command, data, profile, service
+from evokai.desktop import ask, command, data, elsewhere, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.force import Question
@@ -130,6 +130,9 @@ async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
     monkeypatch.setattr(profile, "_computers", lambda: "en")
     monkeypatch.setattr(profile, "_chosen", [])
     monkeypatch.setattr(pii_files, "fetch", _never)
+    # The settings and the processes of the computer the tests run on are not looked at.
+    monkeypatch.setattr(elsewhere, "LINUX", tmp_path / "none" / "managed-settings.json")
+    monkeypatch.setattr(elsewhere, "MAC", tmp_path / "none")
     (claude / "settings.json").write_text('{"model": "opus"}')
     settings = apply_state(profile.settings(home, PORT)).settings
     sent: list[httpx.Request] = []

@@ -122,7 +122,8 @@ async def test_cancel(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_the_message_shows_how_it_ended(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, answer: str | None, how: str
 ) -> None:
-    monkeypatch.setattr(force, "WAIT_SECONDS", 0.3)
+    if answer is None:
+        service.of(desk.app).asking.seconds = 0.2
     await hiding(desk)
     _window(desk, monkeypatch, *([{"answer": answer}] if answer else []))
     text = f"write to {EMAIL}"

@@ -26,7 +26,7 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import profile, system
+from evokai.desktop import elsewhere, profile, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
@@ -51,6 +51,8 @@ log = logging.getLogger("evokai.desktop")
 
 SLUG = "desktop"
 SETTING = "desktop"
+ELSEWHERE = "claude_elsewhere"
+"""Kept with the port: True while a setting sends Claude Desktop elsewhere, then when it ended."""
 Choice = Literal["protect", "pass", "block"]
 Hide = Literal["off", "basic", "light", "strong"]
 CHATS = (
@@ -355,8 +357,53 @@ class Desktop:
                 for t in self.tools.values()
                 if self._choice(state, t.id) == "protect" and t.state() == "connected"
             ]
-            + [t for t in CHATS if chats and self._choice(state, t) == "protect"],
+            + [
+                t
+                for t in CHATS
+                if chats and self._choice(state, t) == "protect" and not await self._away(t)
+            ],
         }
+
+    async def _away(self, tool: str) -> bool:
+        """Whether nobody protects an app: neither this Evokai nor the company's.
+
+        Returns:
+            True when it is so.
+        """
+        found = await self._bypass(tool)
+        return found is not None and found["why"] != "company"
+
+    async def _bypass(self, tool: str) -> dict[str, str] | None:
+        """Why an app's messages do not come here although its chats are read, if so.
+
+        That a setting sent it elsewhere is remembered: once it is taken away, an app still open
+        since before keeps following it.
+
+        Returns:
+            What the page says (:meth:`elsewhere.Bypass.view`), or None.
+        """
+        if tool != "claude":
+            return None
+        engine = self.chats.engine if self.chats is not None else None
+        found = await asyncio.to_thread(
+            elsewhere.claude,
+            port=engine.port if engine is not None else 0,
+            company=self.company.host,
+        )
+        known = profile.read(self.home).get(ELSEWHERE)
+        if found is not None:
+            if known is not True:
+                profile.write(self.home, **{ELSEWHERE: True})
+            return found.view()
+        if known is None:
+            return None
+        if known is True:
+            known = await asyncio.to_thread(elsewhere.changed)
+            profile.write(self.home, **{ELSEWHERE: known})
+        if await asyncio.to_thread(elsewhere.opened_before, known):
+            return elsewhere.Bypass("restart").view()
+        profile.write(self.home, **{ELSEWHERE: None})
+        return None
 
     # The chats
 
@@ -392,6 +439,7 @@ class Desktop:
             version = self.chats.serve(read)
             url = f"{self.base}{system.PATH_MARK}?v={version}"
             await asyncio.to_thread(network.set, url)
+            await self._bypass("claude")  # what holds now is remembered
         except system.NotPossible as e:
             self.chats_problem, self.chats_detail = e.code, str(e)
         except OSError as e:
@@ -887,7 +935,13 @@ class Desktop:
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "tools": [
-                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)} for t in CHATS
+                    {
+                        "id": t,
+                        "name": NAMES[t],
+                        "choice": self._choice(state, t),
+                        "bypass": await self._bypass(t),
+                    }
+                    for t in CHATS
                 ],
             },
             "hide": await self.hidden(),

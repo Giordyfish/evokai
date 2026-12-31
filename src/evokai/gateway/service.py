@@ -49,6 +49,7 @@ from evokai.gateway.checks import (
     Block,
 )
 from evokai.gateway.marks import Touched
+from evokai.gateway.owed import Owed
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.relay import (
     KEY_HEADER,
@@ -197,7 +198,7 @@ class GatewayService:
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
-        self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
+        self._owed = Owed(OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
         self._waiting: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
@@ -542,9 +543,13 @@ class GatewayService:
             self._owed.pop(mine)
 
         def owe(text: str) -> None:
-            self._owed.set(mine, text)
+            self._owed.set(mine, text, found.tool)
 
         return masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
+
+    def notice_shown(self, person: GatewayPerson, notice: str) -> None:
+        """A notice owed was carried by an answer that came by another way (a WebSocket)."""
+        self._owed.shown(person.key_id, notice)
 
     async def openai_models(self, request: Request) -> Response:
         """Codex's list of models, from the upstream its login goes to (no content, no record).

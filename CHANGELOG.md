@@ -43,6 +43,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evokai Desktop did not start again after the system's language changed.
 - A message edited in Claude or ChatGPT keeps what you added on the mark's line, and loses the mark wherever it is.
 - The mark in the answer of a subagent no longer reaches the model.
+- **ChatGPT's answers show the Evokai mark, and the hidden values, in every way the site is known to send them**: over its
+  WebSocket, in an answer taken up again, in a message replaced or cut and rewritten, and on the page of visitors without an
+  account. A mark that could not be shown is kept for the next answer, and the log names the shape that was not understood,
+  never its text. Built from the site's public code and a recording without an account, not with a real account. See
+  [Chats and editors](docs/desktop.md#chats-and-editors).
+- **Evokai Desktop says when Claude Desktop does not come through it**: an administrator's proxy setting
+  (`egressProxyPacUrl`, `egressProxyUrl`) makes the app ignore the computer's proxy, and *Protection* called it protected
+  all the same. It now says what to do, on Linux, macOS and Windows, and does not count the app.
 
 ## [0.23.0] - 2026-12-30
 

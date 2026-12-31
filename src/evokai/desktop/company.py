@@ -318,6 +318,15 @@ class Company:
             "refuses": {t: why for t in TOOLS if (why := _refused(said, own, t))},
         }
 
+    @property
+    def host(self) -> str:
+        """The host of the company's server: the one joined, or the one this computer names.
+
+        Returns:
+            It, or an empty text.
+        """
+        return urlsplit(self._link()[0] or managed.server()).hostname or ""
+
     def wants_strong(self) -> bool:
         """Whether a rule asks for the local model.
 
