@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -18,6 +19,7 @@ from typing import Any
 
 import httpx
 from fastapi import Request
+from pydantic_ai.exceptions import ModelConnectionError, ModelHTTPError
 from starlette.responses import Response
 
 from evokai import protection
@@ -29,14 +31,18 @@ from evokai.gateway import (
     actions,
     chat_formats,
     checks,
+    ending,
     force,
     gemini,
     instructions,
     levels,
     marks,
     masking,
+    model_rules,
+    profiles,
     rules,
     supervisor,
+    targets,
     tools,
     typed,
 )
@@ -65,7 +71,9 @@ from evokai.gateway.stages import STAGES
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 from evokai.llm.catalog import bare
+from evokai.llm.errors import is_capacity_error
 from evokai.llm.prices import call_cost_micro_usd
+from evokai.llm.rest import refuses_key
 
 log = logging.getLogger("evokai.gateway")
 
@@ -186,6 +194,8 @@ class GatewayService:
         self.judge: Callable[[str, str, str, str], Awaitable[str]] | None = None
         """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
         Desktop)."""
+        self.running = ending.Running(getattr(svc, "bus", None))
+        """The answers being streamed, which end with the key they were asked with."""
         self.choices = force.Choices(svc)
         """What people chose for the values that stopped a message of theirs."""
         self.asker: Callable[[force.Question], Awaitable[force.Reply]] | None = None
@@ -198,6 +208,9 @@ class GatewayService:
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
+        self.blocked_servers: dict[str, frozenset[str]] = {}
+        """For each tool, the MCP servers its company blocks (Evokai Desktop: a server does not
+        know what a name stands for on each computer)."""
         self._owed = Owed(OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
@@ -359,7 +372,15 @@ class GatewayService:
             model = str(parsed.get("model") or "")
         count = path.endswith(("/count_tokens", ":countTokens"))
         found = await self._controls(
-            gw, person, provider, model, parsed, count=count, kind=kind, surface=surface
+            gw,
+            person,
+            provider,
+            model,
+            parsed,
+            count=count,
+            kind=kind,
+            surface=surface,
+            movable=not targets.of_subscription(kind, request.headers, request.query_params),
         )
         if found.waiting and not count:
             await self._settle(gw, person, found)
@@ -420,12 +441,20 @@ class GatewayService:
         base = upstream or self.upstreams[provider]
         query = request.url.query
         url = f"{base}{path}" + (f"?{query}" if query else "")
-        req = build_request(self.client, url, request.headers.raw, body)
-        if restore is not None:
-            # The answer is read to put the values back: no encoding it could not read.
-            req.headers["accept-encoding"] = "identity"
+        plain = restore is not None
+        """The answer is read to put the values back: no encoding it could not read."""
         try:
-            answer = await self.client.send(req, stream=True)
+            if found.route is not None:
+                name = "the model a rule of this gateway chose"
+                answer, model = await self._elsewhere(
+                    gw, found.route, request, kind, path, body, plain
+                )
+            else:
+                name = PROVIDER_NAMES[provider]
+                req = build_request(self.client, url, request.headers.raw, body)
+                if plain:
+                    req.headers["accept-encoding"] = "identity"
+                answer = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
@@ -435,8 +464,7 @@ class GatewayService:
             return error(
                 504 if isinstance(e, httpx.TimeoutException) else 502,
                 "api",
-                f"Evokai gateway: {PROVIDER_NAMES[provider]} could not be reached "
-                f"({type(e).__name__}). Try again.",
+                f"Evokai gateway: {name} could not be reached ({type(e).__name__}). Try again.",
             )
         first_byte = elapsed_ms(t0)
         usage = Usage(
@@ -476,7 +504,73 @@ class GatewayService:
                 surface=surface,
             )
 
-        return Relay(answer, usage, done, transform)
+        hold = functools.partial(self.running.hold, person.key_id)
+        return Relay(answer, usage, done, transform, hold)
+
+    async def _elsewhere(
+        self,
+        gw: m.Application,
+        rule: model_rules.ModelRule,
+        request: Request,
+        kind: str,
+        path: str,
+        body: bytes,
+        plain: bool,
+    ) -> tuple[httpx.Response, str]:
+        """Send a request to the first model of a rule that answers, with the deployment's key.
+
+        A model that is throttled or failing rests like in an application's turns
+        (``evokai.llm.rest``), and the next one of the rule is asked.
+
+        Args:
+            gw: The gateway.
+            rule: The rule that sends it.
+            request: The tool's request.
+            kind: Its format.
+            path: The path the tool called.
+            body: What to send, already checked and masked.
+            plain: The answer will be read: no encoding.
+
+        Returns:
+            The answer and the model that gives it (the last one's, when all of them fail). When
+            the last cannot be reached its error is raised: the request goes nowhere else.
+        """
+        failed: httpx.HTTPError = httpx.ConnectError("no model of the rule can answer")
+        rest = self.svc.engine.model_rest
+        left = {}
+        for model in rule.to:
+            with contextlib.suppress(targets.Unusable):
+                left[model] = targets.find(self.svc, gw, model, kind)
+        while left:
+            model = await rest.choose(list(left))
+            target = left.pop(model)
+            req = build_request(
+                self.client,
+                target.url(kind, path, request.url.query),
+                await target.headers(kind, request.headers.raw),
+                target.body(kind, body),
+            )
+            if plain:
+                req.headers["accept-encoding"] = "identity"
+            try:
+                answer = await self.client.send(req, stream=True)
+            except httpx.HTTPError as e:
+                log.warning(
+                    "gateway_target_unreachable",
+                    extra={"model": model, "error_type": type(e).__name__},
+                )
+                await rest.failed(model, ModelConnectionError(model, type(e).__name__))
+                failed = e
+                continue
+            if answer.status_code < 400:
+                await rest.answered(model)
+                return answer, model
+            error = ModelHTTPError(answer.status_code, model, None, headers=dict(answer.headers))
+            await rest.failed(model, error)
+            if not left or not (is_capacity_error(error) or refuses_key(error)):
+                return answer, model
+            await answer.aclose()
+        raise failed
 
     async def masked(
         self, kind: str, body: dict[str, Any], found: checks.Checked, *, tell: bool = True
@@ -651,6 +745,8 @@ class GatewayService:
         check_model: bool = True,
         kind: str | None = None,
         surface: str | None = None,
+        movable: bool = False,
+        blind: bool = False,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -672,6 +768,10 @@ class GatewayService:
             kind: The format the request can be changed in (default: the door's); empty: none, and
                 the masked controls refuse as in ``refuse``.
             surface: Where the request comes from through the proxy.
+            movable: Whether a rule may send it to another model: it came to this server's own
+                address, with no sign-in that belongs to its provider.
+            blind: The caller met something in it that nobody can read (a format it does not
+                know, a picture).
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -737,8 +837,8 @@ class GatewayService:
                 ),
                 tool=tool,
             )
-        if check_model and not checks.model_allowed(model, gw.allowed_models):
-            allowed = ", ".join(str(x) for x in gw.allowed_models or [])
+        if check_model and not checks.model_allowed(model, may := profiles.models(gw, person)):
+            allowed = ", ".join(may)
             return refuse(
                 "gateway.model",
                 "model_not_allowed",
@@ -750,7 +850,14 @@ class GatewayService:
                     f"gateway. Allowed: {allowed}.",
                 ),
             )
-        verdict = self._verdict(gw, provider, model)
+        if settings.get(model_rules.SETTING):
+            form = format_of(provider) if kind is None else kind
+            stop = await self._by_rule(
+                out, gw, person, tool, model, body, text, form, movable, blind
+            )
+            if stop is not None:
+                return refuse(model_rules.CONTROL, *stop)
+        verdict = self._verdict(gw, provider, model) if out.route is None else None
         if verdict is not None and not verdict.allowed:
             reasons = "; ".join(_reason_text(r) for r in verdict.reasons)
             return refuse(
@@ -905,6 +1012,78 @@ class GatewayService:
                 )
         out.events += events
         return out
+
+    async def _by_rule(
+        self,
+        out: checks.Checked,
+        gw: m.Application,
+        person: GatewayPerson,
+        tool: str,
+        model: str,
+        body: Any,
+        text: str | None,
+        kind: str,
+        movable: bool,
+        unread: bool,
+    ) -> tuple[str, Block] | None:
+        """Read the gateway's rules on models (``evokai.gateway.model_rules``).
+
+        ``out.route`` says which rule sends the request to another model.
+
+        Returns:
+            What stops the request: the reason and the block; None when it goes on.
+        """
+        try:
+            rules_ = model_rules.of(gw.gateway)
+        except model_rules.Unreadable:
+            return "rule_not_readable", _stopped_by_rule("", "rule_not_readable")
+        view = gemini.as_messages(body) if kind == gemini.GEMINI else body
+        parts = [text] if text is not None else checks.new_parts(view, kind)
+        texts, met, cleaned = model_rules.texts_of(kind, body, parts)
+        unread = unread or met or bool(checks.unread_content(view))
+        out.changed = cleaned or out.changed
+        theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
+        asked = model_rules.Asked(model, tool, person.key_id, texts, unread, theirs)
+        look = functools.partial(
+            model_rules.look,
+            asked,
+            policy=rules.policy(self.svc.guard, gw, person, tool),
+            detector=self.svc.guard.detector,
+            known=self.svc.guard.known_secrets,
+            own=person.own(),
+        )
+        out.decided = await model_rules.decide(rules_, asked, look)
+        rule = out.decided.rule
+        if rule is None or rule.then == "pass":
+            return None
+        if rule.then == "refuse":
+            return "refused", _stopped_by_rule(rule.name, "refused")
+        if not movable:
+            if rule.subscriptions == "pass":
+                return None
+            return "not_movable", _stopped_by_rule(rule.name, "not_movable")
+        if self.first_target(gw, rule, kind) is None:
+            return "no_model", _stopped_by_rule(rule.name, "no_model")
+        out.route = rule
+        return None
+
+    def first_target(self, gw: Any, rule: model_rules.ModelRule, kind: str) -> str | None:
+        """The model a rule would send a request to.
+
+        Args:
+            gw: The gateway.
+            rule: The rule.
+            kind: The request's format.
+
+        Returns:
+            The first that can take it, or None.
+        """
+        for name in rule.to:
+            try:
+                return targets.find(self.svc, gw, name, kind).model
+            except targets.Unusable as e:
+                log.info("gateway_target_unusable", extra={"model": name, "reason": e.reason})
+        return None
 
     async def marks(
         self, gw: m.Application, person: GatewayPerson, text: str, *, shown: bool
@@ -1325,6 +1504,7 @@ class GatewayService:
             say=say,
             known=self.svc.guard.known_secrets,
             supervised=chosen is not None,
+            servers=self.blocked_servers.get(tools.tool_of(provider, surface), frozenset()),
         )
         if chosen is not None and out.watch is not None:
             supervisor.Supervisor(
@@ -1526,6 +1706,27 @@ class GatewayService:
             )
         except Exception as e:
             log.warning("gateway_not_recorded", extra={"error_type": type(e).__name__})
+
+
+_BY_RULE = {
+    "refused": "a rule of this gateway stops requests like this one",
+    "not_movable": "a rule of this gateway sends requests like this one to another model, which "
+    "a sign-in with a subscription does not allow (an API key does)",
+    "no_model": "a rule of this gateway sends requests like this one to another model, which "
+    "cannot answer now. It was sent nowhere else",
+    "rule_not_readable": "a rule of this gateway cannot be read by this version of Evokai",
+}
+
+
+def _stopped_by_rule(name: str, why: str) -> Block:
+    """The refusal of a rule on models.
+
+    Returns:
+        The block.
+    """
+    rule = f" (rule: {name})" if name else ""
+    said = f"Evokai gateway: {_BY_RULE[why]}{rule}. Ask your administrator."
+    return Block(model_rules.CONTROL, 400, "invalid_request", said)
 
 
 CATALOGUE = {GOOGLE: "google-gla"}

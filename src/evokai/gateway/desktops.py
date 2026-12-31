@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import ai_services, force, rules
+from evokai.gateway import ai_services, force, model_rules, profiles, rules, skills
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -173,8 +173,11 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         company, group, person, contact, locale, every (seconds), wait (seconds a request may
         wait for a change), desktop (what the company decides there), updates (``person`` or
         ``company``: who decides the program's version), system and gateway (their
-        policies), settings, models, own (the person's rules), and revision (which rules these
-        are).
+        policies), settings, models, own (the person's rules, their profiles' included), mcp
+        (the decisions about the tools' MCP servers, while the gateway lists them), skills
+        (the company's for this person, when there are some), model_rules (those that may
+        concern this person, as a computer applies them), and
+        revision (which rules these are).
     """
     settings = gw.gateway or {}
     sp = policies.system()
@@ -215,9 +218,22 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
             )
             if settings.get(k)
         },
-        "models": gw.allowed_models or [],
-        "own": rules.of_person(person.rules).stored(),
+        "models": profiles.models(gw, person),
+        "own": rules.own(settings, person).for_computer(),
     }
+    if (servers := profiles.servers(settings, person)).inventory:
+        said["mcp"] = servers.model_dump()
+    offered = skills.of(settings)
+    if mine := offered.for_person(settings, person):
+        said["skills"] = {
+            "install": offered.install,
+            "items": [
+                {"name": n, **s.model_dump(include={"version", "description", "sha256"})}
+                for n, s in mine.items()
+            ],
+        }
+    if on_models := model_rules.for_computer(settings, person):
+        said[model_rules.SETTING] = on_models
     whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
     return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
 
@@ -299,6 +315,8 @@ class Desktops:
             old = list((await s.execute(q.offset(MAX_COMPUTERS))).scalars())
             if old:
                 await s.execute(sa.delete(c).where(c.id.in_(old)))
+                servers = m.DesktopMcpServer
+                await s.execute(sa.delete(servers).where(servers.computer_id.in_(old)))
 
     async def code(self, shared: Any, key_id: str, challenge: str) -> str:
         """A code for the computer whose person has just signed in: one use, two minutes.
@@ -372,9 +390,7 @@ class Desktops:
                 if login is not None and secret_matches(parsed[1], login.secret_hash):
                     row = await s.get(k, login.key_id)
                     if row is not None and row.revoked_at is None and row.kind == GATEWAY_KIND:
-                        return GatewayPerson(
-                            row.application_id, row.id, row.label, row.email, row.rules
-                        )
+                        return GatewayPerson.of(row)
         raise Unauthorized("Invalid key.", code="key")
 
     async def forget(self, presented: str) -> None:
@@ -390,6 +406,10 @@ class Desktops:
         c = m.DesktopComputer
         async with self.db.session() as s:
             await s.execute(sa.delete(c).where(c.id == computer, c.key_id == person.key_id))
+            v = m.DesktopMcpServer
+            await s.execute(
+                sa.delete(v).where(v.computer_id == computer, v.key_id == person.key_id)
+            )
 
     async def of(self, gateway_id: str) -> dict[str, list[dict[str, Any]]]:
         """A gateway's computers, by the person's key.

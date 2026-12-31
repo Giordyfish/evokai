@@ -41,7 +41,7 @@ from evokai.db import models as m
 from evokai.gateway import checks, force
 from evokai.gateway.desktops import company
 from evokai.gateway.tools import NAMES
-from evokai.identity import sso
+from evokai.identity import directory, provisioning, sso
 from evokai.identity.models import GatewayPerson
 
 if TYPE_CHECKING:
@@ -422,7 +422,8 @@ class Pages:
             The way on, signed in.
 
         Raises:
-            SsoError: The e-mail is not vouched for, or not exactly one gateway key has it.
+            SsoError: The e-mail is not vouched for, not exactly one gateway key has it, or the
+                key is of another person of the company's directory than who signed in.
         """
         email = sso.verified_email(cfg, claims)
         keys = await self.svc.store.applications.gateway_keys_by_email(email)
@@ -431,7 +432,16 @@ class Pages:
         found = await self._person(keys[0].id) if keys else None
         if found is None:
             raise sso.SsoError("unknown_person")
-        person = found[0]
+        person, key = found[0], keys[0]
+        row = await provisioning.admit(self.svc, claims, console=False)
+        if row is not None and not provisioning.same_person(row, key, claims):
+            raise sso.SsoError("unknown_person")
+        if row is not None and key.directory_id is None:
+            await self.svc.store.directory.link_key(key.id, row.id)
+            key.directory_id = row.id
+        await directory.signed_in(self.svc, cfg, claims, key, found[1])
+        if row is not None:  # after: what the directory provisions counts over the sign-in's
+            await provisioning.share_groups(self.svc, user_ids=[row.id])
         response = RedirectResponse(self._next(goto), 303)
         self._sign(request, response, person.key_id, email)
         await audit.record(
@@ -1172,6 +1182,8 @@ _REASONS = frozenset({
         "several_people",
         "email_unverified",
         "not_allowed",
+        "not_in_directory",
+        "left",
         "mfa_required",
         "state",
         "provider",

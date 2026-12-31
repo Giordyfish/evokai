@@ -21,6 +21,7 @@ from evokai.data_door import oauth
 from evokai.db import models as m
 from evokai.mcp.client import McpClient
 from tests.conftest import Env
+from tests.some import some
 from tests.test_console_sso import CONFIG, FakeIdp, idp
 from tests.test_data_door import (
     GW,
@@ -35,6 +36,7 @@ from tests.test_data_door import (
     request_id,
     serving,
 )
+from tests.test_scim import ADA, BOB, Directory
 
 __all__ = ["idp"]
 CLAUDE = "https://claude.ai/api/mcp/auth_callback"
@@ -601,6 +603,36 @@ async def test_the_work_account_signs_the_person_in_and_not_in_the_console(
         r = await _sso(shop, idp, claims)
         assert f"error={code}" in r.headers["location"], claims
         assert (await c.get("/agent/data")).status_code == 303
+
+
+async def test_an_email_nobody_verified_gives_nobody_anothers_key(shop: Shop, idp: FakeIdp) -> None:
+    c = shop.env.client
+    config = {**CONFIG, "unverified_email": True}
+    r = await c.put("/agent/v1/console/sso/config", json=config, headers=OP)
+    assert r.status_code == 200, r.text
+    d = Directory(shop.env, "")
+    d.op = OP
+    await d.connect()
+    ada, bob = await d.user(ADA, externalId="s-ada"), await d.user(BOB, externalId="s-bob")
+    people, apps = f"{GW}/{shop.gw}/people", shop.env.svc.store.applications
+    r = await c.patch(f"{people}/{shop.key_id}", json={"email": ADA}, headers=OP)
+    assert r.status_code == 200, r.text
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"]
+    # Bob writes Ada's address in his account.
+    said = {"sub": "s-bob", "email": ADA}
+    r = await _sso(shop, idp, said)
+    assert "error=unknown_person" in r.headers["location"]
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"]
+    r = await _sso(shop, idp, {"sub": "s-ada", "email": ADA})
+    assert r.headers["location"] == "/agent/data"
+    # A key nobody has: only of who has its address.
+    async with shop.env.svc.store.db.session() as s:
+        key = m.ApiKey
+        await s.execute(sa.update(key).where(key.id == shop.key_id).values(directory_id=None))
+    assert "error=unknown_person" in (await _sso(shop, idp, said)).headers["location"]
+    assert some(await apps.key(shop.key_id)).directory_id is None
+    await _sso(shop, idp, {"sub": "s-ada", "email": ADA})
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"] != bob["id"]
 
 
 async def test_where_people_have_an_account_a_copied_key_does_not_sign_in(

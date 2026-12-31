@@ -29,11 +29,13 @@ from evokai.api import (
     assistant_routes,
     capability_routes,
     channel_routes,
+    company_skills_routes,
     compliance_routes,
     connection_routes,
     console_routes,
     cost_routes,
     data_door_routes,
+    directory_routes,
     environment_routes,
     eval_routes,
     file_routes,
@@ -41,17 +43,22 @@ from evokai.api import (
     gateway_routes,
     grants_routes,
     knowledge_routes,
+    made_keys_routes,
+    model_rules_routes,
     module_routes,
     openai_routes,
+    person_routes,
     policy_routes,
     preferences_routes,
     privacy_routes,
+    profiles_routes,
     provider_routes,
     proxy_admin_routes,
     proxy_routes,
     quality_routes,
     redteam_routes,
     run_routes,
+    scim_routes,
     search_routes,
     security_routes,
     server_routes,
@@ -410,11 +417,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         connection_routes.router,
         channel_routes.public,
         channel_routes.admin,
+        person_routes.router,
     ):
         root.include_router(r, dependencies=apps)
     for r in (
         gateway_admin_routes.router,
         gateway_admin_routes.one,
+        company_skills_routes.router,
+        model_rules_routes.router,
+        profiles_routes.router,
         data_door_routes.router,
         gateway_routes.router,
         proxy_routes.router,
@@ -436,11 +447,16 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         ai_use_routes.router,
         privacy_routes.router,
         sso_routes.router,
+        person_routes.users,
+        made_keys_routes.router,
         preferences_routes.router,
         search_routes.router,
         updates_routes.router,
     ):
         root.include_router(r)
+    if not settings.desktop:  # a company's directory provisions a server, never one computer
+        root.include_router(directory_routes.router)
+        root.include_router(scim_routes.router)
     if settings.desktop:
         from evokai.api import desktop_routes
 

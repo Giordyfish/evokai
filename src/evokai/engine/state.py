@@ -122,7 +122,7 @@ class RunState:
     health: Any = None
     """The process's model health (``evokai.llm.health.ModelHealth``)."""
     rest: Any = None
-    """The models resting after capacity errors (``evokai.llm.health.ModelRest``)."""
+    """The models resting after capacity errors (``evokai.llm.rest.ModelRest``)."""
     tried: set[str] = field(default_factory=set)
     """The models of the chain this step already tried."""
     operation: str = "stream"

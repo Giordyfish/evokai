@@ -24,6 +24,7 @@ import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
+import { DesktopSkills } from './DesktopSkills'
 import { toolName } from './GatewayRules'
 import { InheritRow } from './InheritRow'
 import { KeptWords, typeName as personalName } from './PersonalData'
@@ -175,7 +176,10 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} company={c?.name ?? null} paused={v.paused} busy={busy} put={put} />
         <OtherAis v={v} by={c?.name ?? null} put={put} />
         {c ? (
-          <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
+          <>
+            <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
+            <DesktopSkills company={c.name} />
+          </>
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}

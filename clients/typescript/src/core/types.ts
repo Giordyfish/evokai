@@ -1315,6 +1315,16 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   hides: Record<string, GatewayHides>
   /** The tools its rules let through for nobody, or not for this person: the tool, or its provider, is not allowed. */
   refuses?: Record<string, 'tool' | 'provider'>
+  /** The MCP servers of the tools here, exactly as the company is told; null when it does not ask. */
+  mcp?: DesktopMcpServer[] | null
+}
+export interface DesktopMcpServer {
+  tool: string
+  name: string
+  kind: 'local' | 'remote'
+  target: string
+  /** `cannot`: blocked, where Evokai does not change the settings. */
+  state: 'on' | 'blocked' | 'cannot'
 }
 /** Joining with the work account (`GET /v1/desktop/company/sign-in`). */
 export interface DesktopSignIn {
@@ -1329,6 +1339,10 @@ export interface DesktopLook {
   person: string
   server: string
   desktop: GatewayDesktop
+  /** Whether it asks which MCP servers the AI tools have. */
+  mcp?: boolean
+  /** Whether it installs its skills by itself. */
+  skills?: boolean
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {
@@ -1712,12 +1726,19 @@ export interface ConsoleApplication {
   /** The built-in assistant's application while the assistant is off: only its own page shows it. */
   hidden?: boolean
 }
+export type ModelRestWhy = 'throttled' | 'failing' | 'quota' | 'key' | 'slow'
 export interface ConsoleHealth {
   database: { status: 'ok' | 'down'; error: string | null; latencyMs: number; dialect: string; schema: string | null; revision: string | null; head: string | null }
   models: {
     region: string
     allow: string[]
     items: Array<{ model: string; calls: number; failures: number; p50Ms: number | null; lastOkAt: number | null; lastErrorAt: number | null; lastError: string | null }>
+    /** Models and connections left alone after failing: the chains start from the others. */
+    rest?: {
+      items: Array<{ name: string; scope: 'model' | 'connection'; why: ModelRestWhy; since: number; until: number; times: number; /** Its time is over: the next call tries it. */ trial: boolean }>
+      /** What this instance saw, the newest first. */
+      recent: Array<{ at: number; event: 'model_resting' | 'model_back'; name: string; why: ModelRestWhy }>
+    }
   }
   mcp: Array<{ application: string; applicationName: string; name: string; auth: string; status: McpStatus | null; latencyMs: number | null; checkedAt: string | null; tools: number | null; error: string | null }>
   voice: { enabled: boolean; stt: string; tts: string; smartTurn: boolean; connections: number }
@@ -1945,6 +1966,8 @@ export interface Gateway {
   /** What holds for every tool of the gateway, in the words of a rule. */
   rules?: GatewayRules
   desktop?: GatewayDesktop
+  /** Whether joined computers say which MCP servers their AI tools have. */
+  mcpServers?: boolean
   /** The controls whose stopped messages the person may send anyway, after they are asked. */
   peopleDecide?: PeopleDecide[]
   /** The AI services blocked on the computers with Evokai Desktop that join it. */
@@ -2097,6 +2120,8 @@ export interface GatewayPersonRules extends GatewayRules {
   /** 0: no cap. */
   tokens_per_day?: number
   tokens_per_month?: number
+  /** The company's skills they get besides those for everyone. */
+  skills?: string[]
 }
 /** A person of a gateway: their personal key (`evk_gw_...`), never its secret. */
 export interface GatewayPerson {
@@ -2109,6 +2134,8 @@ export interface GatewayPerson {
   lastUsedAt: string | null
   revoked: boolean
   rules?: GatewayPersonRules
+  /** The names of the profiles they have, the first one first. */
+  profiles?: string[]
   /** What their requests hide, tool by tool. */
   hides?: Record<string, GatewayHides & { blocked: boolean }>
   /** Their computers with Evokai Desktop, the last seen first. */
@@ -2122,6 +2149,50 @@ export interface GatewayPerson {
     /** It applies the rules of now; null: its version does not say. */
     current?: boolean | null
   }>
+}
+/** What holds for the people of a role or a department, over the gateway's own settings. */
+export interface GatewayProfile {
+  id: string
+  name: string
+  description: string
+  /** Groups of the company's directory (id or name) whose people get it. */
+  groups: string[]
+  /** Ids of the gateway keys of the people it is given to by hand. */
+  people: string[]
+  rules: GatewayPersonRules
+  /** The models they may use, in place of the gateway's list (empty: any; null: the gateway's). */
+  models: string[] | null
+  mcp: { new: McpDecision | null; rules: Record<string, McpDecision> } | null
+}
+export interface GatewayProfiles {
+  /** In order: where two say something about the same thing, the first one wins. */
+  items: GatewayProfile[]
+  /** False: one was written by a newer version, and its people can use no tool. */
+  readable: boolean
+  /** Who has each profile now; group: the one that gives it (null: by hand). */
+  given: Record<string, Array<{ id: string; label: string; group: string | null }>>
+}
+export type EffectiveFrom = 'person' | 'profile' | 'tool' | 'gateway' | 'system' | 'default' | 'several'
+/** One thing that applies to a person, and where it comes from. */
+export interface EffectiveRow {
+  field: string
+  value: unknown
+  from: EffectiveFrom
+  /** The profile's name, when it comes from one. */
+  name: string
+  locked: boolean
+  /** What the other levels say; nearer: it would win, and a lock or a minimum holds over it. */
+  others: Array<{ from: EffectiveFrom; name: string; value: unknown; nearer: boolean }>
+}
+/** What applies to a person of a gateway with one tool. */
+export interface PersonEffective {
+  person: { id: string; label: string }
+  tool: string
+  profiles: Array<{ id: string; name: string; group: string | null }>
+  rows: EffectiveRow[]
+  skills: Array<{ name: string; from: EffectiveFrom; profile: string }>
+  mcp: { new: EffectiveRow; rules: EffectiveRow[] } | null
+  modelRules: string[]
 }
 /** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
 export interface AiUse {
@@ -2138,6 +2209,155 @@ export interface AiUseCounts {
   hidden: number
   blocked: number
   last?: string
+}
+/** A rule on models of a gateway (`/v1/admin/gateways/{id}/model-rules`): the first that fits a request decides. */
+export interface ModelRule {
+  name: string
+  on: boolean
+  when: {
+    /** What the request holds: `personal`, `secrets`, `unread` or one type of personal data. */
+    data: string[]
+    /** Ids of gateway keys. */
+    people: string[]
+    /** Ids of the gateway's profiles. */
+    profiles: string[]
+    tools: string[]
+    models: string[]
+    over_chars: number | null
+  }
+  then: 'send' | 'refuse' | 'pass'
+  /** `provider:model`, the first that can answer. */
+  to: string[]
+  /** For `send`, when the tool is signed in with a subscription, or its requests do not come to the server. */
+  subscriptions: 'refuse' | 'pass'
+}
+export interface ModelRules {
+  items: ModelRule[]
+  /** False: one was written by a newer version, and every request is refused. */
+  readable: boolean
+  /** For each model named, the formats of the tools and what prevents it there (null: nothing). */
+  models: Record<string, Record<string, 'not_allowed' | 'protection' | 'connection' | 'format' | null>>
+  /** What a rule can look for. */
+  data: string[]
+}
+/** What would happen to a request (`POST .../model-rules/try`). */
+export interface ModelRuleTrial {
+  outcome: 'as_is' | 'sent' | 'refused'
+  model: string | null
+  control: string | null
+  message: string | null
+  rule: string | null
+  found: Record<string, number>
+  steps: Array<{ name: string; fits: boolean; missed: string }>
+  hides: boolean
+  subscriptionKept: boolean
+}
+/** The company's skills for people's coding tools (`GET /v1/admin/gateways/{id}/skills`). */
+export interface CompanySkills {
+  /** `auto`: the computers install them by themselves and tell the person. */
+  install: 'ask' | 'auto'
+  items: CompanySkill[]
+}
+export interface CompanySkill {
+  name: string
+  description: string
+  /** The version offered now. */
+  version: number
+  sha256: string
+  everyone: boolean
+  /** Whose rules name it. */
+  people: string[]
+  versions: CompanySkillVersion[]
+}
+export interface CompanySkillVersion {
+  version: number
+  sha256: string
+  note: string
+  /** What the check found and the publisher accepted. */
+  findings: CompanySkillFinding[]
+  by: string
+  at: string
+}
+export interface CompanySkillFinding {
+  path: string
+  /** `secret` is refused; the others need the owner's look. */
+  kind: 'secret' | 'injection' | 'hidden_text'
+  rules: string[]
+}
+export interface CompanySkillFile {
+  path: string
+  content: string
+}
+/** What a skill can make a computer run: programs, commands a tool runs when it opens it, permissions and hooks. */
+export interface CompanySkillRuns {
+  scripts: string[]
+  commands: string[]
+  grants: string[]
+}
+export interface CompanySkillText {
+  name: string
+  version: number
+  files: CompanySkillFile[]
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+export interface CompanySkillCheck {
+  name: string
+  description: string
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+/** The company's skills on a computer (`GET /v1/desktop/skills`). */
+export interface DesktopSkills {
+  auto: boolean
+  /** Installed or updated by the company's rule since the person last looked. */
+  news: string[]
+  /** Whether a tool here reads skills. */
+  readers: boolean
+  items: DesktopSkill[]
+}
+export interface DesktopSkill {
+  name: string
+  description: string
+  version: number
+  state: 'offered' | 'update' | 'installed' | 'declined' | 'theirs' | 'failed'
+  installed: number | null
+  tools: string[]
+  why: string
+}
+export interface DesktopSkillText {
+  name: string
+  version: number
+  sha256: string
+  files: CompanySkillFile[]
+  runs: CompanySkillRuns
+}
+/** What a gateway decides about an MCP server; `review` changes nothing on the computer. */
+export type McpDecision = 'allow' | 'review' | 'block'
+/** The MCP servers of the AI tools on people's computers (`GET /v1/admin/ai-use/mcp-servers`): names only. */
+export interface McpInUse {
+  gateways: Array<{ id: string; slug: string; name: string; mayDecide: boolean; inventory: boolean; new: McpDecision; computers: number }>
+  servers: McpServerInUse[]
+}
+export interface McpServerInUse {
+  gateway: string
+  /** What a decision is about: `remote:<host>` or `local:<program>:<name>`. */
+  key: string
+  names: string[]
+  kind: 'local' | 'remote'
+  /** The program's name, or the host. */
+  target: string
+  tools: string[]
+  people: string[]
+  computers: number
+  /** On how many computers the block holds in the tool's settings, and on how many it cannot. */
+  blocked: number
+  cannot: number
+  first: string
+  last: string
+  decision: McpDecision
+  /** Whether somebody chose it for this server. */
+  decided: boolean
 }
 /** Requests and tokens of a person or a model through a gateway (never an amount). */
 export interface GatewayTokens {
@@ -2497,6 +2717,99 @@ export interface ConsoleUser {
   disabled: boolean
   createdAt: string
   lastLoginAt: string | null
+}
+/** How many keys of applications the console users made that still work. */
+export interface KeysMade {
+  /** Console user id to how many, only who made some. */
+  users: Record<string, number>
+  /** Live keys nobody knows the author of. */
+  unknown: number
+}
+/** The keys of applications a console user made that still work. */
+export interface UserKeys {
+  items: {
+    id: string
+    application: string
+    kind: 'srv' | 'adm'
+    prefix: string
+    label: string
+    description: string
+    createdAt: string
+    lastUsedAt: string | null
+  }[]
+  /** People's personal gateway keys they made: each is its person's. */
+  gateway: number
+}
+/** Why a person has something or not: the rule, who set it, and its name. */
+export interface PersonReason {
+  rule: string
+  from: 'default' | 'system' | 'deployment' | 'application' | 'agent'
+  name: string
+}
+export interface PersonItem {
+  name: string
+  on: boolean
+  why: PersonReason
+}
+/** An agent as one person has it. */
+export interface PersonAgent {
+  name: string
+  title: string
+  /** From a browser session. */
+  reachable: boolean
+  channels: PersonItem[]
+  /** The models that answer, in order, and those left out. */
+  models: PersonItem[]
+  servers: (PersonItem & {
+    listedAt: string | null
+    /** It answers with the person's own credential: its list may differ for them. */
+    perPerson: boolean
+    tools: { name: string; state: 'on' | 'asks' | 'off'; why: PersonReason }[]
+  })[]
+  skills: PersonItem[]
+  knowledge: PersonItem[]
+  client: PersonItem[]
+  controls: { control: string; mode: 'monitor' | 'enforce'; from: PersonReason['from']; locked: boolean }[]
+}
+/** What a person of an application has, worked out without a session of theirs. */
+export interface PersonView {
+  subject: string
+  /** They have a conversation here. */
+  known: boolean
+  tags: string[]
+  groups: string[]
+  agents: PersonAgent[]
+  /** Shares of the caps, never amounts. */
+  limits: { limit: string; scope: 'application' | 'subject'; period: 'month' | 'week' | 'day'; usedPct: number; leftPct: number; resetsAt: string; from: 'system' | 'application' }[]
+}
+/** What a console user may see and change. */
+export interface ConsoleUserView {
+  user: { id: string; name: string; email: string }
+  entry: 'open' | 'disabled' | 'left' | 'not_in_directory'
+  keptByDirectory: boolean
+  deploymentOwner: boolean
+  lastLoginAt: string | null
+  items: { slug: string; name: string; kind: 'agents' | 'gateway' | 'assistant'; role: 'viewer' | 'operator' | 'owner'; from: string }[]
+}
+/** The company's directory, as deployment owners see it (SCIM 2.0). */
+export interface DirectoryView {
+  /** The address the directory is given. */
+  url: string
+  /** Its tokens, never their secret; `endsAt` and `lastUsedAt` in epoch seconds. */
+  tokens: { id: string; prefix: string; groups: boolean; by: string; createdAt: string; endsAt: number | null; lastUsedAt: number | null }[]
+  /** Only people of the directory may sign in with single sign-on. */
+  only: boolean
+  people: number
+  inactive: number
+  groups: number
+  /** Deactivated, but the last way into the console: the console alone was left to them. */
+  kept: { id: string; name: string; userName: string }[]
+  /** Console users of single sign-on the directory does not know. */
+  unlinked: number
+}
+export interface DirectoryPeople {
+  items: { id: string; name: string; userName: string; email: string; active: boolean; kept: boolean; groups: string[]; console: boolean; gateways: number }[]
+  total: number
 }
 /** A change: who, when, what, the state before and after (secrets masked, subjects hashed). */
 export interface AuditEntry {

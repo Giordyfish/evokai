@@ -63,6 +63,8 @@ BODY_SLACK = 4
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
+CUT = "evokai_cut"
+"""The person's key a running request ends with (``evokai.gateway.ending.Running``)."""
 CHANGE = "evokai_change"
 """An answer's transform."""
 HELD = "evokai_held"
@@ -296,6 +298,7 @@ class EvokaiAddon:
             return
         if stream.pending is not None:
             flow.metadata["evokai_pending"] = stream.pending
+            self._hold(flow, stream.pending.person.key_id)
 
         def tap(chunk: bytes) -> bytes | list[bytes]:
             out = stream.feed(chunk) if chunk else stream.finish()
@@ -355,6 +358,22 @@ class EvokaiAddon:
                 flow.request.headers[name] = value
         if decision.pending is not None:
             flow.metadata["evokai_pending"] = decision.pending
+            self._hold(flow, decision.pending.person.key_id)
+
+    def _hold(self, flow: http.HTTPFlow, key_id: str) -> None:
+        """While a request runs, revoking the person's key closes it."""
+
+        def stop() -> None:
+            if self.hang_up is not None:
+                self.hang_up(flow)
+
+        flow.metadata[CUT] = (key_id, stop)
+        self.proxy.gws.running.add(key_id, stop)
+
+    def _let(self, flow: http.HTTPFlow) -> None:
+        """A request ended by itself."""
+        if (held := flow.metadata.pop(CUT, None)) is not None:
+            self.proxy.gws.running.remove(*held)
 
     # Responses
 
@@ -471,6 +490,7 @@ class EvokaiAddon:
         await self._finish(flow, outcome)
 
     async def _finish(self, flow: http.HTTPFlow, outcome: str) -> None:
+        self._let(flow)
         pending: Pending | None = flow.metadata.pop("evokai_pending", None)
         if pending is None:
             return
@@ -546,6 +566,8 @@ class EvokaiAddon:
             flow.metadata.setdefault(WS_OPEN, []).append(
                 _Open(verdict.pending, time.perf_counter())
             )
+            if CUT not in flow.metadata:
+                self._hold(flow, verdict.pending.person.key_id)
 
     def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
         if WS_JOINER not in flow.metadata:
@@ -598,6 +620,7 @@ class EvokaiAddon:
 
     async def websocket_end(self, flow: http.HTTPFlow) -> None:
         """A WebSocket closed: the requests still waiting for their answer were cancelled."""
+        self._let(flow)
         for left in flow.metadata.pop(WS_OPEN, None) or []:
             self.proxy.done(left.pending, WS_STATUS, None, "cancelled", left.first_byte)
 

@@ -50,6 +50,49 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   servers, knowledge and memories are shared, and tools act for real in test too. Everything stays on production unless told
   otherwise. See [Test and production](docs/environments.md).
 - The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
+- **The MCP servers on people's computers**, in *AI use*: an owner of a gateway can ask the computers with Evokai Desktop which
+  MCP servers their AI tools have (the tool, the name, the program or host; never keys, arguments or paths) and allow, block or
+  leave each to review. A blocked server is taken out of the tool's settings and goes back when the block ends or the computer
+  leaves. Off until turned on; the person sees exactly what is sent and the notice has its paragraph. See
+  [the list](docs/gateway.md#the-mcp-servers-on-peoples-computers) and
+  [where a block cannot reach](docs/desktop.md#the-mcp-servers-of-the-ai-tools).
+- **Company skills for people's coding tools**: an owner publishes folders with a `SKILL.md`, version by version, for everyone in
+  a gateway or for some, and Evokai Desktop installs them for Claude Code, Codex, Gemini CLI, OpenCode and Mistral Vibe. Every
+  file is checked before it is published (a secret is refused, an attack on the model must be looked at); the person reads
+  the files and what they can run before saying yes, or the company installs them and the person is told. A skill the person wrote
+  or changed is never touched, and leaving takes away only what Evokai installed. See
+  [the company's skills](docs/gateway.md#the-companys-skills).
+- **Rules on models** for a gateway: in order, by what a request holds (personal data, passwords, files nobody can read), who
+  sends it, the tool, the model it asks for and its size, send it to another model of the deployment (what is sensitive only to
+  your own), stop it or let it go. The whole conversation is read, the data protection profile is checked on the model that gets
+  the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
+  elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
+  [rules on models](docs/gateway.md#rules-on-models).
+- **Profiles for a role or a department** in a gateway: allowed models, caps, controls, tools, MCP servers and skills given to
+  several people at once, by hand or by the groups of the company's sign-in. They stand between the tool's rules and the
+  person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.
+  *What applies*, on each person's row, shows every value and where it comes from. A rule on models can name a profile. None at
+  first. See [profiles](docs/gateway.md#profiles).
+- **The company's directory** (SCIM 2.0): Microsoft Entra ID or Okta can say who works in the company and in which groups. When a
+  person leaves, their console logins, their gateway keys, their computers with Evokai Desktop and what is running all end at
+  once on every instance, and signing in again does not bring them back. The directory gives nobody a role, matches a console
+  user by the provider's id or a verified e-mail only, and cannot lock out the last owner. The keys of applications they made
+  keep working, so that no service stops: every key now has its author, and *Access* and the audit log say which are still live. Its groups give the profiles of a
+  gateway, without waiting for a sign-in. Its own token, shown once and replaceable, opens nothing else. Off until an owner
+  connects it on *Access*. Built on the public documentation, not yet tried with a real directory. See
+  [the company's directory](docs/directory.md).
+- A gateway key that is revoked now also stops the answer being streamed to that person, on every instance.
+- **What a person has**: an owner sees which agents, models, tools, rules and limits a person of an application has, and why each
+  is so (*Permissions*); a deployment owner sees the same of a console user (*Access*). It is worked out from the settings:
+  nobody signs in as the person, and no conversation or memory is shown. Every look is in the audit log, *What applies* on a
+  gateway included, and a console user reads who looked at them where the assistant says who viewed their conversations. See
+  [what a person has](docs/configuration.md#what-a-person-has).
+- **Models in trouble, all the way**: not only a throttled or failing model rests, but the endpoint and key its models share, when
+  the provider refuses the key, the quota is over or several of its models fail together; a call refused for the key now goes on
+  with the next model of the chain. After the rest one call tries again, on all the instances together, before the others
+  return, and each failed try waits longer. A provider's `Retry-After` is honoured up to 10 minutes, slowness counts if you set
+  `EVOKAI_MODEL_SLOW_SECONDS`, Health shows what rests and why, and `model_resting`, `model_back` and the metric
+  `evokai.model.rests` are there for alerts. See [models in trouble](docs/configuration.md#models-in-trouble).
 
 ### Changed
 

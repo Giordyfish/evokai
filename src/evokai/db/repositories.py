@@ -250,8 +250,9 @@ class ApplicationRepository(_Repo):
         label: str = "",
         email: str | None = None,
         description: str = "",
+        author: str | None = None,
     ) -> str:
-        """Store a key's hash.
+        """Store a key's hash (``author``: ``evokai.identity.made_keys.author_of``).
 
         Returns:
             The key id.
@@ -266,6 +267,7 @@ class ApplicationRepository(_Repo):
                 label=label,
                 email=email,
                 description=description,
+                author=author,
             )
             s.add(key)
             return key.id
@@ -342,6 +344,12 @@ class ApplicationRepository(_Repo):
         """Change what holds for one gateway person (``evokai.gateway.rules``)."""
         async with self.db.session() as s:
             await s.execute(sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(rules=rules))
+
+    async def place_key(self, key_id: str, directory: dict[str, Any] | None) -> None:
+        """Keep what the directory says of a gateway person (``evokai.identity.directory``)."""
+        k = m.ApiKey
+        async with self.db.session() as s:
+            await s.execute(sa.update(k).where(k.id == key_id).values(directory=directory))
 
     async def describe_key(self, key_id: str, description: str) -> None:
         """Change a key's description."""
@@ -952,6 +960,24 @@ def _row(obj: Any) -> dict[str, Any]:
 
 class SessionRepository(_Repo):
     """Conversations and their threads."""
+
+    async def last_tags(self, w: Who) -> list[str] | None:
+        """The tags of the person's most recent conversation.
+
+        Returns:
+            Them, or None when they have no conversation.
+        """
+        x = m.Session
+        q = (
+            sa
+            .select(x.tags)
+            .where(x.application_id == w.application_id, x.subject == w.subject)
+            .order_by(x.created_at.desc())
+            .limit(1)
+        )
+        async with self.db.read() as s:
+            row = (await s.execute(q)).first()
+        return None if row is None else [str(t) for t in row.tags or []]
 
     async def get(self, w: Who, session_id: str) -> m.Session | None:
         """A conversation of this owner.
@@ -2989,10 +3015,38 @@ class AuditRepository(_Repo):
 class ConsoleUserRepository(_Repo):
     """People who signed in to the console with single sign-on."""
 
+    async def by_subject(self, issuer: str, sub: str) -> m.ConsoleUser | None:
+        """Who a provider's id is.
+
+        Returns:
+            The user, or None when they never signed in.
+        """
+        u = m.ConsoleUser
+        async with self.db.session() as s:
+            q = sa.select(u).where(u.issuer == issuer, u.sub == sub)
+            return (await s.execute(q)).scalar_one_or_none()
+
     async def signed_in(
-        self, issuer: str, sub: str, email: str, name: str, roles: dict[str, str]
+        self,
+        issuer: str,
+        sub: str,
+        email: str,
+        name: str,
+        roles: dict[str, str],
+        *,
+        object_id: str | None = None,
+        verified_email: str | None = None,
     ) -> m.ConsoleUser:
         """Record a sign-in (creating the user the first time).
+
+        Args:
+            issuer: The provider.
+            sub: Who they are for it.
+            email: Their e-mail, verified or not.
+            name: Their name.
+            roles: The roles of this sign-in.
+            object_id: Microsoft's id of the person, when it says one.
+            verified_email: The e-mail, when the provider says it is verified.
 
         Returns:
             The user.
@@ -3006,6 +3060,7 @@ class ConsoleUserRepository(_Repo):
                 user = m.ConsoleUser(id=new_id(), issuer=issuer, sub=sub, created_at=utcnow())
                 s.add(user)
             user.email, user.name, user.roles = email[:320], name[:200], roles
+            user.object_id, user.verified_email = object_id, verified_email
             user.last_login_at = utcnow()
             await s.flush()
             s.expunge(user)
@@ -3811,6 +3866,9 @@ class Store:
         self.audit = AuditRepository(db)
         self.console_users = ConsoleUserRepository(db)
         self.console_settings = ConsoleSettingRepository(db)
+        from evokai.identity.directory_store import DirectoryRepository
+
+        self.directory = DirectoryRepository(db)
         self.console_preferences = ConsolePreferenceRepository(db)
         self.policies = PolicyRepository(db)
         self.evals = EvalRepository(db)
@@ -3845,8 +3903,12 @@ class Store:
 
         self.gateway = GatewayRepository(db)
         from evokai.gateway.desktops import Desktops
+        from evokai.gateway.mcp_servers import McpServers
+        from evokai.gateway.skills import CompanySkills
 
         self.desktops = Desktops(db)
+        self.mcp_seen = McpServers(db)
+        self.company_skills = CompanySkills(db)
         from evokai.data_door.store import DataDoorRepository
 
         self.door = DataDoorRepository(db)

@@ -39,7 +39,7 @@ from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.environments import TEST
 from evokai.grants import YAML_SECTIONS
-from evokai.identity import console
+from evokai.identity import console, made_keys
 from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import column_of, defaults_of
@@ -347,7 +347,14 @@ async def create_application(body: NewApplication, svc: Svc, request: Request) -
     keys = {}
     for kind in ("srv", "adm"):
         key = generate_key(kind)
-        await svc.store.applications.add_key(app.id, kind, key.prefix, key.secret_hash, "console")
+        await svc.store.applications.add_key(
+            app.id,
+            kind,
+            key.prefix,
+            key.secret_hash,
+            "console",
+            author=made_keys.author_of(actor),
+        )
         keys[kind] = key.value
     await audit.record(
         request,
@@ -996,6 +1003,7 @@ async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> d
             "region": svc.settings.aws_region,
             "allow": svc.settings.model_allow,
             "items": svc.engine.model_health.snapshot(),
+            "rest": await svc.engine.model_rest.view(),
         },
         "mcp": [
             {

@@ -36,6 +36,7 @@ from evokai.gateway.force import RULE, name_of
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.marks import Touched
 from evokai.gateway.masking import Masker, Plan, content_strings
+from evokai.gateway.model_rules import Decision, ModelRule
 from evokai.guard import pii
 from evokai.guard.config import Effective, Mode, Notice
 from evokai.guard.pii import PII_TYPES
@@ -180,6 +181,10 @@ class Checked:
     """The request was changed in place before masking (cleaned, or with instructions added)."""
     watch: Watch | None = None
     """The agents' controls that read the answer, when one is on."""
+    route: ModelRule | None = None
+    """The rule that sends the request to another model (``evokai.gateway.model_rules``)."""
+    decided: Decision | None = None
+    """What the rules on models said, when the gateway has some."""
 
     @property
     def masked_new(self) -> bool:

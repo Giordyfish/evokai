@@ -145,6 +145,9 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
     _meter_instruments["proxy_writes_dropped"] = meter.create_counter(
         "evokai.gateway.writes_dropped", description="Records not written: too many pending"
     )
+    _meter_instruments["model_rests"] = meter.create_counter(
+        "evokai.model.rests", description="Models and connections left alone after failing, by why"
+    )
     log.info("otel_enabled", extra={"exporter": exporter})
     return True
 

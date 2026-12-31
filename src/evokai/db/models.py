@@ -118,10 +118,19 @@ class ApiKey(Base):
     rules: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What holds for a gateway person and not for their whole gateway
     (``evokai.gateway.rules.PersonRules``); None: nothing."""
+    directory: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What the company's directory says of a gateway person (``evokai.identity.directory``)."""
+    directory_id: Mapped[str | None] = mapped_column(ID)
+    """The person of the directory this gateway person is (``DirectoryUser``), once known."""
+    author: Mapped[str | None] = mapped_column(sa.String(80), index=True)
+    """Who made it (``evokai.identity.made_keys``); None: not known."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)
-    __table_args__ = (sa.Index("ix_evokai_api_keys_email", "email"),)
+    __table_args__ = (
+        sa.Index("ix_evokai_api_keys_email", "email"),
+        sa.Index("ix_evokai_api_keys_directory", "directory_id"),
+    )
 
 
 class AgentRecord(Base):
@@ -627,6 +636,63 @@ class DesktopLogin(Base):
     __table_args__ = (sa.Index("ix_evokai_desktop_logins_key", "key_id"),)
 
 
+class DesktopMcpServer(Base):
+    """An MCP server in the settings of an AI tool, on a computer that joined a gateway.
+
+    Names only (``evokai.gateway.mcp_servers``), and only while the gateway's list is on.
+    """
+
+    __tablename__ = "evokai_desktop_mcp_servers"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    computer_id: Mapped[str] = mapped_column(ID)
+    tool: Mapped[str] = mapped_column(sa.String(24))
+    server: Mapped[str] = mapped_column(sa.String(270))
+    """What a decision is about: ``remote:<host>`` or ``local:<program>:<name>``."""
+    name: Mapped[str] = mapped_column(sa.String(80))
+    kind: Mapped[str] = mapped_column(sa.String(8))
+    """``local`` or ``remote``."""
+    target: Mapped[str] = mapped_column(sa.String(255))
+    """The program's name, or the host."""
+    state: Mapped[str] = mapped_column(sa.String(8))
+    """``on``, ``blocked``, ``cannot`` (blocked, where Evokai changes no settings) or ``gone``."""
+    first_seen: Mapped[datetime] = mapped_column(TS)
+    last_seen: Mapped[datetime] = mapped_column(TS)
+    __table_args__ = (
+        sa.UniqueConstraint("computer_id", "tool", "server", name="uq_evokai_desktop_mcp_server"),
+        sa.Index("ix_evokai_desktop_mcp_servers_app", "application_id"),
+    )
+
+
+class CompanySkill(Base):
+    """A version of a skill a gateway publishes for its people's coding tools; never changed.
+
+    What is offered now is in the gateway's settings (``evokai.gateway.skills``).
+    """
+
+    __tablename__ = "evokai_company_skills"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    name: Mapped[str] = mapped_column(sa.String(64))
+    version: Mapped[int] = mapped_column(sa.Integer)
+    description: Mapped[str] = mapped_column(sa.String(1024))
+    files: Mapped[list[Any]] = mapped_column(sa.JSON)
+    """path and content of each, ``SKILL.md`` among them."""
+    sha256: Mapped[str] = mapped_column(sa.String(64))
+    findings: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """What the guard's rules found and the publisher accepted."""
+    note: Mapped[str] = mapped_column(sa.String(500), default="")
+    created_by: Mapped[str] = mapped_column(sa.String(255))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_company_skill"),
+    )
+
+
 class DataClient(Base):
     """An AI app that registered itself to reach the data door (``evokai.data_door``, RFC 7591).
 
@@ -923,9 +989,72 @@ class ConsoleUser(Base):
     roles: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
     """The roles of the last sign-in: application slug (or ``*``) → owner, operator or viewer."""
     disabled: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    directory_id: Mapped[str | None] = mapped_column(ID)
+    """The person of the directory they are (``DirectoryUser``), once known."""
+    object_id: Mapped[str | None] = mapped_column(sa.String(100))
+    """Microsoft's ``oid`` at the last sign-in: the same in every application of a tenant."""
+    verified_email: Mapped[str | None] = mapped_column(sa.String(320))
+    """The e-mail of the last sign-in, only when the provider said it is verified."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(TS)
     __table_args__ = (sa.UniqueConstraint("issuer", "sub", name="uq_evokai_console_user"),)
+
+
+class DirectoryUser(Base):
+    """A person the company's directory provisions (SCIM, ``evokai.identity.directory``).
+
+    One the directory deletes stays as a mark, without a name or an e-mail: it goes on refusing
+    their sign-ins.
+    """
+
+    __tablename__ = "evokai_directory_users"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    external_id: Mapped[str | None] = mapped_column(sa.String(300))
+    user_key: Mapped[str | None] = mapped_column(sa.String(300), unique=True)
+    """The user name in lower case; None once deleted."""
+    email: Mapped[str | None] = mapped_column(sa.String(300))
+    """The work e-mail in lower case; None once deleted."""
+    profile: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """What the directory said (``evokai.identity.scim.User``)."""
+    active: Mapped[bool] = mapped_column(sa.Boolean, default=True)
+    console_kept: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Deactivated while they were the last way into the console: that alone was left to them."""
+    marks: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """Once deleted: keyed hashes of their e-mails."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
+    version: Mapped[int] = mapped_column(sa.Integer, default=1)
+    """Counts the changes: one made on a state that is not the last one is refused."""
+    __mapper_args__ = {"version_id_col": version}  # ruff: ignore[mutable-class-default]
+    __table_args__ = (
+        sa.Index("ix_evokai_directory_users_external", "external_id", unique=True),
+        sa.Index("ix_evokai_directory_users_email", "email"),
+    )
+
+
+class DirectoryGroup(Base):
+    """A group the company's directory provisions."""
+
+    __tablename__ = "evokai_directory_groups"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    external_id: Mapped[str | None] = mapped_column(sa.String(300))
+    name: Mapped[str] = mapped_column(sa.String(300))
+    name_key: Mapped[str] = mapped_column(sa.String(300), unique=True)
+    """The name in lower case."""
+    external_key: Mapped[str | None] = mapped_column(sa.String(300), index=True)
+    """The external id in lower case."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+
+
+class DirectoryMember(Base):
+    """Who is in a group of the directory."""
+
+    __tablename__ = "evokai_directory_members"
+    group_id: Mapped[str] = mapped_column(ID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ID, primary_key=True)
+    __table_args__ = (sa.Index("ix_evokai_directory_members_user", "user_id"),)
 
 
 class ConsoleSetting(Base):

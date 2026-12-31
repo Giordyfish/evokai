@@ -8,6 +8,8 @@ import { t } from '../i18n'
 export type VoiceChoice = 'online' | 'device'
 
 export interface Inspection {
+  /** What was looked at: a conversation, or what the person has in the console. */
+  kind?: 'conversation' | 'access'
   conversationId: string
   by: string
   at: string
@@ -37,8 +39,8 @@ export function noticeLines(p: AssistantPrivacy): string[] {
   ]
 }
 
-/** "Viewed by <name> on <date>: <reason>". */
-export const viewedLine = (i: Inspection): string => t('assistant.viewedBy', { name: i.by, date: dateTime(i.at), reason: i.reason })
+/** "Viewed by <name> on <date>: <reason>", or who looked at the person's access. */
+export const viewedLine = (i: Inspection): string => (i.kind === 'access' ? t('assistant.accessViewedBy', { name: i.by, date: dateTime(i.at) }) : t('assistant.viewedBy', { name: i.by, date: dateTime(i.at), reason: i.reason }))
 
 /** A voice the browser offers (`speechSynthesis.getVoices()`). */
 export interface LocalVoice {
