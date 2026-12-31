@@ -29,7 +29,7 @@ from evokai.desktop.chats import HOSTS, OnePerson
 from evokai.desktop.tools import Call, ToolError
 from evokai.gateway import checks, levels, rehearsal, rules, tools
 from evokai.gateway.proxy.adapters import Answer, Request
-from evokai.guard import pii_files
+from evokai.guard import attached, pii_files
 from evokai.identity.models import GatewayPerson
 from evokai.version import __version__
 
@@ -55,6 +55,8 @@ LOGINS = {
 }
 """In place of the person's own login, which this never reads."""
 FINE = ("protected", "stopped")
+AROUND = ("chatgpt_login",)
+"""Among what a tool sends elsewhere (``notes``), its messages to a provider."""
 STATES = {
     "disconnected": "not_connected",
     "other": "other_address",
@@ -166,8 +168,24 @@ class Check:
         for call in calls:  # the first that is not as it should be is the one to show
             row = await self._judge(row, lambda text, call=call: self._through(call, text))
             if row["status"] not in FINE:
-                break
+                return row
+        if around := next((n for n in row["outside"] if n in AROUND), None):
+            return {**row, "status": "not_protected", "reason": around}
+        if self._blind(tool.id):
+            return {**row, "status": "not_protected", "reason": "pictures_missing"}
         return row
+
+    def _blind(self, tool: str) -> bool:
+        """Whether a tool's pictures should be read, cannot be, and would go all the same.
+
+        Returns:
+            True when they would.
+        """
+        guard = self.desk.svc.guard
+        policy = rules.policy(guard, self.gw, self.person, tool)
+        if not attached.on(policy) or policy.enforced("input.unread"):
+            return False
+        return not guard.pictures.status().available
 
     async def _through(self, call: Call, text: str) -> Trip:
         """Send a text as the tool does.
@@ -325,7 +343,9 @@ class Check:
         if words:
             own = self.desk.svc.guard.words
             trip = await send("\n".join(own.hide))
-            row["words"] = {"tried": words, "seen": own.count(trip.raw)}
+            # In what the message says: an address, a header or the names of the fields hold
+            # ordinary words of their own.
+            row["words"] = {"tried": words, "seen": own.count(trip.sent)}
             if trip.error or row["words"]["seen"]:
                 return {**row, "status": "not_protected", "reason": "words"}
         if self.missing and "person_name" not in expected:
@@ -409,6 +429,8 @@ REASONS = {
     "nothing_hidden": "your choices hide nothing",
     "words": "the provider would read some of your words",
     "model_missing": "the level is strong, but its model is not on this computer yet",
+    "chatgpt_login": "the messages of its ChatGPT login go straight to OpenAI",
+    "pictures_missing": "pictures should be read, but what reads them is not on this computer yet",
 }
 CHATS = {
     "paused": "Evokai is paused",
@@ -488,5 +510,6 @@ def _lines(row: dict[str, Any]) -> list[str]:
         out.append(
             f"  Your words: {n} tried, {row['words']['seen'] or 'none'} seen by the provider"
         )
-    out += [f"  Outside Evokai: {OUTSIDE[n]}" for n in row["outside"] if n in OUTSIDE]
+    said = [n for n in row["outside"] if n in OUTSIDE and n != row["reason"]]
+    out += [f"  Outside Evokai: {OUTSIDE[n]}" for n in said]
     return [*out, ""]

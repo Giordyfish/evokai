@@ -158,6 +158,47 @@ async def test_the_persons_words_are_tried_and_never_told(desk: Desk) -> None:  
         assert "Aurora" not in shown and "Falconara" not in shown
 
 
+async def test_words_of_the_request_itself_are_not_a_leak(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    await desk.put("/words", {"hide": ["user", "content", "model", "Aurora"], "never": []})
+    said = await run(desk)
+    assert said["ok"] is True and row(said, "codex")["words"] == {"tried": 4, "seen": 0}
+
+
+async def test_a_login_that_goes_straight_to_the_provider_is_not_protected(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    codex = service.of(desk.app).tools["codex"]
+    monkeypatch.setattr(type(codex), "notes", lambda _: ["voice"], raising=False)
+    said = await run(desk)
+    assert said["ok"] is True and row(said, "codex")["outside"] == ["voice"]
+    assert "Outside Evokai: its voice mode is not read" in check.text(said)
+    monkeypatch.setattr(type(codex), "notes", lambda _: ["chatgpt_login"], raising=False)
+    said = await run(desk)
+    assert said["ok"] is False and rows(said)["codex"] == ("not_protected", "chatgpt_login")
+    assert "Codex: NOT PROTECTED, the messages of its ChatGPT login" in check.text(said)
+
+
+async def test_pictures_nobody_can_read_yet_are_not_protected(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    own = service.of(desk.app)
+    gw = await own._gateway()
+    security = json.loads(json.dumps(gw.security))
+    security["pii"]["model"]["pictures"] = True
+
+    async def keep(unread: str) -> dict[str, Any]:
+        security["modes"]["input.unread"] = unread
+        await desk.app.state.services.store.applications.update(gw.id, by="t", security=security)
+        desk.app.state.services.gateway.forget(gw.id)
+        return await run(desk)
+
+    said = await keep("monitor")
+    assert said["ok"] is False
+    assert set(rows(said).values()) == {("not_protected", "pictures_missing")}
+    assert (await keep("enforce"))["ok"] is True  # a picture not read does not go
+    desk.app.state.services.guard.pictures.use(lambda: None)
+    assert (await keep("monitor"))["ok"] is True
+
+
 async def test_strong_without_its_model_is_not_yet_what_was_chosen(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
     await desk.put("/hide", {"level": "strong"})
     assert not pii_files.present(service.of(desk.app).model)
