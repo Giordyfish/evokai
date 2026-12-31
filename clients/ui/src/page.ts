@@ -326,9 +326,28 @@ export function formBySelector(selector: string): PageForm {
     } catch {
       /* not a selector */
     }
-    if (!(el instanceof HTMLFormElement)) return null
-    if (bound?.el !== el) bound = { el, form: bindForm(el) }
-    return bound.form
+    if (bound?.el !== el) {
+      bound?.form.unbind?.()
+      bound = el instanceof HTMLFormElement ? { el, form: bindForm(el) } : null
+    }
+    return bound?.form ?? null
   }
-  return { read: () => now()?.read() ?? null, write: (values) => now()?.write(values), editing: () => now()?.editing?.() }
+  // Bound as soon as the person is in it, so that a password they show later is known as one.
+  const seen = () => void now()
+  const listen = () => document.addEventListener('focusin', seen)
+  listen()
+  seen()
+  return {
+    read: () => {
+      listen()
+      return now()?.read() ?? null
+    },
+    write: (values) => now()?.write(values),
+    editing: () => now()?.editing?.(),
+    unbind: () => {
+      document.removeEventListener('focusin', seen)
+      bound?.form.unbind?.()
+      bound = null
+    },
+  }
 }

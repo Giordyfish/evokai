@@ -1,6 +1,11 @@
 import { EvokaiSession, type ClientToolEvent } from '@evokai/evokai-client/browser'
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+
 import { defineElements, type EvokaiChatElement } from '../src/elements'
-import { fakeEvokai } from './fake'
+import { EvokaiChat } from '../src/react'
+import { fakeEvokai, tick } from './fake'
 
 defineElements()
 
@@ -56,5 +61,32 @@ describe('the form of the page', () => {
     chat.form = null
     await s.chat({ text: 'c' })
     expect(sent()).toBeUndefined()
+  })
+
+  test('drawn again and again in React, it is bound once and what the person changed stays', async () => {
+    const s = session()
+    document.body.innerHTML = '<form id="visit"><input name="company" value="Miralago"></form><div></div>'
+    const form = document.querySelector('form') as HTMLFormElement
+    const added = vi.spyOn(form, 'addEventListener')
+    const root = createRoot(document.querySelector('div') as HTMLElement)
+    const draw = async (more: object = {}) => {
+      flushSync(() => root.render(createElement(EvokaiChat, { session: s, form, ...more })))
+      await tick()
+    }
+    await draw()
+    const once = added.mock.calls.length
+    expect(once).toBeGreaterThan(0)
+    await s.chat({ text: 'a' })
+    const input = form.querySelector('input') as HTMLInputElement
+    input.value = 'Porto'
+    for (const title of ['one', 'two', 'three']) await draw({ title })
+    s.ingest({ type: 'client_tool', callId: 'c1', name: 'ui_form', args: { form: 'visit', values: { company: 'Aurora' } }, wait: true, turnId: 't9', seq: 90 } as unknown as ClientToolEvent)
+    await vi.waitFor(() => expect(f.calls.some((c) => c.url.endsWith('/tool-results'))).toBe(true))
+    expect(input.value).toBe('Porto')
+    expect(new Set(added.mock.calls.map((c) => c[1])).size).toBeLessThanOrEqual(once)
+    const removed = vi.spyOn(form, 'removeEventListener')
+    root.unmount()
+    await tick()
+    expect(removed.mock.calls.length).toBeGreaterThan(0)
   })
 })

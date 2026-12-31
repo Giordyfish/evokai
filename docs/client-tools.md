@@ -160,9 +160,17 @@ and tell the chat which form it is:
 chat.form = document.querySelector('#visit') // or, without the chat: session.setForm(form)
 ```
 
-A `<form>` is read as it is: names, labels, types, options, limits, what it holds. These are never read: passwords,
-hidden and file fields, disabled ones, payment cards and one-time codes (by their `autocomplete`), and everything under
-`data-evokai-ignore`. A read-only field, or one under `data-evokai-read`, is read and never written. A value the agent
+A `<form>` is read as it is: names, labels, types, options, limits, what it holds. These are never read and never written:
+
+- passwords, also while the person has them shown; hidden and file fields; disabled ones;
+- payment cards (number, date, security code), one-time codes and PINs: by their `autocomplete`, or because the field's
+  name, id, label or placeholder says so in English or Italian (`cardNumber`, «CVV», «Codice di sicurezza», «PIN»);
+- everything under `data-evokai-ignore`.
+
+Evokai knows a secret by what the page calls it. A field for one with a name of no meaning (`field_7`), or in another
+language, looks like any other: mark it with `data-evokai-ignore`. In a `PageForm` of your own nothing is left out for you.
+
+A read-only field, or one under `data-evokai-read`, is read and never written. A value the agent
 writes fires `input` and `change` as typing does, and the field has the attribute `data-evokai-filled` until the person
 changes it, so your page can mark it:
 
@@ -171,13 +179,14 @@ changes it, so your page can mark it:
 ```
 
 `bindForm(form, { title, fields })` chooses the fields (`fields: (name) => false` hides one, `'read'` makes it read-only).
-For a form that is not a `<form>` give a `PageForm` of your own: `{ read(), write(values), editing?() }`, where `read()`
+For a form that is not a `<form>` give a `PageForm` of your own: `{ read(), write(values), editing?(), unbind?() }`, where `read()`
 returns `{ id, title, fields: [{ name, label, type, value, write, required, hint, options, min, max, max_length }] }`. The
 types are `text`, `long_text`, `email`, `phone`, `url`, `number`, `date` (2027-01-31), `time` (09:30), `datetime`
 (2027-01-31T09:30), `boolean`, `choice` and `choices`.
 
 **Who writes what.** A field the person is typing in, or changed after the agent last read it, stays as they wrote it,
-and the agent is told which ones and why.
+and the agent is told which ones and why. Giving the same form again (a page in React does at each render) changes nothing;
+for a `PageForm` made anew each time, keep its `id`. `unbind()` is called when another form takes its place.
 
 **On the service.** The form goes with each message (`form` in `POST /v1/session/chat`), at most 100 fields and 32 KB. It
 is not stored with the conversation; the values the agent writes are in its tool call, like any other. What the form

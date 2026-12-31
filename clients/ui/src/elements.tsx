@@ -5,7 +5,7 @@
  */
 import { render, type VNode } from 'preact'
 
-import { localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type PageForm, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
+import { bindForm, localePack, type ClientToolHandler, type CreateVoiceOptions, type EvokaiSession, type FetchLike, type PageContext, type PageForm, type SessionEvent, type TokenInfo, type TokenRequestContext } from '@evokai/evokai-client/browser'
 import { type ChatState, chatState, fromEvent } from './chatstate'
 import { Ui, defaultFormat, type ToolRenderer, type UiContext, type ValueFormatter } from './context'
 import { Controller, type ConversationItem } from './controller'
@@ -68,6 +68,9 @@ abstract class EvokaiBase extends HTMLBase {
   private strings_: Partial<Strings> | null = null
   private tools_: Record<string, ClientToolHandler> | null = null
   private form_: PageForm | HTMLFormElement | null = null
+  /** The form the element gave its session. */
+  private given: PageForm | null = null
+  private selected: { selector: string; form: PageForm } | null = null
   private unhandle: Array<() => void> = []
   private scheduled = false
 
@@ -94,16 +97,22 @@ abstract class EvokaiBase extends HTMLBase {
   }
 
   set form(v: PageForm | HTMLFormElement | null) {
+    // A page that draws again gives the same form again.
+    if (v === this.form_) return
     this.form_ = v
+    this.given = null
     if (this.controller_) this.bind(this.controller_.session, true)
   }
 
   /** `always`: also when nothing is set (a form that was taken away). A session of yours keeps the form you gave it. */
   private bind(session: EvokaiSession, always = false): void {
     const selector = this.getAttribute('form-selector')
-    if (this.form_) session.setForm(this.form_)
-    else if (selector) session.setForm(formBySelector(selector))
-    else if (always) session.setForm(null)
+    if (this.form_) this.given ??= 'nodeType' in this.form_ ? bindForm(this.form_) : this.form_
+    else if (selector) {
+      if (this.selected?.selector !== selector) this.selected = { selector, form: formBySelector(selector) }
+      this.given = this.selected.form
+    } else this.given = null
+    if (this.given || always) session.setForm(this.given)
   }
 
   /** The tools the element answers by itself, under yours. */
@@ -217,6 +226,7 @@ abstract class EvokaiBase extends HTMLBase {
       this.mount.setAttribute('part', 'root')
       this.root.append(this.base, this.skinEl, this.mount)
     }
+    this.given?.read()
     this.update()
   }
 
@@ -225,6 +235,8 @@ abstract class EvokaiBase extends HTMLBase {
     this.unwatch?.()
     this.unwatch = null
     this.watched = null
+    // Listened to again when it is read, or when the element comes back.
+    this.given?.unbind?.()
   }
 
   /** The conversation's state in one word (`chatstate.ts`): also `data-state` on the host. */

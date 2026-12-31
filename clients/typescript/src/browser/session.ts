@@ -169,8 +169,10 @@ export class EvokaiSession {
   private readonly controllers = new Set<AbortController>()
   private readonly watchers = new Set<(body: Record<string, unknown>) => void>()
   private form: PageForm | null = null
-  /** What the agent last read of the form: a field the person changed since is theirs. */
-  private told: Record<string, FormValue> = {}
+  /** What `setForm` was given (`form` is what was made of it). */
+  private formGiven: PageForm | HTMLFormElement | null = null
+  /** What the agent last read of each form, by its id: a field the person changed since is theirs. */
+  private readonly told = new Map<string, Record<string, FormValue>>()
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
@@ -727,23 +729,27 @@ export class EvokaiSession {
   /**
    * The form of the page the agent can help fill in (its `client_tools.forms`), sent with each message from now on; null
    * for none. A `<form>` is bound as `bindForm` does; any other form gives a `PageForm`. What the agent proposes is
-   * written where the person is not typing and has not changed the field since; submitting stays the person's.
+   * written where the person is not typing and has not changed the field since; submitting stays the person's. The same
+   * form given again changes nothing, so it can be given at each render.
    */
   setForm(form: PageForm | HTMLFormElement | null): void {
+    if (form === this.formGiven) return
+    this.form?.unbind?.()
+    this.formGiven = form
     this.form = form && ('nodeType' in form ? bindForm(form) : form)
-    this.told = {}
   }
 
   private formState(): FormState | null {
     const now = this.form?.read() ?? null
-    this.told = now ? formValues(now) : {}
+    if (now) this.told.set(now.id ?? '', formValues(now))
     return now
   }
 
   private async fill(values: Record<string, FormValue>): Promise<FormWrite> {
     if (!this.form) throw new Error('No form is open on the page.')
-    const r = await fillForm(this.form, values, this.told)
-    this.told = r.values
+    const id = this.form.read()?.id ?? ''
+    const r = await fillForm(this.form, values, this.told.get(id) ?? {})
+    this.told.set(id, r.values)
     return r
   }
 
@@ -952,6 +958,7 @@ export class EvokaiSession {
   dispose(): void {
     this.abort()
     this.listeners.clear()
+    this.form?.unbind?.()
   }
 
   /** Absolute URL of a service path (used by transports). */

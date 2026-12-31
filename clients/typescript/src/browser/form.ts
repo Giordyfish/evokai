@@ -53,6 +53,8 @@ export interface PageForm {
   write(values: Record<string, FormValue>): void | Promise<void>
   /** The field the person is typing in, if any. */
   editing?(): string | null | undefined
+  /** The form is no longer the conversation's (another took its place, or it was taken away): stop listening to it. */
+  unbind?(): void
 }
 
 /** What a write did, as the agent is told. */
@@ -66,11 +68,12 @@ export interface FormWrite {
 /** What the forms' fields hold, by name. */
 export const formValues = (s: FormState): Record<string, FormValue> => Object.fromEntries(s.fields.map((f) => [f.name, f.value ?? null]))
 
+const empty = (v: FormValue | undefined): boolean => v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length)
 const same = (a: FormValue | undefined, b: FormValue | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || String(a ?? '') === String(b ?? '')
 
 /**
- * Write the agent's values where the person is not: `told` is what the agent last read. Returns what was written and
- * what was left, with what the form holds now.
+ * Write the agent's values where the person is not: `told` is what the agent last read (a value it never read is the
+ * person's). Returns what was written and what was left, with what the form holds now.
  */
 export async function fillForm(form: PageForm, values: Record<string, FormValue>, told: Record<string, FormValue>): Promise<FormWrite> {
   const before = form.read()
@@ -84,7 +87,7 @@ export async function fillForm(form: PageForm, values: Record<string, FormValue>
     if (!may.has(name)) throw new Error(`The form has no field ${name} to write.`)
     if (same(now[name], v)) continue
     if (name === typing) kept.push({ name, why: 'typing' })
-    else if (name in told && !same(now[name], told[name])) kept.push({ name, why: 'changed' })
+    else if (name in told ? !same(now[name], told[name]) : !empty(now[name])) kept.push({ name, why: 'changed' })
     else put[name] = v
   }
   if (Object.keys(put).length) await form.write(put)
@@ -102,7 +105,27 @@ export interface BindFormOptions {
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
 
 const NEVER = new Set(['password', 'hidden', 'file', 'submit', 'button', 'reset', 'image', 'color'])
-const PRIVATE = /(^|\s)(cc-|one-time-code|current-password|new-password)/
+const PRIVATE = /(^|\s)(cc-|one-time-code|current-password|new-password)/i
+/** What a field for a secret is called, in English and Italian: passwords, payment cards, codes of one use, PINs. */
+const SECRET = new RegExp(
+  [
+    'pass ?(word|wd|code|phrase)|\\b(pwd|psw)\\b',
+    '\\b(credit|debit|payment|prepaid) ?card|\\bcard ?(number|num|no|nr|holder|code|pin|expiry|expiration|exp)\\b|\\bcc ?(number|num|no|nr|name|exp\\w*|month|year)\\b',
+    '\\bcarta (di )?(credito|debito|prepagata)|\\b(numero|scadenza|intestatario) (della |di )?carta\\b(?! (d |di )?identit)',
+    '(\\b|card|cc) ?(cv[vcn]|csc)(\\b|\\d|code)|\\b(security|verification|authentication|auth) code|\\bcodice (di )?(sicurezza|verifica|autenticazione)',
+    '\\b(otp|totp|2fa|mfa)|\\bone time|\\b(sms|authenticator) code|\\bcodice (monouso|temporaneo|sms|otp)|\\bmonouso\\b',
+    '\\bpin\\b|\\bpin ?code\\b',
+  ].join('|'),
+)
+/** Words as they are said: `cardNumber`, `card_number` and «Card number» read the same. */
+const plain = (s: string): string =>
+  s
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z\d]+/g, ' ')
 const TYPES: Record<string, FormFieldType> = {
   tel: 'phone',
   email: 'email',
@@ -136,30 +159,55 @@ function labelOf(el: HTMLElement): string {
   return clip(text || el.getAttribute('aria-label') || byIds(el, 'aria-labelledby') || el.getAttribute('placeholder'), 200)
 }
 
+/** The names of each form's fields that were a password once: one shown («show the password») is a password still. */
+const passwords = new WeakMap<HTMLFormElement, Set<string>>()
+
+function remember(form: HTMLFormElement): Set<string> {
+  const names = passwords.get(form) ?? new Set<string>()
+  passwords.set(form, names)
+  for (const el of Array.from(form.elements) as Control[]) if (el.type === 'password') names.add(el.name)
+  return names
+}
+
+function secret(el: Control): boolean {
+  if (PRIVATE.test(el.getAttribute('autocomplete') ?? '')) return true
+  // The words beside a tick or a choice say what it is about («Credit card», among the ways to pay), not a secret.
+  if (el.type === 'radio' || el.type === 'checkbox') return false
+  return [el.name, el.id, labelOf(el), el.getAttribute('aria-label'), el.getAttribute('placeholder')].some((x) => !!x && SECRET.test(plain(x)))
+}
+
 const groupLabel = (el: Element): string => clip(el.closest('fieldset')?.querySelector('legend')?.textContent ?? byIds(el.closest('[role=group],[role=radiogroup]') ?? el, 'aria-labelledby'), 200)
 
 const num = (s: string): number | string => (s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : s)
 
 /**
  * Bind a `<form>` of the page: its named controls become the agent's fields, with their labels, limits and options.
- * Never sent: passwords, hidden and file fields, payment cards and one-time codes (`autocomplete`), disabled fields and
- * what has `data-evokai-ignore`; a read-only field, or one with `data-evokai-read`, is only read. A value the agent
- * writes fires `input` and `change` like typing (React and the others see it), and marks the control with
- * `data-evokai-filled` until the person changes it.
+ * Never read nor written: passwords (shown ones too), hidden and file fields, payment cards, PINs and one-time codes (by
+ * `autocomplete`, or by a name, id, label or placeholder that says so in English or Italian), disabled fields and what
+ * has `data-evokai-ignore`; a read-only field, or one with `data-evokai-read`, is only read. A value the agent writes
+ * fires `input` and `change` like typing (React and the others see it), and marks the control with `data-evokai-filled`
+ * until the person changes it.
  */
 export function bindForm(form: HTMLFormElement, options: BindFormOptions = {}): PageForm {
   let writing = false
   const touched = (e: Event) => {
-    if (!writing) (e.target as Element).removeAttribute?.('data-evokai-filled')
+    if (e.type !== 'focusin' && !writing) (e.target as Element).removeAttribute?.('data-evokai-filled')
+    remember(form)
   }
-  form.addEventListener('input', touched)
-  form.addEventListener('change', touched)
+  const EVENTS = ['input', 'change', 'focusin']
+  // Again with each read: the same listener is added once, and a form given back after `unbind` works as before.
+  const listen = () => {
+    for (const x of EVENTS) form.addEventListener(x, touched)
+  }
+  listen()
+  remember(form)
 
   const controls = (): Map<string, Control[]> => {
     const out = new Map<string, Control[]>()
+    const hidden = remember(form)
     for (const el of Array.from(form.elements) as Control[]) {
       if (!el.name || !('value' in el) || el.tagName === 'BUTTON' || el.tagName === 'OUTPUT' || NEVER.has(el.type) || el.matches(':disabled')) continue
-      if (PRIVATE.test(el.getAttribute('autocomplete') ?? '') || el.closest('[data-evokai-ignore]') || /[\s"'<>|]/.test(el.name) || el.name.length > 100) continue
+      if (hidden.has(el.name) || secret(el) || el.closest('[data-evokai-ignore]') || /[\s"'<>|]/.test(el.name) || el.name.length > 100) continue
       if (options.fields?.(el.name, el) === false) continue
       out.set(el.name, [...(out.get(el.name) ?? []), el])
       if (out.size > MAX_FIELDS) {
@@ -228,6 +276,7 @@ export function bindForm(form: HTMLFormElement, options: BindFormOptions = {}): 
   return {
     read() {
       if (!form.isConnected) return null
+      listen()
       const fields = [...controls()].map(([name, els]) => field(name, els))
       if (!fields.length) return null
       const title = clip(
@@ -238,6 +287,7 @@ export function bindForm(form: HTMLFormElement, options: BindFormOptions = {}): 
     },
     write(values) {
       const now = controls()
+      listen()
       writing = true
       try {
         for (const [name, v] of Object.entries(values)) {
@@ -270,6 +320,9 @@ export function bindForm(form: HTMLFormElement, options: BindFormOptions = {}): 
     editing() {
       const at = (form.getRootNode() as Document | ShadowRoot).activeElement as Control | null
       return at && at !== (document.body as unknown) && form.contains(at) && at.name ? at.name : null
+    },
+    unbind() {
+      for (const x of EVENTS) form.removeEventListener(x, touched)
     },
   }
 }
