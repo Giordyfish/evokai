@@ -288,9 +288,10 @@ What to know:
 - **the files you give a chat are read before they leave**, and the window asks about them: see [*Files*](#files);
 - **what Evokai cannot read** (voice, a message in a shape nobody knows) follows *Unread requests*, among
   the other controls: with `monitor`, the default, it goes on and you see it in the record; with `enforce` it is not sent;
-- only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
-  opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
-  these apps are known to use, not with real accounts, plans, apps and versions;
+- only the formats of Claude, ChatGPT and Gemini are known in detail, and were tried on their sites with real accounts at
+  the end of December 2026. For the others, and when an app changes its format, Evokai opens the parts of a message, finds
+  the texts and hides your data in them. That is a preview: tried with the transports these apps are known to use, not with
+  real accounts, plans, apps and versions;
 - the file with the values that come back is encrypted with a key kept in the same folder: it protects a copy of the file
   alone, not from a program that runs as you. Of the latest 50,000 values, the oldest go first;
 - ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
@@ -350,7 +351,10 @@ documents a coding tool sends whole.
 - **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages or other files inside:
   the window says which. No answer means no. *Unread requests* set to `off` stops the question.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
-  file's own layout may stay a placeholder.
+  file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a
+  table through Google Drive.
+- Claude keeps in the draft a file you said no to, and tries again each time you open a new chat: take it out of the draft
+  and the question stops.
 - In a coding tool the question comes once for each file. If you say no, the AI finds a line in its place that says so,
   and the work goes on; with your next message about that file you are asked again.
 - Hidden words in a PDF are written with the nearest common font. When Evokai cannot change a PDF safely, it says so and
