@@ -29,7 +29,13 @@ CHATS = ("claude", "chatgpt", "gemini", "m365_copilot", "le_chat", "grok")
 _NOTE, _NOTE_END = "<system-reminder>", "</system-reminder>"
 _TAG = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)>")
 """How a tool wraps a text of its own: where the person is, what a command printed."""
-_ADDED = ("# AGENTS.md instructions", "[Request interrupted by user")
+_ADDED = (
+    "# AGENTS.md instructions",
+    "[Request interrupted by user",
+    # What is left of a long conversation: Claude Code's words, and Codex's.
+    "This session is being continued from a previous conversation",
+    "Another language model started to solve this problem",
+)
 HEARD_SECONDS = 6 * 3600
 MUTE_SECONDS = 900
 """How long a Claude Code session that does not say what the person writes is remembered."""
@@ -274,6 +280,21 @@ class Typed:
     def note(self, key_id: str, text: str) -> None:
         """Remember a message Claude Code's component says the person is about to send."""
         self._heard.set(_digest(key_id, text), True)
+
+    def begins_with(self, key_id: str, tool: str, text: str) -> bool:
+        """Whether a message of Claude Code surely begins with this text.
+
+        Args:
+            key_id: The person's key.
+            tool: The tool.
+            text: One of the texts it put in one message.
+
+        Returns:
+            True for what its component said the person was sending, and for a command.
+        """
+        return tool == "claude_code" and (
+            text.startswith("<command-") or self._heard.get(_digest(key_id, text)) is True
+        )
 
     def own(self, key_id: str, tool: str, body: dict[str, Any], parts: list[str]) -> list[str]:
         """The texts that surely are the person's, and not what an agent wrote to another.

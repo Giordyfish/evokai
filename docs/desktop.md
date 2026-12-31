@@ -216,7 +216,7 @@ change your mind, what you already chose still holds.
 - *Wizard in the window*, on the same page, keeps the wizard animated, still, or out of the window.
 - **A message you cancel, or that a control stops, in a coding tool**: Claude Code, Codex, Gemini CLI, OpenCode and Vibe go
   on showing it, and send the whole conversation every time. Evokai takes it out, so it neither goes nor is asked about
-  with the next ones, nor does a file Claude Code read for it, unless your new message names a file too. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
+  with the next ones (it may once, if the tool shortens a long conversation right there), nor does a file Claude Code read for it, unless your new message names a file too. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
   to its provider by itself: what you cancelled goes with the rest. Start a new conversation if it must not.
 - **A message you cancel, or that a control stops, in ChatGPT and Claude**: the site receives a request that only makes it
   repeat Evokai's notice, never your text, and the page shows what you wrote with its data covered. Evokai keeps those words
@@ -232,7 +232,8 @@ change your mind, what you already chose still holds.
   as it is next time*). What is kept is the name that took its place, never the value.
 - Without that box, the choice is about that message, with all the tool does to answer it: write the same value, a
   topic or a long text again, and you are asked again. The conversation it is in goes on as you chose until six hours
-  without a message, or until Evokai is closed; no other conversation does. Taking back a value you send as it is holds
+  without a message, or until Evokai is closed; no other conversation does. Gemini CLI, OpenCode and Vibe do not say which
+  conversation a request is of: there the choice also holds for ten minutes in the others of the same tool. Taking back a value you send as it is holds
   at once, in the open conversations too.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
 - In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked

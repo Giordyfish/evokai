@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,8 +36,13 @@ _ROWS = {"messages": "content", "contents": "parts", "input": "content"}
 """Where each format keeps the conversation, and a message its parts."""
 _ATTACHED = re.compile(r"\s*<system-reminder>\s*(?:Called the|Result of calling the) \w+ tool")
 """How Claude Code writes, beside a message, a file named in it."""
-_FILE = re.compile(r"\s*(?:Called the \w+ tool|Result of calling|--- Content from referenced)")
-"""How OpenCode and Gemini CLI begin a file, in the message that names it."""
+_FILE = re.compile(
+    r"\s*(?:Called the \w+ tool|Result of calling|--- Content from referenced|\[Image: source)"
+)
+"""How OpenCode and Gemini CLI begin a file, in the message that names it; and Claude Code the
+place of a picture."""
+_WHOLE = ("completions", "responses")
+"""Where every message has a row of its own."""
 _NAMES_FILE = re.compile(r"(?:^|\s)@\S")
 _CALLS = {"tool_result", "functionResponse", "function_response"}
 
@@ -86,7 +92,9 @@ class Part:
     text: str
     """Their words; empty for a picture."""
     ends: str
-    """A digest of all they sent since the last answer, up to here."""
+    """A digest of all they sent since the last answer, up to here, and of which answer it was."""
+    after: str = ""
+    """The same with the words of that answer: a tool that shortens the conversation keeps them."""
 
 
 def _part(block: Any) -> tuple[str, bytes]:
@@ -113,21 +121,55 @@ def groups(body: dict[str, Any]) -> list[list[Part]]:
         The parts between two answers, the last ones last.
     """
     out: list[list[Part]] = [[]]
-    seen = hashlib.sha256()
+    seen, answer = hashlib.sha256(), ""
     for i, blocks, row in _rows(body):
         if _answers(row, blocks) and out[-1]:
             out.append([])
         if row.get("role") != "user":
+            if said := "\n".join(t for b in blocks if (t := _text(b)) and t.strip()):
+                answer = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
             continue
         for n, block in enumerate(blocks):
             if block is None or _added(block):
                 continue
             if not out[-1]:
                 seen = hashlib.sha256(str(len(out)).encode())
+                parts = hashlib.sha256()
             text, told = _part(block)
             seen.update(hashlib.sha256(told).digest())
-            out[-1].append(Part(i, n, text, seen.hexdigest()))
+            parts.update(hashlib.sha256(told).digest())
+            after = f"{answer}:{parts.hexdigest()}" if answer else ""
+            out[-1].append(Part(i, n, text, seen.hexdigest(), after))
     return [x for x in out if x]
+
+
+def _may_end(parts: list[Part], n: int, how: str) -> bool:
+    """Whether a message can end here, with another after it.
+
+    Returns:
+        False inside one: before the file it names, when no words follow, in a row of its own.
+    """
+    after = parts[n + 1 :]
+    if not after or _FILE.match(after[0].text):
+        return False
+    if how in _WHOLE and after[0].row == parts[n].row:
+        return False
+    return any(p.text and not _FILE.match(p.text) for p in after)
+
+
+def _start(last: list[Part], begins: Callable[[str], bool]) -> int:
+    """Where the message a request is sent for begins, among what nobody answered.
+
+    Returns:
+        The index of its first part: its row's, or later in a row that holds several messages.
+    """
+    start = next(n for n, p in enumerate(last) if p.row == last[-1].row)
+    sure = [n for n, p in enumerate(last) if n > start and p.text and begins(p.text)]
+    if sure:
+        start = sure[-1]
+        while start and not last[start - 1].text and last[start - 1].row == last[start].row:
+            start -= 1  # a picture before its words
+    return start
 
 
 def _rows(body: dict[str, Any]) -> list[tuple[int, list[Any], dict[str, Any]]]:
@@ -177,6 +219,10 @@ class Turn:
     """Something was taken out of the request."""
     last: str = ""
     """What the message is remembered by; empty when there is none."""
+    after: str = ""
+    """The same, for when the tool has shortened the conversation."""
+    before: str = ""
+    """What came before it, where Evokai did not see it go: it is not part of the message."""
     files: tuple[str, ...] = ()
     """The same for the files the tool put beside it."""
     decided: frozenset[str] = field(default_factory=frozenset)
@@ -203,29 +249,36 @@ class Unsent:
         """What is remembered of a person's messages.
 
         Returns:
-            ``unsent`` and ``sent``: name to when.
+            ``unsent``, ``sent`` and ``before``: name to when.
         """
         raw = await self.svc.shared.get(self._key(key_id))
-        if raw is not None:
-            return json.loads(raw)
-        held = await self.svc.store.console_settings.get(self._key(key_id)) or {}
-        held = {k: held.get(k) or {} for k in ("unsent", "sent")}
-        await self.svc.shared.set(self._key(key_id), json.dumps(held), SHARED_SECONDS)
-        return held
+        if raw is None:
+            raw = json.dumps(await self.svc.store.console_settings.get(self._key(key_id)) or {})
+            await self.svc.shared.set(self._key(key_id), raw, SHARED_SECONDS)
+        held = json.loads(raw)
+        return {k: held.get(k) or {} for k in ("unsent", "sent", "before")}
 
-    async def out_of(self, key_id: str, talk: str, body: dict[str, Any]) -> Turn:
+    async def out_of(
+        self,
+        key_id: str,
+        talk: str,
+        body: dict[str, Any],
+        how: str,
+        begins: Callable[[str], bool] = lambda _: False,
+    ) -> Turn:
         """Take out of a request the messages of its conversation that did not go.
 
         Args:
             key_id: The person's gateway key.
             talk: The conversation (``typed.conversation``).
             body: The request, changed in place.
+            how: Its format, one of :data:`FORMATS`.
+            begins: Whether a message surely begins with a text, where a row holds several.
 
         Returns:
             The message it is sent for.
         """
         held = await self._every(key_id)
-        unsent, sent = held["unsent"], held["sent"]
         found = groups(body)
         if not found:
             return Turn()
@@ -236,16 +289,16 @@ class Unsent:
             last, decided = [], set()
             for n, part in enumerate(parts):
                 last.append(part)
-                # A file is part of the message that names it, never one by itself.
-                if n + 1 == len(parts) or _FILE.match(parts[n + 1].text):
+                if not _may_end(parts, n, how):
                     continue
                 name = self._name(key_id, talk, part.ends)
-                if name in unsent:
+                after = self._name(key_id, "", part.after) if part.after else ""
+                if name in held["sent"]:
+                    decided.update(x.text for x in last)
+                elif name in held["unsent"] or after in held["unsent"]:
                     for x in last:
                         gone.setdefault(x.row, set()).add(x.block)
-                elif name in sent:
-                    decided.update(x.text for x in last)
-                else:
+                elif name not in held["before"]:
                     continue
                 last = []
         files = []
@@ -254,17 +307,20 @@ class Unsent:
         for i, n, text in _attached(body):
             told = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
             file = self._name(key_id, talk, f"file:{told}")
-            if file in unsent and not again:
+            if file in held["unsent"] and not again:
                 gone.setdefault(i, set()).add(n)
             elif i >= found[-1][0].row:
                 files.append(file)
         if gone:
             _remove(body, gone)
+        start = _start(last, begins)
         return Turn(
-            bool(gone),
-            self._name(key_id, talk, last[-1].ends),
-            tuple(files),
-            frozenset(decided - {x.text for x in last}),
+            changed=bool(gone),
+            last=self._name(key_id, talk, last[-1].ends),
+            after=self._name(key_id, "", last[-1].after) if last[-1].after else "",
+            before=self._name(key_id, talk, last[start - 1].ends) if start else "",
+            files=tuple(files),
+            decided=frozenset(decided - {x.text for x in last}),
         )
 
     async def ended(self, key_id: str, turn: Turn, *, went: bool) -> None:
@@ -279,20 +335,25 @@ class Unsent:
             return
         async with self._lock:
             held = await self._every(key_id)
-            unsent, sent = held["unsent"], held["sent"]
+            unsent, sent, before = held["unsent"], held["sent"], held["before"]
             now = dict.fromkeys((*turn.files, turn.last), int(time.time()))
             if went:
                 if all(n in sent and n not in unsent for n in now):
                     return
-                unsent = {n: at for n, at in unsent.items() if n not in now}
+                unsent = {n: at for n, at in unsent.items() if n not in now and n != turn.after}
                 sent = {n: at for n, at in sent.items() if n not in now} | now
             else:
                 now = {n: at for n, at in now.items() if n not in sent or n == turn.last}
+                if turn.after:
+                    now[turn.after] = now[turn.last]
+                if turn.before:
+                    before = {**before, turn.before: now[turn.last]}
                 sent = {n: at for n, at in sent.items() if n != turn.last}
                 unsent = {n: at for n, at in unsent.items() if n not in now} | now
             held = {
                 "unsent": dict(list(unsent.items())[-KEEP:]),
                 "sent": dict(list(sent.items())[-KEEP_SENT:]),
+                "before": dict(list(before.items())[-KEEP_SENT:]),
             }
             await self.svc.store.console_settings.put(self._key(key_id), held, "gateway")
             await self.svc.shared.set(self._key(key_id), json.dumps(held), SHARED_SECONDS)

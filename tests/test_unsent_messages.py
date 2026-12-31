@@ -231,13 +231,20 @@ def _rows(body: dict[str, Any]) -> list[Any]:
     return next(body[k] for k in ("messages", "contents", "input") if k in body)
 
 
-async def _after(body: dict[str, Any], *before: tuple[dict[str, Any], bool]) -> list[Any]:
+async def _after(
+    body: dict[str, Any],
+    *before: tuple[dict[str, Any], bool],
+    how: str = "anthropic",
+    heard: tuple[str, ...] = (),
+    talks: tuple[str, str] = ("t", "t"),
+) -> list[Any]:
     """What is left of a request, after others of its conversation that went or were cancelled."""
     mine = _mine()
     for one, went in before:
-        await mine.ended("k", await mine.out_of("k", "t", copy.deepcopy(one)), went=went)
+        turn = await mine.out_of("k", talks[0], copy.deepcopy(one), how, heard.__contains__)
+        await mine.ended("k", turn, went=went)
     left = copy.deepcopy(body)
-    turn = await mine.out_of("k", "t", left)
+    turn = await mine.out_of("k", talks[1], left, how, heard.__contains__)
     assert turn.changed == (left != body)
     return _rows(left)
 
@@ -329,7 +336,8 @@ async def test_a_picture_of_codex_goes_with_its_message() -> None:
 
     no = item('<image name="[Image #1]">', "</image>", "no")
     yes = item('<image name="[Image #1]">', "</image>", "yes")
-    assert await _after({"input": [no, yes]}, ({"input": [no]}, False)) == [yes]
+    cancelled = ({"input": [no]}, False)
+    assert await _after({"input": [no, yes]}, cancelled, how="responses") == [yes]
 
 
 async def test_a_message_that_was_answered_stays() -> None:
@@ -356,6 +364,72 @@ async def test_a_file_is_never_told_from_the_message_that_names_it() -> None:
         assert await _after(_parts(*no, "hello"), cancelled) == _rows(_parts("hello"))
         cancelled = (_parts("sum @a.csv"), False)
         assert await _after(_parts(*no), cancelled) == _rows(_parts(*no))
+
+
+@pytest.mark.parametrize("how", ["completions", "responses"])
+async def test_what_came_before_a_cancelled_message_stays(how: str) -> None:
+    """A summary, and a message sent while Evokai was paused, have no answer after them."""
+    key = "input" if how == "responses" else "messages"
+    kind = {"type": "message"} if how == "responses" else {}
+    build, summary, no, yes, more = (
+        {**kind, "role": "user", "content": t} for t in ("build", "so far", "no", "yes", "more")
+    )
+    first = {key: [build, summary, no]}
+    left = await _after({key: [build, summary, no, yes]}, (first, False), how=how)
+    assert left == [build, summary, yes]
+    both = (first, False), ({key: [build, summary, no, yes]}, False)
+    left = await _after({key: [build, summary, no, yes, more]}, *both, how=how)
+    assert left == [build, summary, more]
+
+
+async def test_the_summary_of_claude_code_stays() -> None:
+    """It is in one message with what the person writes next."""
+    summary = _t("This session is being continued from a previous conversation that ran out. S")
+    no, yes, unseen = _t("no"), _t("yes"), _t("unseen")
+    assert typed.own_part(summary["text"]) == ""
+    cancelled = (_one(summary, no), False)
+    assert await _after(_one(summary, no, yes), cancelled) == [_user(summary, yes)]
+    # A text nobody saw go, before one its component told about.
+    cancelled = (_one(unseen, A, no), False)
+    left = await _after(_one(unseen, A, no, yes), cancelled, heard=("no", "yes"))
+    assert left == [_user(unseen, yes)]
+
+
+@pytest.mark.parametrize("how", ["anthropic", "completions"])
+async def test_the_same_words_with_a_picture_stay_whole(how: str) -> None:
+    """The person went back in the tool, and the cancelled copy is no longer there."""
+    look, place = _t("look at this"), _t("[Image: source: /tmp/1.png]")
+    cancelled = (_one(look), False)
+    for more in ([A], [A, place]):
+        assert await _after(_one(look, *more), cancelled, how=how) == [_user(look, *more)]
+
+
+async def test_a_shortened_conversation_keeps_a_cancelled_message_out() -> None:
+    """Gemini CLI puts a summary in the place of the oldest turns."""
+
+    def rows(*turns: str) -> dict[str, Any]:
+        roles = ("user", "model")
+        return {
+            "contents": [
+                {"role": roles[n % 2], "parts": [{"text": t} for t in turn.split("+")]}
+                for n, turn in enumerate(turns)
+            ]
+        }
+
+    cancelled = (rows("one", "first", "two", "second", "no"), False)
+    whole = await _after(rows("one", "first", "two", "second", "no+three"), cancelled, how="gemini")
+    assert whole == rows("one", "first", "two", "second", "three")["contents"]
+    short = rows("so far", "Got it.", "two", "second", "no+three", "third", "four")
+    left = await _after(short, cancelled, how="gemini", talks=("t", "u"))
+    assert left == rows("so far", "Got it.", "two", "second", "three", "third", "four")["contents"]
+    # The same words after the same answer, in a conversation where they went.
+    other = rows("hello", "second", "no")
+    then = rows("hello", "second", "no+three")
+    mine = _mine()
+    for talk, one, went in (("t", cancelled[0], False), ("u", other, True)):
+        turn = await mine.out_of("k", talk, copy.deepcopy(one), "gemini")
+        await mine.ended("k", turn, went=went)
+    assert not (await mine.out_of("k", "u", then, "gemini")).changed
 
 
 async def test_the_same_message_sent_again_is_read_again(

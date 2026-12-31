@@ -828,7 +828,9 @@ class GatewayService:
         if mine:
             talk = typed.conversation(body)
             mark = checks.turn_of(gemini.as_messages(body) if how == gemini.GEMINI else body)
-            turn = await self.unsent.out_of(person.key_id, talk, body)
+            tool = tools.tool_of(provider, surface)
+            begins = functools.partial(self.typed.begins_with, person.key_id, tool)
+            turn = await self.unsent.out_of(person.key_id, talk, body, how, begins)
         if turn.changed:
             more["text"] = None  # it was read with them
         out = await self._checked(
