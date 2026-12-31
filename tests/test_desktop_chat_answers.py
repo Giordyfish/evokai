@@ -52,10 +52,12 @@ def group(name: str, number: str) -> bytes:
     return pb((4, pb((1, f"dgrp_{name}"), (2, number), (4, 1))))
 
 
-def block(name: str, text: str, *, ended: bool = False, whose: str = "") -> bytes:
+def block(
+    name: str, text: str, *, ended: bool = False, whose: str = "", more: tuple[Any, ...] = ()
+) -> bytes:
     said: list[tuple[int, Any]] = [(1, f"cblk_{name}"), (2, f"dgrp_{whose or name}")]
     said += [(4, 1)] if ended else []
-    return pb((5, pb(*said, *([(9, text)] if text else []), (10, pb((1, 2))))))
+    return pb((5, pb(*said, *([(9, text)] if text else []), (10, pb((1, 2))), *more)))
 
 
 def update(*parts: bytes) -> bytes:
@@ -436,3 +438,25 @@ async def test_the_same_words_again_on_gemini_are_asked_about_again(
             went.append(MAIL.encode() in data)
     assert went == [False, False, True]
     assert [e for e, _ in said if e == "decide"] == ["decide", "decide"]
+
+
+def test_a_text_claude_folds_among_the_steps_leaves_the_mark_to_the_next() -> None:
+    values = Values()
+    values.answered(THEIRS, MARK)
+    fold: dict[str, Any] = {"ended": True, "more": ((24, 2),)}
+
+    def shown(reader: chat_answers.Shown, *parts: bytes) -> list[str]:
+        page = reader.body(update(*parts), "application/proto")
+        inner = chat_answers.inside(page, 1, 1) or b""
+        blocks = [inner[v:e] for n, _, v, e in wire.fields(inner) or () if n == 5]
+        return [(chat_answers.inside(b, 9) or b"").decode() for b in blocks]
+
+    known = message(THEIRS, 2), group("a", THEIRS), group("b", THEIRS)
+    reader = chat_answers.Shown(values)
+    assert shown(reader, *known, block("a", "First")) == [MARK + "First"]
+    assert shown(reader, block("a", "First", **fold)) == ["First"]
+    assert shown(reader, block("b", "Done")) == [MARK + "Done"]
+    assert shown(reader, block("b", "Done", ended=True, more=((24, 3),))) == [MARK + "Done"]
+    # Opened again.
+    parts = block("a", "First", **fold), block("b", "Done", ended=True, more=((24, 3),))
+    assert shown(chat_answers.Shown(values), *known, *parts) == ["First", MARK + "Done"]

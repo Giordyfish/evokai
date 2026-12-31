@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -143,6 +144,29 @@ def certstore(authority: Authority, workdir: Path) -> certs.CertStore:
     )
     store.default_chain_certs = [certs.Cert(c) for c in authority.chain]
     return store
+
+
+_SIZE = re.compile(r"(?i)^(?!content-length$).*(?:size|length)$")
+_DIGEST = re.compile(r"(?i)^content-md5$|digest$|^x-goog-hash$|^x-amz-checksum-")
+
+
+def _resized(response: http.Response, was: bytes, opened: int) -> None:
+    """Make an answer read whole say its new size: a page may compare the two (claude.ai does).
+
+    Args:
+        response: The answer, already changed.
+        was: What came.
+        opened: How long it was without its compression, when that is known.
+    """
+    now = response.raw_content or b""
+    if now == was:
+        return
+    sizes = {str(len(was)), str(opened)}
+    for name, value in list(response.headers.items()):
+        if _SIZE.search(name) and value in sizes:
+            response.headers[name] = str(len(now))
+        elif _DIGEST.search(name):
+            response.headers.pop(name, None)
 
 
 def _request(flow: http.HTTPFlow, body: bytes = b"") -> Request:
@@ -525,6 +549,7 @@ class EvokaiAddon:
                 usage.feed(raw)
             out = transform.feed(raw) + await transform.judged()
             flow.response.content = out + transform.finish() + await transform.judged()
+            _resized(flow.response, raw, getattr(transform, "size", 0))
         learn = flow.metadata.get("evokai_learn")
         if learn and flow.response.status_code == 200 and not flow.response.stream:
             try:

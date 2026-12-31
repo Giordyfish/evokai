@@ -35,6 +35,8 @@ GEMINI_PATH = re.compile(r"/processSession$")
 _REQUEST = re.compile(r"^req\d+___data__$")
 _NUMBER = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _PERSON, _MODEL = 1, 2
+_FOLDED = 24, 2
+"""What claude.ai says of a text between two steps, once it closes them under one line."""
 _DRAFT, _BLOCKS = 5, 27
 """Fields of Gemini's answer: its text, and the blocks its page draws."""
 _LISTED = 12
@@ -260,6 +262,7 @@ class Shown(wire.Reader):
         self._begun: set[str] = set()
         self._carries: dict[str, str] = {}
         self._last: dict[str, str] = {}
+        self._folded: set[str] = set()
         self._drawing = False
         self._ended = True
 
@@ -308,7 +311,7 @@ class Shown(wire.Reader):
     def _mark(self, whose: str, part: str) -> str:
         if self.due and whose not in self.values.marked and self.due in self.values.due:
             self.values.answered(whose, self.values.due.pop(self.due))
-        mark = self.values.marked.get(whose, "")
+        mark = "" if part in self._folded else self.values.marked.get(whose, "")
         return mark if mark and self._carries.setdefault(whose, part) == part else ""
 
     # claude.ai: messages, groups and blocks
@@ -344,6 +347,10 @@ class Shown(wire.Reader):
         def shown(text: str) -> str:
             if role == _PERSON or (role != _MODEL and self.values.wrote(text) is not None):
                 return self.mine(text)
+            if number(data, _FOLDED[0]) == _FOLDED[1]:
+                self._folded.add(block)
+                if self._carries.get(whose or group) == block:
+                    del self._carries[whose or group]  # the next text has the mark
             return self.answer(whose or group, block, text, ended=number(data, 4) == 1)
 
         return self._changed(data, where, depth, 9, shown)

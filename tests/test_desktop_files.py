@@ -663,3 +663,26 @@ async def test_two_files_with_the_same_values_are_two_questions(
         )
     assert sorted((first.status_code, second.status_code)) == [200, 403]
     assert {q["file"] for q in _asked(said)} == {"one.md", "two.md"}
+
+
+@pytest.mark.parametrize("packed", [False, True])
+async def test_a_file_given_back_says_its_new_size(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, packed: bool
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "hide"})
+    url = "https://claude.ai/api/organizations/o/files/f/contents"
+    async with pc.app() as app:
+        await _claude(app, "offer.md", FILES["offer.md"])
+        made = _arrived(pc, "claude")
+        said = {
+            "x-served-file-size": str(len(made)),
+            "x-other-size": "7",
+            "content-md5": "eA==",
+            **({"content-encoding": "gzip"} if packed else {}),
+        }
+        body = gzip.compress(made) if packed else made
+        pc.up.answers["/" + url.split("/", 3)[3]] = lambda _: Response(body, headers=said)
+        got = await app.get(url)
+    assert MAIL.encode() in got.content and len(got.content) != len(made)
+    assert got.headers["x-served-file-size"] == str(len(got.content))
+    assert got.headers["x-other-size"] == "7" and "content-md5" not in got.headers
