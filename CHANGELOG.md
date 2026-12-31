@@ -18,6 +18,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
   See [Your words](docs/desktop.md#your-words).
 
+- **A check of Evokai Desktop**: `evokai-desktop --check` (`evokai desktop check` from a source tree) sends invented data through
+  each tool's own path to a provider made of code, shows what the provider would read beside what you read back, and says
+  which tools are not protected and why. No provider is called. It ends with 1 when something is not protected, and has
+  `--json`. See [Check it yourself](docs/desktop.md#check-it-yourself).
+
 ### Changed
 
 - In Evokai Desktop *Never hide* moved from *What to hide* to *Your words*, and now also holds e-mails and phone numbers, at every

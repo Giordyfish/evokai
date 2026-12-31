@@ -18,6 +18,7 @@ from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
 from evokai.desktop import profile
+from evokai.desktop.check import Check
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway.rules import Rules
@@ -321,6 +322,19 @@ async def sample(body: Sample, desk: Desk) -> dict[str, Any]:
         text, counts; ``stopped`` when the message would be refused.
     """
     return await desk.sample(body.text, body.tool)
+
+
+@router.post("/check")
+async def check(desk: Desk, request: Request) -> dict[str, Any]:
+    """Send invented data through each tool's own path to a provider made of code, here.
+
+    No AI provider is called, and nothing is recorded or changed.
+
+    Returns:
+        ok (whether everything found is protected), running, version, paused, company, written,
+        tools and chats (``evokai.desktop.check``).
+    """
+    return await Check(desk, request.app).run()
 
 
 class Pause(BaseModel):

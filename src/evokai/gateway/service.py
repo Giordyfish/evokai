@@ -35,6 +35,7 @@ from evokai.gateway import (
     levels,
     marks,
     masking,
+    rehearsal,
     rules,
     supervisor,
     tools,
@@ -188,8 +189,11 @@ class GatewayService:
 
         At most ``MAX_PENDING_WRITES`` are pending: past that the record is dropped, counted
         (``evokai.gateway.writes_dropped``) and logged at most once a minute. The request itself is
-        never held or refused for it.
+        never held or refused for it. Nothing is written about a rehearsal.
         """
+        if rehearsal.on():
+            write.close()
+            return
         if len(self._writes) >= MAX_PENDING_WRITES:
             write.close()
             self.dropped += 1
@@ -380,12 +384,13 @@ class GatewayService:
         base = upstream or self.upstreams[provider]
         query = request.url.query
         url = f"{base}{path}" + (f"?{query}" if query else "")
-        req = build_request(self.client, url, request.headers.raw, body)
+        client = rehearsal.client() or self.client
+        req = build_request(client, url, request.headers.raw, body)
         if restore is not None:
             # The answer is read to put the values back: no encoding it could not read.
             req.headers["accept-encoding"] = "identity"
         try:
-            answer = await self.client.send(req, stream=True)
+            answer = await client.send(req, stream=True)
         except httpx.HTTPError as e:
             log.warning("gateway_upstream_unreachable", extra={"error_type": type(e).__name__})
             if not count:
@@ -473,7 +478,7 @@ class GatewayService:
         """
         notice = None
         mine = f"{person.key_id}:{found.tool}"
-        if found.notice == "off" or found.structured:
+        if found.notice == "off" or found.structured or rehearsal.on():
             if found.notice == "off":
                 self._owed.pop(mine)
             return masking.Restore(masked.values, watch=found.watch, kinds=masked.kinds)
@@ -737,7 +742,7 @@ class GatewayService:
         if count and masking_all and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
-        if not count:
+        if not count and not rehearsal.on():
             if block := await self._rate(person, policy, record):
                 out.events += events
                 out.block = block
@@ -1176,6 +1181,8 @@ class GatewayService:
         Returns:
             The events to store.
         """
+        if rehearsal.on():
+            return []
         out = []
         for e in found.events:
             key = f"gw:event:{person.key_id}:{e['control']}:{e['action']}:{found.fingerprint}"
@@ -1277,6 +1284,8 @@ class GatewayService:
         surface: str | None = None,
     ) -> None:
         """One row for the request: who, what, tokens, timings, outcome (never content)."""
+        if rehearsal.on():
+            return
         try:
             await self.svc.store.gateway.add(
                 application_id=gw.id,

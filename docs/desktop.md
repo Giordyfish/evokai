@@ -115,6 +115,45 @@ record only counts how many times a word was hidden. They are not looked for in 
 In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
 and your words to hide still hold: the company does not learn that you have any.
 
+### Check it yourself
+
+`evokai-desktop --check` in a terminal, with Evokai running, shows what would reach the AI providers now:
+
+```text
+Invented data, sent through each tool's own path to a provider made of code, here.
+No AI provider was called.
+
+Written:
+  My name is Giulia Ferretti, write to ...
+
+Claude Code: protected
+  The provider reads: My name is [NAME_1b2c3d4e], write to [EMAIL_5f6a7b8c] ...
+  You read back:      My name is Giulia Ferretti, write to ...
+Codex: NOT PROTECTED, you let it through
+
+Not protected: Codex.
+```
+
+A made-up name, e-mail, phone number, IBAN and access key take the real path of each tool: the address and the key written in
+the tool's own settings, then the gateway, its controls and your choices. At the end, in place of the provider, there is a
+piece of code that repeats what it received. No provider is called, nothing is recorded, and your own words are tried too but
+only counted.
+
+- **It ends with 0** when every tool found on this computer is protected, and with **1** when something is not: a tool you let
+  through or that points elsewhere, a value that your choices hide and the provider would read, the pause, or Evokai not
+  running. `--json` gives the same as data, for a script.
+- What your choices leave out (the level at *Basic* leaves names) is listed as *Not hidden, by your choices*, and is not a failure.
+- With the protection of the chats on, each app's message goes through the same decision as a real one, and the check looks at the
+  computer's network settings and at the proxy. With it off, it says so and does not count it. It cannot see whether an app
+  accepts the certificate: open `https://evokai.check` in that app's browser for that.
+- It reads settings files. A variable set in one terminal, or a project with settings of its own, can still send that
+  session elsewhere.
+
+On macOS the program is `"/Applications/Evokai Desktop.app/Contents/MacOS/evokai-desktop" --check`. On Windows a program with a
+window writes nothing in the terminal: use its engine,
+`& (Resolve-Path "$env:LOCALAPPDATA\Evokai\Desktop\engine\*\python\python.exe")[-1] -I -m evokai.cli desktop check`. From a
+source tree it is `evokai desktop check`.
+
 ### When a control stops a message
 
 If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
