@@ -410,6 +410,9 @@ signed for its own provider, so it is left out when another provider's model ans
 *Try a request* shows what would happen to a text with the rules on screen, saved or not: which rule decides, what it found,
 who would answer. It runs the same checks as a real request, calls no model and keeps nothing.
 
+A model that is throttled, down or refuses the key is [left alone](configuration.md#models-in-trouble) for a while, and the next one
+of the rule is asked. When only one is left, the tool gets its answer, the error included.
+
 The usage counts such a request under the model that answered (`ollama:qwen3:8b`), and it counts towards the person's token
 caps. A rule written by a newer version that this one cannot read makes the gateway refuse every request until it is replaced.
 

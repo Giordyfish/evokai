@@ -4874,4 +4874,16 @@ export const it: Messages = {
   'mr.step.tools': 'è per altri strumenti',
   'mr.step.models': 'è per altri modelli',
   'mr.step.over_chars': 'è per richieste più lunghe',
+  // models at rest (health)
+  'health.rest': 'Modelli lasciati a riposo',
+  'health.rest.one': '{name}: {why}, {next}',
+  'health.rest.throttled': 'troppe richieste per il suo provider',
+  'health.rest.failing': 'dà errori o non risponde',
+  'health.rest.quota': 'la chiave ha finito la quota',
+  'health.rest.key': 'il provider rifiuta la chiave',
+  'health.rest.slow': 'impiega troppo a cominciare a rispondere',
+  'health.rest.trial': 'la prossima chiamata lo riprova',
+  'health.rest.recent': 'Che cosa è successo di recente su questa istanza',
+  'health.rest.back': '{name} risponde di nuovo',
+  'health.rest.went': '{name} a riposo: {why}',
 }

@@ -986,6 +986,7 @@ async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> d
             "region": svc.settings.aws_region,
             "allow": svc.settings.model_allow,
             "items": svc.engine.model_health.snapshot(),
+            "rest": await svc.engine.model_rest.view(),
         },
         "mcp": [
             {

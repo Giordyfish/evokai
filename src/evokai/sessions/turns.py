@@ -121,9 +121,10 @@ from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retri
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
-from evokai.llm.health import ModelHealth, ModelRest
+from evokai.llm.health import ModelHealth
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
+from evokai.llm.rest import ModelRest
 from evokai.mcp.client import ToolResult
 from evokai.mcp.registry import McpRegistry, Toolbox
 from evokai.memory.recall import DEFAULT_K as DEFAULT_RECALL
@@ -385,7 +386,7 @@ class TurnEngine:
         """Isolated code execution (``evokai.sandbox.tool.CodeService``), set by the services."""
         self.model_health = ModelHealth()
         """The last model calls of this process (the console's health page)."""
-        self.model_rest = ModelRest(self.shared)
+        self.model_rest = ModelRest(self.shared, settings.model_slow_seconds)
         """The models left alone after capacity errors, on every instance."""
         self.holds = Holds(self.shared, getattr(keyring, "hash_key", "") or "")
         """What the model calls running now may still spend, on every instance."""

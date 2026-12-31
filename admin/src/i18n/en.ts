@@ -4876,6 +4876,18 @@ export const en = {
   'mr.step.tools': 'is for other tools',
   'mr.step.models': 'is for other models',
   'mr.step.over_chars': 'is for longer requests',
+  // models at rest (health)
+  'health.rest': 'Models left alone for now',
+  'health.rest.one': '{name}: {why}, {next}',
+  'health.rest.throttled': 'too many requests for its provider',
+  'health.rest.failing': 'it fails or does not answer',
+  'health.rest.quota': 'the key has no quota left',
+  'health.rest.key': 'the provider refuses the key',
+  'health.rest.slow': 'it takes too long to start answering',
+  'health.rest.trial': 'the next call tries it again',
+  'health.rest.recent': 'What happened lately on this instance',
+  'health.rest.back': '{name} answers again',
+  'health.rest.went': '{name} left alone: {why}',
 } satisfies Record<string, string | Plural>
 
 export type Messages = { [K in keyof typeof en]: (typeof en)[K] extends Plural ? Plural : string }

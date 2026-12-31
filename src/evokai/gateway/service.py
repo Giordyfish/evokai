@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -18,6 +19,7 @@ from typing import Any
 
 import httpx
 from fastapi import Request
+from pydantic_ai.exceptions import ModelConnectionError, ModelHTTPError
 from starlette.responses import Response
 
 from evokai import protection
@@ -65,7 +67,9 @@ from evokai.gateway.stages import STAGES
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 from evokai.llm.catalog import bare
+from evokai.llm.errors import is_capacity_error
 from evokai.llm.prices import call_cost_micro_usd
+from evokai.llm.rest import refuses_key
 
 log = logging.getLogger("evokai.gateway")
 
@@ -469,6 +473,9 @@ class GatewayService:
     ) -> tuple[httpx.Response, str]:
         """Send a request to the first model of a rule that answers, with the deployment's key.
 
+        A model that is throttled or failing rests like in an application's turns
+        (``evokai.llm.rest``), and the next one of the rule is asked.
+
         Args:
             gw: The gateway.
             rule: The rule that sends it.
@@ -479,15 +486,18 @@ class GatewayService:
             plain: The answer will be read: no encoding.
 
         Returns:
-            The answer and the model that gives it. When none of them can be reached the last
-            error is raised: the request goes nowhere else.
+            The answer and the model that gives it (the last one's, when all of them fail). When
+            the last cannot be reached its error is raised: the request goes nowhere else.
         """
         failed: httpx.HTTPError = httpx.ConnectError("no model of the rule can answer")
+        rest = self.svc.engine.model_rest
+        left = {}
         for model in rule.to:
-            try:
-                target = targets.find(self.svc, gw, model, kind)
-            except targets.Unusable:
-                continue
+            with contextlib.suppress(targets.Unusable):
+                left[model] = targets.find(self.svc, gw, model, kind)
+        while left:
+            model = await rest.choose(list(left))
+            target = left.pop(model)
             req = build_request(
                 self.client,
                 target.url(kind, path, request.url.query),
@@ -497,13 +507,23 @@ class GatewayService:
             if plain:
                 req.headers["accept-encoding"] = "identity"
             try:
-                return await self.client.send(req, stream=True), model
+                answer = await self.client.send(req, stream=True)
             except httpx.HTTPError as e:
                 log.warning(
                     "gateway_target_unreachable",
                     extra={"model": model, "error_type": type(e).__name__},
                 )
+                await rest.failed(model, ModelConnectionError(model, type(e).__name__))
                 failed = e
+                continue
+            if answer.status_code < 400:
+                await rest.answered(model)
+                return answer, model
+            error = ModelHTTPError(answer.status_code, model, None, headers=dict(answer.headers))
+            await rest.failed(model, error)
+            if not left or not (is_capacity_error(error) or refuses_key(error)):
+                return answer, model
+            await answer.aclose()
         raise failed
 
     async def masked(

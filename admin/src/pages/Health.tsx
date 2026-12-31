@@ -49,6 +49,15 @@ function checks(h: ConsoleHealth): Check[] {
       : t('health.noModelCalled'),
     metric: models.length ? pl(models.reduce((s, m) => s + m.calls, 0), 'n.call') : t('health.idle'),
   })
+  const rest = h.models.rest?.items ?? []
+  if (rest.length)
+    out.push({
+      id: 'rest',
+      name: t('health.rest'),
+      status: 'slow',
+      detail: rest.map((r) => t('health.rest.one', { name: r.scope === 'model' ? modelName(r.name) : r.name, why: t(`health.rest.${r.why}`), next: r.trial ? t('health.rest.trial') : t('health.nextTry', { when: ago(r.until * 1000) }) })).join('; '),
+      metric: num(rest.length),
+    })
   for (const m of h.mcp)
     out.push({
       id: `mcp-${m.application}-${m.name}`,
@@ -173,6 +182,18 @@ export function Health() {
                             <i key={i} class={failed ? 'w' : ''} />
                           ))}
                       </div>
+                    ) : null}
+                    {c.id === 'models' && h.models.rest?.recent.length ? (
+                      <details class="more">
+                        <summary>{t('health.rest.recent')}</summary>
+                        <ul class="checks">
+                          {h.models.rest.recent.map((e, i) => (
+                            <li key={i}>
+                              {t(e.event === 'model_back' ? 'health.rest.back' : 'health.rest.went', { name: e.name, why: t(`health.rest.${e.why}`) })} <span class="s">{ago(e.at * 1000)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                     ) : null}
                     <div class="m">
                       <span>{c.id === 'models' ? h.models.allow.join(', ') : ''}</span>

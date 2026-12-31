@@ -32,6 +32,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_BOOTSTRAP_APPS` | `[]` | JSON: applications and keys provisioned by infrastructure (schema below) |
 | `EVOKAI_BOOTSTRAP_SERVER_KEY` / `_ADMIN_KEY` | none | Keys registered for the config file's application |
 | `EVOKAI_MODEL_ALLOW` | `["bedrock:eu.*","test:*","function:*"]` | Glob allow-list of `provider:model` (set `["bedrock:eu.*"]` in production) |
+| `EVOKAI_MODEL_SLOW_SECONDS` | `0` | A model whose streamed answers start later than this, three times in two minutes, is [left alone](#models-in-trouble) for a while like a failing one; `0`: slowness never counts |
 | `EVOKAI_AWS_REGION` | `eu-north-1` | Bedrock region; credentials from the default AWS chain (task role, env, `AWS_CONFIG_FILE` with `credential_process`) |
 | `EVOKAI_PROVIDERS_FILE` | unset | A YAML file merged over the built-in provider catalog: the deployment's own endpoints (an Azure resource, a Vertex location, a self-hosted server with its declared residency and jurisdiction), facts its contracts change, its own prices ([data protection](data-protection.md#the-provider-catalog)) |
 | `EVOKAI_PRICE_EUR_USD` | `1.2` | Dollars per euro for the catalog's prices in euros, so every cost is recorded in USD; an assumption that errs high, set your own ([costs](costs.md#prices)) |
@@ -530,11 +531,8 @@ With `EVOKAI_REDIS_URL` the instances also work together, whichever one a reques
   settings are cached for some seconds by each instance. A change tells the others to drop their copy, so it holds
   everywhere at once; if a message is lost the copies expire as they do without Redis (within 30 seconds, an MCP
   server's tool list within 5 minutes).
-- **Models in trouble.** A model that refuses calls for lack of capacity rests: for the time its provider asks (60
-  seconds at most, 15 when it does not say) after a 429, for 15 seconds after two errors or timeouts within 30 seconds.
-  Meanwhile agents with other models in their chain start from the first one that is not resting, instead of each
-  waiting for the same refusal; when all of them rest, the chain is tried in its own order. An agent with one model is
-  not affected. A single instance does the same in its own memory.
+- **Models in trouble.** See [below](#models-in-trouble): what rests on one instance rests on all of them. A single instance
+  does the same in its own memory.
 - **Spending caps.** While a model call runs, its estimated cost is held against the caps of the application and of the
   person, so calls running at the same moment count each other instead of going over a cap together. The hold is given
   back when the call's usage is recorded (after 3 minutes if its instance died).
@@ -544,6 +542,30 @@ Messages go through Redis publish/subscribe, encrypted and authenticated with th
 `EVOKAI_REDIS_PREFIX` as well as its keys (`&evokai:*` in an ACL).
 
 Still per instance, by design: the server voice connections, and the health page's latest model calls.
+
+### Models in trouble
+
+A model, or the endpoint and key several models share, is left alone while it is in trouble. Meanwhile agents with other models
+in their chain, and the [rules on models](gateway.md#rules-on-models) of a gateway that name more than one, start from the first
+that works instead of each waiting for the same refusal. When all of them rest, the chain is tried in its own order. An agent
+with one model is not affected.
+
+| What | Rests when | For how long |
+| --- | --- | --- |
+| A model | its provider says there are too many requests (429) | what the provider asks (`Retry-After`, 10 minutes at most), else 15 seconds |
+| A model | two errors (5xx), timeouts or refused connections within 30 seconds | 15 seconds |
+| A model | with `EVOKAI_MODEL_SLOW_SECONDS` set, three streamed answers within 2 minutes that start later than that | 15 seconds |
+| An endpoint with its key | two of its models fail as above within 30 seconds (429 does not count: each model has its own rate) | 15 seconds |
+| An endpoint with its key | the provider refuses the key (401) or it has no quota left (402) | 60 seconds |
+
+Then **one call tries it**, whatever the number of instances, while the others go on elsewhere. If it is answered, everything goes
+back to normal; if not, it rests again for twice as long, up to 60 seconds. A request that is wrong by itself (400, 403) says
+nothing of the model and never makes it rest.
+
+The console's Health page shows what rests now, why, and when it is tried again. For alerts, each change is a log line,
+`model_resting` (a warning, with `model`, `scope`, `why`, `seconds` and `times`) and `model_back`, and with OpenTelemetry on the
+counter `evokai.model.rests` counts them by `model`, `scope` and `why`: an alert on `why` `key` or `quota` finds an expired or
+exhausted key while the fallback still answers.
 
 ## Traces and OpenTelemetry
 

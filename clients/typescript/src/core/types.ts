@@ -1506,12 +1506,19 @@ export interface ConsoleApplication {
   /** The built-in assistant's application while the assistant is off: only its own page shows it. */
   hidden?: boolean
 }
+export type ModelRestWhy = 'throttled' | 'failing' | 'quota' | 'key' | 'slow'
 export interface ConsoleHealth {
   database: { status: 'ok' | 'down'; error: string | null; latencyMs: number; dialect: string; schema: string | null; revision: string | null; head: string | null }
   models: {
     region: string
     allow: string[]
     items: Array<{ model: string; calls: number; failures: number; p50Ms: number | null; lastOkAt: number | null; lastErrorAt: number | null; lastError: string | null }>
+    /** Models and connections left alone after failing: the chains start from the others. */
+    rest?: {
+      items: Array<{ name: string; scope: 'model' | 'connection'; why: ModelRestWhy; since: number; until: number; times: number; /** Its time is over: the next call tries it. */ trial: boolean }>
+      /** What this instance saw, the newest first. */
+      recent: Array<{ at: number; event: 'model_resting' | 'model_back'; name: string; why: ModelRestWhy }>
+    }
   }
   mcp: Array<{ application: string; applicationName: string; name: string; auth: string; status: McpStatus | null; latencyMs: number | null; checkedAt: string | null; tools: number | null; error: string | null }>
   voice: { enabled: boolean; stt: string; tts: string; smartTurn: boolean; connections: number }
