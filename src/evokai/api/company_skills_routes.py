@@ -16,6 +16,7 @@ from evokai.agents.skills import MAX_SKILL_FILES, SkillError
 from evokai.api.gateway_admin_routes import Access, Gw, Svc, gateway_access
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.core.security import GATEWAY_KIND
+from evokai.db.engine import once_more_on_conflict
 from evokai.gateway import rules, skills
 from evokai.identity.models import GatewayPerson
 from evokai.services import Services
@@ -203,15 +204,17 @@ async def publish_company_skill(
     changed = now is None or now.sha256 != sha
     version = now.version if now else 0
     if changed:
-        version = await svc.store.company_skills.add(
-            a.gateway.id,
-            name,
-            body.files,
-            by=a.login.actor,
-            description=description,
-            sha256=sha,
-            note=body.note.strip(),
-            findings=findings,
+        version = await once_more_on_conflict(  # two publish it at once: two versions
+            lambda: svc.store.company_skills.add(
+                a.gateway.id,
+                name,
+                body.files,
+                by=a.login.actor,
+                description=description,
+                sha256=sha,
+                note=body.note.strip(),
+                findings=findings,
+            )
         )
     after = skills.Offered(version=version, description=description, sha256=sha, everyone=everyone)
     await _save(svc, a, catalogue.model_copy(update={"items": {**catalogue.items, name: after}}))

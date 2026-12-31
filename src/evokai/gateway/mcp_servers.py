@@ -12,9 +12,10 @@ local one by its program and name, because half of them are started by ``npx`` o
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 import sqlalchemy as sa
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -24,6 +25,8 @@ from evokai.db import models as m
 from evokai.gateway.tools import TOOLS
 from evokai.guard import secrets
 from evokai.identity.models import GatewayPerson
+
+log = logging.getLogger("evokai.gateway")
 
 SETTING = "mcp"
 """The gateway's setting with the list's switch and the decisions."""
@@ -105,12 +108,30 @@ def of(settings: Any) -> Decisions:
     """A gateway's decisions.
 
     Returns:
-        Them (the defaults, which read nothing, when nothing valid is stored).
+        Them (the defaults, which read nothing, when nothing is stored). What this version cannot
+        read never lifts a block: that server, or every server nobody decided about, is blocked.
     """
+    raw = (settings or {}).get(SETTING) or {}
     try:
-        return Decisions.model_validate((settings or {}).get(SETTING) or {})
+        return Decisions.model_validate(raw)
     except ValueError:
-        return Decisions()
+        log.warning("mcp_decisions_unreadable")
+    if not isinstance(raw, dict):
+        return Decisions(inventory=True, new="block")
+    stored = raw.get("rules")
+    rules = stored if isinstance(stored, dict) else {}
+    sound: dict[str, Any] = {
+        k: d if d in get_args(Decision) else "block"
+        for k, d in rules.items()
+        if isinstance(k, str) and _KEY.fullmatch(k)
+    }
+    whole = isinstance(stored, dict | None) and len(sound) == len(rules) <= MAX_RULES
+    new = raw.get("new", "allow")
+    return Decisions(
+        inventory=raw.get("inventory", False) is not False,
+        new=new if whole and new in get_args(Decision) else "block",
+        rules=dict(list(sound.items())[:MAX_RULES]),
+    )
 
 
 class Seen(BaseModel):

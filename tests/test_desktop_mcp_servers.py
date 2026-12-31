@@ -12,7 +12,7 @@ import pytest
 
 from evokai.desktop.company import join_code
 from evokai.desktop.mcp_servers import Keeper, Settings, identity
-from evokai.gateway.mcp_servers import Decisions, clean_name, key_of
+from evokai.gateway.mcp_servers import MAX_RULES, Decisions, clean_name, key_of, of
 from tests.conftest import Env
 from tests.test_desktop_company import KEY, URL, Server, post, pulse, rules
 from tests.test_desktop_service import Desk, desk  # ruff: ignore[unused-import] (a fixture)
@@ -383,3 +383,21 @@ async def test_a_persons_servers_are_exported_and_erased(env: Env) -> None:
 def test_the_key_of_a_server() -> None:
     assert key_of("remote", "whatever", "a.example.com") == "remote:a.example.com"
     assert key_of("local", "Docs", "NPX") == "local:npx:docs"
+
+
+def test_decisions_that_cannot_be_read_never_lift_a_block() -> None:
+    key, other = "remote:mcp.example.com", "local:npx:files"
+    stored = {"inventory": True, "new": "allow", "rules": {key: "block", other: "later"}}
+    kept = of({"mcp": stored})  # a decision of a newer version
+    assert kept.inventory and kept.of(key) == "block" and kept.of(other) == "block"
+    assert kept.of("remote:else.example.com") == "allow"  # what is readable still holds
+    for broken in (
+        {**stored, "new": "later", "rules": {}},
+        {**stored, "rules": {"not a server": "block"}},
+        {**stored, "rules": ["block"]},
+        {**stored, "rules": {f"remote:h{n}.example.com": "allow" for n in range(MAX_RULES + 1)}},
+        "text",
+    ):
+        assert of({"mcp": broken}).inventory and of({"mcp": broken}).new == "block", broken
+    assert not of({"mcp": {"rules": ["block"]}}).inventory  # nothing is read unless asked
+    assert of(None) == of({}) == Decisions()
