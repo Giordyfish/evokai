@@ -36,9 +36,7 @@ def upgrade() -> None:
     for table in STAMPED:
         with op.batch_alter_table(table) as batch:
             batch.add_column(
-                sa.Column(
-                    "environment", sa.String(16), nullable=False, server_default="production"
-                )
+                sa.Column("environment", sa.String(16), nullable=False, server_default="production")
             )
 
 
