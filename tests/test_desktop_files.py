@@ -650,3 +650,16 @@ async def test_what_was_chosen_for_a_file_is_not_about_the_messages(
         await app.post(url, content=json.dumps(body(f"Write to {MAIL}")), headers=JSON)
     assert MAIL not in _said(pc.up.seen[-1].body)
     assert [q.get("file") or "" for q in _asked(said)] == ["offer.md", ""]
+
+
+async def test_two_files_with_the_same_values_are_two_questions(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    async with pc.app() as app:
+        first, second = await asyncio.gather(
+            SITES["le_chat"](app, "one.md", FILES["offer.md"]),
+            SITES["le_chat"](app, "two.md", FILES["offer.md"] + b"\n"),
+        )
+    assert sorted((first.status_code, second.status_code)) == [200, 403]
+    assert {q["file"] for q in _asked(said)} == {"one.md", "two.md"}

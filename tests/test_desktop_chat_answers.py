@@ -17,7 +17,10 @@ from starlette.responses import Response
 from evokai.desktop.chats import Values
 from evokai.gateway import chat_answers, drawn, marks, masking, wire
 from tests.test_desktop_chats import MAIL, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
-from tests.test_desktop_service import desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_desktop_service import (
+    _window,
+    desk,  # ruff: ignore[unused-import] (a fixture)
+)
 
 TALK = "e63f2301-ddd0-4a2e-82b6-03398d363e73"
 MINE = "3ab6af84-d889-47aa-b91d-a854e42e88a2"
@@ -225,9 +228,9 @@ async def test_a_message_to_claude(
 # Gemini
 
 
-def gemini_form(text: str, *, more: bytes = b"") -> str:
+def gemini_form(text: str, *, more: bytes = b"", at: int = 1) -> str:
     data = base64.b64encode(pb((2, pb((9, pb((1, text), (4, 1)))))) + more).decode()
-    return urlencode({"count": 1, "ofs": 1, "req0___data__": data})
+    return urlencode({"count": 1, "ofs": at, "req0___data__": data})
 
 
 def chunks(*drafts: tuple[str, str]) -> str:
@@ -414,3 +417,22 @@ def test_the_blocks_gemini_draws_have_the_mark_and_the_values(again: bool) -> No
         assert chat_answers.inside(whole[2], 4, 1) == b"to('Ada')"
     assert line == f"🪄 Evokai · 1 value hidden: 🔒 Ada_1 → {TOKEN}"
     assert cut == ["Evokai", TOKEN]
+
+
+async def test_the_same_words_again_on_gemini_are_asked_about_again(
+    pc: Pc,  # ruff: ignore[redefined-while-unused] (the fixture)
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await pc.desk.put("/decide", {"when": "hiding"})
+    said = _window(pc.desk, monkeypatch, {"answer": "hide"}, {"answer": "send"})
+    form = {"content-type": "application/x-www-form-urlencoded"}
+    url = f"{GEMINI}{SESSION}?SID=s1&RID=2"
+    went = []
+    async with pc.app() as app:
+        for at in (1, 1, 2):
+            text = gemini_form(f"Write to {MAIL} now", at=at)
+            assert (await app.post(url, content=text, headers=form)).status_code == 200
+            data = base64.b64decode(parse_qs(pc.up.seen[-1].body.decode())["req0___data__"][0])
+            went.append(MAIL.encode() in data)
+    assert went == [False, False, True]
+    assert [e for e, _ in said if e == "decide"] == ["decide", "decide"]

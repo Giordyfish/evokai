@@ -141,7 +141,9 @@ class Asking:
         nobody = Reply(question.otherwise, given=False)
         if not self.there():
             return replace(nobody, seen=False)
-        key = (question.control, *sorted(question.names))
+        # An answer is for what the window named: that tool, and that file.
+        file = question.message if question.file else ""
+        key = (question.control, question.tool, file, *sorted(question.names))
         now = time.monotonic()
         self._refused = {k: no for k, no in self._refused.items() if no[0] > now}
         same = (*key, question.message)

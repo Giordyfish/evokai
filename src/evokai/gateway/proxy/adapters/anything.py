@@ -291,7 +291,12 @@ class Gemini(Anything):
             count=not asked,
             record=asked,
             surface="gemini",
-            data={"prompt": form.prompt, "rest": form.rest},
+            data={
+                "prompt": form.prompt,
+                "rest": form.rest,
+                # The same words again are another message, a request sent twice is not.
+                "turn": f"{session_of(req.query)}|{dict(form.fields).get('ofs', '')}",
+            },
             write=lambda new: form.write(new["prompt"], new["rest"]),
             unread=form.unread,
         )

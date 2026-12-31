@@ -166,8 +166,9 @@ def claude_refusal(body: bytes, text: str) -> bytes:
         Its body.
     """
     message = inside(body, 2) or b""
-    # The numbers, the text, the model, its settings, the time zone and the language.
-    message = keep(message, frozenset({1, 2, 3, 7, 8, 12, 13}))
+    # The numbers, the text, the model, its settings, the time zone and the language; 5 and 53 are
+    # the numbers of the messages before it, 18, 54 and 59 say what the page did (an edit).
+    message = keep(message, frozenset({1, 2, 3, 5, 7, 8, 12, 13, 18, 53, 54, 59}))
     return put(put(body, (2,), message), (2, 3), text.encode())
 
 
