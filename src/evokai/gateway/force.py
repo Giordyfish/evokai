@@ -198,6 +198,31 @@ def held_to(
     return out
 
 
+def _talk(talk: str) -> str:
+    return hashlib.sha256(talk.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def here(held: Mapping[str, dict[str, Any]], talk: str) -> dict[str, dict[str, Any]]:
+    """The choices that hold in a conversation.
+
+    Args:
+        held: ``Choices.every``.
+        talk: The conversation; empty for a tool that does not repeat it.
+
+    Returns:
+        Them, without those made for a moment in another one.
+    """
+    this, out = _talk(talk), {}
+    for name, c in held.items():
+        if c.get("talk", this) != this:
+            continue
+        there = c.get("where_not_hidden")
+        if there is not None and there.get("talk", this) != this:
+            c = {k: v for k, v in c.items() if k != "where_not_hidden"}
+        out[name] = c
+    return out
+
+
 def renewed(held: Mapping[str, dict[str, Any]], names: Iterable[str]) -> dict[str, dict[str, Any]]:
     """What still holds for a new message: what was chosen for a moment was about the one before.
 
@@ -282,6 +307,7 @@ class Choices:
         *,
         always: bool = False,
         answer: bool = False,
+        talk: str | None = None,
     ) -> None:
         """Remember a choice.
 
@@ -294,6 +320,7 @@ class Choices:
             answer: It answers a question. One about a value already hidden comes only from a tool
                 whose requests cannot be changed: the choice holds there, and the value stays
                 hidden in the conversations of the others.
+            talk: The conversation a choice for a moment holds in; None for any.
         """
         now = time.time()
         until = None if always or do == "hide" else now + ONCE_SECONDS
@@ -304,8 +331,11 @@ class Choices:
                     held.pop(QUIET + name, None)
                 before = held.pop(name, None) or {}
                 new: dict[str, Any] = {"do": do, "until": until, "at": int(now)}
+                if until is not None and talk is not None:
+                    new["talk"] = _talk(talk)
                 if answer and do == "send" and before.get("do") == "hide":
-                    new = {**before, "where_not_hidden": {"until": until, "at": int(now)}}
+                    del new["do"]
+                    new = {**before, "where_not_hidden": new}
                 held[name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
 

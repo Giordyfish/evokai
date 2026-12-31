@@ -1641,7 +1641,7 @@ wheels = [
 
 [[package]]
 name = "evokai"
-version = "0.24.0"
+version = "0.24.1.dev9"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },

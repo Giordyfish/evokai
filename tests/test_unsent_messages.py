@@ -8,6 +8,7 @@ import copy
 import json
 import re
 from collections.abc import AsyncIterator, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -156,6 +157,28 @@ async def test_a_cancelled_message_does_not_come_back(
     assert held[0] and EMAIL not in json.dumps(held)
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        f"# AGENTS.md instructions for /w\n<INSTRUCTIONS>the owner is {OTHER}</INSTRUCTIONS>",
+        f"<environment_context>signed in as {OTHER}</environment_context>",
+    ],
+)
+async def test_codex_asks_about_its_notes_at_the_start_of_a_conversation(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, note: str
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    talk = [("user", note), ("user", "hello")]
+    status, gone = await _send(desk, monkeypatch, "codex", talk)
+    assert status == 200 and OTHER in gone
+    [asked] = questions(said)
+    assert [(i["text"], i["added"]) for i in asked["items"]] == [(OTHER, True)]
+    talk += [("model", "hi"), ("user", "thanks")]
+    status, gone = await _send(desk, monkeypatch, "codex", talk)
+    assert status == 200 and OTHER in gone and len(questions(said)) == 1
+
+
 async def test_one_that_was_sent_stays(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The provider did not answer it: the next one is cancelled, not both."""
     await hiding(desk)
@@ -181,40 +204,76 @@ async def test_another_conversation_keeps_its_own(
     assert "project falcon" in gone
 
 
-def _out(body: dict[str, Any], *words: str) -> dict[str, Any]:
-    body = copy.deepcopy(body)
-    assert unsent.take_out(body, lambda text: text in words) is True
-    return body
+class _Shared(dict[str, Any]):
+    async def get(self, key: str) -> Any:  # type: ignore[override]
+        return dict.get(self, key)
+
+    async def set(self, key: str, value: Any, seconds: int) -> None:
+        del seconds
+        self[key] = value
+
+    async def put(self, key: str, value: Any, by: str) -> None:
+        del by
+        self[key] = value
+
+
+async def _out(body: dict[str, Any], how: str, *said: tuple[str, ...], single: bool = False) -> Any:
+    """A request without the messages of these words, which did not go."""
+    guard = SimpleNamespace(keyed=lambda *x: "|".join(x[1:]).ljust(32, "."))
+    store = SimpleNamespace(console_settings=_Shared())
+    mine = unsent.Unsent(SimpleNamespace(guard=guard, shared=_Shared(), store=store))
+    mine._name = lambda _key, talk, *words: "|".join((talk, *words))  # type: ignore[method-assign]
+    for words in said:
+        await mine.ended("k", unsent.Turn(last="|".join(("t", *words))), went=False)
+    before, body = body, copy.deepcopy(body)
+    turn = await mine.out_of("k", "t", body, how, single=single)
+    assert turn.changed == (before != body)
+    return next(body[k] for k in ("messages", "contents", "input") if k in body)
 
 
 def _t(text: str) -> dict[str, Any]:
     return {"type": "text", "text": text}
 
 
-def test_what_goes_with_a_message_goes_with_it() -> None:
+def _user(*blocks: Any) -> dict[str, Any]:
+    return {"role": "user", "content": list(blocks)}
+
+
+OK = {"role": "assistant", "content": "ok"}
+
+
+async def test_what_goes_with_a_message_goes_with_it() -> None:
     """Claude Code puts the messages nobody answered in one, with their pictures and its notes."""
     a, b = {"type": "image", "source": {"data": "a"}}, {"type": "image", "source": {"data": "b"}}
     result = {"type": "tool_result", "tool_use_id": "t", "content": "done"}
 
-    def left(*blocks: Any) -> list[Any]:
-        body = _out({"messages": [{"role": "user", "content": list(blocks)}]}, "no")
-        return body["messages"][0]["content"]
+    async def left(*blocks: Any) -> list[Any]:
+        [row] = await _out({"messages": [_user(*blocks)]}, "anthropic", ("no",), single=True)
+        return row["content"]
 
-    assert left(_t(NOTE), _t("no"), a, _t("yes"), b) == [_t(NOTE), _t("yes"), b]
-    assert left(a, _t("no"), b, _t("yes")) == [b, _t("yes")]
-    assert left(result, _t("no"), _t("yes")) == [result, _t("yes")]
+    assert await left(_t(NOTE), _t("no"), a, _t("yes"), b) == [_t(NOTE), _t("yes"), b]
+    assert await left(a, _t("no"), b, _t("yes")) == [b, _t("yes")]
+    assert await left(result, _t("no"), _t("yes")) == [result, _t("yes")]
     # Its notes stay when nothing else does.
-    rows = [
-        {"role": "user", "content": [_t(NOTE), _t("no"), a]},
-        {"role": "user", "content": "yes"},
-    ]
-    assert _out({"messages": rows}, "no")["messages"] == [
-        {"role": "user", "content": [_t(NOTE)]},
-        {"role": "user", "content": "yes"},
-    ]
+    rows = [_user(_t(NOTE), _t("no"), a), _user(_t("yes"))]
+    left_ = await _out({"messages": rows}, "anthropic", ("no",), single=True)
+    assert left_ == [_user(_t(NOTE)), _user(_t("yes"))]
 
 
-def test_a_picture_of_codex_goes_with_its_message() -> None:
+async def test_the_file_claude_code_read_for_a_cancelled_message_goes_too() -> None:
+    read = "<system-reminder>\nCalled the Read tool with the following input: {}</system-reminder>"
+    plan = "<system-reminder>\nResult of calling the Read tool:\nthe plan</system-reminder>"
+    files, said = [_t(read), _t(plan)], ((read,), (plan,), ("read @plan.md",))
+    row = _user(_t(NOTE), *files, _t("read @plan.md"), _t("hello"))
+    [left] = await _out({"messages": [row]}, "anthropic", *said, single=True)
+    assert left["content"] == [_t(NOTE), _t("hello")]
+    # It may be there for the message being sent, which names a file.
+    row = _user(*files, _t("read @plan.md"), _t("and now @plan.md?"))
+    [left] = await _out({"messages": [row]}, "anthropic", *said, single=True)
+    assert left["content"] == [*files, _t("and now @plan.md?")]
+
+
+async def test_a_picture_of_codex_goes_with_its_message() -> None:
     def item(*texts: str) -> dict[str, Any]:
         said = [{"type": "input_text", "text": t} for t in texts]
         picture = {"type": "input_image", "image_url": f"data:image/png;base64,{PNG}"}
@@ -222,14 +281,70 @@ def test_a_picture_of_codex_goes_with_its_message() -> None:
 
     no = item('<image name="[Image #1]">', "</image>", "no")
     yes = item('<image name="[Image #1]">', "</image>", "yes")
-    assert _out({"input": [no, yes]}, "no")["input"] == [yes]
+    assert await _out({"input": [no, yes]}, "responses", ("no",)) == [yes]
 
 
-def test_the_message_being_sent_stays() -> None:
-    rows = [{"role": "user", "content": "no"}]
-    assert unsent.take_out({"messages": rows}, lambda _: True) is False and rows
-    again = _out({"messages": [*rows, {"role": "user", "content": "no"}]}, "no")
-    assert again["messages"] == rows
-    # A tool's step comes after it: it is not the one being sent any more.
-    step = [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "yes"}]
-    assert _out({"messages": [*rows, *step]}, "no")["messages"] == step
+@pytest.mark.parametrize("how", ["anthropic", "completions"])
+async def test_a_message_that_was_answered_stays(how: str) -> None:
+    """The same words were cancelled later: only that copy goes."""
+    no, yes = {"role": "user", "content": "no"}, {"role": "user", "content": "yes"}
+    assert await _out({"messages": [no]}, how, ("no",)) == [no]
+    assert await _out({"messages": [no, no]}, how, ("no",)) == [no]
+    assert await _out({"messages": [no, OK, yes]}, how, ("no",)) == [no, OK, yes]
+    assert await _out({"messages": [no, OK, no, yes]}, how, ("no",)) == [no, OK, yes]
+    assert await _out({"messages": [no, no, OK, yes]}, how, ("no",)) == [no, OK, yes]
+
+
+async def test_only_whole_messages_go() -> None:
+    """Gemini CLI sends a file in the message that names it, and the messages in one."""
+    file = ["--- Content from referenced files ---", "row one", "--- End of content ---"]
+
+    def parts(*texts: str) -> dict[str, Any]:
+        return {"role": "user", "parts": [{"text": t} for t in texts]}
+
+    context = "<session_context>\nThe folder is /w\n</session_context>"
+    no, now = ("sum @a.csv", *file), ("translate @a.csv", *file)
+    for rows in ([parts(context), parts(*now)], [parts(context, *now)]):
+        assert await _out({"contents": rows}, "gemini", no) == rows
+    left = await _out({"contents": [parts(context, *no, *now)]}, "gemini", no)
+    assert left == [parts(context, *now)]
+    left = await _out({"contents": [parts(*no, "hello")]}, "gemini", no)
+    assert left == [parts("hello")]
+    # A row of its own that only shares a part.
+    blocks = [_user(_t("pasted"), _t("one")), _user(_t("pasted"), _t("two"))]
+    left = await _out({"messages": blocks}, "completions", ("pasted",), ("pasted", "one"))
+    assert left == [blocks[1]]
+
+
+@pytest.mark.parametrize("block", [{"type": ["x"]}, {"type": {}, "text": 3}, 7, None, []])
+@pytest.mark.parametrize("how", unsent.FORMATS)
+async def test_an_odd_part_stops_nothing(how: str, block: Any) -> None:
+    rows = [{"role": "user", "content": [block, _t("no")]}, _user(_t("yes")), 3]
+    for key in ("messages", "input"):
+        await _out({key: rows}, how, ("no",))
+    await _out({"contents": [{"role": "user", "parts": [block]}, None]}, how, ("no",))
+
+
+async def test_a_message_sent_before_a_restart_stays(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    _window(desk, monkeypatch, {"answer": "hide"}, {"answer": "stop"})
+    first, second = ("user", f"write to {EMAIL}"), ("user", f"write to {OTHER}")
+    await _send(desk, monkeypatch, "codex", [first])
+    gateway = desk.app.state.services.gateway
+    gateway.unsent = unsent.Unsent(desk.app.state.services)
+    gateway.typed = typed.Typed()
+    await _send(desk, monkeypatch, "codex", [first, second])
+    _, gone = await _send(desk, monkeypatch, "codex", [first, second, ("user", "go on")])
+    assert len(set(HIDDEN.findall(gone))) == 1 and "go on" in gone
+
+
+def test_a_conversation_is_told_by_what_the_person_wrote() -> None:
+    def talk(*texts: str) -> str:
+        rows = [{"role": "user", "content": [_t(t) for t in texts]}]
+        return typed.conversation({"messages": rows})
+
+    context = "<session_context>\nThe folder is /w\n</session_context>"
+    assert talk(context, "one") != talk(context, "two")
+    assert talk("one", NOTE) == talk("one") == talk(NOTE, "one")

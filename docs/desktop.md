@@ -216,23 +216,24 @@ change your mind, what you already chose still holds.
 - *Wizard in the window*, on the same page, keeps the wizard animated, still, or out of the window.
 - **A message you cancel, or that a control stops, in a coding tool**: Claude Code, Codex, Gemini CLI, OpenCode and Vibe go
   on showing it, and send the whole conversation every time. Evokai takes it out, so it neither goes nor is asked about
-  with the next ones. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
+  with the next ones, nor does a file Claude Code read for it, unless your new message names a file too. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
   to its provider by itself: what you cancelled goes with the rest. Start a new conversation if it must not.
 - **A message you cancel, or that a control stops, in ChatGPT and Claude**: the site receives a request that only makes it
   repeat Evokai's notice, never your text, and the page shows what you wrote with its data covered. Evokai keeps those words
   in memory while it is open; after that, the conversation says *Message not sent*.
 - **Your messages in a chat show what the service has**: `🔒 [EMAIL_1a2b3c4d]` in place of the value. In the answers the values
   come back, also when you open the conversation again another day: *Remember the hidden data of older chats*, on the
-  *Protection* page, keeps them on this computer, in an encrypted file only you can read. Passwords, keys and payment cards
-  are never written there, so after Evokai is closed those stay covered. Turned off, the file is deleted and the values are
+  *Protection* page, keeps them on this computer, in an encrypted file only you can read. Passwords, keys, payment cards
+  and the [words of your list](#your-words) are never written there, so after Evokai is closed those stay covered. Turned off, the file is deleted and the values are
   known only while Evokai is open. Only ChatGPT tells its page at once what you wrote: in the others the page goes
   on showing what you typed until it reads the conversation again.
 - *Remember the choice for this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.
 - Without that box, the choice is about that message, with all the tool does to answer it: write the same value, a
-  topic or a long text again, and you are asked again. The conversation keeps, for ten minutes, what you chose for the
-  messages before.
+  topic or a long text again, and you are asked again. The conversation it is in goes on as you chose until six hours
+  without a message, or until Evokai is closed; no other conversation does. Taking back a value you send as it is holds
+  at once, in the open conversations too.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
 - In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of

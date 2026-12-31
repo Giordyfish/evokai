@@ -824,12 +824,13 @@ class GatewayService:
         """
         how = format_of(provider) if kind is None else kind
         mine = self.asker is not None and how in unsent.FORMATS and isinstance(body, dict)
-        turn, gone, talk = "", False, ""
+        turn, talk, mark = unsent.Turn(), "", ""
         if mine:
             talk = typed.conversation(body)
-            turn = checks.turn_of(gemini.as_messages(body) if how == gemini.GEMINI else body)
-            gone = await self.unsent.out_of(person.key_id, talk, body)
-        if gone:
+            mark = checks.turn_of(gemini.as_messages(body) if how == gemini.GEMINI else body)
+            single = tools.tool_of(provider, surface) == "claude_code"
+            turn = await self.unsent.out_of(person.key_id, talk, body, how, single=single)
+        if turn.changed:
             more["text"] = None  # it was read with them
         out = await self._checked(
             gw,
@@ -840,15 +841,16 @@ class GatewayService:
             count=count,
             kind=kind,
             surface=surface,
-            turn=turn if gone else "",
+            turn=mark if turn.changed else "",
             talk=talk,
+            asked=turn.decided,
             **more,
         )
-        out.changed = out.changed or gone
+        out.changed = out.changed or turn.changed
         if mine and out.parts and not count:
             stopped = out.block is not None
             if out.block is None or out.block.cancelled or out.block.control in force.CONTROLS:
-                await self.unsent.ended(person.key_id, talk, out.parts, went=not stopped)
+                await self.unsent.ended(person.key_id, turn, went=not stopped)
         return out
 
     async def _checked(
@@ -868,6 +870,7 @@ class GatewayService:
         blind: bool = False,
         turn: str = "",
         talk: str = "",
+        asked: frozenset[str] = frozenset(),
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -896,6 +899,7 @@ class GatewayService:
             turn: What tells the person's message from the others (``checks.turn_of``), when
                 something was taken out before it.
             talk: The conversation (``typed.conversation``), where the request repeats it.
+            asked: The texts of the messages nobody answered that went: they were decided about.
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -1045,7 +1049,7 @@ class GatewayService:
                     return out
                 limited = True
                 may = force.allowed(settings, policy.floors)
-                let = force.held_to(await self.choices.every(person.key_id), may, can_hide=True)
+                let = force.held_to(await self._held(person, talk), may, can_hide=True)
                 looked = await pictures.look(
                     self.svc.guard,
                     policy,
@@ -1063,12 +1067,10 @@ class GatewayService:
                     return out
         view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
-        if talk and wrote:
-            # Nobody answered the message before this one, but it went: it was decided about.
-            old = {p for p in wrote[:-1] if self.unsent.went(person.key_id, talk, p)} - {wrote[-1]}
-            wrote = [p for p in wrote if p not in old]
+        if asked and wrote:
+            wrote = [p for p in wrote if p not in asked]
             if text is None:
-                parts = [p for p in parts if typed.own_part(p) not in old]
+                parts = [p for p in parts if typed.own_part(p) not in asked]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(
                 out,
@@ -1169,7 +1171,7 @@ class GatewayService:
                 out, policy, person, tool, clean, key, level, by, can_hide=can_hide
             )
             before = {n: chosen.get(n) for n in question.names}
-            if not await self.decided(person, question, out):
+            if not await self.decided(person, question, out, talk):
                 break
             again = force.held_to(await self._held(person, talk), may, can_hide=can_hide)
             if before == {n: again.get(n) for n in question.names}:
@@ -1519,23 +1521,12 @@ class GatewayService:
         Returns:
             As ``Choices.every``.
         """
-        held = await self.choices.every(person.key_id)
+        held = force.here(await self.choices.every(person.key_id), talk)
         until = time.time() + force.ONCE_SECONDS
         for name, clear in self.typed.decided(person.key_id, talk).items():
             if clear and name not in held and force.QUIET + name not in held:
                 held[name] = {"do": "send", "until": until, "at": int(time.time())}
         return held
-
-    async def _unsettled(
-        self, person: GatewayPerson, names: list[str], may: tuple[str, ...]
-    ) -> set[str]:
-        """Which values the person has not decided about yet, among those they may send.
-
-        Returns:
-            Their placeholders. Never one of their own words: they decided about it in their list,
-            and it is hidden whatever they answer here.
-        """
-        return self._undecided(await self.choices.every(person.key_id), names, may)
 
     @staticmethod
     def _undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
@@ -1583,7 +1574,7 @@ class GatewayService:
             )
             if it.value in wrote or (it.value in beside and it.token not in here)
         ]
-        new = await self._unsettled(person, [it.token for it in found], may)
+        new = self._undecided(await self._held(person, talk), [it.token for it in found], may)
         items = tuple(it for it in found if it.token in new)
         items = tuple(sorted(items, key=lambda it: it.value not in wrote))
         if not items:
@@ -1631,7 +1622,8 @@ class GatewayService:
         if reply.do != "stop" and reply.seen:
             self.typed.decide(person.key_id, talk, {n: n in send for n in question.names})
         if send:
-            await self.choices.add(person.key_id, send, "send", always=reply.always, answer=True)
+            how: dict[str, Any] = {"always": reply.always, "answer": True, "talk": talk}
+            await self.choices.add(person.key_id, send, "send", **how)
         if reply.do == "hide" and reply.seen:
             hide = [n for n in question.names if n not in send]
             await self.choices.leave_hidden(person.key_id, hide, always=reply.always)
@@ -1652,7 +1644,11 @@ class GatewayService:
         return _not_sent(next(iter(types)))
 
     async def decided(
-        self, person: GatewayPerson, question: force.Question, out: checks.Checked
+        self,
+        person: GatewayPerson,
+        question: force.Question,
+        out: checks.Checked,
+        talk: str | None = None,
     ) -> bool:
         """Ask the person about a message a control stopped, or leave them a link.
 
@@ -1660,6 +1656,7 @@ class GatewayService:
             person: Who sent it.
             question: What to ask.
             out: The request's result: it gets the link.
+            talk: The conversation: a choice for a moment holds there only.
 
         Returns:
             True when they chose to send it, and what they chose is remembered.
@@ -1678,9 +1675,10 @@ class GatewayService:
             return False
         always = reply.always and question.lasting
         names = [n for n in question.names if n not in reply.clear]
-        await self.choices.add(person.key_id, names, reply.do, always=always, answer=True)
+        how: dict[str, Any] = {"always": always, "answer": True, "talk": talk}
+        await self.choices.add(person.key_id, names, reply.do, **how)
         if reply.clear:
-            await self.choices.add(person.key_id, reply.clear, "send", always=always, answer=True)
+            await self.choices.add(person.key_id, reply.clear, "send", **how)
         return True
 
     def _name(

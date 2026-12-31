@@ -822,6 +822,7 @@ class Desktop:
         key_id = await self._key_id()
         if not on:
             await choices.remove(key_id, name)
+            self.svc.gateway.typed.take_back(key_id, name)
             return
         if TOKEN.fullmatch(name) is None:
             raise BadRequest("Not a placeholder.", code="unknown_name")

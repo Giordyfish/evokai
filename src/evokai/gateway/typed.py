@@ -183,8 +183,10 @@ def conversation(body: dict[str, Any]) -> str:
     rows = body.get("messages") or body.get("contents") or body.get("input")
     for row in rows if isinstance(rows, list) else ():
         if isinstance(row, dict) and row.get("role") == "user":
-            first = "\n".join(content_strings(row.get("content") or row.get("parts"))[0])
-            return hashlib.sha256(first.encode("utf-8", "surrogatepass")).hexdigest()
+            texts = content_strings(row.get("content") or row.get("parts"))[0]
+            # Not the tool's own words: they are the same everywhere, and change place.
+            if first := next((own for t in texts if (own := own_part(t))), ""):
+                return hashlib.sha256(first.encode("utf-8", "surrogatepass")).hexdigest()
     return ""
 
 
@@ -246,6 +248,18 @@ class Typed:
         """Remember it, over what was said before."""
         if talk and said:
             self._talks.set(_digest(key_id, talk), {**self.decided(key_id, talk), **said})
+
+    def take_back(self, key_id: str, name: str) -> None:
+        """The person hides again a value they had sent: in the open conversations too.
+
+        Args:
+            key_id: The person's key.
+            name: Its placeholder.
+        """
+        for key in self._talks.keys():
+            held = self._talks.get(key) if key.startswith(f"{key_id}:") else None
+            if held and held.get(name):
+                self._talks.set(key, {**held, name: False})
 
     def note(self, key_id: str, text: str) -> None:
         """Remember a message Claude Code's component says the person is about to send."""

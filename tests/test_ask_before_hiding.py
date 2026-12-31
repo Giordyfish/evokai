@@ -646,6 +646,40 @@ async def test_the_data_in_the_notes_is_asked_about_once_in_a_conversation(
     assert asked(2) == [(OTHER, True)] and OTHER.encode() not in gone(desk)
 
 
+async def test_a_choice_taken_back_holds_in_the_open_conversation(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    _window(desk, monkeypatch, {"answer": "send", "always": True})
+    await write(desk, f"write to {EMAIL}")
+    assert EMAIL.encode() in gone(desk)
+    [sent] = (await desk.get("/protection"))["decide"]["sent"]
+    await desk.put("/sent", {"name": sent["name"], "on": False})
+    talk = [user(f"write to {EMAIL}"), {"role": "assistant", "content": "ok"}, user("thanks")]
+    await marks(desk, "thanks", shown=True)
+    await send(desk, *talk)
+    assert EMAIL.encode() not in gone(desk)
+
+
+async def test_a_choice_for_one_message_does_not_reach_another_conversation(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"})
+    text = f"write to {EMAIL}"
+    await marks(desk, text, shown=True)
+    await send(desk, user(text), metadata={"user_id": "a"})
+    assert EMAIL.encode() in gone(desk)
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cat x"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": f"owner {EMAIL}"}
+    step = [user("read x"), {"role": "assistant", "content": [call]}]
+    for session, clear in (("b", False), ("a", True)):
+        talk = [*step, {"role": "user", "content": [result]}]
+        await send(desk, *talk, metadata={"user_id": session})
+        assert (EMAIL.encode() in gone(desk)) is clear
+    assert len(questions(said)) == 1
+
+
 async def test_the_choice_about_the_notes_is_remembered(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
