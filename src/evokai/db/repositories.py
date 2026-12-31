@@ -376,12 +376,13 @@ class AgentRepository(_Repo):
         created_by: str | None = None,
         *,
         activate: bool = True,
+        state: str = "pending",
     ) -> bool:
         """Store a definition version and make it the active one (no-op if unchanged).
 
         An older version saved again becomes the active one (a restore). With ``activate=False``
-        a new version is stored as ``pending`` (the red team gate publishes it later) and the
-        active version stays.
+        the active version stays, and a new one is stored in ``state``: ``pending`` (the red team
+        gate publishes it later) or ``draft`` (kept aside to be tried: it never passed the gate).
 
         Returns:
             Whether a new version was stored.
@@ -395,6 +396,13 @@ class AgentRepository(_Repo):
                     await s.execute(sa.update(a).where(*same).values(active=a.version == version))
                     await s.execute(
                         sa.update(a).where(*same, a.version == version).values(publish_state=None)
+                    )
+                elif state == "pending":
+                    await s.execute(
+                        sa
+                        .update(a)
+                        .where(*same, a.version == version, a.publish_state == "draft")
+                        .values(publish_state=state)
                     )
                 return False
             if activate:
@@ -416,7 +424,7 @@ class AgentRepository(_Repo):
                     definition=definition,
                     created_by=created_by,
                     active=activate,
-                    publish_state=None if activate else "pending",
+                    publish_state=None if activate else state,
                 )
             )
             return True
@@ -1351,6 +1359,7 @@ class SessionRepository(_Repo):
             )
             if not (await s.execute(q)).scalar_one_or_none():
                 return False
+            await _forget_proposals(s, [session_id])
             for model in (
                 m.Event,
                 m.PendingAction,
@@ -3813,8 +3822,15 @@ async def sandboxed_conversations(
     return [(str(a), str(sub), str(c)) for a, sub, c in rows]
 
 
+async def _forget_proposals(s: Any, ids: list[str]) -> None:
+    from evokai.quality.store import forget_improvements
+
+    await forget_improvements(s, ids)
+
+
 async def _forget_sessions(s: Any, ids: list[str]) -> None:
     """Delete everything a conversation holds; keep usage and bug reports, unlinked."""
+    await _forget_proposals(s, ids)
     await s.execute(
         sa
         .update(m.UsageRecord)

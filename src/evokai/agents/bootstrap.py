@@ -127,6 +127,7 @@ async def bootstrap(
             "voice_engine",
             "eval_on_save",
             "unanswered_questions",
+            "improvements",
         )
         if k in spec
     }

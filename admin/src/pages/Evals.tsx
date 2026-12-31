@@ -21,6 +21,7 @@ import { StepMark } from '../panes'
 import { Loads } from './common'
 import { Shelf } from './shelf'
 import { EffortChoice } from './EffortChoice'
+import { Improvements } from './Improvements'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
 import { statusTag } from './run-status'
@@ -323,6 +324,14 @@ function AgentEvals({ app, agent, q, onRun }: { app: ConsoleApplication; agent: 
               )}
             </Panel>
             {runId ? <RunDetail app={app} runId={runId} key={runId} /> : null}
+            <Improvements
+              app={app}
+              agent={agent}
+              onApplied={() => {
+                setBump((b) => b + 1)
+                void load.reload()
+              }}
+            />
             <EffortChoice app={app} agent={agent} hasCases={cases.some((c) => c.enabled)} />
             <ModelChoice
               app={app}

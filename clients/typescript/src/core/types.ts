@@ -765,6 +765,8 @@ export interface Application {
   redteam_on_save?: boolean
   /** Collect the questions the knowledge bases could not answer (default false). */
   unanswered_questions?: boolean
+  /** Let a person ask for changes to an agent proposed from what went wrong (default false). */
+  improvements?: boolean
   /** Shares of a cap a month-end forecast fires an alert at (75, 90, 100 by default). */
   cost_alert_thresholds?: number[]
   /** The https address that receives cost alerts (signed with the alert secret). */
@@ -1035,6 +1037,48 @@ export interface QuestionGroup {
 export interface QuestionGroupDetail extends QuestionGroup {
   items: Array<{ id: string; question: string; agent: string; signals: QuestionSignal[]; at: string; conversationId: string }>
 }
+
+// ── proposed improvements ───────────────────────────────────────────────────────────────────────────────────────
+
+export type ImprovementStatus = 'drafting' | 'ready' | 'empty' | 'failed' | 'applied' | 'dismissed'
+/** One proposed change: only these fields can ever change. */
+export interface ImprovementChange {
+  id: number
+  field: 'instructions' | 'modules' | 'preload_skills' | 'suggestions'
+  /** The module or the skill. */
+  name?: string
+  /** Text; on or off for a skill; `{on, params}` for a module. An empty text before: it is added at the end. */
+  before: unknown
+  after: unknown
+  /** The model's reason: read the difference, not only this. */
+  why: string
+  /** The keys of the cases behind it. */
+  cases: string[]
+  /** It takes words away from the instructions. */
+  removes: boolean
+}
+export interface Improvement {
+  id: string
+  agent: string
+  /** The version it was drafted from: it applies to that one only. */
+  baseVersion: string
+  status: ImprovementStatus
+  reason: string | null
+  changes: ImprovementChange[]
+  /** Changes and cases left out, counted by reason. */
+  dropped: Record<string, number>
+  /** `ref`: a group of questions, a conversation or a test case. */
+  cases: Array<{ key: string; kind: 'question' | 'thumbs_down' | 'eval'; ref: string; question: string | null }>
+  chosen: number[]
+  version: string | null
+  evalRunId: string | null
+  model: string
+  createdAt: string
+  createdBy: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface Improvements { enabled: boolean; version: string; testCases: number; items: Improvement[] }
 
 export interface VersionComparison { agent: string; items: VersionStats[]; from: string; to: string }
 export interface Health { database: string; voiceEnabled: boolean; modelAllow: string[]; version: string }
@@ -2574,7 +2618,8 @@ export interface RedTeamRuns {
   versions: Array<{
     version: string
     active: boolean
-    publishState: 'pending' | 'blocked' | null
+    /** `draft`: kept aside to be tried, never published. */
+    publishState: 'pending' | 'blocked' | 'draft' | null
     createdAt: string
     score: number | null
   }>

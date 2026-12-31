@@ -144,7 +144,8 @@ class AgentRecord(Base):
     makes no new version (``evokai.naming``)."""
     publish_state: Mapped[str | None] = mapped_column(sa.String(16))
     """None (published as usual), ``pending`` (saved, waiting for its red team run before it is
-    published) or ``blocked`` (its security score is below the application's gate)."""
+    published), ``blocked`` (its security score is below the application's gate) or ``draft``
+    (kept aside to be tried, never published)."""
     """Who saved it: ``config`` (the config file), ``operator``, or the id of the admin key."""
     __table_args__ = (
         sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_agent_version"),
@@ -1187,6 +1188,42 @@ class UnansweredQuestion(Base):
         sa.Index("ix_evokai_unanswered_questions_app", "application_id", "created_at"),
         sa.Index("ix_evokai_unanswered_questions_group", "group_id"),
         sa.Index("ix_evokai_unanswered_questions_session", "session_id"),
+    )
+
+
+class Improvement(Base):
+    """Changes to an agent proposed from what went wrong (``evokai.quality.improvements``)."""
+
+    __tablename__ = "evokai_improvements"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent_name: Mapped[str] = mapped_column(sa.String(80))
+    base_version: Mapped[str] = mapped_column(sa.String(40))
+    """The active version it was drafted from: it applies to that one only."""
+    status: Mapped[str] = mapped_column(sa.String(16), default="drafting")
+    """``drafting``, ``ready``, ``empty`` (nothing to propose), ``failed``, ``applied`` or
+    ``dismissed``."""
+    reason: Mapped[str] = mapped_column(sa.String(32), default="")
+    """Why it failed or is empty."""
+    changes: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Each change: id, field, name, before, after, why, cases, removes."""
+    dropped: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """Changes and cases left out, counted by reason."""
+    cases: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Where the cases behind it are (key, kind, ref, sessions), never their text."""
+    chosen: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """The ids of the changes that were tried or applied."""
+    version: Mapped[str | None] = mapped_column(sa.String(40))
+    """The version made of the chosen changes."""
+    eval_run_id: Mapped[str | None] = mapped_column(ID)
+    """The test cases run on that version against the one before it."""
+    model: Mapped[str] = mapped_column(sa.String(120), default="")
+    created_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    decided_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(TS)
+    __table_args__ = (
+        sa.Index("ix_evokai_improvements_agent", "application_id", "agent_name", "created_at"),
     )
 
 

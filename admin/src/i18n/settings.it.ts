@@ -120,6 +120,8 @@ export const settingsIt: { [K in keyof typeof settingsEn]: (typeof settingsEn)[K
   "set.eval_on_save.help": "Esegue da soli i casi di prova quando si salva un agente.",
   "set.unanswered_questions": "Raccogli le domande senza risposta",
   "set.unanswered_questions.help": "Conserva le domande a cui le basi di conoscenza non hanno saputo rispondere, con i dati personali mascherati, e le raggruppa per argomento.",
+  "set.improvements": "Proponi miglioramenti",
+  "set.improvements.help": "Nella pagina Evals di un agente si possono chiedere modifiche proposte a partire da ciò che è andato male. Un modello legge i casi mascherati; niente cambia finché una persona non applica le modifiche.",
   "set.cost_alert_thresholds": "Avvisa a queste quote di un tetto",
   "set.cost_alert_thresholds.help": "Quando la previsione di fine mese le raggiunge.",
   "set.caps": "Tetti di spesa",

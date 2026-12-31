@@ -30,8 +30,19 @@ class AskedTurn:
     text: str
 
 
+@dataclass(frozen=True)
+class Disliked:
+    """An answer that got a thumbs down, with its question."""
+
+    turn_id: str
+    session_id: str
+    subject: str
+    question: str
+    answer: str
+
+
 class QualityRepository:
-    """The outcomes of the source checks and the unanswered questions."""
+    """The outcomes of the source checks, the unanswered questions, the proposed improvements."""
 
     def __init__(self, db: Database) -> None:
         """Bind to a database."""
@@ -343,20 +354,120 @@ class QualityRepository:
             await s.delete(group)
             return int(getattr(r, "rowcount", 0) or 0)
 
-    async def purge(self, now: datetime | None = None) -> int:
-        """Delete checks and questions older than their application's ``conversation_ttl_days``.
+    # Proposed improvements
 
-        Groups no question is left in go too.
+    async def disliked(
+        self, application_id: str, agent: str, since: datetime, limit: int
+    ) -> list[Disliked]:
+        """The answers of an agent that got a thumbs down, newest first, where Evokai keeps them.
 
         Returns:
-            How many checks and questions were deleted.
+            Them with their questions.
+        """
+        t, msg = m.Trace, m.Message
+        async with self.db.read() as s:
+            turns = (
+                await s.execute(
+                    sa
+                    .select(t.id, t.session_id, t.subject)
+                    .where(
+                        t.application_id == application_id,
+                        t.agent_name == agent,
+                        t.kind == "turn",
+                        t.feedback < 0,
+                        t.started_at >= since,
+                    )
+                    .order_by(t.started_at.desc())
+                    .limit(limit)
+                )
+            ).all()
+            rows = await s.execute(
+                sa
+                .select(msg.turn_id, msg.role, msg.text)
+                .where(msg.application_id == application_id, msg.turn_id.in_([x[0] for x in turns]))
+                .order_by(msg.position)
+            )
+            texts: dict[tuple[str | None, str], str] = {}
+            for turn_id, role, text in rows.all():
+                if text and text.strip():
+                    texts.setdefault((turn_id, role), text)
+        return [
+            Disliked(i, sid, who, texts[i, "user"], texts[i, "assistant"])
+            for i, sid, who in turns
+            if sid and (i, "user") in texts and (i, "assistant") in texts
+        ]
+
+    async def add_improvement(self, **fields: Any) -> m.Improvement:
+        """Record a proposal being drafted.
+
+        Returns:
+            It.
+        """
+        row = m.Improvement(
+            id=new_id(),
+            status="drafting",
+            reason="",
+            changes=[],
+            dropped={},
+            cases=[],
+            chosen=[],
+            created_at=utcnow(),
+            **fields,
+        )
+        async with self.db.session() as s:
+            s.add(row)
+        return row
+
+    async def set_improvement(self, improvement_id: str, **fields: Any) -> None:
+        """Change a proposal."""
+        async with self.db.session() as s:
+            await s.execute(
+                sa.update(m.Improvement).where(m.Improvement.id == improvement_id).values(**fields)
+            )
+
+    async def improvement(self, application_id: str, improvement_id: str) -> m.Improvement | None:
+        """One proposal of the application.
+
+        Returns:
+            It, or None.
+        """
+        async with self.db.read() as s:
+            row = await s.get(m.Improvement, improvement_id)
+            return row if row is not None and row.application_id == application_id else None
+
+    async def improvements(
+        self, application_id: str, agent: str, limit: int = 20
+    ) -> list[m.Improvement]:
+        """An agent's proposals, newest first.
+
+        Returns:
+            Them.
+        """
+        i = m.Improvement
+        async with self.db.read() as s:
+            q = (
+                sa
+                .select(i)
+                .where(i.application_id == application_id, i.agent_name == agent)
+                .order_by(i.created_at.desc())
+                .limit(limit)
+            )
+            return list((await s.execute(q)).scalars())
+
+    async def purge(self, now: datetime | None = None) -> int:
+        """Delete what is older than its application's ``conversation_ttl_days``.
+
+        That is checks, questions and proposals. Groups no question is left in go too.
+
+        Returns:
+            How many rows were deleted.
         """
         now, deleted = now or utcnow(), 0
         async with self.db.session() as s:
             apps = await s.execute(sa.select(m.Application.id, m.Application.conversation_ttl_days))
             for app_id, own in apps.all():
                 ttl = column_of("conversation_ttl_days", own)
-                for table in (m.AnswerCheck, m.UnansweredQuestion) if ttl else ():
+                for table in (m.AnswerCheck, m.UnansweredQuestion, m.Improvement) if ttl else ():
                     r = await s.execute(
                         sa.delete(table).where(
                             table.application_id == app_id,
@@ -374,3 +485,25 @@ async def _drop_empty_groups(s: Any, application_id: str | None = None) -> None:
     if application_id is not None:
         q = q.where(g.application_id == application_id)
     await s.execute(q.execution_options(synchronize_session=False))
+
+
+async def forget_improvements(s: Any, session_ids: Sequence[str]) -> None:
+    """Conversations are being deleted: what was proposed from them goes too.
+
+    A proposal nobody decided on is deleted; one that was applied or dismissed keeps its changes
+    (the agent's version has them) and loses the way back to those conversations.
+    """
+    gone = set(session_ids)
+    apps = sa.select(m.Session.application_id).where(m.Session.id.in_(gone)).distinct()
+    q = sa.select(m.Improvement).where(m.Improvement.application_id.in_(apps))
+    for row in (await s.execute(q)).scalars().all():
+        if not any(gone & set(c.get("sessions") or []) for c in row.cases or []):
+            continue
+        if row.decided_at is None:
+            await s.delete(row)
+        else:
+            row.cases = [
+                {**c, "sessions": [x for x in c.get("sessions") or [] if x not in gone]}
+                for c in row.cases
+                if c["kind"] != "thumbs_down" or c["ref"] not in gone
+            ]

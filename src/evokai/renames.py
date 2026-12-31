@@ -93,7 +93,8 @@ async def _new_agent_versions(
 ) -> list[str]:
     """Give each agent whose definition ``change`` alters a new active version.
 
-    Versions still waiting for their red team run (``pending``) are changed in place instead.
+    Versions waiting for their red team run (``pending``) or kept aside (``draft``) are changed in
+    place instead.
 
     Returns:
         One line per agent changed.
@@ -104,7 +105,7 @@ async def _new_agent_versions(
             await s.execute(
                 sa.select(a).where(
                     a.application_id == application_id,
-                    sa.or_(a.active, a.publish_state == "pending"),
+                    sa.or_(a.active, a.publish_state.in_(("pending", "draft"))),
                 )
             )
         )
@@ -120,7 +121,7 @@ async def _new_agent_versions(
             continue
         if not row.active:
             row.definition = definition
-            out.append(f"agent {row.name}: pending version {row.version}")
+            out.append(f"agent {row.name}: {row.publish_state} version {row.version}")
             continue
         out.append(f"agent {row.name}: " + await _agent_version(s, row, definition, by))
     return out
@@ -359,6 +360,7 @@ async def rename_agent(svc: Any, application_id: str, ref: str, name: str, by: s
                 "unanswered questions",
                 (),
             ),
+            (m.Improvement, m.Improvement.agent_name, "proposed improvements", ()),
             (m.ChannelRecord, m.ChannelRecord.agent, "channels", ()),
         ):
             q = sa.update(table).where(

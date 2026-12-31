@@ -20,6 +20,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   a subject solved or ignored, open the conversations, make a test case, or write the missing document. Personal data is
   masked before anything is kept. Off by default (`unanswered_questions`). See
   [Unanswered questions](docs/quality.md#unanswered-questions).
+- **Proposed improvements.** On an agent's Evals page a person can ask Evokai for changes to its instructions, prompt modules,
+  preloaded skills and starter questions, drafted from unanswered questions, thumbs down and failed test cases. Each is shown
+  as a difference with its reason and cases; the test cases run on it before anything changes, and a person applies it or
+  not. It never touches tools, permissions, security or caps, and what people wrote in a conversation cannot be copied into an
+  agent. Off by default (`improvements`), and only on request. See
+  [Proposed improvements](docs/quality.md#proposed-improvements).
 - The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
 ## [0.23.0] - 2026-12-30

@@ -146,3 +146,48 @@ In **Conversations > Unanswered** (`/v1/admin/questions`), a viewer reads; an op
 - delete it; the conversations stay.
 
 Every change is audited, without the texts.
+
+## Proposed improvements
+
+Evokai can draft a change to an agent from what went wrong. Off by default; an owner turns it on in **Limits**, or with
+`improvements: true` in the application's settings. Then, on the agent's **Evals** page, a person asks for a proposal. There
+is no schedule: nothing is drafted by itself.
+
+A model reads the agent's open [unanswered questions](#unanswered-questions), its answers of the last 90 days with a thumbs
+down (where Evokai keeps the conversation), and the test cases the version in use failed in its latest run. It proposes up
+to eight changes, each shown as a difference, with its reason and the cases behind it.
+
+| It can change | It never changes |
+| --- | --- |
+| The agent's own instructions | A prompt shared by name, instructions saved before Handlebars |
+| Which of its prompt modules are on, and their values | The text of a module: other agents use it |
+| Which of the skills it may already use are always loaded | Which skills it may use, or their text |
+| The starter questions | Tools, permissions, model, security, caps, anything else |
+
+### A person decides
+
+1. Tick the changes to keep.
+2. **Run the test cases**: a version with those changes is stored aside, where nobody gets it, and the agent's
+   [test cases](evals.md) run on it and on the version in use. The page says better, worse or the same.
+3. **Apply** saves a new version as the editor does, with the same checks, the [red team gate](redteam.md) included.
+   Restoring the version before undoes it.
+
+Applying without having run the test cases on exactly those changes needs a confirmation, and is recorded. When the agent
+has changed in the meantime, the proposal no longer applies: ask for a new one.
+
+### A conversation cannot write an agent
+
+What people write is untrusted. A person could dictate a rule in the hope that the model carries it into the instructions,
+so the model's word is never enough:
+
+- the cases go to the model with personal data masked, between marks they cannot know, as data;
+- a case that tries to give orders is not read, and one person gives two cases at most;
+- a change is left out when it repeats six words in a row of a case, reads like an injected order, or brings in a link, an
+  address, personal data or a template field the agent did not have. The page says how many were left out, and why.
+
+**These checks do not understand meaning.** A bad rule in other words can pass them: that is why a person reads the
+difference before applying it.
+
+The call is paid from the [eval budget](evals.md) and goes to `eval_judge_model`, or to the agent's own model, only when the
+application's [data protection](data-protection.md) allows it. A proposal keeps where its cases are, not their text. Until
+somebody decides, it goes when one of those conversations is deleted; after `conversation_ttl_days` it goes in any case.

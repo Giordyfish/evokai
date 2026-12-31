@@ -118,6 +118,8 @@ export const settingsEn = {
   "set.eval_on_save.help": "Runs an agent's test cases by itself when it is saved.",
   "set.unanswered_questions": "Collect unanswered questions",
   "set.unanswered_questions.help": "Keeps the questions the knowledge bases could not answer, with personal data masked, and groups them by subject.",
+  "set.improvements": "Propose improvements",
+  "set.improvements.help": "On an agent's Evals page a person can ask for changes proposed from what went wrong. A model reads the masked cases; nothing changes until a person applies it.",
   "set.cost_alert_thresholds": "Warn at these shares of a cap",
   "set.cost_alert_thresholds.help": "When the forecast for the end of the month reaches them.",
   "set.caps": "Spending caps",

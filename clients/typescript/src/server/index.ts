@@ -43,6 +43,8 @@ import type {
   ChatMode,
   EvalCase,
   EvalCaseBody,
+  Improvement,
+  Improvements,
   QuestionGroup,
   QuestionGroupDetail,
   QuestionStatus,
@@ -544,6 +546,25 @@ export class EvokaiServer {
         this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'PUT', body }).then(() => undefined),
       deleteDraft: (id: string): Promise<void> =>
         this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'DELETE' }).then(() => undefined),
+    },
+    /** Changes to an agent proposed from what went wrong; nothing changes until `apply` (`improvements` of the application). */
+    improvements: {
+      list: (agent: string): Promise<Improvements> => this.adminCall<Improvements>(`/agents/${enc(agent)}/improvements`),
+      /** Draft one in the background (409 `improvement_drafting` while one is going); poll `get(id)`. */
+      start: (agent: string): Promise<string> =>
+        this.adminCall<{ id: string }>(`/agents/${enc(agent)}/improvements`, { method: 'POST' }).then((r) => r.id),
+      get: (id: string): Promise<Improvement> => this.adminCall<Improvement>(`/improvements/${enc(id)}`),
+      /** Run the test cases on a version with these changes, that nobody gets, against the one in use. */
+      try: (id: string, changes: number[]): Promise<{ version: string; evalRunId: string | null }> =>
+        this.adminCall(`/improvements/${enc(id)}/try`, { method: 'POST', body: { changes } }),
+      /** Save the agent with these changes (409 `improvement_untested` before the test cases ran on them). */
+      apply: (
+        id: string,
+        body: { changes: number[]; untested?: boolean },
+      ): Promise<{ version: string; created: boolean; published: boolean; publishState?: 'pending' }> =>
+        this.adminCall(`/improvements/${enc(id)}/apply`, { method: 'POST', body }),
+      dismiss: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/improvements/${enc(id)}/dismiss`, { method: 'POST' }).then(() => undefined),
     },
     /** Test cases per agent, runs that compare two versions, their history (shares and counts only). */
     evals: {

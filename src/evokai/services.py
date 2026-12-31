@@ -66,6 +66,8 @@ class Services:
     """Long-term memory: consent, consolidation, recall, episodes (``evokai.memory.service``)."""
     redteam: Any = None
     """Red team runs and the publish gate (``evokai.evals.redteam.service.RedTeamService``)."""
+    improvements: Any = None
+    """Proposed changes to agents (``evokai.quality.improving.ImprovementService``)."""
     costs: Any = None
     """Forecasts, alerts and model recommendations (``evokai.costs.service.CostService``)."""
     workflows: Any = None
@@ -89,6 +91,8 @@ class Services:
 
     async def close(self) -> None:
         """Stop running turns and eval runs, then release connections."""
+        if self.improvements is not None:
+            await self.improvements.close()
         if self.evals is not None:
             await self.evals.close()
         if self.redteam is not None:
@@ -217,6 +221,9 @@ def build_services(
     from evokai.evals.redteam.service import RedTeamService
 
     built.redteam = RedTeamService(built)
+    from evokai.quality.improving import ImprovementService
+
+    built.improvements = ImprovementService(built)
     from evokai.costs.service import CostService
 
     built.costs = CostService(built)

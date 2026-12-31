@@ -221,6 +221,7 @@ _DECLARED: tuple[Setting, ...] = (
     _app("redteam_on_save", "quality", "bool", default=True),
     _app("eval_on_save", "quality", "bool", default=True),
     _app("unanswered_questions", "quality", "bool", default=False),
+    _app("improvements", "quality", "bool", default=False),
     _app("cost_alert_thresholds", "costs", "list", default=[75, 90, 100], unit="%"),
     _app("caps", "costs", "map", column=True),
     _app("speech_redaction", "speech", "bool", default=True),
