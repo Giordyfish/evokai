@@ -54,6 +54,7 @@ from evokai.gateway.rules import (
 )
 from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
+from evokai.guard.words import KIND
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
 from evokai.version import __version__
@@ -785,7 +786,9 @@ class Company:
             asked = m.GatewayRequest.provider.in_(self._known())
             rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
             noted = m.SecurityEvent.details[DOOR].as_boolean().is_(None)
-            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted)
+            # Nor what the person's own words hid.
+            theirs = m.SecurityEvent.rule != KIND
+            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted, theirs)
             await self._call(
                 "POST",
                 url,

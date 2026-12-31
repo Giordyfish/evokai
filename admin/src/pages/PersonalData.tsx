@@ -199,19 +199,23 @@ function DeclaredFields(p: { fields: Record<string, string>; above: Record<strin
   )
 }
 
-/** The words a level never hides. */
-export function KeptWords(p: { words: string[]; above: string[]; hint?: string; onChange: (v: string[]) => void }) {
+/** Whether a word can be looked for on its own. */
+const enough = (word: string, least: number): boolean => (word.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= least
+
+/** The words a level never hides (or, under another title, any list of words). */
+export function KeptWords(p: { words: string[]; above: string[]; title?: string; hint?: string; least?: number; disabled?: boolean; onChange: (v: string[]) => void }) {
   const [word, setWord] = useState('')
   const id = useId()
   const add = () => {
     const w = word.trim()
-    if (w && !p.words.includes(w)) p.onChange([...p.words, w])
+    if (!enough(w, p.least ?? 1)) return
+    if (!p.words.includes(w)) p.onChange([...p.words, w])
     setWord('')
   }
   return (
     <div role="group" aria-labelledby={id} style="margin:0 0 14px">
       <span class="lbl" id={id}>
-        {t('sec.pii.keep')}
+        {p.title ?? t('sec.pii.keep')}
       </span>
       <p class="hint">{p.hint ?? t('sec.pii.keepHint')}</p>
       {p.above
@@ -225,7 +229,7 @@ export function KeptWords(p: { words: string[]; above: string[]; hint?: string; 
       {p.words.map((w) => (
         <div key={w} style={ROW}>
           <span style="flex:1 1 180px;overflow-wrap:anywhere">{w}</span>
-          <Btn sm label={t('sec.pii.remove', { name: w })} onClick={() => p.onChange(p.words.filter((x) => x !== w))}>
+          <Btn sm disabled={p.disabled} label={t('sec.pii.remove', { name: w })} onClick={() => p.onChange(p.words.filter((x) => x !== w))}>
             {t('ask.remove')}
           </Btn>
         </div>
@@ -236,11 +240,12 @@ export function KeptWords(p: { words: string[]; above: string[]; hint?: string; 
           style="flex:1 1 180px;width:auto;min-width:0"
           value={word}
           placeholder={t('sec.pii.keepWord')}
-          aria-label={t('sec.pii.keepWord')}
+          aria-label={p.title ? `${p.title}: ${t('sec.pii.keepWord')}` : t('sec.pii.keepWord')}
+          maxLength={120}
           onInput={(e) => setWord(e.currentTarget.value)}
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
         />
-        <Btn sm disabled={!word.trim()} onClick={add}>
+        <Btn sm disabled={p.disabled || !enough(word, p.least ?? 1)} onClick={add}>
           {t('sec.pii.add')}
         </Btn>
       </div>

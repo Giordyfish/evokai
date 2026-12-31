@@ -324,7 +324,8 @@ async def test_an_answer_that_is_not_whole_changes_nothing(
 
 
 async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
-    await desk.put("/hide", {"level": "basic", "secrets": True, "keep": ["Mario"]})
+    await desk.put("/hide", {"level": "basic", "secrets": True})
+    await desk.put("/words", {"hide": [], "never": ["Mario"]})
     asked = 0
 
     async def slow(request: httpx.Request) -> httpx.Response:
@@ -342,8 +343,8 @@ async def test_two_clicks_join_once_and_keep_the_persons_choices(desk: Desk, acm
         )
     )
     assert sorted(r.status_code for r in both) == [200, 409]
-    hide = (await leave(desk))["hide"]
-    assert (hide["level"], hide["keep"]) == ("basic", ["Mario"])
+    left = await leave(desk)
+    assert (left["hide"]["level"], left["words"]["never"]) == ("basic", ["Mario"])
 
 
 @pytest.mark.parametrize("kind", ["odd", "slow", "huge"])

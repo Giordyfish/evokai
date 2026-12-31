@@ -60,6 +60,7 @@ from evokai.gateway.relay import (
     openai_error,
 )
 from evokai.gateway.stages import STAGES
+from evokai.guard.words import KIND
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
 from evokai.llm.catalog import bare
@@ -708,10 +709,12 @@ class GatewayService:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
-        masking_all = out.mask is not None
+        masking_all = out.mask is not None and checks.masks(policy)
         level = levels.open_(policy, person.own())
         # In monitor the level only counts: it must not change a request masked for its secrets.
-        out.level = level if policy.enforced("pii.model") else None
+        # Nor does it read a request masked only for the person's own words.
+        reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
+        out.level = level if reads else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
         view = gemini.as_messages(body) if kind == gemini.GEMINI else body
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
@@ -772,7 +775,7 @@ class GatewayService:
                 known=self.svc.guard.known_secrets,
                 record=record,
                 own=person.own(),
-                mask=masking_all,
+                mask=out.mask is not None,
                 personal=level.counts(clean) if level is not None else None,
                 skip=chosen if long else {*chosen, "input.size"},
             )
@@ -910,7 +913,8 @@ class GatewayService:
                 out.mask = dataclasses.replace(out.mask, sent=send)
             hide = frozenset()
         elif hide and can_hide:
-            out.mask = dataclasses.replace(plan, only=hide)
+            out.mask = dataclasses.replace(plan, only=hide, words=policy.words)
+            out.level = level if policy.enforced("pii.model") else None
         else:
             hide = frozenset()
         cover = masking.Masker(dataclasses.replace(plan, only=send | hide), level=level)
@@ -1030,7 +1034,7 @@ class GatewayService:
             level=level,
         )
         for e in events:
-            if e["action"] == "tokenized":
+            if e["action"] == "tokenized" and e["rule"] != KIND:
                 names = [i.token for i in found if checks.control_of(i.kind) == e["control"]]
                 e["details"]["names"] = names[:20]
 

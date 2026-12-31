@@ -24,11 +24,10 @@ import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
 import { toolName } from './GatewayRules'
 import { InheritRow } from './InheritRow'
-import { KeptWords, typeName as personalName } from './PersonalData'
+import { WordsPanel, inner } from './DesktopWords'
+import { typeName as personalName } from './PersonalData'
 
 const PATH = '/v1/desktop'
-/** A placeholder as an answer shows it: without its brackets. */
-const inner = (name: string): string => name.replace(/^\[|\]$/g, '')
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
 const LEVELS: readonly DesktopLevel[] = ['off', 'basic', 'light', 'strong']
@@ -91,7 +90,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
   // Connected is not protected: with nothing to hide (the person's choice, or the company's) the page says so.
   const hiding = (id: string): boolean => {
     const h = c ? c.hides[id] : v.hide
-    return !!h && (h.level !== 'off' || h.secrets)
+    return v.words.hide.length > 0 || (!!h && (h.level !== 'off' || h.secrets))
   }
   const active = connected.filter((x) => hiding(x.id)).length
   const bare = connected.length > 0 && !active
@@ -176,8 +175,9 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}
-        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} set={(decide) => set({ ...v, decide })} />
-        <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
+        <WordsPanel words={v.words} sent={v.decide.sent} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} set={(decide) => set({ ...v, decide })} />
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} />
+        <TryIt level={v.hide} words={v.words} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
   )
@@ -402,7 +402,7 @@ function Copied({ name, text, secret }: { name: string; text: string; secret?: s
 
 function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
-  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, keep: hide.keep, notice: hide.notice }
+  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice }
   const save = (patch: Partial<typeof now>) => void put({ ...now, ...patch })
   const m = hide.model
   const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
@@ -464,7 +464,6 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
               ))}
             </fieldset>
           ) : null}
-          <KeptWords words={hide.keep} above={[]} hint={t('dk.keepHint')} onChange={(keep) => save({ keep })} />
         </>
       ) : null}
       <div class="dkswitch">
@@ -478,11 +477,8 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
   )
 }
 
-/** Whether Evokai asks what to do with a message it would stop, and what goes as it is from now on. */
-function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (on: boolean) => void; set: (d: DesktopProtection['decide']) => void }) {
-  const [error, setError] = useState<string | null>(null)
-  const hide = (name: string) =>
-    consoleJson<DesktopProtection['decide']>('PUT', `${PATH}/sent`, { name, on: false }).then(set, (e) => setError(describe(e)))
+/** Whether Evokai asks what to do with a message it would stop. */
+function DecidePanel({ d, by, busy, onChange }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (on: boolean) => void }) {
   return (
     <Panel title={t('dk.decide')}>
       {by ? (
@@ -496,27 +492,6 @@ function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['dec
           </div>
         </div>
       )}
-      {d.sent.length ? (
-        <>
-          <h3 class="dksent">{t('dk.decide.sent')}</h3>
-          <ul class="dknamed">
-            {d.sent.map((x) => (
-              <li key={x.name}>
-                <code>{inner(x.name)}</code>
-                <small class="hint">{t('dk.decide.since', { when: ago(new Date(x.at * 1000).toISOString()) })}</small>
-                <Btn sm onClick={() => void hide(x.name)} label={t('dk.decide.hideAgainOf', { name: inner(x.name) })}>
-                  {t('dk.decide.hideAgain')}
-                </Btn>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {error ? (
-        <p class="hint bad" role="alert">
-          {error}
-        </p>
-      ) : null}
     </Panel>
   )
 }
@@ -543,12 +518,12 @@ interface Sampled {
   stopped?: boolean
 }
 
-function TryIt({ level, tool, rules }: { level: Hide; tool?: string; rules?: DesktopCompany['hides'] }) {
+function TryIt({ level, words, tool, rules }: { level: Hide; words: DesktopProtection['words']; tool?: string; rules?: DesktopCompany['hides'] }) {
   const [text, setText] = useState(() => t('dk.trySample'))
   const [out, setOut] = useState<Sampled | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${level.keep.join()}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
+  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${JSON.stringify(words)}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
   useEffect(() => {
     let last = true
     const wait = setTimeout(() => {

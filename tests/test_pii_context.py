@@ -223,9 +223,12 @@ def test_what_the_model_reads_is_made_whole() -> None:
 def test_the_time_grows_with_the_text(seed: str) -> None:
     def seconds(n: int) -> float:
         text = seed * (n // len(seed))
-        t0 = time.perf_counter()
-        extras().note(text)
-        return time.perf_counter() - t0
+        took = []
+        for _ in range(3):  # the best of three: another test may be on the processor
+            t0 = time.perf_counter()
+            extras().note(text)
+            took.append(time.perf_counter() - t0)
+        return min(took)
 
     seconds(1_000)
     small, large = seconds(20_000), seconds(160_000)

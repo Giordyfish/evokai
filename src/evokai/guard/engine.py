@@ -34,6 +34,7 @@ from evokai.guard.detector import PiiDetector
 from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
 from evokai.guard.text import normalize, strip_invisible
+from evokai.guard.words import Words
 from evokai.guard.written import View
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import mark_sources
@@ -1779,6 +1780,8 @@ class Guard:
         self.classifiers = Classifiers(settings)
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
+        self.words: Words | None = None
+        """The words of the person whose computer this is (Evokai Desktop only)."""
         self.shared: SharedState = shared or MemoryState()
         self.clock: Callable[[], float] = time.time
         """The wall clock that rate windows are cut on, a minute each (tests pin it)."""

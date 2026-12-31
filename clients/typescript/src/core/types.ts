@@ -1033,12 +1033,13 @@ export interface DesktopProtection {
     active: DesktopLevel
     secrets: boolean
     types: string[] | null
-    keep: string[]
     /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
     notice: 'off' | 'on'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
+  /** The person's own words: always to hide, whatever the level, and never to hide. */
+  words: { hide: string[]; never: string[] }
   /** Whether the person is asked what to do with a message a control would stop. */
   decide: {
     on: boolean

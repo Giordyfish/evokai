@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from evokai import audit
+from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
 from evokai.desktop import profile
@@ -20,6 +22,7 @@ from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
+from evokai.guard.words import MOST
 from evokai.version import __version__
 
 public = APIRouter(prefix="/v1/desktop", tags=["desktop"])
@@ -195,9 +198,6 @@ class HideChoice(BaseModel):
     secrets: bool = True
     types: list[str] | None = Field(default=None, max_length=50)
     """The types the level looks for; null: the usual ones."""
-    keep: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
-        default_factory=list, max_length=200
-    )
     notice: Notice | None = None
     """How an answer says that something was hidden; null: as it is now."""
 
@@ -209,8 +209,38 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(
-        body.level, secrets=body.secrets, types=body.types, keep=body.keep, notice=body.notice
+    await desk.hide(body.level, secrets=body.secrets, types=body.types, notice=body.notice)
+    return await desk.view()
+
+
+class OwnWords(BaseModel):
+    """The person's own words."""
+
+    model_config = ConfigDict(extra="forbid")
+    hide: list[Annotated[str, Field(max_length=200)]] = Field(max_length=MOST)
+    """Always hidden, whatever the level."""
+    never: list[Annotated[str, Field(max_length=200)]] = Field(max_length=MOST)
+    """Never hidden as personal data."""
+
+
+@router.put("/words")
+async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str, Any]:
+    """Choose the words that are always hidden, and those that never are.
+
+    The record of changes says how many there are, never which.
+
+    Returns:
+        The Protection page's data.
+    """
+    before = desk.words.kept()
+    await desk.words.choose(body.hide, body.never)
+    after = desk.words.kept()
+    await audit.record(
+        request,
+        deployment_actor(request, desk.svc),
+        "desktop.words",
+        before={"hide": len(before.hide), "never": len(before.never)},
+        after={"hide": len(after.hide), "never": len(after.never)},
     )
     return await desk.view()
 

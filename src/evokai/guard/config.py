@@ -28,6 +28,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from evokai.guard.words import Words
+
 Mode = Literal["off", "monitor", "enforce"]
 PolicySource = Literal["default", "system", "application", "agent"]
 """Which scope decided the effective mode of a control."""
@@ -669,6 +671,8 @@ class Effective:
     """What the agent's own policy sets to no effect, or not in full: controls it asks to be
     looser than a lock or a system minimum allows, and settings (``settings.pii.allow``) a lock
     holds."""
+    words: Words | None = None
+    """The words of the person whose computer this is (Evokai Desktop)."""
 
     def mode(self, control: str) -> Mode:
         """The mode of a control.

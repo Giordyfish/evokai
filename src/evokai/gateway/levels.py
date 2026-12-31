@@ -31,6 +31,7 @@ from evokai.guard.config import Effective
 from evokai.guard.detector import PiiDetector
 from evokai.guard.extras import Extras, default_types, free_text
 from evokai.guard.pii import PII_TYPES
+from evokai.guard.words import Words
 from evokai.guard.written import Span, Split, is_json
 
 NOT_ON_A_GATEWAY = frozenset({"username", "device"})
@@ -99,6 +100,8 @@ class Level:
     own: tuple[str, ...]
     read: set[tuple[str, str]] = field(default_factory=set)
     """The (text, argument name) already learned from."""
+    words: Words | None = None
+    """The person's own words: those never to hide are left (they are in ``own`` too)."""
 
     @property
     def unchecked(self) -> bool:
@@ -179,11 +182,12 @@ class Level:
             Spans in text order, without overlaps.
         """
         own = {o.lower() for o in self.own}
-        return [
+        found = [
             s
             for s in self.extras.spans(text, self._split(), None, (name,) if name else ())
             if s.value.lower() not in own
         ]
+        return self.words.leave(text, found) if self.words else found
 
     def _split(self) -> Split:
         return scan.split(self.builtin, self.own)
@@ -215,6 +219,7 @@ def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None
     extra = default_types(m.level) - NOT_ON_A_GATEWAY if m.types is None else frozenset(m.types)
     allow = frozenset(s.allow or ())
     builtin = frozenset(t for t in (s.types or PII_TYPES) if t in PII_TYPES) - allow
+    chosen = policy.words
     words = [w for o in own if "@" not in o for w in (o, *o.split())]
     extras = Extras(
         level=m.level,
@@ -222,12 +227,12 @@ def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None
         builtin=builtin,
         allow=allow,
         declared_fields=m.fields,
-        keep=[*(m.keep or ()), *own, *words, *NOT_PEOPLE],
+        keep=[*(m.keep or ()), *own, *words, *NOT_PEOPLE, *(chosen.never if chosen else ())],
         closed=m.on_error == "closed",
         memo=memo or MEMO,
         code=True,
     )
-    return Level(extras, builtin, own)
+    return Level(extras, builtin, (*own, *(chosen.never if chosen else ())), words=chosen)
 
 
 CODE_LINES = 0.3

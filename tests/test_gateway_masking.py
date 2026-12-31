@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
-from evokai.gateway import checks, marks, masking
+from evokai.gateway import checks, marks, masking, scan
 from evokai.gateway.proxy.adapters import Rewrite
 from evokai.guard.config import resolve
 from tests import proxy_fixtures as fx
@@ -914,3 +914,10 @@ async def test_content_the_gateway_cannot_read_is_recorded(gate: Gate) -> None:
     assert r.status_code == 200
     (e,) = [e for e in await gate.events() if e.control == "input.unread"]
     assert (e.rule, e.action, e.details["kinds"]) == ("unread_content", "logged", {"image": 1})
+
+
+@pytest.mark.parametrize("after", [" e poi", " and then we go", " cliente", ""])
+def test_the_words_after_an_iban_are_not_part_of_it(after: str) -> None:
+    text = f"paga {IBAN}{after}"
+    [(start, end, kind)] = scan.spans(text.encode(), secrets=False, pii_types={"iban"})
+    assert (text[start:end], kind) == (IBAN, "iban")

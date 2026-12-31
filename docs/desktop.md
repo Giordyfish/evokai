@@ -96,12 +96,31 @@ In Claude Code it is a small component that Evokai writes in its own folder and 
 same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
 *Let through* and with *Quit*.
 
+### Your words
+
+*Your words*, on the *Protection* page, holds what only you know, in one place:
+
+- **Always hide**: the name of a project, a customer, a place. Each word is replaced wherever it is written whole, with or
+  without capitals, in every tool and chat, at any level and also with the level at *Nothing*. `Aurora` is found in
+  `aurora_config`, not in `auroral`. It becomes `[OWN_WORD_...]`, and comes back in the answer you read. Where a tool sends
+  something Evokai cannot change (the messages of Claude's Cowork), a message with one of them is not sent.
+- **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
+  would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
+- **Sent as they are, from now on**: the values you chose when a message was stopped or from *Activity*, by the name that took
+  their place.
+
+A word needs at least three letters or digits, and there is room for 200 in each list. The lists are in the same file as this
+computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
+record only counts how many times a word was hidden. They are not looked for in pictures or in files a tool sends as they are.
+In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
+and your words to hide still hold: the company does not learn that you have any.
+
 ### When a control stops a message
 
 If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
 *Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
 
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
+- *Do not ask me again about this data* remembers the choice for that value. *Protection, Your words* lists what goes as it is, and hides
   it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
   that took its place, never the value.
 - Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the

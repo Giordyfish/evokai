@@ -48,6 +48,8 @@ from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
 from evokai.guard import pii
 from evokai.guard.detector import PiiDetector
+from evokai.guard.words import KIND, Words
+from evokai.guard.written import Span, merge
 
 HEX = 8
 """Hex characters of the hash in a placeholder (32 bits: a collision between two values of one
@@ -84,6 +86,8 @@ class Plan:
     """Placeholders of the values the person chose to send as they are."""
     only: frozenset[str] | None = None
     """Mask these placeholders' values and no other (None: every value found)."""
+    words: Words | None = None
+    """The person's own words: masked whatever ``sent`` and ``only`` say."""
 
 
 @dataclass
@@ -117,7 +121,7 @@ class Masker:
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
         p = self.plan
-        if tok in p.sent or (p.only is not None and tok not in p.only):
+        if kind != KIND and (tok in p.sent or (p.only is not None and tok not in p.only)):
             self._by_value[kind, value] = value
             return value
         self.values[tok] = value
@@ -140,14 +144,42 @@ class Masker:
                 hard = [(at[a], at[b], kind) for a, b, kind in hard]
                 spans = [s for s in spans if all(s[1] <= a or s[0] >= b for a, b, _ in hard)]
                 spans = sorted([*spans, *hard])
-        if not spans:
+        return self._put(text, spans)
+
+    def _put(self, text: str, spans: list[tuple[int, int, str]]) -> str:
+        """A text with what was found in it replaced, then the person's own words in the rest.
+
+        Returns:
+            The text.
+        """
+        found = [(a, b, self.token(kind, text[a:b])) for a, b, kind in spans]
+        if self.plan.words is not None and self.plan.words.hide:
+            found = self._worded(text, [x for x in found if x[2] != text[x[0] : x[1]]])
+        if not found:
             return text
         parts: list[str] = []
         pos = 0
-        for start, end, kind in spans:
-            parts += [text[pos:start], self.token(kind, text[start:end])]
+        for start, end, new in found:
+            parts += [text[pos:start], new]
             pos = end
         return "".join([*parts, text[pos:]])
+
+    def _worded(self, text: str, found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+        """What replaces the person's own words, beside what is replaced already.
+
+        Returns:
+            (start, end, what takes its place), in text order.
+        """
+        words, view = self.plan.words.hidden.find(text) if self.plan.words else ([], None)
+        if not words:
+            return found
+        base = [Span(a, b, "", new) for a, b, new in found]
+        # A placeholder an app's history already holds stays whole.
+        kept = [Span(m.start(), m.end(), "", "") for m in TOKEN.finditer(text)]
+        return [
+            (s.start, s.end, self.token(KIND, text[s.start : s.end]) if s.type else s.value)
+            for s in merge(text, base, kept, words, view)
+        ]
 
     def texts(self, texts: list[str], names: list[str] | None = None) -> list[str]:
         """Mask many texts with one scan of their bytes (joined by a separator).
@@ -197,11 +229,13 @@ class Masker:
                     pii_types=p.pii_types or None,
                     allow=p.own,
                 )
-            out.append(self._replace(text, encoded[i], spans) if spans else text)
+            out.append(self._replace(text, encoded[i], spans) if spans or p.words else text)
         return out
 
     def _replace(self, text: str, data: bytes, spans: list[tuple[int, int, str]]) -> str:
-        del text
+        if self.plan.words is not None and self.plan.words.hide:
+            at = scan._offsets(data, [x for a, b, _ in spans for x in (a, b)])
+            return self._put(text, [(at[a], at[b], kind) for a, b, kind in spans])
         parts: list[str] = []
         pos = 0
         for start, end, kind in spans:

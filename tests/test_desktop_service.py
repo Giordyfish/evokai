@@ -244,7 +244,8 @@ async def test_what_to_hide_is_followed_at_once(desk: Desk) -> None:
     assert view["hide"]["level"] == "off" and not view["hide"]["secrets"]
     await desk.ask(f"to {MAIL}")
     assert MAIL in desk.sent[-1].content.decode()
-    await desk.put("/hide", {"level": "light", "keep": ["Henry Marsh"], "types": ["person_name"]})
+    await desk.put("/hide", {"level": "light", "types": ["person_name"]})
+    await desk.put("/words", {"hide": [], "never": ["Henry Marsh"]})
     await desk.ask("Write to Mr. Henry Marsh and to Mr. Peter Cole")
     body = desk.sent[-1].content.decode()
     assert "Henry Marsh" in body and "Cole" not in body
@@ -653,7 +654,7 @@ async def test_claude_code_shows_the_marks_while_they_are_on(desk: Desk) -> None
     folder = desk.home / "evokai-in-claude-code"
     assert loaded() == str(folder)
     assert json.loads((folder / ".claude-plugin" / "plugin.json").read_text())["name"] == "evokai"
-    off = {"level": "light", "secrets": True, "types": None, "keep": [], "notice": "off"}
+    off = {"level": "light", "secrets": True, "types": None, "notice": "off"}
     await desk.put("/hide", off)
     assert loaded() is None
     # A folder of the person's own stays.

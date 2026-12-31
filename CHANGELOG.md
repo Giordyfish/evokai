@@ -13,8 +13,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **How much personal data Evokai finds**: a public test of the three levels on 170 invented texts, Italian first and English
   too, with its script, its method and its limits. See [the results](docs/pii-benchmark.md).
 
+- **Your words** in Evokai Desktop: names of projects, customers or places that are always hidden, in every tool and at any
+  level, and values that never are, such as your company or your own e-mail. They stay in the file that holds this
+  computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
+  See [Your words](docs/desktop.md#your-words).
+
 ### Changed
 
+- In Evokai Desktop *Never hide* moved from *What to hide* to *Your words*, and now also holds e-mails and phone numbers, at every
+  level. The words you had move there by themselves. For who calls the local service: `PUT /v1/desktop/hide` has no `keep` any
+  more, `PUT /v1/desktop/words` takes both lists.
 - The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the
   postcode and town after a street, and people's names under `nome`, `name`, `dipendente` or `employee` when the rest of the
   row is about somebody (a product's name stays). Order and batch numbers are no longer taken for documents. On texts kept
@@ -23,8 +31,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- On a gateway, the words after an IBAN could be hidden with it.
 - A long text with an unfinished string full of escapes could keep the `light` level busy for a minute.
-
 - `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
   the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read
   the same tokens on each. Docker and Evokai Desktop were not affected.
