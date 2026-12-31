@@ -48,15 +48,22 @@ same environment.
 [red team gate](redteam.md) included. It names the version you saw: if somebody changed test meanwhile, nothing happens and you
 are told (409 `environment_changed`).
 
-`promote_min_pass_rate` (application, no condition by default) asks for more: the agent's [test cases](evals.md) must have run on
-that version as they are now, all of them (a run takes at most 50), and at least that percentage must have passed. An agent without test cases cannot then be promoted
-(409 `evals_not_passed`). It is a condition on promoting only: who may save an agent can still save straight to production.
+`promote_min_pass_rate` (application, no condition by default) asks for more: the agent's [test cases](evals.md) must have
+run on that version as they are now, all of them (a run takes at most 50), and at least that percentage must have passed. An
+agent without test cases cannot then be promoted (409 `evals_not_passed`). Two kinds of run do not count:
+
+- one with a case whose checks were **all skipped** (no judge model, or it did not answer): nothing was checked. The console
+  says how many cases;
+- one from **before 0.24.0**, which may have answered with the version in production. Run the test cases again.
+
+It is a condition on promoting only: who may save an agent can still save straight to production.
 
 **Roll back** puts the previous production version back. Through the API you can name any version that was in production. The
 previous version is not known for an agent that has not changed since the update to 0.24, or since it was renamed: restore one
 from the list of versions.
 
-Each is one entry in the audit log: `agent.promote`, `agent.rollback`, and `agent.test` when what is in test changes.
+Each is one entry in the audit log: `agent.promote`, `agent.rollback`, and `agent.test` when what is in test changes. The
+console assistant can do none of them.
 
 ## What an environment does not isolate
 
