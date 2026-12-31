@@ -26,7 +26,7 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import profile, system
+from evokai.desktop import elsewhere, profile, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
@@ -343,8 +343,22 @@ class Desktop:
                 for t in self.tools.values()
                 if self._choice(state, t.id) == "protect" and t.state() == "connected"
             ]
-            + [t for t in CHATS if chats and self._choice(state, t) == "protect"],
+            + [
+                t
+                for t in CHATS
+                if chats and self._choice(state, t) == "protect" and not await self._bypass(t)
+            ],
         }
+
+    @staticmethod
+    async def _bypass(tool: str) -> dict[str, str] | None:
+        """Why an app's messages do not come here although its chats are read, if so.
+
+        Returns:
+            What the page says (:meth:`elsewhere.Bypass.view`), or None.
+        """
+        found = await asyncio.to_thread(elsewhere.claude) if tool == "claude" else None
+        return found.view() if found else None
 
     # The chats
 
@@ -847,7 +861,13 @@ class Desktop:
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "tools": [
-                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)} for t in CHATS
+                    {
+                        "id": t,
+                        "name": NAMES[t],
+                        "choice": self._choice(state, t),
+                        "bypass": await self._bypass(t),
+                    }
+                    for t in CHATS
                 ],
             },
             "hide": await self.hidden(),

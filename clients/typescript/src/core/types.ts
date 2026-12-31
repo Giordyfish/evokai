@@ -1025,7 +1025,13 @@ export interface DesktopProtection {
     /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
     problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
     detail: string
-    tools: Array<{ id: string; name: string; choice: DesktopChoice }>
+    tools: Array<{
+      id: string
+      name: string
+      choice: DesktopChoice
+      /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
+      bypass?: { why: 'managed' | 'restart'; key: string; where: string; proxy: string } | null
+    }>
   }
   hide: {
     level: DesktopLevel

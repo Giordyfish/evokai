@@ -272,7 +272,14 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
               <li key={x.id}>
                 <div>
                   <b>{x.name}</b>
-                  <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  {x.bypass && x.choice !== 'pass' && !paused ? (
+                    <>
+                      <span class="dkline warn">{t(`dk.chats.by.${x.choice}`, { name: x.name })}</span>
+                      <span class="dkline">{t(`dk.chats.by.${x.bypass.why}`, { ...x.bypass, name: x.name })}</span>
+                    </>
+                  ) : (
+                    <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  )}
                 </div>
                 <Seg
                   options={choices}
