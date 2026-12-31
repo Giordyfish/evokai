@@ -126,6 +126,9 @@ background:var(--ek-ground);border:1px solid var(--ek-border);border-radius:var(
 @keyframes ekboxin{from{opacity:0;transform:translateY(18px) scale(.985)}}
 @keyframes ekboxout{to{opacity:0;transform:translateY(18px) scale(.985)}}
 @media (max-width:640px){.panel,:host([data-layout]) .panel{inset:0;width:auto;border-radius:0;border:0}.edge{display:none}.composer{padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+:host([data-layout=page]){display:block;position:relative}
+:host([data-layout=page]) .panel{position:absolute;inset:0;width:auto;border:0;border-radius:0;box-shadow:none}
+:host([data-layout=page]) :is(.list>*,.composer>*,.notice,.mask){width:100%;max-width:760px;margin-inline:auto}
 .aurora{position:absolute;inset:0 0 auto;height:160px;pointer-events:none;overflow:hidden;opacity:.38}
 .aurora i{position:absolute;width:220px;height:220px;border-radius:50%;filter:blur(60px);background:var(--ek-aurora-1);top:-140px;left:-40px;animation:ekdrift 18s ease-in-out infinite alternate}
 .aurora i:nth-child(2){background:var(--ek-aurora-2);left:auto;right:-60px;top:-160px;animation-duration:23s}
@@ -353,6 +356,10 @@ div.mstate[role=status]{flex-direction:row;align-items:center}
 .md th,.md td{overflow-wrap:break-word;border-bottom:1px solid var(--ek-border);padding:6px 8px;text-align:left;vertical-align:top}
 .md th{font-weight:600}.md .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 
+/* the answer's components: their own look comes with them (components/styles.ts) */
+.cwords{padding:12px 14px;border-radius:14px;background:var(--ek-raised);box-shadow:var(--ek-lift);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}.cwait{min-height:72px;border-radius:16px;background:var(--ek-raised);box-shadow:var(--ek-lift);opacity:.6}.ctext{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.cardrow{display:flex;align-items:flex-start;gap:12px;margin:0 -18px;padding:2px 18px 12px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 18px;scrollbar-width:thin}.cardrow>*{flex:0 0 min(86%,20rem);scroll-snap-align:start}
+
 /* visuals */
 .viz{margin:0;min-width:0;display:flex;flex-direction:column;gap:12px;container-type:inline-size}
 .viz figcaption{display:flex;flex-direction:column;gap:1px;overflow-wrap:anywhere}
@@ -426,6 +433,7 @@ div.mstate[role=status]{flex-direction:row;align-items:center}
 .opt.on>i{background:var(--ek-brand);color:var(--ek-on-brand);box-shadow:none;animation:ekpop .2s ease-out}
 .opt kbd{min-width:20px;padding:2px 0;border-radius:6px;background:color-mix(in oklab,var(--ek-text) 6%,transparent);color:var(--ek-subtle);font:500 11px/1.3 var(--ek-font);text-align:center}
 .opt:disabled{opacity:1}.opt.faded{display:none}
+.after{display:flex;flex-direction:column;margin-top:4px;border-top:1px solid var(--ek-border)}.after .starter{padding-block:10px;font-size:14px}.after .starter:last-child{border-bottom:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .free{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;margin:2px 0 0;padding:4px 4px 4px 8px;border-radius:10px;color:var(--ek-subtle)}
 .free:focus-within{background:color-mix(in oklab,var(--ek-text) 6%,transparent)}.free>svg{justify-self:center}

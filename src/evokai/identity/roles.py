@@ -58,13 +58,15 @@ OWNER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/v1/admin/application/unlock"),
     ("POST", "/v1/admin/application/reset"),
     ("GET", "/v1/admin/application/reset/preview"),
+    ("POST", "/v1/admin/shared-pages"),
+    ("PATCH", "/v1/admin/shared-pages/{page_id}"),
     ("POST", "/v1/admin/assistant/activate"),
     ("POST", "/v1/admin/assistant/switch"),
     ("POST", "/v1/admin/assistant/try"),
     ("POST", "/v1/admin/assistant/conversations/{conversation_id}/inspect"),
 })
 """Changes that need the owner role (application settings and policy, its versions and tests, the
-deployment's voices)."""
+deployment's voices, an agent's page open to who has its link)."""
 
 READ_ONLY_POSTS: frozenset[str] = frozenset({
     "/v1/console/skills/parse",

@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
 import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, Environment, EvokaiEvent, ReviewNote, SourceCheckView, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
 import { Markdown } from '@ui/markdown'
+import { AnswerComponent } from '../component'
 import { Sources } from '../cite'
 import { shownParts } from '../shown'
 import { adminJson, describe, EvokaiError, forApp } from '../api'
@@ -582,6 +583,9 @@ function Parts({ parts, seen, onTool }: { parts: EvokaiEvent[]; seen: Seen | nul
         break
       case 'diagram':
         out.push(<Visual key={i} v={{ diagram: e.diagram }} />)
+        break
+      case 'component':
+        out.push(<AnswerComponent key={i} part={e} />)
         break
       case 'ask':
         out.push(<Aside key={i}>{t('cv.asked', { question: `${e.question} (${(e.options ?? []).join(', ')})` })}</Aside>)

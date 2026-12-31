@@ -29,6 +29,7 @@ from evokai.core.errors import BadRequest
 from evokai.db import models as m
 from evokai.workflows.webhooks import sign as hook_sign
 from tests.conftest import Env, Tool, system_text
+from tests.test_components import enable_components
 
 ADMIN = "/agent/v1/admin"
 BOT_ID = "bot-app-id"
@@ -568,6 +569,31 @@ async def test_slack_events_are_verified_and_answered_in_the_thread(env: Env, fx
     async with env.svc.db.session() as db:
         thread = (await db.execute(sa.select(m.ChannelThread))).scalar_one()
     assert thread.subject == "slack:T1:U1"
+
+
+QUOTE = {
+    "title": "Quote PV-7",
+    "currency": "EUR",
+    "lines": [{"description": "Bowl", "quantity": 2, "unit_price": 10}],
+}
+
+
+async def test_an_interface_component_is_answered_in_words_where_it_was(
+    env: Env, fx: Fakes
+) -> None:
+    await enable_components(env, agent="desk")
+    await _channel(env, "slack", "team", SLACK)
+    env.script.add(
+        "function:primary",
+        ["Here it is.", Tool("ui_components", {"group": "business"}, "a")],
+        [Tool("ui_show", {"component": "document", "props": QUOTE}, "b")],
+        ["It is valid for a month."],
+    )
+    await _slack(env, "events", _event("Send me the quote"))
+    text = next(c[1]["text"] for c in fx.slack_calls if c[0] == "chat.postMessage")
+    before, after = text.index("Here it is."), text.index("It is valid for a month.")
+    # The total the model did not write, computed by the service.
+    assert before < text.index("Quote PV-7") < text.index("€20.00") < after
 
 
 async def test_slack_confirmations_are_buttons_only_their_person_can_press(

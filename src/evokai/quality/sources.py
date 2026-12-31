@@ -37,6 +37,7 @@ from evokai.guard import secrets
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import passages_of
 from evokai.llm.catalog import bare
+from evokai.llm.content_rules import ModelRefused
 from evokai.llm.policy import agent_settings, enforce_settings, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.observability.logging import error_class
@@ -212,6 +213,8 @@ class SourceChecks:
                 report = await self._check(job, model)
         except NotChecked as e:
             reason = str(e)
+        except ModelRefused:  # a rule on models keeps this content from it
+            reason = "model"
         except TimeoutError:
             reason = "timeout"
         except ValueError:
@@ -322,7 +325,7 @@ class SourceChecks:
             top = max(OUTPUT_TOKENS, int(base.get("max_tokens") or 0))
             started = time.perf_counter()
             response = await model_request(
-                e.catalog.get(model, job.agent.azure_api),
+                e.models.model(job.app, model, job.agent.azure_api),
                 [
                     ModelRequest(
                         parts=[SystemPromptPart(content=system), UserPromptPart(content=text)]

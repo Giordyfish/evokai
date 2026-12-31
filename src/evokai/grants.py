@@ -93,7 +93,7 @@ ATTACHMENT_ITEMS = ("*",)
 """Files people attach to chat messages (``evokai.attachments``), off until granted; the agent's
 ``attachments`` turns them on and sets the kinds and sizes."""
 
-CLIENT_TOOLS = ("navigate", "chart", "diagram", "ask", "confirm", "memory")
+CLIENT_TOOLS = ("navigate", "chart", "diagram", "ask", "confirm", "memory", "components", "forms")
 CLIENT_SESSION = "session"
 """The client grant of custom client tools declared by a session token or a server run (off until
 granted); a custom tool's own name (or a pattern) is a client grant too."""
@@ -101,9 +101,10 @@ CUSTOM_CLIENT = re.compile(r"^[a-z][a-z0-9_*?]{0,47}$")
 """A client grant naming custom client tools: a name, or a pattern with ``*`` and ``?``."""
 VOICE_ENGINES = ("browser", "server")
 STORAGE_MODES = ("evokai", "external")
-CHANNELS = ("browser", "server", "a2a", "email", "teams", "slack")
+CHANNELS = ("browser", "server", "a2a", "email", "teams", "slack", "page")
 MESSAGING_CHANNELS = ("email", "teams", "slack")
-"""Channels beyond the web panel (``evokai.channels``)."""
+"""Channels beyond the web panel (``evokai.channels``). ``page`` is not one of them: a page shared
+with a link is the web panel, hosted by Evokai (``evokai.shared_pages``)."""
 CONNECTION_PROVIDERS = ("microsoft365", "google", "github", "linear", "notion", "slack")
 CONNECTION_FAMILIES = ("mail", "calendar", "files")
 CONNECTION_FAMILIES_OF: dict[str, tuple[str, ...]] = {
@@ -118,7 +119,7 @@ CONNECTION_ITEMS = CONNECTION_PROVIDERS + tuple(
 """Per-user OAuth connections: a provider as a whole (off until granted) and each of its tool
 families (on once the provider is)."""
 OFF_BY_DEFAULT = frozenset(
-    {(CHANNEL, "a2a"), (WORKFLOW, "autonomous")}
+    {(CHANNEL, "a2a"), (CHANNEL, "page"), (WORKFLOW, "autonomous")}
     | {(CHANNEL, c) for c in MESSAGING_CHANNELS}
     | {(CONNECTION, p) for p in CONNECTION_PROVIDERS}
     | {(CODE, "*")}
@@ -129,10 +130,10 @@ OFF_BY_DEFAULT = frozenset(
 )
 """Items an application does not have until it is granted them: A2A publishes agents to anyone
 holding the server key, autonomous workflows change data without a person deciding, channels
-beyond the web panel let outsiders write to an agent, connections let an agent act as a person in
-a third-party system, code execution sends conversation data to a sandbox, and attachments let
-people send files to the model, so all of them are opt-in. Every ``capability`` of the catalog is
-off until granted too (``Grants.default``)."""
+beyond the web panel and shared pages let outsiders write to an agent, connections let an agent
+act as a person in a third-party system, code execution sends conversation data to a sandbox, and
+attachments let people send files to the model, so all of them are opt-in. Every ``capability`` of
+the catalog is off until granted too (``Grants.default``)."""
 MODEL_LEVELS = ("any", "fallback", "off")
 
 YAML_SECTIONS = {
@@ -413,7 +414,7 @@ class Grants:
         return self._flag(SKILL, name)
 
     def client(self, name: str) -> bool:
-        """Whether a client tool may be used (navigate, chart, diagram, ask, confirm, memory).
+        """Whether a client tool may be used (one of ``CLIENT_TOOLS``).
 
         Returns:
             True if granted.
@@ -584,6 +585,10 @@ class Grants:
                 "diagram": ct.diagram and self.client("diagram"),
                 "ask": ct.ask and self.client("ask"),
                 "memory": ct.memory and self.client("memory"),
+                "components": ct.components.model_copy(
+                    update={"enabled": ct.components.enabled and self.client("components")}
+                ),
+                "forms": ct.forms and self.client("forms"),
                 "custom": [t for t in ct.custom if self.client_tool(t.name, static=True)],
             }
         )
@@ -655,6 +660,8 @@ class Grants:
             "diagram": ct.diagram,
             "ask": ct.ask,
             "memory": ct.memory,
+            "components": ct.components.enabled,
+            "forms": ct.forms,
         }
         for name, on in enabled.items():
             if not on or self.client(name):

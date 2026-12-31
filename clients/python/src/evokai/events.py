@@ -26,6 +26,7 @@ __all__ = [
     "AskEvent",
     "ChartEvent",
     "ChatResult",
+    "ComponentEvent",
     "ConfirmEvent",
     "ConfirmedEvent",
     "ConnectEvent",
@@ -130,6 +131,22 @@ class DiagramEvent(BaseEvent):
 
     type: Literal["diagram"] = "diagram"
     diagram: dict[str, Any]
+
+
+class ComponentEvent(BaseEvent):
+    """A part of the answer made of data: a table, a form, a calendar (``docs/components.md``)."""
+
+    type: Literal["component"] = "component"
+    id: str
+    component: str
+    """Its name (``table``, ``document``...), or one of the application's own."""
+    props: dict[str, Any]
+    """Its data, checked by the service, with what it computed (totals, changes)."""
+    text: str = ""
+    """The same thing in words, for an application that does not draw it."""
+    load: list[str] = Field(default_factory=list)
+    """The addresses in ``props`` a page may load by itself (the application's own domains); any
+    other one waits for the person's press."""
 
 
 class AskEvent(BaseEvent):
@@ -290,6 +307,8 @@ class DoneEvent(BaseEvent):
     rewritable: bool | None = None
     regenerable: bool | None = None
     """Whether the conversation's last question can still be rewritten."""
+    follow_ups: bool | None = None
+    """Questions to go on with can be asked for (``session.follow_ups``)."""
     source_check: str | None = None
     """``pending``: the answer is being compared with what was read
     (``GET /v1/session/turns/{turn_id}/source-check``)."""
@@ -326,6 +345,7 @@ KnownEvent = Annotated[
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
@@ -351,6 +371,7 @@ Event = (
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
@@ -377,6 +398,7 @@ _TYPES = frozenset({
     "tool",
     "chart",
     "diagram",
+    "component",
     "ask",
     "navigate",
     "connect",

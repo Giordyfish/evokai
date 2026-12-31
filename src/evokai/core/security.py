@@ -245,6 +245,13 @@ class SessionClaims:
     """Where the conversation lives (``evokai`` or ``external``); None = the application's mode."""
     issued_at: float = 0
     """When the token was minted (a revocation of the subject refuses tokens issued before it)."""
+    developer: bool = False
+    """The chat may show its developer panel (``GET /v1/session``)."""
+    page: str | None = None
+    """The shared page the session was opened from (``evokai.shared_pages``): it reaches the few
+    routes that page needs, within the page's limits, while its link is valid."""
+    guest: bool = False
+    """A visitor of a shared page who did not sign in: nobody Evokai can act as."""
     console_user: str | None = None
     """The console user who opened it (the playground): it ends with their console access."""
     groups: list[str] = field(default_factory=list)
@@ -556,6 +563,9 @@ class Keyring:
             storage_mode=str(p["stm"]) if p.get("stm") in {"evokai", "external"} else None,
             issued_at=int(p["ims"]) / 1000 if p.get("ims") else float(p["iat"]),
             groups=[str(x) for x in p.get("grp") or []],
+            developer=p.get("dev") is True,
+            page=str(p["pge"]) if p.get("pge") else None,
+            guest=bool(p.get("pge")) and p.get("gst") is not False,
             person=[str(x) for x in p.get("per") or []],
             environment="test" if p.get("env") == "test" else "production",
         )

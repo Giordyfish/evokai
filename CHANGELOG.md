@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-31
+
 ### Added
 
 - **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
@@ -68,6 +70,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
   elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
   [rules on models](docs/gateway.md#rules-on-models).
+- **Rules on models for an application**: which models may receive what a request holds (personal data, passwords, files nobody
+  can read) or its size. The agent's chain goes on with the models a rule allows, and with none left the person reads, in their
+  language, that it cannot be sent. One check stands in front of everything that gives content to a model: turns, runs,
+  subagents, workers, summaries, memory, embeddings, the reranker, text recognition, judges, classifiers and voices. It reads
+  all that is sent, and refuses when the rules cannot be read. On *Permissions*, where a text can be tried. None at first. See
+  [rules on models](docs/data-protection.md#rules-on-models).
 - **Profiles for a role or a department** in a gateway: allowed models, caps, controls, tools, MCP servers and skills given to
   several people at once, by hand or by the groups of the company's sign-in. They stand between the tool's rules and the
   person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.
@@ -138,6 +146,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `evokai audit verify` say whether an entry was changed, removed or added outside Evokai, and where. It works with retention, with
   several copies of the service and with the erasure of a person (`evokai audit forget`). Existing entries stay, counted as from
   before the chain. See [The audit log's hash chain](docs/security.md#the-audit-logs-hash-chain).
+- **Fifty interface components in answers**: forms, tables to sort, quotes with their totals, calendars, Gantt charts, orders,
+  shipments and more, drawn by the chat with your theme, in the light and in the dark, from a phone up. The agent sees one
+  line per group and opens the ones it needs; you choose which it may open and which are always open. The service checks the
+  data and computes the totals, links follow your link policy, and a picture, film or recording of a site that is not yours
+  loads only when the person presses it. What a person fills in is sent as their message, so a change still goes through the
+  tools and their confirmation, which a component can never give. In Teams, Slack and e-mail the same content is
+  text. Off until you turn it on, agent by agent. See [Interface components](docs/components.md).
+- **A form filled by the person and the agent together**: the agent reads the form the person has open and proposes values,
+  which appear in it; the person corrects them and submits it. What they are typing, or have changed, stays theirs. Passwords,
+  card numbers and one-time codes are left out, by type, by `autocomplete` and by name. In the browser with one attribute, and in AG-UI through its `state`. Off until you turn it on,
+  agent by agent. See [A form filled together](docs/client-tools.md#a-form-filled-together).
+- **Suggestions after an answer**: up to three short questions to go on with, in the person's language, under the last answer.
+  The answer never waits for them, they count in the caps, and one that needs a tool the agent does not have is not shown. Off
+  until you turn it on, agent by agent (`follow_ups`). See [Suggestions after an answer](docs/client-tools.md#suggestions-after-an-answer).
+- **A developer panel in the chat**, for who integrates it: events, client tools with their results, what each message sent,
+  errors and times. It shows only when the page asks for it (`<evokai-chat developer>`) and the session token allows it
+  (`developer: true`), holds nothing the browser does not already receive, and is downloaded only then. See the
+  [chat's README](clients/ui/README.md#the-developer-panel).
+- **Pages shared with a link**: one agent on a page hosted by Evokai, with your logo and colours, for whoever has the link.
+  It can expire, be closed at once and ask people to sign in with single sign-on. Visitors are anonymous, never see each
+  other's conversations, are held to limits per visitor, per address and per day, and use no tool that acts as a person. Off until you
+  grant it to the application and make a page. See [Pages shared with a link](docs/shared-pages.md).
+- `<evokai-chat layout="page">`: the chat fills the element's own box, for a page that is only the chat.
+- The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
 ### Changed
 
@@ -160,6 +192,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **An agent with the capability `warn_on_cache_busts` or `artifact_scanner` on answered every message with an error**, in 0.23.0
+  and since pydantic-ai-harness 1.1. The first works again; the second is a part for a memory, not a capability of an agent, so
+  it is left out of the run and no longer offered.
 - A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
   when the word «IBAN» was near it, or when the local model noticed.
 - Evokai Desktop did not start again after the system's language changed.
@@ -196,6 +231,16 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
   the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read
   the same tokens on each. Docker and Evokai Desktop were not affected.
+- A message sent the moment the last answer ended could leave the chat on «Thinking» for ever: its events took numbers
+  already used, and the browser dropped them as already seen. A turn now keeps the conversation's channel until it ends, however long it is
+  silent.
+
+### Not yet tried for real
+
+The automatic tests cover these with stand-ins, so try them before you rely on them: the company's directory with a real Entra ID or
+Okta, security alerts and approvals on a real Slack or Teams, text recognition on real photos (its figures come from invented
+pages), the Evokai mark in ChatGPT with a signed-in account, single sign-on on a shared page, and interface components, the
+check of the sources and the proposed improvements with your own model.
 
 ## [0.23.0] - 2026-12-30
 

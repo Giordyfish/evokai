@@ -56,6 +56,8 @@ export type Part =
     }
   | { kind: 'chart'; chart: Chart }
   | { kind: 'diagram'; diagram: Diagram }
+  /** A component of the answer (`component` event), with the same thing in words (`text`). */
+  | { kind: 'component'; id: string; component: string; props: Record<string, unknown>; text: string; load?: string[] }
   /** A file the agent made for the person (`file` event): its link is short-lived, `EvokaiSession.downloadFile` renews it. */
   | { kind: 'file'; file: MadeFile }
   | {
@@ -121,6 +123,8 @@ export interface SessionState {
   pendingConfirm: PendingConfirmation | null
   openAsk: OpenAsk | null
   usage: UsageShares | null
+  /** Questions the person may go on with after the last answer (`EvokaiSession.followUps`); null: none asked for. */
+  followUps: { turnId: string; items: string[] } | null
   /** The highest event number applied (replay asks for what comes after it). */
   lastSeq: number
   /** Events up to here are in the loaded snapshot. */
@@ -159,6 +163,7 @@ export type Action =
   | { type: 'approvals'; items: CallApproval[] }
   | { type: 'feedback'; messageId: string; value: number | null }
   | { type: 'usage'; usage: UsageShares }
+  | { type: 'followUps'; turnId: string; items: string[] }
   | { type: 'failed'; local?: string; code: string; message: string }
   | { type: 'settled'; local?: string }
   /**
@@ -175,6 +180,7 @@ export const initialState = (conversationId: string | null = null): SessionState
   pendingConfirm: null,
   openAsk: null,
   usage: null,
+  followUps: null,
   lastSeq: 0,
   floorSeq: 0,
   recentSeqs: [],
@@ -313,6 +319,15 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       return addPart({ kind: 'chart', chart: e.chart })
     case 'diagram':
       return addPart({ kind: 'diagram', diagram: e.diagram })
+    case 'component':
+      return addPart({
+        kind: 'component',
+        id: String(e.id ?? ''),
+        component: String(e.component ?? ''),
+        props: e.props && typeof e.props === 'object' ? e.props : {},
+        text: String(e.text ?? ''),
+        ...(Array.isArray(e.load) ? { load: e.load } : {}),
+      })
     case 'file':
       return e.file && typeof e.file === 'object' ? addPart({ kind: 'file', file: e.file }) : null
     case 'navigate':
@@ -349,7 +364,7 @@ function applyEvent(state: SessionState, e: EvokaiEvent): SessionState {
     case 'conversation': {
       let s: SessionState = { ...state, conversationId: e.id }
       if (e.turnStarted) {
-        s = { ...s, busy: true, currentTurn: { turnId }, error: null }
+        s = { ...s, followUps: null, busy: true, currentTurn: { turnId }, error: null }
         if (turnId && !s.messages.some((m) => m.role === 'assistant' && m.turnId === turnId)) {
           s = { ...s, messages: [...s.messages, { id: localId(), role: 'assistant', parts: [], turnId }] }
         }
@@ -620,6 +635,14 @@ function lastOpenAsk(messages: ChatMessage[]): OpenAsk | null {
   return p && p.kind === 'ask' ? { askId: p.askId, question: p.question, options: p.options, multiple: p.multiple, other: p.other } : null
 }
 
+/** The questions kept with the last answer (its `follow_ups` part). */
+function storedFollowUps(stored: StoredMessage[]): SessionState['followUps'] {
+  const last = stored.at(-1)
+  if (last?.role !== 'assistant' || !last.turnId) return null
+  const part = (last.events as unknown as Array<{ type?: string; items?: unknown }> | undefined)?.find((e) => e.type === 'follow_ups')
+  return part && Array.isArray(part.items) ? { turnId: last.turnId, items: part.items.filter((x): x is string => typeof x === 'string') } : null
+}
+
 const RECENT = 512
 
 /** Whether an event number was already applied (or is part of the loaded snapshot). */
@@ -673,9 +696,13 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
         busy: !!c.runningTurnId,
         pendingConfirm: c.pending,
         openAsk: lastOpenAsk(messages),
+        followUps: storedFollowUps(c.messages) ?? (state.followUps && messages.at(-1)?.turnId === state.followUps.turnId ? state.followUps : null),
         error: null,
       }
     }
+    case 'followUps':
+      // The conversation went on meanwhile: they belong to an answer that is no longer the last.
+      return state.busy || state.messages.at(-1)?.turnId !== action.turnId ? state : { ...state, followUps: { turnId: action.turnId, items: action.items } }
     case 'user': {
       let messages = state.messages
       // A rewrite: the last question and what follows it are hidden until the service replaces them.
@@ -711,6 +738,7 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
         messages: [...messages, ...added],
         busy: true,
         interrupted: false,
+        followUps: null,
         currentTurn: { turnId: null },
         pendingConfirm: action.text !== undefined ? null : state.pendingConfirm,
         openAsk: action.text !== undefined ? null : state.openAsk,

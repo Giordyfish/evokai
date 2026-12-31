@@ -571,6 +571,8 @@ class TokenRequest(WireModel):
     """The session's language (a BCP 47 tag with a shipped pack: ``en``, ``it``)."""
     client_tools: list[ClientToolDef] | None = None
     """Custom client tools of this session (granted by ``client:session``)."""
+    developer: bool | None = None
+    """The chat may show its developer panel (``<evokai-chat developer>``)."""
     environment: Environment | None = None
     """``test``: answer with the version the agent has in test (default ``production``)."""
 
@@ -616,6 +618,8 @@ class SessionInfo(WireModel):
     """What the person may attach to a message (None: nothing)."""
     markup: dict[str, Any] | None = None
     """The delimiters of the answers' inline markup (``cue``, ``speech``), None without."""
+    developer: bool = False
+    """The token allows the chat's developer panel."""
 
 
 # Server runs

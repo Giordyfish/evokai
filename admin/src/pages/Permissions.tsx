@@ -14,6 +14,7 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { AskRulesPanel } from './AskRules'
+import { ContentRulesPanel } from './ContentRules'
 import { PersonPanel } from './PersonView'
 import { RuleSetsPanel } from './RuleSets'
 import { Summary } from './summary'
@@ -48,6 +49,7 @@ const CHANNEL_LABEL: Record<string, TextKey> = {
   email: 'perms.channelEmail',
   teams: 'perms.channelTeams',
   slack: 'perms.channelSlack',
+  page: 'perms.channelPage',
 }
 const FAMILY_LABEL: Record<string, TextKey> = {
   mail: 'perms.familyMail',
@@ -61,6 +63,8 @@ const CLIENT: Record<string, TextKey> = {
   ask: 'perms.c.ask',
   confirm: 'perms.c.confirm',
   memory: 'perms.c.memory',
+  components: 'perms.c.components',
+  forms: 'perms.c.forms',
 }
 const LEVELS = ['any', 'fallback', 'off'] as const
 const levelLabels = (): Record<ModelGrant, string> => ({ any: t('perms.lv.any'), fallback: t('perms.lv.fallback'), off: t('perms.lv.off') })
@@ -126,6 +130,8 @@ function sub(x: GrantItem, appName: string): string {
           ? t('perms.channelA2a')
           : x.name === 'email' || x.name === 'teams' || x.name === 'slack'
             ? t('perms.channelMessagingSub')
+            : x.name === 'page'
+              ? t('perms.channelPageSub')
             : t('perms.channelServer', { app: appName })
     case 'connection':
       return x.name.includes('/') ? t('perms.connectionFamilySub') : t('perms.connectionProviderSub')
@@ -411,6 +417,9 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
       </div>
       <div style="margin-top:16px">
         <RuleSetsPanel app={app} onApplied={() => setRulesStamp((n) => n + 1)} />
+      </div>
+      <div style="margin-top:16px">
+        <ContentRulesPanel key={app.id} app={app} />
       </div>
       <div style="margin-top:16px">
         <PersonPanel key={app.id} app={app} />

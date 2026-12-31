@@ -70,8 +70,8 @@ async def test_by_default_everything_configured_is_granted(env: Env) -> None:
     }
     assert all(x["value"] for x in _group(view, "client"))
     assert [x["value"] for x in _group(view, "storage")] == [True, False]  # its own mode only
-    # browser and server, and A2A off until it is granted
-    assert [x["value"] for x in _group(view, "channels")] == [True, True] + [False] * 4
+    # browser and server; A2A, messaging and shared pages off until they are granted
+    assert [x["value"] for x in _group(view, "channels")] == [True, True] + [False] * 5
     summary = view["summary"]
     assert summary["tools"] == {"on": 3, "total": 3}
     assert summary["voice"]["browser"] and summary["voice"]["server"]

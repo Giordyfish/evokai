@@ -69,6 +69,8 @@ class Application(Base):
     security_alerts: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON(none_as_null=True))
     """When its security events become a message and where it goes (``evokai.guard.alerts``); None =
     never."""
+    model_rules: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """The application's rules on models (``evokai.llm.content_rules``), in order. None = none."""
     residency: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """Data residency: where its data lives and which inference geographies models may use
     (``evokai.privacy``); None = no declaration."""
@@ -318,6 +320,8 @@ class Session(Base):
     client_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(sa.JSON)
     """Custom client tools the session token declared (``evokai.tools.custom``): too big for the
     token, kept with the conversation and replaced by a later mint that sends them."""
+    components: Mapped[list[str] | None] = mapped_column(sa.JSON)
+    """The groups of interface components the agent opened (``evokai.tools.components``)."""
     environment: Mapped[str] = mapped_column(
         sa.String(16), default="production", server_default="production"
     )
@@ -2011,6 +2015,41 @@ class ChannelRecord(Base):
     __table_args__ = (
         sa.UniqueConstraint("application_id", "kind", "name", name="uq_evokai_channel_name"),
     )
+
+
+class SharedPage(Base):
+    """An agent's page that opens with a link (``evokai.shared_pages``).
+
+    The link's secret is shown once, when the page is made: only its hash is kept.
+    """
+
+    __tablename__ = "evokai_shared_pages"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent: Mapped[str] = mapped_column(sa.String(80))
+    token_hash: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    title: Mapped[str] = mapped_column(sa.String(80), default="")
+    """What visitors read at the top of the page."""
+    welcome: Mapped[str] = mapped_column(sa.String(600), default="")
+    look: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """``brand``, ``accent``, ``scheme`` and ``logo`` (an image as a ``data:`` address)."""
+    notice_url: Mapped[str | None] = mapped_column(sa.String(500))
+    """The application's privacy notice, linked under the chat."""
+    sign_in: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Only people who sign in with the console's single sign-on may write."""
+    changes: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Visitors may use tools that change data (each call waits for their confirmation)."""
+    visitor_hourly: Mapped[int] = mapped_column(sa.Integer, default=20)
+    """Messages one visitor may send in an hour."""
+    address_daily: Mapped[int] = mapped_column(sa.Integer, default=100)
+    """Messages the visitors behind one network address may send in a day."""
+    daily: Mapped[int] = mapped_column(sa.Integer, default=500)
+    """Messages all the visitors together may send in a day."""
+    expires_at: Mapped[datetime | None] = mapped_column(TS)
+    revoked_at: Mapped[datetime | None] = mapped_column(TS)
+    created_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_shared_pages_app", "application_id"),)
 
 
 class ChannelThread(Base):

@@ -232,7 +232,7 @@ stop an action.
 | --- | --- |
 | `mode` | `off`, `monitor` (the action goes on, the answer is recorded) or `enforce` (the action waits, 20 seconds at most) |
 | `when` | `risky` (deleting, publishing, sending data out, using passwords) or `every` |
-| `model` | one of the deployment's models. Its data protection rules hold, and its usage is recorded with the tag `evokai:supervisor` |
+| `model` | one of the deployment's models. Its data protection rules hold, and so do the [rules on models](#rules-on-models) (a refusal counts as no answer), and its usage is recorded with the tag `evokai:supervisor` |
 | `rules` | what to stop, in plain words, at most 4000 characters. Empty: what deletes, publishes, sends data out or uses passwords when the person did not ask for it |
 
 The model reads the action and the person's last message, with personal data and secrets replaced by placeholders.
@@ -451,6 +451,8 @@ signed for its own provider, so it is left out when another provider's model ans
 
 *Try a request* shows what would happen to a text with the rules on screen, saved or not: which rule decides, what it found,
 who would answer. It runs the same checks as a real request, calls no model and keeps nothing.
+
+The agents of an application have [rules of their own](data-protection.md#rules-on-models).
 
 A model that is throttled, down or refuses the key is [left alone](configuration.md#models-in-trouble) for a while, and the next one
 of the rule is asked. When only one is left, the tool gets its answer, the error included.

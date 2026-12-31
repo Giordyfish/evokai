@@ -201,6 +201,8 @@ class TurnGuard:
     _pii_unread_noted: bool = False
     _classifier_left: int | None = None
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
+    app: Any = None
+    """The application, for its rules on models."""
     protection: dict[str, Any] | None = None
     """The application's data protection profile and residency (``evokai.protection``): a
     processor it excludes (a classifier, the code sandbox) is never sent data."""
@@ -467,6 +469,7 @@ class TurnGuard:
             return
         t0 = time.perf_counter()
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source=source, budget=budget), clf.timeout + 0.5
             )
@@ -647,6 +650,7 @@ class TurnGuard:
             )
             return None
         try:
+            await self.guard.may_read(self.app, cid, text)
             result = await asyncio.wait_for(
                 clf.classify(text, source="user", budget=len(text)), clf.timeout + 0.5
             )
@@ -1265,6 +1269,53 @@ class TurnGuard:
             return True
         return content.url_allowed(url, self._link_domains())
 
+    def link_inside(self, url: str) -> bool:
+        """Whether an address is one the application allows, whatever ``output.links`` does.
+
+        Returns:
+            True for its own origins, a path on them and the allowed domains.
+        """
+        return content.url_allowed(url, self._link_domains())
+
+    def without_links(self, text: str) -> tuple[str, list[str]]:
+        """A text shown to the person outside the answer's own, as ``output.links`` leaves it.
+
+        Returns:
+            The text, and the addresses taken out of it (none unless the control is enforced).
+        """
+        if not self.to_person or not self.policy.enforced("output.links"):
+            return text, []
+        text, bad = content.defuse_links(text, self._link_domains())
+        return text, [x.url for x in bad]
+
+    def component_leaks(self, text: str) -> bool:
+        """The answer's own checks on an interface component's words, before it is shown.
+
+        What a control on monitor finds is recorded as for the answer. The leak check adds up with
+        what the turn said before; a component it stops is not shown, so it does not count.
+
+        Args:
+            text: Everything the component says, addresses included.
+
+        Returns:
+            True when it repeats the agent's instructions and must not be shown.
+        """
+        f = self.output_filter()
+        f.push(text)
+        f.flush()
+        if not f.blocked:
+            self.after_output(f)
+            return False
+        self.record(
+            "output.system_prompt",
+            "instructions_repeated",
+            "blocked",
+            snippet=text[-400:],
+            details={"in": "component"},
+            direction="output",
+        )
+        return True
+
     def file_refusal(self, text: str, inert: str = "") -> str | None:
         """Whether a file made for the person may reach them, read as an answer would be.
 
@@ -1871,6 +1922,8 @@ class Guard:
         self.totals = CallTotals(getattr(store, "db", None))
         """What people's calls moved, for the ask rules that limit a total."""
         self.classifiers = Classifiers(settings)
+        self.rules: Any = None
+        """The applications' rules on models (``evokai.llm.content_rules``), set by the engine."""
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
         self.pictures = PictureReader.from_settings(settings)
@@ -1966,6 +2019,7 @@ class Guard:
             instructions=instructions or getattr(agent, "instructions", "") or "",
             tags=list(tags or []),
             protection=_protection(app),
+            app=app,
             ask=AskRules.build(
                 deployment=getattr(self.settings, "ask_rules", None),
                 application=getattr(app, "ask_rules", None),
@@ -2130,6 +2184,25 @@ class Guard:
             )
         except Exception as e:
             log.warning("guard_usage_not_recorded", extra={"error": type(e).__name__})
+
+    async def may_read(self, app: Any, classifier: str, text: str) -> None:
+        """Read the application's rules on models before a classifier gets a text.
+
+        Args:
+            app: The application (None: nobody's, as in a policy tried by hand).
+            classifier: Its id.
+            text: The text.
+
+        Raises:
+            RuntimeError: It has rules, and nothing here reads them.
+        """
+        if app is None or not getattr(app, "model_rules", None):
+            return
+        if self.rules is None:
+            raise RuntimeError("the rules on models cannot be read")
+        from evokai.guard.classifiers import PROCESSORS
+
+        await self.rules.check(app, PROCESSORS.get(classifier, classifier), [text])
 
     async def store_events(self, rows: Iterable[dict[str, Any]]) -> None:
         """Store events (never raises: a failing store must not fail a turn)."""

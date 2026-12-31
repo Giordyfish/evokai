@@ -4,7 +4,8 @@ Every event a turn sends goes through the turn's :class:`PartLog`. The events th
 in the conversation (its *parts*) are kept, in order: ``text`` and ``reasoning`` (consecutive deltas
 joined into one), ``tool`` (one per call, holding its last status and, for an agent that shows them,
 the last arguments it was sent), ``client_tool`` (the call the page received and,
-for a call that waited, whether the page answered: ``status``), ``chart``, ``diagram``, ``ask``,
+for a call that waited, whether the page answered: ``status``), ``chart``, ``diagram``,
+``component`` (an interface part: its checked data and the same thing in words), ``ask``,
 ``navigate``, ``connect``, ``confirm``, ``approval`` (a call that waits for a manager),
 ``citation``, ``handoff``, ``error`` and ``file`` (a file the agent made: what its card shows, never
 its signed link, which expires; a client asks for a fresh one). Each stored assistant message takes
@@ -33,6 +34,7 @@ SHOWN = frozenset({
     "client_tool",
     "chart",
     "diagram",
+    "component",
     "file",
     "ask",
     "navigate",

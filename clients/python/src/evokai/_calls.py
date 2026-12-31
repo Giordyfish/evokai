@@ -628,6 +628,13 @@ def session_cancel(turn_id: str) -> Call[bool]:
     )
 
 
+def session_follow_ups(turn_id: str, history: list[dict[str, Any]] | None) -> Call[list[str]]:
+    data = {"turnId": turn_id, **({"history": history} if history is not None else {})}
+    return Call(
+        "POST", "/v1/session/follow-ups", lambda d: list((d or {}).get("items", [])), body=data
+    )
+
+
 def session_feedback(message_id: str, value: int | None) -> Call[None]:
     return Call(
         "POST",

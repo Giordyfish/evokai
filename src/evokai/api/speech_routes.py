@@ -238,6 +238,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
         earlier = [say_speech_id(body.turnId, x["index"]) for x in seg.earlier]
         before = " ".join(_spoken(x) for x in seg.earlier)
         next_text = _spoken(seg.following) if seg.following else ""
+        around = [str(x["text"]) for x in (*seg.earlier, *filter(None, [seg.following]))]
     elif body.text:
         if len(body.text) > st.speech_max_chars:
             raise BadRequest(
@@ -259,6 +260,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
         found = [x for x in (memory.get(key, i) for i in earlier) if x is not None]
         before = " ".join(x.text for x in found)
         next_text = ""
+        around = []
     else:
         raise BadRequest("Send a text, or a turnId and an index.", code="speech_input")
 
@@ -269,6 +271,8 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
     settings = record.settings if record else None
     caps = tts_caps(engine, voice_model(engine, settings))
     said = tagged if caps.speech_tags and tagged else spoken
+    # As it is written too: a number in words is not found by who looks for it.
+    await svc.models.check(app, f"tts:{engine}", [text, said, before, next_text, *around])
     await _cap(svc, app, s, sess, speech_usd(f"tts:{engine}", characters=len(said)))
     language = body.language or pack_tag(speech_language(app, sess))
     # The engine's references of the speech just before, newest last, while they are remembered
@@ -479,6 +483,7 @@ async def transcribe(
     await _cap(svc, app, s, sess, usd)
     lang = language or pack_tag(speech_language(app, sess))
     extra = {"hint": hint.strip()} if hint and hint.strip() else {}
+    await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
     service = make_stt(engine, language=lang, sample_rate=16_000, **extra)
     heard = await run(service, pcm, sample_rate=16_000, segmented=stt_caps(engine).segmented)
     await _record(svc, s, sess, agent, "stt", engine, audio_ms=ms, cost_micro_usd=round(usd * 1e6))
@@ -543,6 +548,8 @@ async def _ws_principal(svc: Services, ws: WebSocket) -> SessionPrincipal:
         principal = await svc.auth.session(token)
     except AppError as e:
         raise _Refused(4401, "unauthorized") from e
+    if principal.claims.page:
+        raise _Refused(4403, "page")  # a shared page has no server speech
     if not await svc.auth.count(
         f"token:{principal.claims.token_id}", SESSION_REQUESTS_PER_MINUTE, 60
     ):
@@ -676,6 +683,7 @@ async def _stream(
     extra = {"hint": hint.strip()} if hint and hint.strip() else {}
     try:
         await _cap(svc, app, s, sess, usd_per_ms * cap_ms)
+        await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
         service = make_stt(streaming, language=language, sample_rate=rate, **extra)
     except AppError as e:
         await ws.send_json({"type": "error", "code": e.code, "message": e.message})

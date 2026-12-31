@@ -718,13 +718,9 @@ def warn_on_cache_busts(ctx: Context, config: dict[str, Any]) -> Any:
     conversation = ctx.scope.session_id
 
     class EvokaiWarnOnCacheBusts(WarnOnCacheBusts[RunState]):
-        async def for_run(self, ctx: RunContext[RunState]) -> Any:
-            bound: Any = await super().for_run(ctx)
-            if conversation is not None:
-                bound._state = type(bound._state)(
-                    bound._detector(conversation_id=conversation, run_id=ctx.run_id)
-                )
-            return bound
+        def _detector(self, *, conversation_id: str | None, run_id: str | None) -> Any:
+            # Evokai's conversation: the library's own id is new at every run.
+            return super()._detector(conversation_id=conversation or conversation_id, run_id=run_id)
 
         async def after_model_request(
             self, ctx: RunContext[RunState], *, request_context: Any, response: Any
@@ -916,6 +912,10 @@ BUILDERS: dict[str, Callable[[Context, dict[str, Any]], Any]] = {
     "conversation_search": conversation_search,
     "spend_limits": spend_limits,
     "report_tool_errors": report_tool_errors,
+    "artifact_scanner": _not_built(
+        "artifact_scanner",
+        "it is a part for a memory or a folder of skills, not a capability of an agent",
+    ),
     "deny_unanswered": _not_built(
         "deny_unanswered",
         "a call waiting for confirmation waits for the person in a turn and is returned to the "

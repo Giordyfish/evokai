@@ -85,6 +85,7 @@ FRESH: dict[str, Any] = {
     "security": None,
     "ask_rules": None,
     "security_alerts": None,
+    "model_rules": None,
     "residency": None,
     "data_protection": None,
     "security_event_ttl_days": None,

@@ -102,6 +102,7 @@ from evokai.engine.messages import (
 )
 from evokai.engine.models import USAGE_KIND as CAP_KIND
 from evokai.engine.models import RecordedModel
+from evokai.engine.page_form import form_tool
 from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope, StopRun
 from evokai.engine.subagents import EvokaiSubAgents
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
@@ -123,6 +124,7 @@ from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retri
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
+from evokai.llm.content_rules import ContentRules, ModelRefused
 from evokai.llm.health import ModelHealth
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
@@ -155,7 +157,7 @@ from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
-from evokai.sessions import approvals, rewrite
+from evokai.sessions import approvals, follow_ups, rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
 from evokai.sessions.events import ChannelHub, SessionChannel
 from evokai.sessions.follow import TurnLog
@@ -179,9 +181,14 @@ from evokai.sessions.threads import (
     ThreadMessage,
     ThreadStore,
 )
+from evokai.shared_pages import policy as shared_pages
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
+from evokai.tools.components.turn import OPEN as OPEN_COMPONENTS
+from evokai.tools.components.turn import SHOW as SHOW_COMPONENT
+from evokai.tools.components.turn import ComponentTools
 from evokai.tools.labels import call_fields, confirm_card, waiting_details
+from evokai.tools.page_form import FORM, OpenForm, PageForm
 
 log = logging.getLogger("evokai.turns")
 
@@ -215,7 +222,12 @@ class TurnInput:
     text: str | None = None
     confirm: dict[str, Any] | None = None
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page (``evokai.tools.page_form``)."""
     mode: Literal["text", "voice"] = "text"
+    pressed: bool = False
+    """The text comes from something pressed (a component, a suggestion), not from the person's own
+    words: it is never read as a spoken yes or no."""
     history: list[HistoryMessage] | None = None
     """External storage: the conversation so far, sent by the application."""
     end_of_speech_at: float | None = None
@@ -309,6 +321,8 @@ class TurnRun:
     stored: asyncio.Future[Any] | None = None
     """The last of the messages being stored while the turn goes on (``TurnEngine._add`` with
     ``later``), each after the one before: awaited before the turn reads its messages again."""
+    tools: list[ToolSpec] = field(default_factory=list)
+    """What the agent could call in this turn (``evokai.sessions.follow_ups``)."""
     grant: approvals.Grant | None = None
     """The approved call this turn runs (``evokai.sessions.approvals``)."""
     holding: bool = False
@@ -322,7 +336,7 @@ class _Cancelled(Exception):
     pass
 
 
-UI_ONLY = frozenset({"ui_navigate", "ui_chart", "ui_diagram"})
+UI_ONLY = frozenset({"ui_navigate", "ui_chart", "ui_diagram", "ui_show"})
 """The client tools that only show something (``client_tools.end_turn_after_ui``)."""
 
 
@@ -389,6 +403,8 @@ class TurnEngine:
             catalog,
             settings,
         )
+        self.models = self.guard.rules = ContentRules(catalog, self.guard)
+        """The models as an application may use them: behind its rules (``content_rules``)."""
         self.now = now or utcnow
         self.knowledge: Any = None
         """Knowledge bases (``evokai.knowledge.service.KnowledgeService``), set by the services."""
@@ -449,6 +465,19 @@ class TurnEngine:
 
         Returns:
             The run to execute.
+        """
+        turn_id = new_id()
+        try:
+            return await self._open(inp, turn_id)
+        except BaseException:
+            self.hub.release(inp.principal.claims.conversation_id, turn_id)
+            raise
+
+    async def _open(self, inp: TurnInput, turn_id: str) -> TurnRun:
+        """``open``, for the turn ``turn_id``.
+
+        Returns:
+            The run to execute.
 
         Raises:
             Unauthorized: The application is gone.
@@ -458,7 +487,8 @@ class TurnEngine:
                 its voice engine are no longer granted.
             Forbidden: A channel's turn for an agent that does not allow that channel.
 
-        An abuse limit of the security policy refuses the turn with 429 (``GuardRefused``).
+        An abuse limit of the security policy refuses the turn with 429 (``GuardRefused``), and so
+        do the limits of a shared page (``evokai.shared_pages``).
         """
         c = inp.principal.claims
         who = inp.principal.who
@@ -471,6 +501,7 @@ class TurnEngine:
         grants, (session, turns_so_far, thread_id) = await together(
             grants_of(self.store, app), self.store.sessions.opening(who, c.conversation_id)
         )
+        grants = await shared_pages.admit(self.store, self.shared, c, grants, inp.principal.address)
         if not grants.channel(inp.channel):
             what = (
                 "Browser sessions are"
@@ -519,7 +550,6 @@ class TurnEngine:
             raise Forbidden(f"This agent is not reached over {inp.channel}.", code="channel")
         plan, replaced_from = await self._rewrite_check(inp, app, who, session, storage)
         attached = await self._attachments(inp, app, grants, agent, session, storage)
-        turn_id = new_id()
         guard = self.guard.turn(
             app,
             agent,
@@ -558,7 +588,7 @@ class TurnEngine:
                 storage_mode=storage,
             )
             thread_id = thread.id
-            channel = await self.hub.get(session.id, persist=keeps_content)
+            channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
             handle = await self.turns.begin(turn_id, session.id, c.subject)
             await self.store.turns.start(who, session.id, inp.mode, turn_id)
         else:
@@ -569,7 +599,9 @@ class TurnEngine:
             # The turn's row, the title and the channel's last event number (first use in this
             # process) together.
             channel, handle, *_ = await together(
-                self.hub.get(sid, persist=keeps_content, last_seq=session.last_seq or 0),
+                self.hub.get(
+                    sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
+                ),
                 self.turns.begin(turn_id, sid, c.subject),
                 self.store.turns.start(who, sid, inp.mode, turn_id),
                 *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
@@ -696,7 +728,7 @@ class TurnEngine:
             inp.files,
             granted=grants.attachments(),
             config=restricted.attachments,
-            models=[self.catalog.get(n, agent.azure_api) for n in chain],
+            models=[self.models.model(app, n, agent.azure_api) for n in chain],
             carried=len(inp.kept_files),
             used_bytes=used,
         )
@@ -709,8 +741,18 @@ class TurnEngine:
         Returns:
             pydantic-ai models, in order.
         """
-        chain = self._candidates(grants.restrict(agent), app, requested, grants)
-        return [self.catalog.get(n, agent.azure_api) for n in chain]
+        chain = self.chain_for(grants.restrict(agent), app, requested, grants)
+        return [self.models.model(app, n, agent.azure_api) for n in chain]
+
+    def chain_for(
+        self, agent: AgentDef, app: m.Application, requested: str | None, grants: Grants
+    ) -> list[str]:
+        """The names of the models a call for this agent may use, best first.
+
+        Returns:
+            Names allowed by the deployment, the application, its data residency and its grants.
+        """
+        return self._candidates(agent, app, requested, grants)
 
     async def _file_blocks(
         self, run: TurnRun, inp: TurnInput, guard: TurnGuard
@@ -1129,6 +1171,10 @@ class TurnEngine:
                 if run.replaced_from is not None:
                     done["replacedFrom"] = run.replaced_from
             done["rewritable"], done["regenerable"] = await self._rewritable(run)
+            if follow_ups.after(run, inp) and await follow_ups.announce(
+                self.shared, run.session.id, run.turn_id, follow_ups.offered(run.tools)
+            ):
+                done["followUps"] = True
             if voice_span["span"] is not None:
                 voice_span["span"].set(segments=said["n"])
                 if said["dropped"]:
@@ -1164,6 +1210,7 @@ class TurnEngine:
                     await self.guard.finished(guard)
                     await self.turns.leave(run.handle)
                 finally:
+                    run.channel.turns.discard(run.turn_id)
                     self.turns.end(run.handle)
                 telemetry.record(
                     "turn_latency", run.timings["totalMs"], mode=inp.mode, status=run.status
@@ -1239,7 +1286,7 @@ class TurnEngine:
         prep["credential"] = after(None, lambda: self._credential(claims))
         prep["skills"] = after("credential", lambda: self._skills(run.app.id, agent, run.grants))
         prep["instructions"] = after("skills", lambda: self._instructions(run.app.id, agent))
-        if run.storage == "evokai" and self.memory is not None:
+        if run.storage == "evokai" and self.memory is not None and not claims.guest:
             prep["memory"] = after(None, lambda: self.memory.state(run.app, run.who))
 
     @staticmethod
@@ -1332,7 +1379,7 @@ class TurnEngine:
         resume: dict[str, Any] | None = None
         """A confirmation being carried out: the pending state, the decision and the wait."""
         shown = [{"role": x.role, "text": x.text, "events": x.events} for x in recent]
-        if inp.mode == "voice" and inp.confirm is None and inp.text:
+        if inp.mode == "voice" and inp.confirm is None and inp.text and not inp.pressed:
             inp = self._spoken(inp, pending, shown, run.rules)
 
         if inp.confirm is not None and (not pending or pending.id != inp.confirm.get("actionId")):
@@ -1511,11 +1558,14 @@ class TurnEngine:
         )
         if resume is not None:
             rs.confirm = {"approve": resume["approve"], "waitedMs": resume["waitedMs"]}
+        if inp.form is not None and agent.client_tools.forms:
+            rs.extra["form"] = OpenForm(inp.form)
         rs.approvals = self._desk(run, inp, rs, emit)
         tools = self._turn_tools(
             run, inp, rs, toolbox, skills, kbs, targets, memory_on, on_demand, preloaded, say
         )
         rs.tools = {t.name: t for t in tools}
+        run.tools = tools
         names = set(rs.tools)
         if agent.show_tool_args:
             # The calls that show a card show their arguments as they are written.
@@ -1544,7 +1594,7 @@ class TurnEngine:
             })
             run.status, run.reason = "failed", "model"
             return
-        rs.models = [(n, self.catalog.get(n, agent.azure_api)) for n in candidates]
+        rs.models = [(n, self.models.model(run.app, n, agent.azure_api)) for n in candidates]
 
         # Automatic retrieval: the knowledge bases are searched with the message before the model
         # answers, as if the agent had called knowledge_search itself.
@@ -1555,6 +1605,15 @@ class TurnEngine:
         # spotlighted as untrusted data (they were written from conversations).
         memory_text = await prep["recall"] if memory_on else None
 
+        parts = ComponentTools(
+            self.store,
+            run,
+            rs,
+            self.now(),
+            uploads=bool(agent.attachments and agent.attachments.enabled)
+            and run.grants.attachments(),
+        )
+        rs.extra["components"] = parts
         prompt = system_prompt(
             agent,
             now=self.now(),
@@ -1573,6 +1632,11 @@ class TurnEngine:
             locale=session_locale(run.app, run.session),
             batches=agent.batch_tool_calls,
         )
+        if parts.instructions:
+            prompt = replace(prompt, stable=f"{prompt.stable}\n\n{parts.instructions}")
+        if form := rs.extra.get("form"):
+            seen = await form.prompt(guard)
+            prompt = replace(prompt, volatile=f"{prompt.volatile}\n\n{seen}".strip())
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
         if self.approvals is not None and guard.ask.sends():
@@ -1603,7 +1667,7 @@ class TurnEngine:
             await guard.learn_history(windowed(messages))
 
         def view(messages: list[Any]) -> list[Any]:
-            model_history = guard.for_model(windowed(messages))
+            model_history = parts.recall(guard.for_model(windowed(messages)))
             if not names:
                 # An agent without tools (after a handoff, say) gets earlier tool calls as text:
                 # providers refuse tool calls in a history sent without tools.
@@ -1860,7 +1924,7 @@ class TurnEngine:
                 name = rs.models[0][0]
             elif not (self._allowed(scope.app, name) and scope.grants.chain([name])):
                 raise caps.CapabilityError(f"model {name} is not allowed to this application")
-            return RecordedModel(self.catalog.get(name, agent.azure_api), name, record)
+            return RecordedModel(self.models.model(scope.app, name, agent.azure_api), name, record)
 
         factories: dict[str, Any] = {
             "code_mode": lambda c: EvokaiCodeMode(
@@ -1955,7 +2019,12 @@ class TurnEngine:
                     trace=rs.trace,
                     settings=self.settings,
                     run_id=rs.run_id,
-                    models=[(candidates[0], self.catalog.get(candidates[0], target.azure_api))],
+                    models=[
+                        (
+                            candidates[0],
+                            self.models.model(scope.app, candidates[0], target.azure_api),
+                        )
+                    ],
                 ),
                 toolset=None,
             )
@@ -2024,7 +2093,7 @@ class TurnEngine:
                 trace=parent.trace,
                 settings=self.settings,
                 run_id=parent.run_id,
-                models=[(n, self.catalog.get(n, target.azure_api)) for n in candidates],
+                models=[(n, self.models.model(scope.app, n, target.azure_api)) for n in candidates],
                 prompt_cache=target.prompt_cache,
                 before_call=parent.before_call,
                 health=self.model_health,
@@ -2556,10 +2625,15 @@ class TurnEngine:
             if rs.attempt is not None and rs.attempt.span is not None:
                 rs.trace.end(rs.attempt.span, status="error", errorType=error_class(e))
             log.debug("turn_model_failed", extra={"turnId": run.turn_id, "error": error_class(e)})
+            by_rule = isinstance(e, ModelRefused)  # no model of the chain may receive this
             emit({
                 "type": "error",
-                "code": "model",
-                "message": message(run.app, "turn.modelUnavailable", session=run.session),
+                "code": e.code if by_rule else "model",
+                "message": message(
+                    run.app,
+                    "turn.modelRule" if by_rule else "turn.modelUnavailable",
+                    session=run.session,
+                ),
             })
             if rs.text or _acted(rs):
                 await self._keep_partial(run, rs.text, splitter, _acted(rs))
@@ -2898,6 +2972,11 @@ class TurnEngine:
                         return ToolResult(
                             True, f"The person is already on {there}: nothing to open."
                         )
+                if name in {OPEN_COMPONENTS, SHOW_COMPONENT}:
+                    r = await rs.extra["components"].run(name, args, cid)
+                    if span is not None:
+                        span.set(outcome="ok" if r.ok else "error", type="client")
+                    return r
                 r = await self._local(
                     name,
                     args,
@@ -2924,6 +3003,9 @@ class TurnEngine:
 
         for t in local_tools(agent, loadable, memory=memory_on):
             if t["name"] in app_names:
+                continue
+            if t["name"] == FORM:
+                out.append(form_tool(rs, wait=inp.client_tools and inp.client_wait))
                 continue
             out.append(
                 ToolSpec(
@@ -3259,6 +3341,8 @@ class TurnEngine:
         async def accept(cid: str, result: Any, error: str | None) -> str:
             name = called.get(cid, "client")
             ok = error is None
+            if ok and name == FORM:
+                await rs.extra["form"].read(result, guard)
             if ok:
                 text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
             else:

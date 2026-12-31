@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pipecat.frames.frames import (
@@ -38,6 +38,7 @@ from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from evokai.audio.speech.replies import is_echo
 from evokai.i18n import message
 from evokai.identity.models import SessionPrincipal
+from evokai.llm.content_rules import ModelRefused
 from evokai.sessions.threads import HistoryMessage
 from evokai.sessions.turns import TurnEngine, TurnInput, TurnRun
 
@@ -60,6 +61,7 @@ class EvokaiAgentProcessor(FrameProcessor):
         is_speech_error: Callable[[ErrorFrame], bool] | None = None,
         app: Any = None,
         speech_tags: bool = False,
+        may_say: Callable[[list[str]], Awaitable[None]] | None = None,
         **kwargs: Any,
     ) -> None:
         """Bind the processor to a session.
@@ -72,6 +74,7 @@ class EvokaiAgentProcessor(FrameProcessor):
             is_speech_error: Whether an upstream error comes from the speech provider.
             app: The application (its locale and messages).
             speech_tags: The TTS performs speech tags (it gets a segment's ``tagged`` form).
+            may_say: Raises ``ModelRefused`` for a sentence the voice must not get.
             **kwargs: Passed to FrameProcessor.
         """
         super().__init__(**kwargs)
@@ -81,6 +84,7 @@ class EvokaiAgentProcessor(FrameProcessor):
         self.external = external
         self.history: list[HistoryMessage] = list(history or [])
         self.speech_tags = speech_tags
+        self.may_say = may_say
         self._is_speech_error = is_speech_error or (lambda _f: False)
         self.speech = True
         self._heard: list[str] = []
@@ -180,10 +184,25 @@ class EvokaiAgentProcessor(FrameProcessor):
             spoken = event.get("spoken") or event["text"]
             self._last_said = f"{event['text']} {spoken}" if spoken != event["text"] else spoken
             said = (event.get("tagged") if self.speech_tags else None) or spoken
-            await self.push_frame(TTSSpeakFrame(said))
+            if await self._may_say([event["text"], said]):
+                await self.push_frame(TTSSpeakFrame(said))
         elif kind == "done" and self.external:
             self.history += [HistoryMessage.model_validate(x) for x in event["messages"]]
         await self._event(event)
+
+    async def _may_say(self, texts: list[str]) -> bool:
+        """Read a sentence, as it is written, with the rules on models: the voice is a service.
+
+        Returns:
+            False when it stays in writing only.
+        """
+        if self.may_say is None:
+            return True
+        try:
+            await self.may_say(texts)
+        except ModelRefused:
+            return False
+        return True
 
     async def _event(self, event: dict[str, Any]) -> None:
         await self.push_frame(RTVIServerMessageFrame(data={"evokai": event}))

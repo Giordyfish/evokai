@@ -3,6 +3,8 @@
  * `{title}` is the assistant's name and `{app}` the application's.
  */
 
+import type { ComponentWords } from './components/words'
+
 export interface Strings {
   /** The launcher. */
   open: string
@@ -100,11 +102,14 @@ export interface Strings {
   toolSkillLoad: string
   toolReadPage: string
   toolShowOnPage: string
+  toolForm: string
   /** Any other tool the application gives no label to: never its raw name. */
   toolGeneric: string
   /** The same step repeated one after another, shown once: `{n}` is how many times. */
   toolRepeated: string
   openSource: string
+  /** The questions to go on with under the last answer, as a group. */
+  followUps: string
   /** Ask cards. */
   /** No longer shown: the free answer is a field of its own, labelled by `writeAnswer`. */
   other: string
@@ -284,6 +289,10 @@ export interface Strings {
   connectCardTitle: string
   connectCardText: string
   connectCardDone: string
+  /** Several cards of an answer side by side, for a screen reader. */
+  cardRow: string
+  /** The texts of the answer's components (`components/words.ts`), changed one by one. */
+  components?: Partial<ComponentWords> | undefined
 }
 
 export const en: Strings = {
@@ -367,9 +376,11 @@ export const en: Strings = {
   toolSkillLoad: 'Reading the instructions',
   toolReadPage: 'Looking at the page',
   toolShowOnPage: 'Showing the place on the page',
+  toolForm: 'Filling in the form',
   toolGeneric: 'Using a tool',
   toolRepeated: '{n} times',
   openSource: 'Open the source: {title}',
+  followUps: 'You could ask',
   other: 'Other…',
   yourAnswer: 'Your answer',
   writeAnswer: 'Or write your own answer',
@@ -511,6 +522,7 @@ export const en: Strings = {
   connectionFailed: 'That did not work. Try again.',
   connectCardTitle: 'Connect {provider}',
   connectCardText: 'To do this, {title} needs access to your {provider} account.',
+  cardRow: '{n} cards, scroll sideways',
   connectCardDone: '{provider} is connected: ask again.',
 }
 
@@ -595,9 +607,11 @@ export const it: Strings = {
   toolSkillLoad: 'Leggo le istruzioni',
   toolReadPage: 'Guardo la pagina',
   toolShowOnPage: 'Mostro il punto sulla pagina',
+  toolForm: 'Compilo il modulo',
   toolGeneric: 'Uso uno strumento',
   toolRepeated: '{n} volte',
   openSource: 'Apri la fonte: {title}',
+  followUps: 'Potresti chiedere',
   other: 'Altro…',
   yourAnswer: 'La tua risposta',
   writeAnswer: 'Oppure scrivi la tua risposta',
@@ -739,6 +753,7 @@ export const it: Strings = {
   connectionFailed: 'Non ha funzionato. Riprova.',
   connectCardTitle: 'Collega {provider}',
   connectCardText: 'Per farlo, {title} ha bisogno di accedere al tuo account {provider}.',
+  cardRow: '{n} schede, scorri di lato',
   connectCardDone: '{provider} è collegato: chiedimelo di nuovo.',
 }
 

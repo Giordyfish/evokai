@@ -236,7 +236,7 @@ export function grouped<T>(rows: T[], groupOf: (r: T) => string): Array<[string,
 /** The settings most people look for; the others of a group are one click away. */
 const FIRST = new Set([
   'model', 'fallbacks', 'max_output_tokens', 'max_tool_calls_per_turn', 'show_reasoning', 'show_tool_args',
-  'client_tools.chart', 'client_tools.ask', 'client_tools.memory', 'client_tools.navigate.enabled',
+  'client_tools.chart', 'client_tools.ask', 'client_tools.memory', 'client_tools.navigate.enabled', 'client_tools.components.enabled',
   'attachments.enabled', 'attachments.max_file_mb', 'code.enabled', 'code.files.enabled', 'knowledge.auto', 'knowledge.top_k',
   'memory.episodes', 'voice.prompt_rule', 'voice.voice_id', 'locale', 'timezone', 'currency', 'conversation_ttl_days', 'audit_ttl_days',
   'memory_mode', 'memory_ttl_days', 'tracing_content', 'redteam_gate', 'eval_on_save', 'cost_alert_thresholds', 'caps', 'speech_redaction',

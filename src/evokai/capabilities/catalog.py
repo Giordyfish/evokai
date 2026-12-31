@@ -308,7 +308,15 @@ ENTRIES: tuple[Entry, ...] = (
         "safety",
         extra="prompt-injection-defender",
     ),
-    _h("artifact_scanner", "ArtifactScanner", "artifact_scanning", "safety"),
+    _h(
+        "artifact_scanner",
+        "ArtifactScanner",
+        "artifact_scanning",
+        "safety",
+        wiring="never built: not a capability by itself but a part for the harness's memory and skill "
+        "folders (Evokai's guard already reads what an agent stores and loads)",
+        inert=True,
+    ),
     _h("detect_loops", "DetectLoops", "detect_loops", "safety"),
     _h("tool_budgets", "ToolBudgets", "tool_budgets", "safety"),
     _h(

@@ -18,12 +18,13 @@ import { Pane, Panes, Part, TopActions, TopInfo } from '../panes'
 import { Menu, type MenuItem, Pick, Tip } from '../pop'
 import { appHref, go, parseRoute, setTitle, useConsole, useLoad } from '../state'
 import { rulesOf, toRow, type RuleRow } from '../askRules'
-import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
+import { blankTool, type ClientTool, type ClientToolRow, fromComponentRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
 import { Btn, DevNote, Field, Icon, Panel, ReadOnly, Seg, StatusTag, Switch, Tag } from '../ui'
 import { AgentSecurity, SecuritySummary } from './AgentSecurity'
 import { type AgentCtx, AgentGroup, anyChanged, choose, DifferenceTags, Differences, effective, FollowSection } from './AgentSettings'
 import { CapabilityRows, capabilityBlocked } from './CapabilityRows'
 import { Loads } from './common'
+import { CustomRows } from './CustomRows'
 import { Environments, TestTag, versionLabel } from './Environments'
 import { Choices } from './SettingControl'
 import { systemUp } from './SettingRow'
@@ -223,9 +224,10 @@ function Editor({ app, data, isNew, side, setSide, place, reload }: { app: Conso
   const [securityText, setSecurityText] = useState(() => policyText(draft.security))
   const [askRows, setAskRows] = useState<RuleRow[]>((draft.ask_rules ?? []).map(toRow))
   const [toolRows, setToolRows] = useState<ClientToolRow[]>(((draft.client_tools?.custom ?? []) as ClientTool[]).map(toolRow))
+  const [partRows, setPartRows] = useState<ClientToolRow[]>(((draft.client_tools?.components?.custom ?? []) as ClientTool[]).map(toolRow))
   /** The text editors as they opened, to tell an unsaved change from what is saved. */
-  const [opened] = useState(() => ({ schemaText, securityText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows) }))
-  const toolIssues = toolProblems(toolRows)
+  const [opened] = useState(() => ({ schemaText, securityText, askRows: JSON.stringify(askRows), toolRows: JSON.stringify(toolRows), partRows: JSON.stringify(partRows) }))
+  const toolIssues = [...toolProblems(toolRows), ...toolProblems(partRows, 'component')]
   /** The tools rules can name (as last listed), and whether each changes data. */
   const ruleTools = data.servers.flatMap((s) =>
     (s.tools ?? []).map((x) => ({ name: `${s.tool_prefix ?? ''}${x.name}`, mutating: !!x.destructive || x.readOnly === false })),
@@ -295,13 +297,15 @@ function Editor({ app, data, isNew, side, setSide, place, reload }: { app: Conso
     schemaText !== opened.schemaText ||
     securityText !== opened.securityText ||
     JSON.stringify(askRows) !== opened.askRows ||
-    JSON.stringify(toolRows) !== opened.toolRows
+    JSON.stringify(toolRows) !== opened.toolRows ||
+    JSON.stringify(partRows) !== opened.partRows
   const discard = () => {
     setDraft(base)
     setSchemaText(opened.schemaText)
     setSecurityText(opened.securityText)
     setAskRows(JSON.parse(opened.askRows) as RuleRow[])
     setToolRows(JSON.parse(opened.toolRows) as ClientToolRow[])
+    setPartRows(JSON.parse(opened.partRows) as ClientToolRow[])
     setProblems(null)
   }
 
@@ -335,12 +339,16 @@ function Editor({ app, data, isNew, side, setSide, place, reload }: { app: Conso
       setProblems(t('ag.badJson'))
       return false
     }
-    if (toolIssues.some((x) => x !== null) || toolRows.length > MAX_TOOLS) {
+    if (toolIssues.some((x) => x !== null) || toolRows.length > MAX_TOOLS || partRows.length > MAX_TOOLS) {
       setProblems(t('ag.customFix'))
       setSec('tools')
       return false
     }
     body = { ...body, client_tools: { ...(body.client_tools ?? {}), custom: toolRows.map(fromRow) } }
+    if (partRows.length || opened.partRows !== '[]') {
+      const parts = body.client_tools as Record<string, unknown>
+      parts.components = { ...((parts.components as object | undefined) ?? {}), custom: partRows.map(fromComponentRow) }
+    }
     if (!body.name || !/^[A-Za-z0-9_-]+$/.test(body.name)) {
       setProblems(t('ag.badName'))
       setSec('ins')
@@ -730,31 +738,15 @@ function Editor({ app, data, isNew, side, setSide, place, reload }: { app: Conso
             <h4>{t('ag.customTools')}</h4>
             <p class="hint">{t('ag.customToolsHint')}</p>
             <DevNote>{t('ag.customToolsDev')}</DevNote>
-            {toolRows.map((r, i) => {
-              const edit = (patch: Partial<ClientToolRow>) => setToolRows(toolRows.map((x, j) => (j === i ? { ...x, ...patch } : x)))
-              const issue = toolIssues[i]
-              return (
-                <div key={i} class="opt" style="display:block">
-                  <Field label={t('ag.customNameLabel')}>
-                    <input class="in mono" value={r.name} onInput={(e) => edit({ name: e.currentTarget.value })} />
-                  </Field>
-                  <Field label={t('ag.customDescriptionLabel')}>
-                    <textarea class="in" value={r.description} onInput={(e) => edit({ description: e.currentTarget.value })} />
-                  </Field>
-                  <Field label={t('ag.customParameters')}>
-                    <textarea class="in mono" spellcheck={false} style="min-height:120px" value={r.parameters} onInput={(e) => edit({ parameters: e.currentTarget.value })} />
-                  </Field>
-                  {row(t('ag.customWait'), t('ag.customWaitHint'), <Switch on={r.wait} aria={t('ag.customWait')} onChange={(v) => edit({ wait: v })} />)}
-                  {issue ? <p class="hint bad">{t(issue)}</p> : null}
-                  <Btn onClick={() => setToolRows(toolRows.filter((_, j) => j !== i))}>{t('ag.customRemove')}</Btn>
-                </div>
-              )
-            })}
-            {toolRows.length >= MAX_TOOLS ? (
-              <p class="hint">{t('ag.customTooMany')}</p>
-            ) : (
-              <Btn onClick={() => setToolRows([...toolRows, blankTool()])}>{t('ag.customAdd')}</Btn>
-            )}
+            <CustomRows kind="tool" rows={toolRows} onChange={setToolRows} row={row} />
+            {effective(ctx, 'client_tools.components.enabled') === true ? (
+              <>
+                <h4>{t('cmp.own')}</h4>
+                <p class="hint">{t('cmp.ownHint')}</p>
+                <DevNote>{t('cmp.ownDev')}</DevNote>
+                <CustomRows kind="component" rows={partRows} onChange={setPartRows} row={row} />
+              </>
+            ) : null}
           </Panel>
         ) : (
           <Panel title={t('ag.clientTools')}>

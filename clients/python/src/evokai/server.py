@@ -218,6 +218,7 @@ class EvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
         environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token for the browser (it creates the conversation).
@@ -247,6 +248,7 @@ class EvokaiServer:
             locale: The session's language, a BCP 47 tag with a shipped pack (``it-IT``).
             client_tools: Custom client tools of this session (``docs/client-tools.md``), granted
                 by ``client:session``; on a continued conversation a list replaces the earlier one.
+            developer: The chat may show its developer panel to this person.
             environment: ``test`` to answer with the version the agent has in test (default
                 ``production``, or the conversation's own).
 
@@ -275,6 +277,7 @@ class EvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
                 "environment": environment,
             },
         )
@@ -977,6 +980,7 @@ class AsyncEvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        developer: bool | None = None,
         environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token; see :meth:`EvokaiServer.mint_session_token`.
@@ -1005,6 +1009,7 @@ class AsyncEvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "developer": developer,
                 "environment": environment,
             },
         )

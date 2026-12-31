@@ -154,6 +154,9 @@ class TokenRequest(BaseModel):
     engines use it; speech rules and messages use the shipped pack of its language, else the
     application's. Omitted = the application's locale, or the conversation's earlier choice;
     ``""`` = back to the application's locale."""
+    developer: bool = False
+    """This session may show the chat's developer panel (``<evokai-chat developer>``), for the
+    people who integrate it. It shows only what their browser receives anyway."""
     environment: Environment | None = None
     """``test``: the session answers with the version the agent has in test (production's when it
     has none), and what it does is left out of production figures (``docs/environments.md``).
@@ -170,8 +173,27 @@ class TokenRequest(BaseModel):
 async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     """Mint a short-lived session token for the browser.
 
+    What it refuses, and why: ``mint_session``.
+
     Returns:
         token, expiresAt, conversationId.
+    """
+    return await mint_session(body, svc, app)
+
+
+async def mint_session(
+    body: TokenRequest, svc: Services, app: AppPrincipal, extra: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Mint a session token (``mint``), with claims only Evokai itself may sign.
+
+    Args:
+        body: What the token grants.
+        svc: The services.
+        app: The application it belongs to.
+        extra: More claims: a shared page's (``evokai.shared_pages``).
+
+    Returns:
+        token, expiresAt, conversationId and what the session starts from.
 
     Raises:
         NotFound: Unknown agent, conversation or application.
@@ -288,6 +310,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         "tags": body.tags,
         "ven": engine,
         "stm": mode,
+        **(extra or {}),
     }
     if environment != PRODUCTION:
         claims["env"] = environment
@@ -303,6 +326,8 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         claims["sps"] = body.speech.stt
     if body.forwardCredential:
         claims["crd"] = True
+    if body.developer:
+        claims["dev"] = True
     known = svc.approvals.identities
     # A console session (the playground) is its signed-in person's, whatever subject they test as.
     own = (await console_ids(svc, app))[1]

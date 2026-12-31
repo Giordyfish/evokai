@@ -19,10 +19,10 @@ Mapping (see ``docs/ag-ui.md``):
   ``responseSchema {answer}``; the client resumes with ``resume: [{interruptId, status, payload}]``.
   A ``CUSTOM`` event (``evokai.confirm``, ``evokai.ask``) carries the same payload for frontends
   that render human-in-the-loop with their own components;
-- ``chart``, ``diagram``, ``navigate``, ``say``, ``speech``, ``citation`` (a knowledge base passage
-  the answer cites), ``reasoning`` (``show_reasoning``), ``approval`` (a call that waits for a
-  manager; resuming with its ``approvalId`` as ``interruptId`` runs it once approved) →
-  ``CUSTOM`` (``evokai.<type>``); a
+- ``chart``, ``diagram``, ``component``, ``navigate``, ``say``, ``speech``, ``citation`` (a
+  knowledge base passage the answer cites), ``reasoning`` (``show_reasoning``), ``approval`` (a
+  call that waits for a manager; resuming with its ``approvalId`` as ``interruptId`` runs it once
+  approved) → ``CUSTOM`` (``evokai.<type>``); a
   ``tool`` event about a call that has not run (``args``, ``waiting``, ``skipped``) is not sent;
 - ``usage`` → ``CUSTOM evokai.usage`` and a ``STATE_DELTA`` of ``/evokai/usage`` (shares of the
   caps, never amounts); the run starts with a ``STATE_SNAPSHOT`` of ``{evokai: {conversationId,
@@ -49,6 +49,7 @@ from evokai.identity.models import SessionPrincipal
 from evokai.services import Services
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
+from evokai.tools.page_form import FORM, PageForm
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 Svc = Annotated[Services, Depends(services)]
@@ -65,6 +66,7 @@ UNRUN = frozenset({"args", "waiting", "skipped"})
 CUSTOM_EVENTS = (
     "chart",
     "diagram",
+    "component",
     "file",
     "navigate",
     "say",
@@ -137,6 +139,25 @@ def _evokai_props(body: RunAgentInput) -> dict[str, Any]:
     return ev if isinstance(ev, dict) else {}
 
 
+def _form(body: RunAgentInput) -> PageForm | None:
+    """The page's form in the frontend's state (``state.evokai.form``).
+
+    Returns:
+        It, or None.
+
+    Raises:
+        BadRequest: Not a form (``bad_request``).
+    """
+    ours = body.state.get("evokai") if isinstance(body.state, dict) else None
+    form = ours.get("form") if isinstance(ours, dict) else None
+    if not form:
+        return None
+    try:
+        return PageForm.model_validate(form)
+    except ValidationError as e:
+        raise BadRequest("Invalid state.evokai.form.", code="bad_request") from e
+
+
 def turn_input(body: RunAgentInput, principal: SessionPrincipal) -> TurnInput:
     """The Evokai turn of an AG-UI run.
 
@@ -188,6 +209,7 @@ def turn_input(body: RunAgentInput, principal: SessionPrincipal) -> TurnInput:
         page=page,
         mode="text",
         history=history[-MAX_HISTORY_MESSAGES:],
+        form=_form(body),
         client_tools=False,  # AG-UI has no client_tool event (its client-defined tools are unused)
     )
 
@@ -195,13 +217,15 @@ def turn_input(body: RunAgentInput, principal: SessionPrincipal) -> TurnInput:
 class Translator:
     """Evokai events of one turn → AG-UI events."""
 
-    def __init__(self, thread_id: str, run_id: str) -> None:
+    def __init__(self, thread_id: str, run_id: str, form: PageForm | None = None) -> None:
         """Start a run.
 
         Args:
             thread_id: The client's thread.
             run_id: The client's run.
+            form: The page's form, from the frontend's state, when the agent may fill it in.
         """
+        self.form = form
         self.thread_id, self.run_id = thread_id, run_id
         self.turn_id = ""
         self.text_id: str | None = None
@@ -220,13 +244,19 @@ class Translator:
             RUN_STARTED and the state snapshot.
         """
         self.turn_id = turn_id
+        ours: dict[str, Any] = {
+            "conversationId": conversation_id,
+            "agent": agent,
+            "turnId": turn_id,
+        }
+        if self.form is not None:
+            # A snapshot replaces the frontend's state: the form it shares stays in it.
+            ours["form"] = self.form.model_dump(exclude_unset=True)
         return [
             {"type": "RUN_STARTED", "threadId": self.thread_id, "runId": self.run_id},
             {
                 "type": "STATE_SNAPSHOT",
-                "snapshot": {
-                    "evokai": {"conversationId": conversation_id, "agent": agent, "turnId": turn_id}
-                },
+                "snapshot": {"evokai": ours},
             },
         ]
 
@@ -291,6 +321,17 @@ class Translator:
                     "toolCallId": call_id,
                     "content": json.dumps({"status": e.get("status")}),
                     "role": "tool",
+                }
+            ]
+        if kind == "client_tool" and e.get("name") == FORM and self.form is not None:
+            at = {f.name: i for i, f in enumerate(self.form.fields)}
+            return [
+                {
+                    "type": "STATE_DELTA",
+                    "delta": [
+                        {"op": "add", "path": f"/evokai/form/fields/{at[k]}/value", "value": v}
+                        for k, v in e["args"]["values"].items()
+                    ],
                 }
             ]
         if kind == "confirm":
@@ -367,6 +408,7 @@ class Translator:
                     "reason": e.get("reason"),
                     "conversationId": e.get("conversationId"),
                     **({"messages": e["messages"]} if e.get("messages") is not None else {}),
+                    **({"followUps": True} if e.get("followUps") else {}),
                 },
             }
             if self.interrupts and e.get("reason") in {"confirm", "ask"}:
@@ -407,7 +449,8 @@ async def agui(body: RunAgentInput, svc: Svc, s: Sess) -> StreamingResponse:
 
     stop_listening = run.channel.listen(on_event)
     task = asyncio.create_task(svc.engine.execute(run, inp))
-    tr = Translator(body.threadId, body.runId)
+    forms = run.agent.client_tools.forms
+    tr = Translator(body.threadId, body.runId, inp.form if forms else None)
 
     async def stream() -> AsyncIterator[str]:
         try:

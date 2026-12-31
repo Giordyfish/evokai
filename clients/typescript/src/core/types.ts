@@ -232,6 +232,23 @@ export type ToolStatus = 'start' | 'done' | 'error' | 'args' | 'waiting' | 'skip
 export interface ReasoningEvent extends EventMeta { type: 'reasoning'; delta: string }
 export interface ChartEvent extends EventMeta { type: 'chart'; chart: Chart }
 export interface DiagramEvent extends EventMeta { type: 'diagram'; diagram: Diagram }
+/**
+ * A part of the answer made of data (`docs/components.md`): a table, a form, a calendar. `props` were checked by the
+ * service against the component's schema and hold what it computed (totals, changes); a component inside another is
+ * `{component, props}` in its `children`. `text` says the same in words: show it when you do not draw `component`.
+ */
+export interface ComponentEvent extends EventMeta {
+  type: 'component'
+  id: string
+  component: string
+  props: Record<string, unknown>
+  text: string
+  /**
+   * The addresses in `props` that a page may load by itself (a picture, a film): of the application's own domains. Any
+   * other address waits for the person's press, whoever draws the component: loading it can carry data out.
+   */
+  load?: string[]
+}
 /** The agent gives the person a file it made (`MadeFile`): show it with a download button. Kept in history like `chart`. */
 export interface FileEvent extends EventMeta { type: 'file'; file: MadeFile }
 export interface AskEvent extends EventMeta {
@@ -261,6 +278,8 @@ export interface ToolPart {
   args?: Record<string, unknown>
   result?: unknown
   error?: string
+  /** `component_<name>`: the addresses in `result` the page may load by itself (`ComponentEvent.load`). */
+  load?: string[]
 }
 export interface ClientToolEvent extends EventMeta {
   type: 'client_tool'
@@ -366,6 +385,8 @@ export interface DoneEvent extends EventMeta {
   rewritable?: boolean
   /** Whether the conversation's last answer can still be regenerated (`EvokaiSession.regenerate`). */
   regenerable?: boolean
+  /** Up to three questions to go on with can be asked for (`EvokaiSession.followUps`; an agent with `follow_ups`). */
+  followUps?: boolean
   /** The answer is being compared with what was read: `EvokaiSession` fetches the outcome (`source_check`). */
   sourceCheck?: 'pending'
 }
@@ -434,7 +455,7 @@ export type ConnectionProvider = 'microsoft365' | 'google' | 'github' | 'linear'
 export interface ConnectEvent extends EventMeta { type: 'connect'; provider: ConnectionProvider; title: string; server: string }
 
 export type EvokaiEvent =
-  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
+  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | ComponentEvent | FileEvent | AskEvent | NavigateEvent
   | ConfirmEvent | ConfirmedEvent | ApprovalEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
   | ConnectEvent | RewrittenEvent | ClientToolEvent | SourceCheckEvent
 
@@ -533,6 +554,8 @@ export interface SessionInfo {
   speech?: SpeechChoice | null
   /** What the person may attach to a message (`docs/attachments.md`); null when nothing. */
   attachments?: AttachmentOffer | null
+  /** The token allows the chat's developer panel (`developer` at token mint). */
+  developer?: boolean
 }
 
 /** The server speech engines of a session (`speech` at token mint). */
@@ -1681,7 +1704,7 @@ export type GrantKind =
   | 'workflow' | 'code' | 'connection' | 'capability' | 'module' | 'openai' | 'builtin' | 'attachments'
 export type ModelGrant = 'any' | 'fallback' | 'off'
 export type GrantValue = boolean | ModelGrant
-export type ClientToolName = 'navigate' | 'chart' | 'diagram' | 'ask' | 'confirm' | 'memory'
+export type ClientToolName = 'navigate' | 'chart' | 'diagram' | 'components' | 'ask' | 'confirm' | 'memory'
 
 /** One item an application could be granted, resolved: its default, its override (null = follows the default), its value. */
 export interface GrantItem {
@@ -2399,6 +2422,38 @@ export interface ModelRules {
   models: Record<string, Record<string, 'not_allowed' | 'protection' | 'connection' | 'format' | null>>
   /** What a rule can look for. */
   data: string[]
+}
+/** A rule on models of an application (`/v1/admin/model-rules`): which models may receive what a request holds. */
+export interface AppModelRule {
+  name: string
+  on: boolean
+  when: {
+    /** What the request holds: `personal`, `secrets`, `unread` or one type of personal data. */
+    data: string[]
+    /** The models it is about to go to (`bedrock:*`). */
+    models: string[]
+    over_chars: number | null
+  }
+  then: 'only' | 'refuse' | 'pass'
+  /** For `only`: `provider:model`, or the id of a service (`tts:elevenlabs`), with `*`. */
+  to: string[]
+}
+export interface AppModelRules {
+  items: AppModelRule[]
+  /** False: one was written by a newer version, and every request to a model is refused. */
+  readable: boolean
+  /** What a rule can look for. */
+  data: string[]
+}
+/** What would happen to a text on its way to a model (`POST /v1/admin/model-rules/try`). */
+export interface AppModelRuleTrial {
+  outcome: 'passes' | 'refused'
+  /** It runs inside Evokai: the rules are not read. */
+  here: boolean
+  rule: string | null
+  then: AppModelRule['then'] | null
+  found: Record<string, number>
+  steps: Array<{ name: string; fits: boolean; missed: string }>
 }
 /** What would happen to a request (`POST .../model-rules/try`). */
 export interface ModelRuleTrial {

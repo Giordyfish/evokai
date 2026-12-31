@@ -126,6 +126,24 @@ def test_chat_body_carries_page_mode_history_and_end_of_speech(router: respx.Moc
     }
 
 
+def test_chat_carries_the_form_of_the_page(router: respx.MockRouter) -> None:
+    response, _ = sse_response(TURN)
+    route = router.post("/v1/session/chat").mock(return_value=response)
+    form = {"id": "visit", "fields": [{"name": "company", "value": "Miralago"}]}
+    with _sync() as s:
+        s.chat("Fill it in", form=form).until_done()
+    sent = sent_json(route)
+    assert sent["form"] == form and "pressed" not in sent
+
+
+def test_a_pressed_message_says_so(router: respx.MockRouter) -> None:
+    response, _ = sse_response(TURN)
+    route = router.post("/v1/session/chat").mock(return_value=response)
+    with _sync() as s:
+        s.chat("Yes", mode="voice", pressed=True).until_done()
+    assert sent_json(route)["pressed"] is True
+
+
 def test_multi_line_data_and_event_name_without_type(router: respx.MockRouter) -> None:
     raw = (
         'event: text\ndata: {"delta": "a",\ndata:  "turnId": "t1", "seq": 1}\n\n'

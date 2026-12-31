@@ -9,6 +9,7 @@ from evokai import (
     AskEvent,
     ChartEvent,
     ClientToolEvent,
+    ComponentEvent,
     ConfirmedEvent,
     ConfirmEvent,
     ConfirmField,
@@ -84,6 +85,11 @@ CASES: list[tuple[dict[str, Any], type, dict[str, Any]]] = [
         {"type": "diagram", "diagram": {"kind": "steps", "title": "S", "steps": []}},
         DiagramEvent,
         {"diagram": {"kind": "steps", "title": "S", "steps": []}},
+    ),
+    (
+        {"type": "component", "id": "cmp_1", "component": "goal", "props": {"value": 3}},
+        ComponentEvent,
+        {"id": "cmp_1", "component": "goal", "props": {"value": 3}, "text": ""},
     ),
     (
         {

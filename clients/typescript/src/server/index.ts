@@ -11,6 +11,9 @@ import {
   type RequestOptions,
 } from '../core/http'
 import type {
+  AppModelRule,
+  AppModelRules,
+  AppModelRuleTrial,
   ActivityItem,
   AgentDef,
   AgentItem,
@@ -421,6 +424,14 @@ export class EvokaiServer {
       /** Rename a key (its label) or change its description; its secret stays. */
       patch: (keyId: string, body: ResourcePatch): Promise<Renamed> =>
         this.adminCall<Renamed>(`/keys/${enc(keyId)}`, { method: 'PATCH', body }),
+    },
+    /** Rules on models: which models may receive what a request holds. `put` replaces them, from the next turn. */
+    modelRules: {
+      get: (): Promise<AppModelRules> => this.adminCall<AppModelRules>('/model-rules'),
+      put: (items: AppModelRule[]): Promise<AppModelRules> => this.adminCall<AppModelRules>('/model-rules', { method: 'PUT', body: { items } }),
+      /** Read a text with the saved rules, or with some not saved yet: it goes nowhere. */
+      try: (body: { text: string; model: string; unread?: boolean; items?: AppModelRule[] }): Promise<AppModelRuleTrial> =>
+        this.adminCall<AppModelRuleTrial>('/model-rules/try', { method: 'POST', body }),
     },
     /**
      * Ask rules: tool calls that wait for the person's confirmation (they only add confirmations). `put` replaces the

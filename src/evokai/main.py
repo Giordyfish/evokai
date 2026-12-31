@@ -33,6 +33,7 @@ from evokai.api import (
     compliance_routes,
     connection_routes,
     console_routes,
+    content_rules_routes,
     cost_routes,
     data_door_routes,
     directory_routes,
@@ -65,13 +66,14 @@ from evokai.api import (
     server_routes,
     session_routes,
     settings_routes,
+    shared_page_routes,
     sso_routes,
     trace_routes,
     worker_routes,
     workflow_examples,
     workflow_routes,
 )
-from evokai.api.console_static import mount_console
+from evokai.api.console_static import mount_console, mount_shared_page
 from evokai.api.hardening import Hardening, origin_cache
 from evokai.core import modules
 from evokai.core.config import Settings, get_settings
@@ -406,6 +408,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         assistant_routes.console,
         grants_routes.router,
         ask_routes.router,
+        content_rules_routes.router,
         capability_routes.router,
         worker_routes.router,
         run_routes.router,
@@ -425,6 +428,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         connection_routes.router,
         channel_routes.public,
         channel_routes.admin,
+        shared_page_routes.public,
+        shared_page_routes.admin,
         person_routes.router,
     ):
         root.include_router(r, dependencies=apps)
@@ -486,6 +491,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.router.routes.extend(app.state.data_door.routes())
     if settings.admin_ui_enabled:
         mount_console(app, settings)
+    mount_shared_page(app, settings)
     setup_telemetry(
         app,
         enabled=settings.otel_enabled,

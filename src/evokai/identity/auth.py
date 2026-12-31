@@ -11,6 +11,7 @@ from evokai.core.errors import Forbidden, Unauthorized
 from evokai.core.security import (
     GATEWAY_KIND,
     Keyring,
+    SessionClaims,
     parse_gateway_key,
     parse_key,
     secret_matches,
@@ -21,6 +22,7 @@ from evokai.db.repositories import APPLICATION, GATEWAY, Store
 from evokai.environments import enter
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
 from evokai.privacy import revoked_at, subject_key
+from evokai.shared_pages import policy as shared_pages
 
 EPOCH_KEY = "auth:epoch"
 """A counter every instance reads: it moves when a key is revoked or a console user changes, and
@@ -61,6 +63,7 @@ class Authenticator:
         self._keys: TtlCache[str, AppPrincipal] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._alive: TtlCache[str, bool] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._gateway_keys: TtlCache[str, GatewayPerson] = TtlCache(max_items=2_000, ttl_seconds=30)
+        self._pages: TtlCache[str, tuple[str, bool]] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._revoked: TtlCache[str, float] = TtlCache(max_items=10_000, ttl_seconds=5)
         self.announce: Callable[[], None] | None = None
         """Tells the other instances at once that a key or a user changed."""
@@ -81,6 +84,7 @@ class Authenticator:
             self._keys.clear()
             self._alive.clear()
             self._gateway_keys.clear()
+            self._pages.clear()
 
     async def _bump(self) -> None:
         """Tell every instance to re-read keys and users: at once, or at its next check."""
@@ -94,6 +98,7 @@ class Authenticator:
         self._keys.clear()
         self._alive.clear()
         self._gateway_keys.clear()
+        self._pages.clear()
 
     async def application(self, presented: str, *, admin: bool = False) -> AppPrincipal:
         """Authenticate an application key.
@@ -181,6 +186,14 @@ class Authenticator:
             self._revoked.set(key, hit)
         return max(hit, float(shared or 0))
 
+    async def revoked(self, application_id: str, subject: str, issued_at: float) -> bool:
+        """Whether what a subject was given at a moment ended with their sessions.
+
+        Returns:
+            True when their sessions were revoked at that moment or later.
+        """
+        return issued_at <= await self._revoked_at(application_id, subject)
+
     async def user_active(self, user_id: str) -> bool:
         """Whether a single sign-on console user may be in the console (cached briefly).
 
@@ -198,6 +211,30 @@ class Authenticator:
             )
             self._alive.set(f"user:{user_id}", hit)
         return hit
+
+    async def _page_open(self, claims: SessionClaims) -> bool:
+        """Whether the shared page a session came from still lets it in (cached briefly).
+
+        Returns:
+            True while its link is valid, and for a visitor while it asks for no sign-in; False
+            for a subject who is not of this page.
+        """
+        if not shared_pages.owns(claims):
+            return False
+        await self._sync()
+        page_id = claims.page or ""
+        hit = self._pages.get(page_id)
+        if hit is None:
+            page = await self.store.shared_pages.live(page_id)
+            hit = (page.application_id, page.sign_in) if page is not None else ("", True)
+            self._pages.set(page_id, hit)
+        application_id, sign_in = hit
+        return application_id == claims.application_id and not (sign_in and claims.guest)
+
+    async def forget_pages(self) -> None:
+        """A shared page changed: every instance reads it again before its next request."""
+        self._pages.clear()
+        await self._bump()
 
     async def left(self, email: str) -> bool:
         """Whether the company's directory deactivated who has this e-mail (cached briefly).
@@ -277,8 +314,10 @@ class Authenticator:
             raise Unauthorized("Application not active.", code="application")
         if claims.console_user and not await self.user_active(claims.console_user):
             raise Unauthorized("Session revoked.", code="token")
-        if claims.issued_at <= await self._revoked_at(claims.application_id, claims.subject):
+        if await self.revoked(claims.application_id, claims.subject, claims.issued_at):
             raise Unauthorized("Session revoked.", code="token")
+        if claims.page and not await self._page_open(claims):
+            raise Unauthorized("This page is no longer shared.", code="page")
         enter(claims.environment)
         return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
 

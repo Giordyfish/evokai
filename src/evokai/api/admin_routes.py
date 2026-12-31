@@ -830,6 +830,8 @@ async def save_agent(
     if inherited and (wrong := model_problems(svc, app, grants, applies)):
         raise InheritedNotAllowed([f"{name}: {p}" for p in wrong])
     named = (*(() if inherited else (body.model, *body.fallbacks)), *body.models)
+    if body.follow_ups.model:
+        named = (*named, body.follow_ups.model)
     for model in named:
         if not svc.catalog.allowed(model):
             raise BadRequest(f"Model not allowed: {model}", code="model")

@@ -28,6 +28,7 @@ from evokai.db import models as m
 from evokai.identity import console, made_keys, provisioning, sso
 from evokai.identity.models import AppPrincipal
 from evokai.services import Services
+from evokai.shared_pages import visitors
 
 router = APIRouter(tags=["console"])
 Svc = Annotated[Services, Depends(services)]
@@ -89,7 +90,12 @@ async def sso_start(request: Request, svc: Svc) -> RedirectResponse:
 
 
 async def begin(
-    request: Request, svc: Services, cfg: sso.SsoConfig, *, door: str | None = None
+    request: Request,
+    svc: Services,
+    cfg: sso.SsoConfig,
+    *,
+    door: str | None = None,
+    page: str | None = None,
 ) -> RedirectResponse:
     """Start a sign-in with the provider.
 
@@ -99,6 +105,8 @@ async def begin(
         cfg: The provider.
         door: For a gateway's person signing in to the data door: the page they were going to. The
             sign-in then ends there (``data_door.pages``), and never opens the console.
+        page: For a visitor of a shared page: the secret of its link. The sign-in then ends on
+            that page (``api.shared_page_routes``), and never opens the console.
 
     Returns:
         A redirect to the provider, with the flow in a short encrypted cookie.
@@ -117,6 +125,8 @@ async def begin(
     flow = {"s": state, "n": nonce, "v": verifier, "r": redirect_uri, "t": int(time.time())}
     if door is not None:
         flow["d"] = door
+    if page is not None:
+        flow["p"] = page
     response = RedirectResponse(url, status_code=302)
     response.set_cookie(
         FLOW_COOKIE,
@@ -150,6 +160,7 @@ async def sso_callback(
     raw = request.cookies.get(FLOW_COOKIE)
     flow = json.loads(svc.keyring.decrypt(raw) or "{}") if raw else {}
     door = flow.get("d")  # a gateway's person, on their way to the data door
+    page = flow.get("p")  # a visitor of a shared page
     try:
         if error:
             raise sso.SsoError("provider", error[:80])
@@ -165,6 +176,10 @@ async def sso_callback(
         if door is not None:
             pages = request.app.state.data_door.pages
             response = await pages.returned(request, cfg, claims, str(door))
+            response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
+            return response
+        if page is not None:
+            response = await visitors.returned(request, svc, cfg, claims, str(page))
             response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
             return response
         who = sso.identity(cfg, claims)
@@ -184,9 +199,13 @@ async def sso_callback(
     except sso.SsoError as e:
         log.warning("sso_refused", extra={"code": e.code, "detail": e.detail})
         action = "console.login_failed" if door is None else "data.login_failed"
+        if page is not None:
+            action = "page.login_failed"
         await audit.record(request, None, action, target=f"sso:{e.code}")
         response = (
-            _to_console(svc, e.code)
+            visitors.back(svc, str(page), e.code)
+            if page is not None
+            else _to_console(svc, e.code)
             if door is None
             else request.app.state.data_door.pages.failed(e.code, str(door))
         )

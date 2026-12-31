@@ -192,8 +192,8 @@ socket, leave the updater out: the notice works without it.
 tell the updater which it is:
 
 ```bash
-docker pull ghcr.io/giordyfish/evokai:0.23.0-voice
-docker tag ghcr.io/giordyfish/evokai:0.23.0-voice ghcr.io/giordyfish/evokai:installed
+docker pull ghcr.io/giordyfish/evokai:0.24.0-voice
+docker tag ghcr.io/giordyfish/evokai:0.24.0-voice ghcr.io/giordyfish/evokai:installed
 # in .env
 EVOKAI_IMAGE=ghcr.io/giordyfish/evokai:installed
 EVOKAI_UPDATER_FLAVOUR=voice

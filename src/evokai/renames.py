@@ -441,6 +441,7 @@ async def rename_agent(svc: Any, application_id: str, ref: str, name: str, by: s
             (m.Improvement, m.Improvement.agent_name, "proposed improvements", ()),
             (m.AgentEnvironment, m.AgentEnvironment.agent_name, "environments", ()),
             (m.ChannelRecord, m.ChannelRecord.agent, "channels", ()),
+            (m.SharedPage, m.SharedPage.agent, "shared pages", ()),
         ):
             q = sa.update(table).where(
                 table.application_id == application_id, column == old, *extra

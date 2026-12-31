@@ -120,6 +120,13 @@ When the window scrolls, its scrollbar stays at the window's edge, past the chat
 The person changes it from the header menu, and this browser remembers the choice (with `storage-key`);
 `layout-switch="off"` takes it out of the menu and keeps yours.
 
+**The chat as a page.** `layout="page"` makes the panel fill the element's own box, always open, without the launcher, the
+close button and the menu of shapes: give the element a height.
+
+```html
+<evokai-chat layout="page" style="height: 100dvh" base-url="/agent" token-url="/api/agent/token" title="Ada"></evokai-chat>
+```
+
 ## The page under the chat
 
 **Point at a place.** `chat.highlight('#invoice-1042')` (a selector or an element, and an optional label) brings it into
@@ -132,6 +139,11 @@ title and the visible text of `page-selector`) and `show_on_page` (`text`: a tex
 or `scroll`: `up`, `down`, `top`, `bottom`). Declare them on the agent as
 [client tools](https://giordyfish.github.io/evokai/client-tools/#the-page-tools); a handler of yours with the same name
 in `tools` wins.
+
+**Fill in a form together.** With `form-selector="#visit"` (or the property `form`) an agent with `client_tools.forms`
+reads the form the person has open and writes values in it; what the person is typing, or has changed since, stays
+theirs, and only they submit it. Filled fields have `data-evokai-filled` until the person changes them. See
+[A form filled together](https://giordyfish.github.io/evokai/client-tools/#a-form-filled-together).
 
 **Ask about a text.** With `ask-selection`, selecting text inside `page-selector` shows a button: the text goes into the
 message box as a quote, over the question. It is sent as a Markdown quote at the start of the message, and drawn as a
@@ -217,6 +229,8 @@ import { EvokaiChat } from '@evokai/evokai-ui/react'
 | `greeting` | from the texts | The line over an empty conversation |
 | `ask-selection` | | A question can be asked about the text selected on the page |
 | `page-tools` | | The component answers `read_page` and `show_on_page` ([the page under the chat](#the-page-under-the-chat)) |
+| `developer` | | The [developer panel](#the-developer-panel), when the session token allows it too |
+| `form-selector` | | The `<form>` of the page the agent helps fill in ([the page under the chat](#the-page-under-the-chat)) |
 | `shortcut` | `j` | Ctrl/⌘ + this key toggles the panel; `none` |
 | `storage-key` | `evokai` | Remembers the open conversation (and the «Interrupt by speaking» choice, the shape and the width of the panel) in this browser; empty: nothing |
 | `page-context` | on | `off`: no page text is sent with messages |
@@ -228,7 +242,25 @@ Properties: `getToken(ctx)`, `session` (an `EvokaiSession` of yours), `listConve
 (how chart values are written: plain numbers by default, `pct` with a percent sign, `ms` as a duration (850 ms, 4.3 s); units such as `eur` are your
 application's business figures, never Evokai's costs), `voiceOptions` (microphone sound, rate, barge-in), `skin`
 (your CSS inside the component), `icons` (replaced icons), `tools` (your [client tools](#your-client-tools-and-tool-cards))
-`toolRenderers` (your own tool cards) and `fetcher`.
+`toolRenderers` (your own tool cards), `form` (the page's form, a `<form>` or a `PageForm`) and `fetcher`.
+
+### The developer panel
+
+For who integrates the chat: what arrives and what is sent, in the chat itself. It needs both the attribute on the page
+(`<evokai-chat developer>`, React: `developer`) and a session token minted with `developer: true`, so it never shows to
+the people your backend does not choose:
+
+```ts
+await evokai.mint({ subject: user.id, agent: 'assistant', developer: user.isDeveloper })
+```
+
+A bar over the message box opens five views: **Events** (every event of the session, with its time), **Tools** (your
+client tools with their arguments and results, the service's with name and status), **Sent** (the last message as it left,
+with the page and the form), **Errors** and **Times** (first event, first text, end, for each message). «Copy all» puts
+everything in the clipboard, for a report. It holds only what the browser receives or sends anyway: no prompt, no tool
+output of the service, never the session token. It is kept in the page's memory (the last 300 events) and its code is
+downloaded only when it may show. To build your own, `session.on('*')` has the events and `session.onRequest(fn)` the
+body of each message.
 
 ### Your client tools and tool cards
 
@@ -273,6 +305,21 @@ call `preventDefault()` and route it yourself in a single-page application), `ev
 
 `<evokai-voice>` takes the same configuration, or `for="<id of an evokai-chat>"` to continue that panel's
 conversation. `start()` (from a click: the microphone needs a user gesture) opens the stage; `stop()` closes it.
+
+## Interface components
+
+An agent with [interface components](https://giordyfish.github.io/evokai/components/) on answers with forms, tables,
+calendars, orders and the rest of the fifty; the panel draws them with your theme. The code of a group is downloaded when
+one of its components first appears. To have them all in the first download, or in a single file:
+
+```js
+import '@evokai/evokai-ui'
+import '@evokai/evokai-ui/components'
+```
+
+`toolRenderers` replaces one (`component_map`), or draws one of your own. Parts: `component` and `component-<name>`,
+`component-row` (several cards side by side), `component-text` (what could not be drawn, in words). Their texts are
+`strings.components` (see `ComponentWords`).
 
 ## Citations
 
@@ -355,7 +402,7 @@ evokai-chat, evokai-voice {
 ```
 
 Colours: `surface`, `muted`, `text`, `subtle`, `border`, `brand`, `on-brand`, `accent`, `danger`, `veil` (the voice
-stage's backdrop) and `series-1` to `series-5` (charts), each as `--evokai-<name>`, `-light` or `-dark`; `aurora-1` to
+stage's backdrop) and `series-1` to `series-5` (charts), `ok` and `warn` (states in the interface components), each as `--evokai-<name>`, `-light` or `-dark`; `aurora-1` to
 `aurora-3` colour the glow behind the header. `--evokai-launcher-bottom` and `--evokai-launcher-side` (`24px`) move the
 launcher off what your page keeps in that corner. Custom properties are inherited, so they can point at your own design
 tokens (`--evokai-surface: var(--background)`) and follow your light and dark themes. The same as an object:
@@ -371,6 +418,9 @@ chat.theme = {
   orb: { ink: '#06173a', main: '#0b3d91', light: '#8fb3ff', glow: '#fff4ec' },
 }
 ```
+
+A page with a strict `Content-Security-Policy` needs no `style-src 'unsafe-inline'`: where a `<style>` is not allowed the
+look goes in a constructed stylesheet.
 
 A brand theme belongs to the application (its stylesheet or its code), not to this package.
 
@@ -485,7 +535,8 @@ npm test            # vitest (jsdom): markdown, theme, texts, the elements again
 npm run build       # ESM + types; fails when the bundle size budget is exceeded
 npm run smoke       # Playwright against the running demo (light, dark, a custom theme), screenshots in test-results/
 node e2e/shapes.mjs [folder]   # the shapes of the panel, small mode, the mark on the page, offline (demo/fake.html)
-node e2e/drawings.mjs [folder] [chromium,webkit]      # every drawing at 39 widths and 3 text sizes: no text over another, cut or outside
+node e2e/drawings.mjs [folder] [chromium,webkit]      # every drawing and component at 39 widths and 3 text sizes: no text over another, cut or outside
+node e2e/components.mjs [folder] [chromium,webkit]    # after a build: the components in the chat, with a strict CSP, by pieces and as one file
 node e2e/voice-panel.mjs [folder] [--skin look.mjs]   # every view and the orb between places, offline (demo/fake.html)
 ```
 
@@ -498,5 +549,5 @@ VITE_EVOKAI_URL=http://localhost:8787/agent npm run demo      # http://localhost
 
 **Size budget** (gzip, checked by `npm run build`): everything a page downloads for the chat, the components with Preact
 and the headless client, stays under 150 KB (today about 113 KB, of which the client is about 50 KB). The build also says
-when a release adds more than 5 KB to the last one, so the pull request can explain why. The in-browser neural voice and
-its runtime load on demand and are never part of these.
+when a release adds more than 5 KB to the last one, so the pull request can explain why. The in-browser neural voice, its
+runtime and the interface components (about 36 KB for all fifty) load on demand and are never part of these.

@@ -3347,6 +3347,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/model-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read App Rules
+         * @description The rules, in order.
+         *
+         *     Returns:
+         *         items; readable (false: one was written by a newer version, and every request to a model is
+         *         refused); data (what a rule can look for).
+         */
+        get: operations["read_app_rules_agent_v1_admin_model_rules_get"];
+        /**
+         * Replace App Rules
+         * @description Replace the rules. Effective from the next turn.
+         *
+         *     Returns:
+         *         As ``GET``.
+         */
+        put: operations["replace_app_rules_agent_v1_admin_model_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/model-rules/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try App Rules
+         * @description What would happen to a text on its way to a model. No model is called.
+         *
+         *     Returns:
+         *         outcome (``passes`` or ``refused``), here (it runs inside Evokai: the rules are not read),
+         *         rule (the one that decided), then (what it says), found (what it was looking for, with how
+         *         many), steps (the rules read: name, fits, missed).
+         *
+         *     Raises:
+         *         BadRequest: The saved rules cannot be read.
+         */
+        post: operations["try_app_rules_agent_v1_admin_model_rules_try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/person-view": {
         parameters: {
             query?: never;
@@ -4329,6 +4388,77 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/shared-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pages
+         * @description The application's shared pages, newest first. A link is shown only when it is made.
+         *
+         *     Returns:
+         *         items, granted (the ``page`` channel) and sso (whether people can be asked to sign in).
+         *
+         *     Raises:
+         *         NotFound: The application is gone.
+         */
+        get: operations["list_pages_agent_v1_admin_shared_pages_get"];
+        put?: never;
+        /**
+         * Create Page
+         * @description Share an agent with a link (owner). The link is in this answer only.
+         *
+         *     Returns:
+         *         The page, and url.
+         *
+         *     Raises:
+         *         NotFound: Unknown agent.
+         *         Forbidden: The console assistant asked: a person shares a page (403 ``person``); shared
+         *             pages are not granted (403 ``channel_not_granted``); the application is a system one or
+         *             the agent takes no browser sessions (403 ``channel``).
+         *         Conflict: Too many open pages (409 ``too_many``), or the application may not keep
+         *             conversations in Evokai (409 ``storage``).
+         */
+        post: operations["create_page_agent_v1_admin_shared_pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/shared-pages/{page_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Page
+         * @description Close a page for good: its link and every session opened from it stop working at once.
+         */
+        delete: operations["revoke_page_agent_v1_admin_shared_pages__page_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Page
+         * @description Change a page (owner); its link stays the same.
+         *
+         *     Returns:
+         *         The page.
+         *
+         *     Raises:
+         *         Forbidden: The console assistant asked (403 ``person``).
+         */
+        patch: operations["change_page_agent_v1_admin_shared_pages__page_id__patch"];
         trace?: never;
     };
     "/agent/v1/admin/skills": {
@@ -6544,6 +6674,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/pages/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Session
+         * @description A session token for the visitor's own conversation with the page's agent.
+         *
+         *     Returns:
+         *         token, expiresAt, conversationId, suggestions, and ``restarted`` when the conversation
+         *         asked for is not there for this visitor (a new one then).
+         *
+         *     Raises:
+         *         AppError: The person must sign in (401 ``sign_in``), or too many new visitors come from
+         *             this address (429 ``rate_limited``).
+         *         NotFound: The page's agent is gone.
+         *         Conflict: The page's agent has no model yet.
+         */
+        post: operations["open_session_agent_v1_pages_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/pages/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign In
+         * @description Where the browser signs in (the console's single sign-on).
+         *
+         *     Returns:
+         *         url, with the sign-in's state in a short encrypted cookie.
+         *
+         *     Raises:
+         *         Conflict: The page asks for no sign-in, or the provider is not there (409 ``sign_in``).
+         */
+        post: operations["sign_in_agent_v1_pages_sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/pages/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign Out
+         * @description Forget the visitor of this browser.
+         *
+         *     Returns:
+         *         Nothing.
+         */
+        post: operations["sign_out_agent_v1_pages_sign_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/pages/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * View Page
+         * @description What a page shows before anybody writes.
+         *
+         *     Returns:
+         *         id, title, welcome, look, noticeUrl, locale (the application's) and signIn: null, or its
+         *         button's label and whether the person is signed in.
+         */
+        post: operations["view_page_agent_v1_pages_view_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/privacy/erase": {
         parameters: {
             query?: never;
@@ -6670,18 +6903,10 @@ export interface paths {
          * Mint
          * @description Mint a short-lived session token for the browser.
          *
+         *     What it refuses, and why: ``mint_session``.
+         *
          *     Returns:
          *         token, expiresAt, conversationId.
-         *
-         *     Raises:
-         *         NotFound: Unknown agent, conversation or application.
-         *         Conflict: The conversation is closed, or kept in another storage mode or environment.
-         *         Forbidden: The agent runs on the server only, or the model or the voice asked for is not
-         *             the locked one (403 ``model_locked``, ``voice_locked``).
-         *         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
-         *             or browser sessions, are not granted to the application (403 ``*_not_granted``).
-         *         BadRequest: A malformed locale, or a prompt module choice that is refused
-         *             (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).
          */
         post: operations["mint_agent_v1_session_tokens_post"];
         delete?: never;
@@ -6835,7 +7060,7 @@ export interface paths {
          * @description The person's connections, one per provider the application configured and granted.
          *
          *     Returns:
-         *         connections.
+         *         connections; none for a shared page's anonymous visitor.
          *
          *     Raises:
          *         NotFound: The application is gone.
@@ -7029,6 +7254,33 @@ export interface paths {
          *         NotFound: Not a file of this conversation (another conversation's id included).
          */
         post: operations["file_link_agent_v1_session_files__file_id__link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/session/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Follow Up Questions
+         * @description Up to three short questions to go on with, after an answer whose ``done`` has ``followUps``.
+         *
+         *     Made once per answer with one small model call, within the caps, and kept with it. An empty
+         *     list when there is nothing to suggest: the agent has them off, the conversation went on, a cap
+         *     is reached, or the model proposed nothing the agent can do.
+         *
+         *     Returns:
+         *         ``items``.
+         */
+        post: operations["follow_up_questions_agent_v1_session_follow_ups_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7719,6 +7971,7 @@ export interface components {
             };
             /** Fallbacks */
             fallbacks?: string[];
+            follow_ups?: components["schemas"]["FollowUpsDef"];
             /** Handoff To */
             handoff_to?: string[];
             /** Inherit */
@@ -8008,6 +8261,64 @@ export interface components {
             sdp: string;
             /** Type */
             type: string;
+        };
+        /**
+         * AppModelRule
+         * @description One rule of an application.
+         */
+        AppModelRule: {
+            /** Name */
+            name: string;
+            /**
+             * On
+             * @default true
+             */
+            on?: boolean;
+            /**
+             * Then
+             * @enum {string}
+             */
+            then: "only" | "refuse" | "pass";
+            /** To */
+            to?: string[];
+            when?: components["schemas"]["AppModelRuleWhen"];
+        };
+        /**
+         * AppModelRuleTry
+         * @description A text to try: it is read here and goes nowhere, and nothing of it is kept.
+         */
+        AppModelRuleTry: {
+            /** Items */
+            items?: components["schemas"]["AppModelRule"][] | null;
+            /** Model */
+            model: string;
+            /** Text */
+            text: string;
+            /**
+             * Unread
+             * @default false
+             */
+            unread?: boolean;
+        };
+        /**
+         * AppModelRuleWhen
+         * @description What a request must be for a rule to fit: every condition that is set.
+         */
+        AppModelRuleWhen: {
+            /** Data */
+            data?: string[];
+            /** Models */
+            models?: string[];
+            /** Over Chars */
+            over_chars?: number | null;
+        };
+        /**
+         * AppModelRulesChange
+         * @description The rules of the application, whole.
+         */
+        AppModelRulesChange: {
+            /** Items */
+            items: components["schemas"]["AppModelRule"][];
         };
         /**
          * AppPatch
@@ -8407,6 +8718,7 @@ export interface components {
             confirm?: components["schemas"]["Confirm"] | null;
             /** Endofspeechat */
             endOfSpeechAt?: number | null;
+            form?: components["schemas"]["PageForm"] | null;
             /** History */
             history?: components["schemas"]["HistoryMessage"][] | null;
             /**
@@ -8416,6 +8728,11 @@ export interface components {
              */
             mode?: "text" | "voice";
             page?: components["schemas"]["PageContext"] | null;
+            /**
+             * Pressed
+             * @default false
+             */
+            pressed?: boolean;
             /**
              * Resumable
              * @default false
@@ -8480,6 +8797,8 @@ export interface components {
             events: {
                 [key: string]: unknown;
             }[];
+            /** Followups */
+            followUps?: boolean | null;
             /** Messages */
             messages?: components["schemas"]["HistoryMessage"][] | null;
             /** Reason */
@@ -8563,6 +8882,7 @@ export interface components {
              * @default false
              */
             chart_from_tools?: boolean;
+            components?: components["schemas"]["ComponentsDef"];
             /** Custom */
             custom?: components["schemas"]["ClientToolDef"][];
             /**
@@ -8575,6 +8895,11 @@ export interface components {
              * @default false
              */
             end_turn_after_ui?: boolean;
+            /**
+             * Forms
+             * @default false
+             */
+            forms?: boolean;
             /**
              * Memory
              * @default true
@@ -8652,6 +8977,37 @@ export interface components {
              * @default
              */
             system_name?: string;
+        };
+        /**
+         * ComponentDef
+         * @description An interface component of the application's own: its page draws it (``toolRenderers``).
+         */
+        ComponentDef: {
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Parameters */
+            parameters?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * ComponentsDef
+         * @description Interface components in answers (``evokai.tools.components``).
+         */
+        ComponentsDef: {
+            /** Custom */
+            custom?: components["schemas"]["ComponentDef"][];
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled?: boolean;
+            /** Groups */
+            groups?: ("structure" | "data" | "forms" | "media" | "numbers" | "comparisons" | "time" | "business" | "people")[];
+            /** Open */
+            open?: ("structure" | "data" | "forms" | "media" | "numbers" | "comparisons" | "time" | "business" | "people" | "app")[];
         };
         /**
          * Confirm
@@ -9106,6 +9462,80 @@ export interface components {
             ids?: string[] | "*";
         };
         /**
+         * FollowUpsBody
+         * @description Which answer the suggestions are for.
+         */
+        FollowUpsBody: {
+            /** History */
+            history?: components["schemas"]["HistoryMessage"][] | null;
+            /** Turnid */
+            turnId: string;
+        };
+        /**
+         * FollowUpsDef
+         * @description Suggestions after an answer (``evokai.sessions.follow_ups``).
+         */
+        FollowUpsDef: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled?: boolean;
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * FormField
+         * @description A field of the page's form.
+         */
+        FormField: {
+            /** Hint */
+            hint?: string | null;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /** Max */
+            max?: number | string | null;
+            /** Max Length */
+            max_length?: number | null;
+            /** Min */
+            min?: number | string | null;
+            /** Name */
+            name: string;
+            /** Options */
+            options?: components["schemas"]["FormOption"][];
+            /**
+             * Required
+             * @default false
+             */
+            required?: boolean;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type?: "text" | "long_text" | "email" | "phone" | "url" | "number" | "date" | "time" | "datetime" | "boolean" | "choice" | "choices";
+            /** Value */
+            value?: string | number | boolean | string[] | null;
+            /**
+             * Write
+             * @default true
+             */
+            write?: boolean;
+        };
+        /**
+         * FormOption
+         * @description An option of a choice.
+         */
+        FormOption: {
+            /** Label */
+            label?: string | null;
+            /** Value */
+            value: string;
+        };
+        /**
          * FromExampleBody
          * @description What to create an example with.
          */
@@ -9481,6 +9911,14 @@ export interface components {
             timeout_seconds?: number;
         };
         /**
+         * Link
+         * @description The secret of a page's link.
+         */
+        Link: {
+            /** Link */
+            link: string;
+        };
+        /**
          * LinkSettings
          * @description Links in answers.
          */
@@ -9497,6 +9935,24 @@ export interface components {
             code?: string | null;
             /** Key */
             key?: string | null;
+        };
+        /**
+         * Look
+         * @description The application's look on its page.
+         */
+        Look: {
+            /** Accent */
+            accent?: string | null;
+            /** Brand */
+            brand?: string | null;
+            /** Logo */
+            logo?: string | null;
+            /**
+             * Scheme
+             * @default auto
+             * @enum {string}
+             */
+            scheme?: "auto" | "light" | "dark";
         };
         /**
          * MarkupDef
@@ -9925,6 +10381,18 @@ export interface components {
             history?: components["schemas"]["HistoryMessage"][] | null;
         };
         /**
+         * Open
+         * @description A visitor's conversation.
+         */
+        Open: {
+            /** Conversationid */
+            conversationId?: string | null;
+            /** Link */
+            link: string;
+            /** Locale */
+            locale?: string | null;
+        };
+        /**
          * PageContext
          * @description What the user is looking at in the client.
          */
@@ -9935,6 +10403,115 @@ export interface components {
             text?: string | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * PageCreate
+         * @description A new page for one agent.
+         */
+        PageCreate: {
+            /** Agent */
+            agent: string;
+            /**
+             * Changes
+             * @default false
+             */
+            changes?: boolean;
+            /** Expiresat */
+            expiresAt?: string | null;
+            look?: components["schemas"]["Look"];
+            /**
+             * Messagesperaddress
+             * @default 100
+             */
+            messagesPerAddress?: number;
+            /**
+             * Messagesperday
+             * @default 500
+             */
+            messagesPerDay?: number;
+            /**
+             * Messagespervisitor
+             * @default 20
+             */
+            messagesPerVisitor?: number;
+            /** Noticeurl */
+            noticeUrl?: string | null;
+            /**
+             * Signin
+             * @default false
+             */
+            signIn?: boolean;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Welcome
+             * @default
+             */
+            welcome?: string;
+        };
+        /**
+         * PageForm
+         * @description The form open on the page, as it is when a message is sent.
+         */
+        PageForm: {
+            /** Fields */
+            fields: components["schemas"]["FormField"][];
+            /**
+             * Id
+             * @default form
+             */
+            id?: string;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * PageSettings
+         * @description What an owner decides of a page; in a change, what is left out stays.
+         */
+        PageSettings: {
+            /**
+             * Changes
+             * @default false
+             */
+            changes?: boolean;
+            /** Expiresat */
+            expiresAt?: string | null;
+            look?: components["schemas"]["Look"];
+            /**
+             * Messagesperaddress
+             * @default 100
+             */
+            messagesPerAddress?: number;
+            /**
+             * Messagesperday
+             * @default 500
+             */
+            messagesPerDay?: number;
+            /**
+             * Messagespervisitor
+             * @default 20
+             */
+            messagesPerVisitor?: number;
+            /** Noticeurl */
+            noticeUrl?: string | null;
+            /**
+             * Signin
+             * @default false
+             */
+            signIn?: boolean;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Welcome
+             * @default
+             */
+            welcome?: string;
         };
         /**
          * PersonChange
@@ -10300,6 +10877,7 @@ export interface components {
         RegenerateBody: {
             /** Endofspeechat */
             endOfSpeechAt?: number | null;
+            form?: components["schemas"]["PageForm"] | null;
             /** History */
             history?: components["schemas"]["HistoryMessage"][] | null;
             /**
@@ -11173,6 +11751,11 @@ export interface components {
             consent?: components["schemas"]["Consent"] | null;
             /** Conversationid */
             conversationId?: string | null;
+            /**
+             * Developer
+             * @default false
+             */
+            developer?: boolean;
             /** Email */
             email?: string | null;
             /** Environment */
@@ -16451,6 +17034,98 @@ export interface operations {
             };
         };
     };
+    read_app_rules_agent_v1_admin_model_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    replace_app_rules_agent_v1_admin_model_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppModelRulesChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_app_rules_agent_v1_admin_model_rules_try_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppModelRuleTry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     view_person_agent_v1_admin_person_view_post: {
         parameters: {
             query?: never;
@@ -17784,6 +18459,129 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PreviewSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pages_agent_v1_admin_shared_pages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    create_page_agent_v1_admin_shared_pages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_page_agent_v1_admin_shared_pages__page_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_page_agent_v1_admin_shared_pages__page_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageSettings"];
             };
         };
         responses: {
@@ -20946,6 +21744,140 @@ export interface operations {
             };
         };
     };
+    open_session_agent_v1_pages_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Open"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_in_agent_v1_pages_sign_in_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Link"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_out_agent_v1_pages_sign_out_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Link"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_page_agent_v1_pages_view_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Link"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     erase_agent_v1_privacy_erase_post: {
         parameters: {
             query?: never;
@@ -21522,6 +22454,41 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_up_questions_agent_v1_session_follow_ups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string[];
                     };
                 };
             };

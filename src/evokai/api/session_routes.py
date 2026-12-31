@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from evokai import attachments as files_
 from evokai.agents.prompts import PageContext
@@ -23,7 +23,7 @@ from evokai.api.deps import services, session
 from evokai.audio.choice import speech_view
 from evokai.audio.speech.markup import markup_of
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound
-from evokai.core.security import code_matches
+from evokai.core.security import SessionClaims, code_matches
 from evokai.core.util import utcnow
 from evokai.grants import grants_of
 from evokai.guard.ask import REASON_WRITES
@@ -33,14 +33,17 @@ from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
 from evokai.quality.questions import enabled as collects_questions
 from evokai.services import Services
+from evokai.sessions import follow_ups
 from evokai.sessions.approvals import view as approval_view
 from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
+from evokai.shared_pages import policy as shared_pages
 from evokai.tools.custom import MAX_RESULT_CHARS
 from evokai.tools.labels import waiting_details
+from evokai.tools.page_form import PageForm
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 Svc = Annotated[Services, Depends(services)]
@@ -67,11 +70,12 @@ async def info(svc: Svc, s: Sess) -> dict[str, Any]:
         if app
         else None,
         "memories": await svc.store.memories.facts(s.who),
-        "memory": (await svc.memory.state(app, s.who)).view() if app else None,
+        "memory": (await svc.memory.state(app, s.who)).view() if app and not c.guest else None,
         "suggestions": await _suggestions(svc, c.application_id, agent, _language(app, conv)),
         "markup": await _markup(svc, app, agent, conv),
         "speech": speech_view(c.speech_tts, c.speech_stt),
-        "attachments": await _attachments_offer(svc, app, agent, c.model),
+        "attachments": await _attachments_offer(svc, app, agent, c),
+        "developer": c.developer,
     }
 
 
@@ -92,7 +96,7 @@ async def _markup(svc: Services, app: Any, agent: str, conv: Any) -> dict[str, A
 
 
 async def _attachments_offer(
-    svc: Services, app: Any, agent: str, requested: str | None
+    svc: Services, app: Any, agent: str, claims: SessionClaims
 ) -> dict[str, Any] | None:
     """What the person may attach to a message (``evokai.attachments.offer``), or None.
 
@@ -105,12 +109,12 @@ async def _attachments_offer(
         definition = await svc.agents.active(app.id, agent)
     except AppError:
         return None
-    grants = await grants_of(svc.store, app)
+    grants = shared_pages.limited(await grants_of(svc.store, app), claims)
     if not grants.attachments():
         return None
     restricted = grants.restrict(definition)
     return files_.offer(
-        restricted.attachments, svc.engine.models_for(definition, app, requested, grants)
+        restricted.attachments, svc.engine.models_for(definition, app, claims.model, grants)
     )
 
 
@@ -133,7 +137,7 @@ async def takes_attachments(svc: Services, authorization: str | None) -> bool:
         app = s.app or await svc.store.applications.get(s.claims.application_id)
         if app is None:
             return False
-        grants = await grants_of(svc.store, app)
+        grants = shared_pages.limited(await grants_of(svc.store, app), s.claims)
         if not grants.attachments():
             return False
         # After a handoff the conversation goes on with another agent than the token's.
@@ -527,7 +531,13 @@ class ChatBody(BaseModel):
     """With ``text``: replace the last question (409 ``rewrite_after_write`` when its turn changed
     data, ``rewrite_not_last``, ``rewrite_nothing``, ``rewrite_running``)."""
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page, which the agent may fill in (its ``client_tools.forms``)."""
     mode: Literal["text", "voice"] = "text"
+    pressed: bool = False
+    """The person pressed or filled in something that sends this text (a component of the answer, a
+    suggestion): the agent, not the person, chose its words. It never answers a confirmation, in
+    ``mode: voice`` either, where a spoken «yes» does."""
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first)."""
     endOfSpeechAt: float | None = None
@@ -539,6 +549,12 @@ class ChatBody(BaseModel):
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=10)
     """Files for the model (``docs/attachments.md``): the ``attachments`` grant and the agent's
     ``attachments`` say which and how many; the text is still required."""
+
+    @model_validator(mode="after")
+    def _said(self) -> ChatBody:
+        if self.pressed and self.confirm is not None:
+            raise ValueError("a decision is made on the confirmation, never by a pressed message")
+        return self
 
 
 class ChatResult(BaseModel):
@@ -562,6 +578,8 @@ class ChatResult(BaseModel):
     """Whether the conversation's last question can still be rewritten."""
     regenerable: bool | None = None
     """Whether the conversation's last answer can still be regenerated."""
+    followUps: bool | None = None
+    """Suggestions for this answer can be asked for (``POST /v1/session/follow-ups``)."""
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -595,7 +613,9 @@ async def chat(
         text=body.text,
         confirm=body.confirm.model_dump() if body.confirm else None,
         page=body.page,
+        form=body.form,
         mode=body.mode,
+        pressed=body.pressed,
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,
         rewrite=body.rewrite.model_dump() if body.rewrite else None,
@@ -655,6 +675,7 @@ async def _run_turn(
             replacedFrom=done.get("replacedFrom"),
             rewritable=done.get("rewritable"),
             regenerable=done.get("regenerable"),
+            followUps=done.get("followUps"),
         )
 
     async def stream() -> AsyncIterator[str]:
@@ -699,6 +720,8 @@ class RegenerateBody(BaseModel):
     """Regenerate the last answer (the question is the conversation's own)."""
 
     page: PageContext | None = None
+    form: PageForm | None = None
+    """The form open on the page, which the agent may fill in (its ``client_tools.forms``)."""
     mode: Literal["text", "voice"] = "text"
     history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
     """External storage only: the conversation so far (oldest first), with the last question and
@@ -729,6 +752,7 @@ async def regenerate(
     inp = TurnInput(
         principal=s,
         page=body.page,
+        form=body.form,
         mode=body.mode,
         history=body.history,
         end_of_speech_at=body.endOfSpeechAt,
@@ -736,6 +760,31 @@ async def regenerate(
         resumable=body.resumable,
     )
     return await _run_turn(svc, inp, request)
+
+
+class FollowUpsBody(BaseModel):
+    """Which answer the suggestions are for."""
+
+    turnId: str = Field(min_length=1, max_length=64)
+    history: list[HistoryMessage] | None = Field(default=None, max_length=MAX_HISTORY_MESSAGES)
+    """External storage only: the conversation with its last answer (oldest first); without it
+    there are no suggestions."""
+
+
+@router.post("/follow-ups")
+async def follow_up_questions(body: FollowUpsBody, svc: Svc, s: Sess) -> dict[str, list[str]]:
+    """Up to three short questions to go on with, after an answer whose ``done`` has ``followUps``.
+
+    Made once per answer with one small model call, within the caps, and kept with it. An empty
+    list when there is nothing to suggest: the agent has them off, the conversation went on, a cap
+    is reached, or the model proposed nothing the agent can do.
+
+    Returns:
+        ``items``.
+    """
+    app = await _memory_app(svc, s)
+    history = [(x.role, x.text) for x in body.history or []]
+    return {"items": await follow_ups.suggest(svc, app, s, body.turnId, history)}
 
 
 class ExitBody(BaseModel):

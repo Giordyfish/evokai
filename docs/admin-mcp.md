@@ -28,7 +28,7 @@ caller may act on, with the role on each.
 | Evals and red team | `try_agent` (one message to an agent, read-only: nothing is kept, changes stop at their confirmation, paid from the eval budget), `list_eval_cases`, `put_eval_case`, `delete_eval_case`, `list_eval_runs`, `start_eval_run`, `get_eval_run`, `list_redteam_runs`, `start_redteam_run`, `get_redteam_run` |
 | Prompts and skills | `list_prompts`, `put_prompt`, `list_skills`, `get_skill`, `put_skill`, `delete_skill`, `get_skill_file`, `put_skill_file`, `delete_skill_file` |
 | MCP servers | `list_mcp_servers`, `put_mcp_server` (configuration only), `delete_mcp_server`, `list_connectors` |
-| Grants and policy | `get_grants`, `change_grants`, `get_security_policy`, `get_ask_rules` |
+| Grants and policy | `get_grants`, `change_grants`, `get_security_policy`, `get_ask_rules`, `get_model_rules` |
 | Traces and conversations | `list_traces`, `list_conversations` (lists only, never their contents) |
 
 Left out on purpose, so no agent can reach them through this server: API keys (create, rotate, revoke), secrets and
