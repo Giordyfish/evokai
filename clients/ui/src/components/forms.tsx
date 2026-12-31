@@ -163,7 +163,7 @@ function Slider({ p }: { p: { label: string; min: number; max: number; step?: nu
   const at = ((v - p.min) / (p.max - p.min)) * 100
   return (
     <Sending label={p.label} submit={p.submit ?? null} busy={a.busy} onSend={() => void a.send(said(p.label, f.num(v, p.unit)))}>
-      <div>
+      <div class="c-sl">
         <div class="c-row">
           <label class="c-lab c-g" for={id}>
             {p.label}
@@ -179,7 +179,7 @@ function Slider({ p }: { p: { label: string; min: number; max: number; step?: nu
         </div>
       </div>
       {p.results?.length ? (
-        <dl class="c-kvs c-num" aria-live="polite">
+        <dl class="c-kvs c-num c-res" aria-live="polite">
           {p.results.map((r, i) => [<dt key={`t${i}`}>{r.label}</dt>, <dd key={`d${i}`}>{f.num(Math.round(applied(r, v) * 100) / 100, r.unit, true)}</dd>])}
         </dl>
       ) : null}

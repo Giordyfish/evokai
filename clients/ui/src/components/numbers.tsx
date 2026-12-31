@@ -34,7 +34,7 @@ function Value({ x, small }: { x: Figure; small?: boolean }) {
   const { f } = useKit()
   return (
     <>
-      <span class={`c-big c-num${small ? ' small' : ''}`}>{f.num(x.value, x.unit)}</span>
+      <span class={`c-big c-num${small ? ' small' : ''}`} style={{ '--n': f.num(x.value, x.unit).length }}>{f.num(x.value, x.unit)}</span>
       {x.change !== undefined || x.note || x.previous !== undefined ? (
         <span class="c-s c-num">
           <Change v={x.change} unit={x.change_unit ?? '%'} better={x.better} />
