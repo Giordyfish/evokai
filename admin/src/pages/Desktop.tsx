@@ -7,17 +7,19 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
+import type { AiBlocks, DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
+import { newestOnly } from '../aiServices'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, copy, day as dayText } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
-import { DOORS } from '../gateway'
+import { DOORS, PROVIDERS } from '../gateway'
 import { has, intlTag, num, rich, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { proposes } from '../updates'
 import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { AiServices } from './AiServices'
 import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
@@ -170,13 +172,14 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           </button>
           {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
         </Panel>
-        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
+        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} company={c?.name ?? null} paused={v.paused} busy={busy} put={put} />
+        <OtherAis v={v} by={c?.name ?? null} put={put} />
         {c ? (
           <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
         ) : (
           <RulesPanels v={v} busy={busy} put={put} />
         )}
-        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(on) => void put('/decide', { on }, 'decide')} set={(decide) => set({ ...v, decide })} />
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
         <TryIt level={v.hide} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>
     </>
@@ -241,7 +244,7 @@ function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
   )
 }
 
-function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+function ChatsPanel({ chats, choices, by, company, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; company: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
   const [asking, setAsking] = useState(false)
   const turn = (on: boolean) => void put('/chats', { on }, 'chats')
   return (
@@ -272,7 +275,16 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
               <li key={x.id}>
                 <div>
                   <b>{x.name}</b>
-                  <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  {x.refused && company ? (
+                    <span class="dkline warn">{t('dk.co.no.tool', { company })}</span>
+                  ) : x.bypass && x.choice !== 'pass' && !paused ? (
+                    <>
+                      <span class={`dkline ${x.bypass.why === 'company' ? '' : 'warn'}`}>{t(`dk.chats.by.${x.bypass.why === 'company' ? 'there' : x.choice}`, { name: x.name })}</span>
+                      <span class="dkline">{t(`dk.chats.by.${x.bypass.why}`, { ...x.bypass, name: x.name })}</span>
+                    </>
+                  ) : (
+                    <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  )}
                 </div>
                 <Seg
                   options={choices}
@@ -310,6 +322,41 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
           </div>
         </Modal>
       ) : null}
+    </Panel>
+  )
+}
+
+/** The AI services this computer does not reach: the person's own choice, over their company's. */
+function OtherAis({ v, by, put }: { v: DesktopProtection; by: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+  const a = v.ais
+  const above = by && a.company ? { name: by, choice: a.company, use: { read: [], spare: a.allowed } } : null
+  // What was just chosen shows at once, and nothing is disabled while it is saved: the keyboard stays where it is.
+  const [chosen, setChosen] = useState<AiBlocks | null>(null)
+  const send = useRef(put)
+  send.current = put
+  const [save] = useState(() => newestOnly<AiBlocks>((c) => send.current('/ais', c, 'ais'), () => setChosen(null)))
+  return (
+    <Panel title={t('dk.ais')} actions={a.running ? <Tag tone="ok" dot>{t('dk.ais.on')}</Tag> : null}>
+      <p class="hint">{by ? t('dk.ais.company', { company: by }) : t('dk.ais.sub')}</p>
+      {a.problem ? (
+        <p class="callout warn" role="alert">
+          <span>
+            {t(`dk.ais.p.${a.problem}`)}
+            {a.problem === 'refused' && a.detail ? <code class="dkwhy">{a.detail}</code> : null}
+          </span>
+        </p>
+      ) : null}
+      <AiServices
+        choice={chosen ?? a.choice}
+        onChange={(c) => {
+          setChosen(c)
+          void save(c)
+        }}
+        use={{ read: a.read, spare: PROVIDERS }}
+        spares="computer"
+        attempts={a.attempts}
+        above={above}
+      />
     </Panel>
   )
 }
@@ -478,40 +525,44 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
   )
 }
 
-/** Whether Evokai asks what to do with a message it would stop, and what goes as it is from now on. */
-function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (on: boolean) => void; set: (d: DesktopProtection['decide']) => void }) {
+const WHEN = ['never', 'stopped', 'hiding'] as const
+
+/** When Evokai asks what to do with a message, and what it does not ask about any more. */
+function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (when: DesktopProtection['decide']['when']) => void; set: (d: DesktopProtection['decide']) => void }) {
   const [error, setError] = useState<string | null>(null)
-  const hide = (name: string) =>
-    consoleJson<DesktopProtection['decide']>('PUT', `${PATH}/sent`, { name, on: false }).then(set, (e) => setError(describe(e)))
+  const send = (path: string, body: unknown) => void consoleJson<DesktopProtection['decide']>('PUT', `${PATH}${path}`, body).then(set, (e) => setError(describe(e)))
+  const known = [
+    { title: 'dk.decide.sent', undo: 'dk.decide.hideAgain', undoOf: 'dk.decide.hideAgainOf', rows: d.sent, onUndo: (name: string) => send('/sent', { name, on: false }) },
+    { title: 'dk.decide.hidden', undo: 'dk.decide.askAgain', undoOf: 'dk.decide.askAgainOf', rows: by || d.when !== 'hiding' ? [] : d.hidden, onUndo: (name: string) => send('/ask-again', { name }) },
+  ] as const
   return (
     <Panel title={t('dk.decide')}>
       {by ? (
         <p class="hint">{d.on ? t('dk.decide.co', { company: by, what: listed(d.controls.map((x) => t(`dk.decide.${x}`))) }) : t('dk.decide.coNone', { company: by })}</p>
       ) : (
-        <div class="dkswitch">
-          <Switch on={d.on} disabled={busy} aria={t('dk.decide.ask')} onChange={onChange} />
-          <div>
-            <b>{t('dk.decide.ask')}</b>
-            <p class="hint">{t(d.window ? 'dk.decide.hint' : 'dk.decide.noWindow')}</p>
-          </div>
-        </div>
-      )}
-      {d.sent.length ? (
         <>
-          <h3 class="dksent">{t('dk.decide.sent')}</h3>
-          <ul class="dknamed">
-            {d.sent.map((x) => (
-              <li key={x.name}>
-                <code>{inner(x.name)}</code>
-                <small class="hint">{t('dk.decide.since', { when: ago(new Date(x.at * 1000).toISOString()) })}</small>
-                <Btn sm onClick={() => void hide(x.name)} label={t('dk.decide.hideAgainOf', { name: inner(x.name) })}>
-                  {t('dk.decide.hideAgain')}
-                </Btn>
-              </li>
-            ))}
-          </ul>
+          <Seg options={WHEN} value={d.when} disabled={busy} label={t('dk.decide')} labels={Object.fromEntries(WHEN.map((x) => [x, t(`dk.decide.${x}`)]))} onChange={onChange} />
+          <p class="hint">{t(d.window ? `dk.decide.${d.when}.hint` : 'dk.decide.noWindow')}</p>
         </>
-      ) : null}
+      )}
+      {known.map((k) =>
+        k.rows.length ? (
+          <div key={k.title}>
+            <h3 class="dksent">{t(k.title)}</h3>
+            <ul class="dknamed">
+              {k.rows.map((x) => (
+                <li key={x.name}>
+                  <code>{inner(x.name)}</code>
+                  <small class="hint">{t('dk.decide.since', { when: ago(new Date(x.at * 1000).toISOString()) })}</small>
+                  <Btn sm onClick={() => k.onUndo(x.name)} label={t(k.undoOf, { name: inner(x.name) })}>
+                    {t(k.undo)}
+                  </Btn>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null,
+      )}
       {error ? (
         <p class="hint bad" role="alert">
           {error}

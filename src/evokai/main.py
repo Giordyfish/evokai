@@ -23,6 +23,7 @@ from evokai.api import (
     a2a_routes,
     admin_routes,
     agui_routes,
+    ai_services_routes,
     ai_use_routes,
     ask_routes,
     assistant_routes,
@@ -411,6 +412,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         gateway_routes.router,
         proxy_routes.router,
         proxy_admin_routes.router,
+        ai_services_routes.router,
     ):
         root.include_router(r, dependencies=gateway)
     # Core: console sign-in and shell (its applications' routes check the module themselves),

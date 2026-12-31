@@ -8,8 +8,28 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
+  when it stops a message (as until now, and the default), or also before a message of yours goes with something hidden. Then
+  the window shows what: hide and send, send as it is, or cancel, with a box not to be asked again about that data. It asks
+  once per message and only about what you write, in the tools where Evokai can tell you from an agent (Claude Code with
+  its mark, Codex, the chats); without an answer the data goes hidden. See
+  [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message).
+- **Writing in a tool you blocked** opens the same window: let it work again, or leave it blocked. It is not asked again
+  while the tool keeps trying, and never on a computer that joined a company.
+- **Block the AI services you do not use.** Evokai now knows almost 300 of them, the Chinese ones included, each with what it
+  is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
+  (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
+  the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
+  you ask. What a company blocks on its people's computers stays blocked in a pause and with their chats protected. In the
+  company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  certificate and a company can choose for its people's computers. See
+  [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
+
 ### Changed
 
+- The page now says when the window opens and when it does not, and the window speaks the language chosen in Evokai's pages.
 - **The Evokai mark is one line.** It opens the answer with what was hidden, reported or sent, instead of a list. In Claude Code the
   message is coloured in its place, the line beneath says what the AI read, the values in the answer are underlined, and a
   message that was stopped says so. Claude and ChatGPT show 🔒 before each value in your message when you open the conversation
@@ -31,6 +51,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - Evokai Desktop did not start again after the system's language changed.
 - A message edited in Claude or ChatGPT keeps what you added on the mark's line, and loses the mark wherever it is.
 - The mark in the answer of a subagent no longer reaches the model.
+- **ChatGPT's answers show the Evokai mark, and the hidden values, in every way the site is known to send them**: over its
+  WebSocket, in an answer taken up again, in a message replaced or cut and rewritten, and on the page of visitors without an
+  account. A mark that could not be shown is kept for the next answer, and the log names the shape that was not understood,
+  never its text. Built from the site's public code and a recording without an account, not with a real account. See
+  [Chats and editors](docs/desktop.md#chats-and-editors).
+- **Evokai Desktop says when Claude Desktop does not come through it**: an administrator's proxy setting
+  (`egressProxyPacUrl`, `egressProxyUrl`) makes the app ignore the computer's proxy, and *Protection* called it protected
+  all the same. It now says what to do, on Linux, macOS and Windows, and does not count the app.
+- A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
+  (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
+  saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
 
 ## [0.23.0] - 2026-12-30
 

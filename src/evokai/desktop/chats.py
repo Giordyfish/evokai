@@ -22,7 +22,8 @@ import asyncio
 import contextlib
 import datetime as dt
 import functools
-import hashlib
+import gzip
+import json
 import logging
 import re
 import socket
@@ -32,14 +33,18 @@ from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.gateway import chat_formats, checks, force, masking, wire
+from evokai.gateway.ai_services import Blocks
+from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
     Answer,
+    FormatUnknown,
     Frame,
     FrameAdapter,
     Inspection,
@@ -47,10 +52,11 @@ from evokai.gateway.proxy.adapters import (
     Rewrite,
     Verdict,
     anything,
+    openai,
 )
 from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.engine import Engine
-from evokai.gateway.proxy.service import Decision, ProxyService, Stream, Who
+from evokai.gateway.proxy.service import Decision, Pending, ProxyService, Stream, Who
 from evokai.gateway.service import GatewayPerson
 
 log = logging.getLogger("evokai.desktop")
@@ -63,7 +69,7 @@ HOSTS: dict[str, tuple[Host, ...]] = {
         Host("claudeusercontent.com", wildcard=True),
         Host("api.anthropic.com"),
     ),
-    "chatgpt": (Host("chatgpt.com"),),
+    "chatgpt": (Host("chatgpt.com"), Host(openai.CHATGPT_SOCKET)),
     "copilot": tuple(
         h for h in catalogue.INTERCEPTED[catalogue.GITHUB] if h.name not in catalogue.IDENTITY_ONLY
     ),
@@ -78,12 +84,18 @@ HOSTS: dict[str, tuple[Host, ...]] = {
 }
 """Each chat tool's hosts. Not the ones that only name an account: there is one person here."""
 MAX_VALUES = 50_000
+_ADDRESS_BYTES = 100_000
 MESSAGE_SECONDS = 30
 """A message of a stream that nobody could check in this time ends its request."""
 RENEW_DAYS = 30
 SHORTEST = 4
 """Characters of a value looked for in the other texts of a conversation."""
-CHAT_FORMATS = (chat_formats.CLAUDE_CHAT, chat_formats.CHATGPT, wire.ANY)
+CHAT_FORMATS = (
+    chat_formats.CLAUDE_CHAT,
+    chat_formats.CHATGPT,
+    chat_formats.CHATGPT_GUEST,
+    wire.ANY,
+)
 
 _CONVERSATIONS = {
     "claude.ai": re.compile(r"^/api/organizations/[^/]+/(?:chat_conversations|projects)(?:/|$)"),
@@ -164,21 +176,21 @@ class OnePerson(ProxyService):
         self.home = asyncio.get_running_loop()
         self.person = person
         self.values = Values()
+        self.turns = Turns(self.values, self._shown)
+        """The answers ChatGPT sends on its WebSocket."""
+        self._unread_sockets: set[str] = set()
         self.passed: tuple[Host, ...] = ()
         """The hosts of the tools let through: tunnelled unread."""
 
-    def serve(self, read: list[str]) -> None:
-        """Read these tools (``HOSTS``) and let the others through."""
-        self.hosts = tuple(h for t in read for h in HOSTS[t])
-        self.passed = tuple(h for t, hosts in HOSTS.items() if t not in read for h in hosts)
-
-    def pac(self, port: int) -> str:
-        """The PAC file of this computer: the hosts read go to the proxy, the rest direct.
-
-        Returns:
-            Its JavaScript.
-        """
-        return catalogue.pac(self.hosts, f"{profile.HOST}:{port}")
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> None:
+        """Read these hosts and let the other tools' through, but those a company blocks."""
+        self.hosts = hosts
+        self.passed = tuple(
+            h
+            for tool in HOSTS.values()
+            for h in tool
+            if h not in hosts and refused.match(h.name) is None
+        )
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -274,13 +286,53 @@ class OnePerson(ProxyService):
         """What a WebSocket's message hid comes back in its answers, and later."""
         self.values.remember(values)
 
-    def joiner(self, adapter: FrameAdapter) -> wire.Joiner | None:
+    def _shown(self, notice: str) -> None:
+        with contextlib.suppress(RuntimeError):  # the service is stopping
+            self.home.call_soon_threadsafe(self.gws.notice_shown, self.person, notice)
+
+    def transform(
+        self,
+        pending: Pending,
+        status: int,
+        content_type: str,
+        encoding: str,
+        inner: str = "",
+    ) -> Any:
+        """What puts the values back in an answer; ChatGPT's may go on elsewhere.
+
+        Returns:
+            The transform, or None.
+        """
+        kind, restore = pending.restore or ("", None)
+        if restore is not None and kind == chat_formats.CHATGPT_GUEST:
+            if status < 400 and "ndjson" in content_type and encoding.lower() in ("", "identity"):
+                return GuestLines(restore)
+        out = super().transform(pending, status, content_type, encoding, inner)
+        if isinstance(out, masking.Transform) and isinstance(out.events, ChatGPTEvents):
+            self.turns.follow(out.r, out.events)
+        return out
+
+    def unsaid(self, pending: Pending, transform: Any, content_type: str, outcome: str) -> None:
+        """An answer ended: its notice waits on the WebSocket only if the answer goes on there."""
+        super().unsaid(pending, transform, content_type, outcome)
+        if pending.restore is not None:
+            self.turns.ended(pending.restore[1])
+
+    def joiner(self, adapter: FrameAdapter) -> Any:
         """What puts the values back in the server's messages.
 
         Returns:
             It, or None for the WebSockets that do it themselves.
         """
+        if adapter.hides == chat_formats.CHATGPT:
+            return self.turns
         return wire.Joiner(self.values) if adapter.hides == wire.ANY else None
+
+    def _socket(self, host: str) -> None:
+        """ChatGPT was sent to a WebSocket on this host: said once in the log if it is not read."""
+        if host and host not in self._unread_sockets and self.connect(host, 443) != "intercept":
+            self._unread_sockets.add(host)
+            log.warning("chatgpt_socket_not_read", extra={"host": host})
 
     async def _at_home[T](self, work: Coroutine[Any, Any, T]) -> T:
         """Do something on the service's loop, where the database and the caches are.
@@ -335,6 +387,9 @@ class OnePerson(ProxyService):
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
+        if adapter.hides == chat_formats.CHATGPT and conversation(req.host, req.path):
+            sent = pending.restore[1] if pending is not None and pending.restore else None
+            self.turns.expect(sent, _conversation_of(req))
         if pending is None:
             return decision
         kind = pending.restore[0] if pending.restore is not None else self.masks(adapter, req)
@@ -411,17 +466,24 @@ class OnePerson(ProxyService):
             True for them.
         """
         del method
+        if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
+            return True
         return bool(self.values) and (
             conversation(host, path) or catalogue.provider_of(host) in catalogue.GENERIC
         )
 
-    def reread(self, content_type: str, encoding: str) -> Any:
-        """The transform of a saved conversation.
+    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:
+        """The transform of a saved conversation, or of an answer that goes on.
 
         Returns:
             It, or None for anything but text.
         """
         enc = encoding.strip().lower()
+        if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
+            return _Address(self._socket, enc) if enc in ("", "identity", "gzip") else None
+        resumed = host == openai.CHATGPT and openai.RESUME.match(path)
+        if resumed and "event-stream" in content_type and enc in ("", "identity", "gzip"):
+            return self.turns.resumed(enc)
         if "json" not in content_type.lower() and wire.Answer.reads(content_type, encoding):
             return wire.Answer(self.values, content_type, encoding)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
@@ -432,6 +494,40 @@ class OnePerson(ProxyService):
             self.values.kinds,
             profile.language(),
         )
+
+
+def _conversation_of(req: Request) -> str:
+    """The conversation a message is added to.
+
+    Returns:
+        Its id, or an empty text for a new one.
+    """
+    try:
+        found = req.json().get("conversation_id")
+    except (FormatUnknown, AttributeError):
+        return ""
+    return found if isinstance(found, str) else ""
+
+
+class _Address:
+    """The small answer that tells ChatGPT where its WebSocket is: read, never changed."""
+
+    decompresses = False
+
+    def __init__(self, tell: Callable[[str], None], encoding: str) -> None:
+        self.tell = tell
+        self.gzip = encoding == "gzip"
+        self._buf = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        self._buf = (self._buf + chunk)[:_ADDRESS_BYTES]
+        return chunk
+
+    def finish(self) -> bytes:
+        with contextlib.suppress(ValueError, AttributeError, OSError, EOFError):
+            said = json.loads(gzip.decompress(self._buf) if self.gzip else self._buf)
+            self.tell(urlsplit(said.get("websocket_url") or "").hostname or "")
+        return b""
 
 
 class Certificate:
@@ -483,7 +579,7 @@ class Certificate:
             (self.folder / name).unlink(missing_ok=True)
 
 
-def _free(port: int) -> int:
+def free_port(port: int) -> int:
     """The port when nothing holds it, else 0 (any free one).
 
     Returns:
@@ -536,7 +632,7 @@ class Chats:
         person = GatewayPerson(application_id=gw.id, key_id=key_id, label=label, email=None)
         self.proxy = OnePerson(self.svc, person)
         problem = ""
-        for candidate in dict.fromkeys((_free(port), 0)):
+        for candidate in dict.fromkeys((free_port(port), 0)):
             engine = Engine(self.proxy, authority, host=profile.HOST, port=candidate, exits=False)
             problem = await self._live(engine)
             if not problem:
@@ -593,26 +689,16 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def pac(self) -> str:
-        """The PAC file served now.
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> str:
+        """Read these hosts and let the other tools' through, but those a company blocks.
 
         Returns:
-            Its JavaScript (everything direct when nothing runs).
+            The address the hosts go to, for the PAC file.
         """
         if self.proxy is None or self.engine is None:
-            return NOTHING
-        return self.proxy.pac(self.engine.port)
-
-    def serve(self, read: list[str]) -> str:
-        """Read these tools and let the others through.
-
-        Returns:
-            A mark of the PAC's new content: with it the address changes, and the apps read the
-            PAC again.
-        """
-        if self.proxy is not None:
-            self.proxy.serve(read)
-        return hashlib.sha256(self.pac().encode()).hexdigest()[:8]
+            return ""
+        self.proxy.serve(hosts, refused)
+        return f"{profile.HOST}:{self.engine.port}"
 
 
 NOTHING = 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}\n'
