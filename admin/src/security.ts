@@ -149,6 +149,7 @@ export interface PiiModelSettings {
   fields: Record<string, string>
   keep: string[]
   onError: OnError | null
+  pictures: boolean | null
 }
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
@@ -163,6 +164,7 @@ export function piiModelOf(settings: Record<string, unknown>): PiiModelSettings 
     fields: Object.fromEntries(Object.entries(record(m.fields)).filter((e): e is [string, string] => typeof e[1] === 'string')),
     keep: texts(m.keep),
     onError: (ON_ERROR as readonly unknown[]).includes(m.on_error) ? (m.on_error as OnError) : null,
+    pictures: typeof m.pictures === 'boolean' ? m.pictures : null,
   }
 }
 
@@ -192,6 +194,7 @@ export function withPiiModel(json: string, patch: Partial<PiiModelSettings>): st
   if (patch.fields !== undefined) put('fields', patch.fields, !Object.keys(patch.fields).length)
   if (patch.keep !== undefined) put('keep', patch.keep, !patch.keep.length)
   if (patch.onError !== undefined) put('on_error', patch.onError, patch.onError === null)
+  if (patch.pictures !== undefined) put('pictures', patch.pictures, patch.pictures === null)
   const out = { ...settings }
   if (Object.keys(model).length) pii.model = model
   else delete pii.model

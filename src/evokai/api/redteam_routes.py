@@ -306,7 +306,7 @@ async def publish(
             code="redteam_gate",
         )
     current = await svc.store.agents.active(app.id, agent)
-    await svc.store.agents.publish(app.id, agent, version)
+    await svc.store.agents.publish(app.id, agent, version, a.key_id)
     svc.agents.invalidate(app.id, agent)
     await audit.record(
         request,

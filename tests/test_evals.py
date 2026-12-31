@@ -520,3 +520,28 @@ async def test_a_pass_fail_judge_that_answers_in_prose_is_skipped(env: Env) -> N
     run = await wait_run(env, start.json()["runId"])
     result = run["cases"][0]["results"][run["version"]]
     assert result["checks"][0]["outcome"] == "skipped" and result["passed"]
+
+
+async def test_a_version_not_in_use_is_tested_as_itself(env: Env) -> None:
+    """Each version of a run answers with its own instructions, whichever one people get."""
+    current = await env.svc.agents.active(env.app_id, "helper")
+    other = current.model_copy(
+        update={"instructions": "Written for the version kept aside."}
+    ).with_version()
+    await env.svc.store.agents.put(
+        env.app_id, "helper", other.version, other.content(), activate=False
+    )
+    await put_case(env, "hello", input="Hello", checks=[{"type": "not_contains", "value": "zzz"}])
+    start = len(env.script.seen)
+    r = await env.client.post(
+        "/agent/v1/admin/agents/helper/evals/runs",
+        json={"version": other.version, "baseline": current.version},
+        headers=adm(env),
+    )
+    assert r.status_code in (200, 202), r.text
+    run = await wait_run(env, r.json()["runId"])
+    assert run["status"] == "done" and len(run["cases"][0]["results"]) == 2
+    said = ["kept aside" in system_text(messages) for _, messages in env.script.seen[start:]]
+    assert sorted(said) == [False, True]
+    active = await env.svc.agents.active(env.app_id, "helper")
+    assert active.version == current.version

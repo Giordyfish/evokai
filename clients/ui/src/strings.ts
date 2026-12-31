@@ -83,6 +83,14 @@ export interface Strings {
   reasoning: string
   /** Knowledge: the sources under an answer, a passage's page, the search tool's label. */
   sources: string
+  /** A sentence nothing read supports: why, by case; and an answer that could not be compared with its sources. */
+  doubtNone: string
+  doubtContradicted: string
+  doubtSource: string
+  doubtNumber: string
+  doubtDate: string
+  doubtNegation: string
+  sourcesNotChecked: string
   sourcePage: string
   searching: string
   /** Evokai's own tools, when the application gives them no label of its own (`toolLabels`). */
@@ -344,6 +352,13 @@ export const en: Strings = {
   toolRetried: 'tried again',
   reasoning: 'Reasoning',
   sources: 'Sources',
+  doubtNone: 'None of the sources read says this.',
+  doubtContradicted: 'A source says otherwise.',
+  doubtSource: 'Source {n} says otherwise.',
+  doubtNumber: 'This figure is not in the sources read.',
+  doubtDate: 'This date is not in the sources read.',
+  doubtNegation: 'A source says the opposite.',
+  sourcesNotChecked: 'Not checked against the sources.',
   sourcePage: 'p. {page}',
   searching: 'Searching the documents',
   toolRunCode: 'Working through the data',
@@ -565,6 +580,13 @@ export const it: Strings = {
   toolRetried: 'riprovato',
   reasoning: 'Ragionamento',
   sources: 'Fonti',
+  doubtNone: 'Nessuna delle fonti lette lo dice.',
+  doubtContradicted: 'Una fonte dice altro.',
+  doubtSource: 'La fonte {n} dice altro.',
+  doubtNumber: 'Questa cifra non è nelle fonti lette.',
+  doubtDate: 'Questa data non è nelle fonti lette.',
+  doubtNegation: 'Una fonte dice il contrario.',
+  sourcesNotChecked: 'Non confrontata con le fonti.',
   sourcePage: 'p. {page}',
   searching: 'Ricerca nei documenti',
   toolRunCode: 'Elaboro i dati',

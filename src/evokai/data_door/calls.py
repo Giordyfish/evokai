@@ -700,7 +700,7 @@ def person_of(key: m.ApiKey) -> GatewayPerson:
     Returns:
         Them.
     """
-    return GatewayPerson(key.application_id, key.id, key.label, key.email, key.rules)
+    return GatewayPerson.of(key)
 
 
 def _may(row: m.DataRequest, human: Human) -> bool:

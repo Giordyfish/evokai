@@ -303,6 +303,13 @@ fn hear(app: &AppHandle, m: &Value) {
         Some("ask") => asked(app, m),
         Some("decide") => decide::open(app, m),
         Some("decided") => decide::close(app, m["id"].as_str().unwrap_or_default()),
+        Some("skills") => notify(
+            app,
+            t(
+                "Your company installed skills in your coding tools. Open Evokai to read them.",
+                "La tua azienda ha installato skill nei tuoi strumenti. Apri Evokai per leggerle.",
+            ),
+        ),
         Some("confirm") => notify(
             app,
             t(

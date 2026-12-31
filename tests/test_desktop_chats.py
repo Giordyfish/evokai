@@ -23,13 +23,14 @@ from starlette.responses import JSONResponse, Response
 
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
-from evokai.gateway import chat_formats, masking
+from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
 from evokai.gateway.proxy.service import ProxyService
+from evokai.gateway.proxy.texts import Texts
 from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
-from tests.test_desktop_service import Desk, desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_desktop_service import Desk, _window, desk  # ruff: ignore[unused-import] (a fixture)
 
 MAIL = "henry.marsh@example.com"
 CHAT = f"/api/organizations/{fx.ORG}/chat_conversations/{fx.CONV}"
@@ -170,7 +171,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
         shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
-        assert shown == f"Write to {MAIL}\n\n🪄 Evokai · 🔒 {MAIL} → {token[1:-1]}"
+        assert shown.replace("\u2060", "") == f"Write to 🔒 {MAIL}\n\n🪄 Evokai · 1 value hidden"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
@@ -251,6 +252,35 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
     assert 'host == "claude.ai"' not in pac and 'host == "chatgpt.com"' in pac
     assert pc.computer.url != first  # a new address: the apps read it again
     assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
+
+
+async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT + "/completion"
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"}, {"answer": "send"})
+    asked = lambda: [v["control"] for e, v in said if e == "decide"]  # ruff: ignore[lambda-assignment]
+    await pc.desk.put("/decide", {"when": "hiding"})
+    async with pc.app() as app:
+        await app.post(url.replace("completion", "title"), json={"message_content": MAIL})
+        assert MAIL.encode() not in pc.up.seen[-1].body and not said
+        await app.post(url, json=fx.chat_body(f"Write to {MAIL}"))
+        assert json.loads(pc.up.seen[-1].body)["prompt"].endswith(f"Write to {MAIL}")
+        other = "bob" + "@" + "acme-widgets.com"
+        await app.post(url, json=fx.chat_body(f"Write to {other}"))
+        prompt = json.loads(pc.up.seen[-1].body)["prompt"]
+        assert other not in prompt and "you cancelled this message" in prompt
+        # Its title does not go either: what the person cancelled is in it.
+        sent = len(pc.up.seen)
+        title = url.replace("completion", "title")
+        r = await app.post(title, json={"message_content": f"Write to {other}"})
+        assert len(pc.up.seen) == sent and r.status_code >= 400
+        await app.post(title, json={"message_content": "Something else"})
+        assert len(pc.up.seen) == sent + 1
+        assert asked() == ["hiding", "hiding"]
+        await pc.desk.put("/tools/claude", {"choice": "block"})
+        await app.post(url, json=fx.chat_body("hello there"))
+        assert json.loads(pc.up.seen[-1].body)["prompt"] == "hello there"
+    assert asked()[2:] == ["gateway.tool"]
 
 
 async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:
@@ -348,7 +378,18 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
-    assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
+    assert parts[0].replace("\u2060", "") == "Hi 🔒 Ada\n\n🪄 Evokai · 1 value hidden"
+    assert marks.without_under(parts[0]) == "Hi Ada"
+    # Edited: what the person added stays, wherever it is, and so does their own padlock.
+    assert marks.without_under(parts[0] + " and more") == "Hi Ada and more"
+    assert marks.without_under(parts[0] + "\nand more") == "Hi Ada\nand more"
+    assert marks.without_under(parts[0].split("\n")[0]) == "Hi Ada"
+    for own in ("🔒 lock it", "Look\n\n🪄 Evokai · 3 things I like about it"):
+        assert marks.without_under(own) == own
+        marked = marks.within(Texts("en"), f"{token} {own}", [token])
+        assert marks.without_under(marked) == f"{token} {own}"
+    old = "Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000\n🔒 +2"
+    assert marks.without_under(old) == "Hi Ada"
     # Half an emoji, as in a title cut by the app: the conversation opens all the same.
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
@@ -359,7 +400,13 @@ def test_an_unfinished_bracket_is_not_lost() -> None:
     path = "/message/content/parts/0"
     raw = _sse({"p": path, "o": "append", "v": "see [A"}, {"p": "/message/status", "v": "x"})
     out = _through(chat_formats.CHATGPT, {"[X_00000000]": "y"}, raw).decode()
-    assert "".join(json.loads(x[6:])["v"] for x in out.splitlines() if x) == "see [Ax"
+    # The app counts the events: what was held goes in the next one, not in one of its own.
+    first, second = (json.loads(x[6:]) for x in out.splitlines() if x)
+    assert first["v"] == "see " and second["o"] == "patch"
+    assert second["v"] == [
+        {"p": path, "o": "append", "v": "[A"},
+        {"p": "/message/status", "o": "append", "v": "x"},
+    ]
     raw = _sse({"type": "completion", "completion": "[B", "stop_reason": "stop"})
     out = _through(chat_formats.CLAUDE_CHAT, {"[X_00000000]": "y"}, raw).decode()
     assert json.loads(out[6:])["completion"] == "[B"

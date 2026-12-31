@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from evokai.core.state import apply_state
-from evokai.desktop import ask, command, data, profile, service
+from evokai.desktop import ask, command, data, elsewhere, profile, service
 from evokai.desktop.command import restore
 from evokai.desktop.window import Window
 from evokai.gateway.force import Question
@@ -30,6 +30,9 @@ from evokai.main import build_services, create_app
 
 PORT = 18787
 MAIL = "henry.marsh@example.com"
+
+
+CONSOLE = {"X-Evokai-Console": "1"}
 
 
 @dataclass
@@ -124,8 +127,12 @@ async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
         folder.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
     monkeypatch.setenv("CODEX_HOME", str(codex))
-    monkeypatch.setattr(profile, "language", lambda: "en")
+    monkeypatch.setattr(profile, "_computers", lambda: "en")
+    monkeypatch.setattr(profile, "_chosen", [])
     monkeypatch.setattr(pii_files, "fetch", _never)
+    # The settings and the processes of the computer the tests run on are not looked at.
+    monkeypatch.setattr(elsewhere, "LINUX", tmp_path / "none" / "managed-settings.json")
+    monkeypatch.setattr(elsewhere, "MAC", tmp_path / "none")
     (claude / "settings.json").write_text('{"model": "opus"}')
     settings = apply_state(profile.settings(home, PORT)).settings
     sent: list[httpx.Request] = []
@@ -181,6 +188,22 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     text = r.json()["content"][0]["text"]
     assert MAIL in text and "Henry Marsh" in text
     assert text.startswith("> 🪄 **Evokai** · 2 ") and "🔒" in text
+
+
+async def test_the_mark_speaks_the_language_of_the_console(desk: Desk) -> None:
+    async def choose(language: str) -> str:
+        url = "/agent/v1/console/me/preferences"
+        r = await desk.client.put(url, json={"language": language}, headers=CONSOLE)
+        assert r.status_code == 200, r.text
+        return (await desk.ask(f"In {language or 'none'} to {MAIL}")).json()["content"][0]["text"]
+
+    code = await desk.client.post("/agent/v1/console/login-code", headers=desk.operator)
+    entered = await desk.client.post(
+        "/agent/v1/console/login", json={"code": code.json()["code"]}, headers=CONSOLE
+    )
+    assert entered.status_code == 204
+    assert "1 dato nascosto" in await choose("it")
+    assert "1 dato nascosto" not in await choose("auto")
 
 
 async def test_the_mark_in_the_answers_is_the_persons_choice(desk: Desk) -> None:
@@ -244,7 +267,8 @@ async def test_what_to_hide_is_followed_at_once(desk: Desk) -> None:
     assert view["hide"]["level"] == "off" and not view["hide"]["secrets"]
     await desk.ask(f"to {MAIL}")
     assert MAIL in desk.sent[-1].content.decode()
-    await desk.put("/hide", {"level": "light", "keep": ["Henry Marsh"], "types": ["person_name"]})
+    await desk.put("/hide", {"level": "light", "types": ["person_name"]})
+    await desk.put("/words", {"hide": [], "never": ["Henry Marsh"]})
     await desk.ask("Write to Mr. Henry Marsh and to Mr. Peter Cole")
     body = desk.sent[-1].content.decode()
     assert "Henry Marsh" in body and "Cole" not in body
@@ -411,8 +435,8 @@ async def test_nobody_answers_and_it_stays_stopped(
         assert (await desk.ask("project falcon")).status_code == 451 and len(said) == 4
     assert (await desk.ask("is project falcon late?")).status_code == 451 and len(said) == 6
     # Told not to ask, it does not.
-    view = await desk.put("/decide", {"on": False})
-    assert view["decide"]["on"] is False
+    view = await desk.put("/decide", {"when": "never"})
+    assert view["decide"]["on"] is False and view["decide"]["when"] == "never"
     assert (await desk.ask("the project falcon plan")).status_code == 451 and len(said) == 6
 
 
@@ -653,7 +677,7 @@ async def test_claude_code_shows_the_marks_while_they_are_on(desk: Desk) -> None
     folder = desk.home / "evokai-in-claude-code"
     assert loaded() == str(folder)
     assert json.loads((folder / ".claude-plugin" / "plugin.json").read_text())["name"] == "evokai"
-    off = {"level": "light", "secrets": True, "types": None, "keep": [], "notice": "off"}
+    off = {"level": "light", "secrets": True, "types": None, "notice": "off"}
     await desk.put("/hide", off)
     assert loaded() is None
     # A folder of the person's own stays.

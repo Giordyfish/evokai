@@ -94,10 +94,20 @@ def test_a_wildcard_under_a_country_code_company_is_allowed() -> None:
         "evokai.check",
     ],
 )
-def test_a_site_of_the_catalogue_is_refused(raw: str) -> None:
-    with pytest.raises(SiteError) as e:
-        parse([{"host": raw, "action": "block"}], strict=True)
-    assert e.value.code == "proxy_site_catalogue"
+def test_a_site_of_the_catalogue_is_blocked_only_while_nobody_reads_it(raw: str) -> None:
+    served = ["anthropic", "openai", "github"]
+    for item, more in (
+        ({"host": raw, "action": "pass"}, {}),
+        ({"host": raw, "action": "block"}, {"served": served}),
+    ):
+        with pytest.raises(SiteError) as e:
+            parse([item], strict=True, **more)
+        assert e.value.code == "proxy_site_catalogue"
+    block = [{"host": raw, "action": "block"}]
+    assert len(parse(block, strict=False)) == (raw != "evokai.check")
+    if raw != "evokai.check":
+        [site] = parse(block, strict=True)
+        assert parse(block, strict=True, served=served, kept=[site.entry]) == [site]
 
 
 def test_the_list_refuses_duplicates_bad_actions_and_too_many() -> None:
@@ -390,7 +400,7 @@ async def test_the_environment_list_shows_until_the_console_saves_one(env: Env) 
         env,
         proxy_sites=[
             {"host": "chat.example.com", "action": "block"},
-            {"host": "claude.ai", "action": "block"},  # skipped: catalogue
+            {"host": "claude.ai", "action": "pass"},  # skipped: catalogue
         ],
     )
     settings = (await env.client.get(PROXY, headers=OP)).json()["settings"]

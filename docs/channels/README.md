@@ -55,6 +55,11 @@ mapping:
 A thread of a channel belongs to one subject: a reply, a card or a button from someone else never continues another
 person's conversation.
 
+## Trying a version first
+
+`"environment": "test"` in a channel's configuration makes it answer with the version its agent has
+[in test](../environments.md): give the people who try it a channel of their own. A thread stays where it began.
+
 ## Limits and the guard
 
 Each channel has `rate: {per_user_per_hour: 60, per_channel_per_minute: 120}`; beyond them a person is told to try

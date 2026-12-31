@@ -32,6 +32,8 @@ NOBODY = "\x00nobody"
 """The subject of a caller without one (a key): it matches no conversation."""
 INSPECT = "assistant.conversation.inspect"
 """The audit action of an owner's inspection."""
+VIEW = "console_user.view"
+"""The audit action of a deployment owner looking at what a console user has."""
 NOTICE = "assistant.notice"
 """The audit action of a person accepting the first-use notice."""
 NOTICE_VERSION = 1

@@ -82,39 +82,140 @@ default. A value becomes a placeholder such as `[EMAIL_1]`, the same one for the
 answer and in the commands and files the tool writes. How it works, and what it cannot find, is in
 [Masking instead of refusing](gateway.md#masking-instead-of-refusing): **no detector finds everything**.
 
-**The mark** shows what Evokai touched, once for each message you write: 🔒 what it hid and the name the AI read instead,
-👀 what it only reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off,
-and it is never sent to the AI.
+**The mark** shows what Evokai touched, on one line, once for each message you write: 🔒 what it hid, 👀 what it only
+reported, ⚠️ what you chose to send. Of a password only the ends are shown. *Evokai mark* turns it on or off, and it is never
+sent to the AI. It is written in the language you chose for these pages.
 
 | Where | In your message | In the answer |
 | --- | --- | --- |
-| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath | the values put back are coloured |
-| Codex and the other tools | as you wrote it | a short list opens it |
-| Claude and ChatGPT | when you open the conversation again: a line beneath, while Evokai still knows the values | a short list opens it |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined |
+| Codex and the other tools | as you wrote it | one line opens it |
+| Claude and ChatGPT | when you open the conversation again: 🔒 before each value, while Evokai still knows them | one line opens it |
 
 In Claude Code it is a small component that Evokai writes in its own folder and names in `CLAUDE_CODE_PLUGIN_DIRS`, in the
 same settings file as its address. It changes what is drawn, never what is stored or sent, and it goes away with the mark, with
-*Let through* and with *Quit*.
+*Let through* and with *Quit*. The sessions that were open when Evokai connected Claude Code show the line in the answer instead:
+open a new one to see the colours.
+
+The coding tools' AI is told that Evokai put the placeholders there, so it does not take them for something you wrote. In the
+chats there is no place to tell it.
+
+### Text in pictures
+
+*Text in pictures*, on the *Protection* page, is off at first. Turned on, Evokai reads the text of the pictures your tools
+send (a screenshot, a photo of a document), on this computer, and paints over what it hides in messages, your own words
+included. What reads them is downloaded once (18 MB). Until it is here, and for a picture that cannot be read, *Unread requests*
+says what happens.
+
+Text recognition misses text: small, blurred or handwritten writing may go as it is, and faces and signatures are never
+covered. The pictures you add to a chat in the browser or in an editor are sent on their own, before the message, and are
+not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
+
+### Your words
+
+*Your words*, on the *Protection* page, holds what only you know, in one place:
+
+- **Always hide**: the name of a project, a customer, a place. Each word is replaced wherever it is written whole, with or
+  without capitals, in every tool and chat, at any level and also with the level at *Nothing*. `Aurora` is found in
+  `aurora_config`, not in `auroral`. It becomes `[OWN_WORD_...]`, and comes back in the answer you read. The descriptions of the
+  tools a request declares (an MCP server's, for example) are looked at too, for these words only; the names of tools and
+  of their fields, patterns and grammars stay as they are, or the tool would stop working. Where a tool sends
+  something Evokai cannot change (the messages of Claude's Cowork), a message with one of them is not sent.
+- **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
+  would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
+
+The values you chose to send as they are, or to hide without being asked, are under
+[*When Evokai asks you*](#when-a-control-stops-a-message).
+
+A word needs at least three letters or digits, and there is room for 200 in each list. The lists are in the same file as this
+computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
+record only counts how many times a word was hidden. They are not looked for in files a tool sends as they are, and in pictures
+only when [their text is read](#text-in-pictures).
+In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
+and your words to hide still hold: the company does not learn that you have any.
+
+### Check it yourself
+
+`evokai-desktop --check` in a terminal, with Evokai running, shows what would reach the AI providers now:
+
+```text
+Invented data, sent through each tool's own path to a provider made of code, here.
+No AI provider was called.
+
+Written:
+  My name is Giulia Ferretti, write to ...
+
+Claude Code: protected
+  The provider reads: My name is [NAME_1b2c3d4e], write to [EMAIL_5f6a7b8c] ...
+  You read back:      My name is Giulia Ferretti, write to ...
+Codex: NOT PROTECTED, you let it through
+
+Not protected: Codex.
+```
+
+A made-up name, e-mail, phone number, IBAN and access key take the real path of each tool: the address and the key written in
+the tool's own settings, then the gateway, its controls and your choices. At the end, in place of the provider, there is a
+piece of code that repeats what it received. No provider is called, nothing is recorded, and your own words are tried too but
+only counted.
+
+- **It ends with 0** when every tool found on this computer is protected, and with **1** when something is not: a tool you let
+  through or that points elsewhere, a login that goes straight to its provider (OpenCode's with ChatGPT), a value that your
+  choices hide and the provider would read, *Text in pictures* on before what reads them is here (unless *Unread requests*
+  stops them), the pause, or Evokai not running. `--json` gives the same as data, for a script.
+- What your choices leave out (the level at *Basic* leaves names) is listed as *Not hidden, by your choices*, and is not a failure.
+- With the protection of the chats on, each app's message goes through the same decision as a real one, and the check looks at the
+  computer's network settings and at the proxy. With it off, it says so and does not count it. It cannot see whether an app
+  accepts the certificate: open `https://evokai.check` in that app's browser for that.
+- It reads settings files. A variable set in one terminal, or a project with settings of its own, can still send that
+  session elsewhere.
+
+On macOS the program is `"/Applications/Evokai Desktop.app/Contents/MacOS/evokai-desktop" --check`. On Windows a program with a
+window writes nothing in the terminal: use its engine,
+`& (Resolve-Path "$env:LOCALAPPDATA\Evokai\Desktop\engine\*\python\python.exe")[-1] -I -m evokai.cli desktop check`. From a
+source tree it is `evokai desktop check`.
 
 ### When a control stops a message
 
-If a control set to `enforce` would stop your message, a small window asks what to do: *Hide and send*, *Send as it is* or
-*Cancel*. The message waits for 55 seconds; without an answer it stays stopped. Evokai never asks about what it only hides.
+A small window can ask what to do with your message before it goes. *When Evokai asks you*, on the *Protection* page,
+says when it opens:
 
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is, and hides
-  it again; *Activity* can choose the same for a value that was hidden (*Send as it is next time*). What is kept is the name
-  that took its place, never the value.
-- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else the
-  tool adds is asked about again.
+| Choice | The window opens | Without an answer |
+| --- | --- | --- |
+| *Never* | never: a stopped message stays stopped, data goes hidden | |
+| *When it stops a message* (the default) | when a control set to `enforce` stops your message, and when you write in a tool you blocked | the message is not sent |
+| *Also before it hides data* | the same, and before a message of yours goes with something hidden | what would only be hidden goes hidden |
+
+Passwords and personal data are normally hidden, not stopped: with the default choice they open no window. When you
+change your mind, what you already chose still holds.
+
+- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send as it is* or *Cancel*. It
+  covers passwords, personal data, requests Evokai cannot read, long texts and topics; a forbidden command or an address
+  is never asked about.
+- **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
+  blocked*. Then it is not asked again for ten minutes, however often the tool tries. In a company
+  nobody is asked about a blocked tool.
+- **Before hiding**, only what you write counts: not files, notes a tool adds, tool results, earlier messages, titles or
+  token counts. It asks once per message, for all its data together, and never about [your words](#your-words). In Claude Code the message gets its mark once you
+  have answered. A title the app asks for waits for your answer too: a message you cancel does not go that way.
+- **An agent that writes to another agent** is not you. Evokai can tell the two apart in Claude Code (while it shows
+  Evokai's mark in the conversation), in Codex, and in the chats: Claude, ChatGPT, Gemini, Microsoft 365 Copilot, Le Chat
+  and Grok. In every other tool, and in Claude Code with the mark off, it does not ask before hiding: the data goes
+  hidden. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
+  wrote, so there the window can also name something the app added.
+- The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
+  answering.
+- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is and
+  what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
+  as it is next time*). What is kept is the name that took its place, never the value.
+- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else
+  the tool adds is asked about again.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
-- With several questions about one message, the 55 seconds are for all of them.
-- *Ask me what to do*, on the *Protection* page, turns the window off: what you already chose still holds. It covers passwords, personal data, requests Evokai
-  cannot read, long texts and topics. A forbidden command, an address or a blocked tool is never asked about.
-- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first. When it takes a control back, what
-  you chose about it no longer counts. Each time it gets the
-  kind of data, never the data.
+- In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked
+  before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
+  data, never the data.
 - An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
-- Messages in a stream that cannot wait (Cursor's conversations) are not asked about: they stay stopped.
+- Messages in a stream that cannot wait (Cursor's conversations, and any WebSocket, as Copilot and Grok use) are not
+  asked about: they stay stopped, or go hidden.
 
 ### Other controls and your instructions
 
@@ -164,6 +265,19 @@ What to know:
   opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
   these apps are known to use, not with real accounts, plans, apps and versions;
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
+- ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
+  reads both, and the page visitors without an account get. When the mark cannot be shown in an answer, it goes in the
+  next answer of the same app, if you write there within fifteen minutes. An answer over the second connection may take
+  long, so its mark waits for it up to an hour, or until you write again in that conversation. In both cases Evokai's log
+  says which shape the answer had, never its text;
+- **Claude Desktop can be sent through another proxy** by whoever manages the computer, with the managed settings
+  `egressProxyPacUrl` or `egressProxyUrl` (`/etc/claude-desktop/managed-settings.json` on Linux, a configuration profile on
+  macOS, `SOFTWARE\Policies\Claude` in the registry on Windows). It then ignores the system's proxy and Evokai does not see
+  its messages, while claude.ai in the browser is read as usual. *Protection* says so next to Claude and does not count it as
+  protected. Evokai never changes that setting: ask who manages the computer to remove it, then close the app completely and
+  open it again, because it keeps the proxy it was opened with. On Linux Evokai also notices an app still open since before the
+  setting was removed, if Evokai had seen it. When the setting points to your own company's Evokai, and this computer has
+  joined it, *Protection* says that instead;
 - Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
   signature protects: changed, it would be refused;
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
@@ -181,6 +295,34 @@ What to know:
   `~/.local/share/evokai-desktop/certificate/root.crt` to `/usr/local/share/ca-certificates/evokai-desktop.crt` and run
   `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
 - after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
+
+### Other AI sites
+
+**Protection, Other AI sites** blocks the AI services this computer should not reach, in the browser and in the apps: all
+the others at once, those of companies based in one part of the world, those of one kind, or one by one, with exceptions.
+The list has almost 300 services, each with what it is for, the company and its country, which is where the company is
+based and not where it processes your data. A service added by a later version follows your choice.
+
+It works on its own, with the chats protected or not, and asks for no certificate: Evokai opens nothing, it only refuses the
+connection. For this it sets the system's automatic proxy address, as for the chats, and puts it back when nothing is
+blocked any more.
+
+What to know:
+
+- the tools and chats Evokai can protect (Claude, ChatGPT, Gemini and so on) are not among «the others», protected or not:
+  each has its own choice above, and *Block all the other AIs* leaves them open. Block their sites one by one, with their
+  own switch in this list. On the addresses Evokai is reading, that tool's choice decides; the service's other addresses
+  stay blocked;
+- a service you left open is an exception to the groups: its row says so, and lets you remove it;
+- what programs are built on (model APIs, Hugging Face) is blocked only as *For developers* or one by one;
+- a blocked site shows the browser's own connection error, not a page of Evokai's. The Protection page counts the attempts
+  of the last 7 days, by service; they stay on this computer, and *Delete the record* on the Activity page deletes them too;
+- a pause opens what you blocked, never what your company blocks. Quitting Evokai opens everything. If the program stops by itself, the system goes online directly
+  once it reads the proxy address again; until then a blocked site stays blocked;
+- it holds for the programs that follow the system's proxy: browsers and most apps do, a program of the terminal usually
+  does not. A proxy already set on the computer is never replaced: nothing is blocked then, and the page says so;
+- it knows services by their addresses: one that is not in the list, or an AI inside another product (a search engine's
+  answers), stays reachable.
 
 ### Your agreement with the AI providers
 
@@ -233,6 +375,11 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
+Below it, *Blocked AI sites on the computers* chooses the [AI services](#other-ai-sites) those computers do not reach. The
+providers the gateway enables are not blocked by a group, the others are. It adds up with the person's own choice: they can
+block more, not less; protecting their chats does not open a site you block, and neither does a pause. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
+rest of the rules.
+
 A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules
 change. The People page says how many computers already have the rules of now. What happened is sent every five minutes.
 When the server does not answer, the last rules hold and the computer tries again by itself. The person can
@@ -241,6 +388,48 @@ Revoking the key gives the computer back to the person, at once when it is on.
 
 A tool that the company does not allow, or whose AI provider it has not enabled, says so on the Protection page: its
 requests are refused.
+
+### The MCP servers of the AI tools
+
+An owner of the gateway can ask the computers which MCP servers their AI tools have (**AI use**, off by default). The
+program then reads the settings of Claude Code, the Claude app, Codex, Gemini CLI, OpenCode, Mistral Vibe, Cursor,
+Windsurf, Kiro, Amp and Visual Studio Code, and tells the company's server only, for each server: the tool, the server's name, whether it
+is a program or an address, the program's name or the host, and whether it is blocked. Never a key, an argument, an
+environment value or a path; a name that reads as a key is sent as `(hidden)`, and so is a program written after a `NAME=value` that cannot be told apart.
+A server with both an address and a program is what its `type` says; without one it is listed as both, and blocking either blocks it. The person reads exactly what is sent in
+**Program, Your company**, and the program says so before joining.
+
+A server the company blocks is taken out of the tool's settings and kept, whole, in Evokai's folder
+(`mcp-blocked.json`, readable by the person only); in Codex's settings it is turned off in place. It goes back when the company
+allows it, when it stops asking, when the computer leaves, when the key is revoked, and with `evokai desktop restore`. A
+server that was added again with the same name in the meantime stays as the person wrote it.
+
+Where a block does not reach the settings, the list says so (*still in the tool's settings*):
+
+- a project's `.mcp.json`, which belongs to everyone who shares the project;
+- a settings file with comments, which writing would lose, and Mistral Vibe's list;
+- a tool, or a place, that is not in the list above: it is not seen at all.
+
+There, and in a session that was already open, Evokai still stops the actions of the tools whose requests pass through
+it, when they name the server (`mcp__<server>__...`, as Claude Code and Codex do). A block does not hold while Evokai Desktop is
+closed for a server added in the meantime: it is taken out at the next start.
+
+### The company's skills
+
+A company can offer [skills](gateway.md#the-companys-skills) to its people's coding tools: folders with a `SKILL.md`, which
+tell an AI agent how to do something. They are on the **Protection** page, under the company's rules.
+
+- By default each one waits for your **yes**. You read every file first; what it can run is told apart: programs in the
+  folder, commands a tool runs by itself when it opens the skill, permissions and hooks the skill gives itself. A new version
+  asks again, and until then the one you accepted stays.
+- A company may install and update them by itself. The program says so before you join and tells you each time.
+
+Evokai writes them in `~/.claude/skills` for Claude Code and in `~/.agents/skills` for Codex, Gemini CLI, OpenCode and Mistral
+Vibe, when those tools are on the computer. A skill of yours with the same name is never replaced; one you change becomes
+yours, and is neither updated nor taken away. What arrives is written only when its SHA-256 is the one in the company's rules. When a
+skill is withdrawn, when the computer leaves and with `evokai desktop restore`, only the folders Evokai wrote, as it wrote
+them, are taken away. Files are written without the permission to run: a skill starts its programs with their interpreter
+(`sh scripts/check.sh`).
 
 What to know:
 
@@ -278,8 +467,8 @@ seconds (the usual limit is 60). A server that goes to sleep when nobody uses it
 | | |
 | --- | --- |
 | Data | Linux `~/.local/share/evokai-desktop`, macOS `~/Library/Application Support/Evokai Desktop`, Windows `%LOCALAPPDATA%\Evokai\Desktop` |
-| Ports | 18787 for the console and the tools, 18788 for the chats, on this computer only (`127.0.0.1`) |
-| Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address. A copy of each file is kept in `backups` |
+| Ports | 18787 for the console and the tools, 18788 for the chats, 18789 for refusing the blocked sites (another free one if one of the last two is taken), on this computer only (`127.0.0.1`) |
+| Settings it changes | Claude Code's `settings.json` and Codex's `config.toml`; with the chats on, the certificate and the proxy address; with AI sites blocked, the proxy address. A copy of each file is kept in `backups` |
 
 To remove it: Windows Settings, or `sh install.sh --remove` for what the terminal command installed. With a `.deb`, an
 `.rpm` or a `.dmg`, quit Evokai and run `evokai-desktop --restore` first (on macOS

@@ -177,6 +177,7 @@ def usage(
     subject: str | None,
     tag: str | None,
     agent: str | None,
+    environment: str | None = None,
 ) -> Call[UsageReport]:
     return Call(
         "GET",
@@ -189,6 +190,7 @@ def usage(
             "subject": subject,
             "tag": tag,
             "agent": agent,
+            "environment": environment,
         },
     )
 

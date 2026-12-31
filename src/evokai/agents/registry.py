@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from evokai import environments
 from evokai.agents.definitions import AgentDef
 from evokai.core.errors import NotFound
 from evokai.core.util import TtlCache
@@ -29,6 +30,12 @@ class EffectiveAgent:
     definition: dict[str, Any]
 
 
+def _forget(cache: TtlCache[Any, Any], application_id: str) -> None:
+    for key in cache.keys():
+        if key[0] == application_id:
+            cache.pop(key)
+
+
 class AgentRegistry:
     """Resolves the active or a pinned version of an application's agent."""
 
@@ -41,6 +48,8 @@ class AgentRegistry:
         self.store = store
         self._versions: TtlCache[tuple[str, str, str], AgentDef] = TtlCache(500, 3600)
         self._active: TtlCache[tuple[str, str], str] = TtlCache(500, 10)
+        self._test: TtlCache[tuple[str, str], AgentDef | bool] = TtlCache(500, 10)
+        """What answers in ``test`` (False: the agent has no version there)."""
         self._levels: TtlCache[str, Level] = TtlCache(500, 10)
         self.announce: Callable[[str], None] | None = None
         """Tells the other instances that an application's agents changed."""
@@ -82,18 +91,44 @@ class AgentRegistry:
             out.append(EffectiveAgent(record.name, agent.model_dump(mode="json")))
         return out
 
-    async def active(self, application_id: str, name: str) -> AgentDef:
-        """The agent's active version, with what it inherits.
+    async def active(
+        self, application_id: str, name: str, environment: environments.Environment | None = None
+    ) -> AgentDef:
+        """The version of the agent that answers in an environment, with what it inherits.
 
         Args:
             application_id: Owner application.
             name: Agent name, or its stable id.
+            environment: The environment; None for the one being served, which is ``production``
+                (the active version) unless something said otherwise.
 
         Returns:
             The effective definition.
         """
-        agent = await self._active_stored(application_id, name)
+        agent = None
+        if (environment or environments.current()) == environments.TEST:
+            agent = await self._test_stored(application_id, name)
+        if agent is None:
+            agent = await self._active_stored(application_id, name)
         return resolve_agent(agent, await self.level(application_id))
+
+    async def _test_stored(self, application_id: str, name: str) -> AgentDef | None:
+        """The version in the agent's ``test`` environment (re-checked every few seconds).
+
+        Returns:
+            The definition, or None when test has none of its own.
+        """
+        hit = self._test.get((application_id, name))
+        if hit is None:
+            row = await self.store.agents.in_test(application_id, name)
+            # A version kept aside keeps the name it was saved with; a rename moves the row's.
+            hit = row is not None and AgentDef.model_validate({
+                **row.definition,
+                "name": row.name,
+                "version": row.version,
+            })
+            self._test.set((application_id, name), hit)
+        return hit if isinstance(hit, AgentDef) else None
 
     async def _active_stored(self, application_id: str, name: str) -> AgentDef:
         """The agent's active version as stored (re-checked every few seconds).
@@ -138,9 +173,9 @@ class AgentRegistry:
         An agent is cached under each name it was asked by (its name, its id), so all of them go.
         """
         self._levels.pop(application_id)
-        for key in self._active.keys():
-            if key[0] == application_id:
-                self._active.pop(key)
+        # The versions too: a rename changes in place those not in use.
+        for cache in (self._active, self._test, self._versions):
+            _forget(cache, application_id)
 
     async def pinned(self, application_id: str, name: str, version: str) -> AgentDef:
         """A specific version, or the active one if it no longer exists, with what it inherits.

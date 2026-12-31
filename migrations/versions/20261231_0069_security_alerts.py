@@ -1,7 +1,7 @@
 """security alerts: rules on the security events, the alerts they made and their deliveries
 
-Revision ID: rules4
-Revises: rules3
+Revision ID: 0069
+Revises: 0068
 Create Date: 2026-12-31 23:30:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "rules4"
-down_revision = "rules3"
+revision = "0069"
+down_revision = "0068"
 branch_labels = None
 depends_on = None
 

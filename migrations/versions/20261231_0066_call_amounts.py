@@ -1,7 +1,7 @@
 """call amounts: what people's tool calls moved, for the ask rules that limit a total
 
-Revision ID: rules1
-Revises: 0047
+Revision ID: 0066
+Revises: 0065
 Create Date: 2026-12-31 20:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "rules1"
-down_revision = "0047"
+revision = "0066"
+down_revision = "0065"
 branch_labels = None
 depends_on = None
 

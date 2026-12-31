@@ -28,14 +28,14 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, force, rules
+from evokai.gateway import ai_services, desktops, ending, force, mcp_servers, profiles, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import ProviderId, initial_policy
 from evokai.gateway.force import ControlId
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
-from evokai.identity import console
+from evokai.identity import console, made_keys, provisioning
 from evokai.identity.auth import bearer
 from evokai.identity.models import GatewayPerson
 from evokai.identity.roles import authorize
@@ -125,8 +125,10 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
 
     Returns:
         id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
-        tokensPerMonth, toolRules, desktop, data (what it shares with people's AI apps),
-        createdAt, and the caller's role and the count of active people when known.
+        tokensPerMonth, toolRules, desktop, mcpServers (whether computers say which ones their
+        tools have), blockAis (the AI services blocked on the computers with Evokai Desktop),
+        data (what it shares with people's AI apps), createdAt, and the caller's role and the
+        count of active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -142,7 +144,9 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "tokensPerMonth": g.get("tokens_per_month"),
         "toolRules": g.get("tool_rules") or {},
         "desktop": rules.of_desktops(g).model_dump(),
+        "mcpServers": mcp_servers.of(g).inventory,
         "peopleDecide": list(force.allowed(g)),
+        "blockAis": ai_services.of(g.get(ai_services.SETTING)).stored(),
         "data": g.get(rules.SHARED) or {},
         "createdAt": gw.created_at.isoformat(),
     }
@@ -271,6 +275,9 @@ class GatewayChange(BaseModel):
     people_decide: list[ControlId] | None = None
     """The controls whose stopped messages the person may send anyway, after they are asked
     (``evokai.gateway.force``). Each time is recorded, without the value."""
+    block_ais: ai_services.AiBlocks | None = None
+    """The AI services blocked on the computers with Evokai Desktop that join the gateway
+    (``GET /v1/admin/ai-services`` lists them); those of its providers only by name."""
     data: sharing.Sharing | None = None
     """What the gateway shares with people's own AI apps, whole (``evokai.data_door``): only from
     applications the caller owns."""
@@ -318,6 +325,8 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         settings["desktop"] = body.desktop.model_dump()
     if body.people_decide is not None:
         settings[force.SETTING] = [c for c in force.CONTROLS if c in body.people_decide]
+    if body.block_ais is not None:
+        settings[ai_services.SETTING] = ai_services.checked(body.block_ais)
     if body.data is not None:
         settings[rules.SHARED] = await sharing.saved(svc, a.login, settings, body.data)
     for name in ("tokens_per_day", "tokens_per_month"):
@@ -382,23 +391,82 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
     }
 
 
+class McpChange(BaseModel):
+    """A change of what the gateway decides about MCP servers (unset fields stay)."""
+
+    model_config = ConfigDict(extra="forbid")
+    inventory: bool | None = None
+    """Whether joined computers say which MCP servers their AI tools have. Off, the list is
+    deleted and every computer puts back what was blocked."""
+    new: mcp_servers.Decision | None = None
+    """What holds for a server nobody decided about."""
+    rules: dict[mcp_servers.ServerKey, mcp_servers.Decision | None] = Field(
+        default_factory=dict, max_length=mcp_servers.MAX_RULES
+    )
+    """Decisions to add or change; null: as for a new one."""
+
+
+@one.patch("/mcp")
+async def decide_mcp(body: McpChange, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
+    """Decide about the MCP servers of the people's AI tools (owners).
+
+    Returns:
+        inventory, new, rules.
+
+    Raises:
+        BadRequest: Too many decisions.
+    """
+    settings = dict(a.gateway.gateway or {})
+    before = mcp_servers.of(settings)
+    decided = {k: v for k, v in {**before.rules, **body.rules}.items() if v is not None}
+    if len(decided) > mcp_servers.MAX_RULES:
+        raise BadRequest("Too many decisions.", code="too_many")
+    after = mcp_servers.Decisions(
+        inventory=before.inventory if body.inventory is None else body.inventory,
+        new=body.new or before.new,
+        rules=decided,
+    )
+    settings[mcp_servers.SETTING] = after.model_dump()
+    await svc.store.applications.update(a.gateway.id, by=a.login.actor, gateway=settings)
+    if not after.inventory:
+        await svc.store.mcp_seen.clear(a.gateway.id)
+    svc.gateway.forget(a.gateway.id)
+    touched = {k: before.rules.get(k) for k in body.rules}
+    await audit.record(
+        request,
+        a.login,
+        "gateway.mcp",
+        application_id=a.gateway.id,
+        target=a.gateway.slug,
+        before={"inventory": before.inventory, "new": before.new, "rules": touched},
+        after={"inventory": after.inventory, "new": after.new, "rules": dict(body.rules)},
+    )
+    return after.model_dump()
+
+
 @one.get("/people")
 async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
     """The people of a gateway: one personal key each (never its secret).
 
     Returns:
         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
-        them alone), hides (what their requests hide, tool by tool), computers (with Evokai
-        Desktop; ``current``: whether each has
-        the rules of now, None when it does not say).
+        them alone), profiles (the names of those they have), hides (what their requests hide,
+        tool by tool), computers (with Evokai Desktop; ``current``: whether each has the rules of
+        now, None when it does not say).
     """
     computers = await svc.store.desktops.of(a.gateway.id)
+
+    settings = a.gateway.gateway or {}
+
+    def hides(person: GatewayPerson, tool: str) -> dict[str, Any]:
+        said = rules.shown(rules.policy(svc.guard, a.gateway, person, tool))
+        return {**said, "blocked": rules.blocked(settings, person, tool)}
 
     def of(k: m.ApiKey) -> list[dict[str, Any]]:
         mine = computers.get(k.id) if k.revoked_at is None else None
         if not mine:
             return []
-        person = GatewayPerson(k.application_id, k.id, k.label, k.email, k.rules)
+        person = GatewayPerson.of(k)
         now = desktops.rules_for(svc, a.gateway, person)["revision"]
         # A version that does not say which rules it has: unknown, not late.
         return [
@@ -420,13 +488,8 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
                 "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
                 "revoked": k.revoked_at is not None,
                 "rules": rules.of_person(k.rules).stored(),
-                "hides": {
-                    tool: {
-                        **rules.shown(rules.policy(svc.guard, a.gateway, k, tool)),
-                        "blocked": rules.blocked(a.gateway.gateway or {}, k, tool),
-                    }
-                    for tool in TOOLS
-                },
+                "profiles": [p.name for p in profiles.mine(settings, GatewayPerson.of(k))],
+                "hides": {tool: hides(GatewayPerson.of(k), tool) for tool in TOOLS},
                 "computers": of(k),
             }
             for k in await _people(svc, a.gateway.id)
@@ -463,9 +526,17 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
             "This e-mail already has a live gateway key: a person belongs to one gateway.",
             code="email_taken",
         )
+    address = provisioning.address_of(body.label, email)
+    await provisioning.may_join(svc, address)
     key = generate_gateway_key()
     key_id = await svc.store.applications.add_key(
-        a.gateway.id, key.kind, key.prefix, key.secret_hash, body.label.strip(), email
+        a.gateway.id,
+        key.kind,
+        key.prefix,
+        key.secret_hash,
+        body.label.strip(),
+        email,
+        author=made_keys.author_of(a.login),
     )
     await audit.record(
         request,
@@ -475,6 +546,8 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
         target=f"evk_gw_{key.prefix}",
         after={"label": body.label.strip(), **({"email": email} if email else {})},
     )
+    if address:
+        await provisioning.joined(svc, key_id, address)
     return {"id": key_id, "label": body.label.strip(), "email": email, "key": key.value}
 
 
@@ -528,7 +601,13 @@ async def change_person(
                 "This e-mail already has a live gateway key: a person belongs to one gateway.",
                 code="email_taken",
             )
+    address = provisioning.address_of(label, email)
+    moved = address != provisioning.address_of(row.label, row.email)
+    if moved:
+        await provisioning.may_join(svc, address)
     await svc.store.applications.update_key(row.id, label=label, email=email)
+    if moved and address:  # without an address they stay who they were: their leaving still counts
+        await provisioning.joined(svc, row.id, address)
     before, after = rules.of_person(row.rules).stored(), None
     if body.rules is not None:
         after = body.rules.stored()
@@ -572,11 +651,8 @@ async def revoke_person(key_id: str, svc: Svc, a: Gw, request: Request) -> dict[
     row = await svc.store.applications.key(key_id)
     if row is None or row.kind != GATEWAY_KIND or row.application_id != a.gateway.id:
         raise NotFound("Unknown key.", code="unknown_key")
-    if not await svc.store.applications.revoke_key(a.gateway.id, key_id):
+    if not await ending.revoke(svc, row):
         raise NotFound("Unknown key.", code="unknown_key")
-    await svc.store.door.remove(gateway_id=a.gateway.id, key_id=key_id)
-    await svc.gateway.choices.forget(key_id)
-    await svc.auth.forget_cached_keys()
     await audit.record(
         request,
         a.login,

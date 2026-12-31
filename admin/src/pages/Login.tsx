@@ -13,7 +13,7 @@ import { setTitle } from '../state'
 import { toggleTheme, useDark } from '../theme'
 import { Btn, Field, Icon } from '../ui'
 
-const SSO_ERRORS = new Set(['mfa_required', 'not_allowed', 'no_role', 'email_unverified', 'disabled', 'state', 'token', 'provider', 'not_configured'])
+const SSO_ERRORS = new Set(['mfa_required', 'not_allowed', 'no_role', 'email_unverified', 'disabled', 'left', 'not_in_directory', 'state', 'token', 'provider', 'not_configured'])
 
 /** The reason a single sign-on was refused, from `#/login?sso_error=...`. */
 function ssoErrorFromHash(hash: string): string | null {

@@ -166,6 +166,54 @@ describe('<evokai-chat>', () => {
     expect(evokai.calls.filter((c) => c.url.endsWith('/chat'))[1]!.body).toMatchObject({ confirm: { actionId: 'a1', approve: true } })
   })
 
+  test('sentences no source supports get a mark that says why, live and in a table', async () => {
+    const { el, $, $$, evokai } = await mounted(
+      [
+        [
+          { type: 'text', delta: 'Rispondiamo entro **30 giorni** [1]. Costa 7,90 euro.\n\n| Voce | Euro |\n| --- | --- |\n| Reso | 12 |\n' },
+          { type: 'done', conversationId: 'c1', reason: 'end_turn', sourceCheck: 'pending' } as never,
+        ],
+      ],
+      { locale: 'it' },
+    )
+    evokai.sourceCheck = {
+      status: 'checked',
+      sentences: [
+        { text: 'Costa 7,90 euro.', why: 'number' },
+        { text: '| Reso | 12 |', why: 'contradicted', source: 1 },
+        { text: 'Non è in questa risposta.', why: 'none' },
+      ],
+    }
+    el.open()
+    await until(() => $('textarea'))
+    await el.send('resi?')
+    await until(() => $('[part=doubt]'))
+    const marks = $$('[part=doubt]')
+    expect(marks.map((x) => x.querySelector('button')!.getAttribute('aria-label'))).toEqual(['Questa cifra non è nelle fonti lette.', 'La fonte 1 dice altro.'])
+    expect(marks[0]!.closest('p')!.textContent).toBe('Rispondiamo entro 30 giorni [1]. Costa 7,90 euro.?')
+    expect(marks[1]!.closest('td')!.textContent).toBe('12?')
+    marks[0]!.dispatchEvent(new Event('pointerenter'))
+    await tick()
+    expect($('[part=doubt-card]')!.textContent).toBe('Questa cifra non è nelle fonti lette.')
+    expect($('[part=source-check]')).toBeNull()
+  })
+
+  test('an answer that could not be checked says so, and has no mark', async () => {
+    const { el, $, evokai } = await mounted([
+      [
+        { type: 'text', delta: 'Within 30 days.' },
+        { type: 'done', conversationId: 'c1', reason: 'end_turn', sourceCheck: 'pending' } as never,
+      ],
+    ])
+    evokai.sourceCheck = { status: 'not_checked', sentences: [] }
+    el.open()
+    await until(() => $('textarea'))
+    await el.send('returns?')
+    await until(() => $('[part=source-check]'))
+    expect($('[part=source-check]')!.textContent).toBe('Not checked against the sources.')
+    expect($('[part=doubt]')).toBeNull()
+  })
+
   test('citations: superscript markers link to the sources listed under the answer, in Italian too', async () => {
     const cite = (index: number, url: string | null) => ({
       type: 'citation',

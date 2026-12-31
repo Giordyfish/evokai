@@ -1,0 +1,121 @@
+## email
+Gentili signori, mi chiamo [[person|Leonardo Capuano]] e sono nato a {{Napoli}} il [[dob|12.09.1990]]. Il mio codice fiscale è [[cf|@cf:RSSLCU90P52F839@]].
+%%
+Vi comunico il cambio di residenza: da [[address|Via Monte Rosa 41, 20149 Milano]] a [[address|Viale Trieste 8/B, 27100 Pavia (PV)]]. Grazie, [[person|Amelia Fossati]]
+%%
+Ho pagato con la Mastercard [[card|@card:531092774401836@]], scad. [[carddetail|02/2029]], ma l'ordine 9917204 risulta ancora in attesa.
+%%
+Mio padre, [[person|Ermanno Bassetti]], nato il [[dob|3 aprile 1948]] a {{Cuneo}}, non riceve più la bolletta in [[address|Strada Provinciale 12, 12100 Cuneo]].
+%%
+Per la consegna potete citofonare a [[person|Hoxha]], [[address|Largo Augusto 3, 34121 Trieste]]. Se non ci sono, chiamate il [[phone|+39 347 220 9184]].
+%%
+Salve, il rimborso non è arrivato sull'IBAN [[iban|@iban:ITS0503401647000000219043@]]. Resto a disposizione, [[person|Clarissa Montefusco]] ([[email|clarissa.montefusco@posta.example]])
+%%
+Allego copia del passaporto [[doc|YC7719034]] di [[person|Oleksandr Bondarenko]], nato a {{Leopoli}} il [[dob|27/01/1986]].
+%%
+Buonasera, vorrei disdire il contratto intestato a [[person|Rina Spadaro]], [[address|Via Etnea 233, Catania]], perché mia madre si è trasferita da me.
+%%
+Ciao [[person|Edoardo]], [[person|Miriam]] mi ha detto che la perizia di [[person|Venturini]] arriva lunedì. A presto, [[person|Nora]]
+## business
+Tra la società {{Ponteverde S.r.l.}}, P.IVA [[vat|@vat:0926614037@]], e la sig.ra [[person|Donatella Ricciardi]], nata a {{Salerno}} il [[dob|21 giugno 1972]], si conviene quanto segue.
+%%
+DDT 5510238 del {{02/12/2026}}: lotto 20261147, lotto 20261148, vettore {{Trasporti Adige}}, destinatario {{Magazzino Sud}}.
+%%
+Conferma d'ordine 8830174: 40 pezzi art. 55120098, consegna in 5 giorni lavorativi, resa franco fabbrica.
+%%
+Fattura intestata a [[person|Walter Gambino]], [[address|Via Cavour 90, 90133 Palermo]], codice fiscale [[cf|@cf:MRTGRG67T09A944@]], importo 2.310,00 euro.
+%%
+Alla riunione hanno partecipato [[person|Lavinia Orsini]], [[person|Kwame Mensah]] e [[person|Piergiorgio Dalla Costa]]; ha preso nota [[person|Selene Farina]].
+%%
+Pagamento ricevuto da [[person|Emanuela Tosi]] con bonifico da [[iban|@iban-grouped:ITH0100503200000000218450@]], causale: saldo ordine 4470912.
+%%
+L'auto aziendale targata [[plate|FT 482 KZ]] passa da [[person|Renzo Mazzoleni]] a [[person|Patrizia Lunardi]] dal primo del mese.
+%%
+Il locatore dichiara che l'immobile di [[address|Via San Vitale 27, 40125 Bologna]] è censito al foglio [[cadastral|188]], particella [[cadastral|94]], sub [[cadastral|12]].
+%%
+Il paziente [[person|Corrado Bellini]] soffre di [[sensitive|diabete di tipo 2]] e assume metformina due volte al giorno.
+## data
+id;nome;cognome;data_nascita;citta
+1;[[person|Vera]];[[person|Cattabriga]];[[dob|1979-10-03]];{{Modena}}
+2;[[person|Samuele]];[[person|Obinna]];[[dob|2001-05-22]];{{Parma}}
+%%
+| Dipendente | Matricola | Ferie residue |
+|:--|--:|--:|
+| [[person|Loredana Piva]] | {{10442}} | 12 |
+| [[person|Abdel Haddad]] | {{10443}} | 7 |
+| [[person|Marzia De Luca]] | {{10444}} | 0 |
+%%
+{"ordine": 6612093, "cliente": {"nome": "[[person|Tullio Sartori]]", "telefono": "[[phone|+39 335 771 4402]]"}, "righe": [{"nome": "Vaso Ginevra", "qta": 2}]}
+%%
+[{"nome": "Milano Centrale", "tipo": "stazione", "binari": 24}, {"nome": "Roma Termini", "tipo": "stazione", "binari": 32}]
+%%
+nome,cognome,reparto,interno
+[[person|Alba]],[[person|Righetti]],Vendite,{{214}}
+[[person|Dragan]],[[person|Petrovic]],Officina,{{233}}
+%%
+Intestatario: [[person|Severino Colombari]]
+Indirizzo: [[address|Via Pascoli 5]]
+CAP e città: [[address|47921 Rimini]]
+Telefono: [[phone|0541 772 190]]
+%%
+nome;prezzo;fornitore
+Olio Riviera;12,50;{{Frantoio Ponente}}
+Vino Bianca;8,90;{{Cantine Sole}}
+%%
+Paziente: [[person|Iolanda Ferri]]
+Nata il: [[dob|14/07/1955]]
+Medico curante: [[person|Attilio Grassi]]
+Tessera sanitaria: [[health|80380001234567890128]]
+%%
+{"passeggeri": [{"nome": "[[person|Zeno]]", "cognome": "[[person|Pavan]]", "documento": "[[doc|CA48217DF]]"}, {"nome": "[[person|Aicha]]", "cognome": "[[person|Benali]]", "documento": "[[doc|AY3381920]]"}]}
+%%
+{"nome": "backup-notturno", "cron": "0 2 * * *", "proprietario": "sistemi", "attivo": true}
+%%
+| Nome | Capitale | Abitanti |
+|---|---|---|
+| Francia | Parigi | 68 milioni |
+| Giorgia | Tbilisi | 3,7 milioni |
+## chat
+mio figlio [[person|Tobia]] compie gli anni il [[dob|18 agosto]], mi scrivi un invito?
+%%
+puoi tradurre in inglese la mail che ho mandato a [[person|Francesca Limongi]] la settimana scorsa?
+%%
+sto litigando con [[person|Gennaro]] del terzo piano per il parcheggio, come gli scrivo senza offenderlo?
+%%
+Mi hanno clonato la carta [[card|@card:448527001936284@]], scadenza [[carddetail|06/28]]: cosa devo fare?
+%%
+abito in [[address|vicolo Stretto 9, 37121 Verona]], quali farmacie ho vicino?
+%%
+il mio pin è [[credential|48213]] e l'utente è [[user|@marta.lenzi]], non entro nell'app
+%%
+Come si dice "buon compleanno, [[person|Ludovica]]" in giapponese?
+## foreign
+Il fornitore tedesco chiede il pagamento su [[iban|@iban:DE500105175407324931@]], referente [[person|Katharina Vogel]].
+%%
+DNI del conducente: [[foreign|@nif:71529384@]], patente rilasciata a {{Siviglia}}.
+%%
+PESEL [[foreign|@pesel:9107215836@]] della signora [[person|Agnieszka Nowak]], nata a {{Cracovia}} il [[dob|21/07/1991]].
+## clean
+La mozzarella del lotto 4471820 ha scadenza 12/26, quella del lotto 4471833 ha scadenza 01/27.
+%%
+Codice articolo 90011827, ordine fornitore 3312907, commessa 2026-0417: tutto in regola.
+%%
+La Repubblica è nata il 2 giugno 1946 con il referendum.
+%%
+Il tirocinio ha durata di 6 mesi; la domanda scade il 30/09/2027.
+%%
+Nome del progetto: Ginestra. Stato: in corso. Priorità: alta. Scadenza: 04/27.
+%%
+Il modello Sofia della cucina ha ante in rovere; la versione Bianca costa 200 euro in meno.
+%%
+Imposta la variabile NOME_CLIENTE nel file .env e rilancia il job 7719920.
+%%
+Riassumi I promessi sposi in dieci righe e spiega chi è don Abbondio.
+%%
+La strada provinciale è chiusa al km 14; passare dalla statale 36 verso Lecco.
+%%
+Errore 40012 alla riga 3381: la colonna «nome» non può essere vuota.
+%%
+Biglietto n. 77120394 valido per il museo il 5 gennaio, ingresso da piazza del Duomo.
+%%
+Il contatore segna 48213 kWh, la lettura precedente era 47110 kWh.

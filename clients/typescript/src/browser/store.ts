@@ -22,6 +22,7 @@ import type {
   PendingConfirmation,
   RewrittenEvent,
   SessionConversation,
+  SourceCheck,
   StoredMessage,
   ToolStatus,
   TurnPhase,
@@ -97,6 +98,8 @@ export interface ChatMessage {
   local?: string
   /** Knowledge passages the answer may cite as `[n]`, by number. */
   citations?: Citation[]
+  /** Whether what was read supports the answer (`source_check` of the agent, mode `show`). */
+  sourceCheck?: SourceCheck
   /** A user message: the files attached to it. */
   attachments?: AttachmentRef[]
 }
@@ -331,6 +334,8 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       return addCitation(citationOf(e as unknown as Record<string, unknown>))
     case 'approval':
       return addPart({ kind: 'approval', approval: approvalOf(e) })
+    case 'source_check':
+      return (m) => ({ ...m, sourceCheck: { status: e.status, sentences: Array.isArray(e.sentences) ? e.sentences : [] } })
     case 'error':
       return addPart({ kind: 'error', code: e.code, message: e.message })
     default:

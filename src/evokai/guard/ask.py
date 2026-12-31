@@ -745,6 +745,16 @@ class AskRules:
             if p.rule.amount is not None and p.rule.amount.per and self._applies(p, name)
         ]
 
+    def asking(self, name: str) -> list[Placed]:
+        """The rules that may make a call of this tool wait, highest level first.
+
+        Returns:
+            Them; empty when ``askable`` is false.
+        """
+        if not self.askable(name):
+            return []
+        return [p for p in self.rules if p.rule.effect == "ask" and self._applies(p, name)]
+
     def askable(self, name: str) -> bool:
         """Whether some call of this tool may wait for the person or be refused.
 

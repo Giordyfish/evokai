@@ -1,7 +1,7 @@
 """mcp tools: the versions of the MCP servers' tools and which are approved
 
-Revision ID: rules3
-Revises: rules2
+Revision ID: 0068
+Revises: 0067
 Create Date: 2026-12-31 23:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "rules3"
-down_revision = "rules2"
+revision = "0068"
+down_revision = "0067"
 branch_labels = None
 depends_on = None
 

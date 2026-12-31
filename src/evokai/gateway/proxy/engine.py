@@ -49,6 +49,7 @@ from evokai.gateway.proxy import sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite, anything
 from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.adapters import copilot as copilot_adapters
+from evokai.gateway.proxy.adapters import openai as openai_adapters
 from evokai.gateway.proxy.ca import Authority
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
 from evokai.gateway.relay import elapsed_ms
@@ -62,6 +63,10 @@ BODY_SLACK = 4
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
+CUT = "evokai_cut"
+"""The person's key a running request ends with (``evokai.gateway.ending.Running``)."""
+CHANGE = "evokai_change"
+"""An answer's transform."""
 HELD = "evokai_held"
 """An answer read whole: its transform and its token reader."""
 WS_RESTORE = "evokai_ws_restore"
@@ -243,6 +248,8 @@ class EvokaiAddon:
         if self.proxy.rereads(r.method, host, path):
             flow.metadata["evokai_reread"] = True
             r.headers["accept-encoding"] = "gzip"
+        if host == openai_adapters.CHATGPT:
+            r.headers.pop(openai_adapters.CHATGPT_ENCODING, None)
         adapter = self.proxy.adapter(r.method, host, path)
         socket = "upgrade" in r.headers and copilot_adapters.unread_socket(host, path)
         if adapter is None and socket:
@@ -291,6 +298,7 @@ class EvokaiAddon:
             return
         if stream.pending is not None:
             flow.metadata["evokai_pending"] = stream.pending
+            self._hold(flow, stream.pending.person.key_id)
 
         def tap(chunk: bytes) -> bytes | list[bytes]:
             out = stream.feed(chunk) if chunk else stream.finish()
@@ -350,6 +358,22 @@ class EvokaiAddon:
                 flow.request.headers[name] = value
         if decision.pending is not None:
             flow.metadata["evokai_pending"] = decision.pending
+            self._hold(flow, decision.pending.person.key_id)
+
+    def _hold(self, flow: http.HTTPFlow, key_id: str) -> None:
+        """While a request runs, revoking the person's key closes it."""
+
+        def stop() -> None:
+            if self.hang_up is not None:
+                self.hang_up(flow)
+
+        flow.metadata[CUT] = (key_id, stop)
+        self.proxy.gws.running.add(key_id, stop)
+
+    def _let(self, flow: http.HTTPFlow) -> None:
+        """A request ended by itself."""
+        if (held := flow.metadata.pop(CUT, None)) is not None:
+            self.proxy.gws.running.remove(*held)
 
     # Responses
 
@@ -370,7 +394,12 @@ class EvokaiAddon:
             again = None
             if flow.metadata.get("evokai_reread") and flow.response.status_code < 400:
                 h = flow.response.headers
-                again = self.proxy.reread(h.get("content-type", ""), h.get("content-encoding", ""))
+                again = self.proxy.reread(
+                    h.get("content-type", ""),
+                    h.get("content-encoding", ""),
+                    flow.request.host,
+                    flow.request.path.partition("?")[0],
+                )
             flow.response.stream = True if again is None else self._changed(flow, again)
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
@@ -386,6 +415,7 @@ class EvokaiAddon:
         transform = self.proxy.transform(
             pending, flow.response.status_code, content_type, encoding, inner
         )
+        flow.metadata[CHANGE] = transform
         if usage is None and transform is None:
             flow.response.stream = True
             return
@@ -460,6 +490,7 @@ class EvokaiAddon:
         await self._finish(flow, outcome)
 
     async def _finish(self, flow: http.HTTPFlow, outcome: str) -> None:
+        self._let(flow)
         pending: Pending | None = flow.metadata.pop("evokai_pending", None)
         if pending is None:
             return
@@ -469,6 +500,8 @@ class EvokaiAddon:
             if outcome in ("cancelled", "failed") and usage.complete:
                 outcome = "forwarded"
         status = flow.response.status_code if flow.response is not None else 502
+        kind = flow.response.headers.get("content-type", "") if flow.response is not None else ""
+        self.proxy.unsaid(pending, flow.metadata.pop(CHANGE, None), kind, outcome)
         self.proxy.done(pending, status, usage, outcome, flow.metadata.get("evokai_first_byte"))
 
     # WebSocket
@@ -533,6 +566,8 @@ class EvokaiAddon:
             flow.metadata.setdefault(WS_OPEN, []).append(
                 _Open(verdict.pending, time.perf_counter())
             )
+            if CUT not in flow.metadata:
+                self._hold(flow, verdict.pending.person.key_id)
 
     def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
         if WS_JOINER not in flow.metadata:
@@ -585,6 +620,7 @@ class EvokaiAddon:
 
     async def websocket_end(self, flow: http.HTTPFlow) -> None:
         """A WebSocket closed: the requests still waiting for their answer were cancelled."""
+        self._let(flow)
         for left in flow.metadata.pop(WS_OPEN, None) or []:
             self.proxy.done(left.pending, WS_STATUS, None, "cancelled", left.first_byte)
 

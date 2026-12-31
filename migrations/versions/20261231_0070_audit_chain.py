@@ -2,8 +2,8 @@
 
 Entries already there stay as they are, without a number: they are from before the chain.
 
-Revision ID: rules5
-Revises: rules4
+Revision ID: 0070
+Revises: 0069
 Create Date: 2026-12-31 23:50:00
 """
 
@@ -12,8 +12,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "rules5"
-down_revision = "rules4"
+revision = "0070"
+down_revision = "0069"
 branch_labels = None
 depends_on = None
 

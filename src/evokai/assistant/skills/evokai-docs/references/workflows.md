@@ -98,7 +98,7 @@ cannot write another one.
 
 | Kind | Fields | Output |
 | --- | --- | --- |
-| `agent` | `agent` (it must allow the `server` channel), `input` (a template, or `[{role, text}]`), `attachments` (`[{name, text, mediaType}]`), `output_schema` (JSON Schema of an object, default the agent's own), `groups` (knowledge access) | The structured answer, or the text |
+| `agent` | `agent` (it must allow the `server` channel), `input` (a template, or `[{role, text}]`), `attachments` (`[{name, text, mediaType}]`), `output_schema` (JSON Schema of an object, default the agent's own), `groups` (knowledge access), `environment` (`test` for the version the agent has [in test](environments.md)) | The structured answer, or the text |
 | `tool` | `server`, `tool` (its own name on the server), `arguments` (templates), `approval` (the approval step that authorises it), `safe`, `label` and `label_values` (what the approval shows) | The tool's result (parsed when it is JSON) |
 | `approval` | `question`, `summary` (lines; default the labels of the tool steps it authorises), `details` (facts shown with the question), `approvers` (`roles`, `groups`), `timeout_seconds` (default 7 days), `on_timeout` (`reject` or `approve`), `on_reject` (`end` or `continue`), `edit` (`from`, an earlier agent step whose proposal the approver may correct, and `fields`) | `{approved, decision, by, via, comment, at}`, with `edit` also `{values, changes, edited}` |
 | `condition` | `if` (an expression), `then`, `else` (a later step or `end`; default the next step) | `{value}` |

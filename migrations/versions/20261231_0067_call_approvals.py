@@ -1,7 +1,7 @@
 """call approvals: tool calls that wait for a manager, in the approvals queue of the workflows
 
-Revision ID: rules2
-Revises: rules1
+Revision ID: 0067
+Revises: 0066
 Create Date: 2026-12-31 21:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "rules2"
-down_revision = "rules1"
+revision = "0067"
+down_revision = "0066"
 branch_labels = None
 depends_on = None
 

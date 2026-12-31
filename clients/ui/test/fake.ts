@@ -1,5 +1,5 @@
 /** A fake Evokai behind `fetch`: a token endpoint, the session routes and scripted turns streamed as SSE. */
-import type { Connection, EvokaiEvent, Memory, MemoryState } from '@evokai/evokai-client/browser'
+import type { Connection, EvokaiEvent, Memory, MemoryState, SourceCheck } from '@evokai/evokai-client/browser'
 
 export interface Call {
   method: string
@@ -86,6 +86,7 @@ export function fakeEvokai(
       if (c) Object.assign(c, { status: 'not_connected', account: null, lastUsedAt: null })
       return new Response(null, { status: 204 })
     }
+    if (url.endsWith('/source-check')) return json(out.sourceCheck)
     if (url.endsWith('/v1/session/conversation')) return json({ messages: [], pending: null, lastSeq: 0, runningTurnId: null })
     if (url.endsWith('/v1/session/chat') || url.endsWith('/v1/session/regenerate')) {
       const refused = refusals.shift()
@@ -123,7 +124,9 @@ export function fakeEvokai(
     if (url.endsWith('/conversations')) return json({ items: [{ id: 'c0', title: 'Order 1042' }, { id: 'c9', title: 'Conversation' }] })
     return json({ error: 'not_found' }, 404)
   }
-  return { fetch, calls, usage, mem, connections }
+  /** `sourceCheck`: what the source-check route answers. */
+  const out = { fetch, calls, usage, mem, connections, sourceCheck: { status: 'pending', sentences: [] } as SourceCheck }
+  return out
 }
 
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))

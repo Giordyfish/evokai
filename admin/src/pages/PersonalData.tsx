@@ -20,6 +20,7 @@ export function PersonalDataPanel({
   mode,
   extraTypes,
   localModel,
+  pictures,
   readOnly,
 }: {
   /** The settings JSON of this scope, and its setter. */
@@ -33,6 +34,8 @@ export function PersonalDataPanel({
   mode?: SecurityMode
   extraTypes: SecurityPiiType[]
   localModel?: SecurityView['piiModel']
+  /** Whether this deployment can read pictures. */
+  pictures?: SecurityView['pictures']
   /** Everything is shown, nothing can be changed. */
   readOnly?: boolean
 }) {
@@ -88,11 +91,7 @@ export function PersonalDataPanel({
               {localModel.available ? t('sec.pii.available') : t('sec.pii.unavailable')}
             </Tag>
             {localModel.available ? null : <p class="hint">{t('sec.pii.missing')}</p>}
-            {localModel.reason ? (
-              <div class="s mono" style="overflow-wrap:anywhere">
-                {localModel.reason}
-              </div>
-            ) : null}
+            <Reason text={localModel.reason} />
           </div>
         ) : null}
         {level === 'basic' ? null : (
@@ -123,9 +122,35 @@ export function PersonalDataPanel({
             <Seg options={[UNSET, ...ON_ERROR] as const} value={current.onError ?? UNSET} labels={onErrorLabels} onChange={(v) => set({ onError: v === UNSET ? null : v })} />
           </Field>
         ) : null}
+        <Field label={t('sec.pii.pictures')} hint={t('sec.pii.picturesHint', { now: t(applies.pictures ? 'sec.pii.pictures.on' : 'sec.pii.pictures.off') })}>
+          <Seg
+            options={[UNSET, 'on', 'off'] as const}
+            value={current.pictures === null ? UNSET : current.pictures ? 'on' : 'off'}
+            labels={{ [UNSET]: t('sec.inherit'), on: t('sec.pii.pictures.on'), off: t('sec.pii.pictures.off') } as Record<'on' | 'off' | typeof UNSET, string>}
+            onChange={(v) => set({ pictures: v === UNSET ? null : v === 'on' })}
+          />
+        </Field>
+        {(current.pictures ?? applies.pictures) && pictures && !pictures.available ? (
+          <div role="status" style="margin:0 0 14px">
+            <Tag tone="warn" dot>
+              {t('sec.pii.unavailable')}
+            </Tag>
+            <p class="hint">{t('sec.pii.picturesMissing')}</p>
+            <Reason text={pictures.reason} />
+          </div>
+        ) : null}
       </fieldset>
     </Panel>
   )
+}
+
+/** Why the deployment cannot use something, in the service's words. */
+function Reason({ text }: { text: string | null }) {
+  return text ? (
+    <div class="s mono" style="overflow-wrap:anywhere">
+      {text}
+    </div>
+  ) : null
 }
 
 const ROW = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px'
@@ -199,19 +224,23 @@ function DeclaredFields(p: { fields: Record<string, string>; above: Record<strin
   )
 }
 
-/** The words a level never hides. */
-export function KeptWords(p: { words: string[]; above: string[]; hint?: string; onChange: (v: string[]) => void }) {
+/** Whether a word can be looked for on its own. */
+const enough = (word: string, least: number): boolean => (word.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= least
+
+/** The words a level never hides (or, under another title, any list of words). */
+export function KeptWords(p: { words: string[]; above: string[]; title?: string; hint?: string; least?: number; disabled?: boolean; onChange: (v: string[]) => void }) {
   const [word, setWord] = useState('')
   const id = useId()
   const add = () => {
     const w = word.trim()
-    if (w && !p.words.includes(w)) p.onChange([...p.words, w])
+    if (!enough(w, p.least ?? 1)) return
+    if (!p.words.includes(w)) p.onChange([...p.words, w])
     setWord('')
   }
   return (
     <div role="group" aria-labelledby={id} style="margin:0 0 14px">
       <span class="lbl" id={id}>
-        {t('sec.pii.keep')}
+        {p.title ?? t('sec.pii.keep')}
       </span>
       <p class="hint">{p.hint ?? t('sec.pii.keepHint')}</p>
       {p.above
@@ -225,7 +254,7 @@ export function KeptWords(p: { words: string[]; above: string[]; hint?: string; 
       {p.words.map((w) => (
         <div key={w} style={ROW}>
           <span style="flex:1 1 180px;overflow-wrap:anywhere">{w}</span>
-          <Btn sm label={t('sec.pii.remove', { name: w })} onClick={() => p.onChange(p.words.filter((x) => x !== w))}>
+          <Btn sm disabled={p.disabled} label={t('sec.pii.remove', { name: w })} onClick={() => p.onChange(p.words.filter((x) => x !== w))}>
             {t('ask.remove')}
           </Btn>
         </div>
@@ -236,11 +265,12 @@ export function KeptWords(p: { words: string[]; above: string[]; hint?: string; 
           style="flex:1 1 180px;width:auto;min-width:0"
           value={word}
           placeholder={t('sec.pii.keepWord')}
-          aria-label={t('sec.pii.keepWord')}
+          aria-label={p.title ? `${p.title}: ${t('sec.pii.keepWord')}` : t('sec.pii.keepWord')}
+          maxLength={120}
           onInput={(e) => setWord(e.currentTarget.value)}
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
         />
-        <Btn sm disabled={!word.trim()} onClick={add}>
+        <Btn sm disabled={p.disabled || !enough(word, p.least ?? 1)} onClick={add}>
           {t('sec.pii.add')}
         </Btn>
       </div>

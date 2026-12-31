@@ -23,7 +23,7 @@ import shutil
 import stat
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -56,6 +56,27 @@ class Door:
     """The person's gateway key."""
     marks: Path | None = None
     """Where to keep the component that shows the marks in Claude Code (None: they are off)."""
+
+
+@dataclass(frozen=True)
+class Call:
+    """Where a tool's settings send its messages."""
+
+    provider: str
+    url: str
+    """The address of the provider's API, as the tool completes it."""
+    headers: Mapping[str, str]
+    """The headers Evokai wrote there, the person's key among them."""
+
+
+def header_lines(lines: Iterable[str]) -> dict[str, str]:
+    """Headers written ``name: value``.
+
+    Returns:
+        By name, in lower case.
+    """
+    rows = (line.partition(":") for line in lines)
+    return {k.strip().lower(): v.strip() for k, sep, v in rows if sep}
 
 
 def write_text(path: Path, text: str, backups: Path | None) -> None:
@@ -236,6 +257,16 @@ class ClaudeCode:
             return "other"
         return "disconnected" if self.installed() else "absent"
 
+    def calls(self) -> list[Call]:
+        """Where its settings send its messages.
+
+        Returns:
+            One address.
+        """
+        env = self._load()[1].get("env") or {}
+        headers = header_lines(str(env.get(_HEADERS) or "").splitlines())
+        return [Call(self.provider, f"{env.get(_URL)}/v1/messages", headers)]
+
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Point the tool at the gateway.
 
@@ -374,6 +405,16 @@ class Codex:
             return "other"
         return "disconnected" if self.installed() else "absent"
 
+    def calls(self) -> list[Call]:
+        """Where its settings send its messages.
+
+        Returns:
+            One address.
+        """
+        mine = (self._load()[1].get("model_providers") or {}).get("evokai") or {}
+        headers = {str(k).lower(): str(v) for k, v in (mine.get("http_headers") or {}).items()}
+        return [Call(self.provider, f"{mine.get('base_url')}/responses", headers)]
+
     def connect(self, door: Door, backups: Path | None = None) -> None:
         """Add the gateway as the tool's model provider.
 
@@ -491,6 +532,10 @@ class Tool(Protocol):
 
     def state(self) -> State:
         """Where the tool points."""
+        ...
+
+    def calls(self) -> list[Call]:
+        """Where the settings of a connected tool send its messages."""
         ...
 
     def connect(self, door: Door, backups: Path | None = None) -> None:

@@ -83,6 +83,7 @@ the security and accountability of administrative changes.
   clear). In the console, an owner who opens another person's conversation is asked for the reason first.
 - **The author is told.** `GET /v1/console/assistant/privacy` lists every inspection of the person's conversations
   ("Viewed by olga@example.com on 21 Nov 2026, 09:30: reason"); the panel shows them again before the next chat.
+  The same list says who looked at [what they have](configuration.md#what-a-person-has) in the console.
 - **A notice on first use.** Before the first chat the panel shows a notice, accepted once per login and recorded
   with its version (`POST /v1/console/assistant/privacy {version}`, audit `assistant.notice`): how long conversations
   are kept, who can see them, why they are kept, and that the assistant is an AI whose answers can be wrong (AI Act

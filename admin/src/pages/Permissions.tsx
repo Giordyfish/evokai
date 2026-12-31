@@ -14,6 +14,7 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { AskRulesPanel } from './AskRules'
+import { PersonPanel } from './PersonView'
 import { RuleSetsPanel } from './RuleSets'
 import { Summary } from './summary'
 import { CapabilityCredentials } from './CapabilityCredentials'
@@ -410,6 +411,9 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
       </div>
       <div style="margin-top:16px">
         <RuleSetsPanel app={app} onApplied={() => setRulesStamp((n) => n + 1)} />
+      </div>
+      <div style="margin-top:16px">
+        <PersonPanel key={app.id} app={app} />
       </div>
       {cur.id === 'capabilities' ? (
         <div style="margin-top:16px">

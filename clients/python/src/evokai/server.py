@@ -104,6 +104,7 @@ def _run_request(
     store: bool | None,
     groups: Sequence[str] | None = None,
     client_tools: Sequence[ClientToolDef | Obj] | None = None,
+    environment: str | None = None,
 ) -> RunRequest:
     data: dict[str, Any] = {"input": input if isinstance(input, str) else list(input)}
     if subject is not None:
@@ -118,6 +119,8 @@ def _run_request(
         data["groups"] = list(groups)
     if client_tools is not None:
         data["client_tools"] = list(client_tools)
+    if environment is not None:
+        data["environment"] = environment
     return RunRequest.model_validate(data)
 
 
@@ -215,6 +218,7 @@ class EvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token for the browser (it creates the conversation).
 
@@ -243,6 +247,8 @@ class EvokaiServer:
             locale: The session's language, a BCP 47 tag with a shipped pack (``it-IT``).
             client_tools: Custom client tools of this session (``docs/client-tools.md``), granted
                 by ``client:session``; on a continued conversation a list replaces the earlier one.
+            environment: ``test`` to answer with the version the agent has in test (default
+                ``production``, or the conversation's own).
 
         Returns:
             The token, its expiry, the conversation, the voice engine, the storage mode, the usage
@@ -269,6 +275,7 @@ class EvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "environment": environment,
             },
         )
         return self._send(calls.mint(req))
@@ -284,6 +291,7 @@ class EvokaiServer:
         store: bool | None = None,
         groups: Sequence[str] | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> RunResult:
         """Run an agent that allows the ``server`` channel and wait for its answer.
 
@@ -297,6 +305,8 @@ class EvokaiServer:
             groups: The subject's groups, for knowledge bases restricted to some groups.
             client_tools: Custom client tools of this run (none may wait): their calls come back
                 in ``client_tool_calls``.
+            environment: ``test`` to run the version the agent has in test (default
+                ``production``).
 
         Returns:
             The output (JSON when the agent has an ``output_schema``, else text), the model and
@@ -304,7 +314,10 @@ class EvokaiServer:
         """
         return self._send(
             calls.run(
-                agent, _run_request(input, subject, tags, attachments, store, groups, client_tools)
+                agent,
+                _run_request(
+                    input, subject, tags, attachments, store, groups, client_tools, environment
+                ),
             )
         )
 
@@ -317,6 +330,7 @@ class EvokaiServer:
         subject: str | None = None,
         tag: str | None = None,
         agent: str | None = None,
+        environment: Literal["production", "test", "all"] | None = None,
     ) -> UsageReport:
         """Usage of the application in a period (default: this month), with amounts.
 
@@ -327,11 +341,12 @@ class EvokaiServer:
             subject: Only this subject.
             tag: Only sessions with this tag.
             agent: Only this agent.
+            environment: ``test`` or ``all`` (default ``production``; the caps count both).
 
         Returns:
             The rows and the application's caps and spend (server to server only).
         """
-        return self._send(calls.usage(from_, to, group_by, subject, tag, agent))
+        return self._send(calls.usage(from_, to, group_by, subject, tag, agent, environment))
 
     def agents(self) -> builtins.list[AgentSummary]:
         """The application's active agents."""
@@ -962,6 +977,7 @@ class AsyncEvokaiServer:
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> SessionToken:
         """Mint a short-lived session token; see :meth:`EvokaiServer.mint_session_token`.
 
@@ -989,6 +1005,7 @@ class AsyncEvokaiServer:
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
                 "client_tools": list(client_tools) if client_tools is not None else None,
+                "environment": environment,
             },
         )
         return await self._send(calls.mint(req))
@@ -1004,13 +1021,16 @@ class AsyncEvokaiServer:
         store: bool | None = None,
         groups: Sequence[str] | None = None,
         client_tools: Sequence[ClientToolDef | Obj] | None = None,
+        environment: Literal["production", "test"] | None = None,
     ) -> RunResult:
         """Run a server agent and wait for its answer; see :meth:`EvokaiServer.run`.
 
         Returns:
             The run's answer.
         """
-        req = _run_request(input, subject, tags, attachments, store, groups, client_tools)
+        req = _run_request(
+            input, subject, tags, attachments, store, groups, client_tools, environment
+        )
         return await self._send(calls.run(agent, req))
 
     async def usage(
@@ -1022,13 +1042,14 @@ class AsyncEvokaiServer:
         subject: str | None = None,
         tag: str | None = None,
         agent: str | None = None,
+        environment: Literal["production", "test", "all"] | None = None,
     ) -> UsageReport:
         """Usage of the application, with amounts; see :meth:`EvokaiServer.usage`.
 
         Returns:
             The usage report.
         """
-        return await self._send(calls.usage(from_, to, group_by, subject, tag, agent))
+        return await self._send(calls.usage(from_, to, group_by, subject, tag, agent, environment))
 
     async def agents(self) -> builtins.list[AgentSummary]:
         """The application's active agents."""

@@ -126,6 +126,9 @@ async def bootstrap(
             "messages",
             "voice_engine",
             "eval_on_save",
+            "unanswered_questions",
+            "improvements",
+            "promote_min_pass_rate",
         )
         if k in spec
     }
@@ -772,7 +775,7 @@ async def register_keys(store: Store, application_id: str, keys: dict[str, str |
         known = await store.applications.key_by_prefix(prefix)
         if known is None:
             await store.applications.add_key(
-                application_id, kind, prefix, hash_secret(secret), "bootstrap"
+                application_id, kind, prefix, hash_secret(secret), "bootstrap", author="config"
             )
         elif known.application_id != application_id:
             raise ConfigError(f"bootstrap: the {kind} key belongs to another application")

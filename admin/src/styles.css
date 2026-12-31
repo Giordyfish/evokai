@@ -910,17 +910,43 @@ tr.gone td code{text-decoration:line-through}
 .dkline.ok{color:var(--ok)}.dkline.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.dkline.bad{color:var(--bad)}
 .dkswitch{display:flex;gap:12px;align-items:flex-start;margin:16px 0}
 .dkswitch p{margin:2px 0 0}
+.dkwand{width:18px;height:18px;vertical-align:-4px}
+.ais>.in{margin:12px 0 4px}
+.aikinds{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.aikinds .s{width:100%}
+.airegions{margin:8px 0 12px;border:1px solid var(--hair);border-radius:var(--r-md);overflow:hidden}
+.airegions .acc+.acc{border-top:1px solid var(--hair)}
+.airegions summary.item{border-bottom:0}
+.airegions .dktools{margin:0;padding:0 16px 0 48px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));column-gap:32px;max-height:456px;overflow-y:auto;border-top:1px solid var(--hair)}
+.airegions .dktools li{flex-wrap:nowrap;padding:9px 0}
+.airegions .dktools li,.airegions .dktools li:first-child{border-top:0;border-bottom:1px solid var(--hair2);padding-top:9px}
+.airegions .dktools li>div{flex:1 1 0}
+.airegions .dktools b{font-size:14px}
+.aino{margin:0;padding:14px 16px}
 .dkwhy{display:block;margin-top:6px;overflow-wrap:anywhere}
 .dkprog{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .dkprog>div{flex:1 1 280px;min-width:0}.dkprog p{margin:2px 0 0}
 .gwrver,.gwrcaps,.gwrcode{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .gwrver .in{max-width:120px}.gwrcaps .in{flex:1 1 160px}
 .gwrcode{margin:0 0 12px}.gwrcode code{flex:1 1 280px;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.skrun{margin:4px 0;padding:6px 10px;border-radius:8px;background:var(--hair);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.sktext{max-height:340px;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--hair);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .gwrtools{list-style:none;margin:0;padding:0}
 .gwrtools li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--hair)}
 .gwrtools li:first-child{border-top:0}
 .gwrlead{margin-bottom:14px}
+.dlg.wide{width:min(860px,100%)}.dlg .tbl th[scope=row]{font-weight:500;text-align:left;text-transform:none;letter-spacing:0}
 .gwrdlg{max-height:calc(100dvh - 32px);overflow:auto}
+.mrules{margin:12px 0;padding:0;list-style:none;counter-reset:mr;display:grid;gap:8px}
+.mrules>li{counter-increment:mr;display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:var(--r-md)}
+.mrules>li::before{content:counter(mr);font:600 13px var(--mono);color:var(--mu);min-width:1.5em;padding-top:2px}
+.mrules>li>div:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere}.mrules>li.off>div:first-of-type{opacity:.55}
+.mract{display:flex;gap:2px;align-items:center;flex:none}
+.mrchecks{border:0;padding:0;margin:0 0 14px;min-width:0}.mrchecks>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:8px 14px;margin:6px 0;max-height:220px;overflow:auto}
+.mrchecks label{display:flex;gap:8px;align-items:baseline}.mrchecks input{accent-color:var(--vi)}
+.mrto{display:grid;gap:8px;justify-items:start}.mrto .inrow{width:100%}.mrto .in{flex:1;min-width:0}
+.mrout{margin-top:12px}.mrout p{margin:4px 0}
+@media(max-width:620px){.mrules>li{flex-wrap:wrap}.mract{width:100%;justify-content:flex-end}}
 /* What a gateway shares with people's AI apps (src/pages/DataDoor.tsx) */
 .dd{display:flex;flex-direction:column;gap:16px}
 .dd .panel{margin:0}

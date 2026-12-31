@@ -16,7 +16,7 @@ from evokai.core.errors import BadRequest, NotFound
 from evokai.costs.alerts import check_webhook
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.guard import SecurityPolicy, catalogue
+from evokai.guard import SecurityPolicy, attached, catalogue
 from evokai.guard.alerts import AlertSettings
 from evokai.guard.config import settings_above
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
@@ -40,10 +40,12 @@ def pii_choices(svc: Services) -> dict[str, Any]:
     """What the levels of ``pii.model`` can use on this deployment.
 
     Returns:
-        piiModel (whether the local model of ``strong`` can be used) and piiExtraTypes.
+        pictures (whether their text can be read), piiModel (whether the local model of
+        ``strong`` can be used) and piiExtraTypes.
     """
     return {
         "piiModel": svc.guard.detector.status().view(),
+        "pictures": svc.guard.pictures.status().view(),
         "piiExtraTypes": [
             {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY} for t in EXTRA_TYPES
         ],
@@ -87,7 +89,7 @@ async def security_view(svc: Services, app: m.Application) -> dict[str, Any]:
         "effective": effective.view(),
         "above": settings_above(policies.system_security()),
         "version": latest.number if latest else 0,
-        "controls": catalogue(ai_tools=app.kind == GATEWAY),
+        "controls": catalogue(ai_tools=app.kind == GATEWAY or attached.asked(effective)),
         "agents": agents,
         "eventTtlDays": app.security_event_ttl_days,
         "defaultEventTtlDays": svc.settings.security_event_ttl_days,

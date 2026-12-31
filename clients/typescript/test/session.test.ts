@@ -40,6 +40,24 @@ describe('EvokaiSession', () => {
     ])
   })
 
+  test('the outcome of a source check is fetched after done, asking again while it is pending', async () => {
+    const events = turn('t1', 1)
+    events[4] = { ...(events[4] as Extract<EvokaiEvent, { type: 'done' }>), sourceCheck: 'pending' }
+    const sentences = [{ text: 'shipped.', why: 'none', source: null }]
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': () => sse(events.map(frame), { turnId: 't1' }),
+      'GET /agent/v1/session/turns/t1/source-check': [() => json({ status: 'pending', sentences: [] }), () => json({ status: 'checked', sentences })],
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    const checked = new Promise((ok) => s.on('source_check', ok))
+    await s.chat({ text: 'hello' })
+    expect(s.state.busy).toBe(false)
+    await checked
+    expect(s.state.messages[1]!.sourceCheck).toEqual({ status: 'checked', sentences })
+    expect(s.state.messages[1]!.parts).toEqual([{ kind: 'text', text: 'Order 1042 is shipped.' }])
+    expect(s.state.lastSeq).toBe(5)
+  })
+
   test('a dropped stream is completed by replaying the events after the last seq', async () => {
     const events = turn('t1', 11)
     const m = mockFetch({

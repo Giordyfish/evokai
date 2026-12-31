@@ -49,8 +49,9 @@ token = evokai.mint_session_token(
 ```
 
 Every field of `POST /v1/session-tokens` is a keyword argument: `conversation_id` (continue a conversation),
-`ttl_seconds`, `model`, `voice`, `voice_engine`, `storage_mode`, `consent`, `exit_code` (kiosks), `memory_consent`
-(the person's answer to long-term memory, asked in your own interface; `token.memory` is their memory state).
+`ttl_seconds`, `model`, `voice`, `voice_engine`, `storage_mode`, `consent`, `exit_code` (kiosks), `environment`
+(`"test"` for the version the agent has in test), `memory_consent` (the person's answer to long-term memory, asked in
+your own interface; `token.memory` is their memory state).
 
 With FastAPI, a token route is a few lines:
 
@@ -177,8 +178,12 @@ session.use_token(new_token)  # a refreshed token for the same conversation
 
 # Long-term memory, as the person sees it
 listed = session.memories()  # listed.memory (mode, consent, active, ask), listed.items (Memory)
-session.memory_consent(True)  # a no deletes what was remembered; 409 memory_off when the mode is off
-session.edit_memory(memory_id, "Prefers short answers")  # 400 memory_refused: instructions, secrets, personal data
+session.memory_consent(
+    True
+)  # a no deletes what was remembered; 409 memory_off when the mode is off
+session.edit_memory(
+    memory_id, "Prefers short answers"
+)  # 400 memory_refused: instructions, secrets, personal data
 session.forget_memory(memory_id)  # one; forget_memory() deletes everything. Returns how many.
 ```
 
@@ -277,7 +282,7 @@ admin.grants.change([{"kind": "model", "name": "openai:gpt-5", "value": "off"}])
 admin.grants.change([{"kind": "code", "name": "*", "value": True}])  # code_run, off until granted
 
 admin.compliance.put_profile({"controller": "Acme S.p.A.", "ai_act": {"annex_iii": []}})
-admin.compliance.pack("gdpr", lang="it")                 # JSON, every statement with its sources
+admin.compliance.pack("gdpr", lang="it")  # JSON, every statement with its sources
 admin.compliance.pack("ai-act", format="html", lang="en")  # printable HTML (or "md")
 snap = admin.compliance.snapshot("before the November release")
 admin.compliance.diff(snap.id, admin.compliance.snapshot().id, lang="en")

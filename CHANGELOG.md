@@ -10,6 +10,106 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
+  when it stops a message (as until now, and the default), or also before a message of yours goes with something hidden. Then
+  the window shows what: hide and send, send as it is, or cancel, with a box not to be asked again about that data. It asks
+  once per message and only about what you write, in the tools where Evokai can tell you from an agent (Claude Code with
+  its mark, Codex, the chats); without an answer the data goes hidden. See
+  [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message).
+- **Writing in a tool you blocked** opens the same window: let it work again, or leave it blocked. It is not asked again
+  while the tool keeps trying, and never on a computer that joined a company.
+- **Block the AI services you do not use.** Evokai now knows almost 300 of them, the Chinese ones included, each with what it
+  is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
+  (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
+  the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
+  you ask. What a company blocks on its people's computers stays blocked in a pause and with their chats protected. In the
+  company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  certificate and a company can choose for its people's computers. See
+  [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
+- **Is the answer supported by its sources?** After an answer made from the knowledge bases, a model compares each sentence
+  with what was really read and finds the ones nothing supports; figures, dates and negations are compared without a model.
+  `monitor` records it for the console, `show` also marks the sentences in the chat, and says so when an answer could not be
+  checked. The answer is never changed or delayed. Off by default (`source_check`). The evals have it too (`sources`). See
+  [Quality of the answers](docs/quality.md).
+- **Unanswered questions.** The questions the knowledge bases could not answer, grouped by subject: nothing found, found but
+  not used, a sentence no source supports, a thumbs down. The console shows how many people asked and when, and lets you mark
+  a subject solved or ignored, open the conversations, make a test case, or write the missing document. Personal data is
+  masked before anything is kept. Off by default (`unanswered_questions`). See
+  [Unanswered questions](docs/quality.md#unanswered-questions).
+- **Proposed improvements.** On an agent's Evals page a person can ask Evokai for changes to its instructions, prompt modules,
+  preloaded skills and starter questions, drafted from unanswered questions, thumbs down and failed test cases. Each is shown
+  as a difference with its reason and cases; the test cases run on it before anything changes, and a person applies it or
+  not. It never touches tools, permissions, security or caps, and what people wrote in a conversation cannot be copied into an
+  agent. Off by default (`improvements`), and only on request. See
+  [Proposed improvements](docs/quality.md#proposed-improvements).
+- **Test and production per agent.** Save a change to test and people keep the version they have. Your backend asks for
+  `environment: "test"` when it mints a session token or starts a run; a browser cannot. Promote and roll back are one action
+  each, in the audit log, and `promote_min_pass_rate` can require the test cases to pass first (no condition by default; a
+  run from before this release, or with a case whose checks were all skipped, does not count).
+  Conversations, usage and traces say where they come from, and production figures leave test out. Skills, prompt modules, MCP
+  servers, knowledge and memories are shared, and tools act for real in test too. Everything stays on production unless told
+  otherwise. See [Test and production](docs/environments.md).
+- The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
+- **The MCP servers on people's computers**, in *AI use*: an owner of a gateway can ask the computers with Evokai Desktop which
+  MCP servers their AI tools have (the tool, the name, the program or host; never keys, arguments or paths) and allow, block or
+  leave each to review. A blocked server is taken out of the tool's settings and goes back when the block ends or the computer
+  leaves. Off until turned on; the person sees exactly what is sent and the notice has its paragraph. See
+  [the list](docs/gateway.md#the-mcp-servers-on-peoples-computers) and
+  [where a block cannot reach](docs/desktop.md#the-mcp-servers-of-the-ai-tools).
+- **Company skills for people's coding tools**: an owner publishes folders with a `SKILL.md`, version by version, for everyone in
+  a gateway or for some, and Evokai Desktop installs them for Claude Code, Codex, Gemini CLI, OpenCode and Mistral Vibe. Every
+  file is checked before it is published (a secret is refused, an attack on the model must be looked at); the person reads
+  the files and what they can run before saying yes, or the company installs them and the person is told. A skill the person wrote
+  or changed is never touched, and leaving takes away only what Evokai installed. See
+  [the company's skills](docs/gateway.md#the-companys-skills).
+- **Rules on models** for a gateway: in order, by what a request holds (personal data, passwords, files nobody can read), who
+  sends it, the tool, the model it asks for and its size, send it to another model of the deployment (what is sensitive only to
+  your own), stop it or let it go. The whole conversation is read, the data protection profile is checked on the model that gets
+  the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
+  elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
+  [rules on models](docs/gateway.md#rules-on-models).
+- **Profiles for a role or a department** in a gateway: allowed models, caps, controls, tools, MCP servers and skills given to
+  several people at once, by hand or by the groups of the company's sign-in. They stand between the tool's rules and the
+  person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.
+  *What applies*, on each person's row, shows every value and where it comes from. A rule on models can name a profile. None at
+  first. See [profiles](docs/gateway.md#profiles).
+- **The company's directory** (SCIM 2.0): Microsoft Entra ID or Okta can say who works in the company and in which groups. When a
+  person leaves, their console logins, their gateway keys, their computers with Evokai Desktop and what is running all end at
+  once on every instance, and signing in again does not bring them back. The directory gives nobody a role, matches a console
+  user by the provider's id or a verified e-mail only, and cannot lock out the last owner. The keys of applications they made
+  keep working, so that no service stops: every key now has its author, and *Access* and the audit log say which are still live. Its groups give the profiles of a
+  gateway, without waiting for a sign-in. Its own token, shown once and replaceable, opens nothing else. Off until an owner
+  connects it on *Access*. Built on the public documentation, not yet tried with a real directory. See
+  [the company's directory](docs/directory.md).
+- A gateway key that is revoked now also stops the answer being streamed to that person, on every instance.
+- **What a person has**: an owner sees which agents, models, tools, rules and limits a person of an application has, and why each
+  is so (*Permissions*); a deployment owner sees the same of a console user (*Access*). It is worked out from the settings:
+  nobody signs in as the person, and no conversation or memory is shown. Every look is in the audit log, *What applies* on a
+  gateway included, and a console user reads who looked at them where the assistant says who viewed their conversations. See
+  [what a person has](docs/configuration.md#what-a-person-has).
+- **Models in trouble, all the way**: not only a throttled or failing model rests, but the endpoint and key its models share, when
+  the provider refuses the key, the quota is over or several of its models fail together; a call refused for the key now goes on
+  with the next model of the chain. After the rest one call tries again, on all the instances together, before the others
+  return, and each failed try waits longer. A provider's `Retry-After` is honoured up to 10 minutes, slowness counts if you set
+  `EVOKAI_MODEL_SLOW_SECONDS`, Health shows what rests and why, and `model_resting`, `model_back` and the metric
+  `evokai.model.rests` are there for alerts. See [models in trouble](docs/configuration.md#models-in-trouble).
+- **How much personal data Evokai finds**: a public test of the three levels on 170 invented texts, Italian first and English
+  too, with its script, its method and its limits. See [the results](docs/pii-benchmark.md).
+- **Your words** in Evokai Desktop: names of projects, customers or places that are always hidden, in every tool and at any
+  level, and values that never are, such as your company or your own e-mail. The descriptions of the tools a request
+  declares are looked at too. They stay in the file that holds this
+  computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
+  See [Your words](docs/desktop.md#your-words).
+- **Personal data in pictures**: with `pii.model.pictures` on, Evokai reads the text of the pictures attached to a conversation,
+  or carried by a request to a gateway, inside your deployment, and paints over the personal data and the secrets before the
+  model receives them. A picture that cannot be read follows *Requests that cannot be read* (`input.unread`), in the
+  history of a conversation too, and that control now holds for an application's pictures as well. Text recognition misses text: read the limits first. Off by default; it needs the
+  `ocr` extra and two small networks (`scripts/fetch-ocr-model.py`, `scripts/build-image.sh --with-ocr-model`). In Evokai Desktop it
+  is a switch, and they are downloaded. See [Text in pictures](docs/security.md#text-in-pictures).
+- **A check of Evokai Desktop**: `evokai-desktop --check` (`evokai desktop check` from a source tree) sends invented data through
+  each tool's own path to a provider made of code, shows what the provider would read beside what you read back, and says
+  which tools are not protected and why. No provider is called. It ends with 1 when something is not protected, and has
+  `--json`. See [Check it yourself](docs/desktop.md#check-it-yourself).
 - **Amount limits.** A confirmation rule can compare an amount of the call exactly: more than, at least, less than, at most or
   between, with a currency when you name one. Over the limit the call waits for the person, or is refused and the agent is told
   why, so it goes on. A missing amount, or one that can be read in two ways such as `1.500` or `1500,500`, never passes silently. A limit can
@@ -38,6 +138,64 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `evokai audit verify` say whether an entry was changed, removed or added outside Evokai, and where. It works with retention, with
   several copies of the service and with the erasure of a person (`evokai audit forget`). Existing entries stay, counted as from
   before the chain. See [The audit log's hash chain](docs/security.md#the-audit-logs-hash-chain).
+
+### Changed
+
+- The page now says when the window opens and when it does not, and the window speaks the language chosen in Evokai's pages.
+- **The Evokai mark is one line.** It opens the answer with what was hidden, reported or sent, instead of a list. In Claude Code the
+  message is coloured in its place, the line beneath says what the AI read, the values in the answer are underlined, and a
+  message that was stopped says so. Claude and ChatGPT show 🔒 before each value in your message when you open the conversation
+  again. On your own computer it is written in the language chosen in the console, not in the system's.
+- **The AI knows who put the placeholders there.** With values hidden, a coding tool's request says that Evokai replaced them, so
+  the model does not take a placeholder for something the person wrote. See
+  [Masking instead of refusing](docs/gateway.md#masking-instead-of-refusing).
+- In Evokai Desktop *Never hide* moved from *What to hide* to *Your words*, and now also holds e-mails and phone numbers, at every
+  level. The words you had move there by themselves. For who calls the local service: `PUT /v1/desktop/hide` has no `keep` any
+  more, `PUT /v1/desktop/words` takes both lists.
+- The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the
+  postcode and town after a street, and people's names under `nome`, `name`, `dipendente` or `employee` when the rest of the
+  row is about somebody (a product's name stays). Order and batch numbers are no longer taken for documents. On texts kept
+  aside while the rules changed, `strong` went from 71 to 86 of 92 values in Italian and from 37 to 42 of 44 in English, with
+  fewer false alarms.
+
+### Fixed
+
+- A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
+  when the word «IBAN» was near it, or when the local model noticed.
+- Evokai Desktop did not start again after the system's language changed.
+- A message edited in Claude or ChatGPT keeps what you added on the mark's line, and loses the mark wherever it is.
+- The mark in the answer of a subagent no longer reaches the model.
+- **ChatGPT's answers show the Evokai mark, and the hidden values, in every way the site is known to send them**: over its
+  WebSocket, in an answer taken up again, in a message replaced or cut and rewritten, and on the page of visitors without an
+  account. A mark that could not be shown is kept for the next answer, and the log names the shape that was not understood,
+  never its text. Built from the site's public code and a recording without an account, not with a real account. See
+  [Chats and editors](docs/desktop.md#chats-and-editors).
+- **Evokai Desktop says when Claude Desktop does not come through it**: an administrator's proxy setting
+  (`egressProxyPacUrl`, `egressProxyUrl`) makes the app ignore the computer's proxy, and *Protection* called it protected
+  all the same. It now says what to do, on Linux, macOS and Windows, and does not count the app.
+- A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
+  (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
+  saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
+- **Evals and red team runs tested the version in use, not the one they named.** A comparison ran both sides on the version
+  people get, and the red team gate scored that one instead of the version waiting to be published. Each now answers with its
+  own instructions, skills and model. Run again the comparisons you rely on, and the red team of versions the gate let
+  through.
+- **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
+  version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
+  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
+  site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
+  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 4, and with the new rules it
+  finds 263 values of 276 instead of 219.
+- On a gateway, the words after an IBAN could be hidden with it.
+- `input.unread` did not see some content nobody can read: a picture, a sound or a file in Chat Completions, the screenshots of
+  OpenAI's computer use, a picture in a function's result for Gemini, a document by address. With `enforce` such a
+  request is now stopped, and on `monitor` it is recorded. Two pictures of a Gemini request no longer share one answer
+  of the person's.
+- A password that is also among the values never to hide (`pii.model.keep`) is hidden.
+- A long text with an unfinished string full of escapes could keep the `light` level busy for a minute.
+- `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
+  the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read
+  the same tokens on each. Docker and Evokai Desktop were not affected.
 
 ## [0.23.0] - 2026-12-30
 

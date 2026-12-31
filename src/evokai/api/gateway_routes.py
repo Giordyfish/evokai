@@ -33,11 +33,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from evokai import audit
-from evokai.core.errors import AppError, Unauthorized
+from evokai.core.errors import AppError, NotFound, Unauthorized
 from evokai.core.security import parse_desktop_key
 from evokai.db import models as m
 from evokai.db.engine import once_more_on_conflict
-from evokai.gateway import desktops, rules, supervisor
+from evokai.gateway import desktops, mcp_servers, rules, skills, supervisor
 from evokai.gateway.checks import ANTHROPIC, GOOGLE, MISTRAL
 from evokai.gateway.relay import gemini_error
 from evokai.gateway.service import KEY_HEADER
@@ -341,6 +341,48 @@ async def desktop_activity(
     await once_more_on_conflict(lambda: computers.seen(person, body.state))
     await computers.used(request.headers.get(KEY_HEADER, ""))
     return {"new": await once_more_on_conflict(lambda: computers.take(person, body))}
+
+
+@router.post("/desktop/mcp")
+async def desktop_mcp(body: mcp_servers.Report, request: Request, who: Member) -> dict[str, int]:
+    """The MCP servers of a computer's AI tools: names only, and only while the list is on.
+
+    Returns:
+        servers (how many were kept).
+
+    Raises:
+        AppError: More deliveries in a minute than a computer has any reason to send.
+    """
+    svc = request.app.state.services
+    gw, person = who
+    if not mcp_servers.of(gw.gateway).inventory:
+        return {"servers": 0}
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:mcp:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
+    kept = await once_more_on_conflict(lambda: svc.store.mcp_seen.take(person, body))
+    return {"servers": kept}
+
+
+@router.get("/desktop/skills/{name}")
+async def desktop_skill(name: str, version: int, request: Request, who: Member) -> dict[str, Any]:
+    """The files of a company skill, for a person it is offered to.
+
+    Returns:
+        name, version, files (path, content).
+
+    Raises:
+        NotFound: Not offered to them, or not at this version.
+    """
+    svc = request.app.state.services
+    gw, person = who
+    offered = skills.of(gw.gateway).for_person(gw.gateway, person).get(name)
+    row = None
+    if offered is not None and offered.version == version:
+        row = await svc.store.company_skills.one(gw.id, name, version)
+    if row is None:
+        raise NotFound("Unknown skill.", code="unknown_skill")
+    return {"name": name, "version": version, "files": row.files}
 
 
 @router.delete("/desktop")

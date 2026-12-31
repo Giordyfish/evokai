@@ -95,6 +95,7 @@ export function AgentSecurity(p: {
         mode={resolveControl('pii.model', up, policy).mode}
         extraTypes={p.view.piiExtraTypes ?? []}
         localModel={p.view.piiModel}
+        pictures={p.view.pictures}
         readOnly={!p.canEdit}
       />
       <Panel title={t('asec.settings')}>
