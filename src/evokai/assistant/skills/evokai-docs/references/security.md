@@ -957,6 +957,12 @@ agent's own address, and replies to one address are capped per hour. A thread be
 to, so a reply or a button from someone else never continues another person's conversation. Channels are off until
 granted, and an agent must list a channel to be reached through it.
 
+[Shared pages](shared-pages.md) open one agent to whoever has a link: the link's secret (256 bits, stored as a hash) is
+in the address's fragment, so no log holds it; a visitor is a random identity in an HttpOnly cookie of that page; the
+session's token reaches only the page's routes and ends with the link; servers that need a person's credential,
+connections, files and memory are out of a visitor's reach, and tools that change data are off until the page allows them.
+Messages are limited per visitor and per page, new visitors per address. Off until granted.
+
 ### Company data in people's AI apps
 
 A gateway can share tools and knowledge bases with the AI apps of its people ([data door](data-door.md)). What protects

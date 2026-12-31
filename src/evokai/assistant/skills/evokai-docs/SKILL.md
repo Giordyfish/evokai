@@ -18,6 +18,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/client-tools.md`: Client tools
 - `references/code.md`: Isolated code execution
 - `references/compliance.md`: Compliance packs
+- `references/components.md`: Interface components
 - `references/configuration.md`: Configuration
 - `references/connectors.md`: Ready connectors; Per-user connections: Microsoft 365, Google Workspace, GitHub, Linear, Notion, Slack; `google_drive`: Google Drive; `imap`: a mailbox; `microsoft_files`: SharePoint and OneDrive; `microsoft_mail`: a Microsoft 365 mailbox; `openapi`: REST APIs; `sql`: SQL databases
 - `references/costs.md`: Cost governance
@@ -45,6 +46,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/redteam.md`: Red team
 - `references/security.md`: Security of agents
 - `references/settings.md`: Set something once
+- `references/shared-pages.md`: Pages shared with a link
 - `references/streaming.md`: Reasoning, tool arguments and tool types
 - `references/templates.md`: Templates
 - `references/voice.md`: Server speech

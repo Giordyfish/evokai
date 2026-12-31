@@ -195,6 +195,9 @@
             "title": "Fallbacks",
             "type": "array"
           },
+          "follow_ups": {
+            "$ref": "#/components/schemas/FollowUpsDef"
+          },
           "handoff_to": {
             "items": {
               "type": "string"
@@ -1721,6 +1724,16 @@
             ],
             "title": "Endofspeechat"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "history": {
             "anyOf": [
               {
@@ -1754,6 +1767,11 @@
                 "type": "null"
               }
             ]
+          },
+          "pressed": {
+            "default": false,
+            "title": "Pressed",
+            "type": "boolean"
           },
           "resumable": {
             "default": false,
@@ -1941,6 +1959,17 @@
             "title": "Events",
             "type": "array"
           },
+          "followUps": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followups"
+          },
           "messages": {
             "anyOf": [
               {
@@ -2089,6 +2118,9 @@
             "title": "Chart From Tools",
             "type": "boolean"
           },
+          "components": {
+            "$ref": "#/components/schemas/ComponentsDef"
+          },
           "custom": {
             "items": {
               "$ref": "#/components/schemas/ClientToolDef"
@@ -2105,6 +2137,11 @@
           "end_turn_after_ui": {
             "default": false,
             "title": "End Turn After Ui",
+            "type": "boolean"
+          },
+          "forms": {
+            "default": false,
+            "title": "Forms",
             "type": "boolean"
           },
           "memory": {
@@ -2217,6 +2254,90 @@
           }
         },
         "title": "ComplianceProfile",
+        "type": "object"
+      },
+      "ComponentDef": {
+        "description": "An interface component of the application's own: its page draws it (``toolRenderers``).",
+        "properties": {
+          "description": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z][a-z0-9_]{1,47}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ComponentDef",
+        "type": "object"
+      },
+      "ComponentsDef": {
+        "description": "Interface components in answers (``evokai.tools.components``).",
+        "properties": {
+          "custom": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentDef"
+            },
+            "maxItems": 32,
+            "title": "Custom",
+            "type": "array"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "enum": [
+                "structure",
+                "data",
+                "forms",
+                "media",
+                "numbers",
+                "comparisons",
+                "time",
+                "business",
+                "people"
+              ],
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "open": {
+            "items": {
+              "enum": [
+                "structure",
+                "data",
+                "forms",
+                "media",
+                "numbers",
+                "comparisons",
+                "time",
+                "business",
+                "people",
+                "app"
+              ],
+              "type": "string"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "title": "ComponentsDef",
         "type": "object"
       },
       "Confirm": {
@@ -3153,6 +3274,223 @@
           "agents"
         ],
         "title": "Follow",
+        "type": "object"
+      },
+      "FollowUpsBody": {
+        "description": "Which answer the suggestions are for.",
+        "properties": {
+          "history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HistoryMessage"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History"
+          },
+          "turnId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turnid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId"
+        ],
+        "title": "FollowUpsBody",
+        "type": "object"
+      },
+      "FollowUpsDef": {
+        "description": "Suggestions after an answer (``evokai.sessions.follow_ups``).",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "FollowUpsDef",
+        "type": "object"
+      },
+      "FormField": {
+        "description": "A field of the page's form.",
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\s\\\"'<>|]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/FormOption"
+            },
+            "maxItems": 200,
+            "title": "Options",
+            "type": "array"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "default": "text",
+            "enum": [
+              "text",
+              "long_text",
+              "email",
+              "phone",
+              "url",
+              "number",
+              "date",
+              "time",
+              "datetime",
+              "boolean",
+              "choice",
+              "choices"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "write": {
+            "default": true,
+            "title": "Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FormField",
+        "type": "object"
+      },
+      "FormOption": {
+        "description": "An option of a choice.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "value": {
+            "maxLength": 200,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "FormOption",
         "type": "object"
       },
       "FromExampleBody": {
@@ -4093,6 +4431,22 @@
         "title": "Limits",
         "type": "object"
       },
+      "Link": {
+        "description": "The secret of a page's link.",
+        "properties": {
+          "link": {
+            "maxLength": 100,
+            "minLength": 20,
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "title": "Link",
+        "type": "object"
+      },
       "LinkSettings": {
         "additionalProperties": false,
         "description": "Links in answers.",
@@ -4146,6 +4500,60 @@
           }
         },
         "title": "Login",
+        "type": "object"
+      },
+      "Look": {
+        "additionalProperties": false,
+        "description": "The application's look on its page.",
+        "properties": {
+          "accent": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accent"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
+          "scheme": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "light",
+              "dark"
+            ],
+            "title": "Scheme",
+            "type": "string"
+          }
+        },
+        "title": "Look",
         "type": "object"
       },
       "MarkupDef": {
@@ -4948,6 +5356,46 @@
         "title": "OfferData",
         "type": "object"
       },
+      "Open": {
+        "description": "A visitor's conversation.",
+        "properties": {
+          "conversationId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversationid"
+          },
+          "link": {
+            "maxLength": 100,
+            "minLength": 20,
+            "title": "Link",
+            "type": "string"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "title": "Open",
+        "type": "object"
+      },
       "PageContext": {
         "description": "What the user is looking at in the client.",
         "properties": {
@@ -4986,6 +5434,210 @@
           }
         },
         "title": "PageContext",
+        "type": "object"
+      },
+      "PageCreate": {
+        "additionalProperties": false,
+        "description": "A new page for one agent.",
+        "properties": {
+          "agent": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Agent",
+            "type": "string"
+          },
+          "changes": {
+            "default": false,
+            "title": "Changes",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiresat"
+          },
+          "look": {
+            "$ref": "#/components/schemas/Look"
+          },
+          "messagesPerAddress": {
+            "default": 100,
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Messagesperaddress",
+            "type": "integer"
+          },
+          "messagesPerDay": {
+            "default": 500,
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Messagesperday",
+            "type": "integer"
+          },
+          "messagesPerVisitor": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Messagespervisitor",
+            "type": "integer"
+          },
+          "noticeUrl": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^https://[^\\s\\\"'<>\\\\]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noticeurl"
+          },
+          "signIn": {
+            "default": false,
+            "title": "Signin",
+            "type": "boolean"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          },
+          "welcome": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Welcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "PageCreate",
+        "type": "object"
+      },
+      "PageForm": {
+        "description": "The form open on the page, as it is when a message is sent.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "default": "form",
+            "maxLength": 100,
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "title": "PageForm",
+        "type": "object"
+      },
+      "PageSettings": {
+        "additionalProperties": false,
+        "description": "What an owner decides of a page; in a change, what is left out stays.",
+        "properties": {
+          "changes": {
+            "default": false,
+            "title": "Changes",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiresat"
+          },
+          "look": {
+            "$ref": "#/components/schemas/Look"
+          },
+          "messagesPerAddress": {
+            "default": 100,
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Messagesperaddress",
+            "type": "integer"
+          },
+          "messagesPerDay": {
+            "default": 500,
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Messagesperday",
+            "type": "integer"
+          },
+          "messagesPerVisitor": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Messagespervisitor",
+            "type": "integer"
+          },
+          "noticeUrl": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^https://[^\\s\\\"'<>\\\\]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noticeurl"
+          },
+          "signIn": {
+            "default": false,
+            "title": "Signin",
+            "type": "boolean"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          },
+          "welcome": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Welcome",
+            "type": "string"
+          }
+        },
+        "title": "PageSettings",
         "type": "object"
       },
       "PersonChange": {
@@ -5919,6 +6571,16 @@
               }
             ],
             "title": "Endofspeechat"
+          },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "history": {
             "anyOf": [
@@ -8093,6 +8755,11 @@
               }
             ],
             "title": "Conversationid"
+          },
+          "developer": {
+            "default": false,
+            "title": "Developer",
+            "type": "boolean"
           },
           "exitCode": {
             "anyOf": [
@@ -16327,6 +16994,161 @@
         ]
       }
     },
+    "/agent/v1/admin/shared-pages": {
+      "get": {
+        "description": "The application's shared pages, newest first. A link is shown only when it is made.\n\nReturns:\n    items, granted (the ``page`` channel) and sso (whether people can be asked to sign in).\n\nRaises:\n    NotFound: The application is gone.",
+        "operationId": "list_pages_agent_v1_admin_shared_pages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Pages Agent V1 Admin Shared Pages Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Pages",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Share an agent with a link (owner). The link is in this answer only.\n\nReturns:\n    The page, and url.\n\nRaises:\n    NotFound: Unknown agent.\n    Forbidden: The console assistant asked: a person shares a page (403 ``person``); shared\n        pages are not granted (403 ``channel_not_granted``); the application is a system one or\n        the agent takes no browser sessions (403 ``channel``).\n    Conflict: Too many open pages (409 ``too_many``), or the application may not keep\n        conversations in Evokai (409 ``storage``).",
+        "operationId": "create_page_agent_v1_admin_shared_pages_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Page Agent V1 Admin Shared Pages Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Page",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/shared-pages/{page_id}": {
+      "delete": {
+        "description": "Close a page for good: its link and every session opened from it stop working at once.",
+        "operationId": "revoke_page_agent_v1_admin_shared_pages__page_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Page",
+        "tags": [
+          "admin"
+        ]
+      },
+      "patch": {
+        "description": "Change a page (owner); its link stays the same.\n\nReturns:\n    The page.\n\nRaises:\n    Forbidden: The console assistant asked (403 ``person``).",
+        "operationId": "change_page_agent_v1_admin_shared_pages__page_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Change Page Agent V1 Admin Shared Pages  Page Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Page",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/agent/v1/admin/skills": {
       "get": {
         "description": "Skills.\n\nReturns:\n    items (name, description, size, files, scripts, updatedAt).",
@@ -20550,6 +21372,169 @@
         ]
       }
     },
+    "/agent/v1/pages/session": {
+      "post": {
+        "description": "A session token for the visitor's own conversation with the page's agent.\n\nReturns:\n    token, expiresAt, conversationId, suggestions, and ``restarted`` when the conversation\n    asked for is not there for this visitor (a new one then).\n\nRaises:\n    AppError: The person must sign in (401 ``sign_in``), or too many new visitors come from\n        this address (429 ``rate_limited``).\n    NotFound: The page's agent is gone.\n    Conflict: The page's agent has no model yet.",
+        "operationId": "open_session_agent_v1_pages_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Open"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Open Session Agent V1 Pages Session Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Session",
+        "tags": [
+          "shared pages"
+        ]
+      }
+    },
+    "/agent/v1/pages/sign-in": {
+      "post": {
+        "description": "Where the browser signs in (the console's single sign-on).\n\nReturns:\n    url, with the sign-in's state in a short encrypted cookie.\n\nRaises:\n    Conflict: The page asks for no sign-in, or the provider is not there (409 ``sign_in``).",
+        "operationId": "sign_in_agent_v1_pages_sign_in_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Link"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign In",
+        "tags": [
+          "shared pages"
+        ]
+      }
+    },
+    "/agent/v1/pages/sign-out": {
+      "post": {
+        "description": "Forget the visitor of this browser.\n\nReturns:\n    Nothing.",
+        "operationId": "sign_out_agent_v1_pages_sign_out_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Link"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign Out",
+        "tags": [
+          "shared pages"
+        ]
+      }
+    },
+    "/agent/v1/pages/view": {
+      "post": {
+        "description": "What a page shows before anybody writes.\n\nReturns:\n    id, title, welcome, look, noticeUrl, locale (the application's) and signIn: null, or its\n    button's label and whether the person is signed in.",
+        "operationId": "view_page_agent_v1_pages_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Link"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response View Page Agent V1 Pages View Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View Page",
+        "tags": [
+          "shared pages"
+        ]
+      }
+    },
     "/agent/v1/privacy/erase": {
       "post": {
         "description": "Erase a subject (right to be forgotten).\n\nConversations, messages, replay events, turns, pending confirmations, memories, bug reports,\nworkflow runs, OAuth connections (revoked at the provider when it can be) and channel threads\nare deleted; usage rows and security events are de-identified, so the\napplication's caps keep counting; every session token of the subject stops working. Idempotent.\n\nOn a system application only an owner erases, and never their own conversations: the\nconsole assistant's conversations stay until their time to live ends (403 ``role``, 409\n``retention``).\n\nReturns:\n    ok and how many rows of each kind were deleted or de-identified.\n\nRaises:\n    Forbidden: Not an owner, on a system application.\n    Conflict: Your own data on a system application.",
@@ -20710,7 +21695,7 @@
     },
     "/agent/v1/session-tokens": {
       "post": {
-        "description": "Mint a short-lived session token for the browser.\n\nReturns:\n    token, expiresAt, conversationId.\n\nRaises:\n    NotFound: Unknown agent, conversation or application.\n    Conflict: The conversation is closed, or kept in another storage mode.\n    Forbidden: The agent runs on the server only, or the model or the voice asked for is not\n        the locked one (403 ``model_locked``, ``voice_locked``).\n    NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,\n        or browser sessions, are not granted to the application (403 ``*_not_granted``).\n    BadRequest: A malformed locale, or a prompt module choice that is refused\n        (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).",
+        "description": "Mint a short-lived session token for the browser.\n\nWhat it refuses, and why: ``mint_session``.\n\nReturns:\n    token, expiresAt, conversationId.",
         "operationId": "mint_agent_v1_session_tokens_post",
         "requestBody": {
           "content": {
@@ -20926,7 +21911,7 @@
     },
     "/agent/v1/session/connections": {
       "get": {
-        "description": "The person's connections, one per provider the application configured and granted.\n\nReturns:\n    connections.\n\nRaises:\n    NotFound: The application is gone.",
+        "description": "The person's connections, one per provider the application configured and granted.\n\nReturns:\n    connections; none for a shared page's anonymous visitor.\n\nRaises:\n    NotFound: The application is gone.",
         "operationId": "my_connections_agent_v1_session_connections_get",
         "responses": {
           "200": {
@@ -21269,6 +22254,55 @@
           }
         },
         "summary": "File Link",
+        "tags": [
+          "session"
+        ]
+      }
+    },
+    "/agent/v1/session/follow-ups": {
+      "post": {
+        "description": "Up to three short questions to go on with, after an answer whose ``done`` has ``followUps``.\n\nMade once per answer with one small model call, within the caps, and kept with it. An empty\nlist when there is nothing to suggest: the agent has them off, the conversation went on, a cap\nis reached, or the model proposed nothing the agent can do.\n\nReturns:\n    ``items``.",
+        "operationId": "follow_up_questions_agent_v1_session_follow_ups_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUpsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": "Response Follow Up Questions Agent V1 Session Follow Ups Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow Up Questions",
         "tags": [
           "session"
         ]

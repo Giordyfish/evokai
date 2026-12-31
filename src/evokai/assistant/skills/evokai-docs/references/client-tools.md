@@ -5,7 +5,9 @@ open a dialog of your own, read a value only the page knows, print a receipt. Ev
 an event, and for a tool that waits it holds the turn until the client answers.
 
 Evokai's own client tools (navigation, charts, diagrams, questions, confirmations, memory) keep working as before;
-this page is about the tools you declare.
+this page is about the tools you declare. For forms, tables, calendars and the other parts an answer can show, see
+[interface components](components.md). For a form of your page filled by the person and the agent, see
+[below](#a-form-filled-together).
 
 A chart's values are numbers the model writes. An agent whose figures must be exactly the data's sets
 `client_tools.chart_from_tools: true`: every value of a chart (a KPI's delta aside) must be a number one of the
@@ -136,6 +138,89 @@ instead of 2.4, and one taller than the window is shown from its top. An agent d
 marks one text at a time, as before. The page is the element `page-selector` names (`main` by default). The text of a page
 is untrusted: it reaches the model as data, like the result of any client tool. To limit what the agent can read, narrow
 `page-selector`, or answer `read_page` in `chat.tools` yourself (your handler wins).
+
+## A form filled together
+
+A person has a form open and asks the agent for help: the agent proposes the values, the person sees them appear in the
+form, corrects them and submits it. Neither writes over the other, and the agent never submits. Turn it on for the agent
+(off by default; the grant `client:forms` turns it off for an application):
+
+```yaml
+client_tools:
+  forms: true
+```
+
+and tell the chat which form it is:
+
+```html
+<evokai-chat form-selector="#visit" ...></evokai-chat>
+```
+
+```ts
+chat.form = document.querySelector('#visit') // or, without the chat: session.setForm(form)
+```
+
+A `<form>` is read as it is: names, labels, types, options, limits, what it holds. These are never read and never written:
+
+- passwords, also while the person has them shown; hidden and file fields; disabled ones;
+- payment cards (number, date, security code), one-time codes and PINs: by their `autocomplete`, or because the field's
+  name, id, label or placeholder says so in English or Italian (`cardNumber`, «CVV», «Codice di sicurezza», «PIN»);
+- everything under `data-evokai-ignore`.
+
+Evokai knows a secret by what the page calls it. A field for one with a name of no meaning (`field_7`), or in another
+language, looks like any other: mark it with `data-evokai-ignore`. In a `PageForm` of your own nothing is left out for you.
+
+A read-only field, or one under `data-evokai-read`, is read and never written. A value the agent
+writes fires `input` and `change` as typing does, and the field has the attribute `data-evokai-filled` until the person
+changes it, so your page can mark it:
+
+```css
+[data-evokai-filled] { outline: 2px solid #8a7bff; }
+```
+
+`bindForm(form, { title, fields })` chooses the fields (`fields: (name) => false` hides one, `'read'` makes it read-only).
+For a form that is not a `<form>` give a `PageForm` of your own: `{ read(), write(values), editing?(), unbind?() }`, where `read()`
+returns `{ id, title, fields: [{ name, label, type, value, write, required, hint, options, min, max, max_length }] }`. The
+types are `text`, `long_text`, `email`, `phone`, `url`, `number`, `date` (2027-01-31), `time` (09:30), `datetime`
+(2027-01-31T09:30), `boolean`, `choice` and `choices`.
+
+**Who writes what.** A field the person is typing in, or changed after the agent last read it, stays as they wrote it,
+and the agent is told which ones and why. Giving the same form again (a page in React does at each render) changes nothing;
+for a `PageForm` made anew each time, keep its `id`. `unbind()` is called when another form takes its place.
+
+**On the service.** The form goes with each message (`form` in `POST /v1/session/chat`), at most 100 fields and 32 KB. It
+is not stored with the conversation; the values the agent writes are in its tool call, like any other. What the form
+holds is treated like the page's text: untrusted, scanned, with personal data protected as the application's profile
+says. A value the model reads masked is never written back. The model's values are checked against the fields (type,
+options, limits, which ones it may write); when one is wrong none is written and the model is told why.
+
+Without `<evokai-chat>` or the TypeScript client, answer the `client_tool` event `ui_form`
+(`args: {form, values}`) with `{written: [names], kept: [{name, why}], values: {name: value}}`. A client that cannot
+answer in the middle of a turn (`wait: false`) only writes the values. In AG-UI the form is part of the
+[shared state](ag-ui.md#the-form-in-the-state).
+
+## Suggestions after an answer
+
+An agent can propose up to three short questions to go on with, under its last answer. It is off by default:
+
+```yaml
+follow_ups:
+  enabled: true
+  model: bedrock:eu.amazon.nova-lite-v1:0   # optional: a small model; the agent's own when missing
+```
+
+The answer never waits for them. When it is over, its `done` event has `followUps: true` and the client asks
+`POST /v1/session/follow-ups` with `{"turnId": "..."}`; `<evokai-chat>` does it by itself, elsewhere call
+`session.followUps(turnId)` (Python: `session.follow_ups(turn_id)`). With external storage send the `history` too (the
+TypeScript client takes it from `getHistory`). The answer is `{"items": [...]}`, empty when there is nothing to suggest.
+
+- They are written once per answer by one small model call, within the caps of the person and the application, and its
+  usage is recorded like the turn's. With a cap reached there are none.
+- The model reads the last messages with personal data masked for good, and the tools the agent had in that turn. Each
+  suggestion names the tool it needs: one that names a tool the agent does not have is dropped, and so are the ones with
+  links, codes or personal data, and the questions already asked.
+- They are kept with the answer, so a reloaded conversation shows them without another call, and are deleted with it.
+- There are none after a voice turn, a question, a confirmation or an answer that stopped.
 
 ## Ending the turn on navigation and charts
 

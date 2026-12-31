@@ -350,7 +350,8 @@ in a server run's answer (server to server). `inputTokens` there includes `cache
    the old one (`/v1/admin/keys`).
 2. The backend mints a **session token** for its signed-in user:
    `POST {base}/v1/session-tokens` with `{subject, agent, forwardCredential, limits?, voiceEngine?, voice?,
-   storageMode?, model?, groups?}` (each choice within the application's grants). `groups` are the user's groups or
+   storageMode?, model?, groups?, developer?}` (each choice within the application's grants; `developer: true` allows the
+   chat's [developer panel](https://github.com/Giordyfish/evokai/blob/main/clients/ui/README.md#the-developer-panel)). `groups` are the user's groups or
    roles as the application knows them: knowledge documents with access groups are found only by sessions with one of
    them ([knowledge](knowledge.md#access)).
    `subject` is the application's own user id; `forwardCredential` is that user's token, sent to
@@ -376,12 +377,12 @@ which choices exist, and the console grants or revokes them one by one.
 | `mcp` (`mcp_servers`) | a registered MCP server | true / false | true |
 | `tool` (`tools`) | `server/tool` (the server's own tool name) | true / false | true |
 | `skill` (`skills`) | a skill | true / false | true |
-| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`; `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
+| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`, `components` ([interface components](components.md)), `forms` ([a form filled together](client-tools.md#a-form-filled-together)); `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
 | `voice` (`voice`) | `browser` (on-device speech), `server` (Pipecat) | true / false | true |
 | `stt` (`stt`) | a server speech-to-text engine (`EVOKAI_VOICE_STT`) | true / false | true |
 | `tts` (`tts`) | `browser/<voice id>` or `server/<voice id>` | true / false | true |
 | `storage` (`storage`) | `evokai`, `external` | true / false | the application's own `storage_mode` only |
-| `channel` (`channels`) | `browser` (session tokens, the AG-UI endpoint), `server` (server runs, the OpenAI-compatible endpoint with a server key), `a2a` (agents published over [A2A](a2a.md)), `email`, `teams`, `slack` ([channels](channels/README.md)) | true / false | true; `a2a`, `email`, `teams`, `slack` false |
+| `channel` (`channels`) | `browser` (session tokens, the AG-UI endpoint), `server` (server runs, the OpenAI-compatible endpoint with a server key), `a2a` (agents published over [A2A](a2a.md)), `email`, `teams`, `slack` ([channels](channels/README.md)), `page` ([pages shared with a link](shared-pages.md)) | true / false | true; `a2a`, `email`, `teams`, `slack`, `page` false |
 | `knowledge` (`knowledge`) | `*` (knowledge search as a whole) or a knowledge base | true / false | true |
 | `workflow` (`workflows`) | `*` (workflows run at all), `autonomous` (tool steps marked `safe` change data without an approval) | true / false | true; `autonomous` false |
 | `code` (`code`) | `*` (isolated code execution, [code](code.md)) | true / false | false |
