@@ -43,9 +43,17 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   it and Claude Code showed *500 Something went wrong*. A request Evokai cannot read is now refused once, with a sentence
   that says so, instead of being repeated ten times.
 - **Numbers in a program's output are not taken for phone numbers**: sizes, times, identifiers.
-- **Your own message in ChatGPT shows what you wrote**, not the placeholder. One that did not go stays as you wrote it too,
-  in ChatGPT and in Claude, also when you open the conversation again: until now the page showed the request Evokai had
-  sent in its place, to have the notice repeated.
+- **A message you cancel does not come back with the next one.** Claude Code, Codex, Gemini CLI, OpenCode and Vibe send
+  the whole conversation every time: the window asked again about everything you had cancelled, and it then went with the
+  new message. Evokai takes those messages out of what is sent, and so those a control stopped.
+- **A new conversation asks too.** Data in what the tool adds by itself to your first message (its memory of you, a file
+  you named) went hidden without a question. The window lists it apart from what you wrote, once in each conversation.
+- **Older chats show your data again after Evokai is closed.** What was hidden is kept on this computer, in an encrypted
+  file, never passwords, keys or payment cards. *Remember the hidden data of older chats*, on the *Protection* page, turns
+  it off and deletes the file.
+- **Your own messages in the chats show what the AI service has**: the placeholder, with a lock, while you write, when you
+  open the conversation again, and in a message you cancelled. The value stayed readable there, as if it had been sent.
+  Until now a cancelled message also showed the request Evokai had sent in its place, to have the notice repeated.
 - **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what
   it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
 - **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without

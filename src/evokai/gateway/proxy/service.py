@@ -909,7 +909,7 @@ class ProxyService:
             verdict, restore = (
                 (adapter.failed(req, refusal), None)
                 if generic
-                else self.refuse(adapter, req, found, texts, refusal)
+                else await self.refuse(adapter, req, found, texts, refusal, checked)
             )
             decision.verdict = verdict
             if restore is not None:
@@ -1198,8 +1198,14 @@ class ProxyService:
         """
         return None
 
-    def refuse(
-        self, adapter: Adapter, req: Request, found: Inspection, said: Texts, refusal: str
+    async def refuse(
+        self,
+        adapter: Adapter,
+        req: Request,
+        found: Inspection,
+        said: Texts,
+        refusal: str,
+        checked: checks.Checked,
     ) -> tuple[Verdict, tuple[str, masking.Restore] | None]:
         """Refuse a request in its surface's own way.
 
@@ -1209,10 +1215,12 @@ class ProxyService:
             found: What the adapter read.
             said: The gateway's wording.
             refusal: What the person reads.
+            checked: What the controls did.
 
         Returns:
             What goes instead, and how its answer is changed, if it is.
         """
+        del checked
         return adapter.refuse(req, found, said, refusal), None
 
     async def _masked(

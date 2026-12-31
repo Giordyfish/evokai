@@ -46,6 +46,7 @@ from evokai.gateway import (
     targets,
     tools,
     typed,
+    unsent,
 )
 from evokai.gateway.checks import (
     ANTHROPIC,
@@ -217,6 +218,8 @@ class GatewayService:
         """Asks whether a tool its person blocked may work again (the tool, the message, until
         when it waits); True when it does."""
         self.typed = typed.Typed()
+        self.unsent = unsent.Unsent(svc)
+        """The messages that did not go, taken out of what a coding tool sends later."""
         self.paused: set[str] = set()
         """Gateways that let everything through for now, on this instance (Evokai Desktop's pause:
         a tool that was already open keeps its address)."""
@@ -665,7 +668,7 @@ class GatewayService:
         if found.notice == "off" or found.structured or rehearsal.on():
             if found.notice == "off":
                 self._owed.pop(mine)
-            return masking.Restore(masked.values, watch=found.watch, kinds=masked.kinds)
+            return masking.Restore(masked.values, watch=found.watch)
         hidden = [
             Touched(value, masked.kinds.get(token, ""), token)
             for token, value in masked.values.items()
@@ -691,7 +694,7 @@ class GatewayService:
         def owe(text: str) -> None:
             self._owed.set(mine, text, found.tool)
 
-        restore = masking.Restore(masked.values, notice, owe, found.watch, masked.kinds)
+        restore = masking.Restore(masked.values, notice, owe, found.watch)
         restore.lock = found.locks
         return restore
 
@@ -795,12 +798,76 @@ class GatewayService:
         body: dict[str, Any],
         *,
         count: bool,
+        kind: str | None = None,
+        surface: str | None = None,
+        **more: Any,
+    ) -> checks.Checked:
+        """:func:`_checked`, without the messages of the conversation that did not go.
+
+        A tool that keeps the conversation itself sends them again every time: they are taken out
+        (``evokai.gateway.unsent``), so that they are neither asked about nor sent with the next
+        message.
+
+        Args:
+            gw: The gateway.
+            person: Who sends it.
+            provider: As in ``_checked``.
+            model: The model the request names.
+            body: The request, changed in place.
+            count: A token count.
+            kind: The request's format.
+            surface: Where the request comes from through the proxy.
+            more: The rest of ``_checked``.
+
+        Returns:
+            What the controls did.
+        """
+        how = format_of(provider) if kind is None else kind
+        mine = self.asker is not None and how in unsent.FORMATS and isinstance(body, dict)
+        turn, gone, talk = "", False, ""
+        if mine:
+            talk = typed.conversation(body)
+            turn = checks.turn_of(gemini.as_messages(body) if how == gemini.GEMINI else body)
+            gone = await self.unsent.out_of(person.key_id, talk, body)
+        if gone:
+            more["text"] = None  # it was read with them
+        out = await self._checked(
+            gw,
+            person,
+            provider,
+            model,
+            body,
+            count=count,
+            kind=kind,
+            surface=surface,
+            turn=turn if gone else "",
+            talk=talk,
+            **more,
+        )
+        out.changed = out.changed or gone
+        if mine and out.parts and not count:
+            stopped = out.block is not None
+            if out.block is None or out.block.cancelled or out.block.control in force.CONTROLS:
+                await self.unsent.ended(person.key_id, talk, out.parts, went=not stopped)
+        return out
+
+    async def _checked(
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        provider: str,
+        model: str,
+        body: dict[str, Any],
+        *,
+        count: bool,
         text: str | None = None,
         check_model: bool = True,
         kind: str | None = None,
         surface: str | None = None,
         movable: bool = False,
         blind: bool = False,
+        turn: str = "",
+        talk: str = "",
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -826,6 +893,9 @@ class GatewayService:
                 address, with no sign-in that belongs to its provider.
             blind: The caller met something in it that nobody can read (a format it does not
                 know, a picture).
+            turn: What tells the person's message from the others (``checks.turn_of``), when
+                something was taken out before it.
+            talk: The conversation (``typed.conversation``), where the request repeats it.
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -871,13 +941,15 @@ class GatewayService:
         wrote: list[str] = []
         if self.asker is not None and not count and force.can_wait.get():
             wrote = typed.words(body, view, kind, tool, text)
-            out.wrote = "\n".join(wrote)
+            out.wrote, out.parts = "\n".join(wrote), tuple(wrote)
         if blocked and not (
             wrote
             and self.unblock is not None
             and settings.get("personal")
             and force.asks(settings)
-            and await self.unblock(tool, checks.turn_of(view) or _digest("\n".join(wrote)), by)
+            and await self.unblock(
+                tool, turn or checks.turn_of(view) or _digest("\n".join(wrote)), by
+            )
         ):
             return refuse(
                 "gateway.tool",
@@ -991,6 +1063,12 @@ class GatewayService:
                     return out
         view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
+        if talk and wrote:
+            # Nobody answered the message before this one, but it went: it was decided about.
+            old = {p for p in wrote[:-1] if self.unsent.went(person.key_id, talk, p)} - {wrote[-1]}
+            wrote = [p for p in wrote if p not in old]
+            if text is None:
+                parts = [p for p in parts if typed.own_part(p) not in old]
         if kind in masking.FORMATS and isinstance(body, dict):
             await self._prepare(
                 out,
@@ -1020,7 +1098,7 @@ class GatewayService:
             text = "\n".join(parts)
         out.text = text
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
-        out.turn = checks.turn_of(view)
+        out.turn = turn or checks.turn_of(view)
         out.place = f"{typed.place(body)}|{out.turn or _body_digest(body, text)}"
         out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
         out.waiting = next((p for p in parts if self._waiting.get(_typed(person, p))), "")
@@ -1038,12 +1116,15 @@ class GatewayService:
         first = self.typed.own(person.key_id, tool, body, wrote)
         new = first or (wrote if self.typed.cannot_tell(person.key_id, tool, body) else [])
         if new and self.typed.begins(person.key_id, out.place):
-            await self._renew(person, policy, new, key, level)
+            await self._renew(person, policy, new, key, level, talk)
         if not (masking_all and hiding):
             first = []
         written = tuple(first)
+        beside = typed.notes(body, view, kind, tool, text) if first else []
+        if beside:
+            await self._ask_here(person, policy, beside, first, key, level, talk)
         while True:
-            chosen = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
+            chosen = force.held_to(await self._held(person, talk), may, can_hide=can_hide)
             long = _too_long(policy, parts, chosen)
             unasked = tuple(n for n in unread_names if n not in chosen)
             seen_events = len(events)
@@ -1064,12 +1145,13 @@ class GatewayService:
                 if checks.unread(policy, "unread_content", record, {"kinds": unread}):
                     out.block = dataclasses.replace(checks.UNREAD, names=unasked)
             if out.block is None and first:
+                said = "\n".join(first), "\n".join(beside)
                 question = await self._before_hiding(
-                    out, policy, person, tool, clean, "\n".join(first), key, level, by, may
+                    out, policy, person, tool, clean, said, key, level, by, may, talk
                 )
                 first = []  # once per message
                 if question is not None:
-                    reply = await self.asked(person, question, written)
+                    reply = await self.asked(person, question, written, talk)
                     if reply.do == "send" or reply.clear:
                         del events[seen_events:]
                         continue
@@ -1089,7 +1171,7 @@ class GatewayService:
             before = {n: chosen.get(n) for n in question.names}
             if not await self.decided(person, question, out):
                 break
-            again = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
+            again = force.held_to(await self._held(person, talk), may, can_hide=can_hide)
             if before == {n: again.get(n) for n in question.names}:
                 break  # the answer changes nothing here: it stays stopped
             del events[seen_events:]
@@ -1396,12 +1478,53 @@ class GatewayService:
         )
 
     async def _renew(
-        self, person: GatewayPerson, policy: Any, texts: list[str], key: bytes, level: Any
+        self,
+        person: GatewayPerson,
+        policy: Any,
+        texts: list[str],
+        key: bytes,
+        level: Any,
+        talk: str,
     ) -> None:
         """A new message: what was chosen for a moment about its values is asked again."""
         known, own = self.svc.guard.known_secrets, person.own()
         found = checks.values_in(policy, texts, key=key, known=known, own=own, level=level)
         await self.choices.renew(person.key_id, [it.token for it in found])
+        here = self.typed.decided(person.key_id, talk)
+        self.typed.decide(
+            person.key_id, talk, {it.token: False for it in found if it.token in here}
+        )
+
+    async def _ask_here(
+        self,
+        person: GatewayPerson,
+        policy: Any,
+        notes: list[str],
+        wrote: list[str],
+        key: bytes,
+        level: Any,
+        talk: str,
+    ) -> None:
+        """A choice made for a moment elsewhere does not hold for this conversation's notes."""
+        known, own = self.svc.guard.known_secrets, person.own()
+        found = checks.values_in(policy, notes, key=key, known=known, own=own, level=level)
+        here, said = self.typed.decided(person.key_id, talk), "\n".join(wrote)
+        new = [it.token for it in found if it.token not in here and it.value not in said]
+        if new:
+            await self.choices.renew(person.key_id, new)
+
+    async def _held(self, person: GatewayPerson, talk: str) -> dict[str, dict[str, Any]]:
+        """The person's choices, with those that hold as long as this conversation.
+
+        Returns:
+            As ``Choices.every``.
+        """
+        held = await self.choices.every(person.key_id)
+        until = time.time() + force.ONCE_SECONDS
+        for name, clear in self.typed.decided(person.key_id, talk).items():
+            if clear and name not in held and force.QUIET + name not in held:
+                held[name] = {"do": "send", "until": until, "at": int(time.time())}
+        return held
 
     async def _unsettled(
         self, person: GatewayPerson, names: list[str], may: tuple[str, ...]
@@ -1432,17 +1555,22 @@ class GatewayService:
         person: GatewayPerson,
         tool: str,
         texts: list[str],
-        wrote: str,
+        said: tuple[str, str],
         key: bytes,
         level: Any,
         by: float,
         may: tuple[str, ...],
+        talk: str,
     ) -> force.Question | None:
         """What the person is asked before their message goes with something hidden.
 
+        About what they wrote, at every message; about what their tool put beside it (``said``),
+        once in each conversation.
+
         Returns:
-            The question, or None when their own words hold nothing new to hide.
+            The question, or None when there is nothing new to hide.
         """
+        (wrote, beside), here = said, self.typed.decided(person.key_id, talk)
         found = [
             it
             for it in checks.values_in(
@@ -1453,10 +1581,11 @@ class GatewayService:
                 own=person.own(),
                 level=level,
             )
-            if it.value in wrote
+            if it.value in wrote or (it.value in beside and it.token not in here)
         ]
         new = await self._unsettled(person, [it.token for it in found], may)
         items = tuple(it for it in found if it.token in new)
+        items = tuple(sorted(items, key=lambda it: it.value not in wrote))
         if not items:
             return None
         return force.Question(
@@ -1464,6 +1593,7 @@ class GatewayService:
             tool,
             tuple(it.token for it in items),
             items,
+            frozenset(it.token for it in items if it.value not in wrote),
             can_hide=True,
             message=out.turn or out.fingerprint,
             by=by,
@@ -1471,7 +1601,11 @@ class GatewayService:
         )
 
     async def asked(
-        self, person: GatewayPerson, question: force.Question, written: tuple[str, ...]
+        self,
+        person: GatewayPerson,
+        question: force.Question,
+        written: tuple[str, ...],
+        talk: str = "",
     ) -> force.Reply:
         """Ask before hiding, and remember what the person chose.
 
@@ -1479,6 +1613,7 @@ class GatewayService:
             person: Who wrote the message.
             question: What to ask.
             written: The message.
+            talk: Its conversation, which goes on as they chose.
 
         Returns:
             Their reply; ``hide`` when nobody answered.
@@ -1493,6 +1628,8 @@ class GatewayService:
         finally:
             self.typed.answered(person.key_id, written, cancelled=cancelled)
         send = question.names if reply.do == "send" else reply.clear
+        if reply.do != "stop" and reply.seen:
+            self.typed.decide(person.key_id, talk, {n: n in send for n in question.names})
         if send:
             await self.choices.add(person.key_id, send, "send", always=reply.always, answer=True)
         if reply.do == "hide" and reply.seen:

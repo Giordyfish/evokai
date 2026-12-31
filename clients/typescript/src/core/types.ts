@@ -1254,6 +1254,8 @@ export interface DesktopProtection {
     /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
     problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
     detail: string
+    /** What the chats hid stays on this computer when Evokai is closed. */
+    keeps: boolean
     tools: Array<{
       id: string
       name: string

@@ -100,6 +100,19 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/chats/values")
+async def keep_values(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Keep on this computer what the chats hid, to show it again in older conversations.
+
+    Off takes away what was kept: it is known only while Evokai is open.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.keep_values(on=body.on)
+    return await desk.view()
+
+
 @router.put("/ais")
 async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
     """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).

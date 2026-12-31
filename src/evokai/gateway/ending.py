@@ -90,6 +90,7 @@ async def revoke(svc: Any, key: m.ApiKey) -> bool:
         return False
     await svc.store.door.remove(gateway_id=key.application_id, key_id=key.id)
     await svc.gateway.choices.forget(key.id)
+    await svc.gateway.unsent.forget(key.id)
     await svc.auth.forget_cached_keys()
     svc.gateway.running.end(key.id)
     return True

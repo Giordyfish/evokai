@@ -18,6 +18,8 @@ const TEXT = {
       waits: 'The message waits for your answer.',
     },
     wrote: 'You wrote',
+    added: '{tool} added',
+    beside: 'Added by {tool}, from its notes or files:',
     reads: 'The AI will read',
     change: 'The AI will read (click to change)',
     hidden: '{text}: hidden. Click to send it in clear.',
@@ -49,6 +51,8 @@ const TEXT = {
       waits: 'Il messaggio aspetta la tua risposta.',
     },
     wrote: 'Hai scritto',
+    added: '{tool} ha aggiunto',
+    beside: 'Aggiunti da {tool}, da note o file:',
     reads: 'L\'IA leggerà',
     change: 'L\'IA leggerà (clicca per cambiare)',
     hidden: '{text}: nascosto. Clicca per inviarlo in chiaro.',
@@ -112,7 +116,10 @@ const change = (it, i, cell, said) => {
   draw()
 }
 const name = (it) => `[${it.type.toUpperCase()}_····]`
+// What the tool put beside the message comes last, and is told from what the person wrote.
+const added = q.items.findIndex((it) => it.added)
 q.items.forEach((it, i) => {
+  if (i && i === added) at('items').append(make('li', { textContent: fill(say.beside, { tool: q.tool }), className: 'more' }))
   const li = make('li', q.canHide ? {} : { className: 'only' })
   li.append(make('span', { textContent: it.text, title: it.text }))
   if (q.canHide) {
@@ -129,7 +136,7 @@ q.items.forEach((it, i) => {
 })
 if (q.more) at('items').append(make('li', { textContent: fill(say.more, { n: q.more }), className: 'more' }))
 at('swap').hidden = !q.items.length
-at('wrote').textContent = say.wrote
+at('wrote').textContent = added === 0 ? fill(say.added, { tool: q.tool }) : say.wrote
 at('reads').textContent = q.canHide ? (each ? say.change : say.reads) : ''
 
 // The wizard: it moves, it stands still, or it is not there. It moves only where the computer lets things move.

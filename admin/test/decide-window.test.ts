@@ -48,6 +48,16 @@ describe('the window that asks', () => {
     expect(rows).toEqual([['a', '→', '[EMAIL_····]'], ['b', '→', '[SECRET_····]'], ['and 2 more']])
   })
 
+  it('tells what the tool added from what the person wrote', () => {
+    const [a, b] = hiding.items
+    const mixed = open({ ...hiding, more: 0, items: [a, { ...b, added: true }] }, '#it')
+    expect(mixed.rows.map((r) => r[0])).toEqual(['a', 'Aggiunti da Claude Code, da note o file:', 'b'])
+    expect(mixed.made.wrote!.textContent).toBe('Hai scritto')
+    const all = open({ ...hiding, more: 0, items: [{ ...a, added: true }] })
+    expect(all.rows.map((r) => r[0])).toEqual(['a'])
+    expect(all.made.wrote!.textContent).toBe('Claude Code added')
+  })
+
   it('promises nothing where nothing can be hidden', () => {
     expect(open({ ...hiding, canHide: false, more: 0 }).rows).toEqual([['a'], ['b']])
   })

@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse, Response
 
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
+from evokai.desktop.kept import FILE
 from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
@@ -175,7 +176,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
         shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
-        assert shown.replace("\u2060", "") == f"Write to 🔒 {MAIL}\n\n🪄 Evokai · 1 value hidden"
+        assert shown.replace("\u2060", "") == f"Write to 🔒 {token}"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
@@ -348,9 +349,11 @@ async def test_a_message_that_does_not_go_stays_as_it_was_written(
         r = await app.post("https://chatgpt.com" + GPT, json=body)
         assert "(ref " in asked[0] and MAIL not in asked[0]
         said = json.loads(r.text.split("data: ", 1)[1])
-        assert said["input_message"]["content"]["parts"] == [wrote]
+        [shown] = said["input_message"]["content"]["parts"]
+        covered = re.sub(r"\[EMAIL_[0-9a-f]{8}\]", "@", shown.replace("\u2060", ""))
+        assert covered == wrote.replace(MAIL, "🔒 @")
         r = await app.get("https://chatgpt.com" + GPT + "/c1")
-        assert r.json()["mapping"]["a"]["message"]["content"]["parts"] == [wrote]
+        assert r.json()["mapping"]["a"]["message"]["content"]["parts"] == [shown]
         # Started again, Evokai no longer knows the words: it still hides what went instead.
         pc.desk.app.state.desktop.chats.proxy.values.unsent.clear()
         r = await app.get("https://chatgpt.com" + GPT + "/c1")
@@ -363,7 +366,90 @@ async def test_a_message_that_does_not_go_stays_as_it_was_written(
         messages = [{"sender": "human", "text": prompt}]
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": messages})
         r = await app.get(f"https://claude.ai{CHAT}")
-        assert MAIL not in prompt and r.json()["chat_messages"][0]["text"] == wrote
+        assert MAIL not in prompt and r.json()["chat_messages"][0]["text"] == shown
+
+
+GENERIC = (
+    "https://gemini.google.com/_/BardChatUi/data/x",
+    "https://chat.mistral.ai/api/chat",
+    "https://grok.com/rest/app-chat/conversations/new",
+    "https://substrate.office.com/m365Copilot/Chathub",
+)
+
+
+async def _again(pc: Pc) -> None:
+    """Evokai is closed and opened again: what it had in memory is gone."""
+    mine = pc.desk.app.state.desktop
+    old = mine.chats
+    await old.stop()
+    mine.chats = None
+    await mine.apply()
+    assert mine.chats.running and mine.chats.proxy.values is not old.proxy.values
+
+
+@pytest.mark.parametrize("url", GENERIC)
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_in_every_chat_the_own_message_is_covered_and_the_answers_are_not(
+    pc: Pc, url: str, restarted: bool
+) -> None:
+    path = url.split("/", 3)[3]
+    wrote = f"Write to {MAIL} please"
+    async with pc.app() as app:
+        await app.post(url, json={"message": wrote})
+        sent = json.loads(pc.up.seen[-1].body)["message"]
+        assert MAIL not in sent
+    if restarted:
+        await _again(pc)
+    token = masking.TOKEN.findall(sent)[0]
+    pc.up.answers["/" + path] = lambda _: JSONResponse({"q": sent, "a": f"I wrote to {token}"})
+    async with pc.app() as app:
+        shown = (await app.get(url)).json()
+    assert shown["q"].replace("\u2060", "") == f"Write to 🔒 {token} please"
+    assert MAIL in shown["a"]
+
+
+async def test_the_answers_of_last_month_show_the_values(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT
+    secret = "sk-ant-api03-" + "Ab3" * 31
+    kept = pc.desk.home / FILE
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body(f"{MAIL} and {secret}"))
+        sent = json.loads(pc.up.seen[-1].body)["prompt"]
+    assert MAIL not in sent and secret not in sent
+    assert kept.stat().st_mode & 0o777 == 0o600 and MAIL.encode() not in kept.read_bytes()
+
+    async def opened() -> tuple[str, str]:
+        rows = [{"sender": "human", "text": sent}, {"sender": "assistant", "text": sent}]
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": rows})
+        async with pc.app() as app:
+            mine, answer = (await app.get(url)).json()["chat_messages"]
+        return mine["text"], answer["text"]
+
+    mine, answer = await opened()
+    assert MAIL not in mine and MAIL in answer and secret in answer
+    await _again(pc)
+    mine, answer = await opened()
+    # A key is never written on this computer: its placeholder stays.
+    assert MAIL not in mine and MAIL in answer and secret not in answer
+    # A line that cannot be read, or a file of another install, is nothing.
+    kept.write_bytes(b"damaged\n" + kept.read_bytes())
+    await _again(pc)
+    assert MAIL in (await opened())[1]
+    # Turned off, what was kept goes, and nothing is written any more.
+    view = await pc.desk.put("/chats/values", {"on": False})
+    assert view["chats"]["keeps"] is False and not kept.exists()
+    assert MAIL in (await opened())[1]  # until Evokai is closed
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body("and to bob" + "@" + "example.org"))
+    await _again(pc)
+    assert not kept.exists() and MAIL not in (await opened())[1]
+    # On again, what is known now is kept.
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
+    assert (await pc.desk.put("/chats/values", {"on": True}))["chats"]["keeps"] is True
+    await _again(pc)
+    assert MAIL in (await opened())[1]
 
 
 @pytest.mark.parametrize("lang", ["en", "it"])
@@ -475,23 +561,22 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     assert texts == ["{}", "MARK He", "MARK Hello"]
     token = "[NAME_00000000]"
     node = {"message": {"author": {"role": "user"}, "content": {"parts": [f"Hi {token}"]}}}
-    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again = chat_formats.Reread({token: "Ada"}, "")
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
-    assert parts[0].replace("\u2060", "") == "Hi 🔒 Ada\n\n🪄 Evokai · 1 value hidden"
-    assert marks.without_under(parts[0]) == "Hi Ada"
+    assert parts[0].replace("\u2060", "") == f"Hi 🔒 {token}"
+    assert marks.without_under(parts[0]) == f"Hi {token}"
     # Edited: what the person added stays, wherever it is, and so does their own padlock.
-    assert marks.without_under(parts[0] + " and more") == "Hi Ada and more"
-    assert marks.without_under(parts[0] + "\nand more") == "Hi Ada\nand more"
-    assert marks.without_under(parts[0].split("\n")[0]) == "Hi Ada"
+    assert marks.without_under(parts[0] + " and more") == f"Hi {token} and more"
+    assert marks.without_under(parts[0] + "\nand more") == f"Hi {token}\nand more"
     for own in ("🔒 lock it", "Look\n\n🪄 Evokai · 3 things I like about it"):
         assert marks.without_under(own) == own
-        marked = marks.within(Texts("en"), f"{token} {own}", [token])
+        marked = masking.covered(f"{token} {own}")
         assert marks.without_under(marked) == f"{token} {own}"
     old = "Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000\n🔒 +2"
     assert marks.without_under(old) == "Hi Ada"
     # Half an emoji, as in a title cut by the app: the conversation opens all the same.
-    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again = chat_formats.Reread({token: "Ada"}, "")
     again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
     assert json.loads(again.finish())["title"] == "x \ud83d"
 

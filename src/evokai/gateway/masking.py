@@ -746,6 +746,15 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
     return TOKEN.sub(sub, text)
 
 
+def covered(text: str) -> str:
+    """A message of the person as the site has it (``marks.covered``).
+
+    Returns:
+        The message (unchanged when nothing is hidden in it).
+    """
+    return marks.covered(text, dict.fromkeys(TOKEN.findall(text)))
+
+
 def restore_said(text: str, values: dict[str, str], locks: marks.Locks) -> str:
     """:func:`restore` for what a person reads: a lock before each value, where it can be.
 
@@ -920,7 +929,6 @@ class Restore:
         notice: str | None = None,
         owe: Callable[[str], None] | None = None,
         watch: Watch | None = None,
-        kinds: dict[str, str] | None = None,
     ) -> None:
         """Hold a request's placeholders.
 
@@ -929,10 +937,8 @@ class Restore:
             notice: The notice line to put before the answer's text, if any.
             owe: Called with the notice when the answer had no text to carry it.
             watch: The agents' controls on the answer, if any is on.
-            kinds: Placeholder to kind, for the marks of a conversation opened again.
         """
         self.values = values
-        self.kinds = kinds or {}
         self.notice = notice
         self.owe = owe
         self.notice_used = False

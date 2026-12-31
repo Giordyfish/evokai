@@ -197,8 +197,9 @@ change your mind, what you already chose still holds.
 - **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
   blocked*. Then it is not asked again for ten minutes, however often the tool tries. In a company
   nobody is asked about a blocked tool.
-- **Before hiding**, only what you write counts: not files, notes a tool adds, tool results, earlier messages, titles or
-  token counts. It asks once per message, for all its data together, and never about [your words](#your-words). In Claude Code the message gets its mark once you
+- **Before hiding**, it asks about what you write, at every message, and about what the tool puts beside it (its memory
+  of you, a file you named) once in each conversation: the window lists that apart, and the conversation goes on as you
+  chose. Not about tool results, earlier messages, titles or token counts: what is found there goes hidden. It asks once per message, for all its data together, and never about [your words](#your-words). In Claude Code the message gets its mark once you
   have answered. A title the app asks for waits for your answer too: a message you cancel does not go that way.
 - **An agent that writes to another agent** is not you. Evokai can tell the two apart in Claude Code (while it shows
   Evokai's mark in the conversation), in Codex, and in the chats: Claude, ChatGPT, Gemini, Microsoft 365 Copilot, Le Chat
@@ -213,9 +214,19 @@ change your mind, what you already chose still holds.
   that waits too long may show an error of its own, but the message does not go without your answer. Closing the window is the
   same as not answering.
 - *Wizard in the window*, on the same page, keeps the wizard animated, still, or out of the window.
+- **A message you cancel, or that a control stops, in a coding tool**: Claude Code, Codex, Gemini CLI, OpenCode and Vibe go
+  on showing it, and send the whole conversation every time. Evokai takes it out, so it neither goes nor is asked about
+  with the next ones. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
+  to its provider by itself: what you cancelled goes with the rest. Start a new conversation if it must not.
 - **A message you cancel, or that a control stops, in ChatGPT and Claude**: the site receives a request that only makes it
-  repeat Evokai's notice, never your text, and the page goes on showing what you wrote. Evokai keeps those words in memory
-  while it is open; after that, the conversation says *Message not sent*.
+  repeat Evokai's notice, never your text, and the page shows what you wrote with its data covered. Evokai keeps those words
+  in memory while it is open; after that, the conversation says *Message not sent*.
+- **Your messages in a chat show what the service has**: `🔒 [EMAIL_1a2b3c4d]` in place of the value. In the answers the values
+  come back, also when you open the conversation again another day: *Remember the hidden data of older chats*, on the
+  *Protection* page, keeps them on this computer, in an encrypted file only you can read. Passwords, keys and payment cards
+  are never written there, so after Evokai is closed those stay covered. Turned off, the file is deleted and the values are
+  known only while Evokai is open. Only ChatGPT tells its page at once what you wrote: in the others the page goes
+  on showing what you typed until it reads the conversation again.
 - *Remember the choice for this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.
@@ -277,7 +288,8 @@ What to know:
 - only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
   opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
   these apps are known to use, not with real accounts, plans, apps and versions;
-- the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
+- the file with the values that come back is encrypted with a key kept in the same folder: it protects a copy of the file
+  alone, not from a program that runs as you. Of the latest 50,000 values, the oldest go first;
 - ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
   reads both, and the page visitors without an account get. When the mark cannot be shown in an answer, it goes in the
   next answer of the same app, if you write there within fifteen minutes. An answer over the second connection may take

@@ -328,6 +328,15 @@ function Chats({ v, by, busy, put }: { v: DesktopProtection; by: string | null; 
           ) : null}
         </div>
       </div>
+      {chats.on ? (
+        <div class="dkswitch">
+          <Switch on={chats.keeps} disabled={busy} aria={t('dk.chats.keep')} onChange={(on) => void put('/chats/values', { on }, 'chats')} />
+          <div>
+            <b>{t('dk.chats.keep')}</b>
+            <p class="hint">{t(chats.keeps ? 'dk.chats.keepOn' : 'dk.chats.keepOff')}</p>
+          </div>
+        </div>
+      ) : null}
       {busy ? (
         <p class="hint" role="status">
           {t('dk.chats.working')}

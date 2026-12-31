@@ -172,6 +172,8 @@ class Checked:
     """What tells the person's message from the others, one with the same words included."""
     wrote: str | None = None
     """What the person wrote, without what their tool added (None: not known)."""
+    parts: tuple[str, ...] = ()
+    """The same, text by text."""
     typed: str = ""
     """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
     waiting: str = ""

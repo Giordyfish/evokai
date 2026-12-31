@@ -126,7 +126,9 @@ def test_a_saved_conversation_has_them_too() -> None:
         return {"sender": sender, "content": [{"type": "text", "text": f"for {TOKEN}"}]}
 
     data = json.dumps({"chat_messages": [said("human"), said("assistant")]}).encode()
-    reread = chat_formats.Reread(VALUES, "", {TOKEN: "email"}, lock=True)
+    reread = chat_formats.Reread(VALUES, "", lock=True)
     reread.feed(data)
-    answer = json.loads(reread.finish())["chat_messages"][1]
+    own, answer = json.loads(reread.finish())["chat_messages"]
+    # What the person wrote stays as the site has it, with a lock: no value on the screen.
+    assert own["content"][0]["text"].replace("\u2060", "") == f"for 🔒 {TOKEN}"
     assert answer["content"][0]["text"] == f"for {LOCKED}"

@@ -28,12 +28,12 @@ from evokai.gateway.masking import (
     _sse,
     _Texts,
     _unlock,
+    covered,
     restore,
     restore_any,
     restore_said,
     strip_notice,
 )
-from evokai.gateway.proxy.texts import Texts
 
 CLAUDE_CHAT = "claude_chat"
 CHATGPT = "chatgpt"
@@ -42,7 +42,7 @@ COMPLETIONS = "completions"
 
 
 def _unmark(holder: Any, key: Any) -> bool:
-    """Take ``marks.within`` out of a message.
+    """Take ``marks.covered`` out of a message.
 
     Returns:
         Whether it was there.
@@ -323,8 +323,6 @@ class Reread:
         self,
         values: dict[str, str],
         encoding: str,
-        kinds: dict[str, str] | None = None,
-        locale: str = "en",
         *,
         lock: bool = False,
     ) -> None:
@@ -333,14 +331,10 @@ class Reread:
         Args:
             values: Placeholder to value.
             encoding: Empty, ``gzip`` or ``deflate``.
-            kinds: Placeholder to kind, of those to mark in the person's messages.
-            locale: The language of the mark.
             lock: Whether the answers' values get a lock (``marks.Locks``).
         """
         self.lock = lock
-        self.texts = Texts(locale=locale)
         self.values = values
-        self.kinds = kinds or {}
         self.decompresses = encoding in ("gzip", "deflate")
         self._inflate = (
             zlib.decompressobj(16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS)
@@ -381,12 +375,12 @@ class Reread:
         return restore(self._marked(text), self.values, escape=True).encode()
 
     def _marked(self, text: str) -> str:
-        """The conversation, with what was hidden marked in each message of the person.
+        """The conversation, with what was hidden still covered in each message of the person.
 
         Returns:
             Its JSON (unchanged when nothing was hidden, or in another shape).
         """
-        if not self.kinds or not any(t in self.kinds for t in TOKEN.findall(text)):
+        if not TOKEN.search(text):
             return text
         try:
             data = json.loads(text)
@@ -394,11 +388,9 @@ class Reread:
             return text
         found = False
         for holder, key in _own_messages(data):
-            hidden = dict.fromkeys(
-                t for t in TOKEN.findall(holder[key]) if t in self.kinds and t in self.values
-            )
-            holder[key] = marks.within(self.texts, holder[key], hidden)
-            found = found or bool(hidden)
+            new = covered(holder[key])
+            found = found or new != holder[key]
+            holder[key] = new
         for holder, key in _answers(data) if self.lock else ():
             new = restore_said(holder[key], self.values, marks.Locks())
             found = found or new != holder[key]

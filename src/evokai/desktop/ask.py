@@ -54,7 +54,8 @@ def shown(question: Question) -> dict[str, Any]:
     """What the window says of a question: a secret by its ends only.
 
     Returns:
-        language (the one of Evokai's pages), control, tool, items (type and text), more, detail,
+        language (the one of Evokai's pages), control, tool, items (type, text, and whether the tool
+        added it), more, detail,
         canHide, lasting, otherwise (what happens without an answer).
     """
     return {
@@ -62,7 +63,11 @@ def shown(question: Question) -> dict[str, Any]:
         "control": question.control,
         "tool": NAMES.get(question.tool, question.tool),
         "items": [
-            {"type": i.kind if not i.secret else "secret", "text": marks.plain(i)}
+            {
+                "type": i.kind if not i.secret else "secret",
+                "text": marks.plain(i),
+                "added": i.token in question.added,
+            }
             for i in question.items[:MOST]
         ],
         "more": max(0, len(question.items) - MOST),

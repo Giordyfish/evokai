@@ -36,6 +36,7 @@ from evokai.gateway.masking import (
     _event_end,
     _sse,
     _sse_data,
+    covered,
     held,
     restore,
     restore_any,
@@ -107,6 +108,30 @@ def _dumped(value: Any) -> bytes:
 def _role(message: dict[str, Any], default: str = "assistant") -> Any:
     author = message.get("author")
     return author.get("role", default) if isinstance(author, dict) else author or default
+
+
+def _own_covered(payload: dict[str, Any]) -> dict[str, Any]:
+    """An event with the person's own message as the site has it: a lock, and no value put back.
+
+    Returns:
+        The event (the same object when it has no such message, or nothing was hidden in it).
+    """
+    for key in ("input_message", "message", "v"):
+        said = payload.get(key)
+        if not isinstance(said, dict):
+            continue
+        if key == "v":
+            new = _own_covered(said) if isinstance(said.get("message"), dict) else said
+        else:
+            content = said.get("content")
+            parts = content.get("parts") if isinstance(content, dict) else None
+            if _role(said, "") != "user" or not isinstance(parts, list):
+                continue
+            shown = [covered(p) if isinstance(p, str) else p for p in parts]
+            new = said if shown == parts else {**said, "content": {**content, "parts": shown}}
+        if new is not said:
+            payload = {**payload, key: new}
+    return payload
 
 
 class _Message:
@@ -191,6 +216,7 @@ class ChatGPTEvents:
             # ``[DONE]``: what is still held goes out before the end.
             return self.left(name) + raw if b"[DONE]" in raw else raw
         self._learn(payload)
+        came, payload = payload, _own_covered(payload)
         if isinstance(payload.get("message"), dict):
             # The older stream: every event has the whole text so far.
             self._note("whole", payload["message"])
@@ -204,9 +230,9 @@ class ChatGPTEvents:
             # Such as ``input_message``: the person's own message, which the page then shows.
             self._note(f"type {_word(payload.get('type'))}")
             back = restore_any(payload, self.r.values)
-            return raw if back == payload else _written(name, back)
+            return raw if back == came else _written(name, back)
         new = self._delta(payload)
-        return raw if new == payload else _written(name, new)
+        return raw if new == came else _written(name, new)
 
     def left(self, name: str | None = "delta") -> bytes:
         """What is still held back when nothing more comes.

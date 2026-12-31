@@ -75,6 +75,9 @@ const TOUCHED: &str = "touched";
 pub fn open(app: &AppHandle, m: &Value) {
     let Some(id) = m["id"].as_str().filter(|x| x.bytes().all(|b| b.is_ascii_alphanumeric())) else { return };
     let rows = m["items"].as_array().map_or(0, Vec::len) + usize::from(m["more"].as_u64() > Some(0));
+    // A line parts what the person wrote from what their tool added (decide.js).
+    let added = |it: &Value| it["added"] == true;
+    let rows = rows + usize::from(m["items"].as_array().is_some_and(|x| x.iter().any(added) && !x.iter().all(added)));
     // The title names the topics: it takes more lines, three at most (decide.css).
     let title = 30 + m["detail"].as_str().map_or(0, |x| x.chars().count());
     // Five of them and a piece of the next one: the others scroll (decide.css).

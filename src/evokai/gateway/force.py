@@ -86,6 +86,8 @@ class Question:
     """What the answer is remembered under."""
     items: tuple[Touched, ...] = ()
     """The values found (``VALUES`` only)."""
+    added: frozenset[str] = frozenset()
+    """The names of those the person did not write: the tool's notes, or a file, have them."""
     detail: str = ""
     """The topic, or how many characters."""
     can_hide: bool = False

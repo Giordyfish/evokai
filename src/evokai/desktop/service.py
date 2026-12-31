@@ -32,6 +32,7 @@ from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
+from evokai.desktop.kept import Kept
 from evokai.desktop.more_tools import Noting
 from evokai.desktop.others import Others
 from evokai.desktop.pictures import Pictures
@@ -130,6 +131,8 @@ class Desktop:
     asking: Asking = field(init=False)
     words: Own = field(init=False)
     pictures: Pictures = field(init=False)
+    kept: Kept = field(init=False)
+    """What the chats hid, from one start to the next."""
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _pac: str = NOTHING
@@ -145,6 +148,7 @@ class Desktop:
         self.judge = Judge(self)
         self.words = Own(self)
         self.pictures = Pictures(self)
+        self.kept = Kept(self.home, self.svc.keyring.fernet)
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
@@ -574,7 +578,8 @@ class Desktop:
         if self.chats is not None and self.chats.running:
             return
         await asyncio.to_thread(system.trust().add, certificate.root)
-        self.chats = self.chats or Chats(self.svc, lambda: self.window.say("reload"))
+        self.chats = self.chats or Chats(self.svc, lambda: self.window.say("reload"), self.kept)
+        self.kept.on = (await self._chosen()).get("keep_values") is not False
         last = profile.read(self.home).get("chats_port")
         port = await self.chats.start(
             authority,
@@ -622,6 +627,20 @@ class Desktop:
             await self._save(chats=False)
         async with self._lock:
             await asyncio.to_thread(forget_certificate, self.home)
+
+    async def keep_values(self, *, on: bool) -> None:
+        """Keep what the chats hid when Evokai is closed, or only while it is open.
+
+        Args:
+            on: Keep it; off also takes away what was kept.
+        """
+        await self._save(keep_values=on)
+        self.kept.on = on
+        if not on:
+            await asyncio.to_thread(self.kept.forget)
+        elif self.chats is not None and self.chats.proxy is not None:
+            values = self.chats.proxy.values
+            await asyncio.to_thread(self.kept.rewrite, dict(values), list(values.mine))
 
     def pac(self) -> str:
         """The PAC file the apps of this computer read.
@@ -1111,8 +1130,9 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), ais (the AI services blocked: ``Others.view``), hide, rules, words
-            (hide, never), pictures, decide, company (who decides instead of the person, if any).
+            problem, keeps, tools), ais (the AI services blocked: ``Others.view``), hide, rules,
+            words (hide, never), pictures, decide, company (who decides instead of the person, if
+            any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -1144,6 +1164,7 @@ class Desktop:
                 "running": self.chats is not None and self.chats.reading,
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
+                "keeps": state.get("keep_values") is not False,
                 "tools": [
                     {
                         "id": t,

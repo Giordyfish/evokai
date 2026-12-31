@@ -52,6 +52,30 @@ def words(
     Returns:
         Its texts; none when the request is a step of the tool, or something it asks for itself.
     """
+    return [own for p in _new(body, view, kind, tool, text) if (own := own_part(p))]
+
+
+def notes(
+    body: dict[str, Any], view: dict[str, Any], kind: str, tool: str, text: str | None
+) -> list[str]:
+    """What the tool put beside the person's message: its memory, the files they named.
+
+    Args:
+        body: As in :func:`words`.
+        view: The same.
+        kind: The same.
+        tool: The same.
+        text: The same.
+
+    Returns:
+        Its texts, whole; none where :func:`words` has none. A tool's results are not among them.
+    """
+    return [p for p in _new(body, view, kind, tool, text) if own_part(p) != p.strip()]
+
+
+def _new(
+    body: dict[str, Any], view: dict[str, Any], kind: str, tool: str, text: str | None
+) -> list[str]:
     if checks.structured(body) or (tool in AGENTS and not _has_tools(body)):
         return []
     said: list[Any] = []
@@ -76,8 +100,7 @@ def words(
                 said.append(item.get("content"))
     else:
         said = [text or str(view.get("input") or "")]
-    parts = [s for c in said for s in ([c] if isinstance(c, str) else content_strings(c)[0])]
-    return [own for p in parts if (own := _own(p))]
+    return [s for c in said for s in ([c] if isinstance(c, str) else content_strings(c)[0])]
 
 
 def _has_tools(body: dict[str, Any]) -> bool:
@@ -88,7 +111,12 @@ def _has_tools(body: dict[str, Any]) -> bool:
     )
 
 
-def _own(part: str) -> str:
+def own_part(part: str) -> str:
+    """What the person wrote in a text, without what their tool added to it.
+
+    Returns:
+        It; empty when all of it is the tool's.
+    """
     first, *rest = part.split(_NOTE)
     part = (first + "".join(r.partition(_NOTE_END)[2] for r in rest)).strip()
     tag = _TAG.match(part)
@@ -138,6 +166,28 @@ def place(body: dict[str, Any]) -> str:
     return "|".join([_session_of(body), str(body.get("prompt_cache_key") or ""), *thread])
 
 
+def conversation(body: dict[str, Any]) -> str:
+    """What tells a request's conversation from the person's others, the same at every message.
+
+    Returns:
+        What the tool says of it, or its first message for a tool that says nothing.
+    """
+    said = body.get("client_metadata")
+    try:
+        turn = json.loads(said["x-codex-turn-metadata"]) if isinstance(said, dict) else None
+    except (KeyError, TypeError, ValueError):
+        turn = None
+    thread = turn.get("thread_id") if isinstance(turn, dict) else ""
+    if named := _session_of(body) or str(body.get("prompt_cache_key") or thread or ""):
+        return named
+    rows = body.get("messages") or body.get("contents") or body.get("input")
+    for row in rows if isinstance(rows, list) else ():
+        if isinstance(row, dict) and row.get("role") == "user":
+            first = "\n".join(content_strings(row.get("content") or row.get("parts"))[0])
+            return hashlib.sha256(first.encode("utf-8", "surrogatepass")).hexdigest()
+    return ""
+
+
 def _digest(key_id: str, text: str) -> str:
     said = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
     return f"{key_id}:{said}"
@@ -154,6 +204,8 @@ class Typed:
             1000, WAITING_SECONDS
         )
         self._begun: TtlCache[str, bool] = TtlCache(10_000, HEARD_SECONDS)
+        self._talks: TtlCache[str, dict[str, bool]] = TtlCache(1000, HEARD_SECONDS)
+        """The values asked about in a conversation, by placeholder: whether they go in clear."""
         self._speaks: TtlCache[str, bool] = TtlCache(1000, HEARD_SECONDS)
         self._mute: dict[tuple[str, str], float] = {}
         self._open: dict[tuple[str, tuple[str, ...]], tuple[float, asyncio.Event]] = {}
@@ -173,6 +225,27 @@ class Typed:
             return False
         self._begun.set(key, True)
         return True
+
+    def decided(self, key_id: str, talk: str) -> dict[str, bool]:
+        """What the person was asked about in a conversation, which goes on as they chose.
+
+        Args:
+            key_id: The person's key.
+            talk: The conversation (:func:`conversation`).
+
+        Returns:
+            Placeholder to whether it goes in clear.
+        """
+        key = _digest(key_id, talk)
+        held = self._talks.get(key) if talk else None
+        if held:
+            self._talks.set(key, held)
+        return held or {}
+
+    def decide(self, key_id: str, talk: str, said: dict[str, bool]) -> None:
+        """Remember it, over what was said before."""
+        if talk and said:
+            self._talks.set(_digest(key_id, talk), {**self.decided(key_id, talk), **said})
 
     def note(self, key_id: str, text: str) -> None:
         """Remember a message Claude Code's component says the person is about to send."""

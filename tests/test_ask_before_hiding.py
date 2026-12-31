@@ -25,7 +25,7 @@ def user(text: str) -> dict[str, Any]:
     return {"role": "user", "content": [{"type": "text", "text": text}]}
 
 
-async def send(desk: Desk, *messages: dict[str, Any], path: str = "", **more: Any) -> Any:
+async def send(desk: Desk, *messages: Any, path: str = "", **more: Any) -> Any:
     env = json.loads(desk.claude.read_text())["env"]
     written = dict(line.split(": ", 1) for line in env["ANTHROPIC_CUSTOM_HEADERS"].splitlines())
     body = {"model": "claude-sonnet-4-5", "max_tokens": 10, "messages": messages, "tools": TOOLS}
@@ -286,7 +286,6 @@ async def test_only_what_the_person_writes(desk: Desk, monkeypatch: pytest.Monke
     said = _window(desk, monkeypatch, {"answer": "send"})
     wrote = user(f"write to {EMAIL}")
     await marks(desk, "read it", shown=True)
-    await marks(desk, "hello", shown=True)
     call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cat a"}}
     result = {"type": "tool_result", "tool_use_id": "t1", "content": f"mail {EMAIL}"}
     note = f"<system-reminder>\nThe user is {EMAIL}\n</system-reminder>"
@@ -298,17 +297,16 @@ async def test_only_what_the_person_writes(desk: Desk, monkeypatch: pytest.Monke
         {"role": "assistant", "content": [call]},
         {"role": "user", "content": [result, {"type": "text", "text": note}]},
     )
-    # What the tool adds to the person's message; a title; a request without tools; a count.
-    added = {"role": "user", "content": [{"type": "text", "text": t} for t in (note, "hello")]}
-    await send(desk, added)
+    # A title; a request without tools; a count.
     title = {"format": {"type": "json_schema", "schema": {"type": "object"}}}
     await send(desk, wrote, output_config=title)
     await send(desk, wrote, tools=[])
     await send(desk, wrote, path="/count_tokens")
-    assert len(desk.sent) == 6 and all(EMAIL.encode() not in r.content for r in desk.sent)
+    assert len(desk.sent) == 5 and all(EMAIL.encode() not in r.content for r in desk.sent)
     assert not said
     await marks(desk, f"write to {EMAIL}", shown=True)
-    await send(desk, {"role": "user", "content": [*added["content"], *wrote["content"]]})
+    beside = {"type": "text", "text": note}
+    await send(desk, {"role": "user", "content": [beside, *wrote["content"]]})
     assert len(questions(said)) == 1
 
 
@@ -610,6 +608,65 @@ async def test_the_window_says_what_happens_without_an_answer(
     nobody = ask.Asking(lambda *_, **__: None, lambda: False)
     reply = await nobody.ask(Question(force.HIDING, "codex", ("a",), otherwise="hide"))
     assert (reply.do, reply.given, reply.seen) == ("hide", False, False)
+
+
+def noted(text: str, *, session: str = "s1") -> dict[str, Any]:
+    """A first message with the note Claude Code puts beside it: the person's memory."""
+    note = f"<system-reminder>the user is {OTHER}</system-reminder>"
+    said = user(text)
+    said["content"].insert(0, {"type": "text", "text": note})
+    return {"messages": [said], "metadata": {"user_id": session}}
+
+
+async def test_the_data_in_the_notes_is_asked_about_once_in_a_conversation(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    answers = [{"answer": "send"}, {"answer": "hide", "clear": [1]}, {"answer": "hide"}]
+    said = _window(desk, monkeypatch, *answers)
+    asked = lambda n: [(i["text"], i["added"]) for i in questions(said)[n]["items"]]  # ruff: ignore[lambda-assignment]
+    await marks(desk, "hello", shown=True)
+    await send(desk, **noted("hello"))
+    assert asked(0) == [(OTHER, True)] and OTHER.encode() in gone(desk)
+    # The conversation goes on as they chose, however long it lasts.
+    later = force.time.time() + 10 * force.ONCE_SECONDS
+    monkeypatch.setattr(force.time, "time", lambda: later)
+    first = noted("hello")
+    talk = [*first["messages"], {"role": "assistant", "content": "hi"}, user("thanks")]
+    await marks(desk, "thanks", shown=True)
+    await send(desk, **{**first, "messages": talk})
+    assert len(questions(said)) == 1 and OTHER.encode() in gone(desk)
+    # Another conversation asks again: what they wrote comes first.
+    await marks(desk, f"to {EMAIL}", shown=True)
+    await send(desk, **noted(f"to {EMAIL}", session="s2"))
+    assert asked(1) == [(EMAIL, False), (OTHER, True)]
+    assert OTHER.encode() in gone(desk) and EMAIL.encode() not in gone(desk)
+    await marks(desk, "hey", shown=True)
+    await send(desk, **noted("hey", session="s3"))
+    assert asked(2) == [(OTHER, True)] and OTHER.encode() not in gone(desk)
+
+
+async def test_the_choice_about_the_notes_is_remembered(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "send", "always": True})
+    for session in ("s1", "s2"):
+        await marks(desk, "hello", shown=True)
+        await send(desk, **noted("hello", session=session))
+        assert OTHER.encode() in gone(desk)
+    assert len(questions(said)) == 1
+
+
+async def test_a_message_nobody_answered_is_not_asked_about_again(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"}, {"answer": "hide"})
+    await write(desk, f"write to {EMAIL}")
+    await write(desk, f"write to {EMAIL}", f"and to {OTHER}")
+    assert [[i["text"] for i in q["items"]] for q in questions(said)] == [[EMAIL], [OTHER]]
+    assert EMAIL.encode() in gone(desk) and OTHER.encode() not in gone(desk)
 
 
 @pytest.mark.parametrize("stopped", [False, True])
