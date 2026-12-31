@@ -248,6 +248,69 @@ def _rekey(settings: Settings, *, check: bool) -> int:
     return 1 if report.unreadable else 0
 
 
+def _audit(args: argparse.Namespace, settings: Settings) -> int:
+    """Check the audit log's hash chains, or erase who made some changes.
+
+    Returns:
+        0; 1 when a chain is broken or nothing was done; 2 for a wrong argument.
+    """
+    from evokai import audit_chain
+    from evokai.services import build_services
+
+    out = sys.stdout.write
+
+    async def verify() -> int:
+        svc = build_services(settings)
+        try:
+            slugs = {x.id: x.slug for x in await svc.store.applications.all(kind=None)}
+            if args.application or args.expect:
+                found = [k for k, slug in slugs.items() if slug == args.application]
+                if args.application and not found:
+                    sys.stderr.write("unknown application\n")
+                    return 2
+                chains = found or [audit_chain.DEPLOYMENT]
+            else:
+                chains = await audit_chain.chains(svc.db)
+            broken = False
+            for chain in chains:
+                app_id = None if chain == audit_chain.DEPLOYMENT else chain
+                r = await svc.store.audit.verify(app_id, args.expect)
+                broken |= not r.ok
+                out(
+                    f"{slugs.get(chain, chain)}: {'intact' if r.ok else 'BROKEN'}, "
+                    f"{r.checked} checked, {r.before} from before the chain, "
+                    f"{r.erased} with the person erased, deleted up to {r.deleted}, "
+                    f"head {r.head or '-'}\n"
+                )
+                for p in r.problems:
+                    out(f"  {p['kind']} at {p['seq'] or '-'} (entry {p['id'] or '-'})\n")
+            return int(broken)
+        except ValueError as e:
+            sys.stderr.write(f"{e}\n")
+            return 2
+        finally:
+            await svc.close()
+
+    async def forget() -> int:
+        svc = build_services(settings)
+        try:
+            n = await svc.store.audit.forget(args.actor, "cli")
+        finally:
+            await svc.close()
+        out(f"erased the person from {n} entries\n")
+        return 0 if n else 1
+
+    if args.action == "verify":
+        return asyncio.run(verify())
+    if not args.yes:
+        out("This cannot be undone. Type yes to erase who made these changes: ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip() != "yes":
+            out("nothing erased\n")
+            return 1
+    return asyncio.run(forget())
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point.
 
@@ -325,6 +388,23 @@ def main(argv: list[str] | None = None) -> int:
         default="EVOKAI_ADMIN_KEY",
         help="the variable that holds the application's admin key (default EVOKAI_ADMIN_KEY)",
     )
+    log = sub.add_parser(
+        "audit", help="the audit log: check its hash chain, erase who made changes"
+    )
+    log_sub = log.add_subparsers(dest="action", required=True)
+    check = log_sub.add_parser(
+        "verify", help="check the hash chains; exits with 1 and says where when one is broken"
+    )
+    check.add_argument("--application", help="only this application (its slug)")
+    check.add_argument(
+        "--expect",
+        help="a head noted at an earlier check (number:mac), of --application or the deployment",
+    )
+    erase = log_sub.add_parser(
+        "forget", help="erase who made some changes and from where (the changes stay)"
+    )
+    erase.add_argument("actor", help="as the log names them, for example sso:<e-mail>")
+    erase.add_argument("--yes", action="store_true", help="erase without asking (scripts)")
     mod = sub.add_parser("module", help="modules (applications, gateway): purge one that is off")
     mod_sub = mod.add_subparsers(dest="action", required=True)
     purge_mod = mod_sub.add_parser(
@@ -473,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
         return _types(args)
     if args.cmd == "module":
         return _module(args, settings)
+    if args.cmd == "audit":
+        return _audit(args, settings)
     if args.cmd == "openapi":
         import json
 

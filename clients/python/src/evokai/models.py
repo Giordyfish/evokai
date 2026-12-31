@@ -60,6 +60,16 @@ __all__ = [
     "McpServerBody",
     "McpServerInfo",
     "McpTestResult",
+    "SecurityAlert",
+    "SecurityAlertDelivery",
+    "SecurityAlertPlace",
+    "SecurityAlertRule",
+    "SecurityAlertSettings",
+    "SecurityAlertsView",
+    "ToolVersion",
+    "ToolVersionItem",
+    "ToolVersionRef",
+    "ToolVersions",
     "McpTool",
     "Memory",
     "MemoryConsentResult",
@@ -1026,10 +1036,14 @@ class AmountLimit(SnakeModel):
     """None: the call's own amount; else what the person's calls moved in the period with it."""
 
 
+def _operator() -> list[Literal["operator", "owner"]]:
+    return ["operator"]
+
+
 class Approvers(SnakeModel):
     """Who may approve the calls of a ``manager`` rule."""
 
-    roles: list[Literal["operator", "owner"]] = Field(default_factory=lambda: ["operator"])
+    roles: list[Literal["operator", "owner"]] = Field(default_factory=_operator)
     groups: list[str] = Field(default_factory=list)
 
 
@@ -1179,6 +1193,117 @@ class McpServerInfo(WireModel):
     tools: list[McpTool] | None = None
     connector: str | None = None
     config: dict[str, Any] | None = None
+    tools_waiting: int = 0
+    """Tools with a version that waits for approval (the control ``tools.changes``)."""
+
+
+class SecurityAlertRule(SnakeModel):
+    """When security events become a message (the application's alert settings)."""
+
+    id: str
+    name: str
+    enabled: bool = True
+    controls: list[str] = Field(default_factory=list)
+    """Control ids, or a group (``tools.``); empty: every one."""
+    severity: Literal["low", "medium", "high"] = "medium"
+    stopped_only: bool = False
+    threshold: int = 1
+    window_minutes: int = 10
+    quiet_minutes: int = 60
+
+
+class SecurityAlertSettings(SnakeModel):
+    """The alert rules and the webhook; ``secret`` is written, never read back."""
+
+    rules: list[SecurityAlertRule] = Field(default_factory=list)
+    webhook: str | None = None
+    secret: str | None = None
+
+
+class SecurityAlertPlace(WireModel):
+    """Where alerts go, or how a test went there."""
+
+    kind: str
+    name: str = ""
+    ok: bool | None = None
+    status: str | None = None
+
+
+class SecurityAlertDelivery(WireModel):
+    """One message of an alert to one destination."""
+
+    kind: str
+    name: str = ""
+    state: str
+    """``pending``, ``sent`` or ``failed`` (given up)."""
+    attempts: int = 0
+    status: str | None = None
+    sent_at: str | None = None
+    next_at: str | None = None
+
+
+class SecurityAlert(WireModel):
+    """Counts, controls and times: never whose events they were."""
+
+    id: str
+    rule: str
+    rule_id: str
+    at: str
+    count: int
+    stopped: int = 0
+    controls: dict[str, int] = Field(default_factory=dict)
+    first_at: str
+    last_at: str
+    deliveries: list[SecurityAlertDelivery] = Field(default_factory=list)
+
+
+class SecurityAlertsView(WireModel):
+    """The alert settings, the destinations and the last alerts."""
+
+    settings: SecurityAlertSettings
+    has_secret: bool = False
+    destinations: list[SecurityAlertPlace] = Field(default_factory=list)
+    items: list[SecurityAlert] = Field(default_factory=list)
+
+
+class ToolVersion(WireModel):
+    """One version of a tool of an MCP server, known by its fingerprint."""
+
+    fingerprint: str
+    definition: dict[str, Any] = Field(default_factory=dict)
+    """name, description, input, output, readOnly, destructive and target."""
+    findings: list[str] = Field(default_factory=list)
+    """Rules of the hidden-instructions check its words match, or ``too_large``."""
+    changed: list[str] = Field(default_factory=list)
+    """What differs from ``before`` (waiting versions)."""
+    seen_at: str | None = None
+    decided_at: str | None = None
+    decided_by: str | None = None
+
+
+class ToolVersionItem(WireModel):
+    """A tool with its approved version and those that wait."""
+
+    tool: str
+    approved: ToolVersion | None = None
+    before: dict[str, Any] | None = None
+    waiting: list[ToolVersion] = Field(default_factory=list)
+
+
+class ToolVersions(WireModel):
+    """The versions of an MCP server's tools, and the mode of ``tools.changes``."""
+
+    mode: str = "off"
+    items: list[ToolVersionItem] = Field(default_factory=list)
+
+
+class ToolVersionRef(SnakeModel):
+    """An exact version to approve or to hold again."""
+
+    tool: str
+    fingerprint: str
+    acknowledged: bool | None = None
+    """Its findings were read, and it is approved anyway."""
 
 
 class McpTestResult(WireModel):
@@ -1187,6 +1312,8 @@ class McpTestResult(WireModel):
     ok: bool
     latency_ms: float | None = None
     tools: list[McpTool] | None = None
+    held: list[str] | None = None
+    """Those that wait for approval (``tools.changes`` enforced)."""
     error: str | None = None
 
 

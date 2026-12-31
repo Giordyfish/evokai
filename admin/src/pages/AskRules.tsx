@@ -193,7 +193,7 @@ function amountText(a: NonNullable<AskRule['amount']>): string {
 }
 
 /** A read-only list of rules (the deployment's, an agent's). */
-function RuleList({ rules }: { rules: AskRule[] }) {
+export function RuleList({ rules }: { rules: AskRule[] }) {
   return (
     <ul class="hint" style="margin:4px 0 0 18px">
       {rules.map((r, i) => (

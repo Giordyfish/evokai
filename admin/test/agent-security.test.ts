@@ -13,6 +13,14 @@ test('an agent wins over its application, also when it is looser', () => {
   expect(resolveControl('output.secrets', up, { mode: 'monitor' })).toMatchObject({ mode: 'monitor', source: 'own', own: null, looser: true })
 })
 
+test('the mode of a whole policy never reaches a control that is turned on by name', () => {
+  const list = [...controls, control('tools.changes', 'off')]
+  const app = aboveApplication(list, {})
+  expect(resolveControl('tools.changes', app, { mode: 'enforce' })).toMatchObject({ mode: 'off', source: 'default', own: null })
+  expect(resolveControl('tools.changes', app, { mode: 'off', modes: { 'tools.changes': 'enforce' } })).toMatchObject({ mode: 'enforce', source: 'own' })
+  expect(aboveAgent(list, {}, { mode: 'enforce' }).modes).toMatchObject({ 'tools.changes': 'off', 'tools.args': 'enforce' })
+})
+
 test('a locked control can only be stricter', () => {
   const up = aboveAgent(controls, {}, locked({ modes: { 'input.injection': 'monitor' } }, ['input.injection']))
   expect(resolveControl('input.injection', up, { modes: { 'input.injection': 'off' } })).toMatchObject({ mode: 'monitor', source: 'application', held: 'lock', looser: false, least: { mode: 'monitor', by: 'lock' } })

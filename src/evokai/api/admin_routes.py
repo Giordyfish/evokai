@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from evokai import audit, renames
 from evokai.agents import skills as sk
@@ -59,6 +59,8 @@ from evokai.identity import roles
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
+from evokai.mcp import changes as tool_changes
+from evokai.mcp_admin.via import via_mcp
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
 from evokai.protection import DataProtection, protection, stored_profile
@@ -684,7 +686,7 @@ async def agent_types(
         raise NotFound()
     agent = await svc.agents.active(a.application_id, await _agent(svc, a.application_id, name))
     grants = await grants_of(svc.store, app)
-    box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants)
+    box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants, app=app)
     text = declarations(
         agent.name,
         agent.version,
@@ -694,7 +696,7 @@ async def agent_types(
         ],
         [ToolTypes(t.name, t.description, t.parameters) for t in agent.client_tools.custom],
         agent.output_schema,
-        box.unavailable,
+        [*box.unavailable, *(f"{t} (waits for approval)" for t in box.held)],
     )
     return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
 
@@ -1035,10 +1037,15 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
     """MCP servers (secrets never leave the service).
 
     Returns:
-        items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
+        items; ``folders`` are what a mailbox connector lets a workflow watch, else null;
+        ``toolsWaiting`` counts the tools with a version that waits for approval.
+        ``toolChanges`` is the mode of the control ``tools.changes`` for the application.
     """
     rows = await svc.store.mcp_servers.all(a.application_id)
+    waiting = await svc.store.mcp_tools.waiting(a.application_id)
+    policy = svc.guard.policy(await svc.store.applications.get(a.application_id))
     return {
+        "toolChanges": policy.mode(tool_changes.CONTROL),
         "items": [
             {
                 "id": r.id,
@@ -1054,13 +1061,14 @@ async def list_mcp(svc: Svc, a: Admin) -> dict[str, Any]:
                 "checkedAt": r.checked_at.isoformat() if r.checked_at else None,
                 "lastError": r.last_error,
                 "tools": r.tools,
+                "toolsWaiting": waiting.get(r.id, 0),
                 "connector": r.connector,
                 "config": r.config,
                 "folders": mailbox_folders(r.connector, r.config),
                 "worker": bool(r.worker),
             }
             for r in rows
-        ]
+        ],
     }
 
 
@@ -1263,6 +1271,123 @@ async def patch_mcp(
         rename=rename,
         describe=describe,
     )
+
+
+class ToolVersionRef(BaseModel):
+    """An exact version of a tool of an MCP server."""
+
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=200)
+    fingerprint: str = Field(pattern="^[0-9a-f]{64}$")
+    acknowledged: bool = False
+    """The person read what the check found in its words (``findings``) and approves it anyway."""
+
+
+class ToolVersions(BaseModel):
+    """The versions a person approves, or no longer approves."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[ToolVersionRef] = Field(min_length=1, max_length=2_000)
+
+
+async def _mcp_row(svc: Services, application_id: str, ref: str) -> m.McpServerRecord:
+    rows = await svc.store.mcp_servers.all(application_id)
+    row = next((x for x in rows if ref in (x.name, x.id)), None)
+    if row is None:
+        raise NotFound("Unknown MCP server.", code="unknown_mcp_server")
+    return row
+
+
+@router.get("/mcp-servers/{ref}/tools")
+async def mcp_tool_versions(ref: str, svc: Svc, a: Admin) -> dict[str, Any]:
+    """The versions of an MCP server's tools: the approved ones, and those that wait.
+
+    Filled only while the control ``tools.changes`` is on (404 for an unknown server).
+
+    Returns:
+        mode (of the control, for the application) and items: ``tool``, ``approved`` (the version
+        approved now or null), ``before`` (the definition the waiting ones are compared with) and
+        ``waiting``, newest first, each with ``fingerprint``, ``definition``, ``changed`` (what
+        differs) and ``findings`` (rules of the hidden-instructions check).
+    """
+    row = await _mcp_row(svc, a.application_id, ref)
+    policy = svc.guard.policy(await svc.store.applications.get(a.application_id))
+    return {
+        "mode": policy.mode(tool_changes.CONTROL),
+        "items": tool_changes.view(await svc.store.mcp_tools.of_server(row.id)),
+    }
+
+
+async def _decide_tools(
+    ref: str, body: ToolVersions, svc: Services, a: AppPrincipal, request: Request, approve: bool
+) -> dict[str, Any]:
+    if a.via or via_mcp(request.headers):
+        raise Forbidden(
+            "A person decides which tools agents may use: the console assistant and programs "
+            "that use the admin MCP server cannot.",
+            code="person_required",
+        )
+    row = await _mcp_row(svc, a.application_id, ref)
+    picks = list(dict.fromkeys((x.tool, x.fingerprint) for x in body.items))
+    if approve:
+        if len({t for t, _ in picks}) < len(picks):
+            raise BadRequest("One version of each tool.", code="tool_versions")
+        read = {(x.tool, x.fingerprint) for x in body.items if x.acknowledged}
+        flagged = [
+            v
+            for v in await svc.store.mcp_tools.of_server(row.id)
+            if v.findings and (v.tool, v.fingerprint) in picks
+        ]
+        if unread := sorted({v.tool for v in flagged} - {t for t, _ in read}):
+            raise BadRequest(
+                f"What these tools say of themselves reads as instructions to the agent, or is "
+                f"too long to show: {', '.join(unread[:10])}. Read them, then say so "
+                "(acknowledged).",
+                code="tool_findings",
+            )
+    gone = await svc.store.mcp_tools.decide(row.id, picks, approve=approve, by=audit.actor_of(a)[0])
+    if gone:
+        raise Conflict(
+            f"Changed in the meantime: {', '.join(t for t, _ in gone[:10])}. Read them again.",
+            code="tool_changed",
+        )
+    svc.mcp.forget(a.application_id)
+    await audit.record(
+        request,
+        a,
+        "mcp_server.tools_approve" if approve else "mcp_server.tools_hold",
+        target=row.name,
+        after={"tools": [{"tool": t, "fingerprint": f} for t, f in picks]},
+    )
+    return {"ok": True}
+
+
+@router.post("/mcp-servers/{ref}/tools/approve")
+async def approve_mcp_tools(
+    ref: str, body: ToolVersions, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Approve exact versions of an MCP server's tools: all of them, or none.
+
+    Each takes the place of the version approved until now. Only a person: refused through the
+    admin MCP server and to the console assistant.
+
+    Returns:
+        ok (404 for an unknown server; 400 for two versions of a tool, or one with findings that
+        nobody acknowledged, ``tool_findings``; 409 ``tool_changed`` when a version is gone).
+    """
+    return await _decide_tools(ref, body, svc, a, request, approve=True)
+
+
+@router.post("/mcp-servers/{ref}/tools/hold")
+async def hold_mcp_tools(
+    ref: str, body: ToolVersions, svc: Svc, a: Admin, request: Request
+) -> dict[str, Any]:
+    """Take the approval of versions back: they wait again.
+
+    Returns:
+        ok (404 for an unknown server; 409 ``tool_changed`` when a version is gone).
+    """
+    return await _decide_tools(ref, body, svc, a, request, approve=False)
 
 
 class SkillFileBody(BaseModel):

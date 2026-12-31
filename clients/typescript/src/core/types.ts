@@ -809,6 +809,8 @@ export interface McpTestResult {
   ok: boolean
   latencyMs?: number
   tools?: Array<{ name: string; description: string; readOnly: boolean; destructive: boolean }>
+  /** Those that wait for approval (`tools.changes` enforced). */
+  held?: string[]
   error?: string
 }
 /** A model the console offers (setup wizard, agent editor), within the deployment's allow-list. */
@@ -1318,7 +1320,45 @@ export interface McpServerInfo {
   folders?: string[] | null
   /** An Evokai capability worker: its calls carry the conversation, the person and the agent. */
   worker?: boolean
+  /** How many of its tools have a version that waits for approval (the control `tools.changes`). */
+  toolsWaiting?: number
 }
+/** A tool as its server lists it. A definition too long to keep has `tooLarge` and no schemas. */
+export interface ToolDefinition {
+  name: string
+  /** A digest of the server's address or a connector's configuration. */
+  target: string
+  description: string
+  input: Record<string, unknown> | null
+  output: Record<string, unknown> | null
+  readOnly: boolean | null
+  destructive: boolean | null
+  tooLarge?: boolean
+}
+export type ToolChangeField = 'target' | 'description' | 'input' | 'output' | 'readOnly' | 'destructive'
+/** One version of a tool, known by its fingerprint. */
+export interface ToolVersion {
+  fingerprint: string
+  definition: ToolDefinition
+  /** Rules of the hidden-instructions check its words match, or `too_large`: approving it says it was read. */
+  findings: string[]
+  seenAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface ToolVersions {
+  /** The mode of `tools.changes` for the application. */
+  mode: SecurityMode
+  items: Array<{
+    tool: string
+    approved: ToolVersion | null
+    /** What the waiting versions are compared with; null for a new tool. */
+    before: ToolDefinition | null
+    waiting: Array<ToolVersion & { changed: ToolChangeField[] }>
+  }>
+}
+/** An exact version to approve or to hold again; `acknowledged` says its `findings` were read. */
+export interface ToolVersionRef { tool: string; fingerprint: string; acknowledged?: boolean }
 /** A ready connector an application can enable, with the JSON Schema of its configuration. */
 export interface ConnectorKind { kind: string; title: string; schema: Record<string, unknown> }
 export interface SkillInfo {
@@ -1625,6 +1665,94 @@ export interface SecurityControl {
   default: SecurityMode
   /** What enforce does. */
   enforce: string
+}
+export type AuditProblem = 'changed' | 'link' | 'missing' | 'moved' | 'outside' | 'beyond_head' | 'head_missing' | 'head_changed' | 'other_key' | 'erased_unrecorded' | 'not_the_noted_head'
+/** The check of one hash chain of the audit log. */
+export interface AuditCheck {
+  /** The application's id, or `deployment`. */
+  chain: string
+  ok: boolean
+  checked: number
+  first: number | null
+  last: number | null
+  /** `number:mac` of the last entry: noted elsewhere, it shows a log put back to an earlier moment. */
+  head: string | null
+  beforeChain: number
+  deletedUpTo: number
+  erased: number
+  problems: Array<{ kind: AuditProblem; seq: number | null; id: string | null }>
+}
+
+export type RuleSetId = 'customer_care' | 'sales' | 'hr'
+/** Ready-made rules and what they need filled in (`tools`: names or patterns separated by commas). */
+export interface RuleSet {
+  id: RuleSetId
+  fields: Array<{ id: string; kind: 'tools' | 'argument' | 'limit' | 'currency'; default: string }>
+}
+/** What a set would change in the application: it only adds. */
+export interface RuleSetPreview {
+  id: RuleSetId
+  /** To apply exactly this. */
+  base: string
+  values: Record<string, string>
+  changes: boolean
+  modes: Array<{ control: string; from: SecurityMode; to: SecurityMode }>
+  settings: Array<{ setting: string; from: number | null; to: number }>
+  /** The rules to add, each with the application's tools it is about. */
+  rules: Array<{ rule: AskRule; tools: Array<{ name: string; mutating: boolean }> }>
+  /** Rules of the set already there: left as they are. */
+  kept: string[]
+  /** Agents whose own policy is looser than the set. */
+  agents: Array<{ name: string; controls: string[] }>
+}
+
+/** When security events become a message. */
+export interface SecurityAlertRule {
+  /** Stays the same when the rule is edited. */
+  id: string
+  name: string
+  enabled: boolean
+  /** Control ids or groups (`tools.`); empty: every one. */
+  controls: string[]
+  /** The least severity that counts. */
+  severity: 'low' | 'medium' | 'high'
+  /** Count only what was stopped or changed. */
+  stopped_only: boolean
+  threshold: number
+  window_minutes: number
+  /** Nothing is sent for this long after a message. */
+  quiet_minutes: number
+}
+export interface SecurityAlertSettings { rules: SecurityAlertRule[]; webhook: string | null }
+export type SecurityAlertPlace = 'webhook' | 'slack' | 'teams'
+export interface SecurityAlertDelivery {
+  kind: SecurityAlertPlace
+  /** The channel's name; empty for the webhook. */
+  name: string
+  state: 'pending' | 'sent' | 'failed'
+  attempts: number
+  status: string | null
+  sentAt: string | null
+  nextAt: string | null
+}
+/** Counts, controls and times: never whose events they were. */
+export interface SecurityAlert {
+  id: string
+  rule: string
+  ruleId: string
+  at: string
+  count: number
+  stopped: number
+  controls: Record<string, number>
+  firstAt: string
+  lastAt: string
+  deliveries: SecurityAlertDelivery[]
+}
+export interface SecurityAlertsView {
+  settings: SecurityAlertSettings
+  hasSecret: boolean
+  destinations: Array<{ kind: SecurityAlertPlace; name: string }>
+  items: SecurityAlert[]
 }
 /** The scope that decided the mode of a control. */
 export type SecuritySource = 'default' | 'system' | 'application' | 'agent'

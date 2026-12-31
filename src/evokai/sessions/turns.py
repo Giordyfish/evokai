@@ -1254,6 +1254,7 @@ class TurnEngine:
                 run_id=run.turn_id,
                 worker_calls=self.settings.worker_model_calls,
                 limits=claims.limits,
+                app=run.app,
             )
 
         after = self._after(prep)
@@ -1962,6 +1963,7 @@ class TurnEngine:
                 worker_calls=self.settings.worker_model_calls,
                 limits=scope.limits,
                 subject_caps=scope.subject_caps,
+                app=scope.app,
             )
             # Nobody can confirm inside a delegation: a tool an ask rule may make wait for the
             # person (the caller's rules or the child's own) is not read-only for the child.

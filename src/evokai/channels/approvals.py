@@ -237,7 +237,12 @@ class ChannelApprovals:
 
     # telling
 
-    async def _configs(self, application_id: str) -> list[tuple[m.ChannelRecord, Any]]:
+    async def configs(self, application_id: str) -> list[tuple[m.ChannelRecord, Any]]:
+        """The Slack and Teams channels of an application that are on and configured.
+
+        Returns:
+            Each with its configuration.
+        """
         out = []
         for rec in await self.svc.store.channels.all(application_id):
             if rec.enabled and rec.kind in {"slack", "teams"}:
@@ -252,7 +257,7 @@ class ChannelApprovals:
             return
         failed: Exception | None = None
         sent = False
-        for rec, cfg in await self._configs(app.id):
+        for rec, cfg in await self.configs(app.id):
             if not cfg.approvals:
                 continue
             try:
@@ -263,6 +268,29 @@ class ChannelApprovals:
                 log.warning("approval_not_posted", extra={"channelName": rec.name})
         if failed is not None and not sent:
             raise failed
+
+    async def say(self, cfg: Any, place: Any, title: str, lines: list[str]) -> None:
+        """Post a message with nothing to press, its values as plain text.
+
+        Args:
+            cfg: The channel's configuration.
+            place: A Slack channel id, or a Teams conversation.
+            title: The first line.
+            lines: The rest.
+        """
+        if isinstance(cfg, SlackConfig):
+            text = "\n".join([title, *lines])[:3_900]
+            body = {
+                "channel": place,
+                "text": slack_plain(text),
+                "blocks": slack_blocks(title, lines, []),
+            }
+            await self.channels.slack.call(cfg, "chat.postMessage", body)
+            return
+        ref = {"serviceUrl": place.service_url, "conversationId": place.conversation_id}
+        await self.channels.teams.send(
+            cfg, ref, {"attachments": [card(teams_body(title, lines), [])]}
+        )
 
     async def _post(
         self, app: m.Application, rec: m.ChannelRecord, cfg: Any, row: m.WorkflowApproval
@@ -276,7 +304,7 @@ class ChannelApprovals:
                 "chat.postMessage",
                 {
                     "channel": cfg.approvals,
-                    "text": f"{title}\n{row.question}"[:3_900],
+                    "text": slack_plain(f"{title}\n{row.question}"[:3_900]),
                     "blocks": slack_blocks(
                         title,
                         lines,
@@ -365,6 +393,15 @@ class ChannelApprovals:
 
 def _aware(at: Any) -> Any:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def slack_plain(text: str) -> str:
+    """Text for a message's ``text``, which Slack reads as markup: no mention, no link in disguise.
+
+    Returns:
+        The text, escaped as Slack asks.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def slack_blocks(title: str, lines: list[str], buttons: list[dict]) -> list[dict[str, Any]]:

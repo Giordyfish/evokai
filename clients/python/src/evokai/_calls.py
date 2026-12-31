@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, TypeVar
 
@@ -43,6 +43,11 @@ from evokai.models import (
     McpServerBody,
     McpServerInfo,
     McpTestResult,
+    SecurityAlertPlace,
+    SecurityAlertSettings,
+    SecurityAlertsView,
+    ToolVersionRef,
+    ToolVersions,
     Memory,
     MemoryConsentResult,
     MemoryFact,
@@ -353,6 +358,17 @@ def mcp_test(name: str, credential: str | None) -> Call[McpTestResult]:
     )
 
 
+def mcp_tools(ref: str) -> Call[ToolVersions]:
+    return _admin("GET", f"/mcp-servers/{seg(ref)}/tools", one(ToolVersions))
+
+
+def mcp_decide_tools(
+    ref: str, what: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+) -> Call[None]:
+    rows = [body(ToolVersionRef, v) for v in versions]
+    return _admin("POST", f"/mcp-servers/{seg(ref)}/tools/{what}", nothing, body={"items": rows})
+
+
 def mcp_connectors() -> Call[list[ConnectorKind]]:
     return _admin("GET", "/connectors", items(ConnectorKind))
 
@@ -440,6 +456,21 @@ def security_get() -> Call[SecurityView]:
 
 def security_put(policy: SecurityPolicy | Mapping[str, Any]) -> Call[SecurityView]:
     return _admin("PUT", "/security", one(SecurityView), body=body(SecurityPolicy, policy))
+
+
+def security_alerts() -> Call[SecurityAlertsView]:
+    return _admin("GET", "/security/alerts", one(SecurityAlertsView))
+
+
+def security_put_alerts(
+    settings: SecurityAlertSettings | Mapping[str, Any],
+) -> Call[SecurityAlertsView]:
+    data = body(SecurityAlertSettings, settings)
+    return _admin("PUT", "/security/alerts", one(SecurityAlertsView), body=data)
+
+
+def security_test_alerts() -> Call[list[SecurityAlertPlace]]:
+    return _admin("POST", "/security/alerts/test", items(SecurityAlertPlace))
 
 
 def security_events(params: Mapping[str, Any]) -> Call[SecurityEventPage]:

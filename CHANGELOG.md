@@ -22,6 +22,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   made again. Nobody approves their own request: when Evokai cannot tell the two people apart, it refuses. Add the person's
   `email` to the session token if managers decide in the console, on Slack or on Teams. See
   [A manager's approval](docs/security.md#a-managers-approval).
+- **New and changed tools of MCP servers.** Evokai can keep a fingerprint of every tool and show what changed, before and after:
+  the description, the arguments, whether it says it changes data. With `monitor` a change is a security event; with `enforce` a
+  new or changed tool is not offered to agents, workflows or people's AI apps until somebody approves it on the server's page.
+  Descriptions that read as instructions to the agent are pointed out. Off by default: choose the control `tools.changes`. See
+  [New and changed tools](docs/security.md#new-and-changed-tools).
+- **Ready-made rules** for customer care, sales and HR, on the Permissions page: protections, confirmations and amount limits in one
+  step. A preview shows what would change and which of your tools each rule is about. They only add: nothing the application has is
+  removed or loosened. See [Ready-made rules](docs/security.md#ready-made-rules).
+- **Security alerts.** Choose which security events matter, how many and in how long: Evokai sends a message to a signed webhook,
+  Slack or Teams. A burst is one message, followed by a quiet period, and a delivery that fails is tried again. A message has
+  counts, controls and times, never a person or what they wrote. The console shows how each delivery went and sends a test. No rule
+  by default. See [Security alerts](docs/security.md#security-alerts).
+- **A tamper-evident audit log.** Each entry is signed together with the one before it. The console's Audit tab and
+  `evokai audit verify` say whether an entry was changed, removed or added outside Evokai, and where. It works with retention, with
+  several copies of the service and with the erasure of a person (`evokai audit forget`). Existing entries stay, counted as from
+  before the chain. See [The audit log's hash chain](docs/security.md#the-audit-logs-hash-chain).
 
 ## [0.23.0] - 2026-12-30
 

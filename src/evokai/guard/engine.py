@@ -71,6 +71,7 @@ SEVERITY = {
     "memory.write": "medium",
     "tools.policy": "medium",
     "tools.args": "low",
+    "tools.changes": "medium",
     "tools.rate": "medium",
     "tools.egress": "high",
     "tools.loop": "low",
@@ -1523,8 +1524,12 @@ class TurnGuard:
         confirmed or asked for, and offered under an allow-list when one of them is on it.
 
         Returns:
-            ``denied``, ``not_allowed``, ``confirm`` or ``ask_rule``; None when it may run.
+            ``denied``, ``not_allowed``, ``confirm``, ``ask_rule`` or ``unapproved``; None when it
+            may run.
         """
+        if "mcp_server" in names and self.policy.enforced("tools.changes"):
+            # The provider lists that server's tools itself: nobody here sees what they become.
+            return "unapproved"
         tools = self.policy.settings.tools
         if tools is not None and self.policy.enforced("tools.policy"):
             if any(tp.matches(n, tools.deny) for n in names):
@@ -1855,7 +1860,7 @@ class Guard:
         except Exception as e:
             log.warning("guard_pii_model_warm_up_failed", extra={"error": type(e).__name__})
 
-    def policy(self, app: m.Application, agent: Any = None) -> Effective:
+    def policy(self, app: m.Application | None, agent: Any = None) -> Effective:
         """The effective policy of an agent of an application.
 
         Returns:

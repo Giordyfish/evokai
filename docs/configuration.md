@@ -117,7 +117,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_MEMORY_EPISODE_IDLE_MINUTES` | `30` | A conversation idle this long is finished (its episode is written) |
 | `EVOKAI_REDTEAM_ON_SAVE` | `true` | Run the attack suite on every saved agent version ([red team](redteam.md)) |
 | `EVOKAI_REDTEAM_JUDGE_MODEL` | `bedrock:eu.amazon.nova-2-lite-v1:0` | Grades the few attacks no rule can (an application's `eval_judge_model` comes first); empty: skipped |
-| `EVOKAI_ALERT_WEBHOOK_ALLOW` | `[]` | Domains a cost alert webhook may call (https, with subdomains); empty: none ([costs](costs.md)) |
+| `EVOKAI_ALERT_WEBHOOK_ALLOW` | `[]` | Domains the webhooks of cost and security alerts may call (https, with subdomains); empty: none ([costs](costs.md), [security alerts](security.md#security-alerts)) |
 | `EVOKAI_WORKFLOWS_ENABLED` | `true` | Run workflow steps and schedules in this instance ([workflows](workflows.md)) |
 | `EVOKAI_WORKFLOW_WORKERS` | `2` | Workflow steps one instance runs at the same time |
 | `EVOKAI_WORKFLOW_POLL_SECONDS` | `1` | How often an idle workflow worker looks for due steps |
@@ -680,7 +680,8 @@ target, the state before and after (secret fields masked, secret-looking values 
 hashes), the client address and the request's correlation id. Read it with `GET /v1/admin/audit` (an application's,
 any role) or `GET /v1/console/audit` (everything, deployment owners), or on the console's **Audit** tab and Access
 page. Entries are deleted after `audit_ttl_days` (application YAML, admin API) or `EVOKAI_AUDIT_TTL_DAYS` (400;
-deployment-wide entries always follow it).
+deployment-wide entries always follow it). Each entry is signed together with the one before it: the Audit tab and
+`evokai audit verify` say whether one was changed or removed ([the hash chain](security.md#the-audit-logs-hash-chain)).
 
 ## Data protection
 

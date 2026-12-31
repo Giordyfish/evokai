@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from evokai import audit_chain
 from evokai.agents.registry import AgentRegistry
 from evokai.audio.speech.continuity import SpeechMemory
 from evokai.core import changes
@@ -79,6 +80,8 @@ class Services:
     """Per-user OAuth connections (``evokai.connections.service.ConnectionService``)."""
     approvals: Any = None
     """Tool calls that wait for a manager (``evokai.sessions.approvals.CallApprovals``)."""
+    alerts: Any = None
+    """Security alerts (``evokai.guard.alerts.SecurityAlerts``)."""
     channels: Any = None
     """E-mail, Teams and Slack (``evokai.channels.service.ChannelService``)."""
     gateway: Any = None
@@ -155,6 +158,7 @@ def build_services(
     db = Database(settings)
     store = Store(db)
     keyring = Keyring(settings)
+    store.audit.keys = audit_chain.Keys.of(keyring)
     agents = AgentRegistry(store)
     shared = build_shared(settings.redis_url, settings.redis_prefix)
     mcp = McpRegistry(http, store, keyring, shared)
@@ -206,6 +210,9 @@ def build_services(
     from evokai.evals.runner import EvalService
 
     built.evals = EvalService(built)
+    mcp.policy = guard.policy
+    mcp.changes.events = guard.store_events
+    mcp.own_url = f"{settings.internal_base}/mcp/admin"
     from evokai.knowledge.service import KnowledgeService
 
     built.knowledge = KnowledgeService(built, embeddings)
@@ -235,6 +242,9 @@ def build_services(
         store=store, keyring=keyring, http=http, shared=shared, settings=settings
     )
     mcp.connections = built.connections
+    from evokai.guard.alerts import SecurityAlerts
+
+    built.alerts = SecurityAlerts(built)
     from evokai.channels.service import ChannelService
     from evokai.sessions.approvals import CallApprovals
 

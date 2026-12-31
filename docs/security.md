@@ -41,8 +41,8 @@ else that reaches the model is data, and the guard treats it so; that includes w
 ## Controls
 
 Every control has an id, a default mode and an effect when enforced. The OWASP ids are the 2025 LLM Top 10
-(LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM04 Data and Model Poisoning, LLM05 Improper Output
-Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformation, LLM10 Unbounded Consumption).
+(LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM03 Supply Chain, LLM04 Data and Model Poisoning,
+LLM05 Improper Output Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformation, LLM10 Unbounded Consumption).
 
 | Control | Mitigates | OWASP | Agentic threats | Default | Enforced |
 |---|---|---|---|---|---|
@@ -64,6 +64,7 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `memory.write` | memory poisoning | LLM04 | T1 memory poisoning | monitor | facts with instructions, secrets or identifiers are not stored |
 | `tools.policy` | tools an agent should not use, changes without confirmation | LLM06 | T2, T3 privilege compromise | **enforce** | denied tools are not offered and their calls are refused; `confirm` tools always wait for the user |
 | `tools.args` | malformed or smuggled arguments | LLM05, LLM06 | T2, T11 | monitor | calls that do not match the tool's JSON Schema go back to the model as errors, never run |
+| `tools.changes` | an MCP server that adds a tool or rewrites one: its description, its arguments, what it says it does | LLM03, LLM01 | T2, T6 | **off** | a new or changed tool is not offered until somebody approves it ([below](#new-and-changed-tools)) |
 | `tools.rate` | a tool hammered by one user | LLM06, LLM10 | T4 | monitor | calls over the per-minute rate are refused |
 | `tools.egress` | tools reaching addresses outside an allow-list (when one is set) | LLM06, LLM02 | T2 | **enforce** | calls whose arguments carry another address are refused |
 | `tools.loop` | the same call repeated in a turn | LLM10, LLM06 | T4 | monitor | the repeated call is refused |
@@ -280,6 +281,46 @@ somebody else's. A decision is not undone when the manager loses their role befo
   [workflows](workflows.md) (a refusal whatever the approval, `safe` or the grants say) and for tools an application
   [shares with people's AI apps](data-door.md), where any other rule is the sharing owner's choice.
 
+### New and changed tools
+
+What a tool says of itself is what the agent believes of it. A server that rewrites a description, adds an argument or stops
+marking a tool as one that changes data changes what your agents do, and nothing changes in Evokai. The control
+`tools.changes` keeps a fingerprint of every version of a tool: its name, description, argument and result schemas,
+`readOnlyHint` and `destructiveHint`, and where it comes from (the server's address, or a connector's configuration). One
+version of each tool is approved.
+
+| Mode | What happens |
+|---|---|
+| `off` (default) | nothing is recorded or held |
+| `monitor` | every tool is offered. The first listing of a server is recorded as its approved one; later a new or changed tool is a security event and waits in the console |
+| `enforce` | only approved versions are offered. The others are missing from the agent's tools, as if the server did not have them |
+
+Start with `monitor`, let the agents use their servers, then choose `enforce`. **With `enforce` from the first day nothing is
+approved yet**: every tool of every server waits until somebody approves it. This control follows only its own mode, never the
+`mode` of a whole policy: a policy with `mode: enforce` does not take tools away when you update Evokai.
+
+The page of the MCP server shows each version that waits with what changed, before and after. An operator or an owner of the
+application approves exactly the version they read, or holds an approved one again; both are in the audit log. If the
+server changed again in the meantime, the approval is refused. The console assistant and programs that use the
+[admin MCP server](admin-mcp.md) can read the list, not decide.
+
+- The descriptions and every text in the schemas go through the rules of `untrusted.injection`, with the policy's
+  `injection.threshold` (the rules only, no classifier). A tool whose words read as instructions waits even in the first listing,
+  and is approved only by somebody who says they have read it. So is one too long to be kept whole (100,000 characters).
+- The control holds for every way to a tool: conversations, server runs, subagents, workflows (the step fails with
+  `tool_unapproved`), evals and [people's AI apps](data-door.md). When the database cannot say what is approved, `enforce`
+  offers nothing of that server.
+- Another address or another connector configuration needs approval again. A new secret does not.
+- With `enforce`, an agent's built-in `mcp_server` tool is not offered: the model's provider reads that server's tools itself, and
+  Evokai cannot see them change. Evokai's own admin MCP server, which the console assistant uses, is left alone: its tools
+  change only with the version you install. A new version of Evokai can change the words of a ready connector's tools, which
+  then wait like any other.
+- At most five versions of a tool wait at the same time; the oldest gives way.
+
+What it does not see: a tool that does something else behind the same words, and what a tool returns (that is
+`untrusted.injection`). A server that describes its tools differently to each person cannot be used with `enforce`: one version
+of each tool is approved at a time. A list of tools is reused for up to five minutes, so a change is noticed at the next listing.
+
 ### How the checks work
 
 - **Injection** (`injection.py`): deterministic rules in English and Italian, each with a weight; a text is flagged
@@ -370,8 +411,8 @@ In the console, step by step: [Set something once](settings.md#security).
 
 A policy has a base `mode`, per-control `modes` and settings; every field is optional. The mode of a control is the
 first one set, from the most specific scope: the agent's mode for that control, the agent's `mode`, the application's
-mode for that control, the application's `mode`, the default. So `mode: monitor` on an application turns its
-enforced defaults to monitor too; set a control in `modes` to keep it enforced.
+mode for that control, the application's `mode`, the default (`tools.changes` follows only its own mode, never a base `mode`). So `mode: monitor` on an application
+turns its enforced defaults to monitor too; set a control in `modes` to keep it enforced.
 
 An agent inherits its application's policy and changes only what it sets. What it sets **wins, also when it is looser**:
 with `input.injection: enforce` on the application and `off` on the agent, the control is off for that agent. Settings
@@ -971,6 +1012,110 @@ Events are stored at the end of the turn (before `done`) and logged at once as `
 (control, rule, action, mode, severity, application, agent, turn, tool; never the snippet). Events are deleted after
 the application's `security_event_ttl_days`, and a subject's events are de-identified by the right to be forgotten
 (see [privacy](privacy.md)).
+
+### Ready-made rules
+
+On the console's **Permissions** page, or with `/v1/admin/rule-sets`, three sets fill in the security policy, the ask rules and the
+amount limits for a kind of team:
+
+| Set | Ask rules | Limits |
+|---|---|---|
+| Customer care (`customer_care`) | a refund above a limit, or above a total in a day, goes to a manager; a very large one is refused | 20 requests per person per minute, 20 tool calls per turn |
+| Sales (`sales`) | a discount or an order above a limit goes to a manager; a very high discount is refused | 30 tool calls per turn |
+| HR (`hr`) | a change of pay and the end of an employment go to an owner, an export of people's data to a manager; a very large amount is refused | 20 tool calls per turn |
+
+All three enforce `input.injection`, `input.secrets`, `untrusted.injection`, `pii.model`, `output.secrets`, `output.system_prompt`,
+`tools.args` and `tools.loop`, and put `tools.changes` in monitor; customer care adds `abuse.rate`, HR `pii.history` and `memory.write`.
+
+1. **Fill in** the names of your tools, the arguments that hold the amounts, the limits and the currency. The names proposed are
+   examples: Evokai cannot know what your tools are called. A limit left empty leaves its rule out.
+2. **Preview** (`POST /v1/admin/rule-sets/{id}/preview`, any role). It shows every control, limit and rule that would change, which
+   of your tools each rule is about, and the agents whose own policy is looser: an agent's policy still wins unless the
+   control is [locked](#locked-controls). Beware of a pattern that also catches a tool that only reads: without the amount in its
+   arguments, its calls would wait for a manager too.
+3. **Apply** (`POST /v1/admin/rule-sets/{id}/apply`, owner). Exactly what was previewed: if the policy or the rules changed since, it
+   is refused (409 `changed`). It is saved in one step, as a new version of the policy, after the policy's tests, with the usual audit
+   entries.
+
+**A set only adds.** A control goes up or stays, a limit goes down or stays, and rules are added after yours. Applied again it adds
+only what is missing: a rule of the set that you changed stays as you left it. To undo it, restore the policy's earlier version and
+remove the rules. The sets are a start, not a guarantee: read the preview, and try the agent.
+
+### Security alerts
+
+An application, or a gateway, can be told when its security events reach a number in a time. There is no rule by default, so
+nothing is sent. An owner writes the rules under **Security** (on a gateway, under **Events**), or with
+`PUT /v1/admin/security/alerts`:
+
+```json
+{
+  "rules": [{
+    "id": "attacks", "name": "Prompt injection",
+    "controls": ["input.injection", "tools."], "severity": "high", "stopped_only": false,
+    "threshold": 10, "window_minutes": 10, "quiet_minutes": 60
+  }],
+  "webhook": "https://hooks.example.org/evokai", "secret": "..."
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `controls` | control ids, or a group (`tools.`); empty: every one |
+| `severity` | the least severity that counts (`low`, `medium`, `high`) |
+| `stopped_only` | count only what was stopped or changed, not what `monitor` recorded |
+| `threshold`, `window_minutes` | how many events, in how long (up to a day) |
+| `quiet_minutes` | after a message, nothing more is sent for this long (5 minutes to a week) |
+
+**A burst is one message.** What happens during the quiet period is in the next message, if it reached the threshold too.
+Events count from when they are written, at the end of their turn, and the service looks every 20 seconds.
+
+Where a message goes:
+
+- **a webhook**: `POST` with JSON (`type: evokai.security_alert`, `id`, `application`, `rule`, `count`, `stopped`, `controls`,
+  `firstAt`, `lastAt`), signed and addressed like a [cost alert](costs.md): https only, on a domain of
+  `EVOKAI_ALERT_WEBHOOK_ALLOW`, at a public address, no redirects, `X-Evokai-Signature` over the time and the body, and
+  `X-Evokai-Event: security_alert`. A secret is required;
+- **Slack and Teams**: set `alerts` in the channel's configuration ([channels](channels/README.md#security-alerts-on-slack-and-teams)).
+
+**A message never says whose events they were.** It has the rule's name, counts, control ids and times: no subject, no snippet,
+no tool, no value. Whoever receives it opens the console to read more, with their own role.
+
+A delivery that fails is tried again after 1, 5, 15, 60, 180, 360 and 720 minutes, then given up; one that the address policy
+refuses is given up at once. The console shows the last alerts with the state of each delivery, and **Send a test** tries the
+saved destinations. With several copies of the service one of them writes and sends each message. If that copy stops between
+sending a message and writing it down, another sends it again with the same `id`: receivers should ignore an `id` they have seen.
+Alerts are kept 90 days. When the service itself is down nothing is sent: watch it from outside.
+
+### The audit log's hash chain
+
+Every entry of the [audit log](configuration.md#console-sign-in-and-roles) is signed (HMAC-SHA256, a key derived from
+`EVOKAI_HASH_KEY`) together with the signature of the entry before it, and a signed record holds the last one. Nothing to turn on.
+**Check it** on the console's **Audit** tab (the Access page checks every chain), with `GET /v1/admin/audit/verify`, or from the
+command line, which exits with 1 when a chain is broken:
+
+```
+evokai audit verify                                   # every chain
+evokai audit verify --application desk --expect 412:9f...   # and that this earlier head is still there
+```
+
+The answer says where a chain breaks: an entry changed, missing, added, moved from another application, or signed with a key the
+deployment does not have.
+
+- **One chain for each application, and one for the deployment.** Each application chooses how long its entries are kept; in one
+  chain for all, the first deletion would look like tampering.
+- **Several copies.** An entry takes its place in the transaction that writes it, holding the chain's record: two copies never take
+  the same place.
+- **Retention** deletes only from the start of a chain, and the signed record says up to where.
+- **Erasing a person.** A data subject is in the log only as a keyed hash, so erasing them changes no entry. Who *made* a change
+  (an e-mail address) can be erased with `evokai audit forget sso:<e-mail>`: the name and the address go, what was changed stays,
+  the chain stays intact, and the erasure is an entry (`audit.forget`) with the numbers of the entries and not the name.
+- **Entries from before 0.24.0** stay as they are and are counted apart: nothing can be said of them. During an update an older copy
+  still running may write entries without a signature; the check reports them (`outside`).
+
+**What it does not protect against.** It shows tampering, it does not prevent it. Whoever has `EVOKAI_HASH_KEY` and can write to the
+database can sign a false log: keep the key away from those who manage the database. A database put back whole to an earlier moment, or
+a chain deleted together with its record, looks intact: note the head that a check prints somewhere else and give it back with
+`--expect`. An entry that was never written leaves no trace: when the database refuses it, the service logs `audit_not_written` and the change stands.
 
 ## Defaults in practice
 

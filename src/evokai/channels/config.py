@@ -171,8 +171,8 @@ class EmailConfig(_Strict):
         return self
 
 
-class TeamsApprovals(_Strict):
-    """The Teams conversation where managers decide the calls a rule sends to them."""
+class TeamsPlace(_Strict):
+    """A Teams conversation Evokai writes to: where managers decide, or where alerts go."""
 
     service_url: str = Field(min_length=8, max_length=300)
     """The conversation's ``serviceUrl`` (on ``service_url_hosts``)."""
@@ -196,9 +196,11 @@ class TeamsConfig(_Strict):
         default_factory=lambda: ["smba.trafficmanager.net", "*.botframework.com"], max_length=20
     )
     """Hosts replies may be posted to (the activity's serviceUrl must be one of them)."""
-    approvals: TeamsApprovals | None = None
+    approvals: TeamsPlace | None = None
     """Where the calls a rule sends to a manager are decided (None: only in the console and through
     the API)."""
+    alerts: TeamsPlace | None = None
+    """Where the application's security alerts are posted (``evokai.guard.alerts``)."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 
@@ -216,6 +218,9 @@ class SlackConfig(_Strict):
     """The id of the Slack channel where the calls a rule sends to a manager are decided (None:
     only in the console and through the API). The app needs ``users:read.email`` to know who
     decides."""
+    alerts: str | None = Field(default=None, pattern=r"^[CG][A-Z0-9]{5,20}$")
+    """The id of the Slack channel where the application's security alerts are posted
+    (``evokai.guard.alerts``)."""
     mapping: Mapping = Field(default_factory=lambda: Mapping(strategy="id"))
     rate: Rate = Field(default_factory=Rate)
 

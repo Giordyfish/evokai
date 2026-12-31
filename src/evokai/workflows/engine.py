@@ -1359,13 +1359,20 @@ class WorkflowService:
                 retry=False,
             )
         stub = AgentDef(name="workflow", model="none", instructions="-", mcp_servers=[sdef.server])
-        box = await self.svc.mcp.toolbox(app.id, stub, None, grants)
+        box = await self.svc.mcp.toolbox(app.id, stub, None, grants, app=app)
         name = f"{server.tool_prefix}{sdef.tool}"
         tool = next((t for t in box.tools if t.name == name), None)
         if tool is None:
             if sdef.server in box.unavailable:
                 raise StepFailed(
                     f"The MCP server {sdef.server} did not answer.", code="unavailable"
+                )
+            if name in box.held:
+                raise StepFailed(
+                    f"The tool {sdef.tool} is new or has changed and waits for approval "
+                    f"(MCP servers, {sdef.server}).",
+                    code="tool_unapproved",
+                    retry=False,
                 )
             raise StepFailed(
                 f"The tool {sdef.tool} is unknown or not granted.", code="not_granted", retry=False

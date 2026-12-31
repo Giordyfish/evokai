@@ -59,6 +59,7 @@ import type { DataProtection } from '@client/core/types'
 import { Desc, RenameButton, useNaming } from './Naming'
 import { CopyPolicy, PolicyHistory, PolicyTests } from './PolicyTools'
 import { Events, Policy, type PolicyOwner } from './Security'
+import { SecurityAlerts } from './SecurityAlerts'
 
 export function Gateways({ gateway, tab }: { gateway: string | null; tab: GwTab }) {
   return gateway ? <GatewayPage slug={gateway} tab={tab} /> : <GatewayList />
@@ -313,7 +314,12 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
         {tab === 'people' ? <People g={g} /> : null}
         {tab === 'policy' ? <GatewayPolicy g={g} owner={owner} reload={reload} /> : null}
         {tab === 'usage' ? <Usage g={g} /> : null}
-        {tab === 'events' ? <Events app={owner} /> : null}
+        {tab === 'events' ? (
+          <>
+            <SecurityAlerts app={owner} gateway />
+            <Events app={owner} />
+          </>
+        ) : null}
         {tab === 'data' ? <DataDoor g={g} reload={reload} /> : null}
         {tab === 'connect' ? <Connect g={g} /> : null}
         {tab === 'notice' ? <Notice g={g} /> : null}

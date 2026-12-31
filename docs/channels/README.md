@@ -148,6 +148,21 @@ config:                      # teams
   reads the address from the conversation's members.
 - Requests from the web chat of the same application go there too.
 
+## Security alerts on Slack and Teams
+
+The messages of the application's [security alerts](../security.md#security-alerts) are posted where the channel's configuration
+says, with `alerts`:
+
+```yaml
+slack:
+  alerts: C0123456789     # the id of a channel the app was added to
+teams:
+  alerts: {service_url: "https://smba.trafficmanager.net/emea/", conversation_id: "19:..."}
+```
+
+They have counts, controls and times, as plain text, and nothing to press. Use a channel only the people who look after the
+application can read.
+
 ## Microsoft Teams
 
 ```yaml

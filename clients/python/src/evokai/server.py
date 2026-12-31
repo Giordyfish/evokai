@@ -7,7 +7,7 @@ convert them to shares (:func:`evokai.to_usage_shares`) before anything reaches 
 from __future__ import annotations
 
 import builtins
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from types import TracebackType
 from typing import Any, Literal, TypeVar
@@ -47,6 +47,11 @@ from evokai.models import (
     McpServerBody,
     McpServerInfo,
     McpTestResult,
+    SecurityAlertPlace,
+    SecurityAlertSettings,
+    SecurityAlertsView,
+    ToolVersionRef,
+    ToolVersions,
     MemoryConsentResult,
     MemoryFact,
     ModuleChoice,
@@ -607,6 +612,20 @@ class AdminMcpServers:
         """Connect and list its tools (``credential``: a user's token, never stored)."""
         return self._s._send(calls.mcp_test(name, credential))
 
+    def tools(self, ref: str) -> ToolVersions:
+        """The approved versions of its tools and those that wait (``tools.changes``)."""
+        return self._s._send(calls.mcp_tools(ref))
+
+    def approve_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Approve exact versions of its tools, all or none."""
+        self._s._send(calls.mcp_decide_tools(ref, "approve", versions))
+
+    def hold_tools(self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]) -> None:
+        """Take an approval back: the versions wait again."""
+        self._s._send(calls.mcp_decide_tools(ref, "hold", versions))
+
     def connectors(self) -> builtins.list[ConnectorKind]:
         """The ready connectors with their configuration schemas."""
         return self._s._send(calls.mcp_connectors())
@@ -734,6 +753,18 @@ class AdminSecurity:
     def put(self, policy: SecurityPolicy | Obj) -> SecurityView:
         """Replace the policy (unset fields follow the defaults); effective from the next turn."""
         return self._s._send(calls.security_put(policy))
+
+    def alerts(self) -> SecurityAlertsView:
+        """When events become a message, where it goes, and the last ones."""
+        return self._s._send(calls.security_alerts())
+
+    def put_alerts(self, settings: SecurityAlertSettings | Mapping[str, Any]) -> SecurityAlertsView:
+        """Replace the alert rules and the webhook (without ``secret`` the one there is stays)."""
+        return self._s._send(calls.security_put_alerts(settings))
+
+    def test_alerts(self) -> builtins.list[SecurityAlertPlace]:
+        """Send a test message to every saved destination now."""
+        return self._s._send(calls.security_test_alerts())
 
     def events(
         self,
@@ -1249,6 +1280,22 @@ class AsyncAdminMcpServers:
         """Connect and list its tools (``credential``: a user's token, never stored)."""
         return await self._s._send(calls.mcp_test(name, credential))
 
+    async def tools(self, ref: str) -> ToolVersions:
+        """The approved versions of its tools and those that wait (``tools.changes``)."""
+        return await self._s._send(calls.mcp_tools(ref))
+
+    async def approve_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Approve exact versions of its tools, all or none."""
+        await self._s._send(calls.mcp_decide_tools(ref, "approve", versions))
+
+    async def hold_tools(
+        self, ref: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+    ) -> None:
+        """Take an approval back: the versions wait again."""
+        await self._s._send(calls.mcp_decide_tools(ref, "hold", versions))
+
     async def connectors(self) -> builtins.list[ConnectorKind]:
         """The ready connectors with their configuration schemas."""
         return await self._s._send(calls.mcp_connectors())
@@ -1376,6 +1423,20 @@ class AsyncAdminSecurity:
     async def put(self, policy: SecurityPolicy | Obj) -> SecurityView:
         """Replace the policy (unset fields follow the defaults); effective from the next turn."""
         return await self._s._send(calls.security_put(policy))
+
+    async def alerts(self) -> SecurityAlertsView:
+        """When events become a message, where it goes, and the last ones."""
+        return await self._s._send(calls.security_alerts())
+
+    async def put_alerts(
+        self, settings: SecurityAlertSettings | Mapping[str, Any]
+    ) -> SecurityAlertsView:
+        """Replace the alert rules and the webhook (without ``secret`` the one there is stays)."""
+        return await self._s._send(calls.security_put_alerts(settings))
+
+    async def test_alerts(self) -> builtins.list[SecurityAlertPlace]:
+        """Send a test message to every saved destination now."""
+        return await self._s._send(calls.security_test_alerts())
 
     async def events(
         self,

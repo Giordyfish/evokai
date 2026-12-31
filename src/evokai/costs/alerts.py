@@ -68,7 +68,7 @@ def check_webhook(url: str, allow: list[str]) -> str:
     """
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
-        raise BadRequest("A cost alert webhook must be an https address.", code="webhook")
+        raise BadRequest("An alert webhook must be an https address.", code="webhook")
     if parts.username or parts.password:
         raise BadRequest("A webhook address may not carry credentials.", code="webhook")
     if not allow or not host_allowed(parts.hostname, allow):
@@ -96,8 +96,9 @@ async def deliver(
     allow: list[str],
     *,
     resolver: Any = None,
+    event: str = "cost_alert",
 ) -> dict[str, Any]:
-    """Post an alert to the application's webhook.
+    """Post an alert to the application's webhook (``event``: the ``X-Evokai-Event`` header).
 
     Returns:
         How it went: status (an HTTP status, or ``refused``, ``no_secret``, ``error``) and when.
@@ -121,7 +122,7 @@ async def deliver(
         "User-Agent": "Evokai-Alerts/1.0",
         "X-Evokai-Timestamp": str(at),
         "X-Evokai-Signature": sign(secret, at, body),
-        "X-Evokai-Event": "cost_alert",
+        "X-Evokai-Event": event,
     }
     try:
         # Sent to the address just checked: a name that resolves elsewhere a moment later (DNS

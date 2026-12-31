@@ -47,6 +47,9 @@ from evokai.models import (
     McpServerBody,
     McpServerInfo,
     McpTestResult,
+    SecurityAlertsView,
+    ToolVersionRef,
+    ToolVersions,
     MemoryConsentResult,
     MemoryFact,
     NewKey,
@@ -811,6 +814,74 @@ CASES = [
         "/v1/admin/mcp-servers/crm/test",
         {"ok": False, "error": "refused"},
         body={},
+        admin=True,
+    ),
+    Case(
+        "admin.security.put_alerts",
+        lambda c: c.admin.security.put_alerts({
+            "rules": [{"id": "a", "name": "A"}],
+            "webhook": "https://hooks.example.org/x",
+        }),
+        "PUT",
+        "/v1/admin/security/alerts",
+        {
+            "settings": {"rules": [{"id": "a", "name": "A"}], "webhook": None},
+            "hasSecret": True,
+            "destinations": [{"kind": "slack", "name": "team"}],
+            "items": [],
+        },
+        body={
+            "rules": [{"id": "a", "name": "A"}],
+            "webhook": "https://hooks.example.org/x",
+        },
+        admin=True,
+        check=_type(SecurityAlertsView),
+    ),
+    Case(
+        "admin.security.test_alerts",
+        lambda c: c.admin.security.test_alerts(),
+        "POST",
+        "/v1/admin/security/alerts/test",
+        {"items": [{"kind": "webhook", "name": "", "ok": True, "status": "200"}]},
+        admin=True,
+    ),
+    Case(
+        "admin.mcp_servers.tools",
+        lambda c: c.admin.mcp_servers.tools("crm"),
+        "GET",
+        "/v1/admin/mcp-servers/crm/tools",
+        {
+            "mode": "enforce",
+            "items": [
+                {
+                    "tool": "search",
+                    "approved": None,
+                    "before": None,
+                    "waiting": [{"fingerprint": "ab", "definition": {}, "findings": ["x"]}],
+                }
+            ],
+        },
+        admin=True,
+        check=_type(ToolVersions),
+    ),
+    Case(
+        "admin.mcp_servers.approve_tools",
+        lambda c: c.admin.mcp_servers.approve_tools(
+            "crm", [ToolVersionRef(tool="search", fingerprint="ab", acknowledged=True)]
+        ),
+        "POST",
+        "/v1/admin/mcp-servers/crm/tools/approve",
+        {"ok": True},
+        body={"items": [{"tool": "search", "fingerprint": "ab", "acknowledged": True}]},
+        admin=True,
+    ),
+    Case(
+        "admin.mcp_servers.hold_tools",
+        lambda c: c.admin.mcp_servers.hold_tools("crm", [{"tool": "search", "fingerprint": "ab"}]),
+        "POST",
+        "/v1/admin/mcp-servers/crm/tools/hold",
+        {"ok": True},
+        body={"items": [{"tool": "search", "fingerprint": "ab"}]},
         admin=True,
     ),
     Case(

@@ -619,9 +619,188 @@ class McpServerRepository(_Repo):
             Whether it existed.
         """
         async with self.db.session() as s:
-            r = m.McpServerRecord
-            q = sa.delete(r).where(r.application_id == application_id, r.name == name)
-            return (_rowcount(await s.execute(q))) > 0
+            r, v = m.McpServerRecord, m.McpToolVersion
+            same = (r.application_id == application_id, r.name == name)
+            ids = sa.select(r.id).where(*same).scalar_subquery()
+            await s.execute(
+                sa
+                .delete(v)
+                .where(v.server_id.in_(ids))
+                .execution_options(synchronize_session=False)
+            )
+            return (_rowcount(await s.execute(sa.delete(r).where(*same)))) > 0
+
+
+class McpToolRepository(_Repo):
+    """The versions of the MCP servers' tools and which are approved (``evokai.mcp.changes``)."""
+
+    MAX_WAITING = 5
+    """Versions of one tool that wait at the same time: the oldest gives way."""
+    MAX_VERSIONS = 2_000
+    """Versions kept of one server's tools: past it a new one waits without being written."""
+
+    async def states(self, server_id: str) -> dict[tuple[str, str], str]:
+        """The state of every known version.
+
+        Returns:
+            (tool, fingerprint) to ``approved``, ``waiting`` or ``replaced``.
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            rows = await s.execute(
+                sa.select(v.tool, v.fingerprint, v.state).where(v.server_id == server_id)
+            )
+            return {(t, f): state for t, f, state in rows}
+
+    async def note(
+        self,
+        application_id: str,
+        server_id: str,
+        rows: list[dict[str, Any]],
+        *,
+        first_ok: bool,
+    ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
+        """Write down versions never seen, or seen again after another took their place.
+
+        Args:
+            application_id: The application.
+            server_id: The server.
+            rows: tool, fingerprint, definition and findings of each.
+            first_ok: When nothing is known of the server yet, what it lists is its approved
+                version (but for a tool with findings).
+
+        Returns:
+            Those that now wait because of this call (with ``before``, the definition they
+            differ from), once whoever sees them first, and the state of every version.
+        """
+        for _ in range(3):
+            try:
+                return await self._note(application_id, server_id, rows, first_ok)
+            except IntegrityError:  # another copy wrote the same version: read again
+                continue
+        return await self._note(application_id, server_id, rows, first_ok)
+
+    async def _note(
+        self, application_id: str, server_id: str, rows: list[dict[str, Any]], first_ok: bool
+    ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
+        v = m.McpToolVersion
+        async with self.db.session() as s:
+            q = sa.select(v).where(v.server_id == server_id)
+            known = {(r.tool, r.fingerprint): r for r in (await s.execute(q)).scalars()}
+            baseline = first_ok and not known
+            versions = list(known.values())
+            fresh: list[dict[str, Any]] = []
+            states = {k: r.state for k, r in known.items()}
+            for row in rows:
+                k = (row["tool"], row["fingerprint"])
+                if states.get(k) in ("approved", "waiting"):
+                    continue
+                state = "approved" if baseline and not row["findings"] else "waiting"
+                states[k] = state
+                mine = [r for r in versions if r.tool == row["tool"]]
+                if state == "waiting":
+                    last = max(
+                        (r for r in mine if r.state != "waiting"),
+                        key=lambda r: (r.state == "approved", r.decided_at or r.seen_at),
+                        default=None,
+                    )
+                    fresh.append({**row, "before": last.definition if last else None})
+                    waiting = sorted(
+                        (r for r in mine if r.state == "waiting"), key=lambda r: r.seen_at
+                    )
+                    for old in waiting[: max(0, len(waiting) - self.MAX_WAITING + 1)]:
+                        await s.delete(old)
+                        versions.remove(old)
+                        states.pop((old.tool, old.fingerprint), None)
+                if (held := known.get(k)) is not None:
+                    held.state, held.seen_at = "waiting", utcnow()
+                    held.findings = row["findings"]
+                    continue
+                if len(versions) >= self.MAX_VERSIONS:
+                    log.warning("mcp_tool_versions_full", extra={"server_id": server_id})
+                    continue
+                new = v(
+                    id=new_id(),
+                    application_id=application_id,
+                    server_id=server_id,
+                    state=state,
+                    seen_at=utcnow(),
+                    **row,
+                )
+                s.add(new)
+                versions.append(new)
+            await s.flush()
+            return fresh, states
+
+    async def of_server(self, server_id: str) -> list[m.McpToolVersion]:
+        """Every version of a server's tools.
+
+        Returns:
+            Rows by tool.
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            q = sa.select(v).where(v.server_id == server_id).order_by(v.tool, v.seen_at)
+            return list((await s.execute(q)).scalars().all())
+
+    async def waiting(self, application_id: str) -> dict[str, int]:
+        """How many tools of each server wait for somebody.
+
+        Returns:
+            Server id to its tools (servers with none are left out).
+        """
+        v = m.McpToolVersion
+        async with self.db.read() as s:
+            q = (
+                sa
+                .select(v.server_id, sa.func.count(sa.distinct(v.tool)))
+                .where(v.application_id == application_id, v.state == "waiting")
+                .group_by(v.server_id)
+            )
+            return {row[0]: row[1] for row in await s.execute(q)}
+
+    async def decide(
+        self, server_id: str, picks: list[tuple[str, str]], *, approve: bool, by: str
+    ) -> list[tuple[str, str]]:
+        """Approve exact versions of tools, or take their approval back, all or none.
+
+        Args:
+            server_id: The server.
+            picks: (tool, fingerprint) of each.
+            approve: Approve (the version approved until now is replaced) or hold again.
+            by: Who decides.
+
+        Returns:
+            The versions that are not there any more; when there is one, nothing changed.
+        """
+        v, server = m.McpToolVersion, m.McpServerRecord
+        async with self.db.session() as s:
+            # A write of the server's row first: two decisions on it wait for each other, on SQLite
+            # too, so a tool never ends with two approved versions.
+            hold = sa.update(server).where(server.id == server_id).values(name=server.name)
+            await s.execute(hold.execution_options(synchronize_session=False))
+            q = (
+                sa
+                .select(v)
+                .where(v.server_id == server_id, v.tool.in_({t for t, _ in picks}))
+                .order_by(v.id)
+            )
+            rows = list((await s.execute(q)).scalars().all())
+            known = {(r.tool, r.fingerprint): r for r in rows}
+            wanted = ("waiting", "approved")
+            if gone := [k for k in picks if k not in known or known[k].state not in wanted]:
+                return gone
+            now = utcnow()
+            for tool, fingerprint in picks:
+                row = known[tool, fingerprint]
+                if approve and row.state != "approved":
+                    for other in rows:
+                        if other.tool == tool and other.state == "approved":
+                            other.state = "replaced"
+                    row.state, row.decided_at, row.decided_by = "approved", now, by[:200]
+                elif not approve and row.state == "approved":
+                    row.state, row.decided_at, row.decided_by = "waiting", None, None
+            return []
 
 
 class SkillRepository(_Repo):
@@ -2783,10 +2962,51 @@ SYSTEM_AUDIT_MIN_DAYS = 30
 class AuditRepository(_Repo):
     """The audit log of changes."""
 
+    keys: Any = None
+    """The keys of the hash chain (``evokai.audit_chain.Keys``), set by the services."""
+
     async def add(self, **fields: Any) -> None:
-        """Write an entry."""
+        """Write an entry, at the end of its application's hash chain.
+
+        Raises:
+            IntegrityError: Other copies began the same chain at every attempt.
+        """
+        from evokai import audit_chain
+
+        if self.keys is None:
+            async with self.db.session() as s:
+                s.add(m.AuditEntry(id=new_id(), at=utcnow(), **fields))
+            return
+        for attempt in range(4):
+            try:
+                async with self.db.session() as s:
+                    await audit_chain.append(s, self.keys, fields)
+                return
+            except IntegrityError:  # another copy began the same chain at the same moment
+                if attempt == 3:
+                    raise
+
+    async def verify(self, application_id: str | None, expect: str | None = None) -> Any:
+        """Check an application's hash chain (None: the deployment's).
+
+        Returns:
+            The report (``evokai.audit_chain.Report``).
+        """
+        from evokai import audit_chain
+
+        return await audit_chain.verify(self.db, self.keys, application_id, expect)
+
+    async def forget(self, actor: str, by: str) -> int:
+        """Erase who made some changes and from where; what was changed stays.
+
+        Returns:
+            How many entries.
+        """
+        from evokai import audit_chain
+
+        chains = await audit_chain.chains_of(self.db, actor)
         async with self.db.session() as s:
-            s.add(m.AuditEntry(id=new_id(), at=utcnow(), **fields))
+            return await audit_chain.forget(s, self.keys, chains, actor, by)
 
     async def query(
         self,
@@ -2843,25 +3063,32 @@ class AuditRepository(_Repo):
         Returns:
             How many were deleted.
         """
+        from evokai import audit_chain
+
         now = now or utcnow()
         a = m.AuditEntry
         deleted = 0
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             apps = (
                 await s.execute(
                     sa.select(m.Application.id, m.Application.audit_ttl_days, m.Application.system)
                 )
             ).all()
-            for app_id, ttl, system in [*apps, (None, None, False)]:
-                days = (app_id and column_of("audit_ttl_days", ttl)) or default_ttl_days
-                if not days:
-                    continue
-                if system:
-                    days = max(int(days), SYSTEM_AUDIT_MIN_DAYS)
-                owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
-                cutoff = now - timedelta(days=int(days))
-                r = await s.execute(sa.delete(a).where(owner, a.at < cutoff))
-                deleted += _rowcount(r)
+        for app_id, ttl, system in [*apps, (None, None, False)]:
+            days = (app_id and column_of("audit_ttl_days", ttl)) or default_ttl_days
+            if not days:
+                continue
+            if system:
+                days = max(int(days), SYSTEM_AUDIT_MIN_DAYS)
+            owner = a.application_id.is_(None) if app_id is None else a.application_id == app_id
+            cutoff = now - timedelta(days=int(days))
+            # A transaction for each: a chain is held only while its own entries are deleted.
+            if self.keys is not None and await audit_chain.outlived(self.db, app_id, cutoff):
+                async with self.db.session() as s:
+                    deleted += await audit_chain.trim(s, self.keys, app_id, cutoff)
+            async with self.db.session() as s:
+                old = (owner, a.at < cutoff, a.chain_seq.is_(None))
+                deleted += _rowcount(await s.execute(sa.delete(a).where(*old)))
         return deleted
 
 
@@ -3638,6 +3865,7 @@ class Store:
         self.applications = ApplicationRepository(db)
         self.agents = AgentRepository(db)
         self.mcp_servers = McpServerRepository(db)
+        self.mcp_tools = McpToolRepository(db)
         self.skills = SkillRepository(db)
         self.credentials = CredentialRepository(db)
         self.sessions = SessionRepository(db)

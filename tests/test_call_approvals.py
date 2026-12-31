@@ -298,7 +298,12 @@ async def test_a_request_from_the_playground_is_its_console_person_s(env: Env) -
     await _rules(env, RULE)
     ann, boss = await _user(env, "ann", "owner"), await _user(env, "boss")
     # Whatever subject and address they try the agent as.
-    body = {"subject": "u7", "agent": "helper", "forwardCredential": "user-token", "email": "someone@acme.example"}
+    body = {
+        "subject": "u7",
+        "agent": "helper",
+        "forwardCredential": "user-token",
+        "email": "someone@acme.example",
+    }
     r = await _as(env, ann, "session-tokens", body, base="/agent/v1/")
     assert r.status_code == 200, r.text
     _, approval, _ = await _ask(env, tok=r.json())

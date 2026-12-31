@@ -48,6 +48,7 @@ from evokai.api import (
     proxy_admin_routes,
     proxy_routes,
     redteam_routes,
+    rule_set_routes,
     run_routes,
     search_routes,
     security_routes,
@@ -129,6 +130,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.security_events.purge(ttl):
                     state["securityEventsDeleted"] = n
                     logger.info("security_events_purged", extra={"count": n})
+                if n := await svc.alerts.purge():
+                    state["securityAlertsDeleted"] = n
+                    logger.info("security_alerts_purged", extra={"count": n})
                 if n := await svc.store.gateway.purge(ttl):
                     state["gatewayRequestsDeleted"] = n
                     logger.info("gateway_requests_purged", extra={"count": n})
@@ -256,6 +260,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             await app.state.desktop.start()
         # Whether a newer version is published: the first look comes after a minute.
         updates = asyncio.create_task(updates_notice.run(svc))
+        alerts = asyncio.create_task(svc.alerts.run())
         try:
             async with app.state.admin_mcp.lifespan(), app.state.data_door.lifespan():
                 yield
@@ -267,6 +272,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             warm.cancel()
             ahead.cancel()
             updates.cancel()
+            alerts.cancel()
             await svc.close()
 
     base = settings.base_path.rstrip("/")
@@ -424,6 +430,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         provider_routes.router,
         compliance_routes.router,
         security_routes.router,
+        rule_set_routes.router,
         policy_routes.router,
         settings_routes.router,
         ai_use_routes.router,
