@@ -542,7 +542,7 @@ class TurnEngine:
                 storage_mode=storage,
             )
             thread_id = thread.id
-            channel = await self.hub.get(session.id, persist=keeps_content)
+            channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
             handle = await self.turns.begin(turn_id, session.id, c.subject)
             await self.store.turns.start(who, session.id, inp.mode, turn_id)
         else:
@@ -553,7 +553,9 @@ class TurnEngine:
             # The turn's row, the title and the channel's last event number (first use in this
             # process) together.
             channel, handle, *_ = await together(
-                self.hub.get(sid, persist=keeps_content, last_seq=session.last_seq or 0),
+                self.hub.get(
+                    sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
+                ),
                 self.turns.begin(turn_id, sid, c.subject),
                 self.store.turns.start(who, sid, inp.mode, turn_id),
                 *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
@@ -1152,6 +1154,7 @@ class TurnEngine:
                     await self.guard.finished(guard)
                     await self.turns.leave(run.handle)
                 finally:
+                    run.channel.turns.discard(run.turn_id)
                     self.turns.end(run.handle)
                 telemetry.record(
                     "turn_latency", run.timings["totalMs"], mode=inp.mode, status=run.status

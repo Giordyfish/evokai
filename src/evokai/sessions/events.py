@@ -79,6 +79,8 @@ class SessionChannel:
         self.seq = last_seq
         self._pending: list[dict[str, Any]] = []
         self._listeners: set[Listener] = set()
+        self.turns: set[str] = set()
+        """The turns that opened the channel and have not ended (``ChannelHub.drop_if_idle``)."""
         self._lock = asyncio.Lock()
         self.persist_filter: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         """What the stored copy of an event becomes (the guard masks personal data in it)."""
@@ -219,7 +221,12 @@ class ChannelHub:
         return len(gone)
 
     async def get(
-        self, session_id: str, *, persist: bool = True, last_seq: int = 0
+        self,
+        session_id: str,
+        *,
+        persist: bool = True,
+        last_seq: int = 0,
+        turn_id: str | None = None,
     ) -> SessionChannel:
         """The channel of a session, opened on first use.
 
@@ -228,6 +235,7 @@ class ChannelHub:
             persist: Whether its events are stored.
             last_seq: The conversation's last stored number, as its row just read says: a channel
                 already open goes on from there when another process stored more.
+            turn_id: The turn that will publish to it, which takes itself off ``turns`` at its end.
 
         Returns:
             The channel.
@@ -238,13 +246,17 @@ class ChannelHub:
         ch = self._channels.get(session_id)
         if ch is None:
             last = await self.store.events.max_seq(session_id) if persist else 0
-            ch = SessionChannel(self.store, session_id, last, persist=persist)
-            self._channels[session_id] = ch
+            # Another caller may have opened it meanwhile: a conversation has one channel.
+            ch = self._channels.setdefault(
+                session_id, SessionChannel(self.store, session_id, last, persist=persist)
+            )
             ch.persist = persist
         else:
             ch.persist = persist
             ch.used = now
             ch.seq = max(ch.seq, last_seq)
+        if turn_id is not None:
+            ch.turns.add(turn_id)
         return ch
 
     def forget(self, session_id: str) -> None:
@@ -252,7 +264,11 @@ class ChannelHub:
         self._channels.pop(session_id, None)
 
     def drop_if_idle(self, session_id: str) -> None:
-        """Forget a channel nobody listens to and with nothing left to persist."""
+        """Forget a channel nobody listens to and with nothing left to persist.
+
+        Nor one a turn has just opened: the turn before it may be closing its stream right now, and
+        the turn after it would number its events again from the last one stored.
+        """
         ch = self._channels.get(session_id)
-        if ch and ch.persist and ch.idle():
+        if ch and ch.persist and not ch.turns and ch.idle():
             self._channels.pop(session_id, None)

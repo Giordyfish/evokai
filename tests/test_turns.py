@@ -594,6 +594,33 @@ async def test_a_channel_still_saving_its_events_is_not_dropped(
     assert reopened.publish({"type": "status"}, None)["seq"] == last + 1
 
 
+async def test_a_channel_a_turn_has_opened_is_not_dropped_by_the_turn_before(env: Env) -> None:
+    # The next message opens the channel while the last stream is closing: dropped at that moment,
+    # the turn after would use its numbers again, and a client drops events it has already seen,
+    # their ``done`` included.
+    hub = env.svc.hub
+    tok = await env.token()
+    session_id = (await env.chat(tok["token"], text="a"))[-1]["conversationId"]
+    hub.drop_if_idle(session_id)
+    opened, too = await asyncio.gather(hub.get(session_id, turn_id="t2"), hub.get(session_id))
+    assert opened is too
+    hub.drop_if_idle(session_id)
+    seq = opened.publish({"type": "done"}, "t2")["seq"]
+    assert (await hub.get(session_id, turn_id="t3")).publish({"type": "status"}, "t3")[
+        "seq"
+    ] == seq + 1
+    await opened.flush()
+    opened.turns.clear()
+    hub.drop_if_idle(session_id)
+    assert await hub.get(session_id) is not opened
+
+
+async def test_a_turn_lets_its_channel_go_when_it_ends(env: Env) -> None:
+    tok = await env.token()
+    session_id = (await env.chat(tok["token"], text="a"))[-1]["conversationId"]
+    assert (await env.svc.hub.get(session_id)).turns == set()
+
+
 async def test_memories_persist_across_conversations(env: Env) -> None:
     env.script.add(
         "function:primary",

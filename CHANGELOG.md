@@ -34,6 +34,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - `<evokai-chat layout="page">`: the chat fills the element's own box, for a page that is only the chat.
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
+### Fixed
+
+- A message sent the moment the last answer ended could leave the chat on «Thinking» for ever: its events took numbers
+  already used, and the browser dropped them as already seen. A turn now keeps the conversation's channel until it ends.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added
