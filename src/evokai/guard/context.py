@@ -30,17 +30,24 @@ _BORN_IN = re.compile(
 )
 _BORN = re.compile(r"\b(?:nat[oaie]|born)\b", re.I)
 _FOUNDED = re.compile(
-    r"(?P<within>\b(?:in|nel|nella|nell['’]|del|della|dell['’]|al|alla|all['’]|dal|dalla|dall['’]"
-    r"|per|con|at|of|for|from|with)\s?(?:(?:la|il|the|our|my|nostr[oa]|mi[oa]|su[oa])\s)?)?"
-    r"\b(?:azienda|societ[àa]|impresa|ditta|cooperativa|associazione|fondazione|repubblica"
+    r"(?:\A|[.;!?\n]\s{0,3}|\b(?:un['’]|quest['’]|l['’]|(?:un[oa]?|la|il|lo|quest[oa]|nostr[oa]|vostr[oa]"
+    r"|mi[oa]|tu[oa]|su[oa]|loro|the|an?|this|that|our|your|my|their|its|his|her)\s))"
+    r"(?:azienda|societ[àa]|impresa|ditta|cooperativa|associazione|fondazione|repubblica"
     r"|costituzione|partito|movimento|squadra|club|rivista|giornale|testata|marchio|progetto"
     r"|prodotto|festival|startup|banca|scuola|universit[àa]|company|firm|business|association"
     r"|foundation|republic|party|team|magazine|newspaper|brand|project|product|bank|school"
-    r"|university)\b(?P<rest>[^.;:,!?\n]{0,40})\Z",
+    r"|university)\s{1,3}(?:(?:è|era|fu|was|is)\s{1,3})?\Z",
     re.I,
 )
-"""What is founded rather than born, as the last thing named before the verb."""
-_CLAUSE = re.compile(r"\b(?:che|chi|dove|quando|that|who|where|when|says?|dice)\b", re.I)
+"""What is founded rather than born, as the subject right before the verb. With a name or a role
+between the two («azienda Rossi, dipendente Marco, nato il»), or as what somebody is («un socio
+cooperativa nato il»), the birth is a human being's: hiding the date of a company costs less."""
+_WITHIN = re.compile(
+    r"\b(?:in|nel|nella|del|della|al|alla|dal|dalla|per|con|at|of|for|from|with|by)\s{1,3}\Z"
+    r"|\b(?:nell|dell|all|dall)\Z",
+    re.I,
+)
+"""Before it, what says that somebody of that organisation is meant («il capo della banca»)."""
 
 
 def of_somebody(text: str, at: int) -> bool:
@@ -51,12 +58,13 @@ def of_somebody(text: str, at: int) -> bool:
         at: Where the date is.
 
     Returns:
-        False for «l'azienda è nata il ...», True for «nella nostra azienda Marco è nato il ...».
+        False for «l'azienda è nata il ...», True for «nella nostra azienda Marco è nato il ...»
+        and for whatever else is not plainly the birth of an organisation.
     """
-    before = text[max(0, at - 160) : at]
+    before = text[max(0, at - 400) : at]
     born = [m.start() for m in _BORN.finditer(before)]
     founded = _FOUNDED.search(before[: born[-1]]) if born else None
-    return founded is None or bool(founded["within"] or _CLAUSE.search(founded["rest"]))
+    return founded is None or bool(_WITHIN.search(before[: founded.start()]))
 
 
 def births(text: str) -> list[Place]:

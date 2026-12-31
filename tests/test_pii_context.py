@@ -43,8 +43,25 @@ def test_a_date_of_birth_after_the_place(text: str, value: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        "Our team leader born on 14/03/1983",
+        "Un socio cooperativa nato il 14/03/1983",
+        "Azienda Rossi - dipendente Ada Neri nato il 14/03/1983",
+        "Azienda Rossi, Ada Neri, nata il 14/03/1983",
+        "il direttore della banca è nato il 14/03/1983",
+        "the owner of the company was born on 14/03/1983",
+        "Squadra Under 15 - Ada Neri - nata il 14/03/1983",
+    ],
+)
+def test_somebody_of_an_organisation_is_still_somebody(text: str) -> None:
+    assert "14/03/1983" in found(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "L'azienda è nata a Torino il 4 maggio 1998.",
-        "La cooperativa Ponteverde è nata il 4 maggio 1998.",
+        "La nostra società è nata il 14/03/1983.",
+        "Questo progetto nato il 14/03/1983 continua.",
         "The company was born in Dublin on 4 May 1998.",
         "Il treno per Lecce parte il 3 maggio 2027.",
     ],
@@ -233,6 +250,11 @@ def test_the_time_grows_with_the_text(seed: str) -> None:
     seconds(1_000)
     small, large = seconds(20_000), seconds(160_000)
     assert large < 0.5 or large < small * 20
+
+
+def test_an_organisation_with_its_name_is_not_told_from_its_people() -> None:
+    # «Azienda Rossi» and «azienda, Rossi» read the same: the date is hidden, the safe mistake.
+    assert found("La cooperativa Ponteverde è nata il 3/5/1981.") == ["3/5/1981"]
 
 
 def test_a_birth_far_from_its_subject_is_somebody_s() -> None:
