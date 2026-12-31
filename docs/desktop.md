@@ -42,7 +42,7 @@ sessions already open: the tools read their settings when they start. From then 
 - **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
   stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
-- **Program** is where updates, starting with the computer and your company are.
+- **Settings** is where updates, starting with the computer and your company are.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
@@ -388,7 +388,7 @@ This is not legal advice. A company should read its own contract.
 
 The program looks for a new version every six hours, by reading one public file that says nothing about you. When there
 is one it tells you and waits: **Update now** or **Not now**. Tick *From now on, install new versions by themselves*
-(or choose it in **Program**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
+(or choose it in **Settings**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
 sight. A version is accepted only with Evokai's signature. Your data is copied before the new version touches it: if
 the new version does not start twice, Evokai goes back to the one before, with your data as it was, and does not try
 that version again.

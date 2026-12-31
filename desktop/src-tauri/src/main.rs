@@ -52,7 +52,8 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    window::create(app, !std::env::args().any(|a| a == "--hidden"))?;
+    let awaited = program::awaited(&home);
+    window::create(app, awaited || !std::env::args().any(|a| a == "--hidden"))?;
     if let Err(e) = tray::create(app) {
         eprintln!("no tray icon: {e}");
     }
@@ -70,7 +71,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // A second start: `--quit` ends the running program, anything else brings its window up.
-            if args.iter().any(|a| a == "--quit") { program::quit(app) } else { window::show(app) }
+            if args.iter().any(|a| a == "--quit") { program::quit(app) } else { program::open(app) }
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_notification::init())
@@ -93,7 +94,7 @@ fn main() {
                 program::stop_engine(app);
             }
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => window::show(app),
+            RunEvent::Reopen { .. } => program::open(app),
             _ => {}
         }),
         Err(e) => {

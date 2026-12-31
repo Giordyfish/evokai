@@ -8,6 +8,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- **The Program page of Evokai Desktop is now called *Settings***.
+
+### Fixed
+
+- **Evokai Desktop opened again while it was still quitting showed the window that was going away.** It now ends first, says
+  *Closing…* beside the clock, and then starts by itself with a new window.
+
 ## [0.24.1] - 2026-12-31
 
 ### Added
