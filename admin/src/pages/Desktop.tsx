@@ -12,7 +12,7 @@ import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, copy, day as dayText } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
 import { DOORS } from '../gateway'
-import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
+import { has, intlTag, num, rich, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
 import { Menu } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
@@ -471,7 +471,7 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
         <Switch on={hide.notice === 'on'} disabled={busy} aria={t('dk.notice')} onChange={(on) => save({ notice: on ? 'on' : 'off' })} />
         <div>
           <b>{t('dk.notice')}</b>
-          <p class="hint">{t('dk.noticeHint')}</p>
+          <p class="hint">{rich('dk.noticeHint', { wand: <img class="dkwand" src="brand/wand.svg" alt="" /> })}</p>
         </div>
       </div>
     </Panel>

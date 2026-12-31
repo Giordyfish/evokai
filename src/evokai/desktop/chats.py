@@ -426,7 +426,12 @@ class OnePerson(ProxyService):
             return wire.Answer(self.values, content_type, encoding)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
-        return chat_formats.Reread(self.values, "" if enc == "identity" else enc, self.values.kinds)
+        return chat_formats.Reread(
+            self.values,
+            "" if enc == "identity" else enc,
+            self.values.kinds,
+            profile.language(),
+        )
 
 
 class Certificate:

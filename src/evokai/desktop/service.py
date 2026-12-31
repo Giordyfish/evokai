@@ -44,6 +44,7 @@ from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
+from evokai.identity import preferences
 from evokai.version import __version__
 
 log = logging.getLogger("evokai.desktop")
@@ -148,6 +149,9 @@ class Desktop:
     async def start(self) -> None:
         """Create what a first start needs, then connect the tools as chosen."""
         self._loop = asyncio.get_running_loop()
+        said = await self.svc.store.console_preferences.get(preferences.OPERATOR)
+        if said is not None:
+            profile.speak(preferences.read(said.value).language)
         gw = await self._gateway()
         await self._person(gw)
         await self.company.start()
@@ -158,6 +162,11 @@ class Desktop:
         if until is not None and until != 0 and until <= time.time():
             await self._save(paused_until=None)
         await self.apply()
+
+    async def speak(self, language: str) -> None:
+        """Write in the language the person has just chosen in the console."""
+        profile.speak(language)
+        await self._gateway()
 
     async def stop(self) -> None:
         """Put the tools back as they were; what cannot be put back is logged."""
@@ -194,16 +203,17 @@ class Desktop:
     async def _gateway(self) -> m.Application:
         gw = await self.svc.store.applications.one(SLUG, GATEWAY)
         if gw is not None:
+            new: dict[str, Any] = {}
             own = gw.gateway or {}
             if own.get("personal") and set(own.get("providers") or []) != set(PROVIDERS):
                 # Made before Evokai knew one of them. A tool is closed by blocking the tool.
-                own = {**own, "providers": sorted(PROVIDERS)}
-                gw = await self.svc.store.applications.update(gw.id, by=BY, gateway=own)
-                self.svc.gateway.forget(gw.id)
+                new["gateway"] = {**own, "providers": sorted(PROVIDERS)}
             if (gw.defaults or {}).get("locale") != profile.language():
-                locale = {**(gw.defaults or {}), "locale": profile.language()}
-                gw = await self.svc.store.applications.update(gw.id, by=BY, defaults=locale)
+                new["defaults"] = {**(gw.defaults or {}), "locale": profile.language()}
+            if new:
+                await self.svc.store.applications.update(gw.id, by=BY, **new)
                 self.svc.gateway.forget(gw.id)
+                return await self._gateway()
             return gw
         policy = initial_policy()
         policy |= {

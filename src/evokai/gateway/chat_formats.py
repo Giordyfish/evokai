@@ -31,6 +31,7 @@ from evokai.gateway.masking import (
     restore_any,
     strip_notice,
 )
+from evokai.gateway.proxy.texts import Texts
 
 CLAUDE_CHAT = "claude_chat"
 CHATGPT = "chatgpt"
@@ -38,7 +39,7 @@ COMPLETIONS = "completions"
 
 
 def _unmark(holder: Any, key: Any) -> bool:
-    """Take ``marks.under`` out of a message.
+    """Take ``marks.within`` out of a message.
 
     Returns:
         Whether it was there.
@@ -397,15 +398,21 @@ class Reread:
     """
 
     def __init__(
-        self, values: dict[str, str], encoding: str, kinds: dict[str, str] | None = None
+        self,
+        values: dict[str, str],
+        encoding: str,
+        kinds: dict[str, str] | None = None,
+        locale: str = "en",
     ) -> None:
         """Start an answer.
 
         Args:
             values: Placeholder to value.
             encoding: Empty, ``gzip`` or ``deflate``.
-            kinds: Placeholder to kind, of those to name beneath the person's messages.
+            kinds: Placeholder to kind, of those to mark in the person's messages.
+            locale: The language of the mark.
         """
+        self.texts = Texts(locale=locale)
         self.values = values
         self.kinds = kinds or {}
         self.decompresses = encoding in ("gzip", "deflate")
@@ -448,7 +455,7 @@ class Reread:
         return restore(self._marked(text), self.values, escape=True).encode()
 
     def _marked(self, text: str) -> str:
-        """The conversation, with what was hidden named beneath each message of the person.
+        """The conversation, with what was hidden marked in each message of the person.
 
         Returns:
             Its JSON (unchanged when nothing was hidden, or in another shape).
@@ -461,11 +468,10 @@ class Reread:
             return text
         found = False
         for holder, key in _own_messages(data):
-            tokens = dict.fromkeys(t for t in TOKEN.findall(holder[key]) if t in self.kinds)
-            hidden = [
-                marks.Touched(self.values[t], self.kinds[t], t) for t in tokens if t in self.values
-            ]
-            holder[key] += marks.under(hidden)
+            hidden = dict.fromkeys(
+                t for t in TOKEN.findall(holder[key]) if t in self.kinds and t in self.values
+            )
+            holder[key] = marks.within(self.texts, holder[key], hidden)
             found = found or bool(hidden)
         return json.dumps(data) if found else text
 

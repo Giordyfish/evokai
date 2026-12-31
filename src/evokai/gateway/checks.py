@@ -166,6 +166,8 @@ class Checked:
     """The answer must be JSON: nothing can be written before it."""
     typed: str = ""
     """What the person typed, when the tool shows the marks in it (``Service.marks``)."""
+    waiting: str = ""
+    """What the person typed, when the tool shows that a control may stop it."""
     seen: tuple[Touched, ...] = ()
     """The values only reported (``monitor``): they went as they were."""
     sent: tuple[Touched, ...] = ()

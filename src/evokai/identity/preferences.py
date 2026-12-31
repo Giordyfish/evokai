@@ -102,6 +102,10 @@ class Preferences(BaseModel):
 DEFAULTS = Preferences()
 
 
+OPERATOR = "operator"
+"""The key of the operator's preferences: on Evokai Desktop, the person's own."""
+
+
 def read(value: Any) -> Preferences:
     """Stored preferences, or the defaults when they no longer validate.
 
@@ -127,4 +131,4 @@ def identity_of(login: ConsoleLogin) -> str:
         if login.key_id:
             return f"admin-key:{login.key_id}"[:120]
         return f"admin-app:{login.application_id}"[:120]
-    return "operator"
+    return OPERATOR

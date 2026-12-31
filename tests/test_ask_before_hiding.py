@@ -115,6 +115,28 @@ async def test_cancel(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     assert {(r["kind"], r["control"]) for r in recent} == {("blocked", "pii.model")}
 
 
+@pytest.mark.parametrize(
+    ("answer", "how"),
+    [("hide", "hid" + "den"), ("send", "sent"), ("stop", ""), (None, "hid" + "den")],
+)
+async def test_the_message_shows_how_it_ended(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, answer: str | None, how: str
+) -> None:
+    monkeypatch.setattr(force, "WAIT_SECONDS", 0.3)
+    await hiding(desk)
+    _window(desk, monkeypatch, *([{"answer": answer}] if answer else []))
+    text = f"write to {EMAIL}"
+    await write(desk, text)
+    # Hours later: what was chosen for a while is over, what happened has not changed.
+    later = force.time.time() + 3 * 3600
+    monkeypatch.setattr(force.time, "time", lambda: later)
+    ended = await marks(desk, text, shown=False)
+    assert "wait" not in ended
+    assert [i["how"] for i in ended["items"]] == ([how] if how else [])
+    if not how:
+        assert "not sent" in ended["line"]
+
+
 async def test_not_asked_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     await hiding(desk)
     said = _window(

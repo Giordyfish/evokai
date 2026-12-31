@@ -910,6 +910,7 @@ tr.gone td code{text-decoration:line-through}
 .dkline.ok{color:var(--ok)}.dkline.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.dkline.bad{color:var(--bad)}
 .dkswitch{display:flex;gap:12px;align-items:flex-start;margin:16px 0}
 .dkswitch p{margin:2px 0 0}
+.dkwand{width:18px;height:18px;vertical-align:-4px}
 .dkwhy{display:block;margin-top:6px;overflow-wrap:anywhere}
 .dkprog{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .dkprog>div{flex:1 1 280px;min-width:0}.dkprog p{margin:2px 0 0}
