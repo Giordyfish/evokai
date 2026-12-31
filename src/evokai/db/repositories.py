@@ -1443,7 +1443,6 @@ class SessionRepository(_Repo):
             )
             if not (await s.execute(q)).scalar_one_or_none():
                 return False
-            await _forget_proposals(s, [session_id])
             for model in (
                 m.Event,
                 m.PendingAction,
@@ -1459,6 +1458,7 @@ class SessionRepository(_Repo):
                 m.UnansweredQuestion,
             ):
                 await s.execute(sa.delete(model).where(model.session_id == session_id))
+            await _forget_proposals(s, [session_id])
             await s.execute(sa.delete(m.Session).where(m.Session.id == session_id))
             return True
 
