@@ -342,9 +342,11 @@ class _Texts:
         """
         if isinstance(value, dict):
             kind = None if free else value.get("type")
+            if not isinstance(kind, str):
+                kind = None
             if kind in SIGNED:
                 return
-            if isinstance(kind, str) and kind not in ("base64", "url", "text", "content", "file"):
+            if kind is not None and kind not in ("base64", "url", "text", "content", "file"):
                 where = kind
             if kind in _UNREAD:
                 self.unread[where] += 1
@@ -531,7 +533,8 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         found.add(body, "system")
     else:
         found.walk(system)
-    for m in body.get("messages") or []:
+    rows = body.get("messages")
+    for m in rows if isinstance(rows, list) else ():
         if not isinstance(m, dict):
             continue
         if m.get("role") == "assistant":

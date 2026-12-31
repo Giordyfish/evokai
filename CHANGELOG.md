@@ -29,6 +29,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **A tool with a parameter called `type` no longer stops every message.** With the text in pictures read, Evokai failed on
+  it and Claude Code showed *500 Something went wrong*. A request Evokai cannot read is now refused once, with a sentence
+  that says so, instead of being repeated ten times.
 - **Numbers in a program's output are not taken for phone numbers**: sizes, times, identifiers.
 - **Your own message in ChatGPT shows what you wrote**, not the placeholder.
 - **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what

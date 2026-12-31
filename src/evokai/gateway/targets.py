@@ -131,12 +131,12 @@ def _forget_thoughts(body: dict[str, Any]) -> None:
     items = body.get("input")
     if isinstance(items, list):
         body["input"] = [
-            it for it in items if not (isinstance(it, dict) and it.get("type") in SIGNED)
+            it for it in items if not (isinstance(it, dict) and str(it.get("type")) in SIGNED)
         ]
     for m in body.get("messages") or []:
         said = m.get("content") if isinstance(m, dict) else None
         if isinstance(said, list):
-            kept = [b for b in said if not (isinstance(b, dict) and b.get("type") in SIGNED)]
+            kept = [b for b in said if not (isinstance(b, dict) and str(b.get("type")) in SIGNED)]
             m["content"] = kept or [{"type": "text", "text": "..."}]
 
 

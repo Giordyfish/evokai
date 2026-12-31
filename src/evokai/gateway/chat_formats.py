@@ -169,7 +169,8 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     """
     found = _Texts()
     stripped = False
-    for message in body.get("messages") or []:
+    rows = body.get("messages")
+    for message in rows if isinstance(rows, list) else ():
         if not isinstance(message, dict):
             continue
         said, key = message, "content"

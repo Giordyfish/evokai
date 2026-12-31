@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import time
+import traceback
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import datetime
@@ -79,6 +80,8 @@ from evokai.llm.prices import call_cost_micro_usd
 from evokai.llm.rest import refuses_key
 
 log = logging.getLogger("evokai.gateway")
+FELL = (TypeError, AttributeError, KeyError, IndexError, ValueError, RecursionError)
+"""What a request in a shape nobody foresaw raises: not a database or a network that is down."""
 
 CLOSE_WAIT = 10.0
 """Seconds the shutdown waits for records still being written."""
@@ -338,6 +341,29 @@ class GatewayService:
 
     # The door
 
+    @staticmethod
+    def _fell(
+        gw: m.Application, provider: str, error: Callable[..., Response], e: Exception
+    ) -> Response:
+        """The answer to a request the gateway could not read: it does not go on, and says why.
+
+        The same request would fail again: the tool is told not to repeat it.
+
+        Returns:
+            The refusal.
+        """
+        # Where, and never the error's own words: they may hold what the person wrote.
+        steps = traceback.extract_tb(e.__traceback__)[-4:]
+        where = " > ".join(f"{s.filename.rpartition('evokai')[2]}:{s.lineno}" for s in steps)
+        log.error(
+            "gateway_request_unread",
+            extra={"provider": provider, "error_type": type(e).__name__, "where": where},
+        )
+        b = refusal_for(
+            provider, checks.Block("input.unread", 400, "invalid_request", Texts(gw).get("fell"))
+        )
+        return error(b.status, b.kind, b.message, **_refusal_headers(provider, b))
+
     async def relay(
         self,
         request: Request,
@@ -387,17 +413,20 @@ class GatewayService:
         if model is None:
             model = str(parsed.get("model") or "")
         count = path.endswith(("/count_tokens", ":countTokens"))
-        found = await self._controls(
-            gw,
-            person,
-            provider,
-            model,
-            parsed,
-            count=count,
-            kind=kind,
-            surface=surface,
-            movable=not targets.of_subscription(kind, request.headers, request.query_params),
-        )
+        try:
+            found = await self._controls(
+                gw,
+                person,
+                provider,
+                model,
+                parsed,
+                count=count,
+                kind=kind,
+                surface=surface,
+                movable=not targets.of_subscription(kind, request.headers, request.query_params),
+            )
+        except FELL as e:
+            return self._fell(gw, provider, error, e)
         if found.waiting and not count:
             await self._settle(gw, person, found)
         if events := await self._first_seen(person, found):
@@ -433,7 +462,10 @@ class GatewayService:
         ):
             # Gemini counts the messages alone: there is no place for instructions in that request.
             tell = not (count and kind == gemini.GEMINI)
-            masked = await self.masked(kind, parsed, found, tell=tell)
+            try:
+                masked = await self.masked(kind, parsed, found, tell=tell)
+            except FELL as e:
+                return self._fell(gw, provider, error, e)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
                 if not count:

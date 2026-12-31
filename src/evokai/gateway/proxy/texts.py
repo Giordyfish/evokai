@@ -75,6 +75,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "mark.sent": "{n} value sent as it is, by your choice",
         "mark.sent.n": "{n} values sent as they are, by your choice",
         "cancelled": "🪄 Evokai · ✋ Not sent: you cancelled this message.",
+        "fell": "🪄 Evokai · ✋ Not sent: Evokai could not read this message, and it sends nothing "
+        "it has not read. It is a defect of Evokai's: its log says where.",
         "force.link": "To send it anyway, open {link} and then send it again.",
         "stopped": ("🪄 Evokai · ✋ Action stopped ({tool}): {why}"),
         "stopped.tools.policy": "it matches the rule `{rule}`.",
@@ -158,6 +160,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "mark.sent": "{n} dato inviato in chiaro, per tua scelta",
         "mark.sent.n": "{n} dati inviati in chiaro, per tua scelta",
         "cancelled": "🪄 Evokai · ✋ Non inviato: hai annullato questo messaggio.",
+        "fell": "🪄 Evokai · ✋ Non inviato: Evokai non è riuscito a leggere questo messaggio, e "
+        "non invia niente che non abbia letto. È un difetto di Evokai: il suo registro dice dove.",
         "force.link": "Per inviarla lo stesso, apri {link} e poi mandala di nuovo.",
         "stopped": ("🪄 Evokai · ✋ Azione fermata ({tool}): {why}"),
         "stopped.tools.policy": "corrisponde alla regola `{rule}`.",

@@ -352,7 +352,7 @@ class ResponsesStage(Stage):
 
 
 def _is_call(item: Any) -> bool:
-    return isinstance(item, dict) and item.get("type") in CALLS
+    return isinstance(item, dict) and str(item.get("type")) in CALLS
 
 
 class CompletionsStage(Stage):
