@@ -2,7 +2,9 @@
 
 A control would stop it, something in it would be hidden, or the person blocked the tool it is from.
 
-The message waits for the answer (``evokai.gateway.force``). One question is on the screen at a
+The message waits for the answer (``evokai.gateway.force``): for a while, or for as long as it takes
+when the person chose so. The time stops as soon as they touch the window, and goes on again once
+they have done nothing for a minute. One question is on the screen at a
 time; the tool's other requests about the same message wait for the same answer. The answer comes
 from the window alone, over the pipe it shares with this service: nothing in a conversation, and
 no address on this computer, can give it.
@@ -11,10 +13,11 @@ no address on this computer, can give it.
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from evokai.desktop import profile
@@ -30,10 +33,18 @@ ASIDE_SECONDS = 5
 """How long it also answers a tool's other requests about it (a title, a summary)."""
 LEAST_SECONDS = 8
 """A question is not put on the screen for less than this."""
-MOST = 4
-"""Values named in the window; the others are counted."""
+IDLE_SECONDS = 60
+"""How long the person can do nothing, once they touched the window, before the time goes on."""
+RESUME_SECONDS = 15
+"""The least that is left then."""
+MOST = 300
+"""Values listed in the window; the others are counted."""
+MASCOTS = ("on", "still", "hidden")
+"""The wizard of the window: it moves, it stands still, or it is not there."""
 CLOSED = "closed"
 """What the window says when the person closes it: no answer."""
+TOUCHED = "touched"
+"""What it says when they click or scroll in it, without an answer yet."""
 UNANSWERED = Reply("stop", given=False)
 NOT_ASKED = Reply("stop", given=False, seen=False)
 """The time ran out before the question was on the screen: nobody has said no."""
@@ -43,7 +54,8 @@ def shown(question: Question) -> dict[str, Any]:
     """What the window says of a question: a secret by its ends only.
 
     Returns:
-        language (the one of Evokai's pages), control, tool, items (type and text), more, detail,
+        language (the one of Evokai's pages), control, tool, items (type, text, and whether the tool
+        added it), more, detail,
         canHide, lasting, otherwise (what happens without an answer).
     """
     return {
@@ -51,7 +63,11 @@ def shown(question: Question) -> dict[str, Any]:
         "control": question.control,
         "tool": NAMES.get(question.tool, question.tool),
         "items": [
-            {"type": i.kind if not i.secret else "secret", "text": marks.plain(i)}
+            {
+                "type": i.kind if not i.secret else "secret",
+                "text": marks.plain(i),
+                "added": i.token in question.added,
+            }
             for i in question.items[:MOST]
         ],
         "more": max(0, len(question.items) - MOST),
@@ -60,6 +76,33 @@ def shown(question: Question) -> dict[str, Any]:
         "lasting": question.lasting,
         "otherwise": question.otherwise,
     }
+
+
+@dataclass
+class _Open:
+    """The question on the screen."""
+
+    id: str
+    question: Question
+    answer: asyncio.Future[Reply]
+    limit: asyncio.Timeout
+    until: float
+    """When its time is over (``time.monotonic``); infinite when it waits for the person."""
+    left: float = 0
+    """What was left when the person touched the window."""
+    quiet: float = 0
+    """When the time goes on again."""
+
+    def touched(self) -> None:
+        """The person is there: the time stops for a while."""
+        now = time.monotonic()
+        if self.until == math.inf:
+            return
+        if now >= self.quiet:
+            self.left = max(self.until - now, RESUME_SECONDS)
+        self.quiet = now + IDLE_SECONDS
+        self.until = self.quiet + self.left
+        self.limit.reschedule(asyncio.get_running_loop().time() + self.until - now)
 
 
 class Asking:
@@ -75,10 +118,15 @@ class Asking:
         self.say = say
         self.there = there
         self.seconds: float = SECONDS
+        self.waits = False
+        """Whether a question stays until it is answered, however long it takes."""
+        self.mascot = MASCOTS[0]
+        self._message = ""
+        """The message of the last answer: what else it needs is asked with all the time."""
         self._turn = asyncio.Lock()
         self._same: dict[tuple[str, ...], asyncio.Task[Reply]] = {}
         self._refused: dict[tuple[str, ...], tuple[float, Reply]] = {}
-        self._open: tuple[str, asyncio.Future[Reply]] | None = None
+        self._open: _Open | None = None
 
     async def ask(self, question: Question) -> Reply:
         """Ask the person, or give the answer they have just given.
@@ -115,20 +163,32 @@ class Asking:
         seen = False
         # Waiting for one's turn counts too: no app waits longer than this.
         left = min(self.seconds, question.by - time.monotonic())
+        if self.waits:
+            left = math.inf
+        elif question.message and question.message == self._message:
+            left = self.seconds
         if left <= 0:
             return NOT_ASKED
         until = time.monotonic() + left
         try:
-            async with asyncio.timeout(left), self._turn:
+            async with asyncio.timeout(None if left == math.inf else left) as limit, self._turn:
                 left = until - time.monotonic()
                 if left < LEAST_SECONDS and left < self.seconds / 2:
                     return NOT_ASKED  # no time to read it
                 seen = True
                 number = secrets.token_hex(8)
                 answer: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
-                self._open = (number, answer)
+                self._open = _Open(number, question, answer, limit, until)
                 try:
-                    self.say("decide", id=number, seconds=max(1, int(left)), **shown(question))
+                    self.say(
+                        "decide",
+                        id=number,
+                        seconds=0 if left == math.inf else max(1, int(left)),
+                        idle=IDLE_SECONDS,
+                        least=RESUME_SECONDS,
+                        mascot=self.mascot,
+                        **shown(question),
+                    )
                     return await answer
                 finally:
                     self._open = None
@@ -138,10 +198,19 @@ class Asking:
 
     def answer(self, message: dict[str, Any]) -> None:
         """Take what the window says the person chose (on the service's loop)."""
-        do = message.get("answer")
-        if self._open is None or message.get("id") != self._open[0] or self._open[1].done():
+        do, it = message.get("answer"), self._open
+        if it is None or message.get("id") != it.id or it.answer.done():
             return
-        if do == CLOSED:
-            self._open[1].set_result(UNANSWERED)
+        if do == TOUCHED:
+            it.touched()
+        elif do == CLOSED:
+            it.answer.set_result(UNANSWERED)
         elif do in ("send", "hide", "stop"):
-            self._open[1].set_result(Reply(do, always=message.get("always") is True))
+            always, clear = message.get("always") is True, ()
+            if do == "hide" and it.question.can_hide:
+                rows = message.get("clear")
+                rows = {n for n in rows if isinstance(n, int)} if isinstance(rows, list) else ()
+                items = it.question.items[:MOST]
+                clear = tuple(i.token for n, i in enumerate(items) if n in rows)
+            self._message = it.question.message
+            it.answer.set_result(Reply(do, always=always, clear=clear))

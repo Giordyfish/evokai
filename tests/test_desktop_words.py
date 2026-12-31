@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from evokai.desktop import profile, service
-from evokai.gateway import chat_formats, checks, masking
+from evokai.gateway import chat_formats, checks, marks, masking
 from evokai.gateway import rules as gateway_rules
 from evokai.gateway.masking import Masker, Plan
 from evokai.guard import secrets
@@ -327,6 +327,8 @@ async def test_the_chats_hide_them_too(pc: Pc) -> None:  # ruff: ignore[redefine
     url = "https://claude.ai" + CHAT
     async with pc.app() as app:
         r = await app.post(url + "/completion", json=fx.chat_body("il piano aurora"))
-        assert b"aurora" not in pc.up.seen[-1].body and "il piano aurora" in _shown(r.text)
+        assert b"aurora" not in pc.up.seen[-1].body and f"il piano {marks.LOCK}aurora" in _shown(
+            r.text
+        )
         await app.post(url + "/title", json={"message_content": "su Aurora"})
         assert b"Aurora" not in pc.up.seen[-1].body

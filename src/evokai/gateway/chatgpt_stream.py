@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -35,6 +36,7 @@ from evokai.gateway.masking import (
     _event_end,
     _sse,
     _sse_data,
+    covered,
     held,
     restore,
     restore_any,
@@ -44,6 +46,10 @@ log = logging.getLogger("evokai.gateway")
 
 KEPT = 3600
 """Seconds a notice waits for its answer on the WebSocket: a long reasoning comes late."""
+QUIET = 15
+"""Seconds after an answer went on elsewhere: the page's WebSocket has said something by then."""
+RECENT = 600
+"""A page whose WebSocket spoke here this long before is read."""
 MAX_TURNS = 50
 MAX_ITEMS = 20_000
 MAX_LINE = 8 * 1024 * 1024
@@ -104,6 +110,30 @@ def _role(message: dict[str, Any], default: str = "assistant") -> Any:
     return author.get("role", default) if isinstance(author, dict) else author or default
 
 
+def _own_covered(payload: dict[str, Any]) -> dict[str, Any]:
+    """An event with the person's own message as the site has it: a lock, and no value put back.
+
+    Returns:
+        The event (the same object when it has no such message, or nothing was hidden in it).
+    """
+    for key in ("input_message", "message", "v"):
+        said = payload.get(key)
+        if not isinstance(said, dict):
+            continue
+        if key == "v":
+            new = _own_covered(said) if isinstance(said.get("message"), dict) else said
+        else:
+            content = said.get("content")
+            parts = content.get("parts") if isinstance(content, dict) else None
+            if _role(said, "") != "user" or not isinstance(parts, list):
+                continue
+            shown = [covered(p) if isinstance(p, str) else p for p in parts]
+            new = said if shown == parts else {**said, "content": {**content, "parts": shown}}
+        if new is not said:
+            payload = {**payload, key: new}
+    return payload
+
+
 class _Message:
     """The message a channel is writing."""
 
@@ -145,7 +175,7 @@ class ChatGPTEvents:
 
     def _begin(self) -> None:
         self.starts += 1
-        self.ch = Channels(self.r.values, self.r.said)
+        self.ch = Channels(self.r.values, self.r.said, lock=self.r.lock)
         # Channel, operation and path a patch takes from the one before: as received, as sent.
         self._last: tuple[int, str, str] = (0, "add", "")
         self._sent = self._last
@@ -186,6 +216,7 @@ class ChatGPTEvents:
             # ``[DONE]``: what is still held goes out before the end.
             return self.left(name) + raw if b"[DONE]" in raw else raw
         self._learn(payload)
+        came, payload = payload, _own_covered(payload)
         if isinstance(payload.get("message"), dict):
             # The older stream: every event has the whole text so far.
             self._note("whole", payload["message"])
@@ -196,10 +227,12 @@ class ChatGPTEvents:
             self._older = message.mark
             return _written(name, new)
         if "v" not in payload:
+            # Such as ``input_message``: the person's own message, which the page then shows.
             self._note(f"type {_word(payload.get('type'))}")
-            return raw
+            back = restore_any(payload, self.r.values)
+            return raw if back == came else _written(name, back)
         new = self._delta(payload)
-        return raw if new == payload else _written(name, new)
+        return raw if new == came else _written(name, new)
 
     def left(self, name: str | None = "delta") -> bytes:
         """What is still held back when nothing more comes.
@@ -323,7 +356,7 @@ class ChatGPTEvents:
         elif op == "append" and isinstance(value, str):
             if text and (key in self._raw or message.seen):
                 self._raw[key] = self._raw.get(key, "") + value
-            value = self.ch.push(key, value, said=text)
+            value = self.ch.push(key, value, said=text, lock=message.spoken)
             self._open[channel] = path
             if text and value and not message.mark and (mark := self._mark(message)):
                 message.at = path
@@ -356,7 +389,10 @@ class ChatGPTEvents:
             It, with the values and the mark it has to carry.
         """
         path = key[1]
-        text = self.r.text(self._ready(key, text))
+        text = self._ready(key, text)
+        if self.r.said is not None:
+            text = self.r.said.whole(text)
+        text = self.ch.whole(key, text, lock=message.spoken)
         if text and not message.mark and self._mark(message):
             message.at = path
         return message.mark + text if message.at == path else text
@@ -466,8 +502,8 @@ class ChatGPTEvents:
         holder, name = where
         if said is not None:
             self._raw[key] = said
-            if not ends:
-                holder[name] = restore(self._ready(key, said), self.r.values)
+            ready = said if ends else self._ready(key, said)
+            holder[name] = self.ch.whole(key, ready, lock=message.spoken)
         text = holder[name]
         if text and message.spoken and message.at in ("", key[1]) and self._mark(message):
             message.at = key[1]
@@ -498,6 +534,13 @@ class _Due:
         return self._conversation or (self.events.conversation if self.events else "")
 
     @property
+    def elsewhere(self) -> bool:
+        """Whether the request's own answer had no message: it can only come on the WebSocket."""
+        return self.left or (
+            self.events is not None and not self.events.carried and not self.events._messages
+        )
+
+    @property
     def left(self) -> bool:
         """Whether the notice waits for the WebSocket alone."""
         return self.events is not None and self.events.handed and not self.events.carried
@@ -513,6 +556,7 @@ class _TurnRestore(Restore):
 
     def __init__(self, turns: Turns) -> None:
         super().__init__(turns.values)
+        self.lock = getattr(turns.values, "lock", False)
         self.turns = turns
         self.events: ChatGPTEvents | None = None
         self.conversation = ""
@@ -568,6 +612,8 @@ class Turns:
         self.values = values
         self.shown = shown
         self._due: list[_Due] = []
+        self._heard = -math.inf
+        self._unheard: float | None = None
         self._turns: OrderedDict[str, _Turn] = OrderedDict()
         self._lock = threading.Lock()  # requests are decided on another thread
 
@@ -607,12 +653,24 @@ class Turns:
             due = next((d for d in self._due if d.r is r), None)
             if due is None:
                 return
+            if not due.elsewhere:
+                self._unheard = None  # the page reads its answers here
+            elif self._heard < due.at - RECENT:
+                self._unheard = time.monotonic()
             stays = due.events is not None and (due.events.handed or due.events.carried)
             if stays and due.conversation:
                 return
             self._due.remove(due)
         if due.left:
             due.owed()  # nobody can tell which answer is its own
+
+    @property
+    def stale(self) -> bool:
+        """Whether the page gets its answers on a WebSocket that does not come through here.
+
+        It opened it before Evokai read the site, and keeps it until it is loaded again.
+        """
+        return self._unheard is not None and time.monotonic() - self._unheard >= QUIET
 
     def take(self, conversation: str) -> str:
         """The notice an answer on the WebSocket has to carry.
@@ -661,6 +719,7 @@ class Turns:
             The message to give the app.
         """
         del read_
+        self._heard, self._unheard = time.monotonic(), None
         try:
             message = json.loads(data)
         except (ValueError, UnicodeDecodeError):
@@ -821,7 +880,7 @@ class GuestLines:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values)
+        self.ch = Channels(r.values, lock=r.lock)
         self.mark = ""
         self.carried = False
         self.handed = False
@@ -877,7 +936,7 @@ class GuestLines:
     def _markdown(self, text: str, *, whole: bool) -> str:
         if whole:
             self.ch.flush("markdown")
-        text = self.ch.push("markdown", text)
+        text = self.ch.push("markdown", text, said=True)
         if text and (whole or not self.mark):
             self.mark = self.mark or self.r.take_notice()
             self.carried = bool(self.mark)

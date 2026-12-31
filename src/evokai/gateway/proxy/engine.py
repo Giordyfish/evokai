@@ -31,6 +31,7 @@ What it sets:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import tempfile
 import time
@@ -78,6 +79,24 @@ WS_LATE = "evokai_ws_late"
 STOPPED = "evokai_stopped"
 JOIN_SECONDS = 1.0
 """How long a message waits for the rest of a placeholder before it goes on as it is."""
+
+
+async def _leads_here(host: str) -> bool:
+    """Whether a name is this computer.
+
+    Returns:
+        True when one of its addresses is; False when it has none.
+    """
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(host, None)
+    except OSError:
+        return False
+    for row in found:
+        a = ipaddress.ip_address(str(row[4][0]).partition("%")[0])
+        a = getattr(a, "ipv4_mapped", None) or a
+        if a.is_loopback or a.is_unspecified:
+            return True
+    return False
 
 
 @dataclass
@@ -175,9 +194,11 @@ class EvokaiAddon:
         self.proxy = proxy
         self.overrides = overrides or {}
         self.inject: Callable[[http.HTTPFlow, bytes], None] | None = None
+        """Sends a message to the app on a WebSocket (set by the engine)."""
         self.hang_up: Callable[[http.HTTPFlow], None] | None = None
         """Closes the connection to a request's provider: the app sees its request fail."""
-        """Sends a message to the app on a WebSocket (set by the engine)."""
+        self.port: Callable[[], int] = int
+        """The port this proxy listens on (set by the engine, 0 before)."""
 
     # Connections
 
@@ -205,17 +226,26 @@ class EvokaiAddon:
         ``CONNECT`` to a host that is read cannot be turned into a tunnel by naming another host.
         """
         sni = data.client_hello.sni or ""
+        server = data.context.server.address
+        if not sni and self.proxy.lets_go and server is not None:
+            sni = str(server[0])  # a server called by its number has no name to ask for
         if not sni or self.proxy.connect(sni, 443) != "tunnel":
             return
-        server = data.context.server.address
         if server is not None and self.proxy.connect(str(server[0]), 443) != "tunnel":
             log.info("proxy_tunnel_mismatch")
             return
         data.ignore_connection = True
 
-    def server_connect(self, data: Any) -> None:
-        """Connect elsewhere for an overridden host (tests and the sizing run only)."""
-        if not self.overrides or data.server.address is None:
+    async def server_connect(self, data: Any) -> None:
+        """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""
+        if data.server.address is None:
+            return
+        if self.proxy.lets_go and data.server.address[1] == self.port():
+            # Any name may lead here: each turn would open another, until none is left.
+            if await _leads_here(str(data.server.address[0])):
+                data.server.error = "this is the proxy itself"
+                return
+        if not self.overrides:
             return
         target = self.overrides.get(str(data.server.address[0]).lower())
         if target is not None:
@@ -233,6 +263,11 @@ class EvokaiAddon:
             flow.response = _response(await self.proxy.check_page(_request(flow), tls=tls))
             return
         action = None if tls else self.proxy.note_site(host, str(flow.client_conn.peername[0]))
+        if not tls and self.proxy.lets_go and role == "tunnel":
+            # Both names: the one it connects to, and the one it says it wants.
+            if self.proxy.connect(r.host, 443) == "tunnel":
+                r.stream = True
+                return
         if role != "intercept" or not tls:
             flow.response = _refused(host, blocked=action == sites.BLOCK)
             return
@@ -694,6 +729,7 @@ class Engine:
 
         addon.inject = inject
         addon.hang_up = hang_up
+        addon.port = lambda: self.port
         master.addons.add(
             core.Core(),
             server,

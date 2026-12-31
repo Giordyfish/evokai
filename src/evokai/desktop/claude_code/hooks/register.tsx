@@ -1,7 +1,7 @@
 /**
  * What Evokai did to a message, shown where the person wrote it: each value it hid, reported or was
  * told to send is coloured in the message, with a line beneath, and the values it put back are
- * coloured in the answer. Only the drawing changes: what Claude Code stores and sends stays the same.
+ * coloured in the answer, with a lock. Only the drawing changes: what Claude Code stores and sends stays the same.
  *
  * Evokai Desktop writes this folder and names it in `CLAUDE_CODE_PLUGIN_DIRS`. The values come from
  * Evokai on this computer, which gets back the very text it is asked about: nothing leaves it.
@@ -64,18 +64,24 @@ const paragraphs = (text: string): string[] =>
     .map(part => part.replace(/^\n+|\s+$/g, ''))
     .filter(part => part)
 
+/** Code (between fences, indented, in a line), where links go, and tags. */
+const KEPT_AS_IS =
+  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(?:^|\n)(?: {4}|\t)[^\n]*|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|\]\([^)\n]*\)|<[^>\n]*>/g
+
 /** Values in the rest of an answer, as markdown code: outside the code it already has, where a mark would become part of it. */
-const inAnswer = (text: string, items: readonly Item[]): string =>
-  text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|\]\([^)\n]*\)|<[^>\n]*>)/)
-    .map((part, i) =>
-      i % 2
-        ? part
-        : pieces(part, items)
-            .map(p => (p.item && !p.text.includes('\n') ? '`' + p.text + '`' : p.text))
-            .join(''),
-    )
-    .join('')
+const inAnswer = (text: string, items: readonly Item[]): string => {
+  const drawn = (part: string) =>
+    pieces(part, items)
+      .map(p => (p.item && !p.text.includes('\n') ? `${ICON.hidden} \`${p.text}\`` : p.text))
+      .join('')
+  let out = ''
+  let at = 0
+  for (const kept of text.matchAll(KEPT_AS_IS)) {
+    out += drawn(text.slice(at, kept.index)) + kept[0]
+    at = kept.index + kept[0].length
+  }
+  return out + drawn(text.slice(at))
+}
 
 /** A message Claude Code draws by itself, a stopped secret by its ends. */
 const masked = (text: string, items: readonly Item[]): string =>
@@ -164,8 +170,9 @@ export const register: Register = on => {
               <Text>
                 {pieces(part, items).map(p =>
                   p.item ? (
-                    <Text color={VIOLET} underline>
-                      {p.text}
+                    <Text color={VIOLET}>
+                      {`${ICON.hidden} `}
+                      <Text underline>{p.text}</Text>
                     </Text>
                   ) : (
                     p.text

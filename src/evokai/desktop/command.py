@@ -7,6 +7,8 @@
 - ``evokai desktop check`` says what would reach the AI providers now, with invented data and no
   provider called. It exits with 1 when something is not protected; ``--json`` for a script.
 - ``evokai desktop restore`` puts the tools' settings back, with nothing running.
+- ``evokai desktop straight`` lets the sessions that are still open reach their providers without
+  Evokai (``evokai.desktop.straight``). Closing Evokai does it by itself.
 
 One instance per person: a lock on a file of the data folder, freed by the system if it dies.
 """
@@ -28,7 +30,7 @@ import webbrowser
 from pathlib import Path
 from typing import IO, Any
 
-from evokai.desktop import data, profile, system
+from evokai.desktop import data, profile, straight, system
 from evokai.desktop.window import Window, take_output
 from evokai.observability.logging import LogSettings
 from evokai.version import __version__
@@ -42,10 +44,10 @@ def add_parser(sub: Any) -> None:
     p.add_argument(
         "action",
         nargs="?",
-        choices=("open", "run", "link", "check", "restore"),
+        choices=("open", "run", "link", "check", "restore", "straight"),
         default="open",
         help="open (default), run without a browser, print a sign-in link, check what would reach "
-        "the AI providers, or restore the tools",
+        "the AI providers, restore the tools, or let the open sessions go straight to them",
     )
     p.add_argument("--json", action="store_true", help="the result of check as JSON")
     p.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
@@ -183,6 +185,25 @@ def restore(home: Path) -> list[str]:
     return done
 
 
+def _straight(home: Path) -> None:
+    """Let the sessions still open reach their providers with Evokai closed."""
+    known = profile.read(home)
+    port = known.get("port")
+    if not isinstance(port, int):
+        return  # it never ran here
+    upstreams = profile.settings(home, port)
+    tunnels = [p for k in ("chats_port", "blocked_port") if isinstance(p := known.get(k), int)]
+    straight.begin(
+        home,
+        port,
+        {
+            x: str(getattr(upstreams, f"gateway_{x}_url"))
+            for x in ("anthropic", "openai", "chatgpt", "google", "mistral")
+        },
+        tunnels,
+    )
+
+
 def _log_to_file(home: Path) -> LogSettings:
     """Logs in the data folder, a week of them: nobody reads the output of a window's service.
 
@@ -209,6 +230,17 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
         sys.stderr.write("Evokai Desktop is already running.\n")
         window.say("failed", reason="running")
         return 3
+    leaving = threading.Event()
+
+    def leave() -> None:
+        """Have somebody ready to take this port the moment it is free."""
+        if not leaving.is_set():
+            leaving.set()
+            try:
+                _straight(home)
+            except Exception:
+                logging.getLogger("evokai.desktop").exception("sessions_left_without_a_way")
+
     try:
         import uvicorn
 
@@ -216,8 +248,12 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
         from evokai.main import create_app
         from evokai.observability.logging import setup_logging
 
-        sock = profile.listen(home)
-        port = sock.getsockname()[1]
+        # Whoever stands in keeps the open sessions going until this service is about to answer.
+        port, sock = straight.at_work(home), None
+        if port is None:
+            straight.end(home)
+            sock = profile.listen(home)
+            port = sock.getsockname()[1]
         profile.write(home, port=port)
         settings = apply_state(profile.settings(home, port)).settings
         setup_logging(_log_to_file(home) if window.there else None)
@@ -261,13 +297,19 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
                 desktop.hear(message)
 
         def stop() -> None:
+            leave()
             server.should_exit = True
 
         if window.there:
             # Its own reader: the interpreter's, still waiting at exit, would stop the exit.
             window.listen(open(0, encoding="utf-8", closefd=False), hear, stop)
         threading.Thread(target=announce, daemon=True).start()
+        if sock is None:
+            straight.end(home)
+            sock = profile.bind(port)
         server.run(sockets=[sock])
+        if server.started:
+            leave()
         return 0 if server.started else 1
     except Exception as e:
         logging.getLogger("evokai.desktop").exception("not_started")
@@ -291,9 +333,13 @@ def run(args: argparse.Namespace) -> int:
     home.mkdir(parents=True, exist_ok=True)
     if sys.platform != "win32":
         home.chmod(0o700)
+    if args.action == "straight":
+        _straight(home)
+        return 0
     if args.action == "restore":
         from evokai.desktop.service import forget_certificate
 
+        straight.end(home)
         done = restore(home)
         forget_certificate(home)
         sys.stdout.write(f"restored: {', '.join(done) or 'nothing to restore'}\n")

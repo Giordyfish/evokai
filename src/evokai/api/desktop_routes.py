@@ -100,6 +100,19 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/chats/values")
+async def keep_values(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Keep on this computer what the chats hid, to show it again in older conversations.
+
+    Off takes away what was kept: it is known only while Evokai is open.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.keep_values(on=body.on)
+    return await desk.view()
+
+
 @router.put("/ais")
 async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
     """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).
@@ -161,6 +174,27 @@ async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
     """
     await desk.decide(body.when or ("stopped" if body.on else "never"))
     return await desk.view()
+
+
+class Asked(BaseModel):
+    """The window that asks: what is left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+    mascot: Literal["on", "still", "hidden"] | None = None
+    """The wizard moves, stands still, or is not there."""
+    waits: bool | None = None
+    """A question stays until it is answered."""
+
+
+@router.put("/decide/window")
+async def decide_window(body: Asked, desk: Desk) -> dict[str, Any]:
+    """Choose how the window that asks looks, and whether it waits for the person.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.window_of_questions(mascot=body.mascot, waits=body.waits)
+    return await desk.deciding()
 
 
 class Through(BaseModel):
@@ -233,6 +267,48 @@ async def choose_tool(tool: str, body: ToolChoice, desk: Desk) -> dict[str, Any]
     return await desk.view()
 
 
+class ToolChoices(BaseModel):
+    """What to do with some tools."""
+
+    model_config = ConfigDict(extra="forbid")
+    tools: dict[str, Choice] = Field(min_length=1, max_length=50)
+
+
+@router.put("/tools")
+async def choose_tools(body: ToolChoices, desk: Desk) -> dict[str, Any]:
+    """The same choice as ``PUT /tools/{tool}``, for several tools at once.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.choose_all(body.tools)
+    return await desk.view()
+
+
+@router.post("/tools/{tool}/fix")
+async def fix_tool(tool: str, desk: Desk) -> dict[str, Any]:
+    """Take out of a tool's settings what sends it to another address, after a copy.
+
+    A file of the administrator's asks for the computer's password.
+
+    Returns:
+        copy (where the old settings are), protection (the Protection page's data).
+    """
+    copy = await desk.fix(tool)
+    return {"copy": copy, "protection": await desk.view()}
+
+
+@router.post("/tools/claude/reopen")
+async def reopen_claude(desk: Desk) -> dict[str, Any]:
+    """Close Claude Desktop and open it again.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.reopen()
+    return await desk.view()
+
+
 class HideChoice(BaseModel):
     """What the tools' requests hide."""
 
@@ -241,8 +317,12 @@ class HideChoice(BaseModel):
     secrets: bool = True
     types: list[str] | None = Field(default=None, max_length=50)
     """The types the level looks for; null: the usual ones."""
+    allow: list[str] | None = Field(default=None, max_length=50)
+    """The usual identifiers (e-mail, phone, IBAN...) that go as they are; null: as it is now."""
     notice: Notice | None = None
     """How an answer says that something was hidden; null: as it is now."""
+    locks: Notice | None = None
+    """Whether a value put back in an answer gets a lock before it; null: as it is now."""
 
 
 @router.put("/hide")
@@ -252,7 +332,14 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
     Returns:
         The Protection page's data.
     """
-    await desk.hide(body.level, secrets=body.secrets, types=body.types, notice=body.notice)
+    await desk.hide(
+        body.level,
+        secrets=body.secrets,
+        types=body.types,
+        notice=body.notice,
+        allow=body.allow,
+        locks=body.locks,
+    )
     return await desk.view()
 
 

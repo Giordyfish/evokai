@@ -24,6 +24,7 @@ import { Loads } from './common'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
+import { YourAis } from './DesktopAis'
 import { DesktopSkills } from './DesktopSkills'
 import { toolName } from './GatewayRules'
 import { InheritRow } from './InheritRow'
@@ -84,10 +85,6 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
     const id = setInterval(look, waiting ? 2_000 : 15_000)
     return () => clearInterval(id)
   }, [waiting, busy])
-
-  const [byHand, setByHand] = useState(false)
-  const here = v.tools.filter((x) => x.state !== 'absent')
-  const away = v.tools.filter((x) => x.state === 'absent')
 
   const c = deciding(v.company)
   const connected = v.tools.filter((x) => x.state === 'connected' && x.choice === 'protect' && !c?.refuses?.[x.id])
@@ -160,21 +157,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
         </p>
       ) : null}
       <div class="grid">
-        <Panel title={t('dk.tools')} actions={active && !v.paused ? <Tag tone="ok" dot>{tn('dk.nProtected', active)}</Tag> : null}>
-          <ul class="dktools">
-            {here.map((x) => (
-              <ToolRow key={x.id} tool={x} bare={!hiding(x.id)} by={c?.name ?? null} refused={c?.refuses?.[x.id]} choices={mayPause ? CHOICES : NO_PASS} paused={v.paused} busy={busy === x.id} onChoice={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)} />
-            ))}
-          </ul>
-          {away.length ? <p class="hint">{t('dk.st.absent', { names: listed(away.map((x) => x.name)) })}</p> : null}
-          <p class="hint">{t('dk.toolsHint')}</p>
-          <button type="button" class="btn sm ghost dkmore" onClick={() => setByHand(true)}>
-            {t('dk.other')}
-          </button>
-          {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
-        </Panel>
-        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} company={c?.name ?? null} paused={v.paused} busy={busy} put={put} />
-        <OtherAis v={v} by={c?.name ?? null} put={put} />
+        <YourAis v={v} hiding={hiding} mayPause={mayPause} busy={busy} put={put} set={set} />
         {c ? (
           <>
             <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
@@ -250,213 +233,10 @@ function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
   )
 }
 
-function ChatsPanel({ chats, choices, by, company, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; company: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
-  const [asking, setAsking] = useState(false)
-  const turn = (on: boolean) => void put('/chats', { on }, 'chats')
-  return (
-    <Panel title={t('dk.chats')} actions={chats.running && !paused ? <Tag tone="ok" dot>{t('dk.chats.on')}</Tag> : null}>
-      <div class="dkswitch">
-        <Switch on={chats.on} disabled={busy === 'chats' || !!by} aria={t('dk.chats.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
-        <div>
-          <b>{t('dk.chats.switch')}</b>
-          <p class="hint">{by ? t('dk.co.chats', { company: by }) : t('dk.chats.hint')}</p>
-        </div>
-      </div>
-      {busy === 'chats' ? (
-        <p class="hint" role="status">
-          {t('dk.chats.working')}
-        </p>
-      ) : chats.problem ? (
-        <p class="callout warn" role="alert">
-          <span>
-            {t(`dk.chats.p.${chats.problem}`)}
-            {chats.problem === 'refused' && chats.detail ? <code class="dkwhy">{chats.detail}</code> : null}
-          </span>
-        </p>
-      ) : null}
-      {chats.on ? (
-        <>
-          <ul class="dktools">
-            {chats.tools.map((x) => (
-              <li key={x.id}>
-                <div>
-                  <b>{x.name}</b>
-                  {x.refused && company ? (
-                    <span class="dkline warn">{t('dk.co.no.tool', { company })}</span>
-                  ) : x.bypass && x.choice !== 'pass' && !paused ? (
-                    <>
-                      <span class={`dkline ${x.bypass.why === 'company' ? '' : 'warn'}`}>{t(`dk.chats.by.${x.bypass.why === 'company' ? 'there' : x.choice}`, { name: x.name })}</span>
-                      <span class="dkline">{t(`dk.chats.by.${x.bypass.why}`, { ...x.bypass, name: x.name })}</span>
-                    </>
-                  ) : (
-                    <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
-                  )}
-                </div>
-                <Seg
-                  options={choices}
-                  value={x.choice}
-                  disabled={busy === x.id}
-                  soft={paused}
-                  label={t('dk.choice', { name: x.name })}
-                  labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
-                  onChange={(choice) => void put(`/tools/${x.id}`, { choice }, x.id)}
-                />
-              </li>
-            ))}
-          </ul>
-          <p class="hint">{t('dk.chats.limits')}</p>
-        </>
-      ) : null}
-      {asking ? (
-        <Modal label={t('dk.chats.ask')} onClose={() => setAsking(false)} cls="dlg">
-          <h2>{t('dk.chats.ask')}</h2>
-          <p>{t('dk.chats.ask1')}</p>
-          <p>{t('dk.chats.ask2')}</p>
-          <p class="hint">{t('dk.chats.ask3')}</p>
-          <p class="hint">{t('dk.chats.ask4')}</p>
-          <div class="acts">
-            <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
-            <Btn
-              kind="pri"
-              onClick={() => {
-                setAsking(false)
-                turn(true)
-              }}
-            >
-              {t('dk.chats.go')}
-            </Btn>
-          </div>
-        </Modal>
-      ) : null}
-    </Panel>
-  )
-}
-
-/** The AI services this computer does not reach: the person's own choice, over their company's. */
-function OtherAis({ v, by, put }: { v: DesktopProtection; by: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
-  const a = v.ais
-  const above = by && a.company ? { name: by, choice: a.company, use: { read: [], spare: a.allowed } } : null
-  // What was just chosen shows at once, and nothing is disabled while it is saved: the keyboard stays where it is.
-  const [chosen, setChosen] = useState<AiBlocks | null>(null)
-  const send = useRef(put)
-  send.current = put
-  const [save] = useState(() => newestOnly<AiBlocks>((c) => send.current('/ais', c, 'ais'), () => setChosen(null)))
-  return (
-    <Panel title={t('dk.ais')} actions={a.running ? <Tag tone="ok" dot>{t('dk.ais.on')}</Tag> : null}>
-      <p class="hint">{by ? t('dk.ais.company', { company: by }) : t('dk.ais.sub')}</p>
-      {a.problem ? (
-        <p class="callout warn" role="alert">
-          <span>
-            {t(`dk.ais.p.${a.problem}`)}
-            {a.problem === 'refused' && a.detail ? <code class="dkwhy">{a.detail}</code> : null}
-          </span>
-        </p>
-      ) : null}
-      <AiServices
-        choice={chosen ?? a.choice}
-        onChange={(c) => {
-          setChosen(c)
-          void save(c)
-        }}
-        use={{ read: a.read, spare: PROVIDERS }}
-        spares="computer"
-        attempts={a.attempts}
-        above={above}
-      />
-    </Panel>
-  )
-}
-
-function toolLine(x: Tool, paused: boolean): { text: string; tone: Tone } {
-  if (x.problem) return { text: t('dk.st.problem', { why: x.problem }), tone: 'bad' }
-  if (x.state === 'other') return { text: t('dk.st.other', { file: x.file }), tone: 'warn' }
-  if (x.state === 'unreadable') return { text: t('dk.st.unreadable', { file: x.file }), tone: 'warn' }
-  if (x.state === 'login' || x.state === 'nokey') return { text: t(`dk.st.${x.state}.${x.id}` as TextKey), tone: x.state === 'login' ? 'warn' : '' }
-  if (paused) return { text: t('dk.st.paused'), tone: '' }
-  return { text: t(`dk.st.${x.choice}`), tone: x.choice === 'protect' ? 'ok' : '' }
-}
-
-function ToolRow({ tool, bare, by, refused, choices, paused, busy, onChoice }: { tool: Tool; bare: boolean; by: string | null; refused?: 'tool' | 'provider'; choices: readonly DesktopChoice[]; paused: boolean; busy: boolean; onChoice: (c: DesktopChoice) => void }) {
-  const usual = toolLine(tool, paused)
-  const protects = tool.state === 'connected' && tool.choice === 'protect' && !paused && !tool.problem
-  const line = !protects ? usual : refused && by ? { text: t(`dk.co.no.${refused}`, { company: by }), tone: 'warn' } : bare ? { text: t('dk.st.bare'), tone: 'warn' } : by ? { text: t('dk.co.st', { company: by }), tone: 'ok' } : usual
-  const fixed = tool.state !== 'connected' && tool.state !== 'disconnected'
-  const notes = tool.choice === 'protect' && !fixed && !paused ? (tool.notes ?? []).filter((n) => has(`dk.note.${n}`)) : []
-  return (
-    <li>
-      <div>
-        <b>{tool.name}</b>
-        <span class={`dkline ${line.tone}`}>{line.text}</span>
-        {notes.map((n) => (
-          <span key={n} class="dkline">
-            {t(`dk.note.${n}` as TextKey)}
-          </span>
-        ))}
-      </div>
-      {fixed ? null : (
-        <Seg
-          options={choices}
-          value={tool.choice}
-          disabled={busy}
-          soft={paused}
-          label={t('dk.choice', { name: tool.name })}
-          labels={{ protect: t('dk.choice.protect'), pass: t('dk.choice.pass'), block: t('dk.choice.block') }}
-          onChange={onChoice}
-        />
-      )}
-    </li>
-  )
-}
-
-/** The address, the key and the header for a tool Evokai does not connect by itself. */
-function OtherTools({ onClose }: { onClose: () => void }) {
-  const load = useLoad(() => consoleJson<DesktopDoors>('GET', `${PATH}/doors`), [])
-  const [keyed, setKeyed] = useState(false)
-  return (
-    <Modal label={t('dk.other.title')} onClose={onClose} cls="dlg gwrdlg">
-      <h2>{t('dk.other.title')}</h2>
-      <p>{t('dk.other.sub')}</p>
-      <Loads load={load} what={t('dk.other.title')}>
-        {(d) => (
-          <>
-            <Seg options={['header', 'address'] as const} value={keyed ? 'address' : 'header'} label={t('dk.other.how')} labels={{ header: t('dk.other.header'), address: t('dk.other.address') }} onChange={(x) => setKeyed(x === 'address')} />
-            <p class="hint" style="margin-top:10px">
-              {keyed ? t('dk.other.addressHint') : t('dk.other.headerHint')}
-            </p>
-            <ul class="dkdoors">
-              {DOORS.map((x) => (
-                <Copied key={x.provider} name={x.name} text={(keyed ? d.keyed : d.base) + x.path} secret={keyed ? d.key : undefined} />
-              ))}
-              {keyed ? null : <Copied name={t('dk.other.extra')} text={`x-evokai-key: ${d.key}`} secret={d.key} />}
-            </ul>
-            <p class="hint">{t('dk.other.limits')}</p>
-          </>
-        )}
-      </Loads>
-      <div class="acts">
-        <Btn onClick={onClose}>{t('common.close')}</Btn>
-      </div>
-    </Modal>
-  )
-}
-
-/** A line to copy; the key in it is not written on the screen. */
-function Copied({ name, text, secret }: { name: string; text: string; secret?: string }) {
-  return (
-    <li>
-      <b>{name}</b>
-      <code>{secret ? text.replace(secret, '••••••') : text}</code>
-      <Btn sm check label={t('dk.other.copy', { name })} onClick={async () => toast((await copy(text)) ? t('gw.copied') : t('common.copyByHand'), name, null)}>
-        {t('common.copy')}
-      </Btn>
-    </li>
-  )
-}
-
 function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
-  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice }
-  const save = (patch: Partial<typeof now>) => void put({ ...now, ...patch })
+  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice, locks: hide.locks }
+  const save = (patch: Partial<typeof now> & { allow?: string[] }) => void put({ ...now, ...patch })
   const m = hide.model
   const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
   const chosen = new Set(hide.types ?? hide.available.filter((x) => !x.optIn).map((x) => x.id))
@@ -464,6 +244,12 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
     const next = new Set(chosen)
     if (!next.delete(id)) next.add(id)
     save({ types: hide.available.map((x) => x.id).filter((x) => next.has(x)) })
+  }
+  const allow = new Set(hide.allow)
+  const letGo = (id: string) => {
+    const next = new Set(allow)
+    if (!next.delete(id)) next.add(id)
+    save({ allow: hide.basic.filter((x) => next.has(x)) })
   }
   const deep = hide.level === 'light' || hide.level === 'strong'
   return (
@@ -501,7 +287,7 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <p class="hint">{t('dk.secretsHint')}</p>
         </div>
       </div>
-      {deep ? (
+      {hide.level !== 'off' ? (
         <>
           <button type="button" class="btn sm ghost dkmore" aria-expanded={types} onClick={() => setTypes(!types)}>
             {t('dk.types')}
@@ -509,7 +295,13 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           </button>
           {types ? (
             <fieldset class="bare dktypes" disabled={busy} aria-label={t('dk.types')}>
-              {shown.map((x) => (
+              {hide.basic.map((id) => (
+                <label key={id}>
+                  <input type="checkbox" checked={!allow.has(id)} onChange={() => letGo(id)} />
+                  <span>{typeName(id)}</span>
+                </label>
+              ))}
+              {(deep ? shown : []).map((x) => (
                 <label key={x.id}>
                   <input type="checkbox" checked={chosen.has(x.id)} onChange={() => toggle(x.id)} />
                   <span>{typeName(x.id)}</span>
@@ -526,11 +318,21 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           <p class="hint">{rich('dk.noticeHint', { wand: <img class="dkwand" src="brand/wand.svg" alt="" /> })}</p>
         </div>
       </div>
+      {hide.notice === 'on' ? (
+        <div class="dkswitch">
+          <Switch on={hide.locks === 'on'} disabled={busy} aria={t('dk.locks')} onChange={(on) => save({ locks: on ? 'on' : 'off' })} />
+          <div>
+            <b>{t('dk.locks')}</b>
+            <p class="hint">{t('dk.locksHint')}</p>
+          </div>
+        </div>
+      ) : null}
     </Panel>
   )
 }
 
 const WHEN = ['never', 'stopped', 'hiding'] as const
+const MASCOT = ['on', 'still', 'hidden'] as const
 
 /** When Evokai asks what to do with a message, and what it does not ask about any more. */
 function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (when: DesktopProtection['decide']['when']) => void; set: (d: DesktopProtection['decide']) => void }) {
@@ -550,6 +352,26 @@ function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['dec
           <p class="hint">{t(d.window ? `dk.decide.${d.when}.hint` : 'dk.decide.noWindow')}</p>
         </>
       )}
+      {d.window && (by ? d.on : d.when !== 'never') ? (
+        <>
+          <div class="dkswitch">
+            <Switch on={!d.waits} aria={t('dk.window.timer')} onChange={(on) => send('/decide/window', { waits: !on })} />
+            <div>
+              <b>{t('dk.window.timer')}</b>
+              <p class="hint">{t(d.waits ? 'dk.window.timerOff' : 'dk.window.timerOn')}</p>
+            </div>
+          </div>
+          <h3 class="dksent">{t('dk.window.mascot')}</h3>
+          <Seg
+            options={MASCOT}
+            value={d.mascot}
+            label={t('dk.window.mascot')}
+            labels={{ on: t('dk.window.mascot.on'), still: t('dk.window.mascot.still'), hidden: t('dk.window.mascot.hidden') }}
+            onChange={(mascot) => send('/decide/window', { mascot })}
+          />
+          {d.mascot === 'on' ? <p class="hint">{t('dk.window.mascotHint')}</p> : null}
+        </>
+      ) : null}
       {known.map((k) =>
         k.rows.length ? (
           <div key={k.title}>

@@ -8,8 +8,8 @@ a company, listening on this computer only. What differs here:
   session is remembered.
 - **Values come back.** The chats keep a conversation on their servers, so a placeholder of an
   earlier message may return in a later answer, or when the conversation is opened again. The
-  values stay in memory while Evokai runs (``MAX_VALUES``), never on disk. After a restart, older
-  conversations show the placeholders.
+  values stay in memory while Evokai runs (``MAX_VALUES``), and in an encrypted file of this
+  computer unless the person turned that off (:mod:`evokai.desktop.kept`).
 - **Everything written is read**, whatever the page, so a new page of an app does not let data out.
   Only what concerns the account (an invitation, a payment) goes on as it is: a placeholder in an
   address would break it.
@@ -20,16 +20,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import functools
 import gzip
+import hashlib
 import json
 import logging
 import re
+import secrets
 import socket
 import sys
 import threading
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -37,9 +40,10 @@ from urllib.parse import urlsplit
 
 from evokai.db import models as m
 from evokai.desktop import profile
-from evokai.gateway import chat_formats, checks, force, masking, wire
+from evokai.desktop.kept import Kept
+from evokai.gateway import chat_formats, checks, force, masking, rules, typed, wire
 from evokai.gateway.ai_services import Blocks
-from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns
+from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -57,6 +61,7 @@ from evokai.gateway.proxy.adapters import (
 from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.engine import Engine
 from evokai.gateway.proxy.service import Decision, Pending, ProxyService, Stream, Who
+from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.gateway.service import GatewayPerson
 
 log = logging.getLogger("evokai.desktop")
@@ -84,6 +89,10 @@ HOSTS: dict[str, tuple[Host, ...]] = {
 }
 """Each chat tool's hosts. Not the ones that only name an account: there is one person here."""
 MAX_VALUES = 50_000
+MAX_SENT = 5000
+"""Texts sent with something hidden that are remembered, as they were sent."""
+MAX_UNSENT = 500
+"""Messages that did not go whose words are remembered."""
 _ADDRESS_BYTES = 100_000
 MESSAGE_SECONDS = 30
 """A message of a stream that nobody could check in this time ends its request."""
@@ -136,22 +145,100 @@ _CHECK = {
 }
 
 
-class Values(dict[str, str]):
-    """Placeholder to value, while Evokai runs (the oldest are forgotten first)."""
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
-    def __init__(self) -> None:
-        """Start with none."""
+
+class Values(dict[str, str]):
+    """Placeholder to value (the oldest are forgotten first)."""
+
+    def __init__(self, kept: Kept | None = None) -> None:
+        """Start with those of the last time.
+
+        Args:
+            kept: Where they stay when Evokai is closed; None keeps them in memory only.
+        """
         super().__init__()
-        self.kinds: dict[str, str] = {}
-        """Placeholder to kind, of those shown beneath the messages they were hidden in."""
+        self.kept = kept
+        self.lock = False
+        """Whether they get a lock in an answer (``marks.Locks``), as the last request had it."""
+        self.unsent: dict[str, str] = {}
+        """What the person wrote in the messages that did not go, with its data covered, by the
+        number of the request that went instead (``Texts.ref``)."""
+        self.mine: dict[str, None] = {}
+        """The texts sent with something hidden, to the apps whose format nobody publishes: their
+        digests."""
+        if kept is not None:
+            values, sent = kept.read()
+            self.update(values)
+            self.mine.update(dict.fromkeys(sent))
+            self._trim()
+            kept.rewrite(self, self.mine)
+
+    def _trim(self) -> None:
+        while len(self) > MAX_VALUES:
+            del self[next(iter(self))]
+        while len(self.mine) > MAX_SENT:
+            del self.mine[next(iter(self.mine))]
+
+    def __bool__(self) -> bool:
+        """Whether an answer may hold something to put back.
+
+        Returns:
+            True for a value, or for a message that did not go.
+        """
+        return bool(len(self) or self.unsent)
+
+    def own(self, text: str, *, escape: bool) -> str:
+        """What the person wrote in a message that did not go, as the page shows it.
+
+        Returns:
+            Their words, covered, in place of the request sent instead (else the text as it is).
+        """
+        return unasked(text, self.unsent.get, escape=escape)
+
+    def wrote(self, text: str) -> str | None:
+        """A message sent, when its conversation is opened again: what is hidden stays covered.
+
+        Never asked about an answer, where the AI may repeat the same words.
+
+        Returns:
+            It; None for any other text.
+        """
+        return masking.covered(text) if _digest(text) in self.mine else None
+
+    def sent(self, texts: Iterable[str]) -> None:
+        """Remember texts that went with something hidden, to know them when they come back."""
+        digests = dict.fromkeys(_digest(t) for t in texts if masking.TOKEN.search(t))
+        new = [d for d in digests if d not in self.mine]
+        for digest in digests:
+            self.mine.pop(digest, None)
+            self.mine[digest] = None
+        self._trim()
+        if self.kept is not None and new:
+            self.kept.add({}, new)
+
+    def not_sent(self, text: str) -> str:
+        """Keep a message that does not go.
+
+        Returns:
+            Its number.
+        """
+        ref = secrets.token_hex(4)
+        self.unsent[ref] = text
+        while len(self.unsent) > MAX_UNSENT:
+            del self.unsent[next(iter(self.unsent))]
+        return ref
 
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
-        for token, value in values.items():
+        new = {t: v for t, v in values.items() if self.get(t) != v}
+        for token, value in list(values.items()):
             self.pop(token, None)
             self[token] = value
-        while len(self) > MAX_VALUES:
-            del self[next(iter(self))]
+        self._trim()
+        if self.kept is not None and new:
+            self.kept.add(new)
 
     def hide(self, text: str) -> str:
         """A text with every value already known replaced by its placeholder.
@@ -170,27 +257,30 @@ class Values(dict[str, str]):
 class OnePerson(ProxyService):
     """The proxy's decisions for the one person of this computer."""
 
-    def __init__(self, svc: Any, person: GatewayPerson) -> None:
+    def __init__(self, svc: Any, person: GatewayPerson, kept: Kept | None = None) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
         self.home = asyncio.get_running_loop()
         self.person = person
-        self.values = Values()
+        self.values = Values(kept)
         self.turns = Turns(self.values, self._shown)
         """The answers ChatGPT sends on its WebSocket."""
+        self.reload: Callable[[], None] = lambda: None
+        """Told once that ChatGPT's page has to be loaded again."""
+        self._told_reload = False
         self._unread_sockets: set[str] = set()
-        self.passed: tuple[Host, ...] = ()
-        """The hosts of the tools let through: tunnelled unread."""
+        self.blocks = Blocks()
+        """The AI services nobody may reach from this computer."""
+        self.lets_go = False
+        """Nothing goes on before ``serve`` says what is read and what is blocked: a connection let
+        through meanwhile would stay unread as long as it lives."""
 
-    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> None:
-        """Read these hosts and let the other tools' through, but those a company blocks."""
+    def serve(self, hosts: tuple[Host, ...], blocks: Blocks) -> None:
+        """Read these hosts, refuse the services blocked here and let everything else through."""
+        # The engine asks from its own thread: what lets a host go is set last.
+        self.blocks = blocks
         self.hosts = hosts
-        self.passed = tuple(
-            h
-            for tool in HOSTS.values()
-            for h in tool
-            if h not in hosts and refused.match(h.name) is None
-        )
+        self.lets_go = True
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -198,14 +288,19 @@ class OnePerson(ProxyService):
         """Nothing to read again: the choices are given to ``serve``."""
 
     def connect(self, host: str, port: int) -> str | None:
-        """As a company's proxy, but the hosts of a tool let through are tunnelled.
+        """What is not read goes on unopened, but the services blocked here.
+
+        The PAC file sends here only the hosts that are read. A program that takes one proxy for
+        all it does (the Claude Code inside Claude Desktop) sends the rest too: connectors,
+        packages, the person's own servers, on any port.
 
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
         """
-        if port == 443 and any(h.matches(host.lower().rstrip(".")) for h in self.passed):
-            return "tunnel"
-        return super().connect(host, port)
+        role = super().connect(host, port)
+        if role is not None or not self.lets_go:
+            return role
+        return "tunnel" if self.blocks.match(host) is None else None
 
     @staticmethod
     def learns(method: str, host: str, path: str) -> str | None:
@@ -317,6 +412,16 @@ class OnePerson(ProxyService):
         super().unsaid(pending, transform, content_type, outcome)
         if pending.restore is not None:
             self.turns.ended(pending.restore[1])
+            with contextlib.suppress(RuntimeError):  # the service is stopping
+                self.home.call_soon_threadsafe(self.home.call_later, QUIET + 1, self._stale)
+
+    def _stale(self) -> None:
+        if not self.turns.stale:
+            self._told_reload = False
+        elif not self._told_reload:
+            self._told_reload = True
+            log.warning("chatgpt_page_opened_before")
+            self.reload()
 
     def joiner(self, adapter: FrameAdapter) -> Any:
         """What puts the values back in the server's messages.
@@ -398,8 +503,8 @@ class OnePerson(ProxyService):
         if pending.restore is not None:
             restore = pending.restore[1]
             self.values.remember(restore.values)
-            self.values.kinds |= restore.kinds
             restore.values = self.values
+            self.values.lock = restore.lock
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
@@ -407,6 +512,71 @@ class OnePerson(ProxyService):
             # Nothing hidden now, but the answer may repeat what an earlier message hid.
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
+
+    async def _masked(
+        self, kind: str, found: Any, checked: checks.Checked
+    ) -> masking.Masked | None:
+        """The same, remembering what goes to an app that does not say which texts are whose.
+
+        Returns:
+            The masked request, or None when nothing is masked.
+        """
+        masked = await super()._masked(kind, found, checked)
+        # In an editor the same words may come back in the code.
+        chat = checked.tool in typed.CHATS
+        if masked is not None and masked.values and kind == wire.ANY and chat:
+            self.values.sent(found.data["texts"])
+        return masked
+
+    async def _covered(self, found: Inspection, checked: checks.Checked) -> str | None:
+        """What the person wrote in a message that does not go, with its data covered.
+
+        Returns:
+            It, or None when it could not be read.
+        """
+        text = _written(found)
+        plan = checked.mask
+        if plan is None and (gw := await self.gws.gateway(self.person.application_id)) is not None:
+            policy = rules.policy(self.svc.guard, gw, self.person, checked.tool)
+            key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, self.person.key_id))
+            known = self.svc.guard.known_secrets
+            plan = checks.find_plan(policy, key=key, known=known, own=self.person.own())
+        if plan is not None:
+            detector = self.svc.guard.detector
+            text, masked = await masking.mask_text(text, plan, checked.level, detector)
+            if masked.unchecked:
+                return None
+            self.values.remember(masked.values)
+        return masking.covered(self.values.hide(text))
+
+    async def refuse(
+        self,
+        adapter: Adapter,
+        req: Request,
+        found: Inspection,
+        said: Texts,
+        refusal: str,
+        checked: checks.Checked,
+    ) -> tuple[Verdict, tuple[str, masking.Restore] | None]:
+        """In a chat the page goes on showing what the person wrote, with its data covered.
+
+        The site has the request that went instead, and its page draws the message from there.
+
+        Returns:
+            What goes instead, and what puts the person's words back in its answer.
+        """
+        kind = self.masks(adapter, req)
+        if kind not in CHAT_FORMATS or kind == wire.ANY:
+            return await super().refuse(adapter, req, found, said, refusal, checked)
+        numbered = copy.copy(said)
+        if (wrote := await self._covered(found, checked)) is not None:
+            numbered.ref = self.values.not_sent(wrote)
+        verdict, _ = await super().refuse(adapter, req, found, numbered, refusal, checked)
+        if not isinstance(verdict, Rewrite):
+            return verdict, None
+        restore = masking.Restore({})
+        restore.lock = self.values.lock
+        return Rewrite(verdict.body, {"accept-encoding": "identity"}), (kind, restore)
 
     def messages(self, head: Request, who: Who) -> Callable[[bytes], bytes | None]:
         """The messages of a stream, masked one by one.
@@ -460,7 +630,7 @@ class OnePerson(ProxyService):
         return None if new == req.body else Rewrite(new)
 
     def rereads(self, method: str, host: str, path: str) -> bool:
-        """Conversations opened again, while some value is known.
+        """Conversations opened again; elsewhere, while some value is known.
 
         Returns:
             True for them.
@@ -468,8 +638,9 @@ class OnePerson(ProxyService):
         del method
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return True
-        return bool(self.values) and (
-            conversation(host, path) or catalogue.provider_of(host) in catalogue.GENERIC
+        # A message that did not go is told from its words, also after Evokai was started again.
+        return conversation(host, path) or (
+            bool(self.values) and catalogue.provider_of(host) in catalogue.GENERIC
         )
 
     def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:
@@ -484,16 +655,35 @@ class OnePerson(ProxyService):
         resumed = host == openai.CHATGPT and openai.RESUME.match(path)
         if resumed and "event-stream" in content_type and enc in ("", "identity", "gzip"):
             return self.turns.resumed(enc)
-        if "json" not in content_type.lower() and wire.Answer.reads(content_type, encoding):
-            return wire.Answer(self.values, content_type, encoding)
+        # Text by text, where nobody says which ones the person wrote (``Values.wrote``).
+        each = "json" not in content_type.lower() or (
+            catalogue.provider_of(host) in catalogue.GENERIC
+        )
+        if each and wire.Answer.reads(content_type, encoding):
+            return wire.Answer(self.values, content_type, encoding, own=self.values.wrote)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
         return chat_formats.Reread(
             self.values,
             "" if enc == "identity" else enc,
-            self.values.kinds,
-            profile.language(),
+            lock=self.values.lock,
         )
+
+
+def _written(found: Inspection) -> str:
+    """What the person wrote in the message of a chat, without its files.
+
+    Returns:
+        The text.
+    """
+    data = found.data if isinstance(found.data, dict) else {}
+    if isinstance(data.get("prompt"), str):
+        return data["prompt"]
+    try:
+        parts = data["messages"][-1]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        return found.text
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 def _conversation_of(req: Request) -> str:
@@ -603,18 +793,38 @@ class Chats:
     service's loop, where the database is (``OnePerson``).
     """
 
-    def __init__(self, svc: Any) -> None:
-        """Nothing runs yet."""
+    def __init__(
+        self, svc: Any, reload: Callable[[], None] = lambda: None, kept: Kept | None = None
+    ) -> None:
+        """Nothing runs yet.
+
+        Args:
+            svc: The service.
+            reload: ``OnePerson.reload``.
+            kept: Where the values stay when Evokai is closed.
+        """
         self.svc = svc
+        self.kept = kept
+        self.reload = reload
         self.proxy: OnePerson | None = None
         self.engine: Engine | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @property
+    def stale(self) -> bool:
+        """Whether ChatGPT's page has to be loaded again (``Turns.stale``)."""
+        return self.running and self.proxy is not None and self.proxy.turns.stale
+
+    @property
     def running(self) -> bool:
         """Whether it is listening."""
         return self._thread is not None and self._thread.is_alive() and self.engine is not None
+
+    @property
+    def reading(self) -> bool:
+        """Whether it opens what a chat sends: in a pause everything passes unopened."""
+        return self.running and self.proxy is not None and bool(self.proxy.hosts)
 
     async def start(
         self, authority: ca.Authority, gw: m.Application, key_id: str, label: str, port: int
@@ -630,7 +840,8 @@ class Chats:
         if self.running and self.engine is not None:
             return self.engine.port
         person = GatewayPerson(application_id=gw.id, key_id=key_id, label=label, email=None)
-        self.proxy = OnePerson(self.svc, person)
+        self.proxy = OnePerson(self.svc, person, self.kept)
+        self.proxy.reload = self.reload
         problem = ""
         for candidate in dict.fromkeys((free_port(port), 0)):
             engine = Engine(self.proxy, authority, host=profile.HOST, port=candidate, exits=False)
@@ -689,15 +900,15 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> str:
-        """Read these hosts and let the other tools' through, but those a company blocks.
+    def serve(self, hosts: tuple[Host, ...], blocks: Blocks) -> str:
+        """Read these hosts, refuse the services blocked here and let everything else through.
 
         Returns:
             The address the hosts go to, for the PAC file.
         """
         if self.proxy is None or self.engine is None:
             return ""
-        self.proxy.serve(hosts, refused)
+        self.proxy.serve(hosts, blocks)
         return f"{profile.HOST}:{self.engine.port}"
 
 

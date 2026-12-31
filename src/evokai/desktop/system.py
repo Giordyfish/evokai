@@ -15,12 +15,17 @@ removed. A proxy that was already set (a company's, a VPN's) is never replaced.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] (fixed commands, no shell)
 import sys
 from pathlib import Path
 from typing import Any
+
+from evokai.desktop.tools import ClaudeCode, ToolError
+
+log = logging.getLogger("evokai.desktop")
 
 NAME = "Evokai Desktop"
 PATH_MARK = "/v1/desktop/proxy.pac"
@@ -454,13 +459,28 @@ class NssStores:
             _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
             _must("certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", NAME, "-i", str(root))
         EditorsEnv().add(root)
+        try:
+            if not ClaudeCode().trust(root, _backups(root)):
+                log.info("claude_code_certificate_not_named")
+        except (ToolError, OSError) as e:
+            log.warning("claude_code_certificate_not_named", extra={"error": str(e)[:200]})
 
     def remove(self, root: Path) -> None:
         """Trust it no more."""
-        del root
         EditorsEnv().remove()
+        with contextlib.suppress(ToolError, OSError):
+            ClaudeCode().distrust(root, _backups(root))
         for store in self.stores():
             _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
+
+
+def _backups(root: Path) -> Path:
+    """Where the program keeps the settings it changed, next to the certificate's folder.
+
+    Returns:
+        The folder.
+    """
+    return root.parent.parent / "backups"
 
 
 class Keychain:

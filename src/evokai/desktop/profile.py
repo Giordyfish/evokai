@@ -159,16 +159,29 @@ def listen(home: Path) -> socket.socket:
     """
     last = read(home).get("port")
     for port in [p for p in (last, PORT) if isinstance(p, int) and 0 < p < 65536] + [0]:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if sys.platform != "win32":  # there it would let two programs share the port
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind((HOST, port))
-        except OSError:
-            s.close()
-            continue
-        return s
+        with contextlib.suppress(OSError):
+            return bind(port)
     raise OSError("no free port on this computer")
+
+
+def bind(port: int) -> socket.socket:
+    """Take one port of this computer (0: any free one).
+
+    Returns:
+        The bound socket (loopback only).
+
+    Raises:
+        OSError: Something else holds it.
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform != "win32":  # there it would let two programs share the port
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind((HOST, port))
+    except OSError:
+        s.close()
+        raise
+    return s
 
 
 def settings(home: Path, port: int) -> Settings:

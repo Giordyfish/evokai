@@ -342,9 +342,11 @@ class _Texts:
         """
         if isinstance(value, dict):
             kind = None if free else value.get("type")
+            if not isinstance(kind, str):
+                kind = None
             if kind in SIGNED:
                 return
-            if isinstance(kind, str) and kind not in ("base64", "url", "text", "content", "file"):
+            if kind is not None and kind not in ("base64", "url", "text", "content", "file"):
                 where = kind
             if kind in _UNREAD:
                 self.unread[where] += 1
@@ -476,6 +478,23 @@ def strip_notice(text: str) -> str:
     return marks.strip(text)
 
 
+def _unlock(message: dict[str, Any]) -> bool:
+    """Take the locks out of a message the model wrote, in place.
+
+    Returns:
+        Whether there was one.
+    """
+    content = message.get("content")
+    if isinstance(content, str):
+        message["content"] = new = marks.unlocked(content)
+        return new != content
+    found = False
+    for p in content if isinstance(content, list) else []:
+        if isinstance(p, dict) and isinstance(p.get("text"), str) and marks.LOCK in p["text"]:
+            p["text"], found = marks.unlocked(p["text"]), True
+    return found
+
+
 def _strip_anthropic(message: dict[str, Any]) -> bool:
     content = message.get("content")
     if isinstance(content, str):
@@ -514,11 +533,12 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         found.add(body, "system")
     else:
         found.walk(system)
-    for m in body.get("messages") or []:
+    rows = body.get("messages")
+    for m in rows if isinstance(rows, list) else ():
         if not isinstance(m, dict):
             continue
         if m.get("role") == "assistant":
-            stripped = _strip_anthropic(m) or stripped
+            stripped = any([_unlock(m), _strip_anthropic(m), stripped])
         for b in m["content"] if isinstance(m.get("content"), list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 stripped = _strip_anthropic(b) or stripped  # a subagent's answer
@@ -566,7 +586,7 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         if not isinstance(it, dict):
             continue
         if it.get("type") in (None, "message") and it.get("role") == "assistant":
-            stripped = _strip_responses(it) or stripped
+            stripped = any([_unlock(it), _strip_responses(it), stripped])
         if it.get("type") == "function_call_output" and isinstance(it.get("output"), str):
             new = strip_notice(it["output"])
             if new and new != it["output"]:
@@ -711,6 +731,9 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
     Returns:
         The text (unknown placeholders stay as they are).
     """
+    own = getattr(values, "own", None)
+    if own is not None:
+        text = own(text, escape=escape)
     if "[" not in text or not values:
         return text
 
@@ -721,6 +744,39 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
         return json.dumps(value, ensure_ascii=False)[1:-1] if escape else value
 
     return TOKEN.sub(sub, text)
+
+
+def covered(text: str) -> str:
+    """A message of the person as the site has it (``marks.covered``).
+
+    Returns:
+        The message (unchanged when nothing is hidden in it).
+    """
+    return marks.covered(text, dict.fromkeys(TOKEN.findall(text)))
+
+
+def restore_said(text: str, values: dict[str, str], locks: marks.Locks) -> str:
+    """:func:`restore` for what a person reads: a lock before each value, where it can be.
+
+    Args:
+        text: The next piece of the text.
+        values: Placeholder to value.
+        locks: What came before it.
+
+    Returns:
+        The text.
+    """
+    out, at = [], 0
+    for m in TOKEN.finditer(text):
+        value = values.get(m.group(0))
+        if value is None:
+            continue
+        locks.see(text[at : m.start()])
+        out += [text[at : m.start()], locks.before(), value]
+        locks.see("\u2060")  # a value was here: the text did not begin with a bracket
+        at = m.end()
+    locks.see(text[at:])
+    return "".join([*out, text[at:]])
 
 
 def restore_any(value: Any, values: dict[str, str], key: str = "") -> Any:
@@ -763,19 +819,32 @@ def held(buffer: str) -> int:
 class Channels:
     """Streamed texts (one per content block, tool call...), each holding an open placeholder."""
 
-    def __init__(self, values: dict[str, str], said: Any = None) -> None:
+    def __init__(self, values: dict[str, str], said: Any = None, *, lock: bool = False) -> None:
         """Start with a request's placeholders.
 
         Args:
             values: Placeholder to value.
             said: What the policy takes out of the answer's text (``actions.Said``), if anything.
+            lock: Whether the values a person reads get a lock (``marks.Locks``).
         """
         self.values = values
         self.said = said
+        self.lock = lock
+        self._locks: dict[Any, marks.Locks] = {}
         self._held: dict[Any, str] = {}
 
-    def push(self, key: Any, text: str, *, escape: bool = False, said: bool = False) -> str:
+    def push(
+        self,
+        key: Any,
+        text: str,
+        *,
+        escape: bool = False,
+        said: bool = False,
+        lock: bool = True,
+    ) -> str:
         """Take a delta of one text (``said``: the person reads it, it is not an action's).
+
+        ``lock`` is False for one that may be an action's all the same.
 
         Returns:
             What can go out now, with the values back.
@@ -786,7 +855,22 @@ class Channels:
         cut = held(buf)
         if cut < len(buf):
             self._held[key] = buf[cut:]
+        if said and lock and self.lock:
+            locks = self._locks.setdefault(key, marks.Locks())
+            return restore_said(buf[:cut], self.values, locks)
         return restore(buf[:cut], self.values, escape=escape)
+
+    def whole(self, key: Any, text: str, *, lock: bool = True) -> str:
+        """A text given from its start; what is pushed after it goes on from there.
+
+        Returns:
+            It, with the values back.
+        """
+        self._locks.pop(key, None)
+        if not (lock and self.lock):
+            return restore(text, self.values)
+        self._locks[key] = locks = marks.Locks()
+        return restore_said(text, self.values, locks)
 
     def flush(self, key: Any, *, escape: bool = False) -> str:
         """The end of one text: what was held back.
@@ -795,7 +879,10 @@ class Channels:
             The rest, with the values back.
         """
         rest = self.said.flush(key) if self.said is not None else ""
-        return restore(self._held.pop(key, "") + rest, self.values, escape=escape)
+        rest = self._held.pop(key, "") + rest
+        if (locks := self._locks.pop(key, None)) is not None:
+            return restore_said(rest, self.values, locks)
+        return restore(rest, self.values, escape=escape)
 
 
 def _event_end(buf: bytes) -> tuple[int, int] | None:
@@ -842,7 +929,6 @@ class Restore:
         notice: str | None = None,
         owe: Callable[[str], None] | None = None,
         watch: Watch | None = None,
-        kinds: dict[str, str] | None = None,
     ) -> None:
         """Hold a request's placeholders.
 
@@ -851,13 +937,13 @@ class Restore:
             notice: The notice line to put before the answer's text, if any.
             owe: Called with the notice when the answer had no text to carry it.
             watch: The agents' controls on the answer, if any is on.
-            kinds: Placeholder to kind, for the marks of a conversation opened again.
         """
         self.values = values
-        self.kinds = kinds or {}
         self.notice = notice
         self.owe = owe
         self.notice_used = False
+        self.lock = False
+        """Whether a lock goes before each value a person reads (``marks.Locks``)."""
         self.watch = watch
         if watch is not None:
             watch.values = values
@@ -880,6 +966,16 @@ class Restore:
         """
         if self.said is not None:
             text = self.said.whole(text, record=record)
+        return self.back(text)
+
+    def back(self, text: str) -> str:
+        """A whole text of the answer a person reads, with the values back.
+
+        Returns:
+            The text.
+        """
+        if self.lock:
+            return restore_said(text, self.values, marks.Locks())
         return restore(text, self.values)
 
     def take_notice(self) -> str:
@@ -909,7 +1005,7 @@ class AnthropicEvents:
     def __init__(self, restore: Restore) -> None:
         """Start an answer."""
         self.r = restore
-        self.ch = Channels(restore.values, restore.said)
+        self.ch = Channels(restore.values, restore.said, lock=restore.lock)
         self.kinds: dict[int, str] = {}
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
@@ -927,7 +1023,7 @@ class AnthropicEvents:
             block = payload["content_block"]
             self.kinds[idx] = str(block.get("type") or "")
             if block.get("type") == "text" and block.get("text"):
-                block["text"] = self.r.take_notice() + restore(block["text"], self.r.values)
+                block["text"] = self.r.take_notice() + self.ch.whole(idx, block["text"])
                 return _sse(name, payload)
             return raw
         if kind == "content_block_delta" and isinstance(payload.get("delta"), dict):
@@ -1025,7 +1121,7 @@ class ResponsesEvents:
                 ``done`` only.
         """
         self.r = restore
-        self.ch = Channels(restore.values, restore.said)
+        self.ch = Channels(restore.values, restore.said, lock=restore.lock)
         self.extra = extra_events
         self.carrier: tuple[Any, Any] | None = None
         """The (item id, content index) whose text begins with the notice."""
@@ -1104,16 +1200,17 @@ class ResponsesEvents:
         )
 
     def _said(self, item: dict[str, Any]) -> dict[str, Any]:
-        """A message without what the policy takes out of its text.
+        """A message's texts, without what the policy takes out and with their values and locks.
 
         Returns:
             The item.
         """
         content = item.get("content")
-        if self.r.said is None or item.get("type") != "message" or not isinstance(content, list):
+        plain = self.r.said is None and not self.r.lock
+        if plain or item.get("type") != "message" or not isinstance(content, list):
             return item
         parts = [
-            {**p, "text": self.r.said.whole(p["text"])}
+            {**p, "text": self.r.text(p["text"])}
             if isinstance(p, dict) and isinstance(p.get("text"), str)
             else p
             for p in content
@@ -1153,11 +1250,10 @@ def restore_response(data: Any, restore_: Restore) -> Any:
     """
     if not isinstance(data, dict) or not isinstance(data.get("output"), list):
         return data
-    if restore_.said is not None:
-        for item in data["output"]:
-            for part in (item.get("content") or []) if isinstance(item, dict) else []:
-                if isinstance(part, dict) and part.get("type") == "output_text":
-                    part["text"] = restore_.said.whole(str(part.get("text") or ""), record=True)
+    for item in data["output"]:
+        for part in (item.get("content") or []) if isinstance(item, dict) else []:
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                part["text"] = restore_.text(str(part.get("text") or ""), record=True)
     data = {**data, "output": restore_any(data["output"], restore_.values)}
     for item in data["output"]:
         if not isinstance(item, dict) or item.get("type") != "message":
@@ -1382,8 +1478,16 @@ class SocketRestore:
         self.events = ResponsesEvents(self.restore, extra_events=False)
         self.stage: ResponsesStage | None = None
 
-    def add(self, values: dict[str, str], notice: str | None, watch: Watch | None = None) -> None:
-        """A request of the connection was masked: its placeholders and its notice."""
+    def add(
+        self,
+        values: dict[str, str],
+        notice: str | None,
+        watch: Watch | None = None,
+        lock: bool | None = None,
+    ) -> None:
+        """A request of the connection was masked: its placeholders, its notice and its locks."""
+        if lock is not None:
+            self.restore.lock = self.events.ch.lock = lock
         before = self.restore.watch
         if watch is not None and before is not None and watch.goes_on:
             watch.before = before.before

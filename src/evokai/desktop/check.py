@@ -226,7 +226,7 @@ class Check:
         if not on:
             return out
         chats = desk.chats
-        if self.paused or chats is None or not chats.running:
+        if self.paused or chats is None or not chats.reading:
             out["problem"] = "paused" if self.paused else out["problem"] or "not_running"
             return out
         out["problem"] = await self._network() or await self._page(chats.engine.port)

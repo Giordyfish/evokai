@@ -87,7 +87,7 @@ class Picture:
         kept = {k: v for k, v in block.items() if k == "cache_control"}
         kind = block.get("type")
         new = {"text": NOTE}
-        if kind in _TYPES:
+        if isinstance(kind, str) and kind in _TYPES:
             new = {"type": "input_text" if kind == "input_image" else "text", "text": NOTE}
         block.clear()
         block.update(new | kept)
@@ -130,6 +130,8 @@ def _one(block: dict[str, Any], *, free: bool = False, bare: bool = False) -> Pi
         The picture; None for another block.
     """
     kind, source = block.get("type"), block.get("source")
+    if not isinstance(kind, str):
+        kind = ""  # a parameter named «type», in what a tool says of itself
     if kind == "image" and isinstance(source, dict) and source.get("type") == "base64":
 
         def anthropic(kind: str, data: str) -> None:

@@ -47,7 +47,10 @@ sessions already open: the tools read their settings when they start. From then 
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
 lets the tools talk to their providers directly for a while. **Quit** gives the tools their settings back exactly as they
-were, and so does removing the program. If Evokai stops by accident, it starts again by itself, and so does the page in
+were, and so does removing the program. The sessions that are open at that moment go on working, unprotected: they still
+call the address they read when they started, so a small process stays there and passes everything on to the provider,
+without reading, changing or recording it. It leaves when you open Evokai again (the same sessions are then protected
+again), when you remove the program, when the computer is turned off, or after a week without use. If Evokai stops by accident, it starts again by itself, and so does the page in
 its window. A window that cannot show its page says so, with *Try again* and *Open in the browser*.
 
 ### The tools
@@ -88,7 +91,7 @@ sent to the AI. It is written in the language you chose for these pages.
 
 | Where | In your message | In the answer |
 | --- | --- | --- |
-| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined |
+| Claude Code (2.1.287 or newer) | coloured in its place, with a line beneath that says what the AI read | the values put back are underlined, with a lock |
 | Codex and the other tools | as you wrote it | one line opens it |
 | Claude and ChatGPT | when you open the conversation again: 🔒 before each value, while Evokai still knows them | one line opens it |
 
@@ -188,27 +191,50 @@ says when it opens:
 Passwords and personal data are normally hidden, not stopped: with the default choice they open no window. When you
 change your mind, what you already chose still holds.
 
-- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send as it is* or *Cancel*. It
+- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send in clear* or *Cancel*. It
   covers passwords, personal data, requests Evokai cannot read, long texts and topics; a forbidden command or an address
   is never asked about.
 - **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
   blocked*. Then it is not asked again for ten minutes, however often the tool tries. In a company
   nobody is asked about a blocked tool.
-- **Before hiding**, only what you write counts: not files, notes a tool adds, tool results, earlier messages, titles or
-  token counts. It asks once per message, for all its data together, and never about [your words](#your-words). In Claude Code the message gets its mark once you
+- **Before hiding**, it asks about what you write, at every message, and about what the tool puts beside it (its memory
+  of you, a file you named) once in each conversation: the window lists that apart, and the conversation goes on as you
+  chose. Not about tool results, earlier messages, titles or token counts: what is found there goes hidden. It asks once per message, for all its data together, and never about [your words](#your-words). In Claude Code the message gets its mark once you
   have answered. A title the app asks for waits for your answer too: a message you cancel does not go that way.
 - **An agent that writes to another agent** is not you. Evokai can tell the two apart in Claude Code (while it shows
   Evokai's mark in the conversation), in Codex, and in the chats: Claude, ChatGPT, Gemini, Microsoft 365 Copilot, Le Chat
   and Grok. In every other tool, and in Claude Code with the mark off, it does not ask before hiding: the data goes
-  hidden. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
+  hidden. A Claude Code session opened before Evokai added its mark cannot ask either, nor can `claude -p`: *Protection*
+  says so when one is in use; close it and open it again. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
   wrote, so there the window can also name something the app added.
-- The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
-  answering.
-- *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is and
+- The window lists all the data, and each value has its own switch: click what the AI will read to send it in clear, or to
+  hide it again. *Send like this* sends the message with your choices.
+- The message waits for 55 seconds. The time stops as soon as you click or scroll in the window, and goes on after a
+  minute without you doing anything. With *Timer* off, on the *Protection* page, the window stays until you answer: an app
+  that waits too long may show an error of its own, but the message does not go without your answer. Closing the window is the
+  same as not answering.
+- *Wizard in the window*, on the same page, keeps the wizard animated, still, or out of the window.
+- **A message you cancel, or that a control stops, in a coding tool**: Claude Code, Codex, Gemini CLI, OpenCode and Vibe go
+  on showing it, and send the whole conversation every time. Evokai takes it out, so it neither goes nor is asked about
+  with the next ones (it may once, if the tool shortens a long conversation right there), nor does a file Claude Code read for it, unless your new message names a file too. It keeps a digest of the message, never its words. While Evokai is closed, or paused, the tool talks
+  to its provider by itself: what you cancelled goes with the rest. Start a new conversation if it must not.
+- **A message you cancel, or that a control stops, in ChatGPT and Claude**: the site receives a request that only makes it
+  repeat Evokai's notice, never your text, and the page shows what you wrote with its data covered. Evokai keeps those words
+  in memory while it is open; after that, the conversation says *Message not sent*.
+- **Your messages in a chat show what the service has**: `🔒 [EMAIL_1a2b3c4d]` in place of the value. In the answers the values
+  come back, also when you open the conversation again another day: *Remember the hidden data of older chats*, on the
+  *Protection* page, keeps them on this computer, in an encrypted file only you can read. Passwords, keys, payment cards
+  and the [words of your list](#your-words) are never written there, so after Evokai is closed those stay covered. Turned off, the file is deleted and the values are
+  known only while Evokai is open. Only ChatGPT tells its page at once what you wrote: in the others the page goes
+  on showing what you typed until it reads the conversation again.
+- *Remember the choice for this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.
-- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else
-  the tool adds is asked about again.
+- Without that box, the choice is about that message, with all the tool does to answer it: write the same value, a
+  topic or a long text again, and you are asked again. The conversation it is in goes on as you chose until six hours
+  without a message, or until Evokai is closed; no other conversation does. Gemini CLI, OpenCode and Vibe do not say which
+  conversation a request is of: there the choice also holds for ten minutes in the others of the same tool. Taking back a value you send as it is holds
+  at once, in the open conversations too.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
 - In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
@@ -264,7 +290,8 @@ What to know:
 - only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
   opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
   these apps are known to use, not with real accounts, plans, apps and versions;
-- the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
+- the file with the values that come back is encrypted with a key kept in the same folder: it protects a copy of the file
+  alone, not from a program that runs as you. Of the latest 50,000 values, the oldest go first;
 - ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
   reads both, and the page visitors without an account get. When the mark cannot be shown in an answer, it goes in the
   next answer of the same app, if you write there within fifteen minutes. An answer over the second connection may take
@@ -274,10 +301,9 @@ What to know:
   `egressProxyPacUrl` or `egressProxyUrl` (`/etc/claude-desktop/managed-settings.json` on Linux, a configuration profile on
   macOS, `SOFTWARE\Policies\Claude` in the registry on Windows). It then ignores the system's proxy and Evokai does not see
   its messages, while claude.ai in the browser is read as usual. *Protection* says so next to Claude and does not count it as
-  protected. Evokai never changes that setting: ask who manages the computer to remove it, then close the app completely and
-  open it again, because it keeps the proxy it was opened with. On Linux Evokai also notices an app still open since before the
-  setting was removed, if Evokai had seen it. When the setting points to your own company's Evokai, and this computer has
-  joined it, *Protection* says that instead;
+  protected, and *Fix* takes the setting out ([below](#when-an-app-goes-elsewhere)). The app keeps the proxy it was opened
+  with: *Close and reopen* appears on Linux while it is still open since before, if Evokai had seen the setting. When the
+  setting points to your own company's Evokai, and this computer has joined it, *Protection* says that instead;
 - Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
   signature protects: changed, it would be refused;
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
@@ -286,7 +312,11 @@ What to know:
   GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen;
 - the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
-- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Editors do not read the
+- a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
+  unread; only the AI sites you block are refused;
+- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Evokai also names its
+  certificate in Claude Code's settings (`NODE_EXTRA_CA_CERTS`, in `~/.claude/settings.json`), because the Claude Code
+  inside Claude Desktop does not read the browsers' certificates: open it again once. Editors do not read the
   browsers' certificates there, so Evokai names its own in the session's settings (`NODE_EXTRA_CA_CERTS`, in
   `~/.config/environment.d`): sign out and in again once. A value already set is left alone, and an editor is read only when
   it follows the system's proxy. Tried with VS Code 1.151: its own network and the extensions that use Node's `https` work;
@@ -296,9 +326,23 @@ What to know:
   `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
 - after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
 
-### Other AI sites
+### When an app goes elsewhere
 
-**Protection, Other AI sites** blocks the AI services this computer should not reach, in the browser and in the apps: all
+An old setting (another gateway, a proxy of an editor, an administrator's file) can send an AI past Evokai, however well it
+is set up. *Protection* then says so on that AI's row, does not count it as protected, and offers *Fix*:
+
+1. it shows the file, the setting and the address the app goes to, and does nothing until you agree;
+2. it keeps a copy of the file in `old-settings`, in Evokai's folder, and takes out that setting alone;
+3. it connects the app again and looks whether it now goes through Evokai: another file that sends it elsewhere is shown next. If the file would end up saying anything else, or
+   somebody changed it meanwhile, it is left as it was.
+
+A file of the administrator's needs the computer's password, asked by the system's own window (`pkexec`, Linux only: on
+Windows and macOS the page says what to remove by hand). On a computer a company manages, Evokai never touches these files:
+the page only says what it found. What was already open has to be closed and opened again.
+
+### The other AIs
+
+**Protection, All the other AIs** blocks the AI services this computer should not reach, in the browser and in the apps: all
 the others at once, those of companies based in one part of the world, those of one kind, or one by one, with exceptions.
 The list has almost 300 services, each with what it is for, the company and its country, which is where the company is
 based and not where it processes your data. A service added by a later version follows your choice.
@@ -310,10 +354,11 @@ blocked any more.
 What to know:
 
 - the tools and chats Evokai can protect (Claude, ChatGPT, Gemini and so on) are not among «the others», protected or not:
-  each has its own choice above, and *Block all the other AIs* leaves them open. Block their sites one by one, with their
+  each has its own row above, and *Blocked* leaves them open. Block their sites one by one, with their
   own switch in this list. On the addresses Evokai is reading, that tool's choice decides; the service's other addresses
   stay blocked;
-- a service you left open is an exception to the groups: its row says so, and lets you remove it;
+- *I choose* opens the list: search it, or pick a part of the world or a kind and block the whole group. Turning off one
+  service of a blocked group leaves that one open;
 - what programs are built on (model APIs, Hugging Face) is blocked only as *For developers* or one by one;
 - a blocked site shows the browser's own connection error, not a page of Evokai's. The Protection page counts the attempts
   of the last 7 days, by service; they stay on this computer, and *Delete the record* on the Activity page deletes them too;
@@ -375,7 +420,7 @@ provider**: the server receives counts and events, never a text. On the gateway'
 | Claude and ChatGPT chats | the person chooses, always protected, or never read |
 | Program version | each person decides (the default), the newest by itself, stay as they are, or a given version |
 
-Below it, *Blocked AI sites on the computers* chooses the [AI services](#other-ai-sites) those computers do not reach. The
+Below it, *Blocked AI sites on the computers* chooses the [AI services](#the-other-ais) those computers do not reach. The
 providers the gateway enables are not blocked by a group, the others are. It adds up with the person's own choice: they can
 block more, not less; protecting their chats does not open a site you block, and neither does a pause. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
 rest of the rules.

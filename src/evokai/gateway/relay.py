@@ -19,6 +19,8 @@ through a transform that puts the real values back in place of the placeholders,
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -460,6 +462,31 @@ def gemini_error(status: int, kind: str, message: str, **headers: str) -> JSONRe
         status_code=status,
         headers=headers or None,
     )
+
+
+CHATGPT = "chatgpt"
+"""The upstream of a Codex request made with a ChatGPT login (provider ``openai``)."""
+CHATGPT_CLAIM = "https://api.openai.com/auth"
+"""The claim a ChatGPT login's token carries (with ``chatgpt_account_id``)."""
+
+
+def openai_login(authorization: str) -> str | None:
+    """Which login a Codex request carries, from its ``Authorization`` header.
+
+    Returns:
+        ``chatgpt`` (a ChatGPT login's token), ``openai`` (an API key), or None.
+    """
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if token.startswith("sk-"):
+        return "openai"
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, binascii.Error):
+        return None
+    return CHATGPT if isinstance(claims, dict) and CHATGPT_CLAIM in claims else None
 
 
 def elapsed_ms(t0: float) -> int:
