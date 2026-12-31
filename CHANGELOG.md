@@ -14,7 +14,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
   (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
   the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
-  you ask. In the company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  you ask. What a company blocks on its people's computers stays blocked in a pause and with their chats protected. In the
+  company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
   certificate and a company can choose for its people's computers. See
   [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
 

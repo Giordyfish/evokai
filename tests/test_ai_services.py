@@ -14,8 +14,8 @@ from evokai.core.errors import BadRequest
 from evokai.gateway import ai_services
 from evokai.gateway.ai_services import AiBlocks, Blocks, blocked, catalogue
 from evokai.gateway.desktops import rules_for
+from evokai.gateway.proxy import ca, sites, status
 from evokai.gateway.proxy import catalogue as hosts
-from evokai.gateway.proxy import sites, status
 from evokai.gateway.proxy.catalogue import Host
 from evokai.identity.models import GatewayPerson
 from tests.conftest import Env
@@ -106,12 +106,42 @@ def test_a_choice_by_group_with_exceptions() -> None:
     assert "openai-api" in ids(services=["openai-api"])
 
 
-def test_what_is_read_is_never_blocked_and_what_is_in_use_only_by_name() -> None:
+def test_what_is_in_use_is_blocked_only_by_name() -> None:
     everything = AiBlocks(all=True, services=["chatgpt"])
     assert "chatgpt" in blocked(everything) and "claude" in blocked(everything)
     used = blocked(everything, spare=["openai", "anthropic"])
     assert "claude" not in used and "chatgpt" in used and "deepseek" in used
-    assert "chatgpt" not in blocked(everything, read=["openai"])
+    # Whose makers Evokai knows under another name: a tool in use keeps its own sites.
+    assert not {"devin", "gemini"} & blocked(everything, spare=["windsurf", "google"])
+    assert catalogue()["google-ai-studio"].provider == "google"
+
+
+def test_sites_other_people_publish_are_not_an_ai() -> None:
+    everything = Blocks(catalogue())
+    for hosting in (
+        "my-shop.lovable.app",
+        "someone-demo.hf.space",
+        "a.chatgpt.site",
+        "claude.site",
+        "a.coze.site",
+        "a.appmiaoda.com",
+        "a.workbuddy.host",
+    ):
+        assert everything.match(hosting) is None, hosting
+    for builder in ("lovable.dev", "huggingface.co", "www.coze.com", "miaoda.cn", "workbuddy.ai"):
+        assert everything.match(builder) is not None, builder
+
+
+def test_companies_are_where_their_own_pages_say() -> None:
+    said = {
+        "seaart": "SG",
+        "notta": "SG",
+        "invideo": "SG",
+        "janitor-ai": "US",
+        "nvidia-nim": "US",
+        "cohere": "CA",
+    }
+    assert {i: catalogue()[i].country for i in said} == said
 
 
 def test_a_service_added_later_follows_the_choice(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -294,6 +324,56 @@ async def test_a_blocked_provider_stays_blocked_when_no_gateway_enables_it(gate:
     await client.patch(path, json={"providers": ["anthropic"]}, headers=OP)
     await p.refresh()
     assert p.note_site("chatgpt.com", "") == "block"
+
+
+async def test_a_block_by_name_reaches_the_hosts_nobody_reads(gate: Gate) -> None:
+    """A gateway that enables the provider opens only what is read there."""
+    client, p = gate.env.client, gate.proxy
+    [gw] = (await client.get("/agent/v1/admin/gateways", headers=OP)).json()["items"]
+    path = f"/agent/v1/admin/gateways/{gw['id']}"
+    await client.patch(path, json={"providers": ["openai", "mistral", "xai"]}, headers=OP)
+    named = ["openai-api", "mistral-api", "xai-api"]
+    r = await client.put(f"{PROXY}/settings", json={"block_ais": {"services": named}}, headers=OP)
+    assert r.status_code == 200, r.text
+    pac = (await client.get("/agent/proxy.pac")).text
+    await p.refresh()
+    for host in ("platform.openai.com", "api.mistral.ai", "console.mistral.ai", "api.x.ai"):
+        assert f'"{host}": 1' in pac, host
+        assert p.connect(host, 443) is None and p.note_site(host, "") == "block", host
+    assert p.connect("api.openai.com", 443) == "intercept"
+    assert p.note_site("api.openai.com", "") is None
+    assert pac.index('host == "api.openai.com"') < pac.index("ais[name]")
+    said = (await client.get(PROXY, headers=OP)).json()
+    assert "api.openai.com" in said["reads"] and "api.x.ai" not in said["reads"]
+
+
+async def test_what_an_older_certificate_does_not_cover_is_blocked(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither read nor blocked is open: a provider the CA leaves out is not in use yet."""
+
+    def older(entries: Any, _: str | None) -> tuple[Host, ...]:
+        return tuple(h for h in entries if "google" not in h.name)
+
+    monkeypatch.setattr(ca, "signable", older)
+    client, p = gate.env.client, gate.proxy
+    [gw] = (await client.get("/agent/v1/admin/gateways", headers=OP)).json()["items"]
+    path = f"/agent/v1/admin/gateways/{gw['id']}"
+    await client.patch(path, json={"providers": ["anthropic", "google"]}, headers=OP)
+    for choice in ({"all": True}, {"services": ["gemini"]}):
+        r = await client.put(f"{PROXY}/settings", json={"block_ais": choice}, headers=OP)
+        assert r.status_code == 200, r.text
+        assert '"gemini.google.com": 1' in (await client.get("/agent/proxy.pac")).text
+        await p.refresh()
+        assert p.connect("gemini.google.com", 443) is None
+        assert p.note_site("gemini.google.com", "") == "block"
+        assert p.connect("claude.ai", 443) == "intercept"
+    said = (await client.get(PROXY, headers=OP)).json()
+    assert said["used"] == ["anthropic"] and "google" in said["providers"]
+    # So a site of its may be listed too.
+    listed = [{"host": "gemini.google.com", "action": "block"}]
+    r = await client.put(f"{PROXY}/settings", json={"sites": listed}, headers=OP)
+    assert r.status_code == 200, r.text
 
 
 # The computers of a gateway's people

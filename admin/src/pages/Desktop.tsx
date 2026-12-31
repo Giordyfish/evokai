@@ -7,7 +7,8 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 
-import type { DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
+import type { AiBlocks, DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
+import { newestOnly } from '../aiServices'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, copy, day as dayText } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
@@ -171,8 +172,8 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           </button>
           {byHand ? <OtherTools onClose={() => setByHand(false)} /> : null}
         </Panel>
-        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} paused={v.paused} busy={busy} put={put} />
-        <OtherAis v={v} by={c?.name ?? null} busy={busy === 'ais'} put={put} />
+        <ChatsPanel chats={v.chats} choices={mayPause ? CHOICES : NO_PASS} by={c && c.chats !== 'choice' ? c.name : null} company={c?.name ?? null} paused={v.paused} busy={busy} put={put} />
+        <OtherAis v={v} by={c?.name ?? null} put={put} />
         {c ? (
           <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
         ) : (
@@ -243,7 +244,7 @@ function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
   )
 }
 
-function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+function ChatsPanel({ chats, choices, by, company, paused, busy, put }: { chats: DesktopProtection['chats']; choices: readonly DesktopChoice[]; by: string | null; company: string | null; paused: boolean; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
   const [asking, setAsking] = useState(false)
   const turn = (on: boolean) => void put('/chats', { on }, 'chats')
   return (
@@ -274,7 +275,11 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
               <li key={x.id}>
                 <div>
                   <b>{x.name}</b>
-                  <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  {x.refused && company ? (
+                    <span class="dkline warn">{t('dk.co.no.tool', { company })}</span>
+                  ) : (
+                    <span class={`dkline ${x.choice === 'protect' && !paused ? 'ok' : ''}`}>{paused ? t('dk.st.paused') : t(`dk.chats.st.${x.choice}`)}</span>
+                  )}
                 </div>
                 <Seg
                   options={choices}
@@ -317,11 +322,16 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
 }
 
 /** The AI services this computer does not reach: the person's own choice, over their company's. */
-function OtherAis({ v, by, busy, put }: { v: DesktopProtection; by: string | null; busy: boolean; put: (path: string, body: unknown, what: string) => Promise<void> }) {
+function OtherAis({ v, by, put }: { v: DesktopProtection; by: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
   const a = v.ais
-  const above = by && a.company ? { name: by, choice: a.company, use: { read: a.read, spare: a.allowed } } : null
+  const above = by && a.company ? { name: by, choice: a.company, use: { read: [], spare: a.allowed } } : null
+  // What was just chosen shows at once, and nothing is disabled while it is saved: the keyboard stays where it is.
+  const [chosen, setChosen] = useState<AiBlocks | null>(null)
+  const send = useRef(put)
+  send.current = put
+  const [save] = useState(() => newestOnly<AiBlocks>((c) => send.current('/ais', c, 'ais'), () => setChosen(null)))
   return (
-    <Panel title={t('dk.ais')} actions={a.running && !v.paused ? <Tag tone="ok" dot>{t('dk.ais.on')}</Tag> : null}>
+    <Panel title={t('dk.ais')} actions={a.running ? <Tag tone="ok" dot>{t('dk.ais.on')}</Tag> : null}>
       <p class="hint">{by ? t('dk.ais.company', { company: by }) : t('dk.ais.sub')}</p>
       {a.problem ? (
         <p class="callout warn" role="alert">
@@ -331,7 +341,17 @@ function OtherAis({ v, by, busy, put }: { v: DesktopProtection; by: string | nul
           </span>
         </p>
       ) : null}
-      <AiServices choice={a.choice} onChange={(choice) => void put('/ais', choice, 'ais')} use={{ read: a.read, spare: PROVIDERS }} attempts={a.attempts} above={above} disabled={busy} />
+      <AiServices
+        choice={chosen ?? a.choice}
+        onChange={(c) => {
+          setChosen(c)
+          void save(c)
+        }}
+        use={{ read: a.read, spare: PROVIDERS }}
+        spares="computer"
+        attempts={a.attempts}
+        above={above}
+      />
     </Panel>
   )
 }

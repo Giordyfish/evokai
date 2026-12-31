@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from typing import Any
 
 import httpx
 import pytest
 
 from evokai.desktop import others, service
+from evokai.desktop.chats import HOSTS
+from evokai.gateway.ai_services import catalogue
 from evokai.gateway.proxy.engine import Engine
 from tests.test_desktop_chats import Computer, computer  # ruff: ignore[unused-import] (a fixture)
 from tests.test_desktop_company import KEY, URL, Server, acme, join_code, leave, post, pulse, rules  # ruff: ignore[unused-import] (a fixture)
@@ -85,7 +89,7 @@ async def test_all_the_others_are_not_those_evokai_reads(desk: Desk) -> None:
     assert r.status_code == 400 and r.json()["error"] == "ai_service_unknown"
 
 
-async def test_a_pause_opens_everything_and_quitting_puts_the_network_back(
+async def test_a_pause_opens_the_persons_own_and_quitting_puts_the_network_back(
     desk: Desk, computer: Computer
 ) -> None:
     await desk.put("/ais", {"all": True})
@@ -128,17 +132,20 @@ async def test_the_chats_and_the_blocked_services_share_the_file(
     await desk.put("/ais", {"services": ["deepseek", "chatgpt"]})
     assert '"chatgpt.com": 1' in await pac(desk)
     view = await desk.put("/chats", {"on": True})
-    assert view["chats"]["running"] is True and "openai" in view["ais"]["read"]
+    assert view["chats"]["running"] is True and "chatgpt.com" in view["ais"]["read"]
     text = await pac(desk)
     engine = desk.app.state.desktop.chats.engine
     assert isinstance(engine, Engine)
     refuser = desk.app.state.desktop.others.refuser.address
     # What is read goes to be read, though it was blocked by name: its own choice decides.
     assert f'if (host == "chatgpt.com") return "PROXY 127.0.0.1:{engine.port}";' in text
-    assert '"chatgpt.com": 1' not in text and f'return "PROXY {refuser}";' in text
+    assert text.index('host == "chatgpt.com"') < text.index("ais[name]")
+    assert f'return "PROXY {refuser}";' in text
     # A tool let through is not read, so the block by name holds for it.
-    await desk.put("/tools/chatgpt", {"choice": "pass"})
-    assert '"chatgpt.com": 1' in await pac(desk)
+    view = await desk.put("/tools/chatgpt", {"choice": "pass"})
+    text = await pac(desk)
+    assert '"chatgpt.com": 1' in text and 'host == "chatgpt.com"' not in text
+    assert "chatgpt.com" not in view["ais"]["read"]
     await desk.put("/chats", {"on": False})
     text = await pac(desk)
     assert str(engine.port) not in text and '"deepseek.com": 1' in text
@@ -176,6 +183,132 @@ async def test_a_company_blocks_and_the_person_may_add(
     await leave(desk)
     assert (await desk.get("/protection"))["ais"]["company"] is None
     assert computer.url is None
+
+
+def gets(text: str, host: str) -> str:
+    """Where the PAC file sends a host: read, refused or direct.
+
+    Returns:
+        One of the three words.
+    """
+    for line in text.splitlines():
+        exact = re.search(r'host == "([^"]+)"', line)
+        under = re.search(r'dnsDomainIs\(host, "([^"]+)"\)', line)
+        if (exact and host == exact[1]) or (under and host.endswith(under[1])):
+            return "read"
+    table = re.search(r"var ais = (\{.*\});", text)
+    named = json.loads(table[1]) if table else {}
+    while host:
+        if host in named:
+            return "refused" if named[host] else "direct"
+        host = host.partition(".")[2]
+    return "direct"
+
+
+SITE = {
+    "claude": ("claude", "claude.ai"),
+    "chatgpt": ("chatgpt", "chatgpt.com"),
+    "copilot": ("github-copilot", "api.githubcopilot.com"),
+    "m365_copilot": ("m365-copilot", "copilot.cloud.microsoft"),
+    "gemini": ("gemini", "gemini.google.com"),
+    "le_chat": ("le-chat", "chat.mistral.ai"),
+    "grok": ("grok", "grok.com"),
+    "cursor": ("cursor", "api2.cursor.sh"),
+    "windsurf": ("windsurf", "server.codeium.com"),
+    "amp": ("amp", "ampcode.com"),
+    "kiro": ("kiro", "app.kiro.dev"),
+}
+"""Each chat tool: its service in the catalogue, and a host its app asks for."""
+MAY_PAUSE = {"company": "Acme", "pause": True, "chats": "choice", "version": "person"}
+
+
+@pytest.mark.usefixtures("computer")
+async def test_every_tool_read_is_said_to_be_read_and_let_through_is_blocked(desk: Desk) -> None:
+    assert set(SITE) == set(HOSTS)
+    await desk.put("/ais", {"services": [s for s, _ in SITE.values()]})
+    view = await desk.put("/chats", {"on": True})
+    text, proxy = await pac(desk), desk.app.state.desktop.chats.proxy
+    for tool, (service_id, host) in SITE.items():
+        assert gets(text, host) == "read", tool
+        assert proxy.connect(host, 443) == "intercept", tool
+        domains = catalogue()[service_id].domains
+        assert any(h.removeprefix("*.") in domains for h in view["ais"]["read"]), tool
+    for tool, (_, host) in SITE.items():
+        await desk.put(f"/tools/{tool}", {"choice": "pass"})
+        assert gets(await pac(desk), host) == "refused", tool
+
+
+@pytest.mark.usefixtures("computer")
+async def test_a_block_by_name_holds_on_the_hosts_the_chats_do_not_read(desk: Desk) -> None:
+    names = ["openai-api", "mistral-api", "xai-api", "copilot", "cursor", "grok"]
+    await desk.put("/ais", {"services": names})
+    not_read = (
+        "api.openai.com platform.openai.com api.mistral.ai console.mistral.ai api.x.ai"
+        " copilot.com cursorapi.com grok.x.ai"
+    ).split()
+    before = await pac(desk)
+    await desk.put("/chats", {"on": True})
+    after = await pac(desk)
+    for host in not_read:
+        assert (gets(before, host), gets(after, host)) == ("refused", "refused"), host
+    assert gets(after, "copilot.microsoft.com") == gets(after, "grok.com") == "read"
+
+
+@pytest.mark.usefixtures("computer")
+@pytest.mark.parametrize(
+    ("settings", "refused"),
+    [
+        (
+            {
+                "providers": ["anthropic", "openai", "github"],
+                "block_ais": {"services": ["chatgpt", "openai-api", "github-copilot"]},
+            },
+            {"chatgpt", "copilot"},
+        ),
+        (
+            {"providers": ["anthropic"], "block_ais": {"all": True}},
+            set(SITE) - {"claude"},
+        ),
+    ],
+)
+async def test_the_chats_do_not_open_what_a_company_blocks(
+    desk: Desk, acme: Server, settings: dict[str, Any], refused: set[str]
+) -> None:
+    acme.said = rules(settings=settings, desktop=MAY_PAUSE)
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    view = await desk.put("/chats", {"on": True})
+    assert view["chats"]["running"] is True
+    text, proxy = await pac(desk), desk.app.state.desktop.chats.proxy
+    for tool, (_, host) in SITE.items():
+        no = tool in refused
+        assert gets(text, host) == ("refused" if no else "read"), tool
+        assert proxy.connect(host, 443) == (None if no else "intercept"), tool
+    assert {x["id"] for x in view["chats"]["tools"] if x["refused"]} == refused
+    # Nor does the person's letting a tool through.
+    await desk.put("/tools/chatgpt", {"choice": "pass"})
+    assert gets(await pac(desk), "chatgpt.com") == "refused"
+    assert proxy.connect("chatgpt.com", 443) is None
+    assert not refused & set((await desk.app.state.desktop.protecting())["tools"])
+
+
+async def test_a_pause_does_not_open_what_a_company_blocks(
+    desk: Desk, acme: Server, computer: Computer
+) -> None:
+    await desk.put("/ais", {"services": ["deepl"]})
+    acme.said = rules(
+        settings={"providers": ["anthropic"], "block_ais": {"services": ["deepseek"]}},
+        desktop=MAY_PAUSE,
+    )
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    await desk.put("/chats", {"on": True})
+    view = await desk.put("/pause", {"paused": True, "minutes": 5})
+    text = await pac(desk)
+    assert computer.url is not None and view["ais"]["running"] is True
+    assert gets(text, "deepseek.com") == "refused"
+    assert gets(text, "deepl.com") == gets(text, "claude.ai") == "direct"
+    assert view["ais"]["read"] == [] and view["chats"]["running"] is False
+    await desk.put("/pause", {"paused": False})
+    assert gets(await pac(desk), "deepl.com") == "refused"
 
 
 @pytest.mark.usefixtures("computer")

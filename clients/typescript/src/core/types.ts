@@ -1025,7 +1025,8 @@ export interface DesktopProtection {
     /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
     problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
     detail: string
-    tools: Array<{ id: string; name: string; choice: DesktopChoice }>
+    /** `refused`: the company blocks its site (`ais`), so it is not read. */
+    tools: Array<{ id: string; name: string; choice: DesktopChoice; refused: boolean }>
   }
   /** The AI services blocked on this computer. */
   ais: {
@@ -1035,7 +1036,7 @@ export interface DesktopProtection {
     company: AiBlocks | null
     /** The providers the company enables: its groups do not block them. */
     allowed: string[]
-    /** The providers read in the chats now: never blocked here. */
+    /** The hosts read in the chats now (`name` or `*.name`): the person's own blocks do not reach them. */
     read: string[]
     running: boolean
     /** Why nothing is blocked though it should be (as for the chats). */
@@ -2061,6 +2062,10 @@ export interface ProxyStatus {
     pcs24h: number | null
   }>
   providers: string[]
+  /** The providers of those with a host the proxy's CA covers: a group of AI services does not block them. */
+  used: string[]
+  /** The hosts read (`name` or `*.name`): a block of AI services does not reach them. */
+  reads: string[]
   pacFallback: 'block' | 'direct'
   lastDay: {
     requests: number

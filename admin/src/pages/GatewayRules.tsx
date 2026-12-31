@@ -299,6 +299,7 @@ export function DesktopAis({ g, reload }: { g: Gateway; reload: () => Promise<vo
       saved={g.blockAis ?? NOTHING}
       edit={g.role === 'owner'}
       use={{ read: [], spare: g.providers }}
+      spares="gateway"
       done={t('gwr.desktopSavedSub')}
       save={async (block_ais) => {
         await gateways.patch(g.id, { block_ais })

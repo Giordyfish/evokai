@@ -1,14 +1,15 @@
 """The AI services people meet on the web, and which of them are blocked.
 
 ``ai_services.json`` lists them: what each is for, the company behind it, the country that company
-is based in, and its domains (each covers its subdomains). The country says whose law the company
-answers to first; it does not say where a person's data is processed.
+is based in, and its domains (each covers its subdomains). The country is where the company is
+based; it does not say where a person's data is processed.
 
 A choice (:class:`AiBlocks`) blocks by group (every service, a region, a kind) or one by one, with
 exceptions. It names groups, not domains, so a service added to the catalogue later follows it.
 Three rules keep it from breaking what works:
 
-- what Evokai reads is never blocked here: its own rules decide there;
+- a host that Evokai reads goes to be read: its own rules decide there. This is decided host by
+  host, by who applies the choice: the other domains of the same service stay blocked;
 - the services of the providers in use (``spare``) are not among «the others»: a group never blocks
   them, naming one does;
 - what programs are built on (the ``developer`` kind alone: model APIs, model hosts) is blocked only
@@ -57,8 +58,7 @@ EU = frozenset(
     "AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK"
     " IS LI NO".split()
 )
-"""The European Union, and the three countries of the European Economic Area with the same data
-protection law."""
+"""The European Union, and the other three countries of the European Economic Area."""
 SETTING = "block_ais"
 """The key of a choice in a gateway's settings, in the ``proxy`` setting and on a computer."""
 ENTRY = "ai:"
@@ -83,7 +83,7 @@ class Service:
 
     @property
     def region(self) -> str:
-        """The part of the world whose law its company answers to first."""
+        """The part of the world its company is based in."""
         if self.country in EU:
             return "eu"
         return {"CN": "cn", "HK": "cn", "US": "us"}.get(self.country, "other")
@@ -227,25 +227,25 @@ def chosen(settings: Any, stored: Any) -> AiBlocks:
     return of(getattr(settings, "proxy_block_ais", None))
 
 
-def blocked(
-    choice: AiBlocks, *, read: Iterable[str] = (), spare: Iterable[str] = ()
-) -> frozenset[str]:
+def blocked(choice: AiBlocks, *, spare: Iterable[str] = ()) -> frozenset[str]:
     """The services a choice blocks.
+
+    A host of theirs that is read is not refused: whoever applies the choice looks at the hosts
+    read first.
 
     Args:
         choice: The choice.
-        read: Evokai's providers whose traffic it reads: never blocked here.
         spare: Evokai's providers in use: blocked only by name.
 
     Returns:
         Their ids.
     """
-    reading, using = set(read), set(spare)
+    using = set(spare)
     regions, kinds = set(choice.regions), set(choice.kinds)
     named, allowed = set(choice.services), set(choice.allowed)
 
     def holds(s: Service) -> bool:
-        if s.id in allowed or (s.provider and s.provider in reading):
+        if s.id in allowed:
             return False
         if s.id in named:
             return True

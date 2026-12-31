@@ -219,12 +219,13 @@ function StatusView({ s, reload }: { s: ProxyStatus; reload: () => Promise<void>
       <SettingsPanel key={JSON.stringify(s.settings)} s={s} reload={reload} />
 
       <AiServicesPanel
-        key={JSON.stringify([s.settings.value.block_ais, s.providers])}
+        key={JSON.stringify([s.settings.value.block_ais, s.used, s.reads])}
         title={t('px.ais')}
         sub={t('px.aisSub')}
         saved={s.settings.value.block_ais}
         edit={s.canEdit}
-        use={{ read: s.providers, spare: s.providers }}
+        use={{ read: s.reads, spare: s.used }}
+        spares="gateway"
         attempts={s.ais}
         tour="px-ais"
         done={t('px.sitesSavedSub')}

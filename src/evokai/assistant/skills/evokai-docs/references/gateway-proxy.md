@@ -99,14 +99,18 @@ based in and its addresses (`GET /v1/admin/ai-services`). On the **Proxy** page,
 | one service (`services`) | that service |
 | an exception (`allowed`) | nothing: it stays open whatever the groups say |
 
-- **The country is the company's**, not the place where it processes what a person writes: for that, read the service's
-  own terms. It tells whose law the company answers to first.
+- **The country is where the company is based**, not where it processes what a person writes: for that, read the
+  service's own terms.
 - **New services follow the choice.** A group is kept as a group: when a version of Evokai adds a service to the list, the
   groups that include it block it.
-- **What is in use stays open.** A provider enabled on an active gateway is read by the proxy and never blocked here: its own
-  rules decide. When no gateway enables it any more, the groups block it like the others.
+- **What is in use stays open.** The services of a provider that an active gateway enables are not blocked by a group, only
+  one by one. When no gateway enables it any more, the groups block it like the others.
+- **What is read is read.** On the hosts the proxy reads, the gateway's own rules decide, whatever is blocked here. It is
+  decided host by host: with OpenAI enabled, a block on the OpenAI API leaves `api.openai.com` to those rules and refuses
+  `platform.openai.com`. A provider that your CA does not cover yet is not read, so a block on it holds.
 - **What programs are built on stays open**: model APIs and model hosts, such as Hugging Face, are blocked only by the
-  kind `developer` or one by one. An address shared with something else is not in the list: Bing, Google Search and Baidu's
+  kind `developer` or one by one. Where people publish sites of their own with an AI builder (`*.lovable.app`,
+  `*.hf.space`) is not in the list: the builder is, those sites are not. An address shared with something else is not in the list: Bing, Google Search and Baidu's
   search are not blocked, with the AI answers they show, and neither are the clouds' general addresses.
 - **How.** As a site with the action `block`, below: the PAC sends the service's addresses to the proxy, which refuses
   them without opening TLS, so no new certificate is needed and the browser shows its own connection error. Attempts are

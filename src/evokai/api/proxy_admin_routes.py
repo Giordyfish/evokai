@@ -36,7 +36,7 @@ from evokai.core import changes
 from evokai.core.errors import BadRequest, Forbidden
 from evokai.db.kinds import GATEWAY
 from evokai.gateway import ai_services
-from evokai.gateway.proxy import catalogue, legal, sites, status
+from evokai.gateway.proxy import ca, catalogue, legal, sites, status
 from evokai.gateway.proxy.service import SETTING
 from evokai.identity import console
 from evokai.identity.roles import at_least, authorize, highest
@@ -127,7 +127,9 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
     Returns:
         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
         (the running ones and those gone for less than an hour, with their state and open
-        connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
+        connections), providers, used (the providers with a host the CA covers), reads (those
+        hosts),
+        pacFallback, lastDay (requests, people, accounts, pcs (None when
         no instance counts PCs),
         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
         last 7 days), ais (the same per blocked AI service, by id), settings,
@@ -150,6 +152,8 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
     # None: no running instance counts PCs (the addresses it sees are not the PCs' own).
     day["pcs"] = sum(counted) if counted else None
     s = svc.settings
+    served = await _enabled(svc)
+    used, hosts = ca.read(served, s.proxy_ca_cert)
     attempts = status.site_attempts(beats)
     ais = {k: v for k, v in attempts.items() if k.startswith(ai_services.ENTRY)}
     return {
@@ -158,7 +162,9 @@ async def proxy_status(svc: Svc, login: Login) -> dict[str, Any]:
         "publicAddress": (s.proxy_public_address or "").strip() or None,
         "running": any(b["running"] for b in beats),
         "instances": [{k: v for k, v in b.items() if k != "sites"} for b in beats if b["listed"]],
-        "providers": await _enabled(svc),
+        "providers": served,
+        "used": used,
+        "reads": [h.entry for h in hosts],
         "pacFallback": s.proxy_pac_fallback,
         "lastDay": day,
         "sites": {k: v for k, v in attempts.items() if k not in ais},
@@ -264,7 +270,7 @@ async def put_proxy_settings(
                 for x in sites.parse(
                     [x.model_dump(exclude_none=True) for x in body.sites],
                     strict=True,
-                    served=await _enabled(svc),
+                    served=ca.read(await _enabled(svc), svc.settings.proxy_ca_cert)[0],
                     kept=[x.entry for x in sites.effective(svc.settings, stored)],
                 )
             ]

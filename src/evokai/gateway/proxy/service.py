@@ -244,7 +244,7 @@ class Settings:
     sites: SiteList = field(default_factory=SiteList)
     """The listed sites, blocked or passed unread."""
     ais: Blocks = field(default_factory=Blocks)
-    """The AI services blocked (``evokai.gateway.ai_services``), but those read."""
+    """The AI services blocked (``evokai.gateway.ai_services``); a host read is never looked up."""
 
 
 class ProxyService:
@@ -331,9 +331,7 @@ class ProxyService:
                 if app.status == "active":
                     enabled.update((app.gateway or {}).get("providers") or [])
         self.providers = catalogue.served(enabled, providers_with_adapters())
-        self.hosts = ca.signable(
-            catalogue.intercepted(self.providers), self.svc.settings.proxy_ca_cert
-        )
+        used, self.hosts = ca.read(self.providers, self.svc.settings.proxy_ca_cert)
         stored = await self.svc.store.console_settings.get(SETTING)
         value = stored
         s = self.svc.settings
@@ -359,11 +357,7 @@ class ProxyService:
             unidentified=mode,
             default_gateway=default_id,
             sites=SiteList(sites.effective(s, stored)),
-            ais=Blocks(
-                ai_services.blocked(
-                    ai_services.chosen(s, stored), read=self.providers, spare=self.providers
-                )
-            ),
+            ais=Blocks(ai_services.blocked(ai_services.chosen(s, stored), spare=used)),
         )
 
     async def changed(self, body: dict[str, Any]) -> None:

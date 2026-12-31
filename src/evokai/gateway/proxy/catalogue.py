@@ -46,6 +46,11 @@ class Host:
     name: str
     wildcard: bool = False
 
+    @property
+    def entry(self) -> str:
+        """The host as it is written (``name`` or ``*.name``)."""
+        return ("*." if self.wildcard else "") + self.name
+
     def matches(self, host: str) -> bool:
         """Whether a host name is this entry.
 

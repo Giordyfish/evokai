@@ -90,10 +90,9 @@ async def proxy_pac(request: Request) -> Response:
     address = (svc.settings.proxy_public_address or "").strip()
     if not address:
         raise NotFound("The gateway proxy is not configured.", code="proxy_not_configured")
-    served = await _enabled(svc)
-    hosts = ca.signable(catalogue.intercepted(served), svc.settings.proxy_ca_cert)
+    used, hosts = ca.read(await _enabled(svc), svc.settings.proxy_ca_cert)
     listed, ais = await _refused(svc)
-    blocks = ai_services.Blocks(ai_services.blocked(ais, read=served, spare=served))
+    blocks = ai_services.Blocks(ai_services.blocked(ais, spare=used))
     text = catalogue.pac(
         hosts,
         address,

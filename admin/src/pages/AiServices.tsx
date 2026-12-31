@@ -6,7 +6,7 @@
 import { useMemo, useState } from 'preact/hooks'
 
 import type { AiBlocks, AiCatalogue, AiService } from '@client/core/types'
-import { flip, found, type InUse, isBlocked, openWhy, sameChoice, toggled } from '../aiServices'
+import { flip, found, type InUse, isBlocked, isException, noException, openWhy, readIn, sameChoice, toggled } from '../aiServices'
 import { consoleJson, describe } from '../api'
 import { intlTag, num, t, type TextKey, tn } from '../i18n'
 import { sparkle, toast } from '../magic'
@@ -19,6 +19,8 @@ interface ListProps {
   choice: AiBlocks
   onChange: (c: AiBlocks) => void
   use: InUse
+  /** Why a group leaves the services in use open: on a person's computer Evokai can protect them, else a gateway enables them. */
+  spares: 'computer' | 'gateway'
   disabled?: boolean
   /** Attempts of the last 7 days, by service. */
   attempts?: Record<string, number>
@@ -37,7 +39,7 @@ export function AiServices(p: ListProps) {
 
 const kindName = (k: string): string => t(`ai.kind.${k}` as TextKey)
 
-function List({ c, choice, onChange, use, disabled, attempts, above }: ListProps & { c: AiCatalogue }) {
+function List({ c, choice, onChange, use, spares, disabled, attempts, above }: ListProps & { c: AiCatalogue }) {
   const [query, setQuery] = useState('')
   const country = useMemo(() => {
     const names = new Intl.DisplayNames([intlTag()], { type: 'region' })
@@ -51,6 +53,7 @@ function List({ c, choice, onChange, use, disabled, attempts, above }: ListProps
   const every = choice.all || !!above?.choice.all
   const row = (s: AiService) => {
     const why = byAbove(s) ? null : openWhy(choice, s, use)
+    const reads = byAbove(s) || why === 'read' ? [] : readIn(s, use)
     const n = attempts?.[s.id] ?? 0
     return (
       <li key={s.id}>
@@ -60,7 +63,27 @@ function List({ c, choice, onChange, use, disabled, attempts, above }: ListProps
             {s.kinds.map(kindName).join(', ')} · {s.company}
             {s.region === s.country.toLowerCase() ? '' : `, ${country(s)}`}
           </span>
-          {why ? <span class="dkline">{t(`ai.open.${why}`)}</span> : null}
+          {why ? <span class="dkline">{t(why === 'spare' ? `ai.open.spare.${spares}` : `ai.open.${why}`)}</span> : null}
+          {reads.length ? <span class="dkline">{t('ai.open.part', { hosts: reads.join(', ') })}</span> : null}
+          {isException(choice, s) && !byAbove(s) ? (
+            <span class="dkline">
+              {t('ai.exception')}{' '}
+              {disabled ? null : (
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  aria-label={t('ai.exceptionUndoOf', { name: s.name })}
+                  onClick={(e) => {
+                    // The button goes away with the exception: the keyboard stays on the row.
+                    e.currentTarget.closest('li')?.querySelector<HTMLElement>('[role="switch"]')?.focus()
+                    onChange(noException(choice, s))
+                  }}
+                >
+                  {t('ai.exceptionUndo')}
+                </button>
+              )}
+            </span>
+          ) : null}
         </div>
         {n ? <Tag>{tn('ai.attempts', n)}</Tag> : null}
         {byAbove(s) ? <Tag>{t('ai.above', { company: above?.name ?? '' })}</Tag> : null}
@@ -74,7 +97,7 @@ function List({ c, choice, onChange, use, disabled, attempts, above }: ListProps
         <Switch on={every} disabled={disabled || !!above?.choice.all} aria={t('ai.all')} onChange={(all) => onChange({ ...choice, all })} />
         <div>
           <b>{t('ai.all')}</b>
-          <p class="hint">{t('ai.allHint')}</p>
+          <p class="hint">{t(`ai.allHint.${spares}`)}</p>
         </div>
       </div>
       <div class="aikinds" role="group" aria-label={t('ai.byKind')}>
@@ -167,7 +190,7 @@ export function AiServicesPanel(p: Omit<ListProps, 'choice' | 'onChange' | 'disa
       }
     >
       <p class="hint">{p.sub}</p>
-      <AiServices choice={choice} onChange={setChoice} use={p.use} attempts={p.attempts} disabled={!p.edit} />
+      <AiServices choice={choice} onChange={setChoice} use={p.use} spares={p.spares} attempts={p.attempts} disabled={!p.edit} />
       {error ? (
         <p class="callout bad" role="alert">
           <span>{error}</span>

@@ -195,12 +195,15 @@ blocked any more.
 
 What to know:
 
-- the tools and chats Evokai can protect are not among «the others»: each has its own choice above. You can still block their
-  sites one by one, and that holds while Evokai is not reading them;
+- the tools and chats Evokai can protect (Claude, ChatGPT, Gemini and so on) are not among «the others», protected or not:
+  each has its own choice above, and *Block all the other AIs* leaves them open. Block their sites one by one, with their
+  own switch in this list. On the addresses Evokai is reading, that tool's choice decides; the service's other addresses
+  stay blocked;
+- a service you left open is an exception to the groups: its row says so, and lets you remove it;
 - what programs are built on (model APIs, Hugging Face) is blocked only as *For developers* or one by one;
 - a blocked site shows the browser's own connection error, not a page of Evokai's. The Protection page counts the attempts
   of the last 7 days, by service; they stay on this computer, and *Delete the record* on the Activity page deletes them too;
-- a pause opens everything, and so does quitting Evokai. If the program stops by itself, the system goes online directly
+- a pause opens what you blocked, never what your company blocks. Quitting Evokai opens everything. If the program stops by itself, the system goes online directly
   once it reads the proxy address again; until then a blocked site stays blocked;
 - it holds for the programs that follow the system's proxy: browsers and most apps do, a program of the terminal usually
   does not. A proxy already set on the computer is never replaced: nothing is blocked then, and the page says so;
@@ -260,7 +263,7 @@ provider**: the server receives counts and events, never a text. On the gateway'
 
 Below it, *Blocked AI sites on the computers* chooses the [AI services](#other-ai-sites) those computers do not reach. The
 providers the gateway enables are not blocked by a group, the others are. It adds up with the person's own choice: they can
-block more, not less. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
+block more, not less; protecting their chats does not open a site you block, and neither does a pause. It needs this version of Evokai Desktop or a later one: earlier ones ignore the list and apply the
 rest of the rules.
 
 A change on the server reaches the computers that are on **at once**: each keeps a request open, answered when the rules

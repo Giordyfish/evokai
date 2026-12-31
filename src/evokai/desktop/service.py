@@ -43,6 +43,7 @@ from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
 from evokai.gateway.proxy import catalogue
+from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
@@ -353,7 +354,11 @@ class Desktop:
                 for t in self.tools.values()
                 if self._choice(state, t.id) == "protect" and t.state() == "connected"
             ]
-            + [t for t in CHATS if chats and self._choice(state, t) == "protect"],
+            + [
+                t
+                for t in CHATS
+                if chats and self._choice(state, t) == "protect" and not self.others.refuses(t)
+            ],
         }
 
     # The chats
@@ -364,23 +369,22 @@ class Desktop:
         """Read the chats and block the other AIs as chosen, or put the network settings back.
 
         The two share the PAC file and nothing else: blocking needs no certificate, and goes on
-        when the chats cannot be read.
+        when the chats cannot be read. What a company blocks is not read, and holds in a pause.
         """
         tools = [t for t in CHATS if self._choice(state, t) != "pass"]
         self.chats_problem = self.chats_detail = ""
         self.others.problem = self.others.detail = ""
         network = None
-        read: list[str] = []
-        if state.get("chats") and not paused and tools:
+        wanted = self.others.readable(tools)
+        read: tuple[Host, ...] = ()
+        if state.get("chats") and not paused and wanted:
             try:
                 network = await self._network()
                 await self._chats_on(gw)
-                read = tools
+                read = wanted
             except (system.NotPossible, OSError) as e:
                 self._chats_failed(e)
-        blocks = self.others.blocks(state, read)
-        if paused:
-            blocks = Blocks()
+        blocks = self.others.blocks(state, paused=paused)
         if blocks:
             try:
                 network = network or await self._network()
@@ -389,9 +393,9 @@ class Desktop:
                 self.others.failed(e)
                 blocks = Blocks()
         if network is not None and (read or blocks):
-            hosts, address = self.chats.serve(read) if read and self.chats else ((), "")
+            address = self.chats.serve(read, self.others.theirs()) if read and self.chats else ""
             self._pac = catalogue.pac(
-                hosts, address, services=blocks.domains, refuser=self.others.refuser.address
+                read, address, services=blocks.domains, refuser=self.others.refuser.address
             )
             # With its content the address changes, and the apps read the PAC again.
             version = hashlib.sha256(self._pac.encode()).hexdigest()[:8]
@@ -403,7 +407,8 @@ class Desktop:
                     self._chats_failed(e)
                 if blocks:
                     self.others.failed(e)
-                read, blocks = [], Blocks()
+                read, blocks = (), Blocks()
+        self.others.read = [h.entry for h in read]
         await self._network_off(chats=not read, blocks=not blocks)
 
     @staticmethod
@@ -914,7 +919,13 @@ class Desktop:
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "tools": [
-                    {"id": t, "name": NAMES[t], "choice": self._choice(state, t)} for t in CHATS
+                    {
+                        "id": t,
+                        "name": NAMES[t],
+                        "choice": self._choice(state, t),
+                        "refused": self.others.refuses(t),
+                    }
+                    for t in CHATS
                 ],
             },
             "ais": await self.others.view(state),

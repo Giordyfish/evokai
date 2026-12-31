@@ -106,7 +106,7 @@ class Site:
     @property
     def entry(self) -> str:
         """The site as written in the list (``name`` or ``*.name``)."""
-        return ("*." if self.host.wildcard else "") + self.host.name
+        return self.host.entry
 
     def as_dict(self) -> dict[str, str]:
         """The site as stored.

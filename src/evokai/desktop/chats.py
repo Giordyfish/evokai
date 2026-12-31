@@ -35,6 +35,7 @@ from typing import Any
 from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.gateway import chat_formats, checks, force, masking, wire
+from evokai.gateway.ai_services import Blocks
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -166,10 +167,15 @@ class OnePerson(ProxyService):
         self.passed: tuple[Host, ...] = ()
         """The hosts of the tools let through: tunnelled unread."""
 
-    def serve(self, read: list[str]) -> None:
-        """Read these tools (``HOSTS``) and let the others through."""
-        self.hosts = tuple(h for t in read for h in HOSTS[t])
-        self.passed = tuple(h for t, hosts in HOSTS.items() if t not in read for h in hosts)
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> None:
+        """Read these hosts and let the other tools' through, but those a company blocks."""
+        self.hosts = hosts
+        self.passed = tuple(
+            h
+            for tool in HOSTS.values()
+            for h in tool
+            if h not in hosts and refused.match(h.name) is None
+        )
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -579,16 +585,16 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def serve(self, read: list[str]) -> tuple[tuple[Host, ...], str]:
-        """Read these tools and let the others through.
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> str:
+        """Read these hosts and let the other tools' through, but those a company blocks.
 
         Returns:
-            The hosts read and the address they go to, for the PAC file.
+            The address the hosts go to, for the PAC file.
         """
         if self.proxy is None or self.engine is None:
-            return (), ""
-        self.proxy.serve(read)
-        return self.proxy.hosts, f"{profile.HOST}:{self.engine.port}"
+            return ""
+        self.proxy.serve(hosts, refused)
+        return f"{profile.HOST}:{self.engine.port}"
 
 
 NOTHING = 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}\n'

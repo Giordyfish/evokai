@@ -7,10 +7,13 @@ Nothing is opened or read, so this needs no certificate, and it works whether or
 read. It counts the attempts per service, for a week: never an address or a page.
 
 A company's choice and the person's add up: the person may block more, never less. The services of
-the providers in use are not blocked by a group: for the person those Evokai can read (each has its
-own choice among the tools), for a company the ones it enables.
+the providers in use are not blocked by a group: for the person those Evokai can protect (each has
+its own choice among the tools), for a company the ones it enables.
 
-While Evokai is paused or closed nothing is blocked: the network settings are put back first.
+A host the chats read goes to be read, though the person blocked its service: that tool's own choice
+decides. It is decided host by host, so the service's other addresses stay blocked. What the company
+blocks comes before the reading, and a pause does not open it: a pause stops the reading and the
+person's own blocks. While Evokai is closed nothing is blocked.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from evokai.desktop.chats import HOSTS, free_port
 from evokai.gateway import ai_services
 from evokai.gateway.ai_services import AiBlocks, Blocks
 from evokai.gateway.checks import PROVIDERS
-from evokai.gateway.proxy import catalogue
+from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.sites import BLOCK
 from evokai.gateway.proxy.status import SiteCounts
 
@@ -133,7 +136,7 @@ class Others:
         """Why nothing is blocked though it should be (``system.NotPossible.code``)."""
         self.detail = ""
         self.read: list[str] = []
-        """The providers read through the chats' proxy now."""
+        """The hosts the chats' proxy reads now (``Host.entry``)."""
         self._saving: asyncio.Task[None] | None = None
 
     # What is chosen
@@ -157,23 +160,44 @@ class Others:
         rules = self.desk.company.rules
         return list(rules["settings"].get("providers") or []) if rules is not None else []
 
-    def blocks(self, state: dict[str, Any], tools: Iterable[str]) -> Blocks:
-        """What holds.
+    def theirs(self) -> Blocks:
+        """What the company blocks, whatever the person chooses.
 
-        Args:
-            state: The person's choices.
-            tools: The chat tools read (``chats.HOSTS``): their hosts are never refused here.
+        Returns:
+            It (nothing when the person decides alone).
+        """
+        choice = self.company()
+        return Blocks(ai_services.blocked(choice, spare=self.spare()) if choice else ())
+
+    def blocks(self, state: dict[str, Any], *, paused: bool) -> Blocks:
+        """What is blocked: the company's, and the person's own unless they paused.
 
         Returns:
             It.
         """
-        self.read = read = providers(tools)
-        mine = ai_services.of(state.get(ai_services.SETTING))
-        ids = ai_services.blocked(mine, read=read, spare=PROVIDERS)
-        theirs = self.company()
-        if theirs is not None:
-            ids |= ai_services.blocked(theirs, read=read, spare=self.spare())
+        ids = self.theirs().ids
+        if not paused:
+            mine = ai_services.of(state.get(ai_services.SETTING))
+            ids |= ai_services.blocked(mine, spare=PROVIDERS)
         return Blocks(ids)
+
+    def readable(self, tools: Iterable[str]) -> tuple[Host, ...]:
+        """The hosts of some chat tools that may be read: not those the company blocks.
+
+        Returns:
+            Them.
+        """
+        refused = self.theirs()
+        return tuple(h for t in tools for h in HOSTS[t] if refused.match(h.name) is None)
+
+    def refuses(self, tool: str) -> bool:
+        """Whether the company blocks a chat tool's own service, and not only its API.
+
+        Returns:
+            True when it does.
+        """
+        found = map(self.theirs().match, (h.name for h in HOSTS[tool]))
+        return any(s is not None and not s.infrastructure for s in found)
 
     # What holds
 
@@ -238,7 +262,7 @@ class Others:
 
         Returns:
             choice (the person's), company (its choice, or None), allowed (the providers it
-            enables), read (the providers whose chats are read now), running, problem, detail,
+            enables), read (the hosts read now in the chats), running, problem, detail,
             attempts (per service, over a week).
         """
         counts = self.refuser.counts
@@ -260,13 +284,3 @@ class Others:
             "detail": self.detail,
             "attempts": attempts,
         }
-
-
-def providers(tools: Iterable[str]) -> list[str]:
-    """The providers of some chat tools.
-
-    Returns:
-        Them, once each.
-    """
-    found = (catalogue.provider_of(HOSTS[t][0].name) for t in tools)
-    return sorted({p for p in found if p})

@@ -3054,7 +3054,9 @@ export interface paths {
          *     Returns:
          *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
          *         (the running ones and those gone for less than an hour, with their state and open
-         *         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
+         *         connections), providers, used (the providers with a host the CA covers), reads (those
+         *         hosts),
+         *         pacFallback, lastDay (requests, people, accounts, pcs (None when
          *         no instance counts PCs),
          *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
          *         last 7 days), ais (the same per blocked AI service, by id), settings,

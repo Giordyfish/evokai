@@ -32,3 +32,11 @@ admin/src/orb.tsx, used under the MIT License:
 The local personal data model of the "strong" level (security.pii.model) is not part of this product: an operator
 downloads it with scripts/fetch-pii-model.py. It is EU PII Anonimization Multilingual Detector v3 by bards.ai
 (https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3), under the Apache License 2.0.
+
+The list of AI services in src/evokai/gateway/ai_services.json starts from the category-ai-cn and category-ai-!cn
+lists of domain-list-community (https://github.com/v2fly/domain-list-community), used under the MIT License, whose
+text is above:
+
+    Copyright (c) 2018-2019 V2Ray
+
+and from nullgen-inc/ai-blocklist, dedicated to the public domain (CC0 1.0).
