@@ -192,7 +192,8 @@ def conversation(body: dict[str, Any]) -> str:
     rows = body.get("messages") or body.get("contents") or body.get("input")
     for row in rows if isinstance(rows, list) else ():
         if isinstance(row, dict) and row.get("role") == "user":
-            texts = content_strings(row.get("content") or row.get("parts"))[0]
+            said = row.get("content") or row.get("parts")
+            texts = [said] if isinstance(said, str) else content_strings(said)[0]
             # Not the tool's own words: they are the same everywhere, and change place.
             if first := next((own for t in texts if (own := own_part(t))), ""):
                 return hashlib.sha256(first.encode("utf-8", "surrogatepass")).hexdigest()

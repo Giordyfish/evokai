@@ -420,6 +420,17 @@ async def test_a_message_sent_before_a_restart_stays(
     assert len(set(HIDDEN.findall(gone))) == 1 and "go on" in gone
 
 
+@pytest.mark.parametrize("tool", sorted(TOOLS))
+def test_every_tool_has_its_conversations_apart(tool: str) -> None:
+    def talk(*turns: Turn) -> str:
+        return typed.conversation(TOOLS[tool][1](list(turns)))
+
+    one, more = ("user", "one"), [("model", "ok"), ("user", "more")]
+    assert talk(one) and talk(one) == talk(one, *more)
+    if not typed.named(TOOLS[tool][1]([one])):
+        assert talk(one) != talk(("user", "two"))
+
+
 def test_a_conversation_is_told_by_what_the_person_wrote() -> None:
     def talk(*texts: str) -> str:
         rows = [{"role": "user", "content": [_t(t) for t in texts]}]
