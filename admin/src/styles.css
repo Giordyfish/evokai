@@ -19,6 +19,7 @@ body{font:400 14.5px/1.5 var(--ui);color:var(--tx);background:var(--bg);min-heig
 ::selection{background:var(--vi);color:#fff}
 :focus-visible{outline:0;box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--vi)}
 code,.mono{font:13px var(--mono)}
+pre.mono{overflow-wrap:anywhere}
 /* ---------- shell ---------- */
 .shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:var(--vh);transition:grid-template-columns .28s var(--ease)}
 .shell.rail{grid-template-columns:60px minmax(0,1fr)}
