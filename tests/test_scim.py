@@ -1025,7 +1025,14 @@ async def test_the_id_of_a_deleted_person_goes_to_who_has_it_now(d: Directory) -
 
 def test_an_address_is_recognised_at_once_however_long_the_text() -> None:
     assert provisioning.address_of("Ada@Mail.Example.com ", None) == "ada@mail.example.com"
-    for wrong in ("ada", "ada@example", "ada@example..com", "a b@example.com"):
+    for wrong in (
+        "ada",
+        "ada@example",
+        "ada@example..com",
+        "a b@example.com",
+        "@b.com",
+        "a@[EMAIL_f7fc2085]",
+    ):
         assert provisioning.address_of(wrong, None) is None
     started = time.perf_counter()
     assert provisioning.address_of("a@" + "!." * 50_000 + " x", None) is None
