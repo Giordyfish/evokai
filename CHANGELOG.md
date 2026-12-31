@@ -8,6 +8,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **How much personal data Evokai finds**: a public test of the three levels on 170 invented texts, Italian first and English
+  too, with its script, its method and its limits. See [the results](docs/pii-benchmark.md).
+
 ### Changed
 
 - The `light` and `strong` levels find more: a date of birth after the place (`nato a Lecce il ...`), the expiry of a card, the

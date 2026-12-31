@@ -586,7 +586,8 @@ application:
   ([deployment](deployment.md#an-image-with-the-local-personal-data-model)).
 
 What `light` learned is kept for one turn: when the message that introduced a name has left the history, the name alone
-is no longer recognised (declare the field, or use `strong`). No level finds everything: rules miss what nothing
+is no longer recognised (declare the field, or use `strong`). No level finds everything
+([how much each finds](pii-benchmark.md)): rules miss what nothing
 introduces, the model misses some names and most sensitive facts, and both hide a harmless word now and then (`keep`
 leaves it as written; Evokai's own names always are). Declare the fields: it is the only part that never misses, in the shapes listed above. Not
 covered: images and scanned pages, instructions and modules as written by their authors (the free text of module
