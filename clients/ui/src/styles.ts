@@ -350,6 +350,10 @@ div.mstate[role=status]{flex-direction:row;align-items:center}
 .md th,.md td{overflow-wrap:break-word;border-bottom:1px solid var(--ek-border);padding:6px 8px;text-align:left;vertical-align:top}
 .md th{font-weight:600}.md .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 
+/* the answer's components: their own look comes with them (components/styles.ts) */
+.cwords{padding:12px 14px;border-radius:14px;background:var(--ek-raised);box-shadow:var(--ek-lift);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}.cwait{min-height:72px;border-radius:16px;background:var(--ek-raised);box-shadow:var(--ek-lift);opacity:.6}.ctext{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.cardrow{display:flex;align-items:flex-start;gap:12px;margin:0 -18px;padding:2px 18px 12px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 18px;scrollbar-width:thin}.cardrow>*{flex:0 0 min(86%,20rem);scroll-snap-align:start}
+
 /* visuals */
 .viz{margin:0;min-width:0;display:flex;flex-direction:column;gap:12px;container-type:inline-size}
 .viz figcaption{display:flex;flex-direction:column;gap:1px;overflow-wrap:anywhere}

@@ -228,6 +228,18 @@ export type ToolStatus = 'start' | 'done' | 'error' | 'args' | 'waiting' | 'skip
 export interface ReasoningEvent extends EventMeta { type: 'reasoning'; delta: string }
 export interface ChartEvent extends EventMeta { type: 'chart'; chart: Chart }
 export interface DiagramEvent extends EventMeta { type: 'diagram'; diagram: Diagram }
+/**
+ * A part of the answer made of data (`docs/components.md`): a table, a form, a calendar. `props` were checked by the
+ * service against the component's schema and hold what it computed (totals, changes); a component inside another is
+ * `{component, props}` in its `children`. `text` says the same in words: show it when you do not draw `component`.
+ */
+export interface ComponentEvent extends EventMeta {
+  type: 'component'
+  id: string
+  component: string
+  props: Record<string, unknown>
+  text: string
+}
 /** The agent gives the person a file it made (`MadeFile`): show it with a download button. Kept in history like `chart`. */
 export interface FileEvent extends EventMeta { type: 'file'; file: MadeFile }
 export interface AskEvent extends EventMeta {
@@ -385,7 +397,7 @@ export type ConnectionProvider = 'microsoft365' | 'google' | 'github' | 'linear'
 export interface ConnectEvent extends EventMeta { type: 'connect'; provider: ConnectionProvider; title: string; server: string }
 
 export type EvokaiEvent =
-  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
+  | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | ComponentEvent | FileEvent | AskEvent | NavigateEvent
   | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
   | ConnectEvent | RewrittenEvent | ClientToolEvent
 
@@ -1377,7 +1389,7 @@ export type GrantKind =
   | 'workflow' | 'code' | 'connection' | 'capability' | 'module' | 'openai' | 'builtin' | 'attachments'
 export type ModelGrant = 'any' | 'fallback' | 'off'
 export type GrantValue = boolean | ModelGrant
-export type ClientToolName = 'navigate' | 'chart' | 'diagram' | 'ask' | 'confirm' | 'memory'
+export type ClientToolName = 'navigate' | 'chart' | 'diagram' | 'components' | 'ask' | 'confirm' | 'memory'
 
 /** One item an application could be granted, resolved: its default, its override (null = follows the default), its value. */
 export interface GrantItem {

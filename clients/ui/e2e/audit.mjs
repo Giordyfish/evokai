@@ -9,6 +9,8 @@ export function audit(root) {
     for (let e = el; e && e !== root; e = e.parentElement) {
       const c = getComputedStyle(e)
       if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity === 0) return true
+      // Words for a screen reader only: clipped to nothing.
+      if (c.clipPath === 'inset(50%)') return true
     }
     return false
   }

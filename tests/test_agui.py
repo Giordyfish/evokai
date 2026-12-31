@@ -213,3 +213,8 @@ def test_citations_and_visuals_are_custom_events() -> None:
     assert e["value"]["title"] == "Guide" and "seq" not in e["value"]
     (e,) = tr.event({"type": "chart", "chart": {"kind": "kpi"}})
     assert e["name"] == "evokai.chart"
+    part = {"type": "component", "id": "cmp_1", "component": "figure", "props": {}, "text": "24"}
+    (e,) = tr.event({**part, "seq": 5, "turnId": "turn"})
+    assert e["name"] == "evokai.component"
+    del part["type"]
+    assert e["value"] == {**part, "turnId": "turn"}

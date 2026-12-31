@@ -1127,6 +1127,20 @@ class SessionRepository(_Repo):
                 sa.update(m.Session).where(m.Session.id == session_id).values(client_tools=tools)
             )
 
+    async def open_components(self, session_id: str, group: str) -> None:
+        """Keep that the agent opened a group of interface components."""
+        async with self.db.session() as s:
+            q = sa.select(m.Session.components).where(m.Session.id == session_id)
+            found = (await s.execute(q.with_for_update())).first()
+            if found is None or group in (found[0] or []):
+                return
+            await s.execute(
+                sa
+                .update(m.Session)
+                .where(m.Session.id == session_id)
+                .values(components=[*(found[0] or []), group])
+            )
+
     async def set_voice_engine(self, session_id: str, engine: str) -> None:
         """Record who does speech for the session from now on."""
         async with self.db.session() as s:

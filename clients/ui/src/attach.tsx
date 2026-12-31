@@ -21,7 +21,7 @@ export function fileError(s: Strings, code: string): string | null {
 }
 
 const ext = (kind: string) => (kind === 'jpeg' ? ['.jpg', '.jpeg'] : kind === 'xlsx' ? ['.xlsx', '.xlsm'] : [`.${kind}`])
-const size = (n: number) => (n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1e3)} KB`)
+export const size = (n: number) => (n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1e3)} KB`)
 
 /** The file picker's `accept`: the media types and the extensions of the kinds the session takes. */
 export const accept = (o: AttachmentOffer): string => [...o.mediaTypes, ...o.kinds.flatMap(ext)].join(',')

@@ -10,12 +10,11 @@ import { type ChatState, chatState, fromEvent } from './chatstate'
 import { Ui, defaultFormat, type ToolRenderer, type UiContext, type ValueFormatter } from './context'
 import { Controller, type ConversationItem } from './controller'
 import { mark, readPage, showOnPage, type MarkOptions, type ShowArgs } from './page'
-import { Panel, useController, type Layout } from './panel'
+import { Panel, useController, VisualPart, type Layout } from './panel'
 import { VoiceStage } from './stage'
 import { baseCss } from './styles'
 import { stringsFor, type Strings } from './strings'
 import { orbColors, orbImages, resolveTheme, themeVars, type Theme } from './theme'
-import { ChartView, DiagramView } from './visuals'
 
 const CONFIG = ['base-url', 'token-url', 'conversations-url', 'locale', 'storage-key', 'page-context', 'page-selector'] as const
 const LOOK = ['theme', 'title', 'app-name', 'voice', 'regenerate', 'free-answer', 'steps', 'scheme', 'position', 'shortcut', 'open', 'unstyled', 'orb-images', 'small', 'layout', 'layout-switch', 'greeting', 'ask-selection', 'page-tools'] as const
@@ -56,6 +55,8 @@ abstract class EvokaiBase extends HTMLBase {
   protected mount: HTMLDivElement | null = null
   private base: HTMLStyleElement | null = null
   private skinEl: HTMLStyleElement | null = null
+  /** The constructed stylesheets that stand in for the two elements where the page forbids them. */
+  private sheets = new Map<HTMLStyleElement, CSSStyleSheet>()
   private skin_: string | string[] | null = null
   private icons_: Partial<Record<string, string>> | null = null
   private watched: Controller | null = null
@@ -259,11 +260,32 @@ abstract class EvokaiBase extends HTMLBase {
     })
   }
 
+  /**
+   * Write one of the two stylesheets. A page whose Content-Security-Policy has no `style-src 'unsafe-inline'` ignores a
+   * `<style>`: the same text then goes in a constructed stylesheet, which the policy allows.
+   */
+  private dress(el: HTMLStyleElement, css: string): void {
+    if (el.textContent === css) return
+    el.textContent = css
+    const root = this.root
+    if (!root || typeof root.adoptedStyleSheets !== 'object') return
+    const old = this.sheets.get(el)
+    if (!css || el.sheet) {
+      if (old) root.adoptedStyleSheets = [...root.adoptedStyleSheets].filter((x) => x !== old)
+      this.sheets.delete(el)
+      return
+    }
+    const sheet = old ?? new CSSStyleSheet()
+    sheet.replaceSync(css)
+    this.sheets.set(el, sheet)
+    if (!old) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
+  }
+
   private paint(): void {
     const css = baseCss(this.hasAttribute('unstyled'))
-    if (this.base && this.base.textContent !== css) this.base.textContent = css
+    if (this.base) this.dress(this.base, css)
     const skin = Array.isArray(this.skin_) ? this.skin_.join('\n') : (this.skin_ ?? '')
-    if (this.skinEl && this.skinEl.textContent !== skin) this.skinEl.textContent = skin
+    if (this.skinEl) this.dress(this.skinEl, skin)
     this.reflect(this.controller)
     const theme = resolveTheme(this.theme)
     for (const [k, v] of Object.entries(themeVars(theme))) this.style.setProperty(k, v)
@@ -526,9 +548,13 @@ function Standalone({ c, orb, onEnd }: { c: Controller; orb: Theme['orb']; onEnd
   const st = useController(c)
   if (!st.voiceOn) return null
   const last = [...st.session.messages].reverse().find((m) => m.role === 'assistant')
-  const parts = (last?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram').slice(-2)
+  const parts = (last?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram' || p.kind === 'component').slice(-2)
   const cards = parts.length
-    ? parts.map((p, i) => <div key={i} class="vcard">{p.kind === 'chart' ? <ChartView chart={p.chart} /> : p.kind === 'diagram' ? <DiagramView diagram={p.diagram} /> : null}</div>)
+    ? parts.map((p, i) => (
+        <div key={i} class="vcard">
+          <VisualPart p={p} c={c} st={st} busy={st.session.busy} />
+        </div>
+      ))
     : null
   return <VoiceStage controller={c} state={st} cards={cards} orb={orb} onKeyboard={onEnd} onEnd={onEnd} />
 }

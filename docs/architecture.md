@@ -217,7 +217,7 @@ every event that drew something, in the order it was shown, with consecutive `te
 deltas, for an agent that [shows its reasoning](streaming.md)), a tool's `start` and end as one `tool` event with its
 last status (and, for an agent that shows its tools' arguments, the last arguments shown; a call still being written
 when the turn ends is dropped), a `client_tool` that waited with `status` (`done` or `error`), and
-`chart`, `diagram`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff` and `error` as they were sent, and
+`chart`, `diagram`, `component`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff` and `error` as they were sent, and
 `file` without its signed link (`id`, `name`, `mediaType`, `size`: a client asks for a fresh link). Each
 assistant message of a turn (one per model step) takes what was shown since the previous one; what comes after the
 last one (the tool-call cap's sentence, an error) joins it. `GET /v1/session/conversation` and
@@ -355,7 +355,7 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 
 Events: `conversation` (`{id, turnStarted?, waitPhrases?}`: `waitPhrases` when the server says the turn's wait phrases), `text` (delta), `reasoning` (delta, an agent with [`show_reasoning`](streaming.md)), `say` (`{index, text, spoken?, tagged?, marks?, filler?}`, [inline markup](markup.md); `filler: true` is a [wait phrase](configuration.md#wait-phrases), spoken and never shown), `tool` (`{name, status, id?, args?}`: start/done/error; with [`show_tool_args`](streaming.md) also args/waiting/skipped),
 `chart` (a chart, or an `image` the agent's code drew), `file` (`{file: {id, name, mediaType, size, path, url, expiresAt}}`, a
-file the agent's code made for the person, [code](code.md#files-for-the-person)), `diagram`, `ask`, `navigate`, `confirm` (`{actionId, items, why, details?}`: `details[i]` holds the fields `items[i]` shortens, in full; `why[i]` says why
+file the agent's code made for the person, [code](code.md#files-for-the-person)), `diagram`, `component` (`{id, component, props, text}`: an [interface component](components.md)), `ask`, `navigate`, `confirm` (`{actionId, items, why, details?}`: `details[i]` holds the fields `items[i]` shortens, in full; `why[i]` says why
 `items[i]` waits, an i18n key and an [ask rule](security.md#ask-rules)'s label), `rewritten` (`{replaced, messageId, replacedFrom?}`, the
 last question was [rewritten](#rewriting-the-last-question)), `citation` (`{index, kb, documentId, title,
 location, snippet, url}`, a knowledge passage the answer cites as `[index]`), `handoff` (`{from, to, title, reason}`,

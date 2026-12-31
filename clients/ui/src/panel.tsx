@@ -6,14 +6,17 @@
  * middle of the voice layer (`flow.ts`, `travel.tsx`); an element of the page (`slot="orb"`) or images per state can
  * travel in its place.
  */
-import type { TargetedKeyboardEvent, TargetedMouseEvent, VNode } from 'preact'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { ComponentChildren, TargetedKeyboardEvent, TargetedMouseEvent, VNode } from 'preact'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { stripMarkup, type ChatMessage, type Citation, type MadeFile, type Part, type ToolPart } from '@evokai/evokai-client/browser'
 import { AttachButton, fileError, MessageFiles, Previews, useFiles } from './attach'
 import type { ChatState } from './chatstate'
 import type { Controller, ControllerState } from './controller'
-import { type ToolRenderer, useUi } from './context'
+import { Host, type ComponentHost } from './components/host'
+import { ComponentView } from './components/index'
+import { useUi } from './context'
+import { OwnPart } from './own'
 import { citedIndexes, Markdown } from './markdown'
 import { Flow, settled, viewOf, type Look, type Rest, type View } from './flow'
 import { reducedMotion } from './orb'
@@ -188,28 +191,6 @@ function Passage({ c }: { c: Citation }) {
   )
 }
 
-/** A page's own element in the chat (`toolRenderers`), kept until its part changes. */
-function Own({ el }: { el: HTMLElement }) {
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    box.current?.replaceChildren(el)
-  }, [el])
-  return <div ref={box} part="tool-card" />
-}
-
-function OwnPart({ render, part, children }: { render: ToolRenderer; part: ToolPart; children: VNode }) {
-  const el = useMemo(() => {
-    try {
-      return render(part)
-    } catch {
-      return null
-    }
-    // The part is a new object on every render: its fields say whether it changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [render, part.name, part.status, part.callId, part.args, part.result, part.error])
-  return el ? <Own el={el} /> : children
-}
-
 type ToolLine = Extract<Part, { kind: 'tool' }>
 
 /** The label of one of Evokai's own tools, when the application has none for it. */
@@ -294,6 +275,8 @@ function Parts({
     keyTarget: EventTarget | null
     freeAnswer?: 'agent' | 'always' | undefined
     steps?: 'all' | 'compact' | undefined
+    /** What the person wrote after this answer, if anything: what it asks no longer waits. */
+    next?: ChatMessage | undefined
   }
 }) {
   const { s, toolLabel, toolRenderer } = useUi()
@@ -353,6 +336,8 @@ function Parts({
         return mine(i, { name: 'ui_chart', status: 'done', result: part.chart }, <ChartView key={i} chart={part.chart} />)
       case 'diagram':
         return mine(i, { name: 'ui_diagram', status: 'done', result: part.diagram }, <DiagramView key={i} diagram={part.diagram} />)
+      case 'component':
+        return <ComponentView key={i} part={part} callId={part.id} />
       case 'file':
         return <FileCard key={i} file={part.file} onDownload={() => p.c.session.downloadFile(part.file)} />
       case 'ask':
@@ -397,16 +382,76 @@ function Parts({
   const live = !!turn && (turn.turnId ? turn.turnId === m.turnId : p.st.session.messages.at(-1)?.id === m.id)
   // At work until something else than a step follows the last one.
   const working = live && m.parts.length > 0 && isStep(m.parts.at(-1) as Part, toolRenderer)
+  const rows = cardRows(m.parts)
+  const draw = (part: Part, i: number): VNode | null => {
+    if (repeats[i] === 0) return null
+    if (!heads.includes(i)) return view(part, i)
+    if (i !== heads[0]) return null
+    return <Trace key={i} steps={heads.map((j) => step(m.parts[j] as Extract<Part, { kind: 'tool' | 'navigate' }>, j))} working={working} />
+  }
+  const host: ComponentHost = {
+    send: (text, files) => p.c.send(text, false, files),
+    busy: p.busy,
+    closed: !!p.next,
+    next: p.next?.parts.map((x) => (x.kind === 'text' ? x.text : '')).join(''),
+    files: p.st.files,
+    dense: m.parts.filter((x) => x.kind === 'component').length > 2,
+  }
   return (
-    <>
+    <Host.Provider value={host}>
       {m.parts.map((part: Part, i) => {
-        if (repeats[i] === 0) return null
-        if (!heads.includes(i)) return view(part, i)
-        if (i !== heads[0]) return null
-        return <Trace key={i} steps={heads.map((j) => step(m.parts[j] as Extract<Part, { kind: 'tool' | 'navigate' }>, j))} working={working} />
+        const n = rows[i]
+        if (n === 0) return null
+        return n ? <CardRow key={i} n={n}>{m.parts.slice(i, i + n).map((x, j) => draw(x, i + j))}</CardRow> : draw(part, i)
       })}
-    </>
+    </Host.Provider>
   )
+}
+
+const CARDS = new Set(['card', 'customer', 'product', 'order', 'shipment', 'person', 'figure', 'image'])
+
+/**
+ * Three small cards or more one after the other go side by side in one row to scroll, so they do not fill the answer:
+ * how many the row that starts at each part has, 0 for the parts in a row, undefined for any other.
+ */
+export function cardRows(parts: Part[]): Array<number | undefined> {
+  const out: Array<number | undefined> = parts.map(() => undefined)
+  const small = (p: Part | undefined) => p?.kind === 'component' && CARDS.has(p.component)
+  for (let i = 0; i < parts.length; i++) {
+    let n = 0
+    while (small(parts[i + n])) n++
+    if (n > 2) out.fill(0, i, i + n)[i] = n
+    i += Math.max(0, n - 1)
+  }
+  return out
+}
+
+function CardRow({ n, children }: { n: number; children: ComponentChildren }) {
+  const { s } = useUi()
+  return (
+    <div class="cardrow" part="component-row" role="group" tabIndex={0} aria-label={fill(s.cardRow, { n: String(n) })}>
+      {children}
+    </div>
+  )
+}
+
+/** What the agent drew, beside the voice: a chart, a diagram or a component of the latest answer. */
+export function VisualPart({ p, c, st, busy }: { p: Part; c: Controller; st: ControllerState; busy: boolean }): VNode | null {
+  if (p.kind === 'chart') return <ChartView chart={p.chart} />
+  if (p.kind === 'diagram') return <DiagramView diagram={p.diagram} />
+  if (p.kind !== 'component') return null
+  return (
+    <Host.Provider value={{ send: (text, files) => c.send(text, false, files), busy, closed: false, files: st.files, dense: true }}>
+      <ComponentView part={p} callId={p.id} />
+    </Host.Provider>
+  )
+}
+
+function visualTitle(p: Part): string {
+  if (p.kind === 'chart') return p.chart.title
+  if (p.kind === 'diagram') return p.diagram.title
+  const t = p.kind === 'component' ? (p.props.title ?? p.props.label ?? p.props.name) : ''
+  return typeof t === 'string' ? t : ''
 }
 
 /** A step of the thread: a tool line (not one the page draws with its own card) or a page move. */
@@ -942,12 +987,12 @@ export function Panel(props: PanelProps): VNode {
   const asks = (last?.role === 'assistant' ? last.parts : []).filter((p) => (p.kind === 'ask' && p.askId === openAsk) || (p.kind === 'confirm' && p.state === 'open'))
   const visuals = (() => {
     const a = [...msgs].reverse().find((m) => m.role === 'assistant')
-    return (a?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram').slice(-2)
+    return (a?.parts ?? []).filter((p) => p.kind === 'chart' || p.kind === 'diagram' || p.kind === 'component').slice(-2)
   })()
   const cards = visuals.length
     ? visuals.map((p, i) => (
         <div key={i} class="vcard" part="stage-card">
-          {p.kind === 'chart' ? <ChartView chart={p.chart} /> : p.kind === 'diagram' ? <DiagramView diagram={p.diagram} /> : null}
+          <VisualPart p={p} c={c} st={st} busy={busy} />
         </div>
       ))
     : null
@@ -964,7 +1009,7 @@ export function Panel(props: PanelProps): VNode {
       ))
     : null
   const lastVisual = visuals.at(-1)
-  const chartTitle = lastVisual ? (lastVisual.kind === 'chart' ? lastVisual.chart.title : lastVisual.kind === 'diagram' ? lastVisual.diagram.title : '') || s.details : null
+  const chartTitle = lastVisual ? visualTitle(lastVisual) || s.details : null
 
   const mem = st.memory
   const menu: MenuItem[] = [
@@ -1259,7 +1304,7 @@ export function Panel(props: PanelProps): VNode {
                             </>
                           ) : (
                             <>
-                              <Parts m={m} p={{ ...view, steps: props.steps }} />
+                              <Parts m={m} p={{ ...view, steps: props.steps, next: msgs.slice(msgs.findIndex((x) => x.id === m.id)).find((x) => x.role === 'user') }} />
                               {busy && m === last ? null : <Sources cites={usedCitations(m)} />}
                               <div class="fbrow">
                               {!(busy && m === last) && m.parts.some((p) => p.kind === 'text') ? <CopyButton m={m} /> : null}

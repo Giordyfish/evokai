@@ -5,7 +5,8 @@ open a dialog of your own, read a value only the page knows, print a receipt. Ev
 an event, and for a tool that waits it holds the turn until the client answers.
 
 Evokai's own client tools (navigation, charts, diagrams, questions, confirmations, memory) keep working as before;
-this page is about the tools you declare.
+this page is about the tools you declare. For forms, tables, calendars and the other parts an answer can show, see
+[interface components](components.md).
 
 A chart's values are numbers the model writes. An agent whose figures must be exactly the data's sets
 `client_tools.chart_from_tools: true`: every value of a chart (a KPI's delta aside) must be a number one of the

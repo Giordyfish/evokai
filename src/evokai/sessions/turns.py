@@ -176,6 +176,9 @@ from evokai.sessions.threads import (
 )
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
+from evokai.tools.components.turn import OPEN as OPEN_COMPONENTS
+from evokai.tools.components.turn import SHOW as SHOW_COMPONENT
+from evokai.tools.components.turn import ComponentTools
 from evokai.tools.labels import confirm_card, waiting_details
 
 log = logging.getLogger("evokai.turns")
@@ -309,7 +312,7 @@ class _Cancelled(Exception):
     pass
 
 
-UI_ONLY = frozenset({"ui_navigate", "ui_chart", "ui_diagram"})
+UI_ONLY = frozenset({"ui_navigate", "ui_chart", "ui_diagram", "ui_show"})
 """The client tools that only show something (``client_tools.end_turn_after_ui``)."""
 
 
@@ -1502,6 +1505,15 @@ class TurnEngine:
         # spotlighted as untrusted data (they were written from conversations).
         memory_text = await prep["recall"] if memory_on else None
 
+        parts = ComponentTools(
+            self.store,
+            run,
+            rs,
+            self.now(),
+            uploads=bool(agent.attachments and agent.attachments.enabled)
+            and run.grants.attachments(),
+        )
+        rs.extra["components"] = parts
         prompt = system_prompt(
             agent,
             now=self.now(),
@@ -1520,6 +1532,8 @@ class TurnEngine:
             locale=session_locale(run.app, run.session),
             batches=agent.batch_tool_calls,
         )
+        if parts.instructions:
+            prompt = replace(prompt, stable=f"{prompt.stable}\n\n{parts.instructions}")
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
         system = system_text(agent, prompt)
@@ -1545,7 +1559,7 @@ class TurnEngine:
             await guard.learn_history(windowed(messages))
 
         def view(messages: list[Any]) -> list[Any]:
-            model_history = guard.for_model(windowed(messages))
+            model_history = parts.recall(guard.for_model(windowed(messages)))
             if not names:
                 # An agent without tools (after a handoff, say) gets earlier tool calls as text:
                 # providers refuse tool calls in a history sent without tools.
@@ -2742,6 +2756,11 @@ class TurnEngine:
                         return ToolResult(
                             True, f"The person is already on {there}: nothing to open."
                         )
+                if name in {OPEN_COMPONENTS, SHOW_COMPONENT}:
+                    r = await rs.extra["components"].run(name, args, cid)
+                    if span is not None:
+                        span.set(outcome="ok" if r.ok else "error", type="client")
+                    return r
                 r = await self._local(
                     name,
                     args,

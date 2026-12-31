@@ -3,6 +3,8 @@
  * `{title}` is the assistant's name and `{app}` the application's.
  */
 
+import type { ComponentWords } from './components/words'
+
 export interface Strings {
   /** The launcher. */
   open: string
@@ -261,6 +263,10 @@ export interface Strings {
   connectCardTitle: string
   connectCardText: string
   connectCardDone: string
+  /** Several cards of an answer side by side, for a screen reader. */
+  cardRow: string
+  /** The texts of the answer's components (`components/words.ts`), changed one by one. */
+  components?: Partial<ComponentWords> | undefined
 }
 
 export const en: Strings = {
@@ -467,6 +473,7 @@ export const en: Strings = {
   connectionFailed: 'That did not work. Try again.',
   connectCardTitle: 'Connect {provider}',
   connectCardText: 'To do this, {title} needs access to your {provider} account.',
+  cardRow: '{n} cards, scroll sideways',
   connectCardDone: '{provider} is connected: ask again.',
 }
 
@@ -674,6 +681,7 @@ export const it: Strings = {
   connectionFailed: 'Non ha funzionato. Riprova.',
   connectCardTitle: 'Collega {provider}',
   connectCardText: 'Per farlo, {title} ha bisogno di accedere al tuo account {provider}.',
+  cardRow: '{n} schede, scorri di lato',
   connectCardDone: '{provider} è collegato: chiedimelo di nuovo.',
 }
 

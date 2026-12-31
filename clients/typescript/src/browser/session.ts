@@ -725,7 +725,7 @@ export class EvokaiSession {
   /**
    * Draw a tool's activity with your own UI code: `render` gets a `ToolPart` each time the tool starts and ends (and
    * a client tool's result once your handler answered). Server and MCP tools give their name and status only; use
-   * `ui_chart` and `ui_diagram` for the visuals. Returns an unregister function.
+   * `ui_chart` and `ui_diagram` for the visuals, `component_<name>` for a component of the answer. Returns an unregister function.
    */
   renderTool(name: string, render: (part: ToolPart) => void): () => void {
     this.renderers.set(name, render)
@@ -751,6 +751,7 @@ export class EvokaiSession {
     else if (e.type === 'client_tool') this.render({ name: e.name, status: e.wait ? 'start' : 'done', callId: e.callId, args: e.args })
     else if (e.type === 'chart') this.render({ name: 'ui_chart', status: 'done', result: e.chart })
     else if (e.type === 'diagram') this.render({ name: 'ui_diagram', status: 'done', result: e.diagram })
+    else if (e.type === 'component') this.render({ name: `component_${e.component}`, status: 'done', callId: e.id, result: e.props })
   }
 
   /** Answer a waiting client tool call yourself (when you listen to `client_tool` events instead of `handleTool`). */

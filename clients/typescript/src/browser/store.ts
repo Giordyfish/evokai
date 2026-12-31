@@ -53,6 +53,8 @@ export type Part =
     }
   | { kind: 'chart'; chart: Chart }
   | { kind: 'diagram'; diagram: Diagram }
+  /** A component of the answer (`component` event), with the same thing in words (`text`). */
+  | { kind: 'component'; id: string; component: string; props: Record<string, unknown>; text: string }
   /** A file the agent made for the person (`file` event): its link is short-lived, `EvokaiSession.downloadFile` renews it. */
   | { kind: 'file'; file: MadeFile }
   | {
@@ -287,6 +289,14 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       return addPart({ kind: 'chart', chart: e.chart })
     case 'diagram':
       return addPart({ kind: 'diagram', diagram: e.diagram })
+    case 'component':
+      return addPart({
+        kind: 'component',
+        id: String(e.id ?? ''),
+        component: String(e.component ?? ''),
+        props: e.props && typeof e.props === 'object' ? e.props : {},
+        text: String(e.text ?? ''),
+      })
     case 'file':
       return e.file && typeof e.file === 'object' ? addPart({ kind: 'file', file: e.file }) : null
     case 'navigate':

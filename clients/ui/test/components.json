@@ -1,0 +1,1541 @@
+[
+ {
+  "type": "component",
+  "id": "cmp_box",
+  "component": "box",
+  "props": {
+   "title": "Why the order is late",
+   "subtitle": "OR-2048",
+   "text": "The kiln stopped on Tuesday.\n\nTwo lines out of three are ready.",
+   "children": [
+    {
+     "component": "status",
+     "props": {
+      "items": [
+       {
+        "label": "Bowls",
+        "status": {
+         "label": "Ready",
+         "tone": "good"
+        }
+       },
+       {
+        "label": "Cups",
+        "status": {
+         "label": "In the kiln",
+         "tone": "progress"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "component": "divider",
+     "props": {
+      "label": "Next"
+     }
+    },
+    {
+     "component": "text",
+     "props": {
+      "text": "The cups leave on Friday."
+     }
+    }
+   ],
+   "note": "From the production log"
+  },
+  "text": "Why the order is late: OR-2048\nThe kiln stopped on Tuesday.\n\nTwo lines out of three are ready.\n- Bowls: Ready\n- Cups: In the kiln\nNext\nThe cups leave on Friday.\nFrom the production log"
+ },
+ {
+  "type": "component",
+  "id": "cmp_grid",
+  "component": "grid",
+  "props": {
+   "title": "December",
+   "children": [
+    {
+     "component": "figure",
+     "props": {
+      "label": "Orders",
+      "value": 146,
+      "previous": 128,
+      "change": 14.1,
+      "change_unit": "%",
+      "better": "up",
+      "computed": true
+     }
+    },
+    {
+     "component": "figure",
+     "props": {
+      "label": "Returns",
+      "value": 3,
+      "change_unit": "%",
+      "better": "down"
+     }
+    },
+    {
+     "component": "figure",
+     "props": {
+      "label": "Sales",
+      "value": 41250.5,
+      "unit": "EUR",
+      "previous": 37800,
+      "change": 9.1,
+      "change_unit": "%",
+      "better": "up",
+      "computed": true
+     }
+    }
+   ]
+  },
+  "text": "December\nOrders: 146, +14.1%\nReturns: 3\nSales: €41,250.50, +9.1%"
+ },
+ {
+  "type": "component",
+  "id": "cmp_tabs",
+  "component": "tabs",
+  "props": {
+   "title": "Delivery terms",
+   "tabs": [
+    {
+     "label": "Italy",
+     "text": "Two working days, free above 300 euros.",
+     "children": []
+    },
+    {
+     "label": "Europe",
+     "text": "Four to six working days.",
+     "children": []
+    },
+    {
+     "label": "Costs",
+     "children": [
+      {
+       "component": "table",
+       "props": {
+        "columns": [
+         {
+          "key": "zone",
+          "label": "Zone",
+          "type": "text"
+         },
+         {
+          "key": "cost",
+          "label": "Cost",
+          "type": "number",
+          "unit": "EUR"
+         }
+        ],
+        "rows": [
+         {
+          "zone": "Italy",
+          "cost": 9.5
+         },
+         {
+          "zone": "Europe",
+          "cost": 24
+         }
+        ],
+        "descending": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "text": "Delivery terms\nITALY\nTwo working days, free above 300 euros.\nEUROPE\nFour to six working days.\nCOSTS\nItaly: Cost €9.50\nEurope: Cost €24.00"
+ },
+ {
+  "type": "component",
+  "id": "cmp_carousel",
+  "component": "carousel",
+  "props": {
+   "title": "Similar products",
+   "items": [
+    {
+     "title": "Selce bowl",
+     "text": "Stoneware, 16 cm",
+     "image": "https://files.app.example/bowl.jpg",
+     "value": 8.4,
+     "unit": "EUR",
+     "url": "/products/selce"
+    },
+    {
+     "title": "Nebbia cup",
+     "text": "Porcelain",
+     "value": 6.9,
+     "unit": "EUR"
+    },
+    {
+     "title": "Ardesia plate",
+     "value": 11.2,
+     "unit": "EUR"
+    }
+   ]
+  },
+  "text": "Similar products\n- Selce bowl: Stoneware, 16 cm, €8.40, /products/selce\n- Nebbia cup: Porcelain, €6.90\n- Ardesia plate: €11.20"
+ },
+ {
+  "type": "component",
+  "id": "cmp_dialog",
+  "component": "dialog",
+  "props": {
+   "title": "Return terms",
+   "subtitle": "Version of March 2026",
+   "button": "Read the terms",
+   "text": "Goods can be returned within 30 days.\n\nCustom pieces cannot be returned.",
+   "children": []
+  },
+  "text": "Return terms: Version of March 2026\nGoods can be returned within 30 days.\n\nCustom pieces cannot be returned."
+ },
+ {
+  "type": "component",
+  "id": "cmp_divider",
+  "component": "divider",
+  "props": {
+   "label": "January"
+  },
+  "text": "January"
+ },
+ {
+  "type": "component",
+  "id": "cmp_table",
+  "component": "table",
+  "props": {
+   "title": "Customers",
+   "subtitle": "Last quarter",
+   "columns": [
+    {
+     "key": "name",
+     "label": "Customer",
+     "type": "text"
+    },
+    {
+     "key": "orders",
+     "label": "Orders",
+     "type": "number"
+    },
+    {
+     "key": "sales",
+     "label": "Sales",
+     "type": "number",
+     "unit": "EUR"
+    },
+    {
+     "key": "change",
+     "label": "Change",
+     "type": "change"
+    },
+    {
+     "key": "last",
+     "label": "Last order",
+     "type": "date"
+    },
+    {
+     "key": "state",
+     "label": "State",
+     "type": "status"
+    }
+   ],
+   "rows": [
+    {
+     "name": "Miralago Hotel",
+     "orders": 14,
+     "sales": 9840,
+     "change": 12,
+     "last": "2026-12-22",
+     "state": {
+      "label": "Regular",
+      "tone": "good"
+     }
+    },
+    {
+     "name": "Porto Restaurant",
+     "orders": 9,
+     "sales": 5210.4,
+     "change": -4.5,
+     "last": "2026-12-18",
+     "state": {
+      "label": "To call",
+      "tone": "neutral"
+     }
+    },
+    {
+     "name": "Fiordaliso Shop",
+     "orders": 6,
+     "sales": 3120,
+     "change": 0,
+     "last": null,
+     "state": null
+    }
+   ],
+   "sort": "sales",
+   "descending": true
+  },
+  "text": "Customers: Last quarter\nMiralago Hotel: Orders 14, Sales €9,840.00, Change +12%, Last order 22 December 2026, State Regular\nPorto Restaurant: Orders 9, Sales €5,210.40, Change -4.5%, Last order 18 December 2026, State To call\nFiordaliso Shop: Orders 6, Sales €3,120.00, Change 0%, Last order -, State -"
+ },
+ {
+  "type": "component",
+  "id": "cmp_list",
+  "component": "list",
+  "props": {
+   "title": "To prepare today",
+   "items": [
+    {
+     "title": "OR-2049",
+     "detail": "Porto Restaurant",
+     "value": "486.20 euros",
+     "status": {
+      "label": "Urgent",
+      "tone": "problem"
+     },
+     "url": "/orders/2049"
+    },
+    {
+     "title": "OR-2050",
+     "detail": "Tre Archi Cafe",
+     "status": {
+      "label": "New",
+      "tone": "neutral"
+     }
+    },
+    {
+     "title": "OR-2051"
+    },
+    {
+     "title": "OR-2052"
+    },
+    {
+     "title": "OR-2053"
+    },
+    {
+     "title": "OR-2054",
+     "detail": "Waiting for the glaze"
+    }
+   ]
+  },
+  "text": "To prepare today\n- OR-2049: Porto Restaurant, 486.20 euros, Urgent, /orders/2049\n- OR-2050: Tre Archi Cafe, New\n- OR-2051\n- OR-2052\n- OR-2053\n- OR-2054: Waiting for the glaze"
+ },
+ {
+  "type": "component",
+  "id": "cmp_chart",
+  "component": "chart",
+  "props": {
+   "type": "line",
+   "title": "Sales by month",
+   "subtitle": "",
+   "unit": "eur",
+   "points": [
+    {
+     "label": "Oct",
+     "value": 31200
+    },
+    {
+     "label": "Nov",
+     "value": 37800
+    },
+    {
+     "label": "Dec",
+     "value": 41250
+    }
+   ],
+   "name": ""
+  },
+  "text": "Sales by month\nOct: €31,200.00\nNov: €37,800.00\nDec: €41,250.00"
+ },
+ {
+  "type": "component",
+  "id": "cmp_map",
+  "component": "map",
+  "props": {
+   "title": "Tomorrow's deliveries",
+   "points": [
+    {
+     "label": "Warehouse",
+     "lat": 45.4642,
+     "lon": 9.19,
+     "detail": "Via dei Forni 3",
+     "time": "8:00"
+    },
+    {
+     "label": "Miralago Hotel",
+     "lat": 45.81,
+     "lon": 9.085,
+     "time": "9:30"
+    },
+    {
+     "label": "Porto Restaurant",
+     "lat": 45.985,
+     "lon": 9.257,
+     "time": "11:00"
+    }
+   ],
+   "route": true
+  },
+  "text": "Tomorrow's deliveries\n1. Warehouse: Via dei Forni 3, 8:00\n2. Miralago Hotel: 9:30\n3. Porto Restaurant: 11:00"
+ },
+ {
+  "type": "component",
+  "id": "cmp_card",
+  "component": "card",
+  "props": {
+   "title": "OR-2048",
+   "subtitle": "Le Querce Restaurant",
+   "status": {
+    "label": "In preparation",
+    "tone": "progress"
+   },
+   "fields": [
+    {
+     "label": "Placed",
+     "value": "28 December 2026"
+    },
+    {
+     "label": "Lines",
+     "value": "3"
+    }
+   ],
+   "actions": [
+    {
+     "label": "Open the order",
+     "url": "/orders/2048",
+     "style": "primary"
+    },
+    {
+     "label": "Copy the number",
+     "copy_text": "OR-2048",
+     "style": "plain"
+    },
+    {
+     "label": "Tell me why it is late",
+     "style": "plain"
+    }
+   ]
+  },
+  "text": "OR-2048: Le Querce Restaurant (In preparation)\nPlaced: 28 December 2026\nLines: 3\nOpen the order: /orders/2048"
+ },
+ {
+  "type": "component",
+  "id": "cmp_status",
+  "component": "status",
+  "props": {
+   "title": "Systems",
+   "items": [
+    {
+     "label": "Orders",
+     "status": {
+      "label": "Working",
+      "tone": "good"
+     }
+    },
+    {
+     "label": "Warehouse",
+     "status": {
+      "label": "Slow",
+      "tone": "attention"
+     }
+    },
+    {
+     "label": "Invoices",
+     "status": {
+      "label": "Stopped",
+      "tone": "problem"
+     }
+    },
+    {
+     "label": "Backup",
+     "status": {
+      "label": "Not planned",
+      "tone": "neutral"
+     }
+    }
+   ]
+  },
+  "text": "Systems\n- Orders: Working\n- Warehouse: Slow\n- Invoices: Stopped\n- Backup: Not planned"
+ },
+ {
+  "type": "component",
+  "id": "cmp_form",
+  "component": "form",
+  "props": {
+   "title": "Book a visit",
+   "subtitle": "We confirm within a day",
+   "fields": [
+    {
+     "name": "company",
+     "label": "Company",
+     "type": "text",
+     "required": true,
+     "value": "Miralago Hotel",
+     "options": []
+    },
+    {
+     "name": "email",
+     "label": "E-mail",
+     "type": "email",
+     "required": true,
+     "options": []
+    },
+    {
+     "name": "people",
+     "label": "People",
+     "type": "number",
+     "required": false,
+     "value": 2,
+     "options": [],
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "day",
+     "label": "Day",
+     "type": "date",
+     "required": true,
+     "options": [],
+     "min": "2027-01-04"
+    },
+    {
+     "name": "place",
+     "label": "Place",
+     "type": "choice",
+     "required": false,
+     "value": "Factory",
+     "options": [
+      "Showroom",
+      "Factory"
+     ]
+    },
+    {
+     "name": "topics",
+     "label": "Topics",
+     "type": "choices",
+     "required": false,
+     "value": [
+      "Plates"
+     ],
+     "options": [
+      "Bowls",
+      "Plates",
+      "Glazes"
+     ]
+    },
+    {
+     "name": "notes",
+     "label": "Notes",
+     "type": "long_text",
+     "required": false,
+     "options": [],
+     "hint": "Allergies, parking"
+    },
+    {
+     "name": "lunch",
+     "label": "We stay for lunch",
+     "type": "checkbox",
+     "required": false,
+     "options": []
+    }
+   ],
+   "submit": "Ask for the visit"
+  },
+  "text": "Book a visit: We confirm within a day\nCompany: now Miralago Hotel\nE-mail\nPeople: now 2\nDay\nPlace: Showroom, Factory, now Factory\nTopics: Bowls, Plates, Glazes, now Plates\nNotes\nWe stay for lunch"
+ },
+ {
+  "type": "component",
+  "id": "cmp_text_field",
+  "component": "text_field",
+  "props": {
+   "label": "Discount code",
+   "type": "text",
+   "hint": "Two letters, a dash and four digits",
+   "max_length": 7,
+   "submit": "Use it"
+  },
+  "text": "Discount code\nTwo letters, a dash and four digits"
+ },
+ {
+  "type": "component",
+  "id": "cmp_long_text",
+  "component": "long_text",
+  "props": {
+   "label": "Message to the customer",
+   "value": "Good morning,\nyour order leaves tomorrow.",
+   "max_length": 600
+  },
+  "text": "Message to the customer\nnow Good morning,\nyour order leaves tomorrow."
+ },
+ {
+  "type": "component",
+  "id": "cmp_single_choice",
+  "component": "single_choice",
+  "props": {
+   "label": "Which supplier?",
+   "options": [
+    {
+     "label": "Olmo Boxes",
+     "detail": "Three days",
+     "note": "412 euros"
+    },
+    {
+     "label": "Betulla Packaging",
+     "detail": "One week",
+     "note": "388 euros"
+    }
+   ],
+   "value": "Olmo Boxes",
+   "submit": "Choose"
+  },
+  "text": "Which supplier?\nOlmo Boxes: Three days, 412 euros\nBetulla Packaging: One week, 388 euros"
+ },
+ {
+  "type": "component",
+  "id": "cmp_multiple_choice",
+  "component": "multiple_choice",
+  "props": {
+   "label": "What goes in the report?",
+   "options": [
+    {
+     "label": "Sales"
+    },
+    {
+     "label": "Returns"
+    },
+    {
+     "label": "Stock"
+    }
+   ],
+   "values": [
+    "Sales"
+   ]
+  },
+  "text": "What goes in the report?\nSales\nReturns\nStock"
+ },
+ {
+  "type": "component",
+  "id": "cmp_slider",
+  "component": "slider",
+  "props": {
+   "label": "Discount",
+   "min": 0,
+   "max": 30,
+   "step": 1,
+   "value": 10,
+   "unit": "%",
+   "results": [
+    {
+     "label": "The customer pays",
+     "amount": 486.2,
+     "apply": "discount",
+     "unit": "EUR"
+    }
+   ],
+   "submit": "Apply"
+  },
+  "text": "Discount\n0% - 30%"
+ },
+ {
+  "type": "component",
+  "id": "cmp_date_time",
+  "component": "date_time",
+  "props": {
+   "label": "When should the courier come?",
+   "type": "datetime",
+   "min": "2027-01-04",
+   "max": "2027-01-29",
+   "slots": [
+    {
+     "time": "09:00",
+     "taken": false
+    },
+    {
+     "time": "11:30",
+     "taken": true
+    },
+    {
+     "time": "15:00",
+     "taken": false
+    }
+   ],
+   "submit": "Book"
+  },
+  "text": "When should the courier come?\n09:00, 15:00"
+ },
+ {
+  "type": "component",
+  "id": "cmp_button",
+  "component": "button",
+  "props": {
+   "title": "OR-2048 is ready",
+   "actions": [
+    {
+     "label": "Call the courier",
+     "style": "primary"
+    },
+    {
+     "label": "Track it",
+     "url": "https://files.app.example/track/2048",
+     "style": "plain"
+    },
+    {
+     "label": "Cancel the order",
+     "style": "danger"
+    }
+   ]
+  },
+  "text": "OR-2048 is ready\n- Call the courier\n- Track it: https://files.app.example/track/2048\n- Cancel the order"
+ },
+ {
+  "type": "component",
+  "id": "cmp_image",
+  "component": "image",
+  "props": {
+   "url": "https://files.app.example/shelf.jpg",
+   "alt": "Bowls drying on a shelf",
+   "caption": "Taken this morning"
+  },
+  "text": "Bowls drying on a shelf\nTaken this morning\nhttps://files.app.example/shelf.jpg"
+ },
+ {
+  "type": "component",
+  "id": "cmp_gallery",
+  "component": "gallery",
+  "props": {
+   "title": "New glazes",
+   "images": [
+    {
+     "url": "https://files.app.example/a.jpg",
+     "alt": "Fog glaze"
+    },
+    {
+     "url": "https://files.app.example/b.jpg",
+     "alt": "Slate glaze"
+    },
+    {
+     "url": "https://files.app.example/c.jpg",
+     "alt": "Moss glaze"
+    }
+   ]
+  },
+  "text": "New glazes\n- Fog glaze: https://files.app.example/a.jpg\n- Slate glaze: https://files.app.example/b.jpg\n- Moss glaze: https://files.app.example/c.jpg"
+ },
+ {
+  "type": "component",
+  "id": "cmp_video",
+  "component": "video",
+  "props": {
+   "url": "https://files.app.example/kiln.webm",
+   "title": "Loading the kiln",
+   "caption": "40 seconds, no sound",
+   "poster": "https://files.app.example/kiln.jpg"
+  },
+  "text": "Loading the kiln\n40 seconds, no sound\nhttps://files.app.example/kiln.webm"
+ },
+ {
+  "type": "component",
+  "id": "cmp_audio",
+  "component": "audio",
+  "props": {
+   "url": "https://files.app.example/call.webm",
+   "title": "Call from Miralago Hotel",
+   "transcript": "Good morning, could you add six cups?"
+  },
+  "text": "Call from Miralago Hotel\nGood morning, could you add six cups?\nhttps://files.app.example/call.webm"
+ },
+ {
+  "type": "component",
+  "id": "cmp_figure",
+  "component": "figure",
+  "props": {
+   "label": "Sales in December",
+   "value": 41250.5,
+   "unit": "EUR",
+   "previous": 37800,
+   "change": 9.1,
+   "change_unit": "%",
+   "better": "up",
+   "note": "against November",
+   "computed": true
+  },
+  "text": "Sales in December: €41,250.50, +9.1%, against November"
+ },
+ {
+  "type": "component",
+  "id": "cmp_indicators",
+  "component": "indicators",
+  "props": {
+   "title": "This week",
+   "items": [
+    {
+     "label": "Orders",
+     "value": 38,
+     "previous": 31,
+     "change": 22.6,
+     "change_unit": "%",
+     "better": "up",
+     "computed": true
+    },
+    {
+     "label": "Average order",
+     "value": 282.4,
+     "unit": "EUR",
+     "previous": 290,
+     "change": -2.6,
+     "change_unit": "%",
+     "better": "up",
+     "computed": true
+    },
+    {
+     "label": "Late",
+     "value": 2,
+     "previous": 5,
+     "change": -60,
+     "change_unit": "%",
+     "better": "down",
+     "computed": true
+    },
+    {
+     "label": "In stock",
+     "value": 97.5,
+     "unit": "%",
+     "change_unit": "%",
+     "better": "up"
+    }
+   ]
+  },
+  "text": "This week\nOrders: 38, +22.6%\nAverage order: €282.40, -2.6%\nLate: 2, -60%\nIn stock: 97.5%"
+ },
+ {
+  "type": "component",
+  "id": "cmp_goal",
+  "component": "goal",
+  "props": {
+   "label": "Sales of the quarter",
+   "value": 110250,
+   "target": 125000,
+   "minimum": 100000,
+   "unit": "EUR"
+  },
+  "text": "Sales of the quarter\n€110,250.00 of €125,000.00 (88.2%)"
+ },
+ {
+  "type": "component",
+  "id": "cmp_sparkline",
+  "component": "sparkline",
+  "props": {
+   "title": "Best sellers",
+   "unit": "pieces",
+   "items": [
+    {
+     "label": "Selce bowl",
+     "values": [
+      120,
+      132,
+      128,
+      151,
+      180
+     ],
+     "change": 50,
+     "computed": true
+    },
+    {
+     "label": "Nebbia cup",
+     "values": [
+      90,
+      84,
+      80,
+      71,
+      66
+     ],
+     "change": -26.7,
+     "computed": true
+    },
+    {
+     "label": "Moss vase",
+     "values": [
+      0,
+      4,
+      9
+     ],
+     "computed": true
+    }
+   ]
+  },
+  "text": "Best sellers\nSelce bowl: 120 pieces → 180 pieces, +50%\nNebbia cup: 90 pieces → 66 pieces, -26.7%\nMoss vase: 0 pieces → 9 pieces"
+ },
+ {
+  "type": "component",
+  "id": "cmp_traffic_light",
+  "component": "traffic_light",
+  "props": {
+   "title": "Stock",
+   "items": [
+    {
+     "label": "Selce bowl",
+     "detail": "540 pieces",
+     "state": "good",
+     "note": "Enough"
+    },
+    {
+     "label": "Nebbia cup",
+     "detail": "40 pieces",
+     "state": "attention",
+     "note": "Low"
+    },
+    {
+     "label": "Boxes",
+     "detail": "0 pieces",
+     "state": "problem",
+     "note": "Finished"
+    }
+   ],
+   "actions": [
+    {
+     "label": "Order the boxes",
+     "style": "plain"
+    }
+   ]
+  },
+  "text": "Stock\n- Selce bowl: Enough, 540 pieces\n- Nebbia cup: Low, 40 pieces\n- Boxes: Finished, 0 pieces"
+ },
+ {
+  "type": "component",
+  "id": "cmp_comparison",
+  "component": "comparison",
+  "props": {
+   "title": "Two suppliers",
+   "columns": [
+    "Olmo",
+    "Betulla"
+   ],
+   "rows": [
+    {
+     "label": "Price",
+     "values": [
+      "412 euros",
+      "388 euros"
+     ],
+     "best": "Betulla"
+    },
+    {
+     "label": "Delivery",
+     "values": [
+      "3 days",
+      "7 days"
+     ],
+     "best": "Olmo"
+    },
+    {
+     "label": "Minimum order",
+     "values": [
+      "500",
+      "500"
+     ],
+     "best": null
+    }
+   ]
+  },
+  "text": "Two suppliers\nPrice: Olmo 412 euros, Betulla 388 euros (best)\nDelivery: Olmo 3 days (best), Betulla 7 days\nMinimum order: Olmo 500, Betulla 500"
+ },
+ {
+  "type": "component",
+  "id": "cmp_before_after",
+  "component": "before_after",
+  "props": {
+   "title": "What changes in the order",
+   "changes": [
+    {
+     "label": "Cups",
+     "before": "120",
+     "after": "160"
+    },
+    {
+     "label": "Delivery",
+     "before": "8 January",
+     "after": "12 January"
+    }
+   ],
+   "before_image": "https://files.app.example/before.jpg",
+   "after_image": "https://files.app.example/after.jpg",
+   "alt": "The shelf before and after",
+   "actions": [
+    {
+     "label": "Change it",
+     "style": "primary"
+    }
+   ]
+  },
+  "text": "What changes in the order\nCups: 120 → 160\nDelivery: 8 January → 12 January\nThe shelf before and after"
+ },
+ {
+  "type": "component",
+  "id": "cmp_pros_cons",
+  "component": "pros_cons",
+  "props": {
+   "title": "A second kiln",
+   "pros": [
+    "Double the pieces a week",
+    "No stop for repairs"
+   ],
+   "cons": [
+    "Six months to pay back"
+   ]
+  },
+  "text": "A second kiln\n+ Double the pieces a week\n+ No stop for repairs\n- Six months to pay back"
+ },
+ {
+  "type": "component",
+  "id": "cmp_ranking",
+  "component": "ranking",
+  "props": {
+   "title": "Best sellers",
+   "measures": [
+    {
+     "label": "Pieces",
+     "unit": "pieces"
+    },
+    {
+     "label": "Sales",
+     "unit": "EUR"
+    }
+   ],
+   "items": [
+    {
+     "label": "Selce bowl",
+     "values": [
+      711,
+      5972.4
+     ]
+    },
+    {
+     "label": "Nebbia cup",
+     "values": [
+      391,
+      2697.9
+     ]
+    },
+    {
+     "label": "Ardesia plate",
+     "values": [
+      402,
+      4502.4
+     ]
+    }
+   ]
+  },
+  "text": "Best sellers\n1. Selce bowl: 711 pieces, €5,972.40\n2. Ardesia plate: 402 pieces, €4,502.40\n3. Nebbia cup: 391 pieces, €2,697.90"
+ },
+ {
+  "type": "component",
+  "id": "cmp_rating",
+  "component": "rating",
+  "props": {
+   "title": "Selce bowl",
+   "average": 4.6,
+   "count": 45,
+   "distribution": [
+    {
+     "stars": 5,
+     "count": 31
+    },
+    {
+     "stars": 4,
+     "count": 12
+    },
+    {
+     "stars": 3,
+     "count": 0
+    },
+    {
+     "stars": 2,
+     "count": 2
+    },
+    {
+     "stars": 1,
+     "count": 0
+    }
+   ],
+   "ask": "How do you like it?"
+  },
+  "text": "Selce bowl\n4.6 out of 5 (45 ratings)\nHow do you like it?"
+ },
+ {
+  "type": "component",
+  "id": "cmp_steps",
+  "component": "steps",
+  "props": {
+   "title": "Your return",
+   "steps": [
+    {
+     "label": "Asked",
+     "note": "28 December",
+     "state": "done"
+    },
+    {
+     "label": "Picked up",
+     "state": "current"
+    },
+    {
+     "label": "Refunded",
+     "state": "todo"
+    }
+   ]
+  },
+  "text": "Your return\n- Asked: done, 28 December\n- Picked up: in progress\n- Refunded: to do"
+ },
+ {
+  "type": "component",
+  "id": "cmp_timeline",
+  "component": "timeline",
+  "props": {
+   "title": "OR-2048",
+   "events": [
+    {
+     "when": "2026-12-30T14:20",
+     "title": "In the kiln",
+     "detail": "Second firing"
+    },
+    {
+     "when": "2026-12-28",
+     "title": "Order placed"
+    }
+   ]
+  },
+  "text": "OR-2048\n- 30 December 2026, 14:20: In the kiln, Second firing\n- 28 December 2026: Order placed"
+ },
+ {
+  "type": "component",
+  "id": "cmp_calendar",
+  "component": "calendar",
+  "props": {
+   "title": "January",
+   "events": [
+    {
+     "date": "2027-01-04",
+     "title": "Miralago Hotel",
+     "time": "9:00 - 11:00"
+    },
+    {
+     "date": "2027-01-12",
+     "title": "Porto Restaurant",
+     "detail": "Tasting"
+    },
+    {
+     "date": "2027-01-04",
+     "title": "Courier"
+    }
+   ]
+  },
+  "text": "January\n- 4 January 2027: Courier\n- 4 January 2027: 9:00 - 11:00, Miralago Hotel\n- 12 January 2027: Porto Restaurant, Tasting"
+ },
+ {
+  "type": "component",
+  "id": "cmp_gantt",
+  "component": "gantt",
+  "props": {
+   "title": "Spring collection",
+   "tasks": [
+    {
+     "label": "Prototypes",
+     "start": "2027-01-11",
+     "end": "2027-01-29",
+     "progress": 40,
+     "important": false
+    },
+    {
+     "label": "Glazes",
+     "start": "2027-01-18",
+     "end": "2027-02-12",
+     "important": true,
+     "note": "If it slips, the launch slips"
+    },
+    {
+     "label": "Launch",
+     "start": "2027-03-22",
+     "end": "2027-03-22",
+     "important": false
+    }
+   ]
+  },
+  "text": "Spring collection\n- Prototypes: 11 January 2027 - 29 January 2027\n- Glazes: 18 January 2027 - 12 February 2027, If it slips, the launch slips\n- Launch: 22 March 2027"
+ },
+ {
+  "type": "component",
+  "id": "cmp_kanban",
+  "component": "kanban",
+  "props": {
+   "title": "Orders",
+   "columns": [
+    {
+     "title": "To prepare",
+     "cards": [
+      {
+       "title": "OR-2049",
+       "detail": "Porto Restaurant",
+       "value": "486.20 euros"
+      },
+      {
+       "title": "OR-2050",
+       "detail": "Tre Archi Cafe"
+      }
+     ]
+    },
+    {
+     "title": "In preparation",
+     "cards": [
+      {
+       "title": "OR-2048"
+      }
+     ]
+    },
+    {
+     "title": "Shipped",
+     "cards": []
+    }
+   ],
+   "movable": true
+  },
+  "text": "Orders\nTo prepare: OR-2049 Porto Restaurant 486.20 euros; OR-2050 Tre Archi Cafe\nIn preparation: OR-2048\nShipped: -"
+ },
+ {
+  "type": "component",
+  "id": "cmp_document",
+  "component": "document",
+  "props": {
+   "title": "Quote PV-118",
+   "subtitle": "Le Querce Restaurant",
+   "currency": "EUR",
+   "lines": [
+    {
+     "description": "Selce bowl",
+     "detail": "Fog glaze",
+     "quantity": 120,
+     "unit_price": 8.4,
+     "discount_percent": 10,
+     "amount": 907.2
+    },
+    {
+     "description": "Ardesia plate",
+     "quantity": 60,
+     "unit_price": 11.25,
+     "amount": 675
+    },
+    {
+     "description": "Tasting",
+     "quantity": 1,
+     "unit_price": 80,
+     "tax_percent": 10,
+     "amount": 80
+    }
+   ],
+   "discount_percent": 5,
+   "shipping": 24,
+   "tax_percent": 22,
+   "tax_name": "VAT",
+   "notes": "Valid for 30 days",
+   "subtotal": 1662.2,
+   "discount": 83.11,
+   "taxes": [
+    {
+     "percent": 22,
+     "base": 1527.09,
+     "amount": 335.96
+    },
+    {
+     "percent": 10,
+     "base": 76,
+     "amount": 7.6
+    }
+   ],
+   "total": 1946.65
+  },
+  "text": "Quote PV-118: Le Querce Restaurant\nSelce bowl: 120 × €8.40, -10% = €907.20\nArdesia plate: 60 × €11.25 = €675.00\nTasting: 1 × €80.00 = €80.00\nSubtotal: €1,662.20\nDiscount 5%: -€83.11\nShipping: €24.00\nVAT 22%: €335.96\nVAT 10%: €7.60\nTotal: €1,946.65\nValid for 30 days"
+ },
+ {
+  "type": "component",
+  "id": "cmp_customer",
+  "component": "customer",
+  "props": {
+   "name": "Le Querce Restaurant",
+   "subtitle": "Customer since 2021",
+   "fields": [
+    {
+     "label": "Contact",
+     "value": "Elena Prati"
+    },
+    {
+     "label": "Payment",
+     "value": "30 days"
+    }
+   ],
+   "last_order": "OR-2048",
+   "status": {
+    "label": "In preparation",
+    "tone": "progress"
+   },
+   "actions": [
+    {
+     "label": "Write",
+     "url": "mailto:orders@app.example",
+     "style": "plain"
+    },
+    {
+     "label": "Show the orders",
+     "style": "plain"
+    }
+   ]
+  },
+  "text": "Le Querce Restaurant: Customer since 2021\nContact: Elena Prati\nPayment: 30 days\nOR-2048: In preparation\nWrite: mailto:orders@app.example"
+ },
+ {
+  "type": "component",
+  "id": "cmp_product",
+  "component": "product",
+  "props": {
+   "name": "Selce bowl",
+   "detail": "Stoneware, 16 cm",
+   "image": "https://files.app.example/bowl.jpg",
+   "price": 8.4,
+   "currency": "EUR",
+   "variants": {
+    "label": "Glaze",
+    "options": [
+     "Fog",
+     "Slate",
+     "Moss"
+    ]
+   },
+   "quantity": {
+    "value": 6,
+    "max": 45
+   },
+   "submit": "Add to the order"
+  },
+  "text": "Selce bowl\nStoneware, 16 cm\n€8.40\nGlaze: Fog, Slate, Moss"
+ },
+ {
+  "type": "component",
+  "id": "cmp_order",
+  "component": "order",
+  "props": {
+   "number": "OR-2048",
+   "subtitle": "28 December 2026",
+   "status": {
+    "label": "In preparation",
+    "tone": "progress"
+   },
+   "summary": "3 items, 181 pieces",
+   "total": 2002.26,
+   "currency": "EUR",
+   "images": [
+    "https://files.app.example/bowl.jpg",
+    "https://files.app.example/plate.jpg"
+   ],
+   "fields": [],
+   "actions": [
+    {
+     "label": "Open",
+     "url": "/orders/2048",
+     "style": "plain"
+    }
+   ]
+  },
+  "text": "OR-2048: 28 December 2026 (In preparation)\n3 items, 181 pieces\nTotal: €2,002.26\nOpen: /orders/2048"
+ },
+ {
+  "type": "component",
+  "id": "cmp_shipment",
+  "component": "shipment",
+  "props": {
+   "title": "OR-2046",
+   "subtitle": "Courier 77120",
+   "status": {
+    "label": "On its way",
+    "tone": "progress"
+   },
+   "steps": [
+    {
+     "label": "Prepared",
+     "state": "done"
+    },
+    {
+     "label": "Picked up",
+     "note": "30 December, 17:10",
+     "state": "done"
+    },
+    {
+     "label": "Travelling",
+     "state": "current"
+    },
+    {
+     "label": "Delivered",
+     "state": "todo"
+    }
+   ],
+   "arrival": "Friday 1 January, by 18:00",
+   "actions": []
+  },
+  "text": "OR-2046: Courier 77120 (On its way)\n- Prepared: done\n- Picked up: done, 30 December, 17:10\n- Travelling: in progress\n- Delivered: to do\nFriday 1 January, by 18:00"
+ },
+ {
+  "type": "component",
+  "id": "cmp_due_dates",
+  "component": "due_dates",
+  "props": {
+   "title": "To collect",
+   "currency": "EUR",
+   "groups": [
+    {
+     "when": "overdue",
+     "total": 742,
+     "items": [
+      {
+       "date": "2026-12-15",
+       "title": "Invoice 77",
+       "detail": "Porto",
+       "amount": 742,
+       "action": "Remind them"
+      }
+     ]
+    },
+    {
+     "when": "week",
+     "total": 1210.1,
+     "items": [
+      {
+       "date": "2027-01-05",
+       "title": "Invoice 88",
+       "amount": 1210.1
+      }
+     ]
+    },
+    {
+     "when": "later",
+     "total": 128.4,
+     "items": [
+      {
+       "date": "2027-01-20",
+       "title": "Invoice 91",
+       "detail": "Tre Archi",
+       "amount": 128.4
+      }
+     ]
+    }
+   ]
+  },
+  "text": "To collect\nOverdue: €742.00\n- 15 December 2026: Invoice 77, Porto, €742.00\nWithin 7 days: €1,210.10\n- 5 January 2027: Invoice 88, €1,210.10\nLater: €128.40\n- 20 January 2027: Invoice 91, Tre Archi, €128.40"
+ },
+ {
+  "type": "component",
+  "id": "cmp_person",
+  "component": "person",
+  "props": {
+   "name": "Elena Prati",
+   "role": "Orders",
+   "status": {
+    "label": "On holiday",
+    "tone": "attention"
+   },
+   "until": "Back on 7 January",
+   "fields": [
+    {
+     "label": "Languages",
+     "value": "Italian, English"
+    }
+   ],
+   "actions": [
+    {
+     "label": "Call",
+     "url": "tel:+390000000000",
+     "style": "plain"
+    }
+   ]
+  },
+  "text": "Elena Prati: Orders (On holiday)\nBack on 7 January\nLanguages: Italian, English\nCall: tel:+390000000000"
+ },
+ {
+  "type": "component",
+  "id": "cmp_org_chart",
+  "component": "org_chart",
+  "props": {
+   "title": "Production",
+   "top": {
+    "name": "Marta Riva",
+    "role": "Director",
+    "team": [
+     {
+      "name": "Paolo Neri",
+      "role": "Kilns",
+      "team": [
+       {
+        "name": "Ada Conti",
+        "team": []
+       }
+      ]
+     },
+     {
+      "name": "Elena Prati",
+      "role": "Orders",
+      "team": []
+     }
+    ]
+   }
+  },
+  "text": "Production\n- Marta Riva: Director\n  - Paolo Neri: Kilns\n    - Ada Conti\n  - Elena Prati: Orders"
+ },
+ {
+  "type": "component",
+  "id": "cmp_document_preview",
+  "component": "document_preview",
+  "props": {
+   "name": "Supply agreement.pdf",
+   "info": "PDF, 2 pages",
+   "url": "/files/agreement.pdf",
+   "pages": [
+    {
+     "title": "Supply agreement",
+     "text": "1. Object.\n\n2. Delivery."
+    },
+    {
+     "text": "3. Price.\n\n4. Payment."
+    }
+   ]
+  },
+  "text": "Supply agreement.pdf\nPDF, 2 pages\n/files/agreement.pdf\nSupply agreement\n1. Object.\n\n2. Delivery.\n3. Price.\n\n4. Payment."
+ },
+ {
+  "type": "component",
+  "id": "cmp_checklist",
+  "component": "checklist",
+  "props": {
+   "title": "Before the fair",
+   "items": [
+    {
+     "label": "Book the stand",
+     "detail": "Marta",
+     "done": true
+    },
+    {
+     "label": "Print the catalogue",
+     "detail": "Elena",
+     "done": false
+    },
+    {
+     "label": "Pack the samples",
+     "done": false
+    }
+   ],
+   "submit": "Save the list"
+  },
+  "text": "Before the fair\n[x] Book the stand: Marta\n[ ] Print the catalogue: Elena\n[ ] Pack the samples"
+ },
+ {
+  "type": "component",
+  "id": "cmp_file_upload",
+  "component": "file_upload",
+  "props": {
+   "label": "Photos of the damage",
+   "hint": "Up to 5 pictures"
+  },
+  "text": "Photos of the damage\nUp to 5 pictures"
+ }
+]

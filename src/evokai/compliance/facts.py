@@ -238,6 +238,7 @@ async def _agents(svc: Services, app: m.Application) -> list[dict[str, Any]]:
                 "diagram": ct.diagram,
                 "ask": ct.ask,
                 "memory": ct.memory,
+                "components": ct.components.enabled,
             },
             "security": {c.id: policy.mode(c.id) for c in CONTROLS if c.id not in AI_TOOLS_ONLY},
             "ownPolicy": d.security is not None,

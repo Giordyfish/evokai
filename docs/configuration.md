@@ -376,7 +376,7 @@ which choices exist, and the console grants or revokes them one by one.
 | `mcp` (`mcp_servers`) | a registered MCP server | true / false | true |
 | `tool` (`tools`) | `server/tool` (the server's own tool name) | true / false | true |
 | `skill` (`skills`) | a skill | true / false | true |
-| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`; `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
+| `client` (`client_tools`) | `navigate`, `chart`, `diagram`, `ask`, `confirm`, `memory`, `components` ([interface components](components.md)); `session` (custom client tools a session token or a server run declares); a custom client tool's name or a pattern (`kiosk_*`) ([client tools](client-tools.md)) | true / false | true; `session` false |
 | `voice` (`voice`) | `browser` (on-device speech), `server` (Pipecat) | true / false | true |
 | `stt` (`stt`) | a server speech-to-text engine (`EVOKAI_VOICE_STT`) | true / false | true |
 | `tts` (`tts`) | `browser/<voice id>` or `server/<voice id>` | true / false | true |

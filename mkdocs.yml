@@ -92,6 +92,7 @@ nav:
       - Prompt modules: prompt-modules.md
       - Inline markup: markup.md
       - Server speech: voice.md
+      - Interface components: components.md
       - Client tools: client-tools.md
       - Reasoning, tool arguments and types: streaming.md
       - Attachments: attachments.md

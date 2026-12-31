@@ -253,6 +253,8 @@ class Session(Base):
     client_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(sa.JSON)
     """Custom client tools the session token declared (``evokai.tools.custom``): too big for the
     token, kept with the conversation and replaced by a later mint that sends them."""
+    components: Mapped[list[str] | None] = mapped_column(sa.JSON)
+    """The groups of interface components the agent opened (``evokai.tools.components``)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="active")
     last_seq: Mapped[int] = mapped_column(sa.Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)

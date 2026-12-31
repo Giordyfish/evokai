@@ -93,7 +93,7 @@ ATTACHMENT_ITEMS = ("*",)
 """Files people attach to chat messages (``evokai.attachments``), off until granted; the agent's
 ``attachments`` turns them on and sets the kinds and sizes."""
 
-CLIENT_TOOLS = ("navigate", "chart", "diagram", "ask", "confirm", "memory")
+CLIENT_TOOLS = ("navigate", "chart", "diagram", "ask", "confirm", "memory", "components")
 CLIENT_SESSION = "session"
 """The client grant of custom client tools declared by a session token or a server run (off until
 granted); a custom tool's own name (or a pattern) is a client grant too."""
@@ -413,7 +413,7 @@ class Grants:
         return self._flag(SKILL, name)
 
     def client(self, name: str) -> bool:
-        """Whether a client tool may be used (navigate, chart, diagram, ask, confirm, memory).
+        """Whether a client tool may be used (one of ``CLIENT_TOOLS``).
 
         Returns:
             True if granted.
@@ -584,6 +584,9 @@ class Grants:
                 "diagram": ct.diagram and self.client("diagram"),
                 "ask": ct.ask and self.client("ask"),
                 "memory": ct.memory and self.client("memory"),
+                "components": ct.components.model_copy(
+                    update={"enabled": ct.components.enabled and self.client("components")}
+                ),
                 "custom": [t for t in ct.custom if self.client_tool(t.name, static=True)],
             }
         )
@@ -655,6 +658,7 @@ class Grants:
             "diagram": ct.diagram,
             "ask": ct.ask,
             "memory": ct.memory,
+            "components": ct.components.enabled,
         }
         for name, on in enabled.items():
             if not on or self.client(name):

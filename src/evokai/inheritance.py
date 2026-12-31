@@ -135,6 +135,9 @@ _DECLARED: tuple[Setting, ...] = (
     _agent("client_tools.diagram", "answers", "bool", "lower"),
     _agent("client_tools.ask", "answers", "bool", "lower"),
     _agent("client_tools.memory", "answers", "bool", "lower"),
+    _agent("client_tools.components.enabled", "answers", "bool", "lower"),
+    _agent("client_tools.components.groups", "answers", "list", "lower"),
+    _agent("client_tools.components.open", "answers", "list"),
     _agent("client_tools.end_turn_after_ui", "answers", "bool"),
     _agent("markup", "answers", "map", merge="merge", stored_as="markup"),
     # Files and code

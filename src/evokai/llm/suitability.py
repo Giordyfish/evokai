@@ -132,7 +132,14 @@ def agent_complexity(
         The tier and its factors.
     """
     ct = agent.client_tools
-    client = sum([ct.navigate.enabled, ct.chart, ct.diagram, ct.ask, ct.memory])
+    client = sum([
+        ct.navigate.enabled,
+        ct.chart,
+        ct.diagram,
+        ct.ask,
+        ct.memory,
+        ct.components.enabled,
+    ])
     builtins = (
         (1 if agent.knowledge and agent.knowledge.bases else 0)
         + (1 if agent.code else 0)

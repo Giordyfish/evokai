@@ -356,7 +356,12 @@ class ChannelService:
         finally:
             stop()
             self.svc.hub.drop_if_idle(run.session.id)
-        out.text = "".join(e.get("delta", "") for e in events if e["type"] == "text").strip()
+        # An interface component goes in words, where the agent put it.
+        out.text = "".join(
+            f"\n\n{e['text']}\n\n" if e["type"] == "component" else e.get("delta", "")
+            for e in events
+            if e["type"] in {"text", "component"}
+        ).strip()
         for e in events:
             if e["type"] == "confirm":
                 out.confirm = e

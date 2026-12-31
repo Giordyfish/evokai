@@ -59,6 +59,7 @@ const CLIENT: Record<string, TextKey> = {
   ask: 'perms.c.ask',
   confirm: 'perms.c.confirm',
   memory: 'perms.c.memory',
+  components: 'perms.c.components',
 }
 const LEVELS = ['any', 'fallback', 'off'] as const
 const levelLabels = (): Record<ModelGrant, string> => ({ any: t('perms.lv.any'), fallback: t('perms.lv.fallback'), off: t('perms.lv.off') })

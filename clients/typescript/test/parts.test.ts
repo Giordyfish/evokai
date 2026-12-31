@@ -3,7 +3,9 @@ import { fromHistory, fromStored, initialState, reduce, type ChatMessage, type S
 
 const chart = { type: 'donut', title: 'Q', subtitle: '', unit: 'count', points: [{ label: 'A', value: 3 }, { label: 'B', value: 1 }] }
 
-/** A turn as it streamed: text, a tool, more text and a chart, a citation, a last sentence. */
+const part = { type: 'component', id: 'cmp_1', component: 'steps', props: { steps: [{ label: 'Asked', state: 'done' }] }, text: '1. Asked (done)' }
+
+/** A turn as it streamed: text, a tool, more text and a chart, a citation, a component, a last sentence. */
 const live: EvokaiEvent[] = [
   { type: 'conversation', id: 'c', turnStarted: true },
   { type: 'text', delta: 'Let me ' },
@@ -13,6 +15,7 @@ const live: EvokaiEvent[] = [
   { type: 'text', delta: '24 orders [1]. ' },
   { type: 'citation', index: 1, kb: 'kb', documentId: 'd', title: 'Doc', location: { charStart: 0, charEnd: 4 }, snippet: 's', url: null },
   { type: 'chart', chart },
+  part,
   { type: 'text', delta: 'Done.' },
   { type: 'done', conversationId: 'c', reason: 'end_turn' },
 ] as unknown as EvokaiEvent[]
@@ -41,6 +44,7 @@ const stored: StoredMessage[] = [
       { type: 'text', delta: '24 orders [1]. ' },
       live[6]!,
       { type: 'chart', chart },
+      part,
     ],
     feedback: null,
   },
@@ -62,7 +66,7 @@ describe('ordered parts', () => {
     const now = streamed(live)
     const reloaded = fromStored(stored, null)
     expect(shown(reloaded)).toEqual(shown(now.messages))
-    expect(reloaded[1]!.parts.map((p) => p.kind)).toEqual(['text', 'tool', 'text', 'chart', 'text'])
+    expect(reloaded[1]!.parts.map((p) => p.kind)).toEqual(['text', 'tool', 'text', 'chart', 'component', 'text'])
     // One message per turn: thumbs go to the last stored message with text.
     expect(reloaded[1]).toMatchObject({ messageId: 'a3', feedback: 1, turnId: 't' })
   })

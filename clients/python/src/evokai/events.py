@@ -24,6 +24,7 @@ __all__ = [
     "AskEvent",
     "ChartEvent",
     "ChatResult",
+    "ComponentEvent",
     "ConfirmEvent",
     "ConfirmedEvent",
     "ConnectEvent",
@@ -127,6 +128,19 @@ class DiagramEvent(BaseEvent):
 
     type: Literal["diagram"] = "diagram"
     diagram: dict[str, Any]
+
+
+class ComponentEvent(BaseEvent):
+    """A part of the answer made of data: a table, a form, a calendar (``docs/components.md``)."""
+
+    type: Literal["component"] = "component"
+    id: str
+    component: str
+    """Its name (``table``, ``document``...), or one of the application's own."""
+    props: dict[str, Any]
+    """Its data, checked by the service, with what it computed (totals, changes)."""
+    text: str = ""
+    """The same thing in words, for an application that does not draw it."""
 
 
 class AskEvent(BaseEvent):
@@ -297,6 +311,7 @@ KnownEvent = Annotated[
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
@@ -320,6 +335,7 @@ Event = (
     | ToolEvent
     | ChartEvent
     | DiagramEvent
+    | ComponentEvent
     | AskEvent
     | NavigateEvent
     | ConnectEvent
@@ -344,6 +360,7 @@ _TYPES = frozenset({
     "tool",
     "chart",
     "diagram",
+    "component",
     "ask",
     "navigate",
     "connect",

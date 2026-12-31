@@ -19,8 +19,9 @@ Mapping (see ``docs/ag-ui.md``):
   ``responseSchema {answer}``; the client resumes with ``resume: [{interruptId, status, payload}]``.
   A ``CUSTOM`` event (``evokai.confirm``, ``evokai.ask``) carries the same payload for frontends
   that render human-in-the-loop with their own components;
-- ``chart``, ``diagram``, ``navigate``, ``say``, ``speech``, ``citation`` (a knowledge base passage
-  the answer cites), ``reasoning`` (``show_reasoning``) → ``CUSTOM`` (``evokai.<type>``); a
+- ``chart``, ``diagram``, ``component``, ``navigate``, ``say``, ``speech``, ``citation`` (a
+  knowledge base passage the answer cites), ``reasoning`` (``show_reasoning``) → ``CUSTOM``
+  (``evokai.<type>``); a
   ``tool`` event about a call that has not run (``args``, ``waiting``, ``skipped``) is not sent;
 - ``usage`` → ``CUSTOM evokai.usage`` and a ``STATE_DELTA`` of ``/evokai/usage`` (shares of the
   caps, never amounts); the run starts with a ``STATE_SNAPSHOT`` of ``{evokai: {conversationId,
@@ -60,7 +61,17 @@ CONFIRM_SCHEMA = {
 UNRUN = frozenset({"args", "waiting", "skipped"})
 """Statuses of a ``tool`` event about a call that has not run (``show_tool_args``)."""
 
-CUSTOM_EVENTS = ("chart", "diagram", "file", "navigate", "say", "speech", "citation", "reasoning")
+CUSTOM_EVENTS = (
+    "chart",
+    "diagram",
+    "component",
+    "file",
+    "navigate",
+    "say",
+    "speech",
+    "citation",
+    "reasoning",
+)
 
 
 class AguiMessage(BaseModel):
