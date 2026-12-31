@@ -247,7 +247,7 @@ async def test_any_console_login_reads_the_catalogue(gate: Gate) -> None:
     assert said["regions"] == ["cn", "eu", "us", "other"]
     one = next(x for x in said["items"] if x["id"] == "deepseek")
     assert (one["country"], one["region"], one["provider"]) == ("CN", "cn", None)
-    assert "deepseek.com" in one["domains"]
+    assert {"deepseek.com"} <= set(one["domains"])
 
 
 async def test_the_proxy_refuses_and_counts_the_blocked_services(gate: Gate) -> None:
@@ -344,7 +344,7 @@ async def test_a_block_by_name_reaches_the_hosts_nobody_reads(gate: Gate) -> Non
     assert p.note_site("api.openai.com", "") is None
     assert pac.index('host == "api.openai.com"') < pac.index("ais[name]")
     said = (await client.get(PROXY, headers=OP)).json()
-    assert "api.openai.com" in said["reads"] and "api.x.ai" not in said["reads"]
+    assert {"api.openai.com", "api.x.ai"} & set(said["reads"]) == {"api.openai.com"}
 
 
 async def test_what_an_older_certificate_does_not_cover_is_blocked(

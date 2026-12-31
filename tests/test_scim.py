@@ -1021,3 +1021,12 @@ async def test_the_id_of_a_deleted_person_goes_to_who_has_it_now(d: Directory) -
     store, key = d.env.svc.store.directory, d.env.svc.keyring.hash_key
     assert some(await store.known([ext], None, key)).id == new["id"]
     assert some(await store.known([], ADA, key)).id == old["id"]  # still refused
+
+
+def test_an_address_is_recognised_at_once_however_long_the_text() -> None:
+    assert provisioning.address_of("Ada@Mail.Example.com ", None) == "ada@mail.example.com"
+    for wrong in ("ada", "ada@example", "ada@example..com", "a b@example.com"):
+        assert provisioning.address_of(wrong, None) is None
+    started = time.perf_counter()
+    assert provisioning.address_of("a@" + "!." * 50_000 + " x", None) is None
+    assert time.perf_counter() - started < 1  # over ten seconds when every dot was tried again

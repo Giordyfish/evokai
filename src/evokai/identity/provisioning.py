@@ -55,7 +55,7 @@ MICROSOFT = (
 another, which a person might write."""
 
 
-_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 class Token(BaseModel):

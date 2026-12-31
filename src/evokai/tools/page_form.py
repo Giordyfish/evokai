@@ -124,7 +124,7 @@ class Rejected(ValueError):
 
 
 _LINE = _paragraphs(MAX_VALUE)
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 def _plain(v: Any) -> str:
