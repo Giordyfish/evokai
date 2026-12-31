@@ -309,6 +309,7 @@ class AgentRunner:
             channel=guard_channel,
             instructions=instructions.text if instructions else agent.instructions,
             tags=tags,
+            tags_known=channel not in {"a2a", "email"},
         )
         if channel == "email":
             # The reply goes to a person as it is: the controls on what a person reads apply
@@ -480,6 +481,7 @@ class AgentRunner:
             worker_calls=eng.settings.worker_model_calls,
             limits=limits,
             subject_caps=limits is not None,
+            app=app,
         )
         # Nobody can confirm in a server run: tools that change data, and tools an ask rule may
         # make wait for the person, are not offered.

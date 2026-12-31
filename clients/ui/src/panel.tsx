@@ -27,7 +27,7 @@ import { fill, type Strings } from './strings'
 import { stepIcon, Thinking, Trace, type Step } from './trace'
 import type { OrbColors, OrbImages } from './theme'
 import { UsageRing } from './usage'
-import { AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
+import { ApprovalCard, AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
 
 export function useController(c: Controller): ControllerState {
   const [s, set] = useState(c.state)
@@ -384,6 +384,8 @@ function Parts({
         return <ConnectCard key={i} provider={part.provider} title={part.title} c={p.c} state={p.st} />
       case 'confirm':
         return <ConfirmCard key={i} items={part.items} why={part.why} details={part.details} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
+      case 'approval':
+        return <ApprovalCard key={i} approval={part.approval} disabled={p.busy} onDecide={(run) => void p.c.session.confirm(part.approval.approvalId, run)} />
       case 'error':
         return (
           <div key={i} class="err" part="error" role="alert">

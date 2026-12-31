@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
 from evokai.models import (
+    CallApproval,
     ConfirmField,
     ConfirmReason,
     HistoryMessage,
@@ -21,6 +22,7 @@ from evokai.models import (
 )
 
 __all__ = [
+    "ApprovalEvent",
     "AskEvent",
     "ChartEvent",
     "ChatResult",
@@ -204,6 +206,15 @@ class ConfirmEvent(BaseEvent):
     details: list[list[ConfirmField]] = Field(default_factory=list)
 
 
+class ApprovalEvent(BaseEvent, CallApproval):
+    """A call was sent to a manager, or its state changed in this turn.
+
+    Decisions are taken outside the conversation: ask ``session.approvals()`` for them.
+    """
+
+    type: Literal["approval"] = "approval"
+
+
 class ConfirmedEvent(BaseEvent):
     """Stored on the user message that answered a confirmation (history only, never streamed).
 
@@ -321,6 +332,7 @@ KnownEvent = Annotated[
     | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
+    | ApprovalEvent
     | UsageEvent
     | ErrorEvent
     | DoneEvent
@@ -345,6 +357,7 @@ Event = (
     | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
+    | ApprovalEvent
     | UsageEvent
     | ErrorEvent
     | DoneEvent
@@ -369,6 +382,7 @@ _TYPES = frozenset({
     "connect",
     "confirm",
     "confirmed",
+    "approval",
     "usage",
     "error",
     "done",
@@ -472,6 +486,8 @@ class SessionConversation(WireModel):
 
     messages: list[StoredMessage] = Field(default_factory=list)
     pending: PendingConfirmation | None = None
+    approvals: list[CallApproval] = Field(default_factory=list)
+    """The calls sent to a manager, as they are now."""
     last_seq: int = 0
     running_turn_id: str | None = None
 

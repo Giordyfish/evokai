@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 
-from evokai import audit
+from evokai import audit, audit_chain
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import admin_app, operator, services
 from evokai.core import changes
@@ -395,6 +395,43 @@ async def app_audit(
         "items": [_entry(e) for e in rows],
         "next": rows[-1].at.isoformat() if len(rows) == limit else None,
     }
+
+
+async def _checked(svc: Services, application_id: str | None, expect: str | None) -> dict[str, Any]:
+    try:
+        report = await svc.store.audit.verify(application_id, expect)
+    except ValueError as e:
+        raise BadRequest(str(e), code="audit_head") from e
+    return report.view()
+
+
+@router.get("/v1/admin/audit/verify")
+async def verify_app_audit(
+    svc: Svc, a: Admin, expect: Annotated[str | None, Query(max_length=100)] = None
+) -> dict[str, Any]:
+    """Check the hash chain of the application's audit log.
+
+    ``expect`` is a ``head`` noted at an earlier check: it must still be in the chain.
+
+    Returns:
+        ok, how many entries were checked, the head, and where the chain breaks (``problems``).
+    """
+    return await _checked(svc, a.application_id, expect)
+
+
+@router.get("/v1/console/audit/verify", dependencies=Owner)
+async def verify_audit(svc: Svc) -> dict[str, Any]:
+    """Check every hash chain of the audit log: the deployment's and each application's.
+
+    Returns:
+        ok, and items (one report for each chain, with the application's slug).
+    """
+    slugs = {x.id: x.slug for x in await svc.store.applications.all(kind=None)}
+    items = []
+    for chain in await audit_chain.chains(svc.db):
+        app_id = None if chain == audit_chain.DEPLOYMENT else chain
+        items.append({**await _checked(svc, app_id, None), "application": slugs.get(chain)})
+    return {"ok": all(x["ok"] for x in items), "items": items}
 
 
 @router.get("/v1/console/audit", dependencies=Owner)

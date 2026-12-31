@@ -1,5 +1,5 @@
 /**
- * One decision a workflow waits for: the question, the steps of the run around it, the values it will use (they can be
+ * One decision a workflow or a conversation's tool call waits for: the question, the steps of the run around it, the values it will use (they can be
  * corrected before approving), and at the foot the decision with an optional comment. `A` approves, `R` rejects,
  * `E` opens the correction.
  */
@@ -36,6 +36,7 @@ const flat = (steps: WorkflowOutlineStep[]): WorkflowOutlineStep[] => steps.flat
 function useRun(app: ConsoleApplication, a: WorkflowApproval): WorkflowRunDetail | null {
   const [run, setRun] = useState<WorkflowRunDetail | null>(null)
   useEffect(() => {
+    if (a.kind === 'tool') return
     let live = true
     forApp(app.id)
       .admin.workflows.run(a.runId)
@@ -79,6 +80,7 @@ function RunItem({ text }: { text: string }) {
 export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication; a: WorkflowApproval; onDecided: () => void; back: () => void }) {
   const c = useConsole()
   const api = forApp(app.id)
+  const tool = a.kind === 'tool'
   const run = useRun(app, a)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
@@ -131,7 +133,7 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
       const values = withChanges && a.edit ? changedValues(a.edit.proposal, draft) : undefined
       await api.admin.workflows.decide(a.id, { decision, comment: comment.trim() || undefined, values })
       if (decision === 'approve') sparkle(btn)
-      toast(decision === 'approve' ? t('ap.approved') : t('ap.rejected'), a.workflow, decision === 'approve' ? 'flame' : null)
+      toast(decision === 'approve' ? t(tool ? 'ap.tool.approved' : 'ap.approved') : t('ap.rejected'), a.workflow, decision === 'approve' ? 'flame' : null)
       await c.reloadApps()
       onDecided()
     } catch (err) {
@@ -200,9 +202,13 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
           <Orb name={agentBefore(a)} size={36} state={a.status === 'pending' ? 'waiting' : 'idle'} />
           <span>
             <b>{agentBefore(a)}</b>
-            <a class="lnk" style="color:inherit" href={appHref(app.slug, 'workflows', a.workflow)}>
-              {a.workflow}
-            </a>
+            {tool ? (
+              <code>{a.tool}</code>
+            ) : (
+              <a class="lnk" style="color:inherit" href={appHref(app.slug, 'workflows', a.workflow)}>
+                {a.workflow}
+              </a>
+            )}
           </span>
           <span class="x">
             {a.status === 'pending' ? (
@@ -213,7 +219,7 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
               ) : null
             ) : (
               <Tag tone={a.status === 'approved' ? 'ok' : a.status === 'rejected' ? 'warn' : ''} dot>
-                {t(`ap.s.${a.status}` as TextKey)}
+                {t((tool && a.state ? `ap.c.${a.state}` : `ap.s.${a.status}`) as TextKey)}
               </Tag>
             )}
           </span>
@@ -223,6 +229,13 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
           <p class="lead">
             {t('ap.decidedBy', { who: a.decidedBy ?? '', via: t(`ap.via.${a.decidedVia ?? 'console'}` as TextKey), when: a.decidedAt ? dateTime(a.decidedAt) : '' })}
             {a.comment ? ` ${t('ap.commentQuoted', { comment: a.comment })}` : ''}
+          </p>
+        ) : null}
+        {tool ? (
+          <p class="hint">
+            {a.why ? `${a.why}. ` : ''}
+            {t('ap.tool.note')}
+            {a.runUntil ? ` ${t('ap.tool.runUntil', { when: dateTime(a.runUntil) })}` : ''}
           </p>
         ) : null}
         {shown.summary.length ? (
@@ -242,6 +255,25 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
             </ul>
           </Part>
         ) : null}
+        {(shown.calls ?? []).map((call, i) =>
+          call.arguments.length ? (
+            <Part key={i} title={t('ap.call', { tool: call.tool })}>
+              <dl class={`vals card ${stale ? 'stale' : ''}`}>
+                {call.arguments.map((f, n) => (
+                  <div key={n} class={isLong(f.value) ? 'wide' : undefined}>
+                    <dt>{f.name}</dt>
+                    <dd>{f.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {call.complete ? null : (
+                <p class="hint" style="margin:8px 0 0">
+                  {t('ap.callUnknown')}
+                </p>
+              )}
+            </Part>
+          ) : null,
+        )}
         {details.length || a.edit ? (
           <Part
             title={t('td.values')}
@@ -312,12 +344,14 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
             </>
           ) : null}
         </p>
-        <div class="links" style="margin-top:10px">
-          <a class="lnk" href={runHref(app.slug, a.runId)}>
-            {t('ap.openRun')}
-            <Icon name="chev" />
-          </a>
-        </div>
+        {tool ? null : (
+          <div class="links" style="margin-top:10px">
+            <a class="lnk" href={runHref(app.slug, a.runId)}>
+              {t('ap.openRun')}
+              <Icon name="chev" />
+            </a>
+          </div>
+        )}
       </div>
     </Pane>
   )

@@ -197,6 +197,13 @@ CONTROLS: tuple[Control, ...] = (
         "Invalid calls are returned to the model as errors, never run.",
     ),
     Control(
+        "tools.changes",
+        "New and changed tools of MCP servers",
+        ("LLM03", "LLM01"),
+        "off",
+        "New and changed tools are not offered until somebody approves them.",
+    ),
+    Control(
         "tools.rate",
         "Calls per tool per user per minute",
         ("LLM06", "LLM10"),
@@ -249,6 +256,9 @@ CONTROLS: tuple[Control, ...] = (
 AI_TOOLS_ONLY = frozenset({"input.unread"})
 """Controls of people's AI tools: an application reads what it receives whole, but for pictures
 (``pii.model.pictures``), whose reading may fail."""
+BY_NAME = frozenset({"tools.changes"})
+"""Controls that only their own mode turns on, never a policy's ``mode``: enforced, they hold back
+what works today until a person has decided."""
 CONTROL_IDS = frozenset(c.id for c in CONTROLS)
 DEFAULT_MODES: dict[str, Mode] = {c.id: c.default for c in CONTROLS}
 EVERY_CONTROL = "*"
@@ -277,6 +287,7 @@ CONTROL_SETTINGS: dict[str, tuple[str, ...]] = {
     "memory.write": ("pii",),
     "tools.policy": ("tools.allow", "tools.deny", "tools.confirm", "tools.commands"),
     "tools.args": (),
+    "tools.changes": (),
     "tools.rate": ("tools.rate_per_minute",),
     "tools.egress": ("tools.egress_allow", "tools.egress_tools"),
     "tools.loop": ("tools.loop_threshold",),
@@ -550,7 +561,7 @@ class SecurityPolicy(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     mode: Mode | None = None
-    """The mode of every control not set in ``modes``."""
+    """The mode of every control not set in ``modes`` (but those of ``BY_NAME``)."""
     modes: dict[str, Mode] | None = None
     """Control id → mode."""
     locked: list[str] | None = None
@@ -730,7 +741,7 @@ def floors(system: dict[str, Any] | SecurityPolicy | None) -> dict[str, Mode]:
     s = parse(system)
     out: dict[str, Mode] = {}
     for c in CONTROLS:
-        m = (s.modes or {}).get(c.id) or s.mode
+        m = _asked(s, c.id)
         if m and m != "off":
             out[c.id] = m
     return out
@@ -862,7 +873,8 @@ def settings_above(system: dict[str, Any] | SecurityPolicy | None = None) -> dic
 
 
 def _asked(policy: SecurityPolicy, control: str) -> Mode | None:
-    return (policy.modes or {}).get(control) or policy.mode
+    named = (policy.modes or {}).get(control)
+    return named or (None if control in BY_NAME else policy.mode)
 
 
 def resolve(

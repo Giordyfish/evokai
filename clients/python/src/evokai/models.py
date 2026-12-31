@@ -83,6 +83,12 @@ __all__ = [
     "RunResult",
     "RunUsage",
     "ScopeSettings",
+    "SecurityAlert",
+    "SecurityAlertDelivery",
+    "SecurityAlertPlace",
+    "SecurityAlertRule",
+    "SecurityAlertSettings",
+    "SecurityAlertsView",
     "SecurityEvent",
     "SecurityEventPage",
     "SecurityPolicy",
@@ -107,6 +113,10 @@ __all__ = [
     "ToolSettings",
     "ToolUse",
     "ToolUseBlock",
+    "ToolVersion",
+    "ToolVersionItem",
+    "ToolVersionRef",
+    "ToolVersions",
     "UntrustedSettings",
     "UsageApplication",
     "UsageReport",
@@ -333,6 +343,28 @@ class ConfirmField(WireModel):
     value: str = ""
 
 
+class CallApproval(WireModel):
+    """A call of the conversation that a rule sent to a manager.
+
+    While it is ``pending`` somebody else decides; once ``approved`` the person runs it with
+    ``confirm(approval_id, True)``. ``unknown``: it was cut off while it ran.
+    """
+
+    approval_id: str
+    status: str
+    """``pending``, ``approved``, ``rejected``, ``expired``, ``withdrawn``, ``running``, ``done``,
+    ``failed`` or ``unknown``."""
+    tool: str | None = None
+    item: str = ""
+    details: list[ConfirmField] = Field(default_factory=list)
+    created_at: str | None = None
+    expires_at: str | None = None
+    """Until when it can be decided, or run once approved."""
+    decided_by: str | None = None
+    decided_at: str | None = None
+    comment: str | None = None
+
+
 class PendingConfirmation(WireModel):
     """A confirmation waiting for the user's decision.
 
@@ -529,6 +561,8 @@ class TokenRequest(WireModel):
     consent: Consent | None = None
     exit_code: str | None = None
     groups: list[str] | None = None
+    email: str | None = None
+    """The person's address: nobody approves their own request, whatever the way they decide."""
     memory_consent: bool | None = None
     """The person's answer to long-term memory, asked in the application's own interface."""
     modules: dict[str, ModuleChoice] | None = None
@@ -993,20 +1027,52 @@ class CodeDef(SnakeModel):
     enabled: bool = False
 
 
+class AmountLimit(SnakeModel):
+    """An exact comparison on a number of the call, or on the person's total with it."""
+
+    argument: str
+    op: Literal[">", ">=", "<", "<=", "between"] = ">"
+    value: str
+    """A decimal text (``"1500.00"``)."""
+    to: str | None = None
+    """The upper end of ``between``."""
+    currency: str | None = None
+    currency_argument: str | None = None
+    per: Literal["day", "week", "month"] | None = None
+    """None: the call's own amount; else what the person's calls moved in the period with it."""
+
+
+def _operator() -> list[Literal["operator", "owner"]]:
+    return ["operator"]
+
+
+class Approvers(SnakeModel):
+    """Who may approve the calls of a ``manager`` rule."""
+
+    roles: list[Literal["operator", "owner"]] = Field(default_factory=_operator)
+    groups: list[str] = Field(default_factory=list)
+
+
 class AskRule(SnakeModel):
     """An ask rule: calls of ``action`` that wait for the person's confirmation.
 
     With ``argument``, only calls whose value (or URL host, with ``part="host"``) matches
-    ``resource``. Patterns are whole values with ``*`` and ``?``; in each list (deployment,
-    application, agent) the last rule that matches wins, and a call asks when any list says so.
-    ``effect`` is ``ask`` or ``default`` (cancels an ``ask`` above it in the same list) only.
+    ``resource``; with ``amount``, only those whose amount does. Patterns are whole values with
+    ``*`` and ``?``; in each list (deployment, application, agent) the last rule that matches wins,
+    and the strictest outcome of the three applies. ``effect`` is ``ask``, ``manager`` (somebody
+    else approves the call), ``refuse`` or ``default`` (cancels a rule above it in the same list).
     """
 
     action: str
     argument: str | None = None
     part: Literal["value", "host"] = "value"
     resource: str = "*"
-    effect: Literal["ask", "default"] = "ask"
+    amount: AmountLimit | None = None
+    effect: Literal["ask", "manager", "refuse", "default"] = "ask"
+    approvers: Approvers | None = None
+    """With ``manager``: who may approve (default: operators and owners of the console)."""
+    wait_hours: int | None = None
+    """With ``manager``: how long the request waits before it expires (default 7 days)."""
     id: str | None = None
     label: dict[str, str] = Field(default_factory=dict)
     """Why the person is asked, per language (``en``, ``it``)."""
@@ -1021,6 +1087,74 @@ class AskRulesView(SnakeModel):
     agents: list[dict[str, Any]] = Field(default_factory=list)
     tools: list[dict[str, Any]] = Field(default_factory=list)
     """The MCP tools the rules can name: name, server, mutating, description."""
+
+
+class RuleSetField(WireModel):
+    """What a ready-made set needs filled in."""
+
+    id: str
+    kind: str = ""
+    """``tools`` (names or patterns separated by commas), ``argument``, ``limit``, ``currency``."""
+    default: str = ""
+
+
+class RuleSet(WireModel):
+    """Ready-made rules: ``customer_care``, ``sales``, ``hr``."""
+
+    id: str
+    fields: list[RuleSetField] = Field(default_factory=list)
+
+
+class RuleSetPreview(WireModel):
+    """What a ready-made set would change: it only adds."""
+
+    id: str
+    base: str
+    """To apply exactly this."""
+    values: dict[str, str] = Field(default_factory=dict)
+    changes: bool = False
+    modes: list[dict[str, Any]] = Field(default_factory=list)
+    settings: list[dict[str, Any]] = Field(default_factory=list)
+    rules: list[dict[str, Any]] = Field(default_factory=list)
+    """The rules to add, each with the application's tools it is about."""
+    kept: list[str] = Field(default_factory=list)
+    """Rules of the set already there: left as they are."""
+    agents: list[dict[str, Any]] = Field(default_factory=list)
+    """Agents whose own policy is looser than the set."""
+
+
+class RuleSetApplied(WireModel):
+    """What applying a ready-made set changed."""
+
+    applied: bool
+    modes: int = 0
+    settings: int = 0
+    rules: int = 0
+
+
+class AuditProblem(WireModel):
+    """Something wrong in the audit log's hash chain (``kind``: docs/security.md)."""
+
+    kind: str
+    seq: int | None = None
+    id: str | None = None
+
+
+class AuditCheck(WireModel):
+    """The check of the hash chain of the application's audit log."""
+
+    chain: str
+    ok: bool
+    checked: int = 0
+    first: int | None = None
+    last: int | None = None
+    head: str | None = None
+    """``number:mac`` of the last entry: noted elsewhere, it shows a log put back to an earlier
+    moment."""
+    before_chain: int = 0
+    deleted_up_to: int = 0
+    erased: int = 0
+    problems: list[AuditProblem] = Field(default_factory=list)
 
 
 class AskRulesBody(SnakeModel):
@@ -1133,6 +1267,117 @@ class McpServerInfo(WireModel):
     tools: list[McpTool] | None = None
     connector: str | None = None
     config: dict[str, Any] | None = None
+    tools_waiting: int = 0
+    """Tools with a version that waits for approval (the control ``tools.changes``)."""
+
+
+class SecurityAlertRule(SnakeModel):
+    """When security events become a message (the application's alert settings)."""
+
+    id: str
+    name: str
+    enabled: bool = True
+    controls: list[str] = Field(default_factory=list)
+    """Control ids, or a group (``tools.``); empty: every one."""
+    severity: Literal["low", "medium", "high"] = "medium"
+    stopped_only: bool = False
+    threshold: int = 1
+    window_minutes: int = 10
+    quiet_minutes: int = 60
+
+
+class SecurityAlertSettings(SnakeModel):
+    """The alert rules and the webhook; ``secret`` is written, never read back."""
+
+    rules: list[SecurityAlertRule] = Field(default_factory=list)
+    webhook: str | None = None
+    secret: str | None = None
+
+
+class SecurityAlertPlace(WireModel):
+    """Where alerts go, or how a test went there."""
+
+    kind: str
+    name: str = ""
+    ok: bool | None = None
+    status: str | None = None
+
+
+class SecurityAlertDelivery(WireModel):
+    """One message of an alert to one destination."""
+
+    kind: str
+    name: str = ""
+    state: str
+    """``pending``, ``sent`` or ``failed`` (given up)."""
+    attempts: int = 0
+    status: str | None = None
+    sent_at: str | None = None
+    next_at: str | None = None
+
+
+class SecurityAlert(WireModel):
+    """Counts, controls and times: never whose events they were."""
+
+    id: str
+    rule: str
+    rule_id: str
+    at: str
+    count: int
+    stopped: int = 0
+    controls: dict[str, int] = Field(default_factory=dict)
+    first_at: str
+    last_at: str
+    deliveries: list[SecurityAlertDelivery] = Field(default_factory=list)
+
+
+class SecurityAlertsView(WireModel):
+    """The alert settings, the destinations and the last alerts."""
+
+    settings: SecurityAlertSettings
+    has_secret: bool = False
+    destinations: list[SecurityAlertPlace] = Field(default_factory=list)
+    items: list[SecurityAlert] = Field(default_factory=list)
+
+
+class ToolVersion(WireModel):
+    """One version of a tool of an MCP server, known by its fingerprint."""
+
+    fingerprint: str
+    definition: dict[str, Any] = Field(default_factory=dict)
+    """name, description, input, output, readOnly, destructive and target."""
+    findings: list[str] = Field(default_factory=list)
+    """Rules of the hidden-instructions check its words match, or ``too_large``."""
+    changed: list[str] = Field(default_factory=list)
+    """What differs from ``before`` (waiting versions)."""
+    seen_at: str | None = None
+    decided_at: str | None = None
+    decided_by: str | None = None
+
+
+class ToolVersionItem(WireModel):
+    """A tool with its approved version and those that wait."""
+
+    tool: str
+    approved: ToolVersion | None = None
+    before: dict[str, Any] | None = None
+    waiting: list[ToolVersion] = Field(default_factory=list)
+
+
+class ToolVersions(WireModel):
+    """The versions of an MCP server's tools, and the mode of ``tools.changes``."""
+
+    mode: str = "off"
+    items: list[ToolVersionItem] = Field(default_factory=list)
+
+
+class ToolVersionRef(SnakeModel):
+    """An exact version to approve or to hold again."""
+
+    tool: str
+    fingerprint: str
+    acknowledged: bool | None = None
+    """Its findings were read, and it is approved anyway."""
 
 
 class McpTestResult(WireModel):
@@ -1141,6 +1386,8 @@ class McpTestResult(WireModel):
     ok: bool
     latency_ms: float | None = None
     tools: list[McpTool] | None = None
+    held: list[str] | None = None
+    """Those that wait for approval (``tools.changes`` enforced)."""
     error: str | None = None
 
 

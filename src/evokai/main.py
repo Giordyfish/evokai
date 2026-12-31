@@ -57,6 +57,7 @@ from evokai.api import (
     proxy_routes,
     quality_routes,
     redteam_routes,
+    rule_set_routes,
     run_routes,
     scim_routes,
     search_routes,
@@ -113,6 +114,8 @@ async def _housekeeping(svc: Services) -> None:
             await svc.store.credentials.purge()
             await svc.store.pending.purge()
             await svc.store.door.purge()
+            await svc.guard.totals.purge()
+            await svc.approvals.sweep()
             # A revocation matters only while a token minted before it could still be alive.
             horizon = svc.settings.session_token_max_ttl + 300
             await purge_revocations(svc.store, utcnow() - timedelta(seconds=horizon))
@@ -140,6 +143,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.security_events.purge(ttl):
                     state["securityEventsDeleted"] = n
                     logger.info("security_events_purged", extra={"count": n})
+                if n := await svc.alerts.purge():
+                    state["securityAlertsDeleted"] = n
+                    logger.info("security_alerts_purged", extra={"count": n})
                 if n := await svc.store.gateway.purge(ttl):
                     state["gatewayRequestsDeleted"] = n
                     logger.info("gateway_requests_purged", extra={"count": n})
@@ -267,6 +273,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             await app.state.desktop.start()
         # Whether a newer version is published: the first look comes after a minute.
         updates = asyncio.create_task(updates_notice.run(svc))
+        alerts = asyncio.create_task(svc.alerts.run())
         try:
             async with app.state.admin_mcp.lifespan(), app.state.data_door.lifespan():
                 yield
@@ -278,6 +285,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             warm.cancel()
             ahead.cancel()
             updates.cancel()
+            alerts.cancel()
             await svc.close()
 
     base = settings.base_path.rstrip("/")
@@ -442,6 +450,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         provider_routes.router,
         compliance_routes.router,
         security_routes.router,
+        rule_set_routes.router,
         policy_routes.router,
         settings_routes.router,
         ai_use_routes.router,

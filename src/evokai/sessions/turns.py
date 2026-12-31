@@ -155,7 +155,7 @@ from evokai.sandbox.tool import USAGE_KIND as CODE_KIND
 from evokai.sandbox.tool import USAGE_MODEL as CODE_MODEL
 from evokai.sandbox.tool import cost_micro_usd as code_cost
 from evokai.sandbox.tool import tool_def as code_tool
-from evokai.sessions import rewrite
+from evokai.sessions import approvals, rewrite
 from evokai.sessions.cancel import TurnHandle, TurnRegistry
 from evokai.sessions.events import ChannelHub, SessionChannel
 from evokai.sessions.follow import TurnLog
@@ -181,7 +181,7 @@ from evokai.sessions.threads import (
 )
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
-from evokai.tools.labels import confirm_card, waiting_details
+from evokai.tools.labels import call_fields, confirm_card, waiting_details
 
 log = logging.getLogger("evokai.turns")
 
@@ -248,6 +248,10 @@ class TurnInput:
     rewrite (409 ``not_regenerable`` when it cannot)."""
     files: list[files_.Upload] = field(default_factory=list)
     """Attachments of the message (``evokai.attachments``), checked when the turn opens."""
+    identify: Callable[[], Awaitable[frozenset[str]]] | None = None
+    """Asks the channel who the person is, for a call sent to a manager (``evokai.channels``)."""
+    own_ids: bool = True
+    """Whether the subject is the application's own id of the person (not one of the channel)."""
     kept_files: list[dict[str, Any]] = field(default_factory=list)
     """A rewrite or a regeneration: the replaced question's attachment blocks, which the new
     question keeps."""
@@ -305,6 +309,8 @@ class TurnRun:
     stored: asyncio.Future[Any] | None = None
     """The last of the messages being stored while the turn goes on (``TurnEngine._add`` with
     ``later``), each after the one before: awaited before the turn reads its messages again."""
+    grant: approvals.Grant | None = None
+    """The approved call this turn runs (``evokai.sessions.approvals``)."""
     holding: bool = False
     """The turn holds part of the caps for a call that may still run (``limits.Holds``)."""
     writes: list[asyncio.Future[Any]] = field(default_factory=list)
@@ -388,6 +394,8 @@ class TurnEngine:
         """Knowledge bases (``evokai.knowledge.service.KnowledgeService``), set by the services."""
         self.memory: Any = None
         """Long-term memory (``evokai.memory.service.MemoryService``), set by the services."""
+        self.approvals: Any = None
+        """Calls that wait for a manager (``evokai.sessions.approvals.CallApprovals``)."""
         self.code: Any = None
         """Isolated code execution (``evokai.sandbox.tool.CodeService``), set by the services."""
         self.model_health = ModelHealth()
@@ -520,6 +528,7 @@ class TurnEngine:
             turn_id=turn_id,
             channel="browser",
             tags=c.tags,
+            tags_known=inp.channel not in {"slack", "teams"},
         )
         guard.trace = self.new_trace(
             trace_id=turn_id,
@@ -1210,6 +1219,10 @@ class TurnEngine:
         try:
             await self._turn(run, inp, emit, say, splitter, t0, prep)
         finally:
+            if run.grant is not None:
+                await run.grant.close()
+                if (row := await self.approvals.refreshed(run.grant.row.id)) is not None:
+                    emit({"type": "approval", **approvals.view(row)})
             await cancel(*prep.values())
 
     def _prepare(self, run: TurnRun, inp: TurnInput, prep: dict[str, Any]) -> None:
@@ -1271,6 +1284,7 @@ class TurnEngine:
                 run_id=run.turn_id,
                 worker_calls=self.settings.worker_model_calls,
                 limits=claims.limits,
+                app=run.app,
             )
 
         after = self._after(prep)
@@ -1321,7 +1335,14 @@ class TurnEngine:
         if inp.mode == "voice" and inp.confirm is None and inp.text:
             inp = self._spoken(inp, pending, shown, run.rules)
 
-        if inp.confirm is not None:
+        if inp.confirm is not None and (not pending or pending.id != inp.confirm.get("actionId")):
+            resume = await self._approved(run, inp.confirm, pending, emit, say)
+            if resume is not None and "state" not in resume:
+                return
+
+        if resume is not None:
+            pass  # a call a manager approved: it runs as it was asked
+        elif inp.confirm is not None:
             approve = bool(inp.confirm.get("approve"))
             # The decision closes the confirmation atomically before anything runs: a second
             # Confirm (a retry, another tab, another replica) that read it open finds it taken.
@@ -1490,6 +1511,7 @@ class TurnEngine:
         )
         if resume is not None:
             rs.confirm = {"approve": resume["approve"], "waitedMs": resume["waitedMs"]}
+        rs.approvals = self._desk(run, inp, rs, emit)
         tools = self._turn_tools(
             run, inp, rs, toolbox, skills, kbs, targets, memory_on, on_demand, preloaded, say
         )
@@ -1553,6 +1575,11 @@ class TurnEngine:
         )
         if notes:
             prompt = replace(prompt, stable=f"{prompt.stable}\n\n{notes}")
+        if self.approvals is not None and guard.ask.sends():
+            asked = await self.approvals.of_session(who, run.session.id)
+            if told := approvals.note(asked):
+                volatile_ = f"{prompt.volatile}\n\n{told}" if prompt.volatile else told
+                prompt = replace(prompt, volatile=volatile_)
         system = system_text(agent, prompt)
         volatile = volatile_instructions(agent, prompt)
 
@@ -1614,6 +1641,7 @@ class TurnEngine:
         if resume is not None:
             # The calls that waited go back with the reasoning that wrote them, if it was kept.
             history = resume_reasoning(history, stored)
+            history = approvals.exact(history, resume["state"]["calls"])
             for r in resume["state"]["ready"]:
                 rs.ok[r["toolUseId"]] = r["ok"]
             for c in resume["state"]["calls"]:
@@ -1967,6 +1995,7 @@ class TurnEngine:
                 worker_calls=self.settings.worker_model_calls,
                 limits=scope.limits,
                 subject_caps=scope.subject_caps,
+                app=scope.app,
             )
             # Nobody can confirm inside a delegation: a tool an ask rule may make wait for the
             # person (the caller's rules or the child's own) is not read-only for the child.
@@ -2562,6 +2591,102 @@ class TurnEngine:
         sentence = message(run.app, "turn.maxSteps", session=run.session)
         emit({"type": "text", "delta": "\n\n" + sentence})
         say(speakable(sentence, run.rules))
+
+    def _desk(self, run: TurnRun, inp: TurnInput, rs: RunState, emit: Any) -> approvals.Desk | None:
+        """Where the turn's calls ask for a manager's approval.
+
+        Returns:
+            The desk; None for an evaluation, which asks nobody.
+        """
+        if self.approvals is None or inp.evaluation:
+            return None
+        assert rs.label is not None  # ruff: ignore[assert] (set by the turn)
+        return approvals.Desk(
+            self.approvals,
+            app=run.app,
+            agent=run.agent.name,
+            who=run.who,
+            session=run.session,
+            turn_id=run.turn_id,
+            channel=inp.channel,
+            requester=self.approvals.identities.of(run.who.subject)
+            | frozenset(inp.principal.claims.person),
+            label=rs.label,
+            fields=lambda args: call_fields(
+                args,
+                app=run.app,
+                session=run.session,
+                hide=rs.guard.hide_secrets,
+                mask=rs.guard.card_mask,
+            ),
+            emit=emit,
+            # An application that keeps its own conversations gets no copy of them here either: the
+            # call is only in its encrypted copy, until it is over.
+            masked=rs.guard.persisted if run.storage == "evokai" else lambda _: {},
+            identify=inp.identify,
+            own_ids=inp.own_ids,
+            grant=run.grant,
+        )
+
+    async def _approved(
+        self,
+        run: TurnRun,
+        confirm: dict[str, Any],
+        pending: m.PendingAction | None,
+        emit: Any,
+        say: Any,
+    ) -> dict[str, Any] | None:
+        """The person runs a call a manager approved, or gives a request up.
+
+        Returns:
+            What to carry out (as for a confirmation); ``{}`` when the turn is over (nothing to
+            run, and it said why); None when the action is not a request of this conversation.
+        """
+        if self.approvals is None:
+            return None
+        ident = str(confirm.get("actionId") or "")
+        yes = bool(confirm.get("approve"))
+        act = self.approvals.take if yes else self.approvals.withdraw
+        taken = await act(run.who, run.session.id, ident)
+        if taken is None:
+            return None
+        if not isinstance(taken, approvals.Grant):
+            now = self.approvals.now()
+            state = approvals.state_of(taken, now)
+            if state == "approved":
+                state = "expired"  # its call cannot be read any more (the key it had is gone)
+            shown = approvals.view(taken, now, self.approvals.card(taken))
+            emit({"type": "approval", **shown, "status": state})
+            text = message(run.app, f"approval.{state}", session=run.session)
+            emit({"type": "text", "delta": text})
+            say(text)
+            return {}
+        run.grant = taken
+        content: list[dict[str, Any]] = []
+        if pending and await self.store.pending.take(run.who, pending.id, "superseded"):
+            content += [
+                _result(r["toolUseId"], r["name"], r["ok"], r["text"], wrote=bool(r.get("wrote")))
+                for r in pending.state["ready"]
+            ]
+            content += [
+                _result(c["toolUseId"], c["name"], False, SUPERSEDED_TEXT)
+                for c in pending.state["calls"]
+            ]
+        content.append({
+            "text": f"(A manager approved the call of {taken.tool}. It runs now, as it was asked.)"
+        })
+        await self._add(run, role="user", content=content)
+        call = {"toolUseId": taken.call_id, "name": taken.tool, "input": taken.args}
+        block = {"id": taken.call_id, "name": taken.tool, "input": taken.args}
+        await self._add(run, role="assistant", content=[{"toolUse": block}])
+        decided = taken.row.decided_at or self.now()
+        decided = decided if decided.tzinfo else decided.replace(tzinfo=UTC)
+        waited = round((self.now() - decided).total_seconds() * 1000)
+        return {
+            "state": {"ready": [], "calls": [call]},
+            "approve": True,
+            "waitedMs": max(0, waited),
+        }
 
     async def _confirm(
         self,

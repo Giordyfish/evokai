@@ -27,7 +27,7 @@ from evokai.db import models as m
 from evokai.db.kinds import applications_only, gateways_only
 from evokai.db.repositories import SandboxEnder, Store, end_bounded, sandboxed_conversations
 
-KEEP = frozenset({"evokai_audit_log"})
+KEEP = frozenset({"evokai_audit_log", "evokai_audit_chains"})
 """Tables of the core that keep their rows (the audit log has its own retention)."""
 SECRET_COLUMNS = ("secret", "hash", "token", "password", "encrypted", "ciphertext")
 """Columns left out of the export (parts of the name)."""

@@ -20,6 +20,9 @@ oauth_config:
       - im:history          # direct messages to the app
       - im:read
       - im:write
+      # For approvals on Slack (docs/channels/README.md), which match a person by their address:
+      # - users:read
+      # - users:read.email
 settings:
   event_subscriptions:
     request_url: "{{EVOKAI_PUBLIC_URL}}/v1/channels/{{APP_SLUG}}/slack/{{CHANNEL_NAME}}/events"

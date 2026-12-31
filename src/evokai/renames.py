@@ -741,10 +741,12 @@ async def rename_workflow(svc: Any, application_id: str, ref: str, name: str, by
             line = await _workflow_version(s, active, definition, by)
             out.references.append(f"workflow {new}: {line}")
         for table, label in ((m.WorkflowRun, "runs"), (m.WorkflowApproval, "approvals")):
+            # A tool call's approval names its agent there, never a workflow.
+            own = () if table is m.WorkflowRun else (m.WorkflowApproval.kind == "workflow",)
             done = await s.execute(
                 sa
                 .update(table)
-                .where(table.application_id == application_id, table.workflow_name == old)
+                .where(table.application_id == application_id, table.workflow_name == old, *own)
                 .values(workflow_name=new)
             )
             if count := int(getattr(done, "rowcount", 0) or 0):

@@ -697,6 +697,202 @@
         "title": "AiBlocks",
         "type": "object"
       },
+      "AlertRule": {
+        "additionalProperties": false,
+        "description": "When security events become a message.",
+        "properties": {
+          "controls": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "title": "Controls",
+            "type": "array"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "quiet_minutes": {
+            "default": 60,
+            "maximum": 10080.0,
+            "minimum": 5.0,
+            "title": "Quiet Minutes",
+            "type": "integer"
+          },
+          "severity": {
+            "default": "medium",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "stopped_only": {
+            "default": false,
+            "title": "Stopped Only",
+            "type": "boolean"
+          },
+          "threshold": {
+            "default": 1,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Threshold",
+            "type": "integer"
+          },
+          "window_minutes": {
+            "default": 10,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AlertRule",
+        "type": "object"
+      },
+      "AlertsBody": {
+        "additionalProperties": false,
+        "description": "The alert settings as written.",
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/AlertRule"
+            },
+            "maxItems": 20,
+            "title": "Rules",
+            "type": "array"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "webhook": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook"
+          }
+        },
+        "title": "AlertsBody",
+        "type": "object"
+      },
+      "AmountLimit": {
+        "additionalProperties": false,
+        "description": "What an ask rule compares: an amount of the call, or the person's total with it.",
+        "properties": {
+          "argument": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Argument",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "currency_argument": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency Argument"
+          },
+          "op": {
+            "default": ">",
+            "enum": [
+              ">",
+              ">=",
+              "<",
+              "<=",
+              "between"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "per": {
+            "anyOf": [
+              {
+                "enum": [
+                  "day",
+                  "week",
+                  "month"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "argument",
+          "value"
+        ],
+        "title": "AmountLimit",
+        "type": "object"
+      },
       "Answer": {
         "description": "The WebRTC answer.",
         "properties": {
@@ -1253,6 +1449,36 @@
         "title": "AppPatch",
         "type": "object"
       },
+      "Apply": {
+        "description": "What was previewed, to be applied.",
+        "properties": {
+          "base": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Base",
+            "type": "string"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "values": {
+            "additionalProperties": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxProperties": 30,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "base"
+        ],
+        "title": "Apply",
+        "type": "object"
+      },
       "ApplyBody": {
         "description": "Apply changes.",
         "properties": {
@@ -1277,6 +1503,35 @@
         "title": "ApplyBody",
         "type": "object"
       },
+      "Approvers": {
+        "additionalProperties": false,
+        "description": "Who may approve the calls of a rule.",
+        "properties": {
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Groups",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "enum": [
+                "operator",
+                "owner"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "title": "Approvers",
+        "type": "object"
+      },
       "AskRule": {
         "additionalProperties": false,
         "description": "One rule (see the module).",
@@ -1286,6 +1541,26 @@
             "minLength": 1,
             "title": "Action",
             "type": "string"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AmountLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approvers"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "argument": {
             "anyOf": [
@@ -1303,6 +1578,8 @@
             "default": "ask",
             "enum": [
               "ask",
+              "manager",
+              "refuse",
               "default"
             ],
             "title": "Effect",
@@ -1350,6 +1627,19 @@
             "maxItems": 20,
             "title": "Tags",
             "type": "array"
+          },
+          "wait_hours": {
+            "anyOf": [
+              {
+                "maximum": 720.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Hours"
           }
         },
         "required": [
@@ -2880,6 +3170,18 @@
       "Decider": {
         "description": "The application's user who decided, as the application vouches for them.",
         "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "groups": {
             "items": {
               "maxLength": 100,
@@ -2894,6 +3196,18 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
           }
         },
         "required": [
@@ -6242,6 +6556,22 @@
         "title": "Preferences",
         "type": "object"
       },
+      "Preview": {
+        "description": "The fields filled in (the set's own values for those left out).",
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxProperties": 30,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "title": "Preview",
+        "type": "object"
+      },
       "PreviewBody": {
         "description": "Sample values for a prompt preview, and optionally an unsaved draft to preview instead.",
         "properties": {
@@ -8738,6 +9068,18 @@
       "StartBody": {
         "description": "A run to start.",
         "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "idempotencyKey": {
             "anyOf": [
               {
@@ -9042,6 +9384,18 @@
               }
             ],
             "title": "Conversationid"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "environment": {
             "anyOf": [
@@ -9507,6 +9861,54 @@
           "toolUse"
         ],
         "title": "ToolUseBlock",
+        "type": "object"
+      },
+      "ToolVersionRef": {
+        "additionalProperties": false,
+        "description": "An exact version of a tool of an MCP server.",
+        "properties": {
+          "acknowledged": {
+            "default": false,
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "tool": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "fingerprint"
+        ],
+        "title": "ToolVersionRef",
+        "type": "object"
+      },
+      "ToolVersions": {
+        "additionalProperties": false,
+        "description": "The versions a person approves, or no longer approves.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ToolVersionRef"
+            },
+            "maxItems": 2000,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ToolVersions",
         "type": "object"
       },
       "TourProgress": {
@@ -12577,6 +12979,59 @@
           }
         },
         "summary": "App Audit",
+        "tags": [
+          "console"
+        ]
+      }
+    },
+    "/agent/v1/admin/audit/verify": {
+      "get": {
+        "description": "Check the hash chain of the application's audit log.\n\n``expect`` is a ``head`` noted at an earlier check: it must still be in the chain.\n\nReturns:\n    ok, how many entries were checked, the head, and where the chain breaks (``problems``).",
+        "operationId": "verify_app_audit_agent_v1_admin_audit_verify_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "expect",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expect"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify App Audit Agent V1 Admin Audit Verify Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify App Audit",
         "tags": [
           "console"
         ]
@@ -17085,7 +17540,7 @@
     },
     "/agent/v1/admin/mcp-servers": {
       "get": {
-        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items; ``folders`` are what a mailbox connector lets a workflow watch, else null.",
+        "description": "MCP servers (secrets never leave the service).\n\nReturns:\n    items; ``folders`` are what a mailbox connector lets a workflow watch, else null;\n    ``toolsWaiting`` counts the tools with a version that waits for approval.\n    ``toolChanges`` is the mode of the control ``tools.changes`` for the application.",
         "operationId": "list_mcp_agent_v1_admin_mcp_servers_get",
         "responses": {
           "200": {
@@ -17211,7 +17666,7 @@
     },
     "/agent/v1/admin/mcp-servers/{name}/test": {
       "post": {
-        "description": "Connect to an MCP server and list its tools.\n\nThe result is written down (status, latency and tools) for the console and the grants.\n\nReturns:\n    ok, latencyMs, tools (name, description, readOnly, destructive) or error.\n\nRaises:\n    NotFound: No such server.",
+        "description": "Connect to an MCP server and list its tools.\n\nThe result is written down (status, latency and tools) for the console and the grants.\n\nReturns:\n    ok, latencyMs, tools (name, description, readOnly, destructive), held (the names of\n    those that wait for approval, with ``tools.changes`` enforced) or error.\n\nRaises:\n    NotFound: No such server.",
         "operationId": "test_mcp_agent_v1_admin_mcp_servers__name__test_post",
         "parameters": [
           {
@@ -17314,6 +17769,161 @@
           }
         },
         "summary": "Patch Mcp",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/mcp-servers/{ref}/tools": {
+      "get": {
+        "description": "The versions of an MCP server's tools: the approved ones, and those that wait.\n\nFilled only while the control ``tools.changes`` is on (404 for an unknown server).\n\nReturns:\n    mode (of the control, for the application) and items: ``tool``, ``approved`` (the version\n    approved now or null), ``before`` (the definition the waiting ones are compared with) and\n    ``waiting``, newest first, each with ``fingerprint``, ``definition``, ``changed`` (what\n    differs) and ``findings`` (rules of the hidden-instructions check).",
+        "operationId": "mcp_tool_versions_agent_v1_admin_mcp_servers__ref__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Mcp Tool Versions Agent V1 Admin Mcp Servers  Ref  Tools Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mcp Tool Versions",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/mcp-servers/{ref}/tools/approve": {
+      "post": {
+        "description": "Approve exact versions of an MCP server's tools: all of them, or none.\n\nEach takes the place of the version approved until now. Only a person: refused through the\nadmin MCP server and to the console assistant.\n\nReturns:\n    ok (404 for an unknown server; 400 for two versions of a tool, or one with findings that\n    nobody acknowledged, ``tool_findings``; 409 ``tool_changed`` when a version is gone).",
+        "operationId": "approve_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolVersions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Mcp Tools Agent V1 Admin Mcp Servers  Ref  Tools Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Mcp Tools",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/mcp-servers/{ref}/tools/hold": {
+      "post": {
+        "description": "Take the approval of versions back: they wait again.\n\nReturns:\n    ok (404 for an unknown server; 409 ``tool_changed`` when a version is gone).",
+        "operationId": "hold_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_hold_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolVersions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Hold Mcp Tools Agent V1 Admin Mcp Servers  Ref  Tools Hold Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hold Mcp Tools",
         "tags": [
           "admin"
         ]
@@ -18554,6 +19164,140 @@
         ]
       }
     },
+    "/agent/v1/admin/rule-sets": {
+      "get": {
+        "description": "The ready-made sets and what each one needs filled in.\n\nReturns:\n    items (id, fields).",
+        "operationId": "list_rule_sets_agent_v1_admin_rule_sets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Rule Sets Agent V1 Admin Rule Sets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Rule Sets",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/agent/v1/admin/rule-sets/{set_id}/apply": {
+      "post": {
+        "description": "Apply a set as it was previewed: a new version of the policy, and the rules after the others.\n\nReturns:\n    applied (whether anything changed), modes, settings and rules (how many of each).\n\nRaises:\n    Conflict: The policy, the rules or the values are not those of the preview (409\n        ``changed``); a policy test fails (409 ``policy_tests_failed``) without ``force``.\n    BadRequest: The application would have too many rules.",
+        "operationId": "apply_rule_set_agent_v1_admin_rule_sets__set_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Apply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Rule Set Agent V1 Admin Rule Sets  Set Id  Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Rule Set",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/agent/v1/admin/rule-sets/{set_id}/preview": {
+      "post": {
+        "description": "What a set would change. Nothing is saved.\n\nReturns:\n    base (to apply exactly this), modes and settings (``from``, ``to``), rules (each with the\n    application's ``tools`` it is about), kept (ids already there), agents (those whose own\n    policy is looser than the set, with the controls) and changes (whether anything would).",
+        "operationId": "preview_rule_set_agent_v1_admin_rule_sets__set_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Rule Set Agent V1 Admin Rule Sets  Set Id  Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Rule Set",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/agent/v1/admin/security": {
       "get": {
         "description": "The application's security policy, what applies, and each agent's own policy.\n\nReturns:\n    The security view.",
@@ -18644,6 +19388,96 @@
           }
         },
         "summary": "Put Security",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/agent/v1/admin/security/alerts": {
+      "get": {
+        "description": "The application's alert rules, where alerts go, and the last ones with their deliveries.\n\nReturns:\n    settings (rules, webhook), hasSecret, destinations (kind and name of each) and items.",
+        "operationId": "get_alerts_agent_v1_admin_security_alerts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Alerts Agent V1 Admin Security Alerts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Alerts",
+        "tags": [
+          "security"
+        ]
+      },
+      "put": {
+        "description": "Replace the alert rules and the webhook. No rule and no webhook: nothing is sent.\n\nReturns:\n    The same view as the read.\n\nRaises:\n    BadRequest: A webhook outside ``EVOKAI_ALERT_WEBHOOK_ALLOW`` or without a secret.",
+        "operationId": "put_alerts_agent_v1_admin_security_alerts_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Alerts Agent V1 Admin Security Alerts Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Alerts",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/agent/v1/admin/security/alerts/test": {
+      "post": {
+        "description": "Send a test message to every saved destination now.\n\nReturns:\n    items: kind, name, ok and status of each.\n\nRaises:\n    BadRequest: There is no destination.",
+        "operationId": "test_alerts_agent_v1_admin_security_alerts_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Alerts Agent V1 Admin Security Alerts Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Alerts",
         "tags": [
           "security"
         ]
@@ -20181,7 +21015,7 @@
     },
     "/agent/v1/admin/workflows/approvals/{approval_id}": {
       "post": {
-        "description": "Approve or reject in the console; the run goes on.\n\nThe approval step names the console roles that may decide.\n\nReturns:\n    The decided approval.",
+        "description": "Approve or reject in the console; the run goes on.\n\nThe approval step names the console roles that may decide. For a tool call that a rule sent to\na manager the rule does, and only a person signed in with single sign-on, who is not the one\nwho asked, decides.\n\nReturns:\n    The decided approval.",
         "operationId": "decide_agent_v1_admin_workflows_approvals__approval_id__post",
         "parameters": [
           {
@@ -21505,6 +22339,30 @@
           }
         },
         "summary": "Deployment Audit",
+        "tags": [
+          "console"
+        ]
+      }
+    },
+    "/agent/v1/console/audit/verify": {
+      "get": {
+        "description": "Check every hash chain of the audit log: the deployment's and each application's.\n\nReturns:\n    ok, and items (one report for each chain, with the application's slug).",
+        "operationId": "verify_audit_agent_v1_console_audit_verify_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Audit Agent V1 Console Audit Verify Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Verify Audit",
         "tags": [
           "console"
         ]
@@ -23993,6 +24851,30 @@
         ]
       }
     },
+    "/agent/v1/session/approvals": {
+      "get": {
+        "description": "The calls of this conversation that wait for a manager, and what was decided, oldest first.\n\nAn approved one is run by the person with a turn that confirms it\n(``confirm: {actionId: <approvalId>, approve: true}``); ``approve: false`` gives a request up.\n\nReturns:\n    ``items``: approvalId, status (``pending``, ``approved``, ``rejected``, ``expired``,\n    ``withdrawn``, ``running``, ``done``, ``failed`` or ``unknown``), item, details, createdAt,\n    expiresAt, decidedBy, decidedAt and comment.",
+        "operationId": "session_approvals_agent_v1_session_approvals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Session Approvals Agent V1 Session Approvals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Session Approvals",
+        "tags": [
+          "session"
+        ]
+      }
+    },
     "/agent/v1/session/attachments/{attachment_id}": {
       "get": {
         "description": "An image the person attached to this conversation, to show it in the history.\n\nOnly images, only of the session's own conversation, as they are kept (without their\nmetadata). Documents are never served back.\n\nReturns:\n    The image.\n\nRaises:\n    NotFound: Not an image of this conversation (another conversation's id included).",
@@ -25502,7 +26384,7 @@
     },
     "/agent/v1/workflows/approvals/{approval_id}": {
       "post": {
-        "description": "Approve or reject for one of the application's users; the run goes on.\n\nThe application vouches for the user's groups.\n\nReturns:\n    The decided approval.",
+        "description": "Approve or reject for one of the application's users; the run goes on.\n\nThe application vouches for the user's groups. For a tool call that a rule sent to a manager it\nalso says who the user is (``by.subject``): the person who asked never decides.\n\nReturns:\n    The decided approval.",
         "operationId": "server_decide_agent_v1_workflows_approvals__approval_id__post",
         "parameters": [
           {

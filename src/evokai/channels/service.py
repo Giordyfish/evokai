@@ -32,6 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from evokai.channels import approvals
 from evokai.channels import email as mail
 from evokai.channels.config import EmailConfig, SlackConfig, TeamsConfig, env_names, validate
 from evokai.channels.mapping import ChannelUser, Mapper, MappingRefused
@@ -123,6 +124,10 @@ def confirm_items(app: Any, confirm: dict[str, Any]) -> list[str]:
             reason = str(w.get("label") or message(app, "channel.whyRule"))
         elif key == "confirm.why.policy":
             reason = message(app, "channel.whyPolicy")
+        elif key == "confirm.why.manager":
+            reason = "; ".join(
+                x for x in (str(w.get("label") or ""), message(app, "channel.whyManager")) if x
+            )
         out.append(f"{item} ({reason})" if reason else str(item))
     return out
 
@@ -195,6 +200,7 @@ class ChannelService:
         self.teams = Teams(svc.http)
         self.slack = Slack(svc.http)
         self.runner = AgentRunner(svc.engine)
+        self.approvals = approvals.ChannelApprovals(svc, self)
         self._tasks: set[asyncio.Task] = set()
         self._poller: asyncio.Task | None = None
 
@@ -308,6 +314,7 @@ class ChannelService:
         *,
         text: str | None = None,
         confirm: dict[str, Any] | None = None,
+        user: approvals.Person | None = None,
     ) -> Outcome:
         """Run a turn of the conversation for the person, and collect what it showed.
 
@@ -331,6 +338,8 @@ class ChannelService:
             text=text,
             confirm=confirm,
             channel=rec.kind,
+            identify=(lambda: self.approvals.known(user)) if user is not None else None,
+            own_ids=user is None or user.cfg.mapping.strategy == "webhook",
         )
         out = Outcome()
         try:
@@ -659,8 +668,13 @@ class ChannelService:
             if not await self._rate(rec, cfg, subject):
                 await self.teams.send(cfg, ref, {"text": message(app, "channel.tooMany")})
                 return
+            who = approvals.Person(cfg, aad, ref=ref)
             raw_value = activity.get("value")
             value: dict[str, Any] = raw_value if isinstance(raw_value, dict) else {}
+            if value.get("evokai") == "approval":
+                await self.approvals.teams_decision(app, who, value)
+                await self.svc.store.channels.seen(rec.id, status="ok")
+                return
             text, confirm = teams_text(activity), None
             if value.get("evokai") == "confirm":
                 confirm = {
@@ -679,7 +693,7 @@ class ChannelService:
                 rec, subject, _h(subject, str(ref.get("conversationId"))), ref
             )
             outcome = await self._turn(
-                app, rec, subject, conversation_id, text=text, confirm=confirm
+                app, rec, subject, conversation_id, text=text, confirm=confirm, user=who
             )
             for reply in self.teams_replies(app, outcome, confirm):
                 await self.teams.send(cfg, ref, reply)
@@ -817,7 +831,14 @@ class ChannelService:
             conversation_id = await self._conversation(
                 rec, subject, _h(subject, channel, thread_ts), ref
             )
-            outcome = await self._turn(app, rec, subject, conversation_id, text=text)
+            outcome = await self._turn(
+                app,
+                rec,
+                subject,
+                conversation_id,
+                text=text,
+                user=approvals.Person(cfg, str(event["user"]), team=team),
+            )
             await self._slack_reply(app, cfg, channel, thread_ts, outcome)
             await self.svc.store.channels.seen(rec.id, status="ok")
         except Exception as e:
@@ -848,7 +869,13 @@ class ChannelService:
             rec, f"{payload.get('trigger_id') or ''}:{action.get('action_ts') or ''}"
         ):
             return
+        who = approvals.Person(cfg, user_id, team=team)
+        aid = str(action.get("action_id") or "")
         try:
+            if aid.startswith("evokai_approval"):
+                await self.approvals.slack_decision(app, who, value, channel, msg)
+                await self.svc.store.channels.seen(rec.id, status="ok")
+                return
             subject = await self._subject(app, rec, cfg, ChannelUser("slack", f"{team}:{user_id}"))
             if subject is None:
                 return
@@ -857,7 +884,6 @@ class ChannelService:
                 return  # someone else's conversation: nothing to continue for this person
             if not await self._rate(rec, cfg, subject):
                 return
-            aid = str(action.get("action_id") or "")
             text, confirm = None, None
             if aid.startswith("evokai_confirm"):
                 confirm = {
@@ -886,7 +912,7 @@ class ChannelService:
                         },
                     )
             outcome = await self._turn(
-                app, rec, subject, th.conversation_id, text=text, confirm=confirm
+                app, rec, subject, th.conversation_id, text=text, confirm=confirm, user=who
             )
             await self._slack_reply(app, cfg, channel, thread_ts, outcome)
             await self.svc.store.channels.seen(rec.id, status="ok")

@@ -79,6 +79,55 @@ describe('store reducers', () => {
     expect(s.pendingConfirm).toMatchObject({ details })
   })
 
+  const APPROVAL = { approvalId: 'p1', status: 'pending' as const, tool: 'refund', item: 'Refund 1200 EUR', createdAt: 'c', expiresAt: 'e' }
+
+  test('a call sent to a manager has one card, brought up to date wherever the news comes from', () => {
+    let s = run(
+      initialState(),
+      ev({ type: 'approval', ...APPROVAL, turnId: 't1', seq: 1 }),
+      ev({ type: 'text', delta: 'Sent.', turnId: 't1', seq: 2 }),
+      ev({ type: 'conversation', id: 'c', turnStarted: true, turnId: 't2', seq: 3 }),
+    )
+    expect(s.messages[0]!.parts[0]).toEqual({ kind: 'approval', approval: APPROVAL })
+    const same = reduce(s, { type: 'approvals', items: [{ ...APPROVAL }] })
+    expect(same).toBe(s)
+    s = reduce(s, { type: 'approvals', items: [{ ...APPROVAL, status: 'approved', decidedBy: 'Ada' }, { ...APPROVAL, approvalId: 'other' }] })
+    expect(s.messages[0]!.parts[0]).toMatchObject({ approval: { status: 'approved', decidedBy: 'Ada' } })
+    s = run(s, ev({ type: 'approval', ...APPROVAL, status: 'done', turnId: 't2', seq: 4 }))
+    const cards = s.messages.flatMap((m) => m.parts).filter((p) => p.kind === 'approval')
+    expect(cards).toEqual([{ kind: 'approval', approval: { ...APPROVAL, status: 'done' } }])
+  })
+
+  test('running an approved call closes a confirmation left open; giving it up does not', () => {
+    const open = run(
+      initialState(),
+      ev({ type: 'approval', ...APPROVAL, status: 'approved', turnId: 't1', seq: 1 }),
+      ev({ type: 'confirm', actionId: 'a1', items: ['x'], turnId: 't2', seq: 2 }),
+    )
+    expect(reduce(open, { type: 'decided', actionId: 'p1', approve: false }).pendingConfirm?.actionId).toBe('a1')
+    const ran = reduce(open, { type: 'decided', actionId: 'p1', approve: true })
+    expect(ran.pendingConfirm).toBeNull()
+    expect(ran.messages[1]!.parts[0]).toMatchObject({ kind: 'confirm', state: 'closed' })
+  })
+
+  test('a reload shows a stored request once, as it is now', () => {
+    const s = reduce(initialState(), {
+      type: 'loaded',
+      conversation: {
+        messages: [
+          { id: 'm1', role: 'assistant', text: 'Sent.', events: [{ type: 'approval', ...APPROVAL }], feedback: null },
+          { id: 'm2', role: 'assistant', text: 'Done.', events: [{ type: 'approval', ...APPROVAL, status: 'running' }], feedback: null },
+        ],
+        pending: null,
+        approvals: [{ ...APPROVAL, status: 'failed' }],
+        lastSeq: 9,
+        runningTurnId: null,
+      },
+    })
+    const cards = s.messages.flatMap((m) => m.parts).filter((p) => p.kind === 'approval')
+    expect(cards).toEqual([{ kind: 'approval', approval: { ...APPROVAL, status: 'failed' } }])
+  })
+
   test('typing over an open confirmation closes it; typing answers an open question', () => {
     let s = run(
       initialState(),

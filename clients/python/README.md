@@ -108,7 +108,7 @@ with EvokaiSession(EVOKAI_URL, token) as session:  # a token string or the minte
 ```
 
 - Iterating yields typed events (pydantic models): `conversation`, `text`, `say`, `tool`, `chart`, `diagram`, `ask`,
-  `navigate`, `confirm`, `rewritten`, `usage`, `speech`, `error` and `done`. Each carries `turn_id` and `seq`. A type this client
+  `navigate`, `confirm`, `approval`, `rewritten`, `usage`, `speech`, `error` and `done`. Each carries `turn_id` and `seq`. A type this client
   does not know yet arrives as `UnknownEvent` with every field in `event.data`, so a newer service never breaks you.
 - `stream.turn_id` (from the `X-Turn-Id` header), `stream.text` (the deltas so far), `stream.done` and
   `stream.until_done()` help when you do not need every event.
@@ -272,6 +272,10 @@ admin.prompts.put("assistant", "You are ...")  # returns the version
 
 admin.security.put({"mode": "enforce", "tools": {"deny": ["crm_delete_client"]}})
 admin.security.events(control="input.", limit=50)
+
+p = admin.rule_sets.preview("customer_care", {"limit": "500"})  # ready-made rules: what would change
+admin.rule_sets.apply(p)                                        # they only add
+check = admin.verify_audit()                                    # the audit log's hash chain: ok, problems
 
 admin.grants.get()
 admin.grants.change([{"kind": "model", "name": "openai:gpt-5", "value": "off"}])

@@ -8,7 +8,7 @@ import type { ComponentChildren, VNode } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { confirmReasonText, localePack } from '@evokai/evokai-client/browser'
-import type { Chart, ConfirmField, ConfirmReason, Diagram, KpiChart, MadeFile, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
+import type { CallApproval, Chart, ConfirmField, ConfirmReason, Diagram, KpiChart, MadeFile, Point, ShareChart, Unit, XYChart } from '@evokai/evokai-client/browser'
 import { useUi } from './context'
 import { Icon, type IconName } from './icons'
 import { axisLabels, valueLabels, type Measure } from './plot'
@@ -710,6 +710,81 @@ export function AskCard(p: {
   )
 }
 
+/** The fields a call's line shortens, in full, on demand. */
+function Full(p: { label: string; fields: ConfirmField[] | undefined }): VNode | null {
+  const { s } = useUi()
+  if (!p.fields?.length) return null
+  return (
+    <details class="sources full" part="confirm-details">
+      <summary class="sources-title">
+        {s.confirmShowAll}
+        <Icon d="down" size={13} />
+      </summary>
+      {/* Focusable: a long text scrolls inside, by keyboard too. */}
+      <dl tabIndex={0} role="group" aria-label={p.label.slice(0, 80)}>
+        {p.fields.map((f) => (
+          <div key={f.name}>
+            <dt>{f.name}</dt>
+            <dd>{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  )
+}
+
+/** A call somebody else must approve: where it stands, and running it once it is approved. */
+export function ApprovalCard(p: { approval: CallApproval; disabled: boolean; onDecide: (run: boolean) => void }): VNode {
+  const { s, lang } = useUi()
+  const a = p.approval
+  const titles: Record<CallApproval['status'], string> = {
+    pending: s.approvalPending,
+    approved: s.approvalApproved,
+    rejected: s.approvalRejected,
+    expired: s.approvalExpired,
+    withdrawn: s.approvalWithdrawn,
+    running: s.approvalRunning,
+    done: s.approvalDone,
+    failed: s.approvalFailed,
+    unknown: s.approvalUnknown,
+  }
+  const mine = a.status === 'approved'
+  const open = mine || a.status === 'pending'
+  const until = open && a.expiresAt ? new Date(a.expiresAt).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' }) : ''
+  const icon = mine || a.status === 'done' ? 'check' : a.status === 'pending' || a.status === 'running' ? 'edit' : 'x'
+  return (
+    <div class="card confirm" part="card approval-card" data-state={mine ? 'open' : a.status === 'done' ? 'approved' : 'closed'} role="group" aria-label={titles[a.status] ?? a.status}>
+      <div class="ct" role="status">
+        <i aria-hidden="true">
+          <Icon d={icon} size={13} />
+        </i>
+        {titles[a.status] ?? a.status}
+      </div>
+      <ul>
+        <li>
+          {a.item}
+          {a.decidedBy && <small>{s.approvalBy.replace('{who}', () => a.decidedBy ?? '')}</small>}
+          {a.comment && <small part="approval-comment">«{a.comment}»</small>}
+          {until && <small>{s.approvalUntil.replace('{when}', until)}</small>}
+          <Full label={a.item} fields={a.details} />
+        </li>
+      </ul>
+      {open ? (
+        <div class="end">
+          <button type="button" class="chip" disabled={p.disabled} onClick={() => p.onDecide(false)}>
+            {s.approvalDrop}
+          </button>
+          {mine ? (
+            <button type="button" class="chip on strong" disabled={p.disabled} onClick={() => p.onDecide(true)}>
+              {s.approvalRun}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /** The card for an action that changes data: what changes, then confirm or cancel. */
 export function ConfirmCard(p: {
   items: string[]
@@ -728,7 +803,8 @@ export function ConfirmCard(p: {
     return !w || w.key === W ? '' : confirmReasonText(w, localePack(lang))
   }
   const asks = !!p.why?.length && p.why.every((w) => w.key !== W)
-  const title = p.state === 'open' ? (asks ? s.confirmAskTitle : s.confirmTitle) : p.state === 'approved' ? s.confirmed : p.state === 'rejected' ? s.cancelled : s.closed
+  const sent = !!p.why?.length && p.why.every((w) => w.key === 'confirm.why.manager')
+  const title = p.state === 'open' ? (asks ? s.confirmAskTitle : s.confirmTitle) : p.state === 'approved' ? (sent ? s.approvalSent : s.confirmed) : p.state === 'rejected' ? s.cancelled : s.closed
   return (
     <div class="card confirm" part="card confirm-card" data-state={p.state} role={p.state === 'open' ? 'alertdialog' : undefined} aria-label={title}>
       <div class="ct">
@@ -742,23 +818,7 @@ export function ConfirmCard(p: {
           <li key={i}>
             {it}
             {why(i) && <small part="confirm-reason">{why(i)}</small>}
-            {p.details?.[i]?.length ? (
-              <details class="sources full" part="confirm-details">
-                <summary class="sources-title">
-                  {s.confirmShowAll}
-                  <Icon d="down" size={13} />
-                </summary>
-                {/* Focusable: a long text scrolls inside, by keyboard too. */}
-                <dl tabIndex={0} role="group" aria-label={it.slice(0, 80)}>
-                  {p.details[i].map((f) => (
-                    <div key={f.name}>
-                      <dt>{f.name}</dt>
-                      <dd>{f.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            ) : null}
+            <Full label={it} fields={p.details?.[i]} />
           </li>
         ))}
       </ul>

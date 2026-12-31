@@ -321,6 +321,37 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             .scalars()
             .all()
         )
+        asked = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.WorkflowApproval)
+                    .where(
+                        m.WorkflowApproval.application_id == who.application_id,
+                        m.WorkflowApproval.subject == who.subject,
+                        m.WorkflowApproval.kind == "tool",
+                    )
+                    .order_by(m.WorkflowApproval.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        moved = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.CallAmount)
+                    .where(
+                        m.CallAmount.application_id == who.application_id,
+                        m.CallAmount.subject == who.subject,
+                    )
+                    .order_by(m.CallAmount.at)
+                )
+            )
+            .scalars()
+            .all()
+        )
     by_session: dict[str, list[dict[str, Any]]] = {}
     for x in messages:
         by_session.setdefault(x.session_id, []).append({
@@ -545,6 +576,30 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             }
             for x in pending
         ],
+        "callApprovals": [
+            {
+                "agent": x.workflow_name,
+                "tool": x.tool,
+                "call": (x.summary or [""])[0],
+                "fields": (x.details or {}).get("fields") or [],
+                "status": x.status,
+                "outcome": x.outcome,
+                "comment": x.comment,
+                "createdAt": _iso(x.created_at),
+                "decidedAt": _iso(x.decided_at),
+            }
+            for x in asked
+        ],
+        "limitedCalls": [
+            {
+                "tool": x.tool,
+                "argument": x.argument,
+                "value": x.amount,
+                "currency": x.currency or None,
+                "at": _iso(x.at),
+            }
+            for x in moved
+        ],
         "connections": [
             {
                 "provider": c.provider,
@@ -671,6 +726,19 @@ async def erase_subject(
         await s.execute(
             sa.delete(m.Turn).where(
                 m.Turn.application_id == who.application_id, m.Turn.subject == who.subject
+            )
+        )
+        await s.execute(
+            sa.delete(m.WorkflowApproval).where(
+                m.WorkflowApproval.application_id == who.application_id,
+                m.WorkflowApproval.subject == who.subject,
+                m.WorkflowApproval.kind == "tool",
+            )
+        )
+        await s.execute(
+            sa.delete(m.CallAmount).where(
+                m.CallAmount.application_id == who.application_id,
+                m.CallAmount.subject == who.subject,
             )
         )
         await s.execute(

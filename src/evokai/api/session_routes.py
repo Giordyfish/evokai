@@ -33,6 +33,7 @@ from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
 from evokai.quality.questions import enabled as collects_questions
 from evokai.services import Services
+from evokai.sessions.approvals import view as approval_view
 from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
@@ -186,7 +187,13 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
     """
     sess = await svc.store.sessions.get(s.who, s.claims.conversation_id)
     if not sess:
-        return {"messages": [], "pending": None, "lastSeq": 0, "runningTurnId": None}
+        return {
+            "messages": [],
+            "pending": None,
+            "approvals": [],
+            "lastSeq": 0,
+            "runningTurnId": None,
+        }
     thread = await svc.store.sessions.thread(sess.id)
     msgs = await svc.store.messages.recent(s.who, thread.id, 400)
     pending = await svc.store.pending.open(s.who, sess.id)
@@ -234,9 +241,31 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
         }
         if pending
         else None,
+        "approvals": await _approvals(svc, s, sess.id),
         "lastSeq": last_seq,
         "runningTurnId": running,
     }
+
+
+async def _approvals(svc: Services, s: SessionPrincipal, session_id: str) -> list[dict[str, Any]]:
+    rows = await svc.approvals.of_session(s.who, session_id)
+    now = svc.approvals.now()
+    return [approval_view(x, now, svc.approvals.card(x)) for x in rows]
+
+
+@router.get("/approvals")
+async def session_approvals(svc: Svc, s: Sess) -> dict[str, Any]:
+    """The calls of this conversation that wait for a manager, and what was decided, oldest first.
+
+    An approved one is run by the person with a turn that confirms it
+    (``confirm: {actionId: <approvalId>, approve: true}``); ``approve: false`` gives a request up.
+
+    Returns:
+        ``items``: approvalId, status (``pending``, ``approved``, ``rejected``, ``expired``,
+        ``withdrawn``, ``running``, ``done``, ``failed`` or ``unknown``), item, details, createdAt,
+        expiresAt, decidedBy, decidedAt and comment.
+    """
+    return {"items": await _approvals(svc, s, s.claims.conversation_id)}
 
 
 def _shown_files(content: Any) -> list[dict[str, Any]]:

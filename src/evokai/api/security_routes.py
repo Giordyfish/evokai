@@ -6,14 +6,18 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import Field
 
 from evokai import audit, policies
 from evokai.api.deps import admin_app, services
 from evokai.assistant.privacy import lists_everyone, own_subject
-from evokai.core.errors import NotFound
+from evokai.core import outbound
+from evokai.core.errors import BadRequest, NotFound
+from evokai.costs.alerts import check_webhook
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
 from evokai.guard import SecurityPolicy, attached, catalogue
+from evokai.guard.alerts import AlertSettings
 from evokai.guard.config import settings_above
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
 from evokai.identity.models import AppPrincipal
@@ -235,3 +239,86 @@ async def summary(
     return await svc.store.security_events.summary(
         a.application_id, start=start, end=end, agent=agent
     )
+
+
+class AlertsBody(AlertSettings):
+    """The alert settings as written."""
+
+    secret: str | None = Field(default=None, max_length=200)
+    """Signs the webhook's deliveries. Left out: the one there is stays; ``""`` removes it."""
+
+
+async def _alerts_view(svc: Services, app: m.Application) -> dict[str, Any]:
+    return {
+        "settings": AlertSettings.of(app).model_dump(mode="json"),
+        "hasSecret": bool((app.security_alerts or {}).get("secret_encrypted")),
+        "destinations": await svc.alerts.destinations(app),
+        "items": await svc.alerts.recent(app.id),
+    }
+
+
+@router.get("/alerts")
+async def get_alerts(svc: Svc, a: Admin) -> dict[str, Any]:
+    """The application's alert rules, where alerts go, and the last ones with their deliveries.
+
+    Returns:
+        settings (rules, webhook), hasSecret, destinations (kind and name of each) and items.
+    """
+    return await _alerts_view(svc, await _app(svc, a))
+
+
+@router.put("/alerts")
+async def put_alerts(body: AlertsBody, svc: Svc, a: Admin, request: Request) -> dict[str, Any]:
+    """Replace the alert rules and the webhook. No rule and no webhook: nothing is sent.
+
+    Returns:
+        The same view as the read.
+
+    Raises:
+        BadRequest: A webhook outside ``EVOKAI_ALERT_WEBHOOK_ALLOW`` or without a secret.
+    """
+    app = await _app(svc, a)
+    before = dict(app.security_alerts or {})
+    secret = before.get("secret_encrypted")
+    if body.secret is not None:
+        secret = svc.keyring.encrypt(body.secret) if body.secret else None
+    body.webhook = (body.webhook or "").strip() or None
+    if body.webhook:
+        check_webhook(body.webhook, svc.settings.alert_webhook_allow)
+        outbound.check_syntax(body.webhook, "The webhook's address")
+        if not secret:
+            raise BadRequest("A webhook needs a secret that signs it.", code="webhook_secret")
+    stored = body.model_dump(mode="json", exclude={"secret"})
+    if secret:
+        stored["secret_encrypted"] = secret
+    kept = stored if body.rules or body.webhook or secret else None
+    await svc.store.applications.update(app.id, security_alerts=kept)
+    svc.alerts.wake()
+    await audit.record(
+        request,
+        a,
+        "security.alerts",
+        before={k: v for k, v in before.items() if k != "secret_encrypted"} or None,
+        after={k: v for k, v in stored.items() if k != "secret_encrypted"}
+        | {"hasSecret": bool(secret)},
+    )
+    return await _alerts_view(svc, await _app(svc, a))
+
+
+@router.post("/alerts/test")
+async def test_alerts(svc: Svc, a: Admin, request: Request) -> dict[str, Any]:
+    """Send a test message to every saved destination now.
+
+    Returns:
+        items: kind, name, ok and status of each.
+
+    Raises:
+        BadRequest: There is no destination.
+    """
+    results = await svc.alerts.test(await _app(svc, a))
+    if not results:
+        raise BadRequest(
+            "Save a webhook, or set alerts on a Slack or Teams channel.", code="no_destination"
+        )
+    await audit.record(request, a, "security.alerts_test", after={"items": results})
+    return {"items": results}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, TypeVar
 
@@ -22,7 +22,9 @@ from evokai.models import (
     AskRule,
     AskRulesBody,
     AskRulesView,
+    AuditCheck,
     BugReport,
+    CallApproval,
     CompliancePack,
     ComplianceProfile,
     ComplianceSnapshot,
@@ -50,8 +52,14 @@ from evokai.models import (
     PreviewBody,
     PromptBody,
     PromptVersion,
+    RuleSet,
+    RuleSetApplied,
+    RuleSetPreview,
     RunRequest,
     RunResult,
+    SecurityAlertPlace,
+    SecurityAlertSettings,
+    SecurityAlertsView,
     SecurityEventPage,
     SecurityPolicy,
     SecuritySummary,
@@ -66,6 +74,8 @@ from evokai.models import (
     SubjectExport,
     SubjectRequest,
     TokenRequest,
+    ToolVersionRef,
+    ToolVersions,
     UsageReport,
     UsageSummary,
     VoiceBody,
@@ -303,6 +313,32 @@ def ask_rules_put(rules: Sequence[AskRule | Mapping[str, Any]]) -> Call[AskRules
     )
 
 
+def rule_sets_list() -> Call[list[RuleSet]]:
+    return _admin("GET", "/rule-sets", items(RuleSet))
+
+
+def rule_sets_preview(set_id: str, values: Mapping[str, str] | None) -> Call[RuleSetPreview]:
+    return _admin(
+        "POST",
+        f"/rule-sets/{seg(set_id)}/preview",
+        one(RuleSetPreview),
+        body={"values": dict(values or {})},
+    )
+
+
+def rule_sets_apply(preview: RuleSetPreview, force: bool) -> Call[RuleSetApplied]:
+    return _admin(
+        "POST",
+        f"/rule-sets/{seg(preview.id)}/apply",
+        one(RuleSetApplied),
+        body={"values": preview.values, "base": preview.base, "force": force},
+    )
+
+
+def audit_verify(expect: str | None) -> Call[AuditCheck]:
+    return _admin("GET", "/audit/verify", one(AuditCheck), params={"expect": expect})
+
+
 def grants_get() -> Call[GrantView]:
     return _admin("GET", "/grants", one(GrantView))
 
@@ -352,6 +388,17 @@ def mcp_test(name: str, credential: str | None) -> Call[McpTestResult]:
         one(McpTestResult),
         body={"credential": credential} if credential else {},
     )
+
+
+def mcp_tools(ref: str) -> Call[ToolVersions]:
+    return _admin("GET", f"/mcp-servers/{seg(ref)}/tools", one(ToolVersions))
+
+
+def mcp_decide_tools(
+    ref: str, what: str, versions: Iterable[ToolVersionRef | Mapping[str, Any]]
+) -> Call[None]:
+    rows = [body(ToolVersionRef, v) for v in versions]
+    return _admin("POST", f"/mcp-servers/{seg(ref)}/tools/{what}", nothing, body={"items": rows})
 
 
 def mcp_connectors() -> Call[list[ConnectorKind]]:
@@ -441,6 +488,21 @@ def security_get() -> Call[SecurityView]:
 
 def security_put(policy: SecurityPolicy | Mapping[str, Any]) -> Call[SecurityView]:
     return _admin("PUT", "/security", one(SecurityView), body=body(SecurityPolicy, policy))
+
+
+def security_alerts() -> Call[SecurityAlertsView]:
+    return _admin("GET", "/security/alerts", one(SecurityAlertsView))
+
+
+def security_put_alerts(
+    settings: SecurityAlertSettings | Mapping[str, Any],
+) -> Call[SecurityAlertsView]:
+    data = body(SecurityAlertSettings, settings)
+    return _admin("PUT", "/security/alerts", one(SecurityAlertsView), body=data)
+
+
+def security_test_alerts() -> Call[list[SecurityAlertPlace]]:
+    return _admin("POST", "/security/alerts/test", items(SecurityAlertPlace))
 
 
 def security_events(params: Mapping[str, Any]) -> Call[SecurityEventPage]:
@@ -539,6 +601,14 @@ def session_info() -> Call[SessionInfo]:
 
 def session_conversation() -> Call[SessionConversation]:
     return Call("GET", "/v1/session/conversation", one(SessionConversation))
+
+
+def session_approvals() -> Call[list[CallApproval]]:
+    return Call(
+        "GET",
+        "/v1/session/approvals",
+        lambda d: [CallApproval.model_validate(x) for x in (d or {}).get("items", [])],
+    )
 
 
 def session_events(after: int) -> Call[list[Event]]:

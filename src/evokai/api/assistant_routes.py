@@ -447,6 +447,7 @@ async def assistant_session(
         conversationId=body.conversationId if body else None,
         locale=body.locale if body else None,
         forwardCredential=credential,
+        email=login.email or None,
         voiceEngine="browser",
         ttlSeconds=svc.settings.session_token_max_ttl,
         tags=["evokai:console"],

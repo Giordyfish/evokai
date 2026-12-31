@@ -43,6 +43,7 @@ from evokai.events import (
 )
 from evokai.models import (
     Attachment,
+    CallApproval,
     Connection,
     ConnectionDone,
     ConnectionStarted,
@@ -548,6 +549,14 @@ class EvokaiSession(_SessionBase):
         self.last_seq = max(self.last_seq, conv.last_seq)
         return conv
 
+    def approvals(self) -> list[CallApproval]:
+        """The calls of this conversation that a rule sent to a manager, as they are now.
+
+        Returns:
+            The calls, the oldest first; run an approved one with ``confirm(approval_id, True)``.
+        """
+        return self._transport.send(calls.session_approvals(), self.token)
+
     def events(self, after: int | None = None) -> list[Event]:
         """Replay: the events with ``seq`` greater than ``after`` (default: the last one seen).
 
@@ -973,6 +982,14 @@ class AsyncEvokaiSession(_SessionBase):
         conv = await self._transport.send(calls.session_conversation(), self.token)
         self.last_seq = max(self.last_seq, conv.last_seq)
         return conv
+
+    async def approvals(self) -> list[CallApproval]:
+        """The calls of this conversation that a rule sent to a manager, as they are now.
+
+        Returns:
+            The calls, the oldest first; run an approved one with ``confirm(approval_id, True)``.
+        """
+        return await self._transport.send(calls.session_approvals(), self.token)
 
     async def events(self, after: int | None = None) -> list[Event]:
         """Replay: the events with ``seq`` greater than ``after`` (default: the last one seen).

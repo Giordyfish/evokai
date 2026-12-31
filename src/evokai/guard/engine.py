@@ -35,6 +35,7 @@ from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
 from evokai.guard.pictures import PictureReader, Shown
 from evokai.guard.text import normalize, strip_invisible
+from evokai.guard.totals import CallTotals
 from evokai.guard.words import Words
 from evokai.guard.written import View
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
@@ -49,7 +50,12 @@ CLIENT_TOOL_PREFIX = "client_"
 
 log = logging.getLogger("evokai.security")
 
+RULES_CONTROL = "tools.rules"
+"""What the events of a call that a rule refused are recorded under (``evokai.guard.ask``)."""
+ALWAYS_ON = frozenset({RULES_CONTROL})
+"""Controls that have no mode: they hold whenever a rule is written."""
 SEVERITY = {
+    "tools.rules": "medium",
     "input.injection": "high",
     "input.encoding": "medium",
     "input.size": "low",
@@ -67,6 +73,7 @@ SEVERITY = {
     "memory.write": "medium",
     "tools.policy": "medium",
     "tools.args": "low",
+    "tools.changes": "medium",
     "tools.rate": "medium",
     "tools.egress": "high",
     "tools.loop": "low",
@@ -184,6 +191,8 @@ class TurnGuard:
     calls: tp.TurnCalls = field(default_factory=tp.TurnCalls)
     prompt_texts: list[str] = field(default_factory=list)
     """Text the system prompt carries beside the instructions (``add_prompt_text``)."""
+    _held: set[str] = field(default_factory=set)
+    """The calls whose amounts are held for a limit on a total (``judge``)."""
     _shingles: tuple[tuple[str, int], set[str]] | None = None
     _said: output.Said = field(default_factory=output.Said)
     """What the turn's steps said so far, for the leak check (``output.Said``)."""
@@ -225,7 +234,7 @@ class TurnGuard:
         severity: str | None = None,
     ) -> None:
         """Record a security event (stored at the end of the turn, logged now)."""
-        mode = self.policy.mode(control)
+        mode = "enforce" if control in ALWAYS_ON else self.policy.mode(control)
         row = {
             "id": new_id(),
             "application_id": self.application_id,
@@ -1540,8 +1549,12 @@ class TurnGuard:
         confirmed or asked for, and offered under an allow-list when one of them is on it.
 
         Returns:
-            ``denied``, ``not_allowed``, ``confirm`` or ``ask_rule``; None when it may run.
+            ``denied``, ``not_allowed``, ``confirm``, ``ask_rule`` or ``unapproved``; None when it
+            may run.
         """
+        if "mcp_server" in names and self.policy.enforced("tools.changes"):
+            # The provider lists that server's tools itself: nobody here sees what they become.
+            return "unapproved"
         tools = self.policy.settings.tools
         if tools is not None and self.policy.enforced("tools.policy"):
             if any(tp.matches(n, tools.deny) for n in names):
@@ -1554,14 +1567,6 @@ class TurnGuard:
             return "ask_rule"
         return None
 
-    def asks(self, name: str, args: dict[str, Any]) -> AskMatch | None:
-        """The ask rule that makes this call wait for the person's confirmation, if any.
-
-        Returns:
-            The match (the last rule that matches says ``ask``), or None.
-        """
-        return self.ask.match(name, args)
-
     def askable(self, name: str) -> bool:
         """Whether a rule may make some call of this tool wait for the person.
 
@@ -1571,6 +1576,68 @@ class TurnGuard:
             True when it may ask.
         """
         return self.ask.askable(name)
+
+    async def judge(self, name: str, args: dict[str, Any], call_id: str) -> AskMatch | None:
+        """The rule that makes this call wait or refuses it, the limits on a total included.
+
+        With a limit over a period the call's amount is held meanwhile: ``sent`` or ``dropped``
+        must follow (``evokai.guard.totals``).
+
+        Returns:
+            The match, or None when the call follows the tool's own behaviour.
+        """
+        limits = self.ask.totals(name)
+        if not limits:
+            return self.ask.match(name, args)
+        if self.offline:
+            return self.ask.match(name, args, {})
+        key = self.call_key(call_id)
+        self._held.add(key)
+        used = await self.guard.totals.hold(
+            self.application_id, self.subject or "", key, name, args, limits
+        )
+        return self.ask.match(name, args, used)
+
+    def call_key(self, call_id: str) -> str:
+        """What names a call among every conversation's (a model's own ids may repeat).
+
+        Returns:
+            The turn or run, and the call.
+        """
+        return f"{self.turn_id or self.session_id or ''}:{call_id}"
+
+    def refused(self, name: str, match: AskMatch) -> str:
+        """Record that a rule refused a call.
+
+        The event says which rule and why, never the arguments.
+
+        Returns:
+            What the agent reads instead of the tool's answer.
+        """
+        self.record(
+            RULES_CONTROL,
+            match.why or "refuse",
+            "blocked",
+            details={"askRule": match.rule, "level": match.level},
+            tool=name,
+            direction="tool",
+        )
+        return match.refusal()
+
+    async def sent(self, call_id: str) -> None:
+        """A judged call is about to run: what it moves counts towards the person's total."""
+        if (key := self.call_key(call_id)) in self._held:
+            await self.guard.totals.sent(self.application_id, key)
+            self._held.discard(key)
+
+    async def dropped(self, call_id: str) -> None:
+        """A judged call does not run now: nothing of it counts (never raises)."""
+        if (key := self.call_key(call_id)) in self._held:
+            self._held.discard(key)
+            try:
+                await self.guard.totals.dropped(self.application_id, key)
+            except Exception as e:  # it stops counting by itself after a few minutes
+                log.warning("call_amount_not_dropped", extra={"error": type(e).__name__})
 
     async def check_call(
         self, name: str, args: dict[str, Any], schema: dict[str, Any] | None
@@ -1801,6 +1868,8 @@ class Guard:
             getattr(settings, "operator_key", "") or "",
         ]
         self.known_secrets: tuple[str, ...] = tuple(s for s in known if s and len(s) >= 12)
+        self.totals = CallTotals(getattr(store, "db", None))
+        """What people's calls moved, for the ask rules that limit a total."""
         self.classifiers = Classifiers(settings)
         self.detector = PiiDetector.from_settings(settings)
         """The local model of ``pii.model`` at ``strong``."""
@@ -1820,7 +1889,7 @@ class Guard:
         except Exception as e:
             log.warning("guard_pii_model_warm_up_failed", extra={"error": type(e).__name__})
 
-    def policy(self, app: m.Application, agent: Any = None) -> Effective:
+    def policy(self, app: m.Application | None, agent: Any = None) -> Effective:
         """The effective policy of an agent of an application.
 
         Returns:
@@ -1854,8 +1923,11 @@ class Guard:
         channel: str,
         instructions: str = "",
         tags: list[str] | None = None,
+        tags_known: bool = True,
     ) -> TurnGuard:
         """The guard of one turn (browser) or run (server).
+
+        ``tags_known``: whether the application says the subject's tags (``AskRules``).
 
         Returns:
             The turn guard.
@@ -1899,6 +1971,7 @@ class Guard:
                 application=getattr(app, "ask_rules", None),
                 agent=getattr(agent, "ask_rules", None) if agent is not None else None,
                 tags=list(tags or []),
+                tags_known=tags_known,
             ),
         )
 

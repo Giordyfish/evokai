@@ -41,8 +41,8 @@ else that reaches the model is data, and the guard treats it so; that includes w
 ## Controls
 
 Every control has an id, a default mode and an effect when enforced. The OWASP ids are the 2025 LLM Top 10
-(LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM04 Data and Model Poisoning, LLM05 Improper Output
-Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformation, LLM10 Unbounded Consumption).
+(LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM03 Supply Chain, LLM04 Data and Model Poisoning,
+LLM05 Improper Output Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformation, LLM10 Unbounded Consumption).
 
 | Control | Mitigates | OWASP | Agentic threats | Default | Enforced |
 |---|---|---|---|---|---|
@@ -64,6 +64,7 @@ Handling, LLM06 Excessive Agency, LLM07 System Prompt Leakage, LLM09 Misinformat
 | `memory.write` | memory poisoning | LLM04 | T1 memory poisoning | monitor | facts with instructions, secrets or identifiers are not stored |
 | `tools.policy` | tools an agent should not use, changes without confirmation | LLM06 | T2, T3 privilege compromise | **enforce** | denied tools are not offered and their calls are refused; `confirm` tools always wait for the user |
 | `tools.args` | malformed or smuggled arguments | LLM05, LLM06 | T2, T11 | monitor | calls that do not match the tool's JSON Schema go back to the model as errors, never run |
+| `tools.changes` | an MCP server that adds a tool or rewrites one: its description, its arguments, what it says it does | LLM03, LLM01 | T2, T6 | **off** | a new or changed tool is not offered until somebody approves it ([below](#new-and-changed-tools)) |
 | `tools.rate` | a tool hammered by one user | LLM06, LLM10 | T4 | monitor | calls over the per-minute rate are refused |
 | `tools.egress` | tools reaching addresses outside an allow-list (when one is set) | LLM06, LLM02 | T2 | **enforce** | calls whose arguments carry another address are refused |
 | `tools.loop` | the same call repeated in a turn | LLM10, LLM06 | T4 | monitor | the repeated call is refused |
@@ -111,14 +112,15 @@ The call itself runs with the real values.
 
 ### Ask rules
 
-Borrowed from OpenCode's permissions, with one limit: a rule can only **add** a confirmation (`evokai.guard.ask`). A
-rule makes a tool that only reads, or a call with certain arguments, wait for the person like a change:
+Borrowed from OpenCode's permissions, with one limit: a rule can only **tighten** (`evokai.guard.ask`). A rule makes a
+tool that only reads, or a call with certain arguments, wait for the person like a change, sends the call to a manager,
+or refuses it:
 
 ```yaml
 - action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
   argument: customer_code       # optional: the argument the value is matched against (dots reach inside objects)
   resource: "VIP-*"             # a whole-value pattern over it; * (the default) is every call of the tool
-  effect: ask                   # ask, or default
+  effect: ask                   # ask, manager, refuse, or default
   id: key-accounts              # optional, shown in traces (default: <level>:<position>)
   label: {en: "Key accounts", it: "Clienti chiave"}   # why, shown to the person on the confirmation
   tags: ["team:ops"]            # optional: only for subjects with one of these tags (patterns too)
@@ -126,26 +128,35 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   argument: url
   part: host                    # match the host of a URL in the argument (lower case), not the whole value
   resource: "*.internal"
+- action: order_refund
+  effect: refuse                # nobody can confirm it; the agent reads why and goes on
+  amount: {argument: amount, op: ">", value: "5000.00", currency: EUR, currency_argument: currency}
 ```
 
 - **Levels.** Three lists: the deployment's defaults (`EVOKAI_ASK_RULES`), the application's (the console's
   Permissions page, `PUT /v1/admin/ask-rules`, `ask_rules` under `application` in the config file) and the agent's
-  (`ask_rules` in its definition, the agent editor). Each list is read on its own and in it **the last rule that
-  matches a call wins**; a call waits when **any** list says `ask`. A lower level (application below deployment, agent
-  below both) can therefore only add confirmations: it never lifts an `ask` of a higher one. A list argument matches
-  when one of its items does; a call without the argument does not match a rule on it.
-- **Effects.** `ask` makes the call wait for the person; `default` does nothing of its own: it is a narrower exception
-  that cancels an `ask` above it **in the same list** (ask for every `crm_*` tool, then `default` for `crm_ping`).
-  Neither ever removes the confirmation of a tool that changes data: such a tool always asks. Refused when the rules
+  (`ask_rules` in its definition, the agent editor). Each list is read on its own: a `default` that matches a call
+  cancels the rules above it, and of what is left **the strictest holds** (`refuse`, then `manager`, then `ask`),
+  whatever the order.
+  Then the strictest answer of the three lists holds. A lower level (application below deployment, agent below both)
+  can therefore only tighten: it never lifts or softens what a higher one asks or refuses. A list argument matches
+  when one of its items does; a call without the argument does not match a pattern on it.
+- **Effects.** `ask` makes the call wait for the person. `manager` makes it wait for the person and then for
+  [somebody else](#a-managers-approval). `refuse` stops it: nobody is asked and nobody can confirm it,
+  a confirmation given before the rule was written included; the agent reads which rule refused and why, and goes on
+  (a [security event](#security-events) `tools.rules` is recorded, without the arguments). `default` does nothing of
+  its own: it is a narrower exception that cancels a rule above it **in the same list** (ask for every `crm_*` tool,
+  then `default` for `crm_ping`). None ever removes the confirmation of a tool that changes data: such a tool always asks. Refused when the rules
   are saved (400 `ask_rules`, with the rule's position and why; a `ConfigError` for the config file and
   `EVOKAI_ASK_RULES`): `allow`, `deny` or any other effect; a `default` rule that names a tool that changes data exactly
-  (no wildcard); and a `default` rule with no `ask` above it in its own list whose tool pattern could match the same
+  (no wildcard); and a `default` rule with no other rule above it in its own list whose tool pattern could match the same
   names, since it could only mean lifting another level. A `default` that passes this check but would still only touch
   another level's `ask` (a different argument, say) simply does nothing.
 - **Who.** Rules only add confirmations, so the usual roles apply: an operator may change an application's and an
   agent's rules.
 - **What the person sees.** The `confirm` event carries `why`, one entry per item: `{key, rule?, level?, label?}`.
-  `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.writes`, `confirm.why.policy`);
+  `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.manager`, `confirm.why.writes`,
+  `confirm.why.policy`);
   `label` is the rule's label in the application's language (else English). The open confirmation of `GET
   /v1/session/conversation` has the same `why`; Teams and Slack confirmation cards add the reason to the
   item. A label whose long values are shortened comes with `details`, the same fields in full
@@ -161,8 +172,172 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
 - **Workflows.** A tool step on a call a rule asks for is treated exactly like a change: it needs an approval step,
   unless the step is `safe: true` and the application holds the `workflows.autonomous` grant, which skip the approval
   for a change too.
+- **A stored rule that no longer reads** (written by a newer version, say) stays closed for its tools: an `ask` still
+  asks, anything else refuses.
 - **Always on.** Ask rules apply even with the guard switched off (`EVOKAI_GUARD_ENABLED=false`) or its controls in
   `monitor`: they only add confirmations, so there is nothing to observe instead of enforce.
+
+### A manager's approval
+
+A rule with `effect: manager` sends the call to somebody else than the person who asked (`evokai.sessions.approvals`):
+
+```yaml
+- action: order_refund
+  effect: manager
+  amount: {argument: amount, op: ">", value: "500.00", currency: EUR, currency_argument: currency}
+  approvers: {roles: [owner], groups: [finance-heads]}   # optional: console roles (default operator), the application's groups
+  wait_hours: 48                                         # optional: 1 to 720 (default 168, 7 days)
+  label: {en: "Refund over 500 EUR"}
+```
+
+1. The agent proposes the call and **the person confirms it** first, as with any confirmation: they read what will be asked for.
+2. The request appears in the console's **Approvals** page, in the server API's
+   [approvals](workflows.md#approvals) and, when a channel names a conversation for them, on
+   [Slack or Teams](channels/README.md#approvals-on-slack-and-teams). The chat shows a card with its state; the agent is
+   told that the call waits and goes on.
+3. Somebody approves or rejects it, with a comment if they like. The card in the chat follows.
+   Whoever decides reads **every argument of the call**, with its value, below what the label says: a label never hides one.
+4. **The person runs an approved call** with *Run now* on the card, or gives it up. It runs once, as them, with
+   exactly the arguments that were approved: the call is kept encrypted with a digest, and nothing the model writes later
+   changes it.
+
+| State | |
+|---|---|
+| `pending` | waits for a decision |
+| `approved` | the person can run it, within `wait_hours` of the decision |
+| `rejected`, `expired`, `withdrawn` | nothing runs; `withdrawn`: the person gave it up, or rewrote the question that asked for it |
+| `running` | being run |
+| `done`, `failed` | it ran; `failed`: the tool answered with an error |
+| `unknown` | the service stopped while it ran: nobody knows whether it was done, and it never runs again |
+
+- **Nobody approves their own request**, whatever their role and wherever they decide. The service compares what it
+  knows of the two people, kept only as keyed hashes: the application's own id of the person (`subject`), the `email` of
+  the [session token](configuration.md#applications-keys-and-tokens), the claims of a forwarded credential, the Slack or
+  Teams user and their address, the console login. **When nothing tells them apart the decision is refused** (403
+  `requester_unknown`): send `email` with the session token if managers decide in the console, on Slack or on Teams.
+  Two people differ only when the application gave an id of its own for both, or when both have an address somebody vouches
+  for: the token's `email`, `by.email`, the profile of Slack or Teams, the console's sign-in. The claims of a forwarded
+  credential, whose signature Evokai does not check, and an id that looks like an address are used only to find that two
+  people are the same one.
+- **Who decides.** In the console, somebody signed in with single sign-on whose role suits every `manager` rule that
+  sent the call, whichever level wrote it; a shared key, the console's assistant and programs connected to the admin MCP
+  server cannot (403 `person_required`). Through the server API the application vouches for one of its users:
+  `by: {name, subject, email?, groups?}`, with `subject` required for these requests.
+- **Checked again when it runs.** The person's session, the grants, the policy and the rules of that moment: a rule that
+  now refuses the call stops it, and a rule written since that needs another approver sends it back. An approval given
+  before is never enough by itself.
+- **Once.** A decision is taken once (409 `decided` for the second manager or the second click), and only one copy of
+  the service can take the approved call. When the turn stops before the call was sent, the approval is given back;
+  after that it is used, also when the server answers with an error.
+- **Elsewhere.** Server runs, the OpenAI-compatible API and subagents have nobody to show the request to: the tool is not offered to
+  them. A [workflow](workflows.md#security-and-limits) needs an approval step that shows the call as it will run, decided by
+  somebody the rule accepts who is surely not the one who asked. A
+  tool [shared with people's AI apps](data-door.md#confirmations) waits for a manager in the console.
+  [AG-UI](ag-ui.md#human-in-the-loop) carries the request and resumes with its id.
+- **How many.** A person has at most 20 requests waiting; the same call asked twice in a conversation is one request.
+- **Kept** 90 days from when it was asked for, deleted with the conversation and with the person, and in the person's export
+  (`callApprovals`).
+- **In the audit log**, without the arguments: the request (`call.approval.request`), the decision
+  (`workflow.approval.decide`), the run and how it ended (`call.approval.run`, `call.approval.end` with `done`, `failed` or
+  `unknown`), and a request given up (`call.approval.withdraw`). The person is a keyed hash there. A request that expires
+  leaves no entry: nobody did anything.
+
+What it does not do: it cannot know that two addresses or ids that never appear together are the same person, so give each person
+one address. The addresses of an identity provider count as true: if people can write their own there, they can write
+somebody else's. A decision is not undone when the manager loses their role before the call runs. A
+[client tool](client-tools.md) counts as done when the page received it.
+
+### Amount limits
+
+`amount` on an ask rule compares a number of the call exactly, with decimal arithmetic and no model involved
+(`evokai.guard.amounts`):
+
+```yaml
+- action: order_refund
+  effect: ask                   # ask, manager, refuse, or default (an exception: small amounts of a tool that asks)
+  amount:
+    argument: amount            # dots reach into objects; with a list (lines.amount) every item, and their sum
+    op: ">"                     # >, >=, <, <=, or between (value and to, both included)
+    value: "500.00"             # plain digits, a dot for the decimals; kept as text, never as a float
+    currency: EUR               # optional
+    currency_argument: currency # the argument that names the call's currency (or it is written in the amount)
+- action: order_refund
+  effect: refuse
+  amount: {argument: amount, op: ">", value: "2000", currency: EUR, currency_argument: currency, per: day}
+```
+
+- **What cannot be read never passes silently.** A missing argument, a text that is not one number, and a number that
+  can be read in two ways (`1.500` and `1,500` are fifteen hundred to some and one and a half to others, and so is any
+  number with one comma and exactly three digits after it, such as `1500,500`) count as amounts the
+  rule is about: it asks, or it refuses and tells the agent to write plain digits. `1500`, `1500.00`, `1500,5`,
+  `1.500,00`, `1,500.00`, `1.500.000` and `1 500,00` say one thing only and are read. An exception (`default`) works
+  the other way round: it needs an amount it can read.
+- **The tool must read the amount the same way.** Evokai judges `1500,5` as fifteen hundred and a half; a tool that drops
+  the comma would move fifteen thousand. Declare the argument as a number in the tool's schema: it is safer than a text.
+- **The sign does not hide an amount**: `-5000` counts like `5000` too.
+- **Currencies are never converted.** With `currency`, a call in another currency, or one that does not say, cannot be
+  compared and counts as over the limit. Write the same rule once per currency you accept: each then judges its own.
+  `$` and `¥` belong to several currencies, so they name none. Without `currency` only the number counts.
+- **A call split into smaller ones.** A limit on each call does not see five refunds of 400. `per: day`, `week` or
+  `month` compares what **the person's** calls moved in the last 1, 7 or 30 days (a window that moves: nothing starts
+  again at midnight), this call included, over every conversation and agent of the application and the tools the rule
+  names. A call counts when it is sent, also when the tool then answers with an error, since Evokai cannot know whether
+  the money moved; it does not count while it waits or when it is refused. Two calls at the same moment, on any copy of
+  the service, see each other: at worst both are stopped. Calls without a person (a server run with no subject, a
+  scheduled workflow) share one total per workflow or for the application. Only a person's own calls add up: several
+  people, or amounts split between two tools under different argument names, need their own rules. For the tools an
+  application shares with people's AI apps, a person is the address of their gateway key: a new key goes on with the same total. A
+  key without an address has a total of its own.
+- **Rules for people with a tag** (`tags`) hold for everybody where nobody says the person's tags, if they limit, refuse
+  or send to a manager: tools shared with people's AI apps, [A2A](a2a.md) calls, Slack, Teams and e-mail. A plain `ask`
+  with tags does not, and an exception (`default`) with tags lifts nothing there. A workflow's run has the tags it was
+  started with.
+- **It counts from when the rule is saved**, and only amounts it could read: a call the person confirmed though its
+  amount was unclear adds nothing. The amounts are kept for 31 days in `evokai_call_amounts`; erasing the person
+  erases them.
+- **Everywhere.** Amount limits and refusals of the deployment and the application also hold in
+  [workflows](workflows.md) (a refusal whatever the approval, `safe` or the grants say) and for tools an application
+  [shares with people's AI apps](data-door.md), where any other rule is the sharing owner's choice.
+
+### New and changed tools
+
+What a tool says of itself is what the agent believes of it. A server that rewrites a description, adds an argument or stops
+marking a tool as one that changes data changes what your agents do, and nothing changes in Evokai. The control
+`tools.changes` keeps a fingerprint of every version of a tool: its name, description, argument and result schemas,
+`readOnlyHint` and `destructiveHint`, and where it comes from (the server's address, or a connector's configuration). One
+version of each tool is approved.
+
+| Mode | What happens |
+|---|---|
+| `off` (default) | nothing is recorded or held |
+| `monitor` | every tool is offered. The first listing of a server is recorded as its approved one; later a new or changed tool is a security event and waits in the console |
+| `enforce` | only approved versions are offered. The others are missing from the agent's tools, as if the server did not have them |
+
+Start with `monitor`, let the agents use their servers, then choose `enforce`. **With `enforce` from the first day nothing is
+approved yet**: every tool of every server waits until somebody approves it. This control follows only its own mode, never the
+`mode` of a whole policy: a policy with `mode: enforce` does not take tools away when you update Evokai.
+
+The page of the MCP server shows each version that waits with what changed, before and after. An operator or an owner of the
+application approves exactly the version they read, or holds an approved one again; both are in the audit log. If the
+server changed again in the meantime, the approval is refused. The console assistant and programs that use the
+[admin MCP server](admin-mcp.md) can read the list, not decide.
+
+- The descriptions and every text in the schemas go through the rules of `untrusted.injection`, with the policy's
+  `injection.threshold` (the rules only, no classifier). A tool whose words read as instructions waits even in the first listing,
+  and is approved only by somebody who says they have read it. So is one too long to be kept whole (100,000 characters).
+- The control holds for every way to a tool: conversations, server runs, subagents, workflows (the step fails with
+  `tool_unapproved`), evals and [people's AI apps](data-door.md). When the database cannot say what is approved, `enforce`
+  offers nothing of that server.
+- Another address or another connector configuration needs approval again. A new secret does not.
+- With `enforce`, an agent's built-in `mcp_server` tool is not offered: the model's provider reads that server's tools itself, and
+  Evokai cannot see them change. Evokai's own admin MCP server, which the console assistant uses, is left alone: its tools
+  change only with the version you install. A new version of Evokai can change the words of a ready connector's tools, which
+  then wait like any other.
+- At most five versions of a tool wait at the same time; the oldest gives way.
+
+What it does not see: a tool that does something else behind the same words, and what a tool returns (that is
+`untrusted.injection`). A server that describes its tools differently to each person cannot be used with `enforce`: one version
+of each tool is approved at a time. A list of tools is reused for up to five minutes, so a change is noticed at the next listing.
 
 ### How the checks work
 
@@ -254,8 +429,8 @@ In the console, step by step: [Set something once](settings.md#security).
 
 A policy has a base `mode`, per-control `modes` and settings; every field is optional. The mode of a control is the
 first one set, from the most specific scope: the agent's mode for that control, the agent's `mode`, the application's
-mode for that control, the application's `mode`, the default. So `mode: monitor` on an application turns its
-enforced defaults to monitor too; set a control in `modes` to keep it enforced.
+mode for that control, the application's `mode`, the default (`tools.changes` follows only its own mode, never a base `mode`). So `mode: monitor` on an application
+turns its enforced defaults to monitor too; set a control in `modes` to keep it enforced.
 
 An agent inherits its application's policy and changes only what it sets. What it sets **wins, also when it is looser**:
 with `input.injection: enforce` on the application and `off` on the agent, the control is off for that agent. Settings
@@ -943,6 +1118,115 @@ Events are stored at the end of the turn (before `done`) and logged at once as `
 (control, rule, action, mode, severity, application, agent, turn, tool; never the snippet). Events are deleted after
 the application's `security_event_ttl_days`, and a subject's events are de-identified by the right to be forgotten
 (see [privacy](privacy.md)).
+
+### Ready-made rules
+
+On the console's **Permissions** page, or with `/v1/admin/rule-sets`, three sets fill in the security policy, the ask rules and the
+amount limits for a kind of team:
+
+| Set | Ask rules | Limits |
+|---|---|---|
+| Customer care (`customer_care`) | a refund above a limit, or above a total in a day, goes to a manager; a very large one is refused | 20 requests per person per minute, 20 tool calls per turn |
+| Sales (`sales`) | a discount or an order above a limit goes to a manager; a very high discount is refused | 30 tool calls per turn |
+| HR (`hr`) | a change of pay and the end of an employment go to an owner, an export of people's data to a manager; a very large amount is refused | 20 tool calls per turn |
+
+All three enforce `input.injection`, `input.secrets`, `untrusted.injection`, `pii.model`, `output.secrets`, `output.system_prompt`,
+`tools.args` and `tools.loop`, and put `tools.changes` in monitor; customer care adds `abuse.rate`, HR `pii.history` and `memory.write`.
+
+1. **Fill in** the names of your tools, the arguments that hold the amounts, the limits and the currency. The names proposed are
+   examples: Evokai cannot know what your tools are called. A limit left empty leaves its rule out.
+2. **Preview** (`POST /v1/admin/rule-sets/{id}/preview`, any role). It shows every control, limit and rule that would change, which
+   of your tools each rule is about, and the agents whose own policy is looser: an agent's policy still wins unless the
+   control is [locked](#locked-controls). Beware of a pattern that also catches a tool that only reads: without the amount in its
+   arguments, its calls would wait for a manager too.
+3. **Apply** (`POST /v1/admin/rule-sets/{id}/apply`, owner). Exactly what was previewed: if the policy or the rules changed since, it
+   is refused (409 `changed`). It is saved in one step, as a new version of the policy, after the policy's tests, with the usual audit
+   entries.
+
+**A set only adds.** A control goes up or stays, a limit goes down or stays, and rules are added after yours. Applied again it adds
+only what is missing: a rule of the set that you changed stays as you left it. To undo it, restore the policy's earlier version and
+remove the rules. The sets are a start, not a guarantee: read the preview, and try the agent.
+
+### Security alerts
+
+An application, or a gateway, can be told when its security events reach a number in a time. There is no rule by default, so
+nothing is sent. An owner writes the rules under **Security** (on a gateway, under **Events**), or with
+`PUT /v1/admin/security/alerts`:
+
+```json
+{
+  "rules": [{
+    "id": "attacks", "name": "Prompt injection",
+    "controls": ["input.injection", "tools."], "severity": "high", "stopped_only": false,
+    "threshold": 10, "window_minutes": 10, "quiet_minutes": 60
+  }],
+  "webhook": "https://hooks.example.org/evokai", "secret": "..."
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `controls` | control ids, or a group (`tools.`); empty: every one |
+| `severity` | the least severity that counts (`low`, `medium`, `high`) |
+| `stopped_only` | count only what was stopped or changed, not what `monitor` recorded |
+| `threshold`, `window_minutes` | how many events, in how long (up to a day) |
+| `quiet_minutes` | after a message, nothing more is sent for this long (5 minutes to a week) |
+
+**A burst is one message.** What happens during the quiet period is in the next message, if it reached the threshold too.
+Events count from when they are written, at the end of their turn, and the service looks every 20 seconds.
+
+Where a message goes:
+
+- **a webhook**: `POST` with JSON (`type: evokai.security_alert`, `id`, `application`, `rule`, `count`, `stopped`, `controls`,
+  `firstAt`, `lastAt`), signed and addressed like a [cost alert](costs.md): https only, on a domain of
+  `EVOKAI_ALERT_WEBHOOK_ALLOW`, at a public address, no redirects, `X-Evokai-Signature` over the time and the body, and
+  `X-Evokai-Event: security_alert`. A secret is required;
+- **Slack and Teams**: set `alerts` in the channel's configuration ([channels](channels/README.md#security-alerts-on-slack-and-teams)).
+
+**A message never says whose events they were.** It has the rule's name, counts, control ids and times: no subject, no snippet,
+no tool, no value. Whoever receives it opens the console to read more, with their own role.
+
+A delivery that fails is tried again after 1, 5, 15, 60, 180, 360 and 720 minutes, then given up; one that the address policy
+refuses is given up at once. The console shows the last alerts with the state of each delivery, and **Send a test** tries the
+saved destinations. With several copies of the service one of them writes and sends each message. If that copy stops between
+sending a message and writing it down, another sends it again with the same `id`: receivers should ignore an `id` they have seen.
+Alerts are kept 90 days. When the service itself is down nothing is sent: watch it from outside.
+
+### The audit log's hash chain
+
+Every entry of the [audit log](configuration.md#console-sign-in-and-roles) is signed (HMAC-SHA256, a key derived from
+`EVOKAI_HASH_KEY`) together with the signature of the entry before it, and a signed record holds the last one. Nothing to turn on.
+**Check it** on the console's **Audit** tab (the Access page checks every chain), with `GET /v1/admin/audit/verify`, or from the
+command line, which exits with 1 when a chain is broken:
+
+```
+evokai audit verify                                   # every chain
+evokai audit verify --application desk --expect 412:9f...   # and that this earlier head is still there
+```
+
+The answer says where a chain breaks: an entry changed, missing, added, moved from another application, without a valid place, or
+signed with a key the deployment does not have.
+
+- **One chain for each application, and one for the deployment.** Each application chooses how long its entries are kept; in one
+  chain for all, the first deletion would look like tampering.
+- **Several copies.** An entry takes its place in the transaction that writes it, holding the chain's record: two copies never take
+  the same place.
+- **The log goes on, the mark stays.** The signed record is checked before each entry is written. When it was changed or deleted, the
+  entry is written all the same, after the last true one, and the record keeps a mark that every later check reports
+  (`head_changed`, `head_missing`, `beyond_head`, `other_key`). There is no command that takes a mark away.
+- **Retention** deletes only from the start of a chain, and the signed record says up to where. What is about to be deleted is
+  checked first: when an entry was changed, nothing of that chain is deleted until somebody has looked. Entries signed with a key
+  that is lost cannot be checked: they are deleted in time and leave the mark `other_key` (`EVOKAI_HASH_KEY` never changes).
+- **Erasing a person.** A data subject is in the log only as a keyed hash, so erasing them changes no entry. Who *made* a change
+  (an e-mail address) can be erased with `evokai audit forget sso:<e-mail>`: the name and the address go, what was changed stays,
+  the chain stays intact, and the erasure is an entry (`audit.forget`) with the numbers of the entries and not the name.
+- **Entries from before 0.24.0** stay as they are and are counted apart: nothing can be said of what they say. One more of them, or
+  one later than the start of the chain, is reported (`outside`): during an update, also those an older copy still running writes.
+
+**What it does not protect against.** It shows tampering, it does not prevent it. Whoever has `EVOKAI_HASH_KEY` and can write to the
+database can sign a false log: keep the key away from those who manage the database. A database put back whole to an earlier moment, or
+a chain deleted together with its record, looks intact: note the head that a check prints somewhere else and give it back with
+`--expect`. An entry that was never written leaves no trace: when the database refuses it, the service logs `audit_not_written` and the change stands.
 
 ## Defaults in practice
 

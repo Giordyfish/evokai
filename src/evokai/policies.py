@@ -512,10 +512,12 @@ async def save_application(
     note: str | None = None,
     force: bool = False,
     parts: tuple[str, ...] = ("security", "data_protection", "settings"),
+    also: dict[str, Any] | None = None,
 ) -> Any:
     """Save an application's policy (or a part of it) as a new version, after its tests.
 
-    Its tests failing refuse the save (``PolicyTestsFailed``) unless it is forced.
+    Its tests failing refuse the save (``PolicyTestsFailed``) unless it is forced. ``also``:
+    columns of the application saved in the same transaction (the ask rules of a rule set).
 
     Returns:
         The new version, or None when nothing changed.
@@ -532,7 +534,7 @@ async def save_application(
         await check_application_change(svc, app, {"settings": part})
     stored = content.stored()
     row = await svc.store.applications.update(
-        app.id, by=by, note=note, **{k: stored.get(k) for k in parts}
+        app.id, by=by, note=note, **{k: stored.get(k) for k in parts}, **(also or {})
     )
     if "settings" in parts:
         svc.agents.invalidate(app.id, "")  # what its agents inherit holds from the next turn

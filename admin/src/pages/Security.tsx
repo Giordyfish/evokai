@@ -49,6 +49,7 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Panel, ReadOnly, Seg, Switch, Tag, type Tone } from '../ui'
 import { SecuritySummary } from './AgentSecurity'
 import { Loads } from './common'
+import { SecurityAlerts } from './SecurityAlerts'
 import { PersonalDataPanel } from './PersonalData'
 import { usePreview } from './PreviewDialog'
 import { controlText, modeName, modeTone, SecurityControls } from './SecurityControls'
@@ -114,6 +115,7 @@ export function Security({ app }: { app: ConsoleApplication }) {
           )}
         </Loads>
       </div>
+      <SecurityAlerts app={app} />
       <Events app={app} />
     </>
   )

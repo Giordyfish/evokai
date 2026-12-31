@@ -274,11 +274,12 @@ export interface ClientToolEvent extends EventMeta {
   status?: 'done' | 'error'
 }
 /** The i18n key of why a call waits for the person (`confirmReasonText` turns it into a sentence). */
-export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.policy'
+export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.manager' | 'confirm.why.policy'
 /**
  * Why one call of a confirmation waits for the person: the tool changes data (`confirm.why.writes`), the security
  * policy forces it (`confirm.why.policy`), or an ask rule asked (`confirm.why.rule`, with the rule's id, its level and
- * its label in the application's language when it has one).
+ * its label in the application's language when it has one). `confirm.why.manager`: a rule sends the call to somebody
+ * else once the person confirms it (`approval` events).
  */
 export interface ConfirmReason {
   key: ConfirmReasonKey | (string & {})
@@ -293,6 +294,30 @@ export interface ConfirmField { name: string; value: string }
  * shortens, in full: show them on demand (absent when every label is whole).
  */
 export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
+/** Where a call sent to a manager stands: `approved` waits for the person to run it, `unknown` was cut off. */
+export type CallApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn' | 'running' | 'done' | 'failed' | 'unknown'
+/** A call of the conversation that a rule sent to a manager, as the person who asked sees it. */
+export interface CallApproval {
+  approvalId: string
+  status: CallApprovalStatus
+  tool?: string | null
+  /** What the call does. */
+  item: string
+  /** The fields `item` shortens, in full. */
+  details?: ConfirmField[]
+  createdAt?: string | null
+  /** Until when it can be decided, or run once approved. */
+  expiresAt?: string | null
+  decidedBy?: string
+  decidedAt?: string | null
+  comment?: string
+}
+/**
+ * A call was sent to a manager, or its state changed in this turn. Decisions are taken outside the conversation:
+ * `EvokaiSession` asks for them while one is pending (`approvals()`), and the person runs an approved call with
+ * `EvokaiSession.confirm(approvalId, true)`, or gives it up with `false`.
+ */
+export interface ApprovalEvent extends EventMeta, CallApproval { type: 'approval' }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -410,7 +435,7 @@ export interface ConnectEvent extends EventMeta { type: 'connect'; provider: Con
 
 export type EvokaiEvent =
   | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
-  | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
+  | ConfirmEvent | ConfirmedEvent | ApprovalEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
   | ConnectEvent | RewrittenEvent | ClientToolEvent | SourceCheckEvent
 
 export type EventType = EvokaiEvent['type']
@@ -536,7 +561,7 @@ export interface AttachmentRef {
 /**
  * A stored message. `events` is what the person was shown with it: since services with ordered parts, every event that
  * drew something (`text` with the deltas joined, `tool` with its last status, `client_tool`, `chart`, `diagram`,
- * `file`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff`, `error`) in the order it was shown, so
+ * `file`, `ask`, `navigate`, `connect`, `confirm`, `approval`, `citation`, `handoff`, `error`) in the order it was shown, so
  * `fromStored` rebuilds the conversation as it looked live. Older messages have no `text` event: their `text` goes before their events.
  */
 export interface StoredMessage {
@@ -561,6 +586,8 @@ export interface PendingConfirmation { actionId: string; items: string[]; why?: 
 export interface SessionConversation {
   messages: StoredMessage[]
   pending: PendingConfirmation | null
+  /** The calls sent to a manager, as they are now (absent from services before 0.24). */
+  approvals?: CallApproval[]
   lastSeq: number
   runningTurnId: string | null
 }
@@ -834,6 +861,8 @@ export interface McpTestResult {
   ok: boolean
   latencyMs?: number
   tools?: Array<{ name: string; description: string; readOnly: boolean; destructive: boolean }>
+  /** Those that wait for approval (`tools.changes` enforced). */
+  held?: string[]
   error?: string
 }
 /** A model the console offers (setup wizard, agent editor), within the deployment's allow-list. */
@@ -1528,7 +1557,45 @@ export interface McpServerInfo {
   folders?: string[] | null
   /** An Evokai capability worker: its calls carry the conversation, the person and the agent. */
   worker?: boolean
+  /** How many of its tools have a version that waits for approval (the control `tools.changes`). */
+  toolsWaiting?: number
 }
+/** A tool as its server lists it. A definition too long to keep has `tooLarge` and no schemas. */
+export interface ToolDefinition {
+  name: string
+  /** A digest of the server's address or a connector's configuration. */
+  target: string
+  description: string
+  input: Record<string, unknown> | null
+  output: Record<string, unknown> | null
+  readOnly: boolean | null
+  destructive: boolean | null
+  tooLarge?: boolean
+}
+export type ToolChangeField = 'target' | 'description' | 'input' | 'output' | 'readOnly' | 'destructive'
+/** One version of a tool, known by its fingerprint. */
+export interface ToolVersion {
+  fingerprint: string
+  definition: ToolDefinition
+  /** Rules of the hidden-instructions check its words match, or `too_large`: approving it says it was read. */
+  findings: string[]
+  seenAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface ToolVersions {
+  /** The mode of `tools.changes` for the application. */
+  mode: SecurityMode
+  items: Array<{
+    tool: string
+    approved: ToolVersion | null
+    /** What the waiting versions are compared with; null for a new tool. */
+    before: ToolDefinition | null
+    waiting: Array<ToolVersion & { changed: ToolChangeField[] }>
+  }>
+}
+/** An exact version to approve or to hold again; `acknowledged` says its `findings` were read. */
+export interface ToolVersionRef { tool: string; fingerprint: string; acknowledged?: boolean }
 /** A ready connector an application can enable, with the JSON Schema of its configuration. */
 export interface ConnectorKind { kind: string; title: string; schema: Record<string, unknown> }
 export interface SkillInfo {
@@ -1844,6 +1911,94 @@ export interface SecurityControl {
   default: SecurityMode
   /** What enforce does. */
   enforce: string
+}
+export type AuditProblem = 'changed' | 'link' | 'missing' | 'moved' | 'loose' | 'outside' | 'beyond_head' | 'head_missing' | 'head_changed' | 'other_key' | 'erased_unrecorded' | 'not_the_noted_head'
+/** The check of one hash chain of the audit log. */
+export interface AuditCheck {
+  /** The application's id, or `deployment`. */
+  chain: string
+  ok: boolean
+  checked: number
+  first: number | null
+  last: number | null
+  /** `number:mac` of the last entry: noted elsewhere, it shows a log put back to an earlier moment. */
+  head: string | null
+  beforeChain: number
+  deletedUpTo: number
+  erased: number
+  problems: Array<{ kind: AuditProblem; seq: number | null; id: string | null }>
+}
+
+export type RuleSetId = 'customer_care' | 'sales' | 'hr'
+/** Ready-made rules and what they need filled in (`tools`: names or patterns separated by commas). */
+export interface RuleSet {
+  id: RuleSetId
+  fields: Array<{ id: string; kind: 'tools' | 'argument' | 'limit' | 'currency'; default: string }>
+}
+/** What a set would change in the application: it only adds. */
+export interface RuleSetPreview {
+  id: RuleSetId
+  /** To apply exactly this. */
+  base: string
+  values: Record<string, string>
+  changes: boolean
+  modes: Array<{ control: string; from: SecurityMode; to: SecurityMode }>
+  settings: Array<{ setting: string; from: number | null; to: number }>
+  /** The rules to add, each with the application's tools it is about. */
+  rules: Array<{ rule: AskRule; tools: Array<{ name: string; mutating: boolean }> }>
+  /** Rules of the set already there: left as they are. */
+  kept: string[]
+  /** Agents whose own policy is looser than the set. */
+  agents: Array<{ name: string; controls: string[] }>
+}
+
+/** When security events become a message. */
+export interface SecurityAlertRule {
+  /** Stays the same when the rule is edited. */
+  id: string
+  name: string
+  enabled: boolean
+  /** Control ids or groups (`tools.`); empty: every one. */
+  controls: string[]
+  /** The least severity that counts. */
+  severity: 'low' | 'medium' | 'high'
+  /** Count only what was stopped or changed. */
+  stopped_only: boolean
+  threshold: number
+  window_minutes: number
+  /** Nothing is sent for this long after a message. */
+  quiet_minutes: number
+}
+export interface SecurityAlertSettings { rules: SecurityAlertRule[]; webhook: string | null }
+export type SecurityAlertPlace = 'webhook' | 'slack' | 'teams'
+export interface SecurityAlertDelivery {
+  kind: SecurityAlertPlace
+  /** The channel's name; empty for the webhook. */
+  name: string
+  state: 'pending' | 'sent' | 'failed'
+  attempts: number
+  status: string | null
+  sentAt: string | null
+  nextAt: string | null
+}
+/** Counts, controls and times: never whose events they were. */
+export interface SecurityAlert {
+  id: string
+  rule: string
+  ruleId: string
+  at: string
+  count: number
+  stopped: number
+  controls: Record<string, number>
+  firstAt: string
+  lastAt: string
+  deliveries: SecurityAlertDelivery[]
+}
+export interface SecurityAlertsView {
+  settings: SecurityAlertSettings
+  hasSecret: boolean
+  destinations: Array<{ kind: SecurityAlertPlace; name: string }>
+  items: SecurityAlert[]
 }
 /** The scope that decided the mode of a control. */
 export type SecuritySource = 'default' | 'system' | 'application' | 'agent'
@@ -3503,8 +3658,28 @@ export interface WorkflowStepState {
   meta: Record<string, unknown>
   capPct: number
 }
+/** A tool call somebody approves. */
+export interface ApprovalCall {
+  /** The tool step of the run; empty for a `tool` approval. */
+  step: string
+  tool: string
+  /** In order; two may have the same name. */
+  arguments: ConfirmField[]
+  /** False when something was not known yet: such an approval does not stand for a manager's. */
+  complete: boolean
+}
 export interface WorkflowApproval {
   id: string
+  /** `tool`: a call that a rule sent to a manager, from a conversation (no run: `runId` and `step` are empty). */
+  kind?: 'workflow' | 'tool'
+  /** Of a `tool` approval: the agent, the tool, where the call stands, its conversation and why it was sent. */
+  agent?: string
+  tool?: string | null
+  state?: CallApprovalStatus
+  conversationId?: string | null
+  /** Once approved: until when the person can run it. */
+  runUntil?: string | null
+  why?: string | null
   runId: string
   workflow: string
   step: string
@@ -3512,13 +3687,16 @@ export interface WorkflowApproval {
   question: string
   /** What will happen, one line each. */
   summary: string[]
+  /** Of a `workflow` approval: what its step adds. Empty for a `tool` one, whose arguments are in `calls`. */
   details: Record<string, unknown>
+  /** The tool calls it is about, each with every argument, whatever `summary` says of them. */
+  calls: ApprovalCall[]
   approvers: { roles?: string[]; groups?: string[] }
   onTimeout: 'approve' | 'reject'
   expiresAt: string | null
   createdAt: string | null
   decidedBy: string | null
-  decidedVia: 'console' | 'api' | 'timeout' | null
+  decidedVia: 'console' | 'api' | 'slack' | 'teams' | 'timeout' | null
   comment: string | null
   decidedAt: string | null
   /** What the approver may correct (an approval step with `edit` whose agent step ran), else null. */
@@ -3544,6 +3722,7 @@ export interface WorkflowApprovalPreview {
   question: string
   summary: string[]
   details: Record<string, unknown>
+  calls: ApprovalCall[]
   changes: WorkflowChange[]
 }
 export interface WorkflowRunDetail extends WorkflowRun {
@@ -3559,6 +3738,11 @@ export interface WorkflowStart {
   input?: Record<string, unknown>
   /** Whose data the run handles (erased with them). */
   subject?: string
+  /**
+   * The e-mail address of the person it is started for, kept only as a keyed hash: they never approve a call of theirs
+   * that a rule sends to a manager, and without it a manager who decides in the console cannot be told from them.
+   */
+  email?: string
   tags?: string[]
   /** The same key starts at most one run. */
   idempotencyKey?: string
@@ -3584,7 +3768,13 @@ export interface WorkflowDecision {
   values?: Record<string, unknown> | string
 }
 /** A decision taken in the application's own interface, for one of its users (it vouches for their groups). */
-export interface WorkflowServerDecision extends WorkflowDecision { by: { name: string; groups?: string[] } }
+export interface WorkflowServerDecision extends WorkflowDecision {
+  /**
+   * `subject` (your own id of whoever decides) is needed for a tool call (`kind: 'tool'`), with their `email` when you
+   * have it: nobody approves their own request, so the service compares them with the person who asked.
+   */
+  by: { name: string; groups?: string[]; subject?: string; email?: string }
+}
 
 // ── connections (browser) ──────────────────────────────────────────────────────────────────────────────────────
 

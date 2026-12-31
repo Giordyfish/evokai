@@ -15,6 +15,7 @@ import {
 } from '../core/http'
 import type {
   AttachmentRef,
+  CallApproval,
   ChatMode,
   ClientToolEvent,
   ToolPart,
@@ -111,6 +112,11 @@ export interface EvokaiSessionOptions {
    * always stops its answer. `stop()` and `abort()` stop it either way.
    */
   resumable?: boolean
+  /**
+   * While a call of the conversation waits for a manager, its state is asked this often (ms; default 15000, 0: never)
+   * when the page is visible: the decision is taken elsewhere, so no turn brings it.
+   */
+  approvalsEveryMs?: number
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
   voiceEngine?: VoiceEngineKind
   /** Language of the client's own rules and texts (speech rules, voice, syllables); default `en`. */
@@ -150,6 +156,8 @@ const REFRESH_MARGIN_S = 30
 export const FILE_LINK_MARGIN_S = 15
 /** A turn's stream silent this long (no event, no ping) is checked by replay (`streamIdleMs`). */
 export const STREAM_IDLE_MS = 45_000
+/** How often the state of a call that waits for a manager is asked (`approvalsEveryMs`). */
+export const APPROVALS_EVERY_MS = 15_000
 
 /**
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
@@ -198,6 +206,7 @@ export class EvokaiSession {
       if (st.messages !== messages) {
         messages = st.messages
         if (this.previews.size) this.revokePreviews(st.messages)
+        this.watchApprovals()
       }
       if (st.phase !== phase) {
         const previous = phase
@@ -390,6 +399,36 @@ export class EvokaiSession {
       })
     }
     return c
+  }
+
+  /**
+   * The calls of this conversation that a rule sent to a manager, as they are now (also updates their cards). Asked by
+   * itself while one is pending (`approvalsEveryMs`).
+   */
+  async approvals(): Promise<CallApproval[]> {
+    const { items } = await this.call<{ items: CallApproval[] }>('/v1/session/approvals')
+    this.store.dispatch({ type: 'approvals', items })
+    return items
+  }
+
+  private approvalsTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Ask again after a while as long as a call waits for somebody else. */
+  private watchApprovals(): void {
+    const every = this.opts.approvalsEveryMs ?? APPROVALS_EVERY_MS
+    if (this.approvalsTimer !== null || this.disposed || every <= 0) return
+    const waits = this.state.messages.some((m) =>
+      m.parts.some((p) => p.kind === 'approval' && (p.approval.status === 'pending' || p.approval.status === 'running')),
+    )
+    if (!waits) return
+    this.approvalsTimer = setTimeout(() => {
+      this.approvalsTimer = null
+      const hidden = (globalThis as { document?: Document }).document?.visibilityState === 'hidden'
+      // A failure (offline, an expired token) is not the conversation's: it is asked again later.
+      const asked = hidden || this.state.busy ? Promise.resolve() : this.approvals().catch(() => undefined)
+      void asked.then(() => this.watchApprovals())
+    }, every)
+    ;(this.approvalsTimer as { unref?: () => void }).unref?.()
   }
 
   /** Events with seq > after, in order (replay). */
@@ -719,7 +758,10 @@ export class EvokaiSession {
     return this.chat({ ...opts, text, rewrite: true, regenerate: true })
   }
 
-  /** Approve or reject an open confirmation. */
+  /**
+   * Approve or reject an open confirmation. With the `approvalId` of a call sent to a manager: run it once it is
+   * approved, or give the request up.
+   */
   confirm(actionId: string, approve: boolean, opts: Omit<ChatInput, 'confirm' | 'text'> = {}): Promise<DoneEvent | null> {
     return this.chat({ ...opts, confirm: { actionId, approve } })
   }
@@ -919,6 +961,8 @@ export class EvokaiSession {
   dispose(): void {
     this.disposed = true
     this.abort()
+    if (this.approvalsTimer !== null) clearTimeout(this.approvalsTimer)
+    this.approvalsTimer = null
     this.listeners.clear()
   }
 

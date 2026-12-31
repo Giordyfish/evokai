@@ -44,7 +44,7 @@ from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import column_of, defaults_of
 from evokai.llm.suggestions import suggestions
-from evokai.mcp.client import McpClient
+from evokai.mcp.client import McpClient, McpTool
 from evokai.mcp.registry import status_of, tool_info
 from evokai.naming import clean_description
 from evokai.quality.sources import view as check_view
@@ -519,7 +519,8 @@ async def test_mcp(name: str, body: McpTest, svc: Svc, a: Admin) -> dict[str, An
     The result is written down (status, latency and tools) for the console and the grants.
 
     Returns:
-        ok, latencyMs, tools (name, description, readOnly, destructive) or error.
+        ok, latencyMs, tools (name, description, readOnly, destructive), held (the names of
+        those that wait for approval, with ``tools.changes`` enforced) or error.
 
     Raises:
         NotFound: No such server.
@@ -543,9 +544,11 @@ async def test_mcp(name: str, body: McpTest, svc: Svc, a: Admin) -> dict[str, An
     await svc.store.mcp_servers.seen(
         server.id, status=status_of(ms), latency_ms=ms, tools=[tool_info(t) for t in tools]
     )
+    held = await _screened(svc, server, tools)
     svc.mcp.forget(a.application_id)
     return {
         "ok": True,
+        "held": held,
         "latencyMs": ms,
         "tools": [
             {
@@ -932,6 +935,16 @@ async def _database(svc: Services) -> dict[str, Any]:
     }
 
 
+async def _screened(svc: Services, server: m.McpServerRecord, tools: list[McpTool]) -> list[str]:
+    """Write down new and changed tools of a listing (``tools.changes``), as a turn would.
+
+    Returns:
+        The names of the tools held back.
+    """
+    policy = svc.guard.policy(await svc.store.applications.get(server.application_id))
+    return (await svc.mcp.screen(server, tools, policy))[1]
+
+
 async def _test_server(svc: Services, server: m.McpServerRecord) -> None:
     """List a server's tools when that needs no user (secret or no auth) and write it down."""
     started = time.perf_counter()
@@ -945,6 +958,7 @@ async def _test_server(svc: Services, server: m.McpServerRecord) -> None:
     await svc.store.mcp_servers.seen(
         server.id, status=status_of(ms), latency_ms=ms, tools=[tool_info(t) for t in tools]
     )
+    await _screened(svc, server, tools)
 
 
 async def _mailboxes(svc: Services, apps: list[m.Application]) -> list[dict[str, Any]]:

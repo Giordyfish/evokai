@@ -84,6 +84,8 @@ REQUESTS: dict[type[BaseModel], str] = {
     models.SnapshotBody: "SnapshotBody",
     models.ConnectionStart: "ConnectionStart",
     models.AskRule: "AskRule",
+    models.AmountLimit: "AmountLimit",
+    models.Approvers: "Approvers",
 }
 
 RESPONSES: dict[type[BaseModel], str] = {
@@ -246,6 +248,16 @@ def test_routes_the_client_calls_exist() -> None:
         ("put", "/v1/admin/mcp-servers/{name}"),
         ("delete", "/v1/admin/mcp-servers/{name}"),
         ("post", "/v1/admin/mcp-servers/{name}/test"),
+        ("get", "/v1/admin/mcp-servers/{ref}/tools"),
+        ("post", "/v1/admin/mcp-servers/{ref}/tools/approve"),
+        ("post", "/v1/admin/mcp-servers/{ref}/tools/hold"),
+        ("get", "/v1/admin/security/alerts"),
+        ("put", "/v1/admin/security/alerts"),
+        ("post", "/v1/admin/security/alerts/test"),
+        ("get", "/v1/admin/rule-sets"),
+        ("post", "/v1/admin/rule-sets/{set_id}/preview"),
+        ("post", "/v1/admin/rule-sets/{set_id}/apply"),
+        ("get", "/v1/admin/audit/verify"),
         ("get", "/v1/admin/connectors"),
         ("get", "/v1/admin/skills"),
         ("get", "/v1/admin/skills/{name}"),
@@ -271,6 +283,7 @@ def test_routes_the_client_calls_exist() -> None:
         ("get", "/v1/admin/compliance/snapshots/diff"),
         ("get", "/v1/session"),
         ("get", "/v1/session/conversation"),
+        ("get", "/v1/session/approvals"),
         ("get", "/v1/session/events"),
         ("post", "/v1/session/chat"),
         ("post", "/v1/session/turns/{turn_id}/cancel"),

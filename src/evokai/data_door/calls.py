@@ -16,12 +16,12 @@ import re
 import secrets
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from evokai import protection
-from evokai.core.errors import Conflict, NotFound
+from evokai.core.errors import Conflict, Forbidden, NotFound
 from evokai.core.util import new_id, utcnow
 from evokai.data_door import sharing
 from evokai.data_door.apps import AiApp
@@ -31,7 +31,10 @@ from evokai.db import models as m
 from evokai.gateway import checks, levels, masking, rules
 from evokai.gateway.tools import DATA, DOOR
 from evokai.guard import tools as guard_tools
+from evokai.guard.approvers import Decider, meets, same_person
+from evokai.guard.ask import AskMatch, AskRules
 from evokai.guard.content import SPOTLIGHT_NOTE, spotlight
+from evokai.guard.engine import RULES_CONTROL
 from evokai.identity.models import GatewayPerson
 
 log = logging.getLogger("evokai.data")
@@ -128,6 +131,8 @@ class Human:
     """The gateway person they are."""
     manages: str | None = None
     """The gateway they manage from the console."""
+    decider: Decider | None = None
+    """Who they are on the console, for a call that a rule sends to a manager."""
 
 
 class DataCalls:
@@ -230,13 +235,74 @@ class DataCalls:
                 "value hidden from you. Ask the person for the real value, or leave it out.",
                 False,
             )
-        if offer.confirm is None:
-            return await self._run(caller, offer, arguments, t0)
+        call_id = new_id()
+        ruled = await self._judge(caller, offer, arguments, call_id)
+        if ruled is not None and ruled.refused:
+            await self._dropped(offer, call_id)
+            await self._record(caller, offer.name, "blocked", 403, t0, control=RULES_CONTROL)
+            return Answer(f"Evokai: {ruled.refusal()}", False)
+        if offer.confirm is None and ruled is None:
+            return await self._run(caller, offer, arguments, t0, call_id)
+        await self._dropped(offer, call_id)
+        # A limit of the application asks: at least the person, or who the owner chose.
+        by: sharing.Confirm = "manager" if ruled is not None and ruled.manager else "person"
+        if offer.confirm != "manager":
+            offer = replace(offer, confirm=by if by == "manager" else offer.confirm or by)
         return await self._wait(caller, offer, arguments, where)
 
+    async def _judge(
+        self, caller: Caller, offer: Offer, arguments: dict[str, Any], call_id: str
+    ) -> AskMatch | None:
+        """The application's own limits on a call (its owner's, whoever calls the tool).
+
+        Amount limits and refusals hold here as in its agents' conversations; who confirms any
+        other call of a shared tool is what the owner chose when they shared it.
+
+        Returns:
+            The rule that refuses the call or makes it wait, if any.
+        """
+        rules_ = AskRules.build(
+            deployment=self.svc.settings.ask_rules,
+            application=offer.application.ask_rules,
+            tags_known=False,
+        ).limits()
+        name = offer.live.name
+        limits = rules_.totals(name)
+        used = (
+            await self.svc.guard.totals.hold(
+                offer.application.id,
+                self.svc.approvals.identities.of_person(caller.person.email, caller.person.key_id),
+                call_id,
+                name,
+                arguments,
+                limits,
+            )
+            if limits
+            else None
+        )
+        return rules_.match(name, arguments, used)
+
+    async def _look(
+        self, caller: Caller, offer: Offer, arguments: dict[str, Any]
+    ) -> AskMatch | None:
+        """The rule about a call as things are now, holding nothing of its amount.
+
+        Returns:
+            The rule, if any.
+        """
+        look = new_id()
+        try:
+            return await self._judge(caller, offer, arguments, look)
+        finally:
+            await self._dropped(offer, look)
+
+    async def _dropped(self, offer: Offer, call_id: str) -> None:
+        await self.svc.guard.totals.dropped(offer.application.id, call_id)
+
     async def _run(
-        self, caller: Caller, offer: Offer, arguments: dict[str, Any], t0: float
+        self, caller: Caller, offer: Offer, arguments: dict[str, Any], t0: float, call_id: str
     ) -> Answer:
+        await self.svc.guard.totals.sent(offer.application.id, call_id)
         limits = sharing.of(caller.gateway.gateway).limits
         size = len(json.dumps(arguments, ensure_ascii=False).encode())
         try:
@@ -457,7 +523,8 @@ class DataCalls:
         """A person's decision: the first one counts, and a yes runs the call, once.
 
         Everything is looked at again: the person's key, the gateway, what is shared. A call whose
-        tool now needs a manager is not run with a person's yes.
+        tool now needs a manager is not run with a person's yes, and one that a rule sends to a
+        manager is refused (403) to whoever is not one of its approvers (``_approver``).
 
         Args:
             request_id: The call.
@@ -496,11 +563,23 @@ class DataCalls:
         if caller is None or offer is None or weak:
             await door.decide(row.id, REFUSED, human.name)
             raise Conflict("This tool is not shared any more: nothing was done.", code="data_gone")
+        before = await self._look(caller, offer, call.arguments)
+        if before is not None and before.manager:
+            self._approver(before, row, caller, human)
         if not await door.decide(row.id, RUNNING, human.name):
             raise Conflict("This request was decided already, or expired.", code="data_decided")
         state = FAILED
         try:
-            answer = await self._run(caller, offer, call.arguments, time.perf_counter())
+            ruled = await self._judge(caller, offer, call.arguments, row.id)
+            if ruled is not None and ruled.refused:
+                await self._dropped(offer, row.id)
+                answer = Answer(f"Evokai: {ruled.refusal()}", False)
+            elif ruled is not None and ruled.manager and not (before and before.manager):
+                # The person's total grew while this was decided: a manager must see it now.
+                await self._dropped(offer, row.id)
+                answer = Answer("Evokai: a rule now needs a manager for this call.", False)
+            else:
+                answer = await self._run(caller, offer, call.arguments, time.perf_counter(), row.id)
             state = DONE if answer.ok else FAILED
             await self.svc.shared.set(
                 _result(row.id), self.svc.keyring.encrypt(answer.text), RESULT_SECONDS
@@ -508,6 +587,29 @@ class DataCalls:
         finally:
             await door.finish(row.id, state)
         return state
+
+    def _approver(self, ruled: AskMatch, row: m.DataRequest, caller: Caller, human: Human) -> None:
+        """Check whoever says yes to a call that a rule sends to a manager.
+
+        Raises:
+            Forbidden: They are not one of the rule's approvers, or they are the person who asked,
+                or nobody can tell.
+        """
+        who = human.decider
+        if row.confirm != "manager" or who is None or not meets(ruled.approvers, who):
+            raise Forbidden("You are not one of the approvers of this call.", code="not_approver")
+        asked = self.svc.approvals.identities.of(email=caller.person.email)
+        same = same_person(asked, who.ids)
+        if same:
+            raise Forbidden(
+                "Nobody approves their own request: someone else has to.", code="own_request"
+            )
+        if same is None:
+            raise Forbidden(
+                "Evokai cannot tell whether you are the person who asked, so you cannot decide "
+                "this: sign in with your own account, and give the person's key their email.",
+                code="requester_unknown",
+            )
 
     async def _again(self, call: Asked) -> Caller | None:
         """Who asked, as they are now.

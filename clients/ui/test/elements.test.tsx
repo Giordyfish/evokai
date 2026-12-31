@@ -76,6 +76,40 @@ describe('<evokai-chat>', () => {
     expect(el.shadowRoot!.innerHTML).not.toMatch(/[€$]|usd|cost/i)
   })
 
+  test('a call sent to a manager: its state, then running it once it is approved', async () => {
+    const card = { type: 'approval' as const, approvalId: 'p1', item: 'Refund 1200 EUR', tool: 'refund', expiresAt: '2030-01-02T10:00:00Z' }
+    const { $, $$, evokai } = await mounted([
+      [{ ...card, status: 'pending' }],
+      [{ ...card, status: 'approved', decidedBy: 'Grace', comment: 'Fine by me' }],
+      [{ ...card, status: 'done' }],
+    ])
+    $('.launcher')!.click()
+    await until(() => $('textarea'))
+    const say = async (text: string) => {
+      const box = $('textarea') as HTMLTextAreaElement
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await tick()
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    }
+    const shown = () => $('[part~="approval-card"]')!.textContent ?? ''
+    await say('Refund order 7')
+    await until(() => shown().includes('Waiting for someone to approve it'))
+    expect($$('[part~="approval-card"] button').map((b) => b.textContent)).toEqual(['Give up'])
+    await until(() => !($('[part~="approval-card"] button') as HTMLButtonElement).disabled)
+    await say('Any news?')
+    await until(() => shown().includes('Approved: you can run it'))
+    expect(shown()).toContain('Decided by Grace')
+    expect($('[part~="approval-comment"]')!.textContent).toBe('«Fine by me»')
+    await until(() => !($$('[part~="approval-card"] button')[1] as HTMLButtonElement).disabled)
+    $$('[part~="approval-card"] button')[1]!.click()
+    await until(() => shown().includes('Approved and done'))
+    expect($$('[part~="approval-card"]')).toHaveLength(1)
+    expect($$('[part~="approval-card"] button')).toHaveLength(0)
+    const last = evokai.calls.filter((c) => c.url.endsWith('/v1/session/chat')).at(-1)!
+    expect(last.body).toMatchObject({ confirm: { actionId: 'p1', approve: true } })
+  })
+
   test('a confirmation that shortens a text opens it whole, only on the item that has more', async () => {
     const whole = 'Dear reader, ' + 'your parcel is on its way. '.repeat(100)
     const { $, $$ } = await mounted([

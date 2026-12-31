@@ -181,6 +181,31 @@ class Teams:
         if r.status_code >= 300:
             raise ValueError(f"the Bot Connector refused the reply ({r.status_code})")
 
+    async def member(
+        self, cfg: TeamsConfig, reference: dict[str, Any], user_id: str
+    ) -> dict[str, Any]:
+        """A member of a conversation, as Teams knows them (their e-mail, whether a guest).
+
+        Returns:
+            The member.
+
+        Raises:
+            ValueError: A service URL that is not allowed, or the Bot Connector refused.
+        """
+        service_url = str(reference.get("serviceUrl") or "")
+        if not self.service_url_allowed(cfg, service_url):
+            raise ValueError("the conversation's serviceUrl is not an allowed host")
+        conv = quote(str(reference.get("conversationId") or ""), safe="")
+        r = await self.http.get(
+            f"{service_url.rstrip('/')}/v3/conversations/{conv}/members/{quote(user_id, safe='')}",
+            headers={"Authorization": f"Bearer {await self.token(cfg)}"},
+            timeout=15,
+        )
+        if r.status_code != 200:
+            raise ValueError(f"the Bot Connector refused the member ({r.status_code})")
+        found = r.json()
+        return found if isinstance(found, dict) else {}
+
 
 def reference_of(activity: dict[str, Any]) -> dict[str, Any]:
     """What a reply needs from an activity.

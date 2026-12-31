@@ -406,7 +406,9 @@ async def _toolbox(svc: Any, app: m.Application, server: str) -> Any:
         The toolbox.
     """
     agent = AgentDef(name="data-door", model="none:none", instructions="-", mcp_servers=[server])
-    return await svc.mcp.toolbox(app.id, agent, None, grants=await grants_of(svc.store, app))
+    return await svc.mcp.toolbox(
+        app.id, agent, None, grants=await grants_of(svc.store, app), app=app
+    )
 
 
 async def listed(svc: Any, app: m.Application, server: m.McpServerRecord) -> dict[str, Any]:

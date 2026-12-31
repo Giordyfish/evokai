@@ -5,7 +5,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import type { AgentDef, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, Environment, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
+import type { AgentDef, CallApproval, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, Environment, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
 import { readSse } from '@client/browser/sse'
 import { Markdown } from '@ui/markdown'
 import { baseUrl, describe, forApp } from './api'
@@ -41,6 +41,8 @@ export type Item =
       details?: ConfirmField[][]
       state: 'open' | 'approved' | 'rejected'
     }
+  /** A call that waits for a manager, or how it ended. */
+  | { kind: 'approval'; approval: CallApproval }
   | { kind: 'ask'; question: string; options: string[]; answered?: boolean }
   | { kind: 'note'; text: string; tone?: 'bad' | 'mu' }
 
@@ -64,6 +66,7 @@ const KIND: Record<string, 'meta' | 'tool' | 'text' | 'chart' | 'confirm' | 'usa
   navigate: 'chart',
   citation: 'chart',
   confirm: 'confirm',
+  approval: 'confirm',
   ask: 'confirm',
   usage: 'usage',
   error: 'bad',
@@ -105,6 +108,8 @@ function label(e: Record<string, unknown>): string {
       return `${(e.diagram as Diagram).kind}, ${(e.diagram as { title?: string }).title ?? ''}`
     case 'confirm':
       return `${String(e.actionId).slice(0, 10)}: ${(e.items as string[]).join('; ')}`
+    case 'approval':
+      return `${e.status}: ${String(e.item)}`
     case 'ask':
       return String(e.question)
     case 'navigate':
@@ -155,6 +160,15 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, envi
     changed.current = true
   }, [JSON.stringify(choices), locale])
   useEffect(() => () => abort.current?.abort(), [])
+  // The decision is taken elsewhere: while a call waits for it, its state is asked now and then.
+  const waits = items.some((x) => x.kind === 'approval' && (x.approval.status === 'pending' || x.approval.status === 'running'))
+  useEffect(() => {
+    if (!waits || busy) return
+    const h = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void refresh().catch(() => {})
+    }, 10_000)
+    return () => clearInterval(h)
+  }, [waits, busy])
 
   const reset = () => {
     abort.current?.abort()
@@ -182,6 +196,14 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, envi
     changed.current = false
     token.current = next
     return next
+  }
+
+  const refresh = async (): Promise<void> => {
+    const tok = await ensureToken()
+    const res = await fetch(`${baseUrl}/v1/session/approvals`, { headers: { Authorization: `Bearer ${tok.token}` } })
+    if (!res.ok || token.current?.conversationId !== tok.conversationId) return
+    const now = new Map(((await res.json()) as { items: CallApproval[] }).items.map((x) => [x.approvalId, x]))
+    setItems((l) => l.map((x) => (x.kind === 'approval' && now.has(x.approval.approvalId) ? { ...x, approval: now.get(x.approval.approvalId)! } : x)))
   }
 
   const run = async (body: Record<string, unknown>, shown: Item | null): Promise<PlaygroundReply | null> => {
@@ -302,6 +324,16 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, envi
               },
             ])
             break
+          case 'approval': {
+            const { type: _t, seq: _s, turnId: _u, ...rest } = e
+            const approval = rest as unknown as CallApproval
+            push((l) =>
+              l.some((x) => x.kind === 'approval' && x.approval.approvalId === approval.approvalId)
+                ? l.map((x) => (x.kind === 'approval' && x.approval.approvalId === approval.approvalId ? { ...x, approval } : x))
+                : [...unthink(l), { kind: 'approval', approval }, { kind: 'think' }],
+            )
+            break
+          }
           case 'ask':
             reply.waiting = 'ask'
             push((l) => [...unthink(l), { kind: 'ask', question: String(e.question), options: (e.options as string[]) ?? [] }])
@@ -470,6 +502,31 @@ function Said({ x, talk, at, name }: { x: Item; talk: Talk; at: number; name: st
           ) : null}
         </div>
       )
+    case 'approval': {
+      const a = x.approval
+      const mine = a.status === 'approved'
+      return (
+        <div class={`askbox ${mine ? 'open' : ''}`}>
+          <small role="status">{t(`pg.ap.${a.status}`)}</small>
+          <div class="askitem">
+            <p>{a.item}</p>
+            {a.decidedBy ? <p class="hint">{a.comment ? `${a.decidedBy}: ${t('ap.commentQuoted', { comment: a.comment })}` : a.decidedBy}</p> : null}
+          </div>
+          {mine || a.status === 'pending' ? (
+            <div>
+              {mine ? (
+                <Btn kind="pri" sm disabled={talk.busy} onClick={(e) => talk.decide(a.approvalId, true, e.currentTarget)}>
+                  {t('pg.ap.run')}
+                </Btn>
+              ) : null}
+              <Btn sm disabled={talk.busy} onClick={(e) => talk.decide(a.approvalId, false, e.currentTarget)}>
+                {t('pg.ap.drop')}
+              </Btn>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
     case 'ask':
       return (
         <div class={`askbox ${x.answered ? '' : 'open'}`}>
