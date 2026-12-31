@@ -41,7 +41,8 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, force, levels, masking, rules, scan, wire
+from evokai.gateway import ai_services, checks, force, levels, masking, rules, scan, wire
+from evokai.gateway.ai_services import Blocks
 from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -241,7 +242,9 @@ class Settings:
     default_gateway: str | None = None
     """The default gateway's id, once resolved from its slug or id."""
     sites: SiteList = field(default_factory=SiteList)
-    """The sites outside the catalogue, blocked or passed unread."""
+    """The listed sites, blocked or passed unread."""
+    ais: Blocks = field(default_factory=Blocks)
+    """The AI services blocked (``evokai.gateway.ai_services``); a host read is never looked up."""
 
 
 class ProxyService:
@@ -275,6 +278,7 @@ class ProxyService:
             allowed_orgs={k: list(v) for k, v in (s.proxy_allowed_orgs or {}).items()},
             unidentified=s.proxy_unidentified,
             sites=SiteList(sites.parse(s.proxy_sites, strict=False)),
+            ais=Blocks(ai_services.blocked(ai_services.chosen(s, None))),
         )
         self.site_counts = SiteCounts()
         """Attempts per listed site and day (written with the heartbeat, ``status.beat``)."""
@@ -327,9 +331,7 @@ class ProxyService:
                 if app.status == "active":
                     enabled.update((app.gateway or {}).get("providers") or [])
         self.providers = catalogue.served(enabled, providers_with_adapters())
-        self.hosts = ca.signable(
-            catalogue.intercepted(self.providers), self.svc.settings.proxy_ca_cert
-        )
+        used, self.hosts = ca.read(self.providers, self.svc.settings.proxy_ca_cert)
         stored = await self.svc.store.console_settings.get(SETTING)
         value = stored
         s = self.svc.settings
@@ -355,6 +357,7 @@ class ProxyService:
             unidentified=mode,
             default_gateway=default_id,
             sites=SiteList(sites.effective(s, stored)),
+            ais=Blocks(ai_services.blocked(ai_services.chosen(s, stored), spare=used)),
         )
 
     async def changed(self, body: dict[str, Any]) -> None:
@@ -379,8 +382,8 @@ class ProxyService:
     def connect(self, host: str, port: int) -> str | None:
         """What a ``CONNECT`` (or a plain request) to a host gets.
 
-        The catalogue comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
-        refused. Only port 443 is ever opened or tunnelled.
+        What is read comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
+        refused, as is any other host. Only port 443 is ever opened or tunnelled.
 
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
@@ -392,42 +395,54 @@ class ProxyService:
             return None
         if any(h.matches(host) for h in self.hosts):
             return "intercept"
-        if catalogue.is_tunnelled(host):
-            return "tunnel"
+        action = self._listed(host)[1]
+        if action is None:
+            return "tunnel" if catalogue.is_tunnelled(host) else None
+        return "tunnel" if action == sites.PASS else None
+
+    def _listed(self, host: str) -> tuple[str, str | None]:
+        """The listed site, or the blocked AI service, a host is: a site somebody wrote wins.
+
+        Returns:
+            What its attempts are counted under, and the action (None: neither).
+        """
+        if catalogue.is_tunnelled(host) and catalogue.ANTHROPIC in self.providers:
+            return "", None
         site = self.settings.sites.match(host)
-        if site is not None and site.action == sites.PASS:
-            return "tunnel"
-        return None
+        if site is not None:
+            return site.entry, site.action
+        service = self.settings.ais.match(host)
+        if service is not None:
+            return ai_services.ENTRY + service.id, sites.BLOCK
+        return "", None
 
     def note_site(self, host: str, client: str) -> str | None:
-        """Count an attempt on a listed site (a ``CONNECT``, or a plain request), never its content.
+        """Count an attempt on a listed site or a blocked AI service, never its content.
+
+        An attempt is a ``CONNECT`` or a plain request.
 
         Counted per site and day in memory (``SiteCounts``, written with the heartbeat: no row per
         attempt), and logged with the PC's address once per site, action and address every
         ``SITE_LOG_SECONDS``.
 
         Returns:
-            The site's action, or None for a host that is not listed (or is in the catalogue).
+            The action, or None for a host that is neither (or is read).
         """
         host = host.lower().rstrip(".")
-        if (
-            host == catalogue.CHECK_HOST
-            or any(h.matches(host) for h in self.hosts)
-            or catalogue.is_tunnelled(host)
-        ):
+        if host == catalogue.CHECK_HOST or any(h.matches(host) for h in self.hosts):
             return None
-        site = self.settings.sites.match(host)
-        if site is None:
+        entry, action = self._listed(host)
+        if action is None:
             return None
-        self.site_counts.note(site.entry, site.action, self.clock())
-        key = (host, site.action, client or "")
+        self.site_counts.note(entry, action, self.clock())
+        key = (host, action, client or "")
         if self._site_logged.get(key) is None:
             self._site_logged.set(key, True)
             log.info(
-                "proxy_site_" + ("passed" if site.action == sites.PASS else "blocked"),
-                extra={"host": host, "site": site.entry, "client": client or ""},
+                "proxy_site_" + ("passed" if action == sites.PASS else "blocked"),
+                extra={"host": host, "site": entry, "client": client or ""},
             )
-        return site.action
+        return action
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.

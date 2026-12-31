@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import hashlib
 import json
 import logging
 import re
@@ -32,14 +33,18 @@ from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
 from evokai.desktop.more_tools import Noting
+from evokai.desktop.others import Others
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.unblock import Unblocking
 from evokai.desktop.window import Window, call_soon
-from evokai.gateway import force, rules, supervisor
+from evokai.gateway import ai_services, force, rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
+from evokai.gateway.ai_services import AiBlocks, Blocks
 from evokai.gateway.checks import PROVIDERS, initial_policy, mask_plan, masks
 from evokai.gateway.levels import NOT_ON_A_GATEWAY, Memo, open_
 from evokai.gateway.masking import mask
+from evokai.gateway.proxy import catalogue
+from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
@@ -115,16 +120,22 @@ class Desktop:
     """Why the chats are not protected though they should be (``system.NotPossible.code``)."""
     chats_detail: str = ""
     company: Company = field(init=False)
+    others: Others = field(init=False)
+    """The AI services blocked."""
     judge: Judge = field(init=False)
     asking: Asking = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
+    _pac: str = NOTHING
+    _networked: bool = False
+    """Whether the computer's network settings are Evokai's."""
     _key: str = ""
     _loop: asyncio.AbstractEventLoop | None = None
 
     def __post_init__(self) -> None:
         """No company until one is read or joined."""
         self.company = Company(self)
+        self.others = Others(self)
         self.judge = Judge(self)
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
@@ -183,7 +194,7 @@ class Desktop:
                     tool.disconnect(self.backups)
                 except Exception as e:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
-            await self._chats_off()
+            await self._network_off()
 
     @property
     def key(self) -> str:
@@ -323,7 +334,7 @@ class Desktop:
                 except Exception as e:  # settings nobody foresaw: the other tools go on
                     self.problems[tool.id] = f"{tool.path} cannot be changed safely"
                     log.warning("tool_failed", extra={"tool": tool.id, "error": type(e).__name__})
-            await self._apply_chats(state, paused=paused, gw=gw)
+            await self._apply_network(state, paused=paused, gw=gw)
         self._wake_at(state.get("paused_until"))
         said, version = self.company.rules, self.company.desktop.version
         decided = said is not None and version != "person"
@@ -360,7 +371,10 @@ class Desktop:
             + [
                 t
                 for t in CHATS
-                if chats and self._choice(state, t) == "protect" and not await self._away(t)
+                if chats
+                and self._choice(state, t) == "protect"
+                and not self.others.refuses(t)
+                and not await self._away(t)
             ],
         }
 
@@ -407,59 +421,111 @@ class Desktop:
 
     # The chats
 
-    async def _apply_chats(self, state: dict[str, Any], *, paused: bool, gw: m.Application) -> None:
-        """Read the chats as chosen, or put the computer's network settings back."""
-        read = [t for t in CHATS if self._choice(state, t) != "pass"]
-        self.chats_problem = self.chats_detail = ""
-        if not state.get("chats") or paused or not read:
-            await self._chats_off()
-            return
-        try:
-            # Who else set a proxy, or what is missing, is known before anything changes.
-            network = system.network()
-            await asyncio.to_thread(network.check)
-            certificate = Certificate(self.home / "certificate")
-            authority = certificate.load()
-            if authority is None:
-                if certificate.root.is_file():
-                    await asyncio.to_thread(system.trust().remove, certificate.root)
-                authority = certificate.make()
-            if self.chats is None or not self.chats.running:
-                await asyncio.to_thread(system.trust().add, certificate.root)
-                self.chats = self.chats or Chats(self.svc)
-                last = profile.read(self.home).get("chats_port")
-                port = await self.chats.start(
-                    authority,
-                    gw,
-                    await self._key_id(),
-                    getpass_name(),
-                    last if isinstance(last, int) else PORT,
-                )
-                profile.write(self.home, chats_port=port)
-            version = self.chats.serve(read)
-            url = f"{self.base}{system.PATH_MARK}?v={version}"
-            await asyncio.to_thread(network.set, url)
-            await self._bypass("claude")  # what holds now is remembered
-        except system.NotPossible as e:
-            self.chats_problem, self.chats_detail = e.code, str(e)
-        except OSError as e:
-            self.chats_problem, self.chats_detail = "refused", str(e)
-        if self.chats_problem:
-            log.warning(
-                "chats_not_protected",
-                extra={"reason": self.chats_problem, "error": self.chats_detail[:200]},
-            )
-            await self._chats_off()
+    async def _apply_network(
+        self, state: dict[str, Any], *, paused: bool, gw: m.Application
+    ) -> None:
+        """Read the chats and block the other AIs as chosen, or put the network settings back.
 
-    async def _chats_off(self) -> None:
-        """The network settings first, then the proxy: no app may be left without an answer."""
-        if self.chats is None or not self.chats.running:
+        The two share the PAC file and nothing else: blocking needs no certificate, and goes on
+        when the chats cannot be read. What a company blocks is not read, and holds in a pause.
+        """
+        tools = [t for t in CHATS if self._choice(state, t) != "pass"]
+        self.chats_problem = self.chats_detail = ""
+        self.others.problem = self.others.detail = ""
+        network = None
+        wanted = self.others.readable(tools)
+        read: tuple[Host, ...] = ()
+        if state.get("chats") and not paused and wanted:
+            try:
+                network = await self._network()
+                await self._chats_on(gw)
+                read = wanted
+            except (system.NotPossible, OSError) as e:
+                self._chats_failed(e)
+        blocks = self.others.blocks(state, paused=paused)
+        if blocks:
+            try:
+                network = network or await self._network()
+                await self.others.start(blocks)
+            except (system.NotPossible, OSError) as e:
+                self.others.failed(e)
+                blocks = Blocks()
+        if network is not None and (read or blocks):
+            address = self.chats.serve(read, self.others.theirs()) if read and self.chats else ""
+            self._pac = catalogue.pac(
+                read, address, services=blocks.domains, refuser=self.others.refuser.address
+            )
+            # With its content the address changes, and the apps read the PAC again.
+            version = hashlib.sha256(self._pac.encode()).hexdigest()[:8]
+            self._networked = True
+            try:
+                await asyncio.to_thread(network.set, f"{self.base}{system.PATH_MARK}?v={version}")
+            except (system.NotPossible, OSError) as e:
+                if read:
+                    self._chats_failed(e)
+                if blocks:
+                    self.others.failed(e)
+                read, blocks = (), Blocks()
+        self.others.read = [h.entry for h in read]
+        if read:
+            await self._bypass("claude")  # what holds now is remembered
+        await self._network_off(chats=not read, blocks=not blocks)
+
+    @staticmethod
+    async def _network() -> Any:
+        """The computer's network settings: who else set a proxy is known before any change.
+
+        Returns:
+            Them.
+        """
+        network = system.network()
+        await asyncio.to_thread(network.check)
+        return network
+
+    async def _chats_on(self, gw: m.Application) -> None:
+        """The chats' certificate and proxy."""
+        certificate = Certificate(self.home / "certificate")
+        authority = certificate.load()
+        if authority is None:
+            if certificate.root.is_file():
+                await asyncio.to_thread(system.trust().remove, certificate.root)
+            authority = certificate.make()
+        if self.chats is not None and self.chats.running:
             return
-        try:
-            await asyncio.to_thread(system.network().clear)
-        except system.NotPossible as e:
-            log.warning("network_not_restored", extra={"error": str(e)[:200]})
-        await self.chats.stop()
+        await asyncio.to_thread(system.trust().add, certificate.root)
+        self.chats = self.chats or Chats(self.svc)
+        last = profile.read(self.home).get("chats_port")
+        port = await self.chats.start(
+            authority,
+            gw,
+            await self._key_id(),
+            getpass_name(),
+            last if isinstance(last, int) else PORT,
+        )
+        profile.write(self.home, chats_port=port)
+
+    def _chats_failed(self, error: Exception) -> None:
+        self.chats_problem = getattr(error, "code", "refused")
+        self.chats_detail = str(error)
+        log.warning(
+            "chats_not_protected",
+            extra={"reason": self.chats_problem, "error": self.chats_detail[:200]},
+        )
+
+    async def _network_off(self, *, chats: bool = True, blocks: bool = True) -> None:
+        """Stop what is not wanted: the network settings first, no app is left without an answer."""
+        if chats and blocks:
+            self._pac = NOTHING
+            if self._networked:
+                try:
+                    await asyncio.to_thread(system.network().clear)
+                    self._networked = False
+                except system.NotPossible as e:
+                    log.warning("network_not_restored", extra={"error": str(e)[:200]})
+        if chats and self.chats is not None and self.chats.running:
+            await self.chats.stop()
+        if blocks:
+            await self.others.stop()
 
     async def protect_chats(self, *, on: bool) -> None:
         """Turn the chats' protection on or off; off also takes the certificate away."""
@@ -480,7 +546,12 @@ class Desktop:
         Returns:
             Its JavaScript.
         """
-        return NOTHING if self.chats is None else self.chats.pac()
+        return self._pac
+
+    async def block_ais(self, choice: AiBlocks) -> None:
+        """Choose the AI services blocked here, over what a company blocks."""
+        await self._save(**{ai_services.SETTING: ai_services.checked(choice)})
+        await self.apply()
 
     async def _key_id(self) -> str:
         parsed = parse_gateway_key(self._key)
@@ -910,7 +981,8 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), hide, rules, company (who decides instead of the person, if any).
+            problem, tools), ais (the AI services blocked: ``Others.view``), hide, rules, company
+            (who decides instead of the person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -940,10 +1012,12 @@ class Desktop:
                         "name": NAMES[t],
                         "choice": self._choice(state, t),
                         "bypass": await self._bypass(t),
+                        "refused": self.others.refuses(t),
                     }
                     for t in CHATS
                 ],
             },
+            "ais": await self.others.view(state),
             "hide": await self.hidden(),
             "rules": await self.ruled(),
             "decide": await self.deciding(),
@@ -1068,6 +1142,7 @@ class Desktop:
             How many were deleted.
         """
         gw = await self._gateway()
+        await self.others.clear()
         return await self.svc.store.gateway.clear(gw.id)
 
 

@@ -18,6 +18,7 @@ from evokai.data_door.texts import language
 from evokai.desktop import profile
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway.ai_services import AiBlocks
 from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
@@ -94,6 +95,19 @@ async def protect_chats(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/ais")
+async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
+    """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).
+
+    What a company blocks stays blocked: the two choices add up.
+
+    Returns:
+        The Protection page's data; ``ais.problem`` when they could not be blocked.
+    """
+    await desk.block_ais(body)
+    return await desk.view()
+
+
 @router.get("/data")
 async def data_door(desk: Desk, request: Request) -> dict[str, Any]:
     """How this computer's own AI programs reach what Evokai shares: for the Data page.
@@ -113,7 +127,7 @@ async def protection(desk: Desk) -> dict[str, Any]:
     """The Protection page: the tools of this computer, what is hidden, the pause.
 
     Returns:
-        paused, pausedUntil, tools, hide.
+        paused, pausedUntil, tools, chats, ais, hide, rules, decide, company.
     """
     return await desk.view()
 

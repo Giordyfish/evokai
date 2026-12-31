@@ -546,7 +546,8 @@ async def test_a_shape_nobody_knows_is_logged_and_its_notice_owed(
             got = (await app.get(f"https://chatgpt.com{path}")).json()
             parts = [n["message"]["content"]["parts"][0] for n in got["mapping"].values()]
             assert (
-                parts[0].startswith(f"Write to {MAIL}\n\n🪄 Evokai") and parts[1] == f"Ok, {MAIL}"
+                parts[0].startswith(f"Write to 🔒\u2060 {MAIL}\n\n🪄 Evokai")
+                and parts[1] == f"Ok, {MAIL}"
             )
             half = "".join(delta(p=PART, o="append", v=token[i : i + 4]) for i in range(0, 20, 4))
             pc.up.answers[GPT + "/resume"] = lambda _: Response(

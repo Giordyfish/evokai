@@ -18,6 +18,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message).
 - **Writing in a tool you blocked** opens the same window: let it work again, or leave it blocked. It is not asked again
   while the tool keeps trying, and never on a computer that joined a company.
+- **Block the AI services you do not use.** Evokai now knows almost 300 of them, the Chinese ones included, each with what it
+  is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
+  (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
+  the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
+  you ask. What a company blocks on its people's computers stays blocked in a pause and with their chats protected. In the
+  company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  certificate and a company can choose for its people's computers. See
+  [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
 
 ### Changed
 
@@ -51,6 +59,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Evokai Desktop says when Claude Desktop does not come through it**: an administrator's proxy setting
   (`egressProxyPacUrl`, `egressProxyUrl`) makes the app ignore the computer's proxy, and *Protection* called it protected
   all the same. It now says what to do, on Linux, macOS and Windows, and does not count the app.
+- A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
+  (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
+  saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
 
 ## [0.23.0] - 2026-12-30
 

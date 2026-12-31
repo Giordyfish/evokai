@@ -648,6 +648,30 @@ export interface paths {
         patch: operations["patch_agent_agent_v1_admin_agents__ref__patch"];
         trace?: never;
     };
+    "/agent/v1/admin/ai-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ai Services
+         * @description The AI services that can be blocked.
+         *
+         *     Returns:
+         *         regions and kinds (in the order to show them), items (id, name, company, country and region
+         *         of the company, kinds, domains, and provider for a service Evokai itself can read).
+         */
+        get: operations["list_ai_services_agent_v1_admin_ai_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/ai-use": {
         parameters: {
             query?: never;
@@ -3030,10 +3054,13 @@ export interface paths {
          *     Returns:
          *         switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances
          *         (the running ones and those gone for less than an hour, with their state and open
-         *         connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when
+         *         connections), providers, used (the providers with a host the CA covers), reads (those
+         *         hosts),
+         *         pacFallback, lastDay (requests, people, accounts, pcs (None when
          *         no instance counts PCs),
          *         unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the
-         *         last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,
+         *         last 7 days), ais (the same per blocked AI service, by id), settings,
+         *         gateways, catalogue, canEdit, legal (the legal checklist's record,
          *         with ``warning`` while a proxy runs without it).
          *
          *     Raises:
@@ -3106,7 +3133,8 @@ export interface paths {
          *         BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a
          *             site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,
          *             ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,
-         *             ``proxy_site_duplicate``, ``proxy_sites_too_many``).
+         *             ``proxy_site_duplicate``, ``proxy_sites_too_many``), or an AI service the catalogue
+         *             does not have (``ai_service_unknown``).
          */
         put: operations["put_proxy_settings_agent_v1_admin_proxy_settings_put"];
         post?: never;
@@ -6625,6 +6653,25 @@ export interface components {
             safety_component?: boolean;
         };
         /**
+         * AiBlocks
+         * @description Which AI services are blocked.
+         */
+        AiBlocks: {
+            /**
+             * All
+             * @default false
+             */
+            all?: boolean;
+            /** Allowed */
+            allowed?: string[];
+            /** Kinds */
+            kinds?: ("chat" | "search" | "writing" | "images" | "voice" | "meetings" | "coding" | "agents" | "companions" | "developer")[];
+            /** Regions */
+            regions?: ("cn" | "eu" | "us" | "other")[];
+            /** Services */
+            services?: string[];
+        };
+        /**
          * Answer
          * @description The WebRTC answer.
          */
@@ -7653,6 +7700,7 @@ export interface components {
         GatewayChange: {
             /** Allowed Models */
             allowed_models?: string[] | null;
+            block_ais?: components["schemas"]["AiBlocks"] | null;
             /** Blocked Tools */
             blocked_tools?: ("claude_code" | "codex" | "opencode" | "gemini_cli" | "vibe" | "other" | "claude" | "chatgpt" | "copilot" | "m365_copilot" | "gemini" | "le_chat" | "grok" | "cursor" | "windsurf" | "amp" | "kiro")[] | null;
             data?: components["schemas"]["Sharing"] | null;
@@ -8590,6 +8638,7 @@ export interface components {
             allowed_orgs?: {
                 [key: string]: string[];
             };
+            block_ais?: components["schemas"]["AiBlocks"] | null;
             /** Default Gateway */
             default_gateway?: string | null;
             /** Sites */
@@ -8603,7 +8652,7 @@ export interface components {
         };
         /**
          * ProxySite
-         * @description A site outside the catalogue that the PAC sends to the proxy.
+         * @description A site the PAC sends to the proxy: not one of a provider a gateway enables.
          */
         ProxySite: {
             /** Action */
@@ -10704,6 +10753,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ai_services_agent_v1_admin_ai_services_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

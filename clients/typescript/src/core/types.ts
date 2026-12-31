@@ -1029,9 +1029,28 @@ export interface DesktopProtection {
       id: string
       name: string
       choice: DesktopChoice
+      /** The company blocks its site (`ais`), so it is not read. */
+      refused: boolean
       /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
       bypass?: { why: 'managed' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
     }>
+  }
+  /** The AI services blocked on this computer. */
+  ais: {
+    /** The person's own choice. */
+    choice: AiBlocks
+    /** What their company blocks: the two add up. */
+    company: AiBlocks | null
+    /** The providers the company enables: its groups do not block them. */
+    allowed: string[]
+    /** The hosts read in the chats now (`name` or `*.name`): the person's own blocks do not reach them. */
+    read: string[]
+    running: boolean
+    /** Why nothing is blocked though it should be (as for the chats). */
+    problem: '' | 'other_proxy' | 'desktop' | 'refused'
+    detail: string
+    /** Attempts of the last 7 days, by service. */
+    attempts: Record<string, number>
   }
   hide: {
     level: DesktopLevel
@@ -1076,6 +1095,38 @@ export interface GatewayHides {
   controls: Record<string, SecurityMode>
   /** Its mode, when a model is asked about the actions. */
   supervisor?: 'monitor' | 'enforce' | null
+}
+/** Where the company of an AI service is based: not where a person's data is processed. */
+export type AiRegion = 'cn' | 'eu' | 'us' | 'other'
+export type AiKind = 'chat' | 'search' | 'writing' | 'images' | 'voice' | 'meetings' | 'coding' | 'agents' | 'companions' | 'developer'
+export interface AiService {
+  id: string
+  name: string
+  company: string
+  /** Of the company (ISO 3166). */
+  country: string
+  region: AiRegion
+  /** `developer` alone: programs are built on it, and only that kind or its own switch blocks it. */
+  kinds: AiKind[]
+  /** Each covers its subdomains. */
+  domains: string[]
+  /** The provider of Evokai's that it is, if any. */
+  provider: string | null
+}
+/** `GET /v1/admin/ai-services`. */
+export interface AiCatalogue {
+  regions: AiRegion[]
+  kinds: AiKind[]
+  items: AiService[]
+}
+/** Which AI services are blocked: by group, one by one, with exceptions. */
+export interface AiBlocks {
+  all: boolean
+  regions: AiRegion[]
+  kinds: AiKind[]
+  services: string[]
+  /** Never blocked, whatever the groups say. */
+  allowed: string[]
 }
 /** The controls whose stopped messages a person can be let send. */
 export type PeopleDecide = 'input.secrets' | 'pii.model' | 'input.unread' | 'input.size' | 'scope'
@@ -1735,6 +1786,8 @@ export interface Gateway {
   desktop?: GatewayDesktop
   /** The controls whose stopped messages the person may send anyway, after they are asked. */
   peopleDecide?: PeopleDecide[]
+  /** The AI services blocked on the computers with Evokai Desktop that join it. */
+  blockAis?: AiBlocks
 }
 /** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
 export type DataConfirm = 'person' | 'manager' | 'none' | null
@@ -1993,6 +2046,8 @@ export interface ProxySettings {
   unidentified: 'block' | 'record'
   default_gateway: string | null
   sites?: ProxySite[]
+  /** The AI services blocked; left out of a save, the choice saved before stays. */
+  block_ais?: AiBlocks
 }
 /** The gateway proxy's status page (`GET /v1/admin/proxy`, operators and owners of the deployment). */
 export interface ProxyStatus {
@@ -2018,6 +2073,10 @@ export interface ProxyStatus {
     pcs24h: number | null
   }>
   providers: string[]
+  /** The providers of those with a host the proxy's CA covers: a group of AI services does not block them. */
+  used: string[]
+  /** The hosts read (`name` or `*.name`): a block of AI services does not reach them. */
+  reads: string[]
   pacFallback: 'block' | 'direct'
   lastDay: {
     requests: number
@@ -2037,9 +2096,11 @@ export interface ProxyStatus {
   }
   /** Attempts on each listed site over the last 7 days, per action, summed over the proxy's instances. */
   sites: Record<string, Partial<Record<'block' | 'pass', number>>>
+  /** The same for each blocked AI service, by id. */
+  ais: Record<string, number>
   settings: {
-    value: ProxySettings & { sites: ProxySite[] }
-    environment: ProxySettings & { sites: ProxySite[] }
+    value: ProxySettings & { sites: ProxySite[]; block_ais: AiBlocks }
+    environment: ProxySettings & { sites: ProxySite[]; block_ais: AiBlocks }
     stored: boolean
     /** The console setting holds its own site list (else `EVOKAI_PROXY_SITES` applies). */
     sitesStored: boolean

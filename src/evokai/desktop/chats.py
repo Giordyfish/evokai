@@ -23,7 +23,6 @@ import contextlib
 import datetime as dt
 import functools
 import gzip
-import hashlib
 import json
 import logging
 import re
@@ -39,6 +38,7 @@ from urllib.parse import urlsplit
 from evokai.db import models as m
 from evokai.desktop import profile
 from evokai.gateway import chat_formats, checks, force, masking, wire
+from evokai.gateway.ai_services import Blocks
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
 from evokai.gateway.proxy.adapters import (
@@ -182,18 +182,15 @@ class OnePerson(ProxyService):
         self.passed: tuple[Host, ...] = ()
         """The hosts of the tools let through: tunnelled unread."""
 
-    def serve(self, read: list[str]) -> None:
-        """Read these tools (``HOSTS``) and let the others through."""
-        self.hosts = tuple(h for t in read for h in HOSTS[t])
-        self.passed = tuple(h for t, hosts in HOSTS.items() if t not in read for h in hosts)
-
-    def pac(self, port: int) -> str:
-        """The PAC file of this computer: the hosts read go to the proxy, the rest direct.
-
-        Returns:
-            Its JavaScript.
-        """
-        return catalogue.pac(self.hosts, f"{profile.HOST}:{port}")
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> None:
+        """Read these hosts and let the other tools' through, but those a company blocks."""
+        self.hosts = hosts
+        self.passed = tuple(
+            h
+            for tool in HOSTS.values()
+            for h in tool
+            if h not in hosts and refused.match(h.name) is None
+        )
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -582,7 +579,7 @@ class Certificate:
             (self.folder / name).unlink(missing_ok=True)
 
 
-def _free(port: int) -> int:
+def free_port(port: int) -> int:
     """The port when nothing holds it, else 0 (any free one).
 
     Returns:
@@ -635,7 +632,7 @@ class Chats:
         person = GatewayPerson(application_id=gw.id, key_id=key_id, label=label, email=None)
         self.proxy = OnePerson(self.svc, person)
         problem = ""
-        for candidate in dict.fromkeys((_free(port), 0)):
+        for candidate in dict.fromkeys((free_port(port), 0)):
             engine = Engine(self.proxy, authority, host=profile.HOST, port=candidate, exits=False)
             problem = await self._live(engine)
             if not problem:
@@ -692,26 +689,16 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def pac(self) -> str:
-        """The PAC file served now.
+    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> str:
+        """Read these hosts and let the other tools' through, but those a company blocks.
 
         Returns:
-            Its JavaScript (everything direct when nothing runs).
+            The address the hosts go to, for the PAC file.
         """
         if self.proxy is None or self.engine is None:
-            return NOTHING
-        return self.proxy.pac(self.engine.port)
-
-    def serve(self, read: list[str]) -> str:
-        """Read these tools and let the others through.
-
-        Returns:
-            A mark of the PAC's new content: with it the address changes, and the apps read the
-            PAC again.
-        """
-        if self.proxy is not None:
-            self.proxy.serve(read)
-        return hashlib.sha256(self.pac().encode()).hexdigest()[:8]
+            return ""
+        self.proxy.serve(hosts, refused)
+        return f"{profile.HOST}:{self.engine.port}"
 
 
 NOTHING = 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}\n'

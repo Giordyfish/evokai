@@ -860,6 +860,7 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
         "unidentified": "record",
         "default_gateway": "dev",
         "sites": [],
+        "block_ais": {"all": False, "regions": [], "kinds": [], "services": [], "allowed": []},
     }
     assert r.json()["stored"] is True
     await gate.proxy.refresh()
@@ -882,6 +883,7 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
     assert r.json()["value"]["default_gateway"] is None
     await gate.proxy.refresh()
     assert gate.proxy.settings.default_gateway is None
+    nothing = {"all": False, "regions": [], "kinds": [], "services": [], "allowed": []}
     r = await env.client.delete(f"{PROXY}/settings", headers=OP)
     assert r.json() == {
         "value": {
@@ -889,12 +891,14 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
             "unidentified": "block",
             "default_gateway": "dev",
             "sites": [],
+            "block_ais": nothing,
         },
         "environment": {
             "allowed_orgs": {},
             "unidentified": "block",
             "default_gateway": "dev",
             "sites": [],
+            "block_ais": nothing,
         },
         "stored": False,
         "sitesStored": False,
