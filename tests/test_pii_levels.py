@@ -544,6 +544,15 @@ def test_the_address_of_a_site_is_not_a_home(said: str, is_home: bool) -> None:
     assert (said not in hide(text, e)) is is_home
 
 
+@pytest.mark.parametrize("kind", ["sensitive", "person_name"])
+@pytest.mark.parametrize("path", ["/srv/work/api", "~/work/api", "./src/main.py", r"C:\\work\\api"])
+def test_a_path_is_not_a_fact_about_somebody(path: str, kind: str) -> None:
+    text = f"Open {path} now"
+    e = extras("strong")
+    e.model_found(text, View(text), [(5, 5 + len(path), kind)])
+    assert hide(text, e) == text
+
+
 def test_a_short_party_name_is_a_sensitive_fact() -> None:
     e = extras("strong")
     e.model_found("I vote M5S", View("I vote M5S"), [(7, 10, "sensitive")])

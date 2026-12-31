@@ -1053,6 +1053,8 @@ _HANDLE = re.compile(
 
 _QUOTED = "`.,:;()\"'"
 """What is around a word in a sentence and is not part of it."""
+_PATH = re.compile(r"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s]*[\\/][^\s]*")
+"""The path of a file or a folder: not a name, and not a fact about somebody."""
 _SITE = re.compile(r"(?:https?|wss?)://[^\s?%+]+", re.I)
 """The address of a site or of a program, with nothing searched in it: not where somebody lives."""
 _LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
@@ -1241,6 +1243,8 @@ class Extras:
             if kind == "address" and (
                 not any(c.isalpha() for c in s.value) or _SITE.fullmatch(s.value.strip())
             ):
+                continue
+            if kind in ("sensitive", "person_name") and _PATH.fullmatch(s.value.strip()):
                 continue
             if source.is_word(s.value) or not _telling_word(kind, s.value):
                 continue
