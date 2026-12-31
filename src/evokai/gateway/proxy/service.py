@@ -299,7 +299,7 @@ class ProxyService:
         self.providers: list[str] = []
         """The catalogue providers served now (enabled on a gateway, with adapters)."""
         self.hosts: tuple[catalogue.Host, ...] = ()
-        self._people: TtlCache[str, tuple[Any, ...] | None] = TtlCache(
+        self._people: TtlCache[str, GatewayPerson | None] = TtlCache(
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
@@ -553,20 +553,14 @@ class ProxyService:
         if hit is None and email not in self._people._items:
             rows = await self.svc.store.applications.gateway_keys_by_email(email)
             row = rows[0] if len(rows) == 1 else None
-            hit = (row.application_id, row.id, row.label, row.email, row.rules) if row else None
+            hit = GatewayPerson.of(row) if row else None
             self._people.set(email, hit)
         if hit is None:
             return None
-        gw = await self.gws.gateway(hit[0])
+        gw = await self.gws.gateway(hit.application_id)
         if gw is None:
             return None
-        return gw, GatewayPerson(
-            application_id=gw.id,
-            key_id=hit[1],
-            label=hit[2],
-            email=hit[3] or email,
-            rules=hit[4],
-        )
+        return gw, hit if hit.email else replace(hit, email=email)
 
     async def _unidentified(self, b: Binding | None, key: Key | None) -> Who:
         """An account no gateway person has: on the default gateway, when one is set.

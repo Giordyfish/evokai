@@ -208,6 +208,7 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
                 "lastUsedAt": _iso(k.last_used_at),
                 "revokedAt": _iso(k.revoked_at),
                 "rules": k.rules or {},
+                "directory": k.directory or {},
             }
             for k in p.keys
         ],
@@ -333,7 +334,9 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             await s.execute(
                 sa.update(k).where(mine, k.revoked_at.is_(None)).values(revoked_at=utcnow())
             )
-            res = await s.execute(sa.update(k).where(mine).values(label=ERASED_LABEL, email=None))
+            res = await s.execute(
+                sa.update(k).where(mine).values(label=ERASED_LABEL, email=None, directory=None)
+            )
             people = int(getattr(res, "rowcount", 0) or 0)
             await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))
             await s.execute(sa.delete(g).where(g.key_id.in_(p.key_ids)))

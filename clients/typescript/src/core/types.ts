@@ -1910,6 +1910,8 @@ export interface GatewayPerson {
   lastUsedAt: string | null
   revoked: boolean
   rules?: GatewayPersonRules
+  /** The names of the profiles they have, the first one first. */
+  profiles?: string[]
   /** What their requests hide, tool by tool. */
   hides?: Record<string, GatewayHides & { blocked: boolean }>
   /** Their computers with Evokai Desktop, the last seen first. */
@@ -1923,6 +1925,50 @@ export interface GatewayPerson {
     /** It applies the rules of now; null: its version does not say. */
     current?: boolean | null
   }>
+}
+/** What holds for the people of a role or a department, over the gateway's own settings. */
+export interface GatewayProfile {
+  id: string
+  name: string
+  description: string
+  /** Groups of the company's directory (id or name) whose people get it. */
+  groups: string[]
+  /** Ids of the gateway keys of the people it is given to by hand. */
+  people: string[]
+  rules: GatewayPersonRules
+  /** The models they may use, in place of the gateway's list (empty: any; null: the gateway's). */
+  models: string[] | null
+  mcp: { new: McpDecision | null; rules: Record<string, McpDecision> } | null
+}
+export interface GatewayProfiles {
+  /** In order: where two say something about the same thing, the first one wins. */
+  items: GatewayProfile[]
+  /** False: one was written by a newer version, and its people can use no tool. */
+  readable: boolean
+  /** Who has each profile now; group: the one that gives it (null: by hand). */
+  given: Record<string, Array<{ id: string; label: string; group: string | null }>>
+}
+export type EffectiveFrom = 'person' | 'profile' | 'tool' | 'gateway' | 'system' | 'default' | 'several'
+/** One thing that applies to a person, and where it comes from. */
+export interface EffectiveRow {
+  field: string
+  value: unknown
+  from: EffectiveFrom
+  /** The profile's name, when it comes from one. */
+  name: string
+  locked: boolean
+  /** What the other levels say; nearer: it would win, and a lock or a minimum holds over it. */
+  others: Array<{ from: EffectiveFrom; name: string; value: unknown; nearer: boolean }>
+}
+/** What applies to a person of a gateway with one tool. */
+export interface PersonEffective {
+  person: { id: string; label: string }
+  tool: string
+  profiles: Array<{ id: string; name: string; group: string | null }>
+  rows: EffectiveRow[]
+  skills: Array<{ name: string; from: EffectiveFrom; profile: string }>
+  mcp: { new: EffectiveRow; rules: EffectiveRow[] } | null
+  modelRules: string[]
 }
 /** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
 export interface AiUse {
@@ -1949,6 +1995,8 @@ export interface ModelRule {
     data: string[]
     /** Ids of gateway keys. */
     people: string[]
+    /** Ids of the gateway's profiles. */
+    profiles: string[]
     tools: string[]
     models: string[]
     over_chars: number | null

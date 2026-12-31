@@ -41,7 +41,7 @@ from evokai.db import models as m
 from evokai.gateway import checks, force
 from evokai.gateway.desktops import company
 from evokai.gateway.tools import NAMES
-from evokai.identity import sso
+from evokai.identity import directory, sso
 from evokai.identity.models import GatewayPerson
 
 if TYPE_CHECKING:
@@ -432,6 +432,7 @@ class Pages:
         if found is None:
             raise sso.SsoError("unknown_person")
         person = found[0]
+        await directory.signed_in(self.svc, cfg, claims, keys[0], found[1])
         response = RedirectResponse(self._next(goto), 303)
         self._sign(request, response, person.key_id, email)
         await audit.record(

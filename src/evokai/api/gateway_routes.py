@@ -376,7 +376,7 @@ async def desktop_skill(name: str, version: int, request: Request, who: Member) 
     """
     svc = request.app.state.services
     gw, person = who
-    offered = skills.of(gw.gateway).for_person(person).get(name)
+    offered = skills.of(gw.gateway).for_person(gw.gateway, person).get(name)
     row = None
     if offered is not None and offered.version == version:
         row = await svc.store.company_skills.one(gw.id, name, version)

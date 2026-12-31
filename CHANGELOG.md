@@ -28,6 +28,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   the data, and when that model cannot answer the request is refused, never sent back. Only requests with an API key can go
   elsewhere, never a subscription sign-in. A request can be tried before the rules are saved. None at first. See
   [rules on models](docs/gateway.md#rules-on-models).
+- **Profiles for a role or a department** in a gateway: allowed models, caps, controls, tools, MCP servers and skills given to
+  several people at once, by hand or by the groups of the company's sign-in. They stand between the tool's rules and the
+  person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.
+  *What applies*, on each person's row, shows every value and where it comes from. A rule on models can name a profile. None at
+  first. See [profiles](docs/gateway.md#profiles).
 - **Models in trouble, all the way**: not only a throttled or failing model rests, but the endpoint and key its models share, when
   the provider refuses the key, the quota is over or several of its models fail together; a call refused for the key now goes on
   with the next model of the chain. After the rest one call tries again, on all the instances together, before the others

@@ -118,6 +118,8 @@ class ApiKey(Base):
     rules: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What holds for a gateway person and not for their whole gateway
     (``evokai.gateway.rules.PersonRules``); None: nothing."""
+    directory: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What the company's directory says of a gateway person (``evokai.identity.directory``)."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)

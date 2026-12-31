@@ -168,7 +168,7 @@ async def _person(svc: Services, a: Access, key_id: str | None) -> GatewayPerson
     key = next((k for k in keys if k.id == key_id and k.kind == GATEWAY_KIND), None)
     if key is None:
         raise NotFound("Unknown person.", code="unknown_person")
-    return GatewayPerson(a.gateway.id, key.id, key.label, key.email, key.rules)
+    return GatewayPerson.of(key)
 
 
 def _request(kind: str, text: str) -> dict[str, Any]:

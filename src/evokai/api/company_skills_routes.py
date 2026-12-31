@@ -17,6 +17,7 @@ from evokai.api.gateway_admin_routes import Access, Gw, Svc, gateway_access
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.core.security import GATEWAY_KIND
 from evokai.gateway import rules, skills
+from evokai.identity.models import GatewayPerson
 from evokai.services import Services
 
 router = APIRouter(prefix="/v1/admin/gateways/{gateway_id}/skills", tags=["gateways"])
@@ -90,7 +91,7 @@ async def list_company_skills(svc: Svc, a: Gw) -> dict[str, Any]:
     named: dict[str, list[str]] = {}
     for k in await svc.store.applications.keys(a.gateway.id):
         if k.kind == GATEWAY_KIND and k.revoked_at is None:
-            for name in rules.of_person(k.rules).skills or ():
+            for name in rules.own(a.gateway.gateway or {}, GatewayPerson.of(k)).skills or ():
                 named.setdefault(name, []).append(k.label)
     return {
         "install": catalogue.install,

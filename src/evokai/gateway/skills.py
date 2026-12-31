@@ -88,16 +88,17 @@ class Catalogue(BaseModel):
     """``auto``: the computers install and update by themselves, and tell the person."""
     items: dict[str, Offered] = Field(default_factory=dict)
 
-    def for_person(self, person: Any) -> dict[str, Offered]:
+    def for_person(self, settings: Any, person: Any) -> dict[str, Offered]:
         """The skills a person gets.
 
         Args:
+            settings: The gateway's, with the profiles that may name some.
             person: Whose rules may name some (``rules``).
 
         Returns:
             Each one by name.
         """
-        named = set(rules.of_person(getattr(person, "rules", None)).skills or ())
+        named = set(rules.own(settings or {}, person).skills or ())
         return {n: s for n, s in sorted(self.items.items()) if s.everyone or n in named}
 
 

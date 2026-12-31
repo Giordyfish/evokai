@@ -342,6 +342,12 @@ class ApplicationRepository(_Repo):
         async with self.db.session() as s:
             await s.execute(sa.update(m.ApiKey).where(m.ApiKey.id == key_id).values(rules=rules))
 
+    async def place_key(self, key_id: str, directory: dict[str, Any] | None) -> None:
+        """Keep what the directory says of a gateway person (``evokai.identity.directory``)."""
+        k = m.ApiKey
+        async with self.db.session() as s:
+            await s.execute(sa.update(k).where(k.id == key_id).values(directory=directory))
+
     async def describe_key(self, key_id: str, description: str) -> None:
         """Change a key's description."""
         async with self.db.session() as s:

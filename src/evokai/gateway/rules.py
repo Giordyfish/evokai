@@ -1,7 +1,8 @@
 """What holds for one tool or one person of a gateway, over the gateway's own policy.
 
-The same rules at every step, the nearest first: the person's, the tool's, the gateway's (its
-group of people), then the system policy's defaults. A rule names little: whether personal data is
+The same rules at every step, the nearest first: the person's, their profiles'
+(``evokai.gateway.profiles``), the tool's, the gateway's (its group of people), then the system
+policy's defaults. A rule names little: whether personal data is
 hidden and how much is looked for, whether secrets are, the other controls and their lists, the
 instructions added to every conversation, whether the tool may be used, the token caps. The system
 policy's minimums and what it or the gateway locks hold whatever a rule says
@@ -189,6 +190,17 @@ def of_person(raw: Any) -> PersonRules:
     return rules if isinstance(rules, PersonRules) else PersonRules()
 
 
+def own(settings: dict[str, Any], person: Any) -> PersonRules:
+    """What holds for a person on a gateway: their own rules, over those of their profiles.
+
+    Returns:
+        The rules.
+    """
+    from evokai.gateway import profiles
+
+    return profiles.rules_of(settings, person, of_person(getattr(person, "rules", None)))
+
+
 def of_desktops(settings: dict[str, Any]) -> DesktopRules:
     """What a gateway decides for its computers.
 
@@ -207,7 +219,7 @@ def blocked(settings: dict[str, Any], person: Any, tool: str) -> bool:
     Returns:
         True when it is blocked for them.
     """
-    said = (of_person(getattr(person, "rules", None)).tools or {}).get(tool)  # type: ignore[arg-type]
+    said = (own(settings, person).tools or {}).get(tool)  # type: ignore[arg-type]
     if said is not None:
         return said == "block"
     return tool in (settings.get("blocked_tools") or [])
@@ -233,14 +245,16 @@ def cap(settings: dict[str, Any], person: Any, field: str) -> int:
     Returns:
         The cap (0: none).
     """
-    own = getattr(of_person(getattr(person, "rules", None)), field)
-    return int(own if own is not None else settings.get(field) or 0)
+    said = getattr(own(settings, person), field)
+    return int(said if said is not None else settings.get(field) or 0)
 
 
 def policy(
     guard: Any, gw: Any, person: Any = None, tool: str = "", *, sure: bool = True
 ) -> Effective:
     """The policy of a request: the system's, the gateway's, the tool's, then the person's.
+
+    A person's profiles count with their own rules (``own``).
 
     Args:
         guard: The guard.
@@ -258,7 +272,7 @@ def policy(
     over: dict[str, Any] = {}
     for part in (
         said.security(),
-        of_person(getattr(person, "rules", None)).security(),
+        own(settings, person).security(),
     ):
         over = merge(over, part)
     if not over:

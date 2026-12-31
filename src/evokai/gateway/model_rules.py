@@ -33,7 +33,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
-from evokai.gateway import levels, masking, scan
+from evokai.gateway import levels, masking, profiles, scan
 from evokai.gateway.tools import ToolId
 from evokai.guard.config import Effective
 from evokai.guard.extras import default_types
@@ -79,6 +79,10 @@ class When(BaseModel):
     """It holds one of these at least."""
     people: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=500)
     """One of these people sends it (the ids of their gateway keys)."""
+    profiles: list[Annotated[str, Field(max_length=36)]] = Field(
+        default_factory=list, max_length=50
+    )
+    """Somebody with one of these profiles sends it (their ids)."""
     tools: list[ToolId] = Field(default_factory=list)
     models: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=50
@@ -132,26 +136,29 @@ def of(settings: dict[str, Any] | None) -> list[ModelRule]:
         raise Unreadable from e
 
 
-def for_computer(settings: dict[str, Any], key_id: str) -> list[dict[str, Any]]:
+def for_computer(settings: dict[str, Any], person: Any) -> list[dict[str, Any]]:
     """The rules a person's own computer applies, where nothing can be sent to another model.
 
     Args:
         settings: The gateway's.
-        key_id: The person's key.
+        person: Whose computer.
 
     Returns:
-        The rules that may concern them, without the people they name.
+        The rules that may concern them, without the people and the profiles they name.
     """
     out = []
     try:
         every = of(settings)
     except Unreadable:  # refused here too
         return [{"name": "?", "then": "refuse"}]
+    theirs = {p.id for p in profiles.mine(settings, person)}
     for r in every:
-        if not r.on or (r.when.people and key_id not in r.when.people):
+        if not r.on or (r.when.people and person.key_id not in r.when.people):
+            continue
+        if r.when.profiles and not theirs.intersection(r.when.profiles):
             continue
         then = r.subscriptions if r.then == "send" else r.then
-        when = r.when.model_copy(update={"people": []})
+        when = r.when.model_copy(update={"people": [], "profiles": []})
         out.append(ModelRule(name=r.name, when=when, then=then).model_dump(exclude_defaults=True))
     return out
 
@@ -171,6 +178,8 @@ class Asked:
     """Every text of it, its history included."""
     unread: bool = False
     """It holds images or files nobody can read."""
+    profiles: frozenset[str] = frozenset()
+    """The ids of the person's profiles."""
 
 
 Look = Callable[[frozenset[str]], Awaitable[dict[str, int]]]
@@ -329,6 +338,8 @@ def _missed(r: ModelRule, asked: Asked) -> str:
         return "off"
     if w.people and asked.person not in w.people:
         return "people"
+    if w.profiles and not asked.profiles.intersection(w.profiles):
+        return "profiles"
     if w.tools and asked.tool not in w.tools:
         return "tools"
     if w.models and not any(fnmatch.fnmatchcase(asked.model, g) for g in w.models):

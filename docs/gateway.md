@@ -347,8 +347,8 @@ input (`tests/test_gateway.py`).
 
 ## Rules by tool and by person
 
-The gateway's policy holds for everyone. On top of it, the nearest rule wins, first the person's, then the tool's; the
-system policy's minimums and locks hold whatever they say.
+The gateway's policy holds for everyone. On top of it, the nearest rule wins, first the person's, then their
+[profiles'](#profiles), then the tool's; the system policy's minimums and locks hold whatever they say.
 
 | | What it can change |
 | --- | --- |
@@ -361,6 +361,38 @@ A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`
 
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
+
+## Profiles
+
+A profile is what holds for a role or a department, given to several people at once (**Profiles** in the gateway's page; none
+at first). It can change what a person's own rules can, and also:
+
+- `models`: the models they may use. The list **takes the place** of the gateway's `allowed_models`; an empty one allows every
+  model, none at all follows the gateway;
+- `mcp`: decisions about the [MCP servers](#the-mcp-servers-on-peoples-computers) of their tools (`new`, and one per server),
+  over the gateway's;
+- `rules.skills`: [company skills](#the-companys-skills) that are not for everyone.
+
+What a profile does not say follows the gateway, also when the gateway changes.
+
+**Who gets it.** People you name by hand, and people in the groups of the company's directory you name. A group is written as the
+sign-in sends it in the claim of the [console's sign-in provider](configuration.md#single-sign-on) (`role_claim`, `groups` by default):
+Microsoft Entra ID sends the group's object id. Upper and lower case do not matter. The groups are read when a person signs in
+with their work account, to a gateway's pages or to join with Evokai Desktop; **a change in the directory, or a group you add to
+a profile, counts from their next sign-in**. A person who only uses their gateway key never signs in: name them by hand. Entra
+does not list the groups of who is in more than 200: such a sign-in changes nothing, and is logged
+(`directory_groups_not_listed`). Only the groups that a profile of the gateway names are kept about a person.
+
+**Two profiles.** Who has more than one gets them all. Where two say something about the same thing, the one that comes
+**first in the list** wins, whether it was given by hand or by a group; what only one says, holds. Controls, tools and MCP
+servers are compared one by one, lists (topics, commands, models) are taken whole, and skills add up.
+
+**What holds over a profile.** The person's own rules, what the gateway's or the system policy locks, the system policy's
+minimums and its data protection profile. A profile written by a newer version of Evokai cannot be read: until the server is
+updated, the people who have it can use no tool.
+
+**What applies**, on each person's row, shows what holds for them with one tool, which level it comes from, and what the
+other levels say, with a note where a lock or a minimum holds something back. It is worked out from the same rules a request meets.
 
 ## Rules on models
 
@@ -522,6 +554,8 @@ deleted with them.
 | `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `blocked_tools`, `tool_rules`, `desktop`, `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
 | `PATCH /v1/admin/gateways/{id}/mcp`: the [MCP servers](#the-mcp-servers-on-peoples-computers) of the AI tools | owner |
+| `GET /v1/admin/gateways/{id}/profiles`, `PUT` (`items`, whole, in order): the [profiles](#profiles) | viewer / owner |
+| `GET /v1/admin/gateways/{id}/people/{key_id}/effective?tool=`: what applies to a person, and where it comes from | viewer |
 | `GET /v1/admin/gateways/{id}/model-rules`, `PUT` (`items`, whole), `POST .../model-rules/try`: the [rules on models](#rules-on-models) | viewer / owner / operator |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
 | `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |

@@ -38,6 +38,7 @@ from evokai.gateway import (
     marks,
     masking,
     model_rules,
+    profiles,
     rules,
     supervisor,
     targets,
@@ -762,8 +763,8 @@ class GatewayService:
                 ),
                 tool=tool,
             )
-        if check_model and not checks.model_allowed(model, gw.allowed_models):
-            allowed = ", ".join(str(x) for x in gw.allowed_models or [])
+        if check_model and not checks.model_allowed(model, may := profiles.models(gw, person)):
+            allowed = ", ".join(may)
             return refuse(
                 "gateway.model",
                 "model_not_allowed",
@@ -944,7 +945,8 @@ class GatewayService:
         parts = [text] if text is not None else checks.new_parts(view, kind)
         texts, unread, cleaned = model_rules.texts_of(kind, body, parts)
         out.changed = cleaned or out.changed
-        asked = model_rules.Asked(model, tool, person.key_id, texts, unread)
+        theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
+        asked = model_rules.Asked(model, tool, person.key_id, texts, unread, theirs)
         look = functools.partial(
             model_rules.look,
             asked,

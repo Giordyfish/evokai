@@ -55,6 +55,8 @@ import { Loads } from './common'
 import { DataDoor } from './DataDoor'
 import { GatewaySkills } from './GatewaySkills'
 import { ModelRules } from './ModelRules'
+import { GatewayProfiles } from './GatewayProfiles'
+import { PersonApplies } from './PersonApplies'
 import { Computers, ComputersLine, Deciders, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
@@ -313,6 +315,7 @@ function GatewayView({ g, tab, reload }: { g: Gateway; tab: GwTab; reload: () =>
       />
       <div style="margin-top:16px">
         {tab === 'people' ? <People g={g} /> : null}
+        {tab === 'profiles' ? <GatewayProfiles g={g} /> : null}
         {tab === 'policy' ? <GatewayPolicy g={g} owner={owner} reload={reload} /> : null}
         {tab === 'usage' ? <Usage g={g} /> : null}
         {tab === 'events' ? <Events app={owner} /> : null}
@@ -334,6 +337,7 @@ function People({ g }: { g: Gateway }) {
   const [shown, setShown] = useState<{ key: string; label: string } | null>(null)
   const [arming, setArming] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [seeing, setSeeing] = useState<GatewayPerson | null>(null)
   const [ruling, setRuling] = useState<GatewayPerson | null>(null)
   const canEdit = g.role === 'owner' || g.role === 'operator'
   const add = async (e: Event) => {
@@ -442,6 +446,7 @@ function People({ g }: { g: Gateway }) {
           </div>
         </Panel>
       ) : null}
+      {seeing ? <PersonApplies g={g} k={seeing} onClose={() => setSeeing(null)} /> : null}
       {ruling ? <PersonRulesDialog g={g} k={ruling} onClose={() => setRuling(null)} onSaved={load.reload} /> : null}
       {load.data ? <ComputersLine people={load.data.items} /> : null}
       <Loads load={load} what={t('what.gatewayPeople')}>
@@ -469,9 +474,9 @@ function People({ g }: { g: Gateway }) {
                       <tr key={k.id}>
                         <td>
                           <b>{k.label}</b>
-                          {ownRules(k) ? (
+                          {ownRules(k) || k.profiles?.length ? (
                             <div>
-                              <Tag tone="gold">{t('gwr.own')}</Tag>
+                              {k.profiles?.map((x) => <Tag key={x}>{x}</Tag>)} {ownRules(k) ? <Tag tone="gold">{t('gwr.own')}</Tag> : null}
                             </div>
                           ) : null}
                         </td>
@@ -496,19 +501,26 @@ function People({ g }: { g: Gateway }) {
                           )}
                         </td>
                         <td class="r">
-                          {!k.revoked && canEdit ? (
+                          {!k.revoked ? (
                             <span style="display:inline-flex;gap:6px">
-                              <Btn sm kind="ghost" onClick={() => setEditing(k.id)}>
-                                {t('gw.editPerson')}
+                              <Btn sm kind="ghost" onClick={() => setSeeing(k)}>
+                                {t('gwp.applies')}
                               </Btn>
+                              {canEdit ? (
+                                <Btn sm kind="ghost" onClick={() => setEditing(k.id)}>
+                                  {t('gw.editPerson')}
+                                </Btn>
+                              ) : null}
                               {g.role === 'owner' ? (
                                 <Btn sm kind="ghost" onClick={() => setRuling(k)}>
                                   {t('gwr.rules')}
                                 </Btn>
                               ) : null}
-                              <Btn sm kind="ghost danger" onClick={() => void revoke(k.id, k.label)}>
-                                {arming === k.id ? t('keys.confirmRevoke') : t('keys.revoke')}
-                              </Btn>
+                              {canEdit ? (
+                                <Btn sm kind="ghost danger" onClick={() => void revoke(k.id, k.label)}>
+                                  {arming === k.id ? t('keys.confirmRevoke') : t('keys.revoke')}
+                                </Btn>
+                              ) : null}
                             </span>
                           ) : null}
                         </td>
@@ -1236,7 +1248,7 @@ function Network({ g, s }: { g: Gateway; s: ProxySetup }) {
 // Notice
 
 /** The template's paragraphs, in the console's language, filled with this gateway. */
-function noticeText(g: Gateway, days: number | null, viaProxy: boolean, onComputers: boolean): string {
+function noticeText(g: Gateway, days: number | null, viaProxy: boolean, onComputers: boolean, byGroups: boolean): string {
   const tools = g.providers.map((p) => toolOf(p)).join(', ')
   const keep = days ? t('gw.n.keepDays', { n: days }) : t('gw.n.keepForever')
   return [
@@ -1247,6 +1259,7 @@ function noticeText(g: Gateway, days: number | null, viaProxy: boolean, onComput
     ...(viaProxy ? [t('gw.n.proxy')] : []),
     ...(onComputers ? [t('gw.n.desktop')] : []),
     ...(g.mcpServers ? [t('gw.n.mcp')] : []),
+    ...(byGroups ? [t('gw.n.groups')] : []),
     t('gw.n.checks'),
     keep,
     t('gw.n.purpose'),
@@ -1261,11 +1274,13 @@ function Notice({ g }: { g: Gateway }) {
   const load = useLoad(() => forApp(g.id).admin.security.get(), [g.id])
   const net = useLoad(() => proxy.setup(), [])
   const people = useLoad(() => gateways.people(g.id), [g.id])
+  const profiles = useLoad(() => gateways.profiles.get(g.id), [g.id])
+  const byGroups = !!profiles.data?.items.some((p) => p.groups.length)
   const onComputers = !!g.desktop?.company || !!people.data?.items.some((k) => k.computers?.length)
   return (
     <Loads load={load} what={t('what.securityPolicy')}>
       {(view) => {
-        const text = noticeText(g, view.eventTtlDays ?? view.defaultEventTtlDays ?? null, !!net.data?.configured, onComputers)
+        const text = noticeText(g, view.eventTtlDays ?? view.defaultEventTtlDays ?? null, !!net.data?.configured, onComputers, byGroups)
         return (
           <div data-tour="gw-notice">
             <p class="hint">{t('gw.noticeSub')}</p>

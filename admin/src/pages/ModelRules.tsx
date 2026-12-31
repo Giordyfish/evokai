@@ -4,7 +4,7 @@
  */
 import { useId, useState } from 'preact/hooks'
 
-import type { Gateway, GatewayPerson, ModelRule, ModelRules as Saved, ModelRuleTrial } from '@client/core/types'
+import type { Gateway, GatewayPerson, GatewayProfile, ModelRule, ModelRules as Saved, ModelRuleTrial } from '@client/core/types'
 import { describe, root } from '../api'
 import { gateways } from '../gateway'
 import { num, rich, t, tn, type TextKey } from '../i18n'
@@ -13,7 +13,7 @@ import { Pick } from '../pop'
 import { useLoad } from '../state'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Icon, Modal, Panel, Seg, Switch, Tag } from '../ui'
-import { Loads } from './common'
+import { Checks, Loads } from './common'
 import { typeName } from './Desktop'
 import { toolName, toolsOf } from './GatewayRules'
 
@@ -23,16 +23,17 @@ const FORMATS: ReadonlyArray<readonly [string, string]> = [
   ['gemini', 'gemini_cli'],
   ['completions', 'vibe'],
 ]
-const NEW = (): ModelRule => ({ name: '', on: true, when: { data: [], people: [], tools: [], models: [], over_chars: null }, then: 'send', to: [''], subscriptions: 'refuse' })
+const NEW = (): ModelRule => ({ name: '', on: true, when: { data: [], people: [], profiles: [], tools: [], models: [], over_chars: null }, then: 'send', to: [''], subscriptions: 'refuse' })
 const dataName = (kind: string): string => (['personal', 'secrets', 'unread'].includes(kind) ? t(`mr.data.${kind}` as TextKey) : typeName(kind))
 const words = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))]
 
 /** What a rule looks at, in one line. */
-function conditions(r: ModelRule, people: readonly GatewayPerson[]): string {
+function conditions(r: ModelRule, people: readonly GatewayPerson[], profiles: readonly GatewayProfile[]): string {
   const name = (id: string) => people.find((p) => p.id === id)?.label ?? t('mr.gone')
   const parts = [
     r.when.data.length ? t('mr.if.data', { what: r.when.data.map(dataName).join(', ') }) : '',
     r.when.people.length ? t('mr.if.people', { who: r.when.people.map(name).join(', ') }) : '',
+    r.when.profiles.length ? t('mr.if.profiles', { who: r.when.profiles.map((id) => profiles.find((p) => p.id === id)?.name ?? t('mr.gone')).join(', ') }) : '',
     r.when.tools.length ? t('mr.if.tools', { tools: r.when.tools.map((x) => toolName(x)).join(', ') }) : '',
     r.when.models.length ? t('mr.if.models', { models: r.when.models.join(', ') }) : '',
     r.when.over_chars ? t('mr.if.chars', { n: num(r.when.over_chars) }) : '',
@@ -43,14 +44,15 @@ function conditions(r: ModelRule, people: readonly GatewayPerson[]): string {
 export function ModelRules({ g }: { g: Gateway }) {
   const load = useLoad(() => gateways.modelRules.get(g.id), [g.id])
   const people = useLoad(() => gateways.people(g.id), [g.id])
+  const profiles = useLoad(() => gateways.profiles.get(g.id), [g.id])
   return (
     <Loads load={load} what={t('what.modelRules')}>
-      {(saved) => <Rules key={JSON.stringify(saved.items)} g={g} saved={saved} people={(people.data?.items ?? []).filter((p) => !p.revoked)} onSaved={(v) => load.set(v)} />}
+      {(saved) => <Rules key={JSON.stringify(saved.items)} g={g} saved={saved} people={(people.data?.items ?? []).filter((p) => !p.revoked)} profiles={profiles.data?.items ?? []} onSaved={(v) => load.set(v)} />}
     </Loads>
   )
 }
 
-function Rules({ g, saved, people, onSaved }: { g: Gateway; saved: Saved; people: GatewayPerson[]; onSaved: (v: Saved) => void }) {
+function Rules({ g, saved, people, profiles, onSaved }: { g: Gateway; saved: Saved; people: GatewayPerson[]; profiles: GatewayProfile[]; onSaved: (v: Saved) => void }) {
   const owner = g.role === 'owner'
   const [items, setItems] = useState<ModelRule[]>(saved.items)
   const [editing, setEditing] = useState<{ at: number; rule: ModelRule } | null>(null)
@@ -116,7 +118,7 @@ function Rules({ g, saved, people, onSaved }: { g: Gateway; saved: Saved; people
             <li key={`${i}:${r.name}`} class={r.on ? '' : 'off'}>
               <div>
                 <b>{r.name}</b>
-                <div class="s">{conditions(r, people)}</div>
+                <div class="s">{conditions(r, people, profiles)}</div>
                 <div>
                   {r.then === 'send' ? rich('mr.then.send', { model: <code>{r.to.join(', ')}</code> }) : t(r.then === 'refuse' ? 'mr.then.refuse' : 'mr.then.pass')}
                   {r.then === 'send' ? <div class="s">{t(r.subscriptions === 'refuse' ? 'mr.subs.refused' : 'mr.subs.passed')}</div> : null}
@@ -152,7 +154,7 @@ function Rules({ g, saved, people, onSaved }: { g: Gateway; saved: Saved; people
         </p>
       ) : null}
       {g.role === 'viewer' ? null : <Try g={g} items={items} draft={changed} people={people} />}
-      {editing ? <Edit g={g} rule={editing.rule} data={saved.data} people={people} onClose={() => setEditing(null)} onDone={put} /> : null}
+      {editing ? <Edit g={g} rule={editing.rule} data={saved.data} people={people} profiles={profiles} onClose={() => setEditing(null)} onDone={put} /> : null}
     </Panel>
   )
 }
@@ -174,24 +176,7 @@ function Reached({ rule, states }: { rule: ModelRule; states: Saved['models'] })
   )
 }
 
-function Checks({ legend, hint, options, value, onChange }: { legend: string; hint?: string; options: ReadonlyArray<{ id: string; name: string }>; value: readonly string[]; onChange: (v: string[]) => void }) {
-  return (
-    <fieldset class="mrchecks">
-      <legend class="lbl">{legend}</legend>
-      <div>
-        {options.map((x) => (
-          <label key={x.id}>
-            <input type="checkbox" checked={value.includes(x.id)} onChange={(e) => onChange(e.currentTarget.checked ? [...value, x.id] : value.filter((y) => y !== x.id))} />
-            <span>{x.name}</span>
-          </label>
-        ))}
-      </div>
-      {hint ? <p class="hint">{hint}</p> : null}
-    </fieldset>
-  )
-}
-
-function Edit({ g, rule, data, people, onClose, onDone }: { g: Gateway; rule: ModelRule; data: readonly string[]; people: GatewayPerson[]; onClose: () => void; onDone: (r: ModelRule) => void }) {
+function Edit({ g, rule, data, people, profiles, onClose, onDone }: { g: Gateway; rule: ModelRule; data: readonly string[]; people: GatewayPerson[]; profiles: GatewayProfile[]; onClose: () => void; onDone: (r: ModelRule) => void }) {
   const [r, setR] = useState(rule)
   const [asked, setAsked] = useState(rule.when.models.join(', '))
   const [chars, setChars] = useState(rule.when.over_chars ? String(rule.when.over_chars) : '')
@@ -218,6 +203,7 @@ function Edit({ g, rule, data, people, onClose, onDone }: { g: Gateway; rule: Mo
         <Checks legend={t('mr.kinds')} options={data.filter((x) => !major.includes(x)).map((id) => ({ id, name: dataName(id) }))} value={r.when.data} onChange={(v) => when({ data: v })} />
       </details>
       {people.length ? <Checks legend={t('mr.people')} options={people.map((p) => ({ id: p.id, name: p.label }))} value={r.when.people} onChange={(v) => when({ people: v })} /> : null}
+      {profiles.length ? <Checks legend={t('mr.profiles')} options={profiles.map((p) => ({ id: p.id, name: p.name }))} value={r.when.profiles} onChange={(v) => when({ profiles: v })} /> : null}
       <Checks legend={t('mr.tools')} options={toolsOf(g.providers)} value={r.when.tools} onChange={(v) => when({ tools: v })} />
       <div class="grid g2">
         <Field label={t('mr.models')} id="mr-models" hint={t('mr.modelsHint')}>

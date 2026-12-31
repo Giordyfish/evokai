@@ -28,7 +28,7 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, force, mcp_servers, rules
+from evokai.gateway import desktops, force, mcp_servers, profiles, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import ProviderId, initial_policy
@@ -443,17 +443,23 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
 
     Returns:
         items: id, label, email, prefix, createdAt, lastUsedAt, revoked, rules (what holds for
-        them alone), hides (what their requests hide, tool by tool), computers (with Evokai
-        Desktop; ``current``: whether each has
-        the rules of now, None when it does not say).
+        them alone), profiles (the names of those they have), hides (what their requests hide,
+        tool by tool), computers (with Evokai Desktop; ``current``: whether each has the rules of
+        now, None when it does not say).
     """
     computers = await svc.store.desktops.of(a.gateway.id)
+
+    settings = a.gateway.gateway or {}
+
+    def hides(person: GatewayPerson, tool: str) -> dict[str, Any]:
+        said = rules.shown(rules.policy(svc.guard, a.gateway, person, tool))
+        return {**said, "blocked": rules.blocked(settings, person, tool)}
 
     def of(k: m.ApiKey) -> list[dict[str, Any]]:
         mine = computers.get(k.id) if k.revoked_at is None else None
         if not mine:
             return []
-        person = GatewayPerson(k.application_id, k.id, k.label, k.email, k.rules)
+        person = GatewayPerson.of(k)
         now = desktops.rules_for(svc, a.gateway, person)["revision"]
         # A version that does not say which rules it has: unknown, not late.
         return [
@@ -475,13 +481,8 @@ async def list_people(svc: Svc, a: Gw) -> dict[str, Any]:
                 "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
                 "revoked": k.revoked_at is not None,
                 "rules": rules.of_person(k.rules).stored(),
-                "hides": {
-                    tool: {
-                        **rules.shown(rules.policy(svc.guard, a.gateway, k, tool)),
-                        "blocked": rules.blocked(a.gateway.gateway or {}, k, tool),
-                    }
-                    for tool in TOOLS
-                },
+                "profiles": [p.name for p in profiles.mine(settings, GatewayPerson.of(k))],
+                "hides": {tool: hides(GatewayPerson.of(k), tool) for tool in TOOLS},
                 "computers": of(k),
             }
             for k in await _people(svc, a.gateway.id)
