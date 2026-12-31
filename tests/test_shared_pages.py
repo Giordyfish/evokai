@@ -479,7 +479,7 @@ async def test_a_visitors_data_is_exported_and_erased_and_their_cookie_ends(env:
         r = await env.client.post("/agent/v1/privacy/erase", json=body, headers=_admin(env))
         assert r.status_code == 200, r.text
         r = await env.client.post("/agent/v1/privacy/export", json=body, headers=_admin(env))
-        assert "42" not in r.text and "Noted." not in r.text
+        assert "My order" not in r.text and "Noted." not in r.text
         assert (await _say(browser, mine["token"])).status_code == 401
         # The browser is a new visitor: nothing more is kept under the erased one.
         again = await _token(browser, page, conversationId=mine["conversationId"])
