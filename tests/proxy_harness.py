@@ -40,6 +40,7 @@ UPSTREAM_HOSTS = (
     "claude.com",
     "platform.claude.com",
     "chatgpt.com",
+    "ws.chatgpt.com",
     "api.openai.com",
     "api.githubcopilot.com",
     "api.business.githubcopilot.com",
@@ -164,6 +165,8 @@ class FakeUpstream:
     """Builds the events of a Codex WebSocket answer from the message (default: the fixture)."""
     answers: dict[str, Any] = field(default_factory=dict)
     """Path to a function that builds its answer (a ``Response``) from the request's body."""
+    chatgpt_socket: Any = None
+    """Answers a command on ChatGPT's WebSocket: the messages the server sends back."""
     refused_auth: set[str] = field(default_factory=set)
     """``Authorization`` values the catch-all route answers with 401 (a forged login)."""
 
@@ -256,6 +259,15 @@ class FakeUpstream:
                     self.frames.append(text)
                     await ws.send_text(text)
 
+        async def chatgpt_socket(ws: WebSocket) -> None:
+            await ws.accept()
+            with contextlib.suppress(Exception):
+                while True:
+                    text = await ws.receive_text()
+                    self.frames.append(text)
+                    for message in self.chatgpt_socket(json.loads(text)):
+                        await ws.send_text(json.dumps(message))
+
         async def codex_socket(ws: WebSocket) -> None:
             # Codex's Responses WebSocket: a warm-up gets an empty answer, a request the events.
             await ws.accept()
@@ -321,6 +333,7 @@ class FakeUpstream:
                 Route("/v1/code/sessions/{sid}/events", events, methods=["POST"]),
                 Route("/v1/code/sessions/{sid}/events/stream", stream, methods=["GET"]),
                 WebSocketRoute("/bridge", bridge),
+                WebSocketRoute("/p7/ws/user/{who}", chatgpt_socket),
                 WebSocketRoute("/m365Copilot/{path:path}", bridge),
                 Route("/{path:path}", other, methods=["GET", "POST", "PUT", "PATCH"]),
             ]

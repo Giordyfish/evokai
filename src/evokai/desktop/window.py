@@ -5,7 +5,7 @@ purpose or because the window died, stops the service, which puts the tools back
 left behind and no tool points at nothing. Nothing here opens a port or needs a key.
 
 To the service: ``{"do": "link" | "pause" | "resume" | "used" | "stop", "minutes": 15}``,
-``{"do": "decide", "id": ..., "answer": "send" | "hide" | "stop", "always": false}`` and
+``{"do": "decide", "id": ..., "answer": "send" | "hide" | "stop" | "closed", "always": false}`` and
 ``{"program": {...}}`` (what the window knows: start with the computer, updates). From the
 service: ``ready``, ``state`` (after every change), ``policy`` (what the company decided), ``link``,
 ``used`` (how long ago a tool was), ``ask`` (what the person chose on the Program page), ``confirm``

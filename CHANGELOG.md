@@ -10,6 +10,22 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Added
 
+- **Evokai can also ask before it hides something.** On the *Protection* page, *When Evokai asks you* has three choices: never,
+  when it stops a message (as until now, and the default), or also before a message of yours goes with something hidden. Then
+  the window shows what: hide and send, send as it is, or cancel, with a box not to be asked again about that data. It asks
+  once per message and only about what you write, in the tools where Evokai can tell you from an agent (Claude Code with
+  its mark, Codex, the chats); without an answer the data goes hidden. See
+  [When a control stops a message](docs/desktop.md#when-a-control-stops-a-message).
+- **Writing in a tool you blocked** opens the same window: let it work again, or leave it blocked. It is not asked again
+  while the tool keeps trying, and never on a computer that joined a company.
+- **Block the AI services you do not use.** Evokai now knows almost 300 of them, the Chinese ones included, each with what it
+  is for, the company behind it and the country it is based in. Block all the others at once, a part of the world, a kind
+  (chats, images, companions, coding and so on) or one by one, with exceptions; services added to the list later follow
+  the choice. What Evokai reads for a provider in use is never blocked, and neither is what programs are built on unless
+  you ask. What a company blocks on its people's computers stays blocked in a pause and with their chats protected. In the
+  company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
+  certificate and a company can choose for its people's computers. See
+  [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
 - **Is the answer supported by its sources?** After an answer made from the knowledge bases, a model compares each sentence
   with what was really read and finds the ones nothing supports; figures, dates and negations are compared without a model.
   `monitor` records it for the console, `show` also marks the sentences in the chat, and says so when an answer could not be
@@ -35,8 +51,41 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   otherwise. See [Test and production](docs/environments.md).
 - The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
+### Changed
+
+- The page now says when the window opens and when it does not, and the window speaks the language chosen in Evokai's pages.
+- **The Evokai mark is one line.** It opens the answer with what was hidden, reported or sent, instead of a list. In Claude Code the
+  message is coloured in its place, the line beneath says what the AI read, the values in the answer are underlined, and a
+  message that was stopped says so. Claude and ChatGPT show 🔒 before each value in your message when you open the conversation
+  again. On your own computer it is written in the language chosen in the console, not in the system's.
+- **The AI knows who put the placeholders there.** With values hidden, a coding tool's request says that Evokai replaced them, so
+  the model does not take a placeholder for something the person wrote. See
+  [Masking instead of refusing](docs/gateway.md#masking-instead-of-refusing).
+
 ### Fixed
 
+- **Personal data: far fewer ordinary words taken for data.** The local model of the `strong` level must be at least 70% sure;
+  version numbers are no longer names or sensitive facts, nor two capitals names; the end of a date or a time and the number
+  of a run or a process are no longer phones, at every level; a birth date needs a digit; the address of a
+  site is not a home, the path of a file is not a sensitive fact, and `127.0.0.1` is no device; an ordinary word after `password:` is not looked for in the
+  rest of a coding conversation. On 170 invented texts the false alarms of `strong` go from 31 to 14 and it finds 217 values of
+  276 instead of 219.
+- A number written like an IBAN whose check is wrong is always hidden from the `light` level on, as a bank account: until now only
+  when the word «IBAN» was near it, or when the local model noticed.
+- Evokai Desktop did not start again after the system's language changed.
+- A message edited in Claude or ChatGPT keeps what you added on the mark's line, and loses the mark wherever it is.
+- The mark in the answer of a subagent no longer reaches the model.
+- **ChatGPT's answers show the Evokai mark, and the hidden values, in every way the site is known to send them**: over its
+  WebSocket, in an answer taken up again, in a message replaced or cut and rewritten, and on the page of visitors without an
+  account. A mark that could not be shown is kept for the next answer, and the log names the shape that was not understood,
+  never its text. Built from the site's public code and a recording without an account, not with a real account. See
+  [Chats and editors](docs/desktop.md#chats-and-editors).
+- **Evokai Desktop says when Claude Desktop does not come through it**: an administrator's proxy setting
+  (`egressProxyPacUrl`, `egressProxyUrl`) makes the app ignore the computer's proxy, and *Protection* called it protected
+  all the same. It now says what to do, on Linux, macOS and Windows, and does not count the app.
+- A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
+  (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
+  saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
 - **Evals and red team runs tested the version in use, not the one they named.** A comparison ran both sides on the version
   people get, and the red team gate scored that one instead of the version waiting to be published. Each now answers with its
   own instructions, skills and model. Run again the comparisons you rely on, and the red team of versions the gate let

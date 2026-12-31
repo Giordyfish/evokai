@@ -1,4 +1,4 @@
-"""The site list: hosts outside the catalogue that the PAC sends to the proxy, blocked or passed.
+"""The site list: hosts the PAC sends to the proxy, blocked or passed unread.
 
 An administrator lists sites in the console (the ``sites`` of the ``proxy`` console setting) or in
 ``EVOKAI_PROXY_SITES``, each with an action:
@@ -8,6 +8,10 @@ An administrator lists sites in the console (the ``sites`` of the ``proxy`` cons
 - ``pass``: the PAC sends the host to the proxy (HTTPS only), which tunnels it without opening TLS,
   as the catalogue's static assets. Only the attempt is counted (the site, the day) and logged
   (the host and the PC's address, at most once every few minutes); never content.
+
+A provider of the catalogue (``evokai.gateway.proxy.catalogue``) that no gateway enables can be
+blocked like any other site. While a gateway enables it, it is read instead, and the block waits:
+it holds again as soon as the provider is turned off. No host of the catalogue can be passed.
 
 Neither action opens TLS, so the CA's Name Constraints (``evokai.gateway.proxy.ca``) do not change.
 Reading a new site's content would need an adapter and a new CA: out of scope here.
@@ -102,7 +106,7 @@ class Site:
     @property
     def entry(self) -> str:
         """The site as written in the list (``name`` or ``*.name``)."""
-        return ("*." if self.host.wildcard else "") + self.host.name
+        return self.host.entry
 
     def as_dict(self) -> dict[str, str]:
         """The site as stored.
@@ -177,21 +181,26 @@ def normalise(raw: str) -> Host:
     return Host(name, wildcard=wildcard)
 
 
-def _catalogue() -> list[Host]:
-    hosts = [h for group in catalogue.INTERCEPTED.values() for h in group]
-    return [*hosts, *catalogue.TUNNELLED, Host(catalogue.CHECK_HOST)]
+TAKEN = "it covers an AI host the proxy already serves (the catalogue)."
+CHECK = (Host(catalogue.CHECK_HOST),)
 
 
-def in_catalogue(host: Host) -> bool:
-    """Whether a site would cover a host of the catalogue (read, tunnelled, or the check host).
+def in_catalogue(host: Host, providers: Iterable[str] = tuple(catalogue.INTERCEPTED)) -> bool:
+    """Whether a site would cover a host of these providers, a tunnelled one or the check host.
 
-    An exact site is in the catalogue when a catalogue entry matches it; ``*.name`` is when it
-    matches a catalogue entry, or when ``name`` is itself under a catalogue wildcard.
+    An exact site does when an entry of the catalogue matches it; ``*.name`` does when it matches
+    an entry, or when ``name`` is itself under a wildcard of the catalogue.
 
     Returns:
         True when it would.
     """
-    for c in _catalogue():
+    providers = tuple(providers)
+    assets = catalogue.TUNNELLED if catalogue.ANTHROPIC in providers else ()
+    return _covers(host, (*catalogue.intercepted(providers), *assets, *CHECK))
+
+
+def _covers(host: Host, entries: Iterable[Host]) -> bool:
+    for c in entries:
         if not host.wildcard:
             if c.matches(host.name):
                 return True
@@ -203,13 +212,17 @@ def in_catalogue(host: Host) -> bool:
     return False
 
 
-def parse(items: Any, *, strict: bool) -> list[Site]:
+def parse(
+    items: Any, *, strict: bool, served: Iterable[str] = (), kept: Iterable[str] = ()
+) -> list[Site]:
     """The site list from a stored or sent value.
 
     Args:
         items: ``[{"host": ..., "action": "block"|"pass"}]``.
         strict: Raise on the first bad entry (the console's save); otherwise skip it with a
             warning (the environment and a stored value: the proxy never stops on them).
+        served: When strict, the providers read now: blocking them here would do nothing.
+        kept: Entries saved before, which stay whatever is read now.
 
     Returns:
         The sites, in the given order.
@@ -233,9 +246,18 @@ def parse(items: Any, *, strict: bool) -> list[Site]:
         items = items[:MAX_SITES]
     out: list[Site] = []
     seen: set[tuple[str, bool]] = set()
+    served, kept = tuple(served), set(kept)
     for item in items:
         try:
-            out.append(_site(item, seen))
+            site = _site(item, seen)
+            if (
+                strict
+                and site.action == BLOCK
+                and site.entry not in kept
+                and in_catalogue(site.host, served)
+            ):
+                raise SiteError("proxy_site_catalogue", f"{site.entry}: {TAKEN}")
+            out.append(site)
         except SiteError as e:
             if strict:
                 raise
@@ -252,11 +274,8 @@ def _site(item: Any, seen: set[tuple[str, bool]]) -> Site:
     entry = ("*." if host.wildcard else "") + host.name
     if action not in ACTIONS:
         raise SiteError("proxy_site_action", f"{entry}: the action is block or pass.")
-    if in_catalogue(host):
-        raise SiteError(
-            "proxy_site_catalogue",
-            f"{entry}: it covers an AI host the proxy already serves (the catalogue).",
-        )
+    if in_catalogue(host) if action == PASS else _covers(host, CHECK):
+        raise SiteError("proxy_site_catalogue", f"{entry}: {TAKEN}")
     key = (host.name, host.wildcard)
     if key in seen:
         raise SiteError("proxy_site_duplicate", f"{entry}: listed twice.")

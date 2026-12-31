@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from evokai.gateway import commands
-from evokai.guard import credentials, injection, source
+from evokai.guard import credentials, injection, pii, source
 
 WORD = "pass" + "word"
 
@@ -85,3 +85,12 @@ def test_long_texts_are_read_in_a_time_that_grows_with_them() -> None:
 def test_a_header_after_blank_lines_is_hidden_and_the_lines_stay() -> None:
     text = "GET /\n\n  Cookie: a=b\nHost: x"
     assert credentials.hide(text, mark="#") == "GET /\n\n  Cookie: #\nHost: x"
+
+
+@pytest.mark.parametrize("end", ["a", "_x", "_invoice.pdf", " !", ""])
+@pytest.mark.parametrize(
+    "body", ["1" * 60, "1" * 40_000, "A1 " * 13_000, "A" * 40_000, "1 " * 20_000]
+)
+def test_a_number_like_an_iban_is_judged_at_once(body: str, end: str) -> None:
+    text = "IT12" + body + end
+    assert seconds(lambda: [pii.iban_like(m[1]) for m in pii.IBAN_SHAPE.finditer(text)]) < 0.5

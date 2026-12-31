@@ -31,7 +31,7 @@ from itertools import pairwise
 from typing import Protocol
 
 from evokai.guard import source
-from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
+from evokai.guard.pii import EXTRA_LABELS, IBAN_SHAPE, PII_TYPES, Span, iban_like
 from evokai.guard.written import (
     DEPTH,
     Reading,
@@ -119,10 +119,11 @@ def _digits(least: int) -> Callable[[str], bool]:
 
 def _ip_ok(value: str) -> bool:
     try:
-        ipaddress.ip_address(value)
+        address = ipaddress.ip_address(value)
     except ValueError:
         return False
-    return True
+    # «This computer» and «any address» are the same everywhere: they name nobody.
+    return not (address.is_loopback or address.is_unspecified)
 
 
 def _coords_ok(value: str) -> bool:
@@ -275,6 +276,7 @@ RULES: tuple[Rule, ...] = (
         None,
     ),
     ("bank_account", _cue(r"\biban\b", r"[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b"), _digits(8)),
+    ("bank_account", IBAN_SHAPE, iban_like),
     ("card_detail", _cue(r"\bcv[vc]2?\b|security code", r"\d{3,4}\b"), None),
     (
         "card_detail",
@@ -721,6 +723,8 @@ def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -
         end -= 1
     if text[start:end].casefold() in _EMPTY:
         return []
+    if kind == "birth_date" and not any(c.isdigit() for c in text[start:end]):
+        return []  # the name of a type or of a column
     return [view.span(start, end, kind)]
 
 
@@ -1047,6 +1051,27 @@ _HANDLE = re.compile(
 """What programs call things: a name of a variable, a random id in small letters, a UUID."""
 
 
+_QUOTED = "`.,:;()\"'"
+"""What is around a word in a sentence and is not part of it."""
+_PATH = re.compile(r"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s]*[\\/][^\s]*")
+"""The path of a file or a folder: not a name, and not a fact about somebody."""
+_SITE = re.compile(r"(?:https?|wss?)://[^\s?%+]+", re.I)
+"""The address of a site or of a program, with nothing searched in it: not where somebody lives."""
+_LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
+
+
+def _telling_word(kind: str, value: str) -> bool:
+    """Whether a value the local model read as a name or a sensitive fact can be one.
+
+    Returns:
+        False for a version number or a size («0.24.0»), and for two capitals as a name («PR»).
+    """
+    if kind == "person_name":
+        return bool(_LETTERS.search(value))
+    letters = any(c.isalpha() for c in value)
+    return kind != "sensitive" or (letters and len(value.strip()) > 2)
+
+
 def _ordinary(value: str) -> bool:
     """Whether a value is one short lower-case word.
 
@@ -1195,7 +1220,7 @@ class Extras:
             self._learn(s)
 
     def _learn(self, s: Span) -> None:
-        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value)):
+        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value.strip(_QUOTED))):
             return
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them
@@ -1213,11 +1238,15 @@ class Extras:
         """
         for a, b, kind in hits:
             s = part.span(a, b, kind)
-            if kind not in self.wanted or (
-                kind == "address" and not any(c.isalpha() for c in s.value)
+            if kind not in self.wanted:
+                continue
+            if kind == "address" and (
+                not any(c.isalpha() for c in s.value) or _SITE.fullmatch(s.value.strip())
             ):
                 continue
-            if source.is_word(s.value):
+            if kind in ("sensitive", "person_name") and _PATH.fullmatch(s.value.strip()):
+                continue
+            if source.is_word(s.value) or not _telling_word(kind, s.value):
                 continue
             if self.code and kind == "customer_code" and _HANDLE.fullmatch(s.value):
                 continue  # the id of a task, a commit, a session

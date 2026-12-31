@@ -166,7 +166,7 @@ async def test_a_value_let_through_is_not_hidden_any_more(gate: Gate) -> None:
     await people_decide(gate, "pii.model")
     svc = gate.env.svc
     r = await gate.send(message(f"write to {EMAIL}"))
-    token = "[" + read_anthropic(r.content)[0].split("`")[1] + "]"
+    token = read_anthropic(r.content)[0].split("`")[1]
     assert token.encode() in gate.up.bodies[0]
     await svc.gateway.choices.add(gate.key_id, [token], "send", always=True)
     await gate.send(message(f"write to {EMAIL} and {OTHER}"))
@@ -302,6 +302,56 @@ async def test_the_model_never_reads_the_mark(gate: Gate) -> None:
     sent = json.loads(gate.up.bodies[-1])
     assert "🪄" not in json.dumps(sent, ensure_ascii=False)
     assert sent["messages"][1]["content"]
+
+
+async def test_the_mark_of_another_answer_never_reaches_the_model(gate: Gate) -> None:
+    await gate.policy({"modes": {"pii.model": "monitor"}})
+    said = read_anthropic((await gate.send(message(f"write to {EMAIL}"))).content)[0]
+    for content in (said, [{"type": "text", "text": said}]):
+        more = message("go on")
+        use = {"type": "tool_use", "id": "t1", "name": "Task", "input": {}}
+        result = {"type": "tool_result", "tool_use_id": "t1", "content": content}
+        more["messages"] = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [use]},
+            {"role": "user", "content": [result]},
+        ]
+        assert (await gate.send(more)).status_code == 200
+        sent = json.loads(gate.up.bodies[-1])["messages"][-1]["content"][0]
+        assert sent["tool_use_id"] == "t1" and sent["content"]
+        assert "🪄" not in json.dumps(sent, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("reply", [Reply("send"), Reply("hide"), Reply("stop")])
+async def test_how_a_stopped_message_ended_is_remembered(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch, reply: Reply
+) -> None:
+    await gate.policy(REFUSE)
+    await people_decide(gate, "input.secrets")
+    person(gate, reply)
+    do = reply.do
+    said = f"the key is {SECRET}"
+
+    async def ask(shown: bool) -> dict[str, Any]:
+        r = await gate.env.client.post(
+            "/agent/gw/marks", json={"text": said, "shown": shown}, headers=gate.headers()
+        )
+        return r.json()
+
+    assert (await ask(True))["wait"]
+    assert (await ask(False))["wait"]  # still in the queue: nobody decided
+    r = await gate.send(message(said))
+    assert r.status_code == (451 if do == "stop" else 200)
+    how = {"send": "sent", "hide": "hid" + "den", "stop": "stopped"}[do]
+    # Hours later the choice no longer holds, but what happened has not changed.
+    later = force.time.time() + force.ONCE_SECONDS + 1
+    monkeypatch.setattr(force.time, "time", lambda: later)
+    ended = await ask(False)
+    assert "wait" not in ended
+    if do == "stop":
+        assert ended["line"].startswith("message not sent")
+    else:
+        assert [i["how"] for i in ended["items"]] == [how]
 
 
 async def test_a_json_answer_has_no_mark(gate: Gate) -> None:

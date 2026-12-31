@@ -97,13 +97,25 @@ def proof(key: str, asked: str, port: int) -> str:
     return hmac.new(key.encode(), f"evokai-desktop:{port}:{asked}".encode(), "sha256").hexdigest()
 
 
-@cache
+_chosen: list[str] = []
+
+
+def speak(chosen: str) -> None:
+    """Take the language the person chose in the console (``auto``: their computer's)."""
+    _chosen[:] = [chosen] if chosen in ("en", "it") else []
+
+
 def language() -> str:
-    """The language of the person's computer, for what Evokai writes in their tools.
+    """The language of what Evokai writes in the person's tools and windows.
 
     Returns:
-        ``it`` or ``en``.
+        ``it`` or ``en``: the one chosen in the console, else the computer's.
     """
+    return _chosen[0] if _chosen else _computers()
+
+
+@cache
+def _computers() -> str:
     name = next((v for k in ("LC_ALL", "LC_MESSAGES", "LANG") if (v := os.environ.get(k))), "")
     if not name:
         with contextlib.suppress(ValueError):

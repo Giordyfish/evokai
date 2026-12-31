@@ -1,4 +1,6 @@
-"""Evokai's own window asks the person about a message a control would stop.
+"""Evokai's own window asks the person about a message before it goes.
+
+A control would stop it, something in it would be hidden, or the person blocked the tool it is from.
 
 The message waits for the answer (``evokai.gateway.force``). One question is on the screen at a
 time; the tool's other requests about the same message wait for the same answer. The answer comes
@@ -12,14 +14,16 @@ import asyncio
 import secrets
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
+from evokai.desktop import profile
 from evokai.gateway import force, marks
 from evokai.gateway.force import Question, Reply
 from evokai.gateway.tools import NAMES
 
 SECONDS = force.WAIT_SECONDS
-"""How long a message waits. Then it stays stopped, as if nobody had been asked."""
+"""How long a message waits. Then it is as if nobody had been asked (``Question.otherwise``)."""
 AGAIN_SECONDS = 15
 """How long a "no" also answers the tool's other tries to send the same message."""
 ASIDE_SECONDS = 5
@@ -28,8 +32,10 @@ LEAST_SECONDS = 8
 """A question is not put on the screen for less than this."""
 MOST = 4
 """Values named in the window; the others are counted."""
-STOP = Reply("stop")
-NOT_ASKED = Reply("stop")
+CLOSED = "closed"
+"""What the window says when the person closes it: no answer."""
+UNANSWERED = Reply("stop", given=False)
+NOT_ASKED = Reply("stop", given=False, seen=False)
 """The time ran out before the question was on the screen: nobody has said no."""
 
 
@@ -37,9 +43,11 @@ def shown(question: Question) -> dict[str, Any]:
     """What the window says of a question: a secret by its ends only.
 
     Returns:
-        control, tool, items (type and text), more, detail, canHide, lasting.
+        language (the one of Evokai's pages), control, tool, items (type and text), more, detail,
+        canHide, lasting, otherwise (what happens without an answer).
     """
     return {
+        "language": profile.language(),
         "control": question.control,
         "tool": NAMES.get(question.tool, question.tool),
         "items": [
@@ -50,6 +58,7 @@ def shown(question: Question) -> dict[str, Any]:
         "detail": question.detail[:80],
         "canHide": question.can_hide,
         "lasting": question.lasting,
+        "otherwise": question.otherwise,
     }
 
 
@@ -68,33 +77,38 @@ class Asking:
         self.seconds: float = SECONDS
         self._turn = asyncio.Lock()
         self._same: dict[tuple[str, ...], asyncio.Task[Reply]] = {}
-        self._refused: dict[tuple[str, ...], float] = {}
+        self._refused: dict[tuple[str, ...], tuple[float, Reply]] = {}
         self._open: tuple[str, asyncio.Future[Reply]] | None = None
 
     async def ask(self, question: Question) -> Reply:
         """Ask the person, or give the answer they have just given.
 
         Returns:
-            It; ``stop`` when there is no window, or nobody answered in time.
+            It; ``question.otherwise``, not ``given``, when there is no window, or nobody answered
+            in time.
         """
+        nobody = Reply(question.otherwise, given=False)
         if not self.there():
-            return STOP
+            return replace(nobody, seen=False)
         key = (question.control, *sorted(question.names))
         now = time.monotonic()
-        self._refused = {k: at for k, at in self._refused.items() if at > now}
+        self._refused = {k: no for k, no in self._refused.items() if no[0] > now}
         same = (*key, question.message)
-        if key in self._refused or same in self._refused:
-            return STOP
+        if no := self._refused.get(same) or self._refused.get(key):
+            return no[1]
         task = self._same.get(key)
         if task is None:
             task = self._same[key] = asyncio.create_task(self._on_screen(question))
             task.add_done_callback(lambda _: self._same.pop(key, None))
         reply = await asyncio.shield(task)
         if reply is NOT_ASKED:
-            return STOP
+            return replace(nobody, seen=False)
+        if reply is UNANSWERED:
+            reply = nobody
         if reply.do == "stop":
             now = time.monotonic()
-            self._refused |= {key: now + ASIDE_SECONDS, same: now + AGAIN_SECONDS}
+            no = replace(reply, seen=False)  # for the requests it answers without a window
+            self._refused |= {key: (now + ASIDE_SECONDS, no), same: (now + AGAIN_SECONDS, no)}
         return reply
 
     async def _on_screen(self, question: Question) -> Reply:
@@ -120,12 +134,14 @@ class Asking:
                     self._open = None
                     self.say("decided", id=number)
         except TimeoutError:
-            return STOP if seen else NOT_ASKED
+            return UNANSWERED if seen else NOT_ASKED
 
     def answer(self, message: dict[str, Any]) -> None:
         """Take what the window says the person chose (on the service's loop)."""
         do = message.get("answer")
         if self._open is None or message.get("id") != self._open[0] or self._open[1].done():
             return
-        if do in ("send", "hide", "stop"):
+        if do == CLOSED:
+            self._open[1].set_result(UNANSWERED)
+        elif do in ("send", "hide", "stop"):
             self._open[1].set_result(Reply(do, always=message.get("always") is True))
