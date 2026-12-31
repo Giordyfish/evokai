@@ -127,3 +127,121 @@ def test_what_cannot_be_read_or_changed_is_said() -> None:
         documents.rewrite("a.pdf", out.getvalue(), hide)
     with pytest.raises(Unreadable, match="letters"):
         pdf.rewrite(_made(_letter), lambda ts: [t.replace(MAIL, "\u0414\u0430") for t in ts])
+
+
+def _form(page: canvas.Canvas) -> None:
+    page.drawString(72, 750, "Form")
+    form = page.acroForm
+    form.textfield(name="mail", value=MAIL, x=72, y=600, width=300, height=20)
+    form.choice(name="who", value="x", options=["x", MAIL], x=72, y=500, width=300, height=20)
+
+
+def _noted(*, contents: bool, flags: int = 4) -> bytes:
+    """A stamp, whose words are in its drawing."""
+    writer = pypdf.PdfWriter()
+    page = writer.add_blank_page(400, 400)
+    g = pypdf.generic
+    name = g.NameObject
+
+    def numbers(*of: int) -> pypdf.generic.ArrayObject:
+        return g.ArrayObject([g.NumberObject(x) for x in of])
+
+    look = g.DecodedStreamObject()
+    look.set_data(b"BT /Helv 12 Tf 5 5 Td (" + MAIL.encode() + b") Tj ET")
+    font = {"/Type": "/Font", "/Subtype": "/Type1", "/BaseFont": "/Helvetica"}
+    fonts = g.DictionaryObject({
+        name("/Helv"): g.DictionaryObject({name(k): name(v) for k, v in font.items()})
+    })
+    look[name("/Subtype")] = name("/Form")
+    look[name("/BBox")] = numbers(0, 0, 300, 30)
+    look[name("/Resources")] = g.DictionaryObject({name("/Font"): fonts})
+    note = g.DictionaryObject({
+        name("/Subtype"): name("/Stamp"),
+        name("/Rect"): numbers(50, 50, 350, 80),
+        name("/F"): g.NumberObject(flags),
+        name("/AP"): g.DictionaryObject({name("/N"): writer._add_object(look)}),
+    })
+    if contents:
+        note[name("/Contents")] = g.TextStringObject(MAIL)
+    page[name("/Annots")] = g.ArrayObject([writer._add_object(note)])
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _known() -> bytes:
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(200, 200)
+    writer.add_metadata({"/Company": MAIL, "/Manager": MAIL})
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _changed_since() -> bytes:
+    """A PDF a program added a change to: what it said before is still in the file."""
+    first = _made(lambda page: page.drawString(72, 750, f"mail {MAIL}"))
+    writer = pypdf.PdfWriter(io.BytesIO(first), incremental=True)
+    now = pypdf.generic.DecodedStreamObject()
+    now.set_data(b"BT /F1 12 Tf 72 700 Td (removed) Tj ET")
+    page = writer.pages[0]
+    page[pypdf.generic.NameObject("/Contents")] = writer._add_object(now)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [_made(_form), _noted(contents=True), _noted(contents=False), _known(), _changed_since()],
+    ids=["form", "note", "stamp", "properties", "older"],
+)
+def test_what_is_drawn_or_said_beside_the_pages_is_hidden_too(data: bytes) -> None:
+    done = documents.rewrite("a.pdf", data, hide, {TOKEN: MAIL})
+    assert any(MAIL in t for t in done.texts)
+    assert not done.unread
+    assert MAIL.encode() not in _all(done.data)
+    assert not any(MAIL in t for t in pdf.rewrite(done.data, list).texts)
+
+
+def test_words_nobody_can_read_are_said() -> None:
+    def outlines(page: canvas.Canvas) -> None:
+        path = page.beginPath()
+        path.moveTo(10, 10)
+        for i in range(600):
+            path.lineTo(i, i % 50)
+        page.drawPath(path, fill=1)
+
+    assert pdf.rewrite(_made(outlines), list).unread == {"page": 1}
+    assert pdf.rewrite(_noted(contents=False, flags=2), list).unread == {"page": 1}
+    # Letters drawn by their number, with nothing that says which they are.
+    writer = pypdf.PdfWriter(clone_from=io.BytesIO(_made(_letter)))
+    g = pypdf.generic
+    name = g.NameObject
+    below = g.DictionaryObject({
+        name("/Type"): name("/Font"),
+        name("/Subtype"): name("/CIDFontType2"),
+        name("/BaseFont"): name("/Odd"),
+        name("/CIDSystemInfo"): g.DictionaryObject({
+            name("/Registry"): g.TextStringObject("Adobe"),
+            name("/Ordering"): g.TextStringObject("Identity"),
+            name("/Supplement"): g.NumberObject(0),
+        }),
+    })
+    font = g.DictionaryObject({
+        name("/Type"): name("/Font"),
+        name("/Subtype"): name("/Type0"),
+        name("/BaseFont"): name("/Odd"),
+        name("/Encoding"): name("/Identity-H"),
+        name("/DescendantFonts"): g.ArrayObject([below]),
+    })
+    page = writer.pages[1]
+    page[name("/Resources")] = g.DictionaryObject({
+        name("/Font"): g.DictionaryObject({name("/Odd"): font})
+    })
+    text = g.DecodedStreamObject()
+    text.set_data(b"BT /Odd 12 Tf 72 700 Td <003A0055004C0057004800030057> Tj ET")
+    page[name("/Contents")] = writer._add_object(text)
+    out = io.BytesIO()
+    writer.write(out)
+    assert pdf.rewrite(out.getvalue(), list).unread == {"page": 1}

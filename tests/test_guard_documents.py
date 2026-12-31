@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
 from pptx import Presentation
 
-from evokai.guard import documents
+from evokai.guard import documents, texts
 from evokai.guard.texts import Unreadable, spread
 
 MAIL = "ada" + "@" + "acme-widgets.com"
@@ -286,3 +286,30 @@ def test_a_name_left_where_nobody_reads_is_not_passed_for_done() -> None:
     assert documents.rewrite("a.xlsx", named("none"), list).texts == [token, f"Ask {token}"]
     with pytest.raises(Unreadable):
         named("for Ada Rossi")
+
+
+def test_a_long_list_of_people_takes_a_moment() -> None:
+    people = [f"user{i}" + "@" + f"site{i % 97}.com" for i in range(12_000)]
+    names = {f"[EMAIL_{i:08x}]": p for i, p in enumerate(people)}
+    back = {p: n for n, p in names.items()}
+    rows = "".join(f"<c><v>{p}</v></c>" for p in people)
+    begun = time.monotonic()
+    done = documents.rewrite(
+        "a.xlsx", _zip({"xl/a.xml": f"<s>{rows}</s>"}), lambda ts: [back[t] for t in ts], names
+    )
+    assert time.monotonic() - begun < 8
+    assert len(done.texts) == len(people)
+
+
+def test_a_file_made_of_attributes_is_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(documents, "MAX_SAID", 50)
+    said = "<a>" + "".join(f'<b title="word {i}"/>' for i in range(60)) + "</a>"
+    with pytest.raises(Unreadable, match="size"):
+        documents.rewrite("a.docx", _zip({"word/document.xml": said}), list)
+
+
+def test_many_words_are_counted_and_found_as_few_are() -> None:
+    words = [f"word{i}" for i in range(80)]
+    text = "word1 word12, word79; aword3 word5a"
+    assert texts.counts(text, words) == {w: text.count(w) for w in words if w in text}
+    assert texts.whole_in(text, ["word12"]) and not texts.whole_in(text, ["word3", "word5"])

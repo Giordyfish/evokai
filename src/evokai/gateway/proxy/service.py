@@ -286,6 +286,9 @@ class ProxyService:
         self.frames = frames if frames is not None else ws
         self.book = IdentityBook(svc.db, by_address=s.proxy_address_identity == "on")
         self.max_body = int(s.proxy_max_body_mb) * 1024 * 1024
+        self.longest = 0
+        """The longest body that passes at all, when it is not a few times ``max_body``: on a
+        person's own computer a long film goes, unread, when they said so."""
         self.locale = s.proxy_locale
         self.contact = s.proxy_contact
         self.settings = Settings(

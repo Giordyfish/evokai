@@ -141,6 +141,10 @@ _CONVERSATIONS = {
 _CLAUDE_TALK = re.compile(r"^/api/organizations/[^/]+/chat_conversations/([^/]+)/completion$")
 _stopped: contextvars.ContextVar[bool] = contextvars.ContextVar("evokai_stopped", default=False)
 """Whether the message being decided was refused: its files may have gone with it."""
+_went: contextvars.ContextVar[Callable[[], None]] = contextvars.ContextVar(
+    "evokai_went", default=lambda: None
+)
+"""What to do once the message being decided has gone: remember what was said of its files."""
 _talk: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
     "evokai_talk", default=("", "")
 )
@@ -323,6 +327,7 @@ class OnePerson(ProxyService):
     def __init__(self, svc: Any, person: GatewayPerson, kept: Kept | None = None) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
+        self.longest = 16 * 1024**3
         self.home = asyncio.get_running_loop()
         self.person = person
         self.values = Values(kept)
@@ -592,7 +597,7 @@ class OnePerson(ProxyService):
                 files = [replace(files[0], data=uploads.padded(files[0].data, upload.size))]
             except ValueError:
                 log.warning("file_longer_than_said", extra={"adapter": adapter.name})
-                said = self.texts(None).get("unread_content", contact="")
+                said = self.texts(None).get("file_changed")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
         if upload.only:
             if all(new is old for new, old in zip(files, upload.files, strict=True)):
@@ -626,8 +631,14 @@ class OnePerson(ProxyService):
             self.repeated,
             # A message has the files of the ones before too.
             repeats=not upload.only and not chat_files.takes(req.method, req.path),
+            talk=_talk_of(req),
         )
         files = await checker.files(upload)
+        if files is not None:
+            if checker.repeats:
+                _went.set(checker.gone)  # the message may still be cancelled: see _decide
+            else:
+                checker.gone()
         if checker.events:
             self.gws._later(self.svc.guard.store_events(checker.events))
         if checker.values:
@@ -683,19 +694,22 @@ class OnePerson(ProxyService):
         said = self.announced.note(req, self.max_body)
         if said is not None:
             req = replace(req, body=said.body, _json=None, _parsed=False)
+        _went.set(lambda: None)
         told = await self._files(req, adapter)
         if isinstance(told, Decision):
             return told
         rest, back = told
         _stopped.set(False)
         decision = await self._message(rest, adapter)
+        if not isinstance(decision.verdict, Answer) and not _stopped.get():
+            _went.get()()
         if back is not None and not isinstance(decision.verdict, Answer):
             now = decision.verdict or Rewrite(rest.body)
             try:
                 body = await asyncio.to_thread(back, now.body, whole=not _stopped.get())
             except ValueError:
                 log.warning("file_out_of_place", extra={"adapter": adapter.name})
-                said = self.texts(None).get("unread_content", contact="")
+                said = self.texts(None).get("file_changed")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
             decision.verdict = replace(now, body=body)
         if said is not None and not isinstance(decision.verdict, Answer):
@@ -1023,6 +1037,27 @@ def _written(found: Inspection) -> str:
     except (KeyError, IndexError, TypeError):
         return found.text
     return "\n".join(p for p in parts if isinstance(p, str))
+
+
+_IN_PATH = re.compile(r"(?i)/(?:conversations?|chats?|c|threads?|sessions?)/([\w-]{8,})")
+
+
+def _talk_of(req: Request) -> str:
+    """The conversation a message with files is added to, wherever its site says it.
+
+    Returns:
+        Its id, or an empty text for a new one.
+    """
+    if (found := _IN_PATH.search(req.path)) is not None:
+        return found[1]
+    try:
+        body = req.json()
+    except (FormatUnknown, AttributeError):
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    keys = ("conversation_id", "conversationId", "chat_id", "chatId", "threadId", "thread_id")
+    return next((body[k] for k in keys if isinstance(body.get(k), str)), "")
 
 
 def _conversation_of(req: Request) -> str:

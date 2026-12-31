@@ -686,3 +686,148 @@ async def test_a_file_given_back_says_its_new_size(
     assert MAIL.encode() in got.content and len(got.content) != len(made)
     assert got.headers["x-served-file-size"] == str(len(got.content))
     assert got.headers["x-other-size"] == "7" and "content-md5" not in got.headers
+
+
+GROK_NEW = "https://grok.com/rest/app-chat/conversations/new"
+
+
+def _message(text: str, content: str | None = None) -> dict[str, Any]:
+    content = content or base64.b64encode(FILES["offer.md"]).decode()
+    return {"message": text, "files": [{"fileName": "offer.md", "content": content}]}
+
+
+async def test_a_yes_for_a_file_nobody_read_is_for_that_site_and_that_time(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, *[{"answer": "stop"}] * 3)
+    async with pc.app() as app:
+        assert (await SITES["claude"](app, "id.png", PNG)).status_code == 200
+        for site in ("chatgpt", "le_chat", "claude"):
+            assert (await SITES[site](app, "id.png", PNG)).status_code == 403
+    assert len(_asked(said)) == 4
+
+
+async def test_a_yes_for_a_file_that_cannot_change_is_not_kept(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(_word())) as old, zipfile.ZipFile(out, "w") as new:
+        for part in old.namelist():
+            body = old.read(part)
+            if part == "word/document.xml":
+                body = body.replace(b"<w:body>", b"<w:body><!-- " + MAIL.encode() + b" -->")
+            new.writestr(part, body)
+    answers = ("hide", "send", "hide", "stop")
+    said = _window(pc.desk, monkeypatch, *[{"answer": a} for a in answers])
+    async with pc.app() as app:
+        assert (await SITES["claude"](app, "x.docx", out.getvalue())).status_code == 200
+        assert (await SITES["le_chat"](app, "x.docx", out.getvalue())).status_code == 403
+    assert len(_asked(said)) == 4
+
+
+async def test_a_file_in_a_message_is_asked_about_in_each_new_chat(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"})
+    async with pc.app() as app:
+        assert (await app.post(GROK_NEW, json=_message("read it"))).status_code == 200
+        assert (await app.post(GROK_NEW, json=_message("another chat"))).status_code == 403
+    assert len(_asked(said)) == 2
+
+
+async def test_a_file_repeated_in_a_chat_is_asked_about_once_it_went(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await pc.desk.put("/decide", {"when": "hiding"})
+    talk = "https://grok.com/rest/app-chat/conversations/0f3a6c1e-77aa/responses"
+    answers = ("send", "stop", "send")
+    said = _window(pc.desk, monkeypatch, *[{"answer": a} for a in answers])
+    async with pc.app() as app:
+        # The file was allowed and its message cancelled: nothing went, and nothing is kept.
+        await app.post(talk, json=_message("write to carl" + "@" + "acme-widgets.com"))
+        for text in ("read it", "and now"):
+            assert (await app.post(talk, json=_message(text))).status_code == 200
+    assert [q["file"] for q in _asked(said)] == ["offer.md", "", "offer.md"]
+
+
+@pytest.mark.parametrize("answer", ["send", "hide"])
+async def test_a_file_written_without_the_usual_end_goes(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": answer})
+    text = f"Write to {MAIL} please"
+    text += "." * (len(text) % 3 == 0)
+    body = _message("read it", base64.b64encode(text.encode()).decode().rstrip("="))
+    async with pc.app() as app:
+        assert (await app.post(GROK_NEW, json=body)).status_code == 200
+    sent = json.loads(pc.up.seen[-1].body)["files"][0]["content"]
+    assert (MAIL in base64.b64decode(sent + "==").decode()) == (answer == "send")
+
+
+@pytest.mark.parametrize("end", ["", ".pl"])
+async def test_an_address_at_the_end_of_a_name_is_seen(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "hide"})
+    name = "notes " + (MAIL if not end else MAIL.replace(".com", end))
+    async with pc.app() as app:
+        await SITES["le_chat"](app, name, b"nothing here at all")
+    assert len(_asked(said)) == 1
+    assert b"acme-widgets" not in pc.up.seen[-1].body
+
+
+async def test_two_files_as_long_keep_their_own_size(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "hide"})
+    data = FILES["offer.pdf"]
+    async with pc.app() as app:
+        for name in ("offer.pdf", "clip.mp4"):
+            told = {"file_name": name, "file_size": len(data)}
+            await app.post("https://chatgpt.com/backend-api/files", json=told)
+        await app.put("https://files.oaiusercontent.com/file-1/raw?sig=x", content=data)
+    assert len(pc.up.seen[-1].body) == json.loads(pc.up.seen[0].body)["file_size"]
+    assert _asked(said)[0]["file"] == "offer.pdf"
+    assert MAIL not in _texts("offer.pdf", pc.up.seen[-1].body)
+
+
+async def test_a_very_long_file_goes_with_a_yes(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"})
+    chats = pc.desk.app.state.desktop.chats
+    long = chats.proxy.max_body * 4 + 1
+    assert str(chats.engine.master.options.body_size_limit) == f"{chats.proxy.longest}b"
+    assert chats.proxy.longest > long
+    monkeypatch.setattr(chats.proxy, "max_body", 4000)
+    async with pc.app() as app:
+        sent = await SITES["le_chat"](app, "talk.mp4", b"\x00" * 20_000)
+    assert sent.status_code == 200
+    assert len(_asked(said)) == 1
+
+
+def test_a_long_list_fits_in_what_the_site_was_told() -> None:
+    told = uploads.Announced()
+    head = [("content-type", "application/json")]
+    req = uploads.Request(
+        "POST",
+        "chatgpt.com",
+        "/backend-api/files",
+        head,
+        json.dumps({"file_name": "a.xlsx", "file_size": 600_000}).encode(),
+    )
+    assert told.note(req, 10**8) is not None
+    assert told.find(600_000, "xlsx") == ("a.xlsx", 600_000 + 60_000 + 200_000)
+
+
+def test_a_small_answer_that_opens_to_a_long_one_is_let_go(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "RETURNED", 1_000_000)
+    it = files.Returned({"[EMAIL_00000001]": MAIL}, "gzip")
+    out = it.feed(gzip.compress(b"a" * 5_000_000)) + it.finish()
+    assert out == b"a" * 5_000_000
+    assert it.held is None
+
+
+def test_only_an_answer_that_may_go_on_is_not_waited_for() -> None:
+    for kind, waits in (("application/octet-stream", True), ("application/connect+proto", False)):
+        it = files.Returned({}, "")
+        it.expects("", kind)
+        assert it.may_wait == waits

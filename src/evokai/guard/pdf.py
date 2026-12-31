@@ -31,27 +31,35 @@ from pypdf.generic import (
     ByteStringObject,
     DictionaryObject,
     IndirectObject,
-    NameObject,
     StreamObject,
     TextStringObject,
 )
 
 from evokai.guard import pdf_forms
-from evokai.guard.texts import Document, Unreadable, Values, operations, removed, spread
+from evokai.guard.texts import Document, Unreadable, Values, counts, operations, removed, spread
 
 MAX_PAGES = 2000
+_DAMAGED = (PyPdfError, KeyError, ValueError, TypeError, AttributeError, RecursionError)
 _ONE = threading.Lock()
 """PDFium works on one document at a time: two threads in it end the program."""
 _WORDS = frozenset(
     "/Author /Title /Subject /Keywords /Contents /RC /V /DV /TU /URI /Alt /ActualText /E /T /F /UF "
-    "/Desc /Name /Reason /Location /ContactInfo".split()
+    "/Desc /Name /Reason /Location /ContactInfo /Opt".split()
 )
 """Where a PDF keeps words outside its pages."""
+_NOT_FACTS = frozenset({"/CreationDate", "/ModDate", "/Trapped"})
+"""What a file says of itself in no words."""
 _FIXED, _SERIF, _ITALIC = 1, 2, 64
 _BOLD = 600
 _THIN = 0.75
 _ALONE = 0.5
 """A picture this large, in parts of the page, is the page itself: a scan."""
+_RUN = 4
+"""Letters in a row the PDF draws and does not name: fewer are signs, more are words."""
+_FEW, _LINES = 40, 400
+"""A page with fewer letters than this and more lines than that may have its words drawn."""
+_REVISIONS = 3
+"""Older versions of itself a file may keep, that are read."""
 
 
 @dataclass
@@ -93,8 +101,12 @@ def rewrite(
 
 
 def _rewritten(data: bytes, change: Callable[[list[str]], list[str]], values: Values) -> Document:
-    open_ = _flat(data)
+    open_, unseen = _flat(data)
     texts, count, unread = _texts(open_)
+    if unseen:
+        unread["page"] += unseen
+    # They go only with the file as it is: a changed one is written again without them.
+    texts += _older(data, texts)
     new = change(list(texts))
     if len(new) != len(texts):
         raise ValueError("a change keeps the number of the texts")
@@ -158,21 +170,49 @@ def _changed(
     return done
 
 
-def _flat(data: bytes) -> bytes:
-    """Put the drawings of the pages in the pages.
+def _flat(data: bytes) -> tuple[bytes, int]:
+    """Put the drawings of the pages in the pages, with those of fields, notes and stamps.
 
     Returns:
-        The file; the same when it has none, or when they cannot be moved.
+        The file, the same when it has none or when they cannot be moved, and how many of them
+        nobody can read.
+
+    Raises:
+        Unreadable: The file is damaged.
     """
+    reader = _reader(data)
     try:
-        writer = pypdf.PdfWriter(clone_from=_reader(data))
-        if not pdf_forms.flat(writer):
-            return data
+        notes = pdf_forms.beside(reader)
+    except _DAMAGED as e:
+        raise Unreadable("damaged") from e
+    try:
+        writer = pypdf.PdfWriter(clone_from=reader)
+        any_, unseen = pdf_forms.flat(writer)
+        if not any_:
+            return data, 0
         out = io.BytesIO()
         writer.write(out)
-    except (PyPdfError, KeyError, ValueError, TypeError, AttributeError, RecursionError):
-        return data
-    return out.getvalue()
+    except _DAMAGED:
+        return data, notes
+    return out.getvalue(), unseen
+
+
+def _older(data: bytes, texts: list[str]) -> list[str]:
+    """What the older versions of a PDF, kept in it when it was changed, have and it has not.
+
+    Returns:
+        Their lines.
+    """
+    ends = [m.end() for m in re.finditer(rb"%%EOF", data)][:-1]
+    lines: dict[str, None] = {}
+    for end in ends[-_REVISIONS:]:
+        try:
+            old, _, _ = _texts(data[:end])
+        except Unreadable:  # the first part of a file made to be read while it arrives
+            continue
+        lines |= dict.fromkeys(line for text in old for line in text.split("\n") if line.strip())
+    now = {line for text in texts for line in text.split("\n")}
+    return [line for line in lines if line not in now]
 
 
 # The pages
@@ -183,7 +223,10 @@ def _read(page: Any, unread: Counter[str]) -> _Page:
     read = _Page()
     area = max(1.0, page.get_width() * page.get_height())
     before: _Piece | None = None
+    lines = 0
     for found in page.get_objects(max_depth=8):
+        if found.type == raw.FPDF_PAGEOBJ_PATH:
+            lines += max(0, raw.FPDFPath_CountSegments(found.raw))
         if found.type == raw.FPDF_PAGEOBJ_IMAGE:
             left, bottom, right, top = found.get_bounds()
             whole = (right - left) * (top - bottom) > _ALONE * area
@@ -200,8 +243,28 @@ def _read(page: Any, unread: Counter[str]) -> _Page:
                 read.pieces.append(_Piece(between))
         read.pieces.append(piece)
         before = piece
+    drawn = lines > _LINES and len(re.sub(r"\s", "", read.text)) < _FEW
+    if drawn or _unnamed(words):
+        unread["page"] += 1
     words.close()
     return read
+
+
+def _unnamed(words: Any) -> bool:
+    """Whether a page has words it draws without saying which letters they are.
+
+    Returns:
+        True when it does: what is read there is not what is seen.
+    """
+    run = 0
+    for i in range(raw.FPDFText_CountChars(words.raw)):
+        if raw.FPDFText_HasUnicodeMapError(words.raw, i) == 1:
+            run += 1
+            if run >= _RUN:
+                return True
+        elif not raw.FPDFText_IsGenerated(words.raw, i):
+            run = 0
+    return False
 
 
 def _text(found: Any, words: Any) -> str:
@@ -443,6 +506,29 @@ def _word(value: Any) -> str | None:
     return None
 
 
+def _words(holder: DictionaryObject, facts: Any) -> Iterator[tuple[Any, Any, str]]:
+    """The words a dictionary holds, also in its lists.
+
+    Args:
+        holder: The dictionary.
+        facts: The one with what the file says of itself, where every name is good.
+
+    Yields:
+        What holds each, where, and the word.
+    """
+    for key, value in list(holder.items()):
+        if key not in _WORDS and (holder is not facts or key in _NOT_FACTS):
+            continue
+        left = [(holder, key, value, 0)]
+        while left:
+            at, where, it, deep = left.pop()
+            it = it.get_object() if isinstance(it, IndirectObject) else it
+            if isinstance(it, ArrayObject) and deep < 3:
+                left += [(it, i, v, deep + 1) for i, v in enumerate(it)]
+            elif (word := _word(it)) is not None:
+                yield at, where, word
+
+
 def _facts(metadata: Any) -> list[str]:
     """The words of a file's XML about itself: the author, the title, the programs.
 
@@ -460,16 +546,15 @@ def _facts(metadata: Any) -> list[str]:
 def _beside(reader: pypdf.PdfReader, unread: Counter[str]) -> list[str]:
     texts: dict[str, None] = {}
     try:
+        info = reader.trailer.get("/Info")
+        facts = info.get_object() if info is not None else None
         for holder in _holders(reader.trailer):
             if "/EF" in holder or "/XFA" in holder:
                 unread["file"] += 1
             if "/Metadata" in holder:
                 # Taken out as soon as anything changes: see _said.
                 texts |= dict.fromkeys(_facts(holder["/Metadata"]))
-            for key, value in holder.items():
-                word = _word(value) if key in _WORDS else None
-                if word and word.strip():
-                    texts[word] = None
+            texts |= {word: None for _, _, word in _words(holder, facts) if word.strip()}
     except (PyPdfError, ValueError, TypeError, AttributeError, RecursionError) as e:
         raise Unreadable("damaged") from e
     return list(texts)
@@ -486,14 +571,14 @@ def _said(data: bytes, said: dict[str, str]) -> bytes:
     """
     try:
         writer = pypdf.PdfWriter(clone_from=_reader(data))
-        for root in (writer.root_object, writer._info):
+        facts = writer._info.get_object() if writer._info is not None else None
+        for root in (writer.root_object, facts):
             for holder in _holders(root):
                 # The same facts as the author and the title, a second time and in XML.
                 holder.pop("/Metadata", None)
-                for key, value in list(holder.items()):
-                    word = _word(value) if key in _WORDS else None
-                    if word is not None and said.get(word, word) != word:
-                        holder[NameObject(key)] = TextStringObject(said[word])
+                for at, where, word in _words(holder, facts):
+                    if said.get(word, word) != word:
+                        at[where] = TextStringObject(said[word])
         out = io.BytesIO()
         writer.write(out)
     except (PyPdfError, ValueError, TypeError, AttributeError, RecursionError) as e:
@@ -520,5 +605,6 @@ def _check(data: bytes, old: list[str], new: list[str], pages: int, values: Valu
     everything = bare("\n".join(now))
     expected = bare("\n".join(new))
     gone = {bare(w) for a, b in zip(old, new, strict=True) if a != b for w in removed(a, b, values)}
-    if any(w and everything.count(w) > expected.count(w) for w in gone):
+    left, may = counts(everything, gone), counts(expected, gone)
+    if any(left[w] > may[w] for w in gone):
         raise Unreadable("layout")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -166,3 +166,65 @@ def removed(old: str, new: str, values: Values | None = None) -> list[str]:
     return [
         old[a:b] for kind, a, b, _, _ in operations(old, new, values) if kind != "equal" and a < b
     ]
+
+
+_HEAD = 4
+_FEW = 50
+
+
+def counts(text: str, words: Iterable[str]) -> Counter[str]:
+    """How many times each of many words is in a text, reading it once.
+
+    Args:
+        text: The text.
+        words: The words.
+
+    Returns:
+        Word to count, without those that are not there.
+    """
+    known = {w for w in words if w}
+    if len(known) < _FEW:
+        return Counter({w: n for w in known if (n := text.count(w))})
+    found = Counter({w: n for w in known if len(w) < _HEAD and (n := text.count(w))})
+    by: dict[str, list[str]] = {}
+    for w in known:
+        if len(w) >= _HEAD:
+            by.setdefault(w[:_HEAD], []).append(w)
+    for i in range(len(text) - _HEAD + 1):
+        for w in by.get(text[i : i + _HEAD], ()):
+            if text.startswith(w, i):
+                found[w] += 1
+    return found
+
+
+_PART = re.compile(r"\w+|[^\w\s]")
+
+
+def whole_in(text: str, words: Iterable[str]) -> bool:
+    """Whether any of many words is in a text, and not as a piece of a longer one.
+
+    Args:
+        text: The text.
+        words: The words.
+
+    Returns:
+        True when one is.
+    """
+    by: dict[str, list[str]] = {}
+    for w in words:
+        if (m := _PART.search(w)) is not None:
+            by.setdefault(m[0], []).append(w[m.start() :])
+    for m in _PART.finditer(text):
+        for w in by.get(m[0], ()):
+            at, end = m.start(), m.start() + len(w)
+            if (
+                text.startswith(w, at)
+                and not (end < len(text) and _joined(text[end]))
+                and not (at and _joined(text[at - 1]))
+            ):
+                return True
+    return False
+
+
+def _joined(letter: str) -> bool:
+    return letter.isalnum() or letter == "_"

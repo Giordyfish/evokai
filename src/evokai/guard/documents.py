@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from xml.parsers import expat
 
 from evokai.guard import pdf
-from evokai.guard.texts import TOKEN, Document, Unreadable, Values, spread
+from evokai.guard.texts import TOKEN, Document, Unreadable, Values, spread, whole_in
 
 Change = Callable[[list[str]], list[str]]
 """Takes the texts of a document and gives them back, changed or not, in the same order."""
@@ -38,6 +38,8 @@ MAX_BYTES = 200_000_000
 MAX_XML = 80_000_000
 MAX_TAGS = 4_000_000
 """What of it may be read: opened, a tag takes some forty times its room."""
+MAX_SAID = 1_000_000
+"""Words in the attributes of its tags, which take more room still."""
 MAX_PARTS = 20_000
 ARCHIVES = frozenset(
     "docx docm dotx dotm xlsx xlsm xltx xltm pptx pptm potx potm ppsx ppsm odt ott ods ots odp otp "
@@ -226,7 +228,7 @@ def _archive(data: bytes, change: Change, values: Values) -> Document:
         parts = z.infolist()
         unread: Counter[str] = Counter()
         read: list[tuple[zipfile.ZipInfo, _Xml]] = []
-        tags = 0
+        tags = said = 0
         try:
             for part in parts:
                 if part.is_dir():
@@ -236,7 +238,8 @@ def _archive(data: bytes, change: Change, values: Values) -> Document:
                     tags += body.count(b"<")
                     if tags > MAX_TAGS:
                         raise Unreadable("size")
-                    read.append((part, x := _Xml(body)))
+                    read.append((part, x := _Xml(body, MAX_SAID - said)))
+                    said += x.said
                     if x.drawn:
                         unread["image"] += x.drawn
                 elif not _HARMLESS.search(part.filename):
@@ -276,17 +279,8 @@ def _gone(parts: dict[str, bytes], old: list[str], new: list[str], values: Value
         return
     for body in parts.values():
         text = html.unescape(body.decode("utf-8", "replace"))
-        if any(v in text for v in taken) and _whole(taken).search(text):
+        if whole_in(text, taken):
             raise Unreadable("layout")
-
-
-def _whole(words: list[str]) -> re.Pattern[str]:
-    """Some words, and not a piece of a longer one.
-
-    Returns:
-        What finds them.
-    """
-    return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, words))})(?!\w)")
 
 
 _LONG = 4
@@ -340,11 +334,12 @@ class _Piece:
 class _Xml:
     """A part of an archive: its texts, and where they are."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, most: int = MAX_SAID) -> None:
         """Find the texts.
 
         Args:
             data: The part.
+            most: The words in attributes it may have.
 
         Raises:
             Unreadable: It is damaged, or written in a way that cannot be changed.
@@ -358,6 +353,7 @@ class _Xml:
         self.drawn = 0
         """Pictures written in it as letters."""
         self.groups: list[list[_Piece]] = []
+        self.said, self._most = 0, most
         self._find()
 
     @staticmethod
@@ -469,6 +465,9 @@ class _Xml:
                     or "@" in value
                 )
             if wanted and value.strip():
+                self.said += 1
+                if self.said > self._most:
+                    raise Unreadable("size")
                 self.groups.append([_Piece(at, value, m.start(3) + 1, m.end(3) - 1)])
 
     @staticmethod

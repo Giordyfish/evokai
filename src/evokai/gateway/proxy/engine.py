@@ -307,7 +307,8 @@ class EvokaiAddon:
         if self.proxy.rereads(r.method, host, path):
             flow.metadata["evokai_reread"] = True
             r.headers["accept-encoding"] = "gzip"
-            r.headers.pop("range", None)  # a piece of a file cannot be changed
+            if r.headers.get("sec-fetch-dest", "") not in ("video", "audio"):
+                r.headers.pop("range", None)  # a piece of a file cannot be changed
         if host == openai_adapters.CHATGPT:
             r.headers.pop(openai_adapters.CHATGPT_ENCODING, None)
         adapter = self.proxy.adapter(r.method, host, path)
@@ -755,7 +756,7 @@ class Engine:
     async def run(self) -> None:
         """Serve until ``stop``."""
         workdir = Path(self._tmp.name)
-        limit = self.proxy.max_body * BODY_SLACK
+        limit = self.proxy.longest or self.proxy.max_body * BODY_SLACK
         opts = options.Options(
             listen_host=self.host,
             listen_port=self.port,

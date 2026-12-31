@@ -342,14 +342,15 @@ documents a coding tool sends whole.
 | Files | What Evokai does |
 | --- | --- |
 | Word, Excel, PowerPoint, OpenDocument (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`), EPUB | changes the texts in place, with notes, comments, headers and the author's name |
-| PDF | changes the words on the page, the links, the comments and the form fields |
+| PDF | changes the words on the page, the links, the comments, the properties and the form fields, which are then drawn on the page |
 | Text, CSV, Markdown, JSON, HTML, XML, code and the like | changes the text |
 | Pictures | reads them when [*Text in pictures*](#text-in-pictures) is on; otherwise it cannot read them |
 | Scans, recordings, old Office files (`.doc`, `.xls`, `.ppt`), files with a password, archives | cannot read them |
 
 - **The window always asks**, for a file with data in it as for a message: you choose what to hide, value by value.
-- **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages or other files inside:
-  the window says which. No answer means no. *Unread requests* set to `off` stops the question.
+- **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages, pages whose words are
+  only drawn, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
+  time. *Unread requests* set to `off` stops the question.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
   file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a
   table through Google Drive.

@@ -47,8 +47,8 @@ _NAMES = ("file_name", "filename", "fileName", "FileName", "name", "title")
 _TYPES = ("mime_type", "mimeType", "fileMimeType", "media_type", "contentType", "content_type")
 _SIZES = ("file_size", "fileSize", "size", "size_bytes")
 _SIZE_HEADER = "x-goog-upload-header-content-length"
-_ROOM = 60_000
-"""Bytes a changed document may be longer by; an archive's comment holds as many."""
+_ROOM, _MOST_ROOM = 60_000, 8_000_000
+"""Bytes a changed document may be longer by: at least, and at most. Between them, a third of it."""
 _SMALL = 64
 """Bytes: a shorter text in base64 is a key or an id."""
 _DATA_URL = re.compile(r"(data:[^,]{0,200};base64,)(.*)", re.DOTALL)
@@ -183,7 +183,7 @@ class Upload:
             # A name that did not change stays, and is checked with the rest.
             name = f"{mark[::-1]}.txt" if file.name != old.name else file.name
             long = len(file.data) if file.data is not old.data else -1
-            bare.append(replace(file, data=mark.encode(), name=name, long=long))
+            bare.append(replace(file, data=mark.encode(), raw="", name=name, long=long))
 
         def back(body: bytes, *, whole: bool = True) -> bytes:
             for old, it, file in zip(self.files, bare, files, strict=True):
@@ -202,9 +202,24 @@ class Upload:
 class Announced:
     """The names of the files an app is about to send, by their size."""
 
-    names: dict[int, str] = field(default_factory=dict)
-    promised: dict[int, int] = field(default_factory=dict)
+    names: dict[tuple[int, str], str] = field(default_factory=dict)
+    """By the size, and the kind the name says: two files may be as long."""
+    promised: dict[tuple[int, str], int] = field(default_factory=dict)
     """The size told to a site that wants to know it before, by the real one."""
+
+    def find(self, size: int, kind: str) -> tuple[str, int]:
+        """What was said of a file that arrives now.
+
+        Args:
+            size: How long it is.
+            kind: What it is, as far as it can be told.
+
+        Returns:
+            Its name, and the size its site was told; an empty text and 0 when nothing was said.
+        """
+        same = [k for k in self.names if k[0] == size]
+        at = next((k for k in same if _same_kind(k[1], kind)), same[-1] if same else (0, ""))
+        return self.names.get(at, ""), self.promised.get(at, 0)
 
     def note(self, req: Request, most: int) -> Rewrite | None:
         """Remember what a request says of the file that comes next.
@@ -223,22 +238,28 @@ class Announced:
         if found is None:
             return None
         size, name = found
-        self.names[size] = name
+        kind = documents.extension(name)
+        self.names.pop((size, kind), None)
+        self.names[size, kind] = name
         for held in (self.names, self.promised):
             while len(held) > _SMALL:
                 del held[next(iter(held))]
-        kind = documents.extension(name)
         ours = req.host in _CHATGPT and req.path.endswith("/files")
         room = _room(kind, size) if size <= most else 0
         if not (req.header(_SIZE_HEADER) or ours) or not room:
-            self.promised.pop(size, None)
+            self.promised.pop((size, kind), None)
             return None
-        self.promised[size] = size + room
+        self.promised[size, kind] = size + room
         if not ours:
             return Rewrite(req.body, {_SIZE_HEADER: str(size + room)})
         body = json.loads(req.body)
         body[next(k for k in _SIZES if type(body.get(k)) is int)] = size + room
         return Rewrite(dumped(body))
+
+
+def _same_kind(said: str, found: str) -> bool:
+    either = {"jpeg": "jpg", "tiff": "tif", "htm": "html", "markdown": "md", "text": "txt"}
+    return either.get(said, said) == either.get(found, found)
 
 
 def announced(req: Request) -> tuple[int, str] | None:
@@ -280,7 +301,7 @@ def kind_of(content_type: str) -> str:
 
 def _room(kind: str, size: int) -> int:
     if kind == "pdf" or kind in documents.ARCHIVES:
-        return _ROOM
+        return min(_ROOM + size // 3, _MOST_ROOM)
     # The spaces at the end of a text are read by the AI: only as many as its values may need.
     return 500 + 2 * (size // 4) if kind in documents.TEXTS else 0
 
@@ -317,6 +338,9 @@ def padded(data: bytes, size: int) -> bytes:
         return data
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data + (b" \x00" if data[:1] == b"\xff" else b"\x00 ") * (missing // 2)
+    if b"%PDF-" in data[:1024] and (at := data.rfind(b"startxref")) > 0:
+        # Before its last lines, which some readers look for at the very end.
+        return data[:at] + b" " * (missing - 1) + b"\n" * bool(missing) + data[at:]
     return data + b" " * missing
 
 
@@ -356,7 +380,7 @@ def too_long(req: Request, length: int, told: Announced) -> File | None:
     kind = req.header("content-type").lower()
     if not _alone(req, kind):
         return None
-    name = _said(req.header("content-disposition")) or told.names.get(length, "")
+    name = _said(req.header("content-disposition")) or told.find(length, kind_of(kind))[0]
     # The site tries again by itself: the same address is the same file.
     session = f"{req.host}{req.path}?{req.header('x-goog-upload-offset')} {length}"
     return File(name, b"", False, kind_of(kind), session, long_for=length)
@@ -384,9 +408,11 @@ def _body(req: Request, kind: str, told: Announced) -> Upload:
     offset = req.header("x-goog-upload-offset")
     before = int(offset) if offset.isdigit() else 0
     total = before + len(req.body)
-    name = _said(req.header("content-disposition")) or told.names.get(total, "")
-    ends = "finalize" in command or (req.host.endswith(STORAGE) and not piece)
-    promised = told.promised.get(total, 0) if ends else 0
+    seen = File("", req.body, kind=kind_of(kind)).kind if not before else kind_of(kind)
+    name, promised = told.find(total, seen)
+    name = _said(req.header("content-disposition")) or name
+    if "finalize" not in command and (piece or not req.host.endswith(STORAGE)):
+        promised = 0
     file = File(name, req.body, not piece, kind_of(kind))
     if piece and (parts.get("upload_id") or req.host.endswith(STORAGE)):
         # Only an address of its own tells a file from the next one.
@@ -423,8 +449,6 @@ def _form(body: bytes, kind: str) -> Upload | None:
             continue
         end = b"\r\n" if content.endswith(b"\r\n") else b""
         content = content[: len(content) - len(end)]
-        if not content:
-            continue
         its = re.search(r"(?im)^content-type:\s*([^;\r\n]+)", said)
         files.append(File(_said(said), content, kind=kind_of(its[1]) if its else ""))
         at.append((i, head + sep, end))

@@ -60,6 +60,44 @@ class Read:
         return {self.why: 1} if self.why else dict(self.doc.unread)
 
 
+_KNOWN = documents.ARCHIVES | documents.TEXTS | uploads.IMAGES | {"pdf", "rtf", "zip"}
+
+
+def titled(name: str) -> tuple[str, str]:
+    """A file's name in two: what says something of the person, and what the file is.
+
+    Args:
+        name: The name.
+
+    Returns:
+        Its words, and its end with the dot; no end when it is of no known kind, or when it is
+        that of an address.
+    """
+    stem, dot, end = name.rpartition(".")
+    if not dot or end.lower() not in _KNOWN or _ADDRESS.search(stem):
+        return name, ""
+    return stem, dot + end
+
+
+_ADDRESS = re.compile(r"@[^\s@.]+$")
+
+
+def _ended(name: str, file: File) -> str:
+    """A name with its end, when that was hidden with the rest: a site tells the kind from it.
+
+    Returns:
+        It.
+    """
+    end = documents.extension(file.name)
+    lost = end in _KNOWN and documents.extension(name) != end
+    return f"{name}.{end}" if lost else name
+
+
+def _logged(file: File) -> str:
+    # A kind nobody knows may be a piece of the name.
+    return file.kind if file.kind in _KNOWN else "other"
+
+
 def read(file: File) -> Read:
     """Read a file (it takes its time: never on the service's loop).
 
@@ -68,6 +106,8 @@ def read(file: File) -> Read:
     """
     if file.long_for:
         return Read(file, Document(file.data), "size")
+    if not file.data:
+        return Read(file, Document(file.data))
     if file.image:
         return Read(file, Document(file.data), "picture")
     if not file.whole:
@@ -77,7 +117,7 @@ def read(file: File) -> Read:
     except Unreadable as e:
         return Read(file, Document(file.data), str(e))
     except Exception as e:  # a file made to break its reader is one that cannot be read
-        log.warning("file_not_read", extra={"kind": file.kind, "error_type": type(e).__name__})
+        log.warning("file_not_read", extra={"kind": _logged(file), "error_type": type(e).__name__})
         return Read(file, Document(file.data), "damaged")
 
 
@@ -97,6 +137,10 @@ class Checker:
     decided: dict[str, frozenset[str]] = field(default_factory=dict)
     """What the person said of the files a conversation repeats at every message, by digest: the
     values that go in clear. Empty for a file sent alone: each time it is asked about."""
+    talk: str = ""
+    """The conversation of the message the files are in; empty for a new one."""
+    fresh: dict[str, frozenset[str]] = field(default_factory=dict)
+    """What they said now: it holds once the message has gone (:meth:`gone`)."""
     values: dict[str, str] = field(default_factory=dict)
     """What was hidden in the files that go: placeholder to value."""
     kinds: dict[str, str] = field(default_factory=dict)
@@ -159,14 +203,25 @@ class Checker:
         return out
 
     def _name(self, file: File) -> str:
-        # What was chosen for a site says nothing of another.
-        return f"{self.provider}:{self.surface}:{_digest(file)}"
+        # What was chosen for a site, or a conversation, says nothing of another.
+        return f"{self.provider}:{self.surface}:{self.talk}:{_digest(file)}"
+
+    def _said(self, file: File) -> frozenset[str] | None:
+        name = self._name(file)
+        found = self.fresh.get(name)
+        # Two new conversations look the same: what was said in one is not for the next.
+        may = self.talk or not self.repeats
+        return found if found is not None or not may else self.decided.get(name)
 
     def _keep(self, file: File, send: frozenset[str] | None = None) -> None:
         if send is None:
-            self.decided.setdefault(self._name(file), frozenset())
+            self.fresh.setdefault(self._name(file), frozenset())
         else:
-            self.decided[self._name(file)] = send
+            self.fresh[self._name(file)] = send
+
+    def gone(self) -> None:
+        """The files went: what the person said of them holds for the next messages."""
+        self.decided |= self.fresh
         while len(self.decided) > KEEP:
             del self.decided[next(iter(self.decided))]
 
@@ -179,8 +234,7 @@ class Checker:
         if it.why or plan is None:
             return self._titled(it.file, plan) if await self._unread(it) else None
         # Its name says something of the person too.
-        name, dot, end = it.file.name.rpartition(".")
-        stem = name if dot else end
+        stem, end = titled(it.file.name)
         texts = [*it.doc.texts, stem]
         level = levels.open_(self.policy, self.person.own())
         if level is not None and self.policy.enforced("pii.model"):
@@ -195,7 +249,7 @@ class Checker:
         items = tuple(Touched(v, found.kinds[t], t) for t, v in found.values.items())
         if not items:
             return it.file if await self._unread(it) else None
-        send = self.decided.get(self._name(it.file)) if self.repeats else None
+        send = self._said(it.file) if self.repeats else None
         if send is None and (send := await self._hiding(it, items)) is None:
             return None
         if self.repeats:
@@ -217,13 +271,13 @@ class Checker:
         except Exception as e:
             # It can be read and not changed: it goes only as it is, if they want.
             why = str(e) if isinstance(e, Unreadable) else "damaged"
-            log.warning("file_not_changed", extra={"kind": it.file.kind, "why": why})
+            log.warning("file_not_changed", extra={"kind": _logged(it.file), "why": why})
             it.why = f"unwritable_{why}"
             return self._titled(it.file, plan) if await self._unread(it, items) else None
         self.remember(masker.values)
         self.values |= masker.values
         self.kinds |= masker.kinds
-        named = new[-1] + dot + end if dot else new[-1]
+        named = _ended(new[-1] + end, it.file)
         return dataclasses.replace(it.file, data=done.data, name=named, raw="")
 
     def _titled(self, file: File, plan: masking.Plan | None) -> File:
@@ -235,14 +289,14 @@ class Checker:
         if plan is None or not file.name:
             return file
         masker = masking.Masker(plan)
-        name, dot, end = file.name.rpartition(".")
-        [new] = masker.texts([name if dot else end])
+        stem, end = titled(file.name)
+        [new] = masker.texts([stem])
         if not masker.values:
             return file
         self.remember(masker.values)
         self.values |= masker.values
         self.kinds |= masker.kinds
-        return dataclasses.replace(file, name=new + dot + end if dot else new)
+        return dataclasses.replace(file, name=_ended(new + end, file))
 
     async def _hiding(self, it: Read, items: tuple[Touched, ...]) -> frozenset[str] | None:
         """Ask what to do with the values of a file.
@@ -302,18 +356,12 @@ class Checker:
         unread = {k: n for k, n in it.unread.items() if n}
         if not unread or not (items or self._asks_unread()):
             return True
-        if (
-            not items
-            and self._name(it.file) in self.decided
-            and (self.repeats or not it.file.whole)
-        ):
+        if not items and self._said(it.file) is not None and (self.repeats or not it.file.whole):
             return True
         if self.quiet:
             return False
         settings = self.gw.gateway
-        name = force.name_of(UNREAD, _digest(it.file))
-        if name in await self.gws.choices.every(self.person.key_id):
-            return True
+        name = force.name_of(UNREAD, f"{self.tool}:{self._name(it.file)}")
         if UNREAD not in force.allowed(settings, self.policy.floors) or not force.asks(settings):
             stops = bool(items) or self.policy.enforced(UNREAD)
             self.record(UNREAD, "unread_file", "blocked" if stops else "logged", {"kinds": unread})
@@ -327,7 +375,9 @@ class Checker:
             file=it.file.name or f".{it.file.kind}",
             unread=tuple(unread.items()),
         )
-        goes = await self.gws.decided(self.person, question, checks.Checked(block=checks.UNREAD))
+        # Nothing of it is remembered: each time it is about this file, going here.
+        reply = await self.gws.asked(self.person, question, ())
+        goes = reply.do == "send"
         rule, action = (force.RULE, "logged") if goes else ("unread_file", "blocked")
         self.record(UNREAD, rule, action, {"kinds": unread})
         return goes
@@ -512,6 +562,7 @@ class InRequests:
         return done
 
 
+_AT_ONCE = 1_000_000
 RETURNED = 100_000_000
 """Bytes of a file the AI made that is held to put its values back; a longer one is not."""
 _PATHS = re.compile(
@@ -520,6 +571,8 @@ _PATHS = re.compile(
 """Where the sites give a file back, on the same addresses as their pages."""
 _UPLOADS = re.compile(r"(?i)upload|/files?(?:/|$)|convert_document|attachments?(?:/|$)")
 _NOT_FILES = re.compile(r"(?i)json|javascript|css|event-stream|html|^image/|^font/|^audio/|^video/")
+
+_GOES_ON = re.compile(r"(?i)proto|grpc|connect|/stream|x-ndjson")
 
 
 def gives(method: str, host: str, path: str) -> bool:
@@ -603,8 +656,8 @@ class Returned:
             content_type: What it says it is.
         """
         if not length.isdigit():
-            # It is held all the same, but piece by piece, up to where it is let go.
-            self.may_wait = uploads.kind_of(content_type) != ""
+            # Only what may be an answer that goes on is not waited for.
+            self.may_wait = _GOES_ON.search(content_type) is None
             return
         self.may_wait = int(length) <= RETURNED
         if not self.may_wait:
@@ -616,18 +669,21 @@ class Returned:
         Returns:
             It.
         """
-        out = b""
+        out = []
         while self.unzip is not None and chunk:
             try:
-                out += self.unzip.decompress(chunk)
+                out.append(self.unzip.decompress(chunk, _AT_ONCE))
             except zlib.error:
                 log.warning("file_not_shown", extra={"error_type": "gzip"})
                 self.unzip = None
                 break
-            chunk = self.unzip.unused_data
+            chunk = self.unzip.unconsumed_tail or self.unzip.unused_data
             if self.unzip.eof:
                 self.unzip = zlib.decompressobj(31)
-        return out + chunk
+            if self.held is not None and self.size + sum(map(len, out)) > RETURNED:
+                # Longer than what is held: it goes on as it comes.
+                out, self.held = [*self.held, *out], None
+        return b"".join([*out, chunk])
 
     async def judged(self) -> bytes:
         """The file, once it is all here.
@@ -657,7 +713,9 @@ class Returned:
         except Unreadable:
             return data
         except Exception as e:
-            log.warning("file_not_shown", extra={"kind": file.kind, "error_type": type(e).__name__})
+            log.warning(
+                "file_not_shown", extra={"kind": _logged(file), "error_type": type(e).__name__}
+            )
             return data
 
     def _shown(self, texts: list[str]) -> list[str]:

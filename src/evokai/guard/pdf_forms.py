@@ -1,6 +1,8 @@
 """Drawings inside a PDF page (form XObjects) put in the page itself, to change their texts.
 
-Some programs, those of a Mac above all, draw a whole page as a drawing that the page calls.
+Some programs, those of a Mac above all, draw a whole page as a drawing that the page calls. The
+fields of a form, the notes and the stamps are drawings too, beside the page: what a person sees of
+them is there, and not in their value.
 """
 
 from __future__ import annotations
@@ -9,10 +11,12 @@ from typing import Any
 
 import pypdf
 from pypdf.generic import (
+    ArrayObject,
     ContentStream,
     DictionaryObject,
     FloatObject,
     NameObject,
+    NumberObject,
     StreamObject,
 )
 
@@ -34,6 +38,70 @@ def _get(holder: Any, key: str) -> Any:
 def _form(resources: Any, name: Any) -> StreamObject | None:
     found = _get(_get(resources, "/XObject"), name)
     return found if isinstance(found, StreamObject) and found.get("/Subtype") == "/Form" else None
+
+
+_HIDDEN, _NOT_SHOWN = 2, 32
+_SHOWS = frozenset({b"Tj", b"TJ", b"'", b'"', b"Do", b"INLINE IMAGE"})
+
+
+def _drawing(note: DictionaryObject) -> StreamObject | None:
+    """How a field, a note or a stamp looks now.
+
+    Returns:
+        Its drawing, or None when it has none.
+    """
+    found = _get(_get(note, "/AP"), "/N")
+    if isinstance(found, DictionaryObject) and not isinstance(found, StreamObject):
+        found = _get(found, str(_get(note, "/AS")))
+    return found if isinstance(found, StreamObject) else None
+
+
+def _notes(page: Any) -> list[tuple[DictionaryObject, StreamObject]]:
+    listed = _get(page, "/Annots")
+    notes = [n.get_object() for n in listed] if isinstance(listed, ArrayObject) else []
+    drawn = ((n, _drawing(n)) for n in notes if isinstance(n, DictionaryObject))
+    return [(n, look) for n, look in drawn if look is not None]
+
+
+def _said(note: DictionaryObject) -> bool:
+    """Whether a field or a note has its words outside its drawing too.
+
+    Returns:
+        True when it does.
+    """
+    return any(_get(at, k) for at in (note, _get(note, "/Parent")) for k in ("/V", "/Contents"))
+
+
+def beside(reader: pypdf.PdfReader) -> int:
+    """How many pages have fields, notes or stamps that are drawn.
+
+    Args:
+        reader: The PDF.
+
+    Returns:
+        The count.
+    """
+    return sum(bool(_notes(page)) for page in reader.pages)
+
+
+def _placed(note: DictionaryObject, look: StreamObject) -> list[Any]:
+    """Where a drawing goes in its page: its box, turned as it says, fills the note's rectangle.
+
+    Returns:
+        The matrix.
+    """
+    a, b, c, d, e, f = (float(x) for x in _get(look, "/Matrix") or (1, 0, 0, 1, 0, 0))
+    box = [float(x) for x in _get(look, "/BBox") or _get(note, "/Rect")]
+    corners = [(box[i], box[j]) for i in (0, 2) for j in (1, 3)]
+    xs = [a * x + c * y + e for x, y in corners]
+    ys = [b * x + d * y + f for x, y in corners]
+    rect = [float(x) for x in _get(note, "/Rect")]
+    left, right = sorted((rect[0], rect[2]))
+    bottom, top = sorted((rect[1], rect[3]))
+    wide, high = max(xs) - min(xs), max(ys) - min(ys)
+    sx, sy = (right - left) / wide if wide else 1.0, (top - bottom) / high if high else 1.0
+    said = (sx, 0, 0, sy, left - min(xs) * sx, bottom - min(ys) * sy)
+    return [FloatObject(x) for x in said]
 
 
 class _Page:
@@ -100,20 +168,45 @@ class _Page:
         return [*out, ([], b"Q")]
 
 
-def flat(writer: pypdf.PdfWriter) -> bool:
-    """Put every drawing of the pages in its page.
+def _shown(look: StreamObject, writer: pypdf.PdfWriter) -> bool:
+    return any(op in _SHOWS for _, op in ContentStream(look, writer).operations)
+
+
+def _with_fonts(look: StreamObject, fonts: Any) -> StreamObject:
+    """A field's drawing may use the fonts of the whole form.
+
+    Returns:
+        It, with those it does not list itself.
+    """
+    if not isinstance(fonts, DictionaryObject):
+        return look
+    own = _get(look, "/Resources") or DictionaryObject()
+    listed = DictionaryObject(fonts)
+    listed.update(_get(own, "/Font") or {})
+    own = DictionaryObject(own)
+    own[NameObject("/Font")] = listed
+    look[NameObject("/Resources")] = own
+    return look
+
+
+def flat(writer: pypdf.PdfWriter) -> tuple[bool, int]:
+    """Put every drawing of the pages in its page, with those of its fields, notes and stamps.
+
+    A field keeps its value and is not drawn a second time.
 
     Args:
         writer: The PDF; it is changed.
 
     Returns:
-        Whether there was any.
+        Whether there was any, and how many that nobody sees have words found nowhere else.
     """
-    any_ = False
+    any_, unseen = False, 0
+    fonts = _get(_get(_get(writer.root_object, "/AcroForm"), "/DR"), "/Font")
     for page in writer.pages:
-        resources = _get(page, "/Resources")
-        listed = _get(resources, "/XObject")
-        if listed is None or not any(_form(resources, name) is not None for name in listed):
+        resources = _get(page, "/Resources") or DictionaryObject()
+        listed = _get(resources, "/XObject") or DictionaryObject()
+        notes = _notes(page)
+        if not notes and not any(_form(resources, name) is not None for name in listed):
             continue
         # Pages may share what they list: each has its own before it is added to.
         mine = DictionaryObject(resources)
@@ -123,12 +216,30 @@ def flat(writer: pypdf.PdfWriter) -> bool:
         page[NameObject("/Resources")] = mine
         content = page.get_contents()
         if content is None:
-            continue
+            if not notes:
+                continue
+            content = ContentStream(None, writer)
         into, out = _Page(writer, mine), []
         for operands, operator in content.operations:
             form = _form(mine, operands[0]) if operator == b"Do" and operands else None
             out += [(operands, operator)] if form is None else into.inside(form, mine, 1)
+        over: list[tuple[Any, bytes]] = []
+        for note, look in notes:
+            how = int(_get(note, "/F") or 0)
+            if how & (_HIDDEN | _NOT_SHOWN):
+                unseen += _shown(look, writer) and not _said(note)
+            elif _get(note, "/Rect") is not None:
+                over += [([], b"q"), (_placed(note, look), b"cm")]
+                over += [*into.inside(_with_fonts(look, fonts), mine, 1), ([], b"Q")]
+            note.pop("/AP", None)
+            if note.get("/Subtype") == "/Widget":
+                note[NameObject("/F")] = NumberObject(how | _HIDDEN)
+        if over:
+            # What the page left open must not move or color what comes after it.
+            left = sum((op == b"q") - (op == b"Q") for _, op in out)
+            before, after = [([], b"q")] * (1 + max(0, -left)), [([], b"Q")] * (1 + max(0, left))
+            out = [*before, *out, *after, *over]
         content.operations = out
         page.replace_contents(content)
         any_ = True
-    return any_
+    return any_, unseen

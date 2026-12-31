@@ -223,6 +223,11 @@ PERSONAL: dict[str, dict[str, str]] = {
             "This request holds an image or a file Evokai cannot read, so it was not sent. Send "
             "it as text, or change it in Evokai, Protection."
         ),
+        "file_changed": (
+            "🪄 Evokai · ✋ "
+            "With its data hidden, this file no longer fits in what the site was told, so it was "
+            "not sent. Give it to the chat again in smaller parts, or as text."
+        ),
         "too_large": (
             "🪄 Evokai · ✋ Request too large for Evokai (over {mb} MB): send less at once."
         ),
@@ -256,6 +261,11 @@ PERSONAL: dict[str, dict[str, str]] = {
             "🪄 Evokai · ✋ "
             "Questa richiesta contiene un'immagine o un file che Evokai non sa leggere, quindi "
             "non è stata inviata. Mandalo come testo, o cambialo in Evokai, Protezione."
+        ),
+        "file_changed": (
+            "🪄 Evokai · ✋ "
+            "Con i dati nascosti, questo file non corrisponde più a quello annunciato al sito, "
+            "quindi non è stato inviato. Ridallo alla chat in parti più piccole, o come testo."
         ),
         "too_large": (
             "🪄 Evokai · ✋ "
