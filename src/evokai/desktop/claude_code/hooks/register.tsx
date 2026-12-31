@@ -53,6 +53,9 @@ const pieces = (text: string, items: readonly Item[]): Piece[] => {
 /** A paragraph with nothing for markdown to draw: it can be drawn here, word by word. */
 const isPlainText = (text: string): boolean => !/[`*_#<>|~\\[\]]|^\s*(?:[-+]|\d+[.)])\s|^\s{4}|https?:/m.test(text)
 
+/** Whether an answer reads the same cut at its blank lines: no nested code, no lists in lists, no links written apart. */
+const isCuttable = (text: string): boolean => !/~~~|````|^[ \t]+\S|^\[[^\]\n]+\]:|\]\[/m.test(text)
+
 /** An answer cut at its blank lines, its code blocks whole. */
 const paragraphs = (text: string): string[] =>
   text
@@ -72,6 +75,12 @@ const inAnswer = (text: string, items: readonly Item[]): string =>
             .map(p => (p.item && !p.text.includes('\n') ? '`' + p.text + '`' : p.text))
             .join(''),
     )
+    .join('')
+
+/** A message Claude Code draws by itself, a stopped secret by its ends. */
+const masked = (text: string, items: readonly Item[]): string =>
+  pieces(text, items)
+    .map(p => (p.item?.how === 'stopped' ? (p.item.show ?? '•••') : p.text))
     .join('')
 
 export const register: Register = on => {
@@ -100,7 +109,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const waiting = [...known].filter(([, marks]) => marks.wait)
-    for (const [text] of waiting) remember(text, { ...(await ask($, text, false)), wait: false })
+    // Evokai says how each one ended; one it has not decided yet (a message in the queue) keeps waiting.
+    for (const [text] of waiting) remember(text, await ask($, text, false))
     if (waiting.length) await update($, turns, n => n + 1)
     return next(e)
   })
@@ -124,7 +134,7 @@ export const register: Register = on => {
             </Text>
           </Box>
         ) : (
-          await next(e)
+          await next({ ...e, props: { ...e.props, text: masked(text, marks.items) } })
         )}
         <Text>
           {'  '}
@@ -142,7 +152,7 @@ export const register: Register = on => {
     if (!items.length) return next(e)
     const parts = paragraphs(e.props.text)
     const isDrawn = (part: string) => isPlainText(part) && items.some(item => part.includes(item.value))
-    if (e.surface !== 'terminal' || e.props.isSummary || !parts.some(isDrawn))
+    if (e.surface !== 'terminal' || e.props.isSummary || !isCuttable(e.props.text) || !parts.some(isDrawn))
       return next({ ...e, props: { ...e.props, text: inAnswer(e.props.text, items) } })
     const { Box, Text, Markdown } = $.ui.resolve(e)
     return (

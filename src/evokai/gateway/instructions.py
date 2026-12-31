@@ -34,6 +34,8 @@ def explain(kind: str, body: dict[str, Any]) -> bool:
     Returns:
         Whether the request changed (the chats have no place for it, see :func:`add`).
     """
+    if kind == gemini.GEMINI and gemini._field(body, "cachedcontent")[0]:
+        return False  # what is cached has its own instructions, and cannot take more
     # A request that goes on from another one holds only what is new: its placeholders are new too.
     return add(kind, body, PLACEHOLDERS, head="", again=True)
 

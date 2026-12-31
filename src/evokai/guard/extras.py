@@ -1050,7 +1050,8 @@ _HANDLE = re.compile(
 """What programs call things: a name of a variable, a random id in small letters, a UUID."""
 
 
-_AROUND = "`.,:;()[]{}<>*_\"'"
+_QUOTED = "`.,:;()\"'"
+"""What is around a word in a sentence and is not part of it."""
 _LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
 
 
@@ -1058,9 +1059,12 @@ def _telling_word(kind: str, value: str) -> bool:
     """Whether a value the local model read as a name or a sensitive fact can be one.
 
     Returns:
-        False for a version number, a size or two capitals: «0.24.0», «PR».
+        False for a version number or a size («0.24.0»), and for two capitals as a name («PR»).
     """
-    return kind not in ("person_name", "sensitive", "username") or bool(_LETTERS.search(value))
+    if kind == "person_name":
+        return bool(_LETTERS.search(value))
+    letters = any(c.isalpha() for c in value)
+    return kind != "sensitive" or (letters and len(value.strip()) > 2)
 
 
 def _ordinary(value: str) -> bool:
@@ -1211,7 +1215,7 @@ class Extras:
             self._learn(s)
 
     def _learn(self, s: Span) -> None:
-        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value.strip(_AROUND))):
+        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value.strip(_QUOTED))):
             return
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them

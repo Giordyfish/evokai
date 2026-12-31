@@ -434,7 +434,9 @@ def test_a_wrong_iban_is_always_a_bank_account(value: str) -> None:
 def test_the_local_models_odd_readings_are_dropped(word: str, kind: str) -> None:
     e = extras("strong")
     text = f"See {word} and Bo"
-    e.model_found(text, View(text), [(4, 4 + len(word), kind), (len(text) - 2, len(text), kind)])
+    e.model_found(
+        text, View(text), [(4, 4 + len(word), kind), (len(text) - 2, len(text), "person_name")]
+    )
     found = [s.value for s in e.spans(text, lambda t: pii.split(t, None, (), frozenset()))]
     assert found == ["Bo"]
 
@@ -470,6 +472,66 @@ def test_the_local_model_must_be_sure() -> None:
         return b.find("Ada Bea")
 
     assert read(0.9) == [(0, 7, "person_name")] and read(LEAST - 0.05) == []
+
+
+MOBILE = "347" + "1234567"
+LANDLINE = "06 " + "1234567"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tel. LANDLINE/LANDLINE",
+        "MOBILE/LANDLINE",
+        "1.MOBILE",
+        "n.1:MOBILE",
+        "2:+39MOBILE",
+        "casa 5:LANDLINE",
+        "interno 3/LANDLINE",
+        "contact for the job: MOBILE",
+        "Job MOBILE call me",
+        '{"job": "MOBILE"}',
+    ],
+)
+def test_a_phone_after_a_number_or_a_sign_is_a_phone(text: str) -> None:
+    said = text.replace("MOBILE", MOBILE).replace("LANDLINE", LANDLINE)
+    assert "1234567" not in hide(said)
+    assert scan.find_pii(said) == {"phone": said.count("1234567")}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "at 2026-01-31 " + "00:26:04.504229",
+        "at 00:26:44." + "350422912",
+        "from 31-01-" + "2026",
+        "run " + MOBILE,
+        "run_id=" + MOBILE,
+        "job id " + MOBILE,
+        "build #" + MOBILE,
+        "took 0." + MOBILE,
+    ],
+)
+def test_dates_times_and_runs_are_no_phones(text: str) -> None:
+    assert hide(text) == text and scan.find_pii(text) == {}
+
+
+def test_a_right_iban_and_the_number_after_it() -> None:
+    iban = "IT60" + "X0542811101000000123456"
+    assert hide(f"pay {iban} 2026 now") == "pay [IBAN] 2026 now"
+
+
+def test_only_a_plain_word_after_password_is_ordinary() -> None:
+    for value in ("tramonto*", "<tramonto>", "tramonto_"):
+        e = extras("strong", code=True)
+        e.note(f"password: {value}")
+        assert value not in hide(f"I use {value} at home", e)
+
+
+def test_a_short_party_name_is_a_sensitive_fact() -> None:
+    e = extras("strong")
+    e.model_found("I vote M5S", View("I vote M5S"), [(7, 10, "sensitive")])
+    assert "M5S" not in hide("I vote M5S", e)
 
 
 # settings

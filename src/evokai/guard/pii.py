@@ -53,20 +53,43 @@ _IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}(?![A-Z
 _DIGITS = re.compile(r"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|[.,]\d)", re.I)
 _NOBODY = re.compile(r"(?i)(?:do[-_.]?not|no)[-_.]?reply@")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+NOT_A_PHONE = (
+    r"(?!(?<=\b(?:19|20)\d\d[-./])\d\d[-./]\d\d\b)"  # 2026-(01-31)
+    r"(?!(?<=\b\d\d[-.])\d\d[-.](?:19|20)\d\d\b)"  # 31-(01-2026)
+    r"(?<!\d\d:\d\d:)(?<!:\d\d\.)"  # 00:26:(04.504229), 00:26:04.(504229)
+    r"(?<!\b1\d{9}\.)(?<!\b0\.)"  # the fraction of a time in seconds, or of a number
+)
+"""Where a phone does not begin: the rest of a date, of a time or of a number."""
 _PHONE = re.compile(
-    r"(?<![\w+])(?<!\d[.:])(?:"
+    rf"(?<![\w+]){NOT_A_PHONE}(?:"
     r"(?:\+|00)\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
     r"|3\d{2}[ .-]?\d{3}[ .-]?\d{3,4}"  # Italian mobile
     r")(?![\w])"
 )
-_LANDLINE = re.compile(r"(?<![\w+])(?<!\d[-./:])0\d{1,3}(?:[ .-]\d{2,8}){1,4}(?![\w])")
+_LANDLINE = re.compile(rf"(?<![\w+]){NOT_A_PHONE}0\d{{1,3}}(?:[ .-]\d{{2,8}}){{1,4}}(?![\w])")
 """An Italian landline: the prefix and its groups, whatever the separator (06 1234 5678,
 0571 123 456, 06-1234-5678); 6 to 11 digits in all, and never a date (02-11-2026) or
 the rest of a date or a time (2026-01-12 0033, 00:26:02.328174)."""
 _RUN = re.compile(
-    r"\b(?:run|job|pid|build)s?(?:[ _-]?(?:id|number|no\.?|n\.))?[\"'\s:=/#]{1,4}\Z", re.I
+    r"\b(?:(?:run|pid)s?(?:[ _-]?(?:id|number|no\.?|n\.))?|(?:job|build)s?[ _-]?(?:id|number|#))"
+    r"[\"'\s:=/#]{0,4}\Z",
+    re.I,
 )
-"""What makes the number after it the one of a process, not of a phone."""
+
+
+def run_number(before: str, value: str) -> bool:
+    """Whether a bare number is the one of a run or a process, not a phone.
+
+    Args:
+        before: The text just before it (24 characters are enough).
+        value: The number as written.
+
+    Returns:
+        True after «run», «pid», «job id», «build #» and the like.
+    """
+    return value.isdigit() and bool(_RUN.search(before))
+
+
 _DATE = re.compile(r"\d{2}([ .-])\d{2}\1\d{2}(?:\d{2})?")
 _UUID = re.compile(
     r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
@@ -377,7 +400,8 @@ _IBAN_COUNTRIES = (
     "|M[CDEKNRTU]|N[IL]|OM|P[KLST]|QA|R[OSU]|S[ACDEIKMOTV]|T[LNR]|UA|V[AG]|XK"
 )
 IBAN_SHAPE = re.compile(
-    rf"(?<![\w/-])((?:{_IBAN_COUNTRIES})\d{{2}}(?: ?(?=[A-Z]*\d)[A-Z0-9]+){{1,9}})(?![\w-])"
+    rf"(?<![\w/-])((?:{_IBAN_COUNTRIES})\d{{2}} ?(?=[A-Z]*\d)[A-Z0-9]{{1,34}}"
+    r"(?: (?=[A-Z]*\d)[A-Z0-9]{1,34}){0,8})(?![\w-])"
 )
 """A country that has IBANs, two digits and the rest, every group with a digit."""
 
@@ -391,6 +415,10 @@ def iban_like(value: str) -> bool:
         True for 15 to 34 characters, ten digits at least, that fail the check.
     """
     compact = value.replace(" ", "")
+    start = value
+    while start := start.rpartition(" ")[0]:
+        if iban_ok(start):
+            return False  # a right one, and the number after it
     return (
         15 <= len(compact) <= 34 and sum(c.isdigit() for c in compact) >= 10 and not iban_ok(value)
     )
@@ -594,7 +622,7 @@ def _ranked(
             for m in [*_PHONE.finditer(text), *_LANDLINE.finditer(text)]
             if not any(a <= m.start() and m.end() <= b for a, b in ids)
             and (m.re is _PHONE or _landline_ok(m.group(0)))
-            and not (m.group(0).isdigit() and _RUN.search(text[max(0, m.start() - 24) : m.start()]))
+            and not run_number(text[max(0, m.start() - 24) : m.start()], m.group(0))
         ]
     return ranked
 

@@ -576,8 +576,8 @@ application:
 - **When the local model cannot read a text** (not installed, failed, over `EVOKAI_PII_TIMEOUT_MS`) one
   `local_model_unavailable` event per turn says so. `on_error: open` sends the text with the rules and fields applied;
   `closed` sends a notice in its place. What was read is remembered, so a long document goes on from there.
-- **The local model must be sure**: what it gives less than 70% is left as written, and so is a version number or two capitals
-  read as a name or as a sensitive fact. Below that it takes ordinary words («the», «PR») for people and for crimes.
+- **The local model must be sure**: what it gives less than 70% is left as written, and so is a version number
+  read as a name or as a sensitive fact, or two capitals read as a name. Below that it takes ordinary words («the», «PR») for people and for crimes.
 - **The local model** is [EU PII Anonimization Multilingual Detector v3](https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3)
   by bards.ai (Apache-2.0), an optional part of the image
   ([deployment](deployment.md#an-image-with-the-local-personal-data-model)).

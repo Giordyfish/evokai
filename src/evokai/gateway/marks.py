@@ -30,8 +30,11 @@ _BLOCK = re.compile(
 )
 """The block, and the lines versions before 0.23 wrote."""
 _UNDER = "🪄 Evokai · "
-_BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN}[^\n]*(?:\n{HIDDEN}[^\n]*)*|\d+ [^\n]*)\s*\Z")
-"""What ``within`` writes at the end of a message, and what 0.23 did."""
+_JOIN = "\u2060"
+"""An invisible character: it tells what ``within`` wrote from what the person did."""
+_WITHIN = re.compile(rf"\n*{_UNDER}{_JOIN}(?:[^\n{_JOIN}]*{_JOIN})?")
+_BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN} (?:[^\n]* → [A-Z][A-Z0-9_]*_[0-9a-f]+|\+\d+)\n?)+")
+"""What 0.23 wrote at the end of a message."""
 _STARTS = (HEAD, "[Evokai]", "◈ Evokai")
 _ENDS = frozenset({"credential", "card", "card_detail"})
 _MARKDOWN = re.compile(r"([\\`*_\[\]<>|~#])")
@@ -174,20 +177,24 @@ def within(texts: Any, text: str, hidden: Iterable[str]) -> str:
     if not tokens:
         return text
     for token in tokens:
-        text = text.replace(token, f"{HIDDEN} {token}")
+        text = text.replace(token, f"{HIDDEN}{_JOIN} {token}")
     count = texts.get(f"mark.hidden{'' if len(tokens) == 1 else '.n'}", n=len(tokens))
-    return f"{text}\n\n{_UNDER}{count}"
+    return f"{text}\n\n{_UNDER}{_JOIN}{count}{_JOIN}"
 
 
 def without_under(text: str) -> str:
     """A message the person edited and sends again, without what ``within`` added to it.
 
+    What the person wrote after it, or beside it, stays.
+
     Returns:
         The text (unchanged when it has none).
     """
-    if _UNDER not in text or not (below := _BELOW.search(text)):
-        return text
-    return text[: below.start()].replace(f"{HIDDEN} ", "")
+    if _JOIN in text:
+        text = (
+            _WITHIN.sub("", text).replace(f"{HIDDEN}{_JOIN} ", "").replace(f"{HIDDEN}{_JOIN}", "")
+        )
+    return _BELOW.sub("", text) if _UNDER in text else text
 
 
 def starts(text: str) -> bool:

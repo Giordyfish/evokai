@@ -183,6 +183,10 @@ class GatewayService:
         self._owed: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        self._waiting: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
+        self._settled: TtlCache[str, dict[str, Any]] = TtlCache(
+            max_items=10_000, ttl_seconds=TURN_SECONDS
+        )
         """The messages whose marks the person's tool shows by itself, by their digest."""
         self._results: TtlCache[str, list[dict[str, Any]]] = TtlCache(
             max_items=10_000, ttl_seconds=TURN_SECONDS
@@ -339,6 +343,8 @@ class GatewayService:
         found = await self._controls(
             gw, person, provider, model, parsed, count=count, kind=kind, surface=surface
         )
+        if found.waiting and not count:
+            await self._settle(gw, person, found)
         if events := await self._first_seen(person, found):
             self._later(self.svc.guard.store_events(events))
         if found.block is not None:
@@ -368,7 +374,9 @@ class GatewayService:
             or found.seen
             or found.sent
         ):
-            masked = await self.masked(kind, parsed, found)
+            # Gemini counts the messages alone: there is no place for instructions in that request.
+            tell = not (count and kind == gemini.GEMINI)
+            masked = await self.masked(kind, parsed, found, tell=tell)
             if masked.unchecked:
                 b = refusal_for(provider, checks.UNCHECKED)
                 if not count:
@@ -451,9 +459,15 @@ class GatewayService:
         return Relay(answer, usage, done, transform)
 
     async def masked(
-        self, kind: str, body: dict[str, Any], found: checks.Checked
+        self, kind: str, body: dict[str, Any], found: checks.Checked, *, tell: bool = True
     ) -> masking.Masked:
         """Mask a checked request (``found.mask``) at its policy's level, and tell the model.
+
+        Args:
+            kind: The request's format.
+            body: The parsed request.
+            found: What the controls said.
+            tell: Whether the request has a place to say it.
 
         Returns:
             The masked request; ``unchecked`` when it must not go.
@@ -463,7 +477,8 @@ class GatewayService:
             masked = await masking.mask(
                 kind, body, found.mask, found.level, self.svc.guard.detector
             )
-        told = masked.values and not found.structured and instructions.explain(kind, body)
+        tell = tell and bool(masked.values) and not found.structured
+        told = tell and instructions.explain(kind, body)
         if told or (found.changed and masked.body is None and not masked.unchecked):
             masked.body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
         return masked
@@ -761,6 +776,7 @@ class GatewayService:
         out.fingerprint = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
         out.turn = checks.turn_of(view)
         out.typed = next((p for p in parts if self._shown.get(_typed(person, p))), "")
+        out.waiting = next((p for p in parts if self._waiting.get(_typed(person, p))), "")
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
             if level.unchecked and policy.enforced("pii.model"):
@@ -854,6 +870,11 @@ class GatewayService:
         """
         out = checks.Checked()
         nothing = {"items": [], "line": ""}
+        typed = _typed(person, text)
+        if shown:
+            self._settled.pop(typed)
+        elif settled := self._settled.get(typed):
+            return settled
         policy = rules.policy(self.svc.guard, gw, person, tools.tool_of(ANTHROPIC, ""))
         said = policy.settings.gateway.notice if policy.settings.gateway else None
         if gw.id in self.paused or said == "off" or not text.strip():
@@ -882,6 +903,8 @@ class GatewayService:
         if stopped:
             control = checks.control_of(stopped[0].kind)
             reason = Texts(gw).get(f"reason.{control}")
+            if shown:
+                self._waiting.set(typed, "1")
             return {
                 "items": _items({"stopped": stopped}),
                 "line": Texts(gw).get("mark.stopped", reason=reason),
@@ -890,11 +913,27 @@ class GatewayService:
         seen = checks.values_in(policy, [text], **found, mode="monitor")
         groups = {"hidden": hidden, "seen": seen, "sent": out.sent}
         if shown and any(groups.values()):
-            self._shown.set(_typed(person, text), "1")
+            self._shown.set(typed, "1")
         return {
             "items": _items(groups),
             "line": marks.line(Texts(gw), hidden, seen, out.sent),
         }
+
+    async def _settle(self, gw: m.Application, person: GatewayPerson, out: checks.Checked) -> None:
+        """Remember how a message a control had stopped ended, for the tool that shows it.
+
+        A choice to send a value lasts minutes, the message stays on the screen for hours.
+        """
+        typed = _typed(person, out.waiting)
+        self._settled.pop(typed)
+        found = await self.marks(gw, person, out.waiting, shown=False)
+        waits = found.pop("wait", False)
+        if out.block is not None and not waits:
+            reason = Texts(gw).get(f"reason.{out.block.control}")
+            found = {"items": [], "line": Texts(gw).get("mark.stopped", reason=reason)}
+        elif out.block is None and waits:
+            found = {"items": [], "line": ""}
+        self._settled.set(typed, found)
 
     def _chosen(
         self,
