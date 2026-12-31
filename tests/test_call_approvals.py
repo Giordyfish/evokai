@@ -768,7 +768,9 @@ async def test_teams_asks_the_managers_conversation(env: Env, fx: Fakes) -> None
     await _channel(env, "teams", "desk", {**TEAMS, "approvals": place})
 
     def last() -> dict[str, Any]:
-        return fx.teams_posts[-1][1]["attachments"][0]["content"]["actions"][0]["data"]
+        # The person's own card: what the managers' conversation is told goes out at the same time.
+        mine = [b for p, b, _ in fx.teams_posts if "managers" not in p and b.get("attachments")]
+        return mine[-1]["attachments"][0]["content"]["actions"][0]["data"]
 
     env.script.add("function:primary", [Tool("order_refund", CALL, "r1")])
     await _teams(env, _activity("Refund", id="a1"), fx.teams_token())
