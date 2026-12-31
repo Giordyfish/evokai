@@ -30,6 +30,8 @@ _TAG = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)>")
 """How a tool wraps a text of its own: where the person is, what a command printed."""
 _ADDED = ("# AGENTS.md instructions", "[Request interrupted by user")
 HEARD_SECONDS = 6 * 3600
+MUTE_SECONDS = 900
+"""How long a Claude Code session that does not say what the person writes is remembered."""
 WAITING_SECONDS = 120
 """How long a message sent waits for its answer, and one cancelled is not sent in a title."""
 
@@ -128,7 +130,26 @@ class Typed:
         self._cancelled: TtlCache[str, tuple[tuple[str, ...], ...]] = TtlCache(
             1000, WAITING_SECONDS
         )
+        self._begun: TtlCache[str, bool] = TtlCache(10_000, HEARD_SECONDS)
+        self._speaks: TtlCache[str, bool] = TtlCache(1000, HEARD_SECONDS)
+        self._mute: dict[tuple[str, str], float] = {}
         self._open: dict[tuple[str, tuple[str, ...]], tuple[float, asyncio.Event]] = {}
+
+    def begins(self, key_id: str, message: str) -> bool:
+        """Whether a message is seen for the first time, and not in a retry or a later step.
+
+        Args:
+            key_id: The person's key.
+            message: What tells it from the others (``checks.turn_of``).
+
+        Returns:
+            True once for each.
+        """
+        key = _digest(key_id, message)
+        if self._begun.get(key):
+            return False
+        self._begun.set(key, True)
+        return True
 
     def note(self, key_id: str, text: str) -> None:
         """Remember a message Claude Code's component says the person is about to send."""
@@ -147,10 +168,40 @@ class Typed:
             Them; none where nothing tells the two apart.
         """
         if tool == "claude_code":
-            return [p for p in parts if self._heard.get(_digest(key_id, p))]
+            heard = [p for p in parts if self._heard.get(_digest(key_id, p))]
+            if parts:
+                self._session(key_id, body, speaks=bool(heard))
+            return heard
         if tool == "codex":
             return parts if _of_the_person(body) else []
         return parts if tool in CHATS else []
+
+    def _session(self, key_id: str, body: dict[str, Any], *, speaks: bool) -> None:
+        """Whether a Claude Code session has the component that says what the person writes."""
+        said = body.get("metadata")
+        session = said.get("user_id") if isinstance(said, dict) else None
+        if not isinstance(session, str):
+            return
+        key = _digest(key_id, session)
+        if speaks:
+            self._speaks.set(key, True)
+            self._mute.pop((key_id, key), None)
+        elif not self._speaks.get(key):
+            now = time.monotonic()
+            self._mute = {k: at for k, at in self._mute.items() if at > now - MUTE_SECONDS}
+            self._mute[key_id, key] = now
+
+    def mute(self, key_id: str) -> bool:
+        """Whether a Claude Code session in use cannot make the window open.
+
+        Args:
+            key_id: The person's key.
+
+        Returns:
+            True for one opened before Evokai added its component, and for ``claude -p``.
+        """
+        now = time.monotonic()
+        return any(k == key_id and at > now - MUTE_SECONDS for (k, _), at in self._mute.items())
 
     def waits(self, key_id: str, text: str, *, now: bool) -> bool:
         """Whether a message waits for the person's answer.

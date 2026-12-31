@@ -170,6 +170,8 @@ class Values(dict[str, str]):
 class OnePerson(ProxyService):
     """The proxy's decisions for the one person of this computer."""
 
+    lets_go = True
+
     def __init__(self, svc: Any, person: GatewayPerson) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
@@ -179,18 +181,13 @@ class OnePerson(ProxyService):
         self.turns = Turns(self.values, self._shown)
         """The answers ChatGPT sends on its WebSocket."""
         self._unread_sockets: set[str] = set()
-        self.passed: tuple[Host, ...] = ()
-        """The hosts of the tools let through: tunnelled unread."""
+        self.blocks = Blocks()
+        """The AI services nobody may reach from this computer."""
 
-    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> None:
-        """Read these hosts and let the other tools' through, but those a company blocks."""
+    def serve(self, hosts: tuple[Host, ...], blocks: Blocks) -> None:
+        """Read these hosts, refuse the services blocked here and let everything else through."""
         self.hosts = hosts
-        self.passed = tuple(
-            h
-            for tool in HOSTS.values()
-            for h in tool
-            if h not in hosts and refused.match(h.name) is None
-        )
+        self.blocks = blocks
 
     # The person is known: nothing is learnt, bound or looked up
 
@@ -198,14 +195,19 @@ class OnePerson(ProxyService):
         """Nothing to read again: the choices are given to ``serve``."""
 
     def connect(self, host: str, port: int) -> str | None:
-        """As a company's proxy, but the hosts of a tool let through are tunnelled.
+        """What is not read goes on unopened, but the services blocked here.
+
+        The PAC file sends here only the hosts that are read. A program that takes one proxy for
+        all it does (the Claude Code inside Claude Desktop) sends the rest too: connectors,
+        packages, the person's own servers, on any port.
 
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
         """
-        if port == 443 and any(h.matches(host.lower().rstrip(".")) for h in self.passed):
-            return "tunnel"
-        return super().connect(host, port)
+        role = super().connect(host, port)
+        if role is not None:
+            return role
+        return "tunnel" if self.blocks.match(host) is None else None
 
     @staticmethod
     def learns(method: str, host: str, path: str) -> str | None:
@@ -689,15 +691,15 @@ class Chats:
             loop.call_soon_threadsafe(engine.stop)
         await asyncio.to_thread(thread.join, 5)
 
-    def serve(self, hosts: tuple[Host, ...], refused: Blocks) -> str:
-        """Read these hosts and let the other tools' through, but those a company blocks.
+    def serve(self, hosts: tuple[Host, ...], blocks: Blocks) -> str:
+        """Read these hosts, refuse the services blocked here and let everything else through.
 
         Returns:
             The address the hosts go to, for the PAC file.
         """
         if self.proxy is None or self.engine is None:
             return ""
-        self.proxy.serve(hosts, refused)
+        self.proxy.serve(hosts, blocks)
         return f"{profile.HOST}:{self.engine.port}"
 
 

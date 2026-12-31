@@ -461,7 +461,7 @@ class Desktop:
                 self.others.failed(e)
                 blocks = Blocks()
         if network is not None and (read or blocks):
-            address = self.chats.serve(read, self.others.theirs()) if read and self.chats else ""
+            address = self.chats.serve(read, blocks) if read and self.chats else ""
             self._pac = catalogue.pac(
                 read, address, services=blocks.domains, refuser=self.others.refuser.address
             )
@@ -994,6 +994,10 @@ class Desktop:
         """
         state = await self._state()
         until = state.get("paused_until")
+        decide = await self.deciding()
+        # What is hidden there goes without asking, whatever the person chose.
+        asks = decide["on"] and decide["when"] == force.HIDING
+        mute = asks and self.svc.gateway.typed.mute(await self._key_id())
         return {
             "paused": until is not None,
             "pausedUntil": until or None,
@@ -1005,7 +1009,8 @@ class Desktop:
                     "state": t.state(),
                     "file": str(t.path),
                     "problem": self.problems.get(t.id, ""),
-                    "notes": t.notes() if isinstance(t, Noting) else [],
+                    "notes": (t.notes() if isinstance(t, Noting) else [])
+                    + (["reopen"] if mute and t.id == "claude_code" else []),
                 }
                 for t in self.tools.values()
             ],
@@ -1030,7 +1035,7 @@ class Desktop:
             "rules": await self.ruled(),
             "words": self.words.view(),
             "pictures": await self.pictures.view(),
-            "decide": await self.deciding(),
+            "decide": decide,
             "company": await self.company.view(await self._gateway()),
         }
 

@@ -4630,6 +4630,7 @@ export const en = {
   'dk.st.nokey.gemini_cli': 'Not signed in yet. With a Gemini API key it is protected; with a Google account it is not.',
   'dk.note.chatgpt_login': 'Except for OpenAI: with a ChatGPT sign-in OpenCode goes straight there.',
   'dk.note.project_env': 'Except in projects with their own .env file: Gemini CLI reads that one and goes straight to Google.',
+  'dk.note.reopen': 'A session in use cannot open the question window, so there the data is hidden without asking. Close it and open it again. With «claude -p» it is always so.',
   'dk.note.voice': 'Its web search and account services still go straight to Mistral.',
   'dk.st.other': 'It already uses another address, set in {file}. Evokai leaves it as it is.',
   'dk.st.unreadable': 'Its settings file cannot be read: {file}. Evokai has not touched it.',

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import stat
 import tomllib
 from pathlib import Path
@@ -219,3 +220,26 @@ def test_codex_providers_on_one_line_are_left_alone(codex: Codex) -> None:
     with pytest.raises(ToolError):
         codex.connect(DOOR)
     assert codex.path.read_text() == before
+
+
+def test_claude_code_is_told_the_certificate(tmp_path: Path) -> None:
+    tool = ClaudeCode({"CLAUDE_CONFIG_DIR": str(tmp_path / "c")})
+    root = tmp_path / "root.crt"
+    if shutil.which("claude") is None:
+        assert tool.trust(root) is False  # no Claude Code: no folder is made for it
+    tool.folder.mkdir()
+    mine = '{\n  "env": {"FOO": "1"},\n  "model": "opus"\n}\n'
+    tool.path.write_text(mine)
+    assert tool.trust(root) and tool.trust(root)
+    assert json.loads(tool.path.read_text())["env"] == {
+        "FOO": "1",
+        "NODE_EXTRA_CA_CERTS": str(root),
+    }
+    tool.distrust(root)
+    assert json.loads(tool.path.read_text()) == json.loads(mine)
+    # Somebody else's certificate stays, and Evokai says that its own is not there.
+    tool.path.write_text('{"env": {"NODE_EXTRA_CA_CERTS": "/etc/company.pem"}}')
+    before = tool.path.read_text()
+    assert tool.trust(root) is False
+    tool.distrust(root)
+    assert tool.path.read_text() == before

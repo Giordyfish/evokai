@@ -205,9 +205,11 @@ class EvokaiAddon:
         ``CONNECT`` to a host that is read cannot be turned into a tunnel by naming another host.
         """
         sni = data.client_hello.sni or ""
+        server = data.context.server.address
+        if not sni and self.proxy.lets_go and server is not None:
+            sni = str(server[0])  # a server called by its number has no name to ask for
         if not sni or self.proxy.connect(sni, 443) != "tunnel":
             return
-        server = data.context.server.address
         if server is not None and self.proxy.connect(str(server[0]), 443) != "tunnel":
             log.info("proxy_tunnel_mismatch")
             return
@@ -233,6 +235,11 @@ class EvokaiAddon:
             flow.response = _response(await self.proxy.check_page(_request(flow), tls=tls))
             return
         action = None if tls else self.proxy.note_site(host, str(flow.client_conn.peername[0]))
+        if not tls and self.proxy.lets_go and role == "tunnel":
+            # Both names: the one it connects to, and the one it says it wants.
+            if self.proxy.connect(r.host, 443) == "tunnel":
+                r.stream = True
+                return
         if role != "intercept" or not tls:
             flow.response = _refused(host, blocked=action == sites.BLOCK)
             return

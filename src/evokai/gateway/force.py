@@ -302,6 +302,30 @@ class Choices:
                     held[QUIET + name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
 
+    async def renew(self, key_id: str, names: Iterable[str]) -> None:
+        """The person wrote a new message: what they chose for a moment was about the one before.
+
+        A value the new message does not repeat keeps its choice, for the conversation that has it.
+
+        Args:
+            key_id: The person's gateway key.
+            names: The placeholders of the values in the new message.
+        """
+        told = {n for name in names for n in (name, QUIET + name)}
+        async with self._lock:
+            held = await self.every(key_id)
+            left = {}
+            for name, c in held.items():
+                mine = name in told or control_of_name(name) in ("input.size", "scope")
+                if mine and c["until"] is not None:
+                    continue
+                there = c.get("where_not_hidden")
+                if mine and there is not None and there["until"] is not None:
+                    c = {k: v for k, v in c.items() if k != "where_not_hidden"}
+                left[name] = c
+            if left != held:
+                await self._write(key_id, left)
+
     async def unasked(self, key_id: str) -> list[dict[str, Any]]:
         """What goes hidden without asking from now on, the latest first.
 

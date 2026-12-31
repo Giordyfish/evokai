@@ -260,6 +260,10 @@ class Settings:
 class ProxyService:
     """The proxy's decisions, on the gateway's services."""
 
+    lets_go = False
+    """Whether the hosts it does not know go on unread (a person's own computer), or are refused
+    (a company's proxy, which must not become an open door)."""
+
     def __init__(
         self,
         svc: Any,

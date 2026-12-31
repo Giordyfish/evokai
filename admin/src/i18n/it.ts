@@ -4628,6 +4628,7 @@ export const it: Messages = {
   'dk.st.nokey.gemini_cli': 'Accesso non ancora fatto. Con una API key di Gemini è protetto, con un account Google no.',
   'dk.note.chatgpt_login': 'Tranne per OpenAI: con l\'accesso ChatGPT OpenCode ci va direttamente.',
   'dk.note.project_env': 'Tranne nei progetti con un proprio file .env: Gemini CLI legge quello e va direttamente da Google.',
+  'dk.note.reopen': 'Una sessione in uso non può aprire la finestra con la domanda: lì i dati vengono nascosti senza chiedere. Chiudila e riaprila. Con «claude -p» è sempre così.',
   'dk.note.voice': 'La ricerca web e i servizi dell\'account vanno ancora direttamente da Mistral.',
   'dk.st.other': 'Usa già un altro indirizzo, impostato in {file}. Evokai lo lascia com\'è.',
   'dk.st.unreadable': 'Il suo file di impostazioni non si legge: {file}. Evokai non l\'ha toccato.',

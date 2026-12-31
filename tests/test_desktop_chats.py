@@ -6,6 +6,7 @@ never changes those of the computer it runs on.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import json
@@ -23,6 +24,7 @@ from starlette.responses import JSONResponse, Response
 
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
+from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
 from evokai.gateway.proxy.service import ProxyService
@@ -254,6 +256,35 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
     assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
 
 
+async def test_a_program_that_sends_everything_here_reaches_the_rest(pc: Pc) -> None:
+    """The Claude Code inside Claude Desktop takes the proxy of one host for all it does."""
+    await pc.desk.put("/ais", {"services": ["deepseek"]})
+    hits: list[bytes] = []
+
+    async def plain(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        hits.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(plain, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with pc.app() as app:
+            assert (await app.get(f"http://127.0.0.1:{port}/x")).text == "hi"
+            with pytest.raises(httpx.ProxyError):
+                await app.get("https://chat.deepseek.com/")
+            assert (await app.get("http://chat.deepseek.com/")).status_code == 403
+    finally:
+        server.close()
+    assert hits[0].startswith(b"GET /x")
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    for host, at in (("registry.npmjs.org", 443), ("mcp.example.com", 8443), ("10.0.0.7", 443)):
+        assert proxy.connect(host, at) == "tunnel", host
+    assert proxy.connect("claude.ai", 443) == "intercept"
+    assert proxy.connect("chat.deepseek.com", 443) is None
+
+
 async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
     pc.up.answers[CHAT + "/completion"] = _claude
     url = "https://claude.ai" + CHAT + "/completion"
@@ -317,8 +348,8 @@ async def test_the_root_key_is_never_kept_and_the_certificate_signs_only_ai_host
     assert found is not None and "example.com" not in found.permitted
     async with pc.app() as app:
         assert "is trusted" in (await app.get("https://evokai.check/")).text
-        with pytest.raises(httpx.ProxyError):
-            await app.get("https://example.com/")
+    # Any other site goes on unopened: its own certificate reaches the app.
+    assert pc.desk.app.state.desktop.chats.proxy.connect("example.com", 443) == "tunnel"
 
 
 def test_after_a_crash_the_network_is_put_back(computer: Computer, tmp_path: Path) -> None:
@@ -486,8 +517,11 @@ def test_the_certificate_goes_in_the_browsers_stores(
     assert asked[-1] == ("set-environment", named)
     for folder in (firefox, tmp_path / ".pki" / "nssdb"):
         assert names(folder).count(system.NAME) == 1
+    settings = ClaudeCode().path
+    assert json.loads(settings.read_text())["env"] == {"NODE_EXTRA_CA_CERTS": str(certificate.root)}
     store.remove(certificate.root)
     assert not system.EditorsEnv.file().exists()
+    assert "env" not in json.loads(settings.read_text())
     assert asked[-1] == ("unset-environment", "NODE_EXTRA_CA_CERTS")
     monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/etc/company.pem")
     system.EditorsEnv().add(certificate.root)  # another's choice stays

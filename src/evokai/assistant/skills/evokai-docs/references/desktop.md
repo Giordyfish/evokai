@@ -200,15 +200,17 @@ change your mind, what you already chose still holds.
 - **An agent that writes to another agent** is not you. Evokai can tell the two apart in Claude Code (while it shows
   Evokai's mark in the conversation), in Codex, and in the chats: Claude, ChatGPT, Gemini, Microsoft 365 Copilot, Le Chat
   and Grok. In every other tool, and in Claude Code with the mark off, it does not ask before hiding: the data goes
-  hidden. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
+  hidden. A Claude Code session opened before Evokai added its mark cannot ask either, nor can `claude -p`: *Protection*
+  says so when one is in use; close it and open it again. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
   wrote, so there the window can also name something the app added.
 - The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
   answering.
 - *Do not ask me again about this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.
-- Without that box, the choice holds for ten minutes, for that value, that file, that text or that topic: anything else
-  the tool adds is asked about again.
+- Without that box, the choice is about that message, with all the tool does to answer it: write the same value, a
+  topic or a long text again, and you are asked again. The conversation keeps, for ten minutes, what you chose for the
+  messages before.
 - A value you hid stays hidden in the tools that can hide it, also when you send it as it is in one that cannot.
 - In a [company](#in-a-company) the company decides for which controls you are asked, and none at first; nobody is asked
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
@@ -286,7 +288,11 @@ What to know:
   GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen;
 - the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
-- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Editors do not read the
+- a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
+  unread; only the AI sites you block are refused;
+- on Linux it works with GNOME and KDE and needs `certutil` (`libnss3-tools` or `nss-tools`). Evokai also names its
+  certificate in Claude Code's settings (`NODE_EXTRA_CA_CERTS`, in `~/.claude/settings.json`), because the Claude Code
+  inside Claude Desktop does not read the browsers' certificates: open it again once. Editors do not read the
   browsers' certificates there, so Evokai names its own in the session's settings (`NODE_EXTRA_CA_CERTS`, in
   `~/.config/environment.d`): sign out and in again once. A value already set is left alone, and an editor is read only when
   it follows the system's proxy. Tried with VS Code 1.151: its own network and the extensions that use Node's `https` work;

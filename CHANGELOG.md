@@ -8,6 +8,18 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Changed
+
+- **Evokai asks again at every message.** Without *Do not ask me again about this data*, a choice made in the window is
+  about that message: until now it held for ten minutes, also for the next messages with the same value.
+
+### Fixed
+
+- **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what
+  it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
+- **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without
+  opening the window, and nothing said why.
+
 ## [0.24.0] - 2026-12-31
 
 ### Added

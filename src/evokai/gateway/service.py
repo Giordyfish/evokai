@@ -137,6 +137,16 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _body_digest(body: Any, text: str) -> str:
+    """What tells a chat's message from the one before with the same words: its own ids.
+
+    Returns:
+        A digest of the request.
+    """
+    said = json.dumps(body, sort_keys=True, default=str) if body else text
+    return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def _not_sent(control: str) -> Block:
     """A message its person chose not to send.
 
@@ -824,7 +834,7 @@ class GatewayService:
         view = gemini.as_messages(body) if kind == gemini.GEMINI else body
         blocked, hiding = rules.blocked(settings, person, tool), force.when(settings) == "hiding"
         wrote: list[str] = []
-        if self.asker is not None and (blocked or hiding) and not count and force.can_wait.get():
+        if self.asker is not None and not count and force.can_wait.get():
             wrote = typed.words(body, view, kind, tool, text)
         if blocked and not (
             wrote
@@ -983,7 +993,11 @@ class GatewayService:
         unread = checks.unread_content(view)
         unread_names = checks.unread_names(view) if unread else ()
         can_hide = kind in masking.FORMATS and bool(body)
-        first = self.typed.own(person.key_id, tool, body, wrote) if masking_all and hiding else []
+        first = self.typed.own(person.key_id, tool, body, wrote)
+        if first and self.typed.begins(person.key_id, out.turn or _body_digest(body, text)):
+            await self._renew(person, policy, first, key, level)
+        if not (masking_all and hiding):
+            first = []
         written = tuple(first)
         while True:
             chosen = force.held_to(await self.choices.every(person.key_id), may, can_hide=can_hide)
@@ -1173,6 +1187,8 @@ class GatewayService:
         level = levels.open_(policy, own)
         if level is not None:
             await level.learn([text], self.svc.guard.detector)
+        if shown and self.asker is not None:
+            await self._renew(person, policy, [text], key, level)
         chosen = force.held_to(
             await self.choices.every(person.key_id),
             force.allowed(gw.gateway, policy.floors),
@@ -1332,6 +1348,14 @@ class GatewayService:
             message=message,
             by=by,
         )
+
+    async def _renew(
+        self, person: GatewayPerson, policy: Any, texts: list[str], key: bytes, level: Any
+    ) -> None:
+        """A new message: what was chosen for a moment about its values is asked again."""
+        known, own = self.svc.guard.known_secrets, person.own()
+        found = checks.values_in(policy, texts, key=key, known=known, own=own, level=level)
+        await self.choices.renew(person.key_id, [it.token for it in found])
 
     async def _unsettled(
         self, person: GatewayPerson, names: list[str], may: tuple[str, ...]
