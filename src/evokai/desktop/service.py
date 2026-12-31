@@ -172,7 +172,7 @@ class Desktop:
         self._loop = asyncio.get_running_loop()
         said = await self.svc.store.console_preferences.get(preferences.OPERATOR)
         if said is not None:
-            profile.speak(preferences.read(said.value).language)
+            self._look(preferences.read(said.value))
         gw = await self._gateway()
         await self._person(gw)
         await self.company.start()
@@ -184,10 +184,14 @@ class Desktop:
             await self._save(paused_until=None)
         await self.apply()
 
-    async def speak(self, language: str) -> None:
-        """Write in the language the person has just chosen in the console."""
-        profile.speak(language)
+    async def look(self, chosen: preferences.Preferences) -> None:
+        """Follow what the person has just chosen in the console: the language and the theme."""
+        self._look(chosen)
         await self._gateway()
+
+    def _look(self, chosen: preferences.Preferences) -> None:
+        profile.speak(chosen.language)
+        self.window.say("look", language=chosen.language, theme=chosen.theme)
 
     async def stop(self) -> None:
         """Put the tools back as they were; what cannot be put back is logged."""

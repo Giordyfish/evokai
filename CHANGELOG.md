@@ -29,6 +29,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ### Fixed
 
+- **The question window and the first page of Evokai Desktop follow the theme and the language chosen in the console.**
+  They took the computer's: on a dark desktop they stayed dark with a light Evokai.
 - **Closing Evokai Desktop no longer stops the sessions already open.** Claude Code, Codex and the others read their
   settings when they start, so an open session went on calling an address where nobody answered. A small process now
   takes Evokai's place and passes everything straight to the provider, without reading it, until Evokai is opened

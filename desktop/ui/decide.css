@@ -3,7 +3,7 @@
 @font-face{font-family:Onest;src:url(onest.woff2);font-weight:100 900}
 @font-face{font-family:Frag;src:url(frag.woff2)}
 :root{color-scheme:light;--card:#fff;--soft:#faf9fd;--ln:#e3dfee;--hov:#eae7f4;--tx:#1b1530;--mu:#5f587a;--vi:#6a4cf0;--on:#fff;--vit:#5538d8;--vis:#efecfe;--bg:#f5f3fa}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--card:#1a1629;--soft:#161223;--ln:#3a3356;--hov:#2c2643;--tx:#efecfb;--mu:#b3adca;--vi:#8f77ff;--on:#140f26;--vit:#b7a7ff;--vis:#2a2250;--bg:#100d1c}}
+:root[data-theme=dark]{color-scheme:dark;--card:#1a1629;--soft:#161223;--ln:#3a3356;--hov:#2c2643;--tx:#efecfb;--mu:#b3adca;--vi:#8f77ff;--on:#140f26;--vit:#b7a7ff;--vis:#2a2250;--bg:#100d1c}
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent;overflow:hidden}
 .solid,.solid body{background:var(--bg)}

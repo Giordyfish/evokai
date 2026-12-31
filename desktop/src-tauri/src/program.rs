@@ -13,7 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::engine::{self, Engine};
 use crate::state::Remembered;
-use crate::text::t;
+use crate::text::{self, t};
 use crate::{decide, tray, update, window};
 
 #[derive(Clone, Default, PartialEq)]
@@ -46,6 +46,7 @@ pub struct Program(Mutex<Inner>);
 impl Program {
     pub fn new(home: PathBuf, archive: PathBuf, version: String) -> Self {
         let remembered = Remembered::read(&home);
+        text::choose(&remembered.language, &remembered.theme);
         Self(Mutex::new(Inner {
             home,
             archive,
@@ -306,6 +307,22 @@ fn hear(app: &AppHandle, m: &Value) {
                 tauri::async_runtime::spawn(async move {
                     update::check(&app).await;
                 });
+            }
+        }
+        Some("look") => {
+            let (language, chosen) =
+                (m["language"].as_str().unwrap_or("auto"), m["theme"].as_str().unwrap_or("system"));
+            if text::choose(language, chosen) {
+                {
+                    let program = app.state::<Program>();
+                    let mut inner = program.lock();
+                    inner.remembered.language = language.to_owned();
+                    inner.remembered.theme = chosen.to_owned();
+                    let home = inner.home.clone();
+                    inner.remembered.write(&home);
+                }
+                app.set_theme(text::theme());
+                tray::refresh(app);
             }
         }
         Some("ask") => asked(app, m),

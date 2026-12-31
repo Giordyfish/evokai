@@ -8,7 +8,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::program::{NAME, engine_say};
-use crate::text::language;
+use crate::text::{look, theme};
 
 fn label(id: &str) -> String {
     format!("decide-{id}")
@@ -61,8 +61,9 @@ pub fn open(app: &AppHandle, m: &Value) {
     let height = 290.0 + 25.0 * title.div_ceil(34).min(3) as f64 + swap + if m["lasting"] == true { 36.0 } else { 0.0 };
     let (going, asked) = (app.clone(), id.to_owned());
     let clear = see_through(app);
-    let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
+    let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", look()).into()))
         .title(NAME)
+        .theme(theme())
         .inner_size(510.0, height)
         // The wizard stands on the edge of a sheet: no frame around them.
         .decorations(false)

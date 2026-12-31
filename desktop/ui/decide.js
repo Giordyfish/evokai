@@ -52,7 +52,7 @@ const TEXT = {
 }
 const q = window.QUESTION
 // The language chosen in Evokai's pages; without one, the computer's.
-const lang = TEXT[q.language] ? q.language : location.hash === '#it' ? 'it' : 'en'
+const lang = TEXT[q.language] ? q.language : window.LANGUAGE
 const say = TEXT[lang]
 const at = (id) => document.getElementById(id)
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k])

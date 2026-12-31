@@ -190,6 +190,25 @@ async def test_a_request_hides_the_data_and_the_answer_has_it_back(desk: Desk) -
     assert text.startswith("> 🪄 **Evokai** · 2 ") and "🔒" in text
 
 
+async def test_the_window_looks_as_the_console_does(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[dict[str, Any]] = []
+    window = service.of(desk.app).window
+    monkeypatch.setattr(window, "say", lambda event, **x: said.append({"event": event, **x}))
+    code = await desk.client.post("/agent/v1/console/login-code", headers=desk.operator)
+    await desk.client.post(
+        "/agent/v1/console/login", json={"code": code.json()["code"]}, headers=CONSOLE
+    )
+    url = "/agent/v1/console/me/preferences"
+    await desk.client.put(url, json={"language": "it", "theme": "light"}, headers=CONSOLE)
+    await service.of(desk.app).start()  # the next time it opens
+    await desk.client.delete(url, headers=CONSOLE)
+    looks = [x for x in said if x["event"] == "look"]
+    chosen = {"event": "look", "language": "it", "theme": "light"}
+    assert looks == [chosen, chosen, {**chosen, "language": "auto", "theme": "system"}]
+
+
 async def test_the_mark_speaks_the_language_of_the_console(desk: Desk) -> None:
     async def choose(language: str) -> str:
         url = "/agent/v1/console/me/preferences"
