@@ -13,13 +13,13 @@ in part counts as missed. A **false alarm** is something covered that is not per
 |---|---|---|---|
 | Italian, held out (51 texts, 92 values) | `basic` | 13 (14%) | 0 |
 | | `light` | 65 (71%) | 1 |
-| | `strong` | 88 (96%) | 3 |
+| | `strong` | 86 (93%) | 2 |
 | English, held out (28 texts, 44 values) | `basic` | 5 (11%) | 0 |
 | | `light` | 30 (68%) | 0 |
 | | `strong` | 42 (95%) | 1 |
 | Italian, first set (56 texts, 91 values) | `basic` | 25 (27%) | 0 |
 | | `light` | 60 (66%) | 0 |
-| | `strong` | 87 (96%) | 1 |
+| | `strong` | 87 (96%) | 0 |
 | Italian, second set (24 texts, 35 values) | `basic` | 7 (20%) | 0 |
 | | `light` | 29 (83%) | 0 |
 | | `strong` | 35 (100%) | 1 |
@@ -34,7 +34,7 @@ What each level covers, on all five sets together (the types with the most value
 
 | | `basic` | `light` | `strong` | Values |
 |---|---|---|---|---|
-| Names | 0 | 69 | 125 | 131 |
+| Names | 0 | 69 | 123 | 131 |
 | Addresses | 0 | 20 | 25 | 25 |
 | Dates of birth | 0 | 20 | 20 | 20 |
 | Tax codes, VAT numbers, cards, IBANs, e-mails, phone numbers | 53 | 53 | 53 | 53 |
