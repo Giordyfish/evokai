@@ -1314,6 +1314,10 @@ export interface DesktopProtection {
     controls: PeopleDecide[]
     /** Without Evokai Desktop's window nobody can be asked. */
     window: boolean
+    /** The wizard of that window: it moves, it stands still, or it is not there. */
+    mascot: 'on' | 'still' | 'hidden'
+    /** The window stays until it is answered; else for a while, and the time stops when the person touches it. */
+    waits: boolean
     /** What goes as it is from now on: a placeholder, never the value, and when it was chosen (seconds). */
     sent: Array<{ name: string; at: number }>
     /** What goes hidden without asking from now on, the same way. */

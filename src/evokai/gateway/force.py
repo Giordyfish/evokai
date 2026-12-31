@@ -61,7 +61,8 @@ ONCE_SECONDS = 600
 message, or the time to send it again after a link."""
 TICKET_SECONDS = 600
 WAIT_SECONDS = 55
-"""How long a message waits for the person, in all: the coding tools wait about as long."""
+"""How long a message waits for a person who does nothing, in all: the coding tools wait about as
+long. On their own computer they can choose that it waits for them, however long it takes."""
 _PERSONAL = frozenset({*pii._LABELS.values(), *pii.EXTRA_LABELS.values()})
 """The names of the placeholders of personal data; any other is a secret's."""
 KEEP = 2000
@@ -116,6 +117,8 @@ class Reply:
     """False when nobody answered: it is what happens then (``Question.otherwise``)."""
     seen: bool = True
     """False when this question was never on the screen."""
+    clear: tuple[str, ...] = ()
+    """With ``hide``, the names of the values that go as they are all the same."""
 
 
 def allowed(

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Iterable
@@ -256,15 +257,25 @@ class Typed:
         if now:
             self._waiting.set(key, True)
             self.asking(key_id, [text])
-        return self._waiting.get(key) is True
+        return self._waiting.get(key) is True or any(
+            of == key_id and text.strip() in said and at == math.inf
+            for (of, said), (at, _) in self._open.items()
+        )
 
-    def asking(self, key_id: str, parts: Iterable[str]) -> None:
-        """The person is about to be asked about a message."""
+    def asking(self, key_id: str, parts: Iterable[str], *, held: bool = False) -> None:
+        """The person is about to be asked about a message.
+
+        Args:
+            key_id: The person's key.
+            parts: Its texts.
+            held: The question is there: it is open until ``answered``, however long that takes.
+        """
         now = time.monotonic()
         for k in [k for k, (at, _) in self._open.items() if at < now - WAITING_SECONDS]:
             self._open.pop(k)[1].set()
         key = (key_id, tuple(p.strip() for p in parts))
-        self._open.setdefault(key, (now, asyncio.Event()))
+        _, event = self._open.get(key) or (now, asyncio.Event())
+        self._open[key] = (math.inf if held else now, event)
 
     def answered(self, key_id: str, parts: Iterable[str], *, cancelled: bool) -> None:
         """A message waits no more.
@@ -292,7 +303,7 @@ class Typed:
         Args:
             key_id: The person's key.
             text: A title request, a summary, a token count.
-            by: Until when it can wait (``time.monotonic``).
+            by: Until when it can wait for a question to open (``time.monotonic``).
 
         Returns:
             True when it must not go.
@@ -302,5 +313,7 @@ class Typed:
                 try:
                     await asyncio.wait_for(event.wait(), max(0.0, by - time.monotonic()))
                 except TimeoutError:
-                    return False
+                    if self._open.get((key, said), (0.0,))[0] != math.inf:
+                        return False
+                    await event.wait()  # the person is still looking at the question
         return any(all(p in text for p in said) for said in self._cancelled.get(key_id) or ())

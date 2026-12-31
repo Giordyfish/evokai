@@ -27,7 +27,7 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import elsewhere, profile, repair, system
+from evokai.desktop import ask, elsewhere, profile, repair, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
@@ -178,6 +178,7 @@ class Desktop:
         await self.company.start()
         if await self._wants_strong():
             self._strong()
+        await self._dress()
         state = await self._chosen()
         until = state.get("paused_until")
         if until is not None and until != 0 and until <= time.time():
@@ -738,13 +739,32 @@ class Desktop:
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
+    async def window_of_questions(self, *, mascot: str | None, waits: bool | None) -> None:
+        """Choose how the window that asks looks, and whether it waits for the person.
+
+        Args:
+            mascot: ``ask.MASCOTS``; None leaves it as it is.
+            waits: Whether a question stays until it is answered; None leaves it as it is.
+        """
+        said = {"mascot": mascot, "waits": waits}
+        before = (await self._chosen()).get("asking") or {}
+        await self._save(asking={**before, **{k: v for k, v in said.items() if v is not None}})
+        await self._dress()
+
+    async def _dress(self) -> None:
+        said = (await self._chosen()).get("asking") or {}
+        mascot = said.get("mascot")
+        self.asking.mascot = mascot if mascot in ask.MASCOTS else ask.MASCOTS[0]
+        self.asking.waits = said.get("waits") is True
+
     async def deciding(self) -> dict[str, Any]:
         """What the person decides on, for the Protection page.
 
         Returns:
             on, when (``force.when``), controls (those they may decide on), window (without one
-            nobody is asked), sent (what goes as it is from now on: name and when it was chosen),
-            hidden (what goes hidden without asking, the same way).
+            nobody is asked), mascot (``ask.MASCOTS``), waits (a question stays until it is
+            answered), sent (what goes as it is from now on: name and when it was chosen), hidden
+            (what goes hidden without asking, the same way).
         """
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
@@ -754,6 +774,8 @@ class Desktop:
             "when": force.when(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
+            "mascot": self.asking.mascot,
+            "waits": self.asking.waits,
             "sent": await self.svc.gateway.choices.lasting(await self._key_id()),
             "hidden": await self.svc.gateway.choices.unasked(await self._key_id()),
         }

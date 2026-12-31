@@ -1070,7 +1070,7 @@ class GatewayService:
                 first = []  # once per message
                 if question is not None:
                     reply = await self.asked(person, question, written)
-                    if reply.do == "send":
+                    if reply.do == "send" or reply.clear:
                         del events[seen_events:]
                         continue
                     if reply.do == "stop":
@@ -1485,19 +1485,19 @@ class GatewayService:
         """
         if self.asker is None:
             return force.Reply(question.otherwise, given=False, seen=False)
-        self.typed.asking(person.key_id, written)
+        self.typed.asking(person.key_id, written, held=True)
         cancelled = False
         try:
             reply = await self.asker(question)
             cancelled = reply.do == "stop"
         finally:
             self.typed.answered(person.key_id, written, cancelled=cancelled)
-        if reply.do == "send":
-            await self.choices.add(
-                person.key_id, question.names, "send", always=reply.always, answer=True
-            )
-        elif reply.do == "hide" and reply.seen:
-            await self.choices.leave_hidden(person.key_id, question.names, always=reply.always)
+        send = question.names if reply.do == "send" else reply.clear
+        if send:
+            await self.choices.add(person.key_id, send, "send", always=reply.always, answer=True)
+        if reply.do == "hide" and reply.seen:
+            hide = [n for n in question.names if n not in send]
+            await self.choices.leave_hidden(person.key_id, hide, always=reply.always)
         return reply
 
     @staticmethod
@@ -1540,7 +1540,10 @@ class GatewayService:
         if reply.do == "stop" or (reply.do == "hide" and not question.can_hide):
             return False
         always = reply.always and question.lasting
-        await self.choices.add(person.key_id, question.names, reply.do, always=always, answer=True)
+        names = [n for n in question.names if n not in reply.clear]
+        await self.choices.add(person.key_id, names, reply.do, always=always, answer=True)
+        if reply.clear:
+            await self.choices.add(person.key_id, reply.clear, "send", always=always, answer=True)
         return True
 
     def _name(

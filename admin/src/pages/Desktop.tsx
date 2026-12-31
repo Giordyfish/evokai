@@ -332,6 +332,7 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
 }
 
 const WHEN = ['never', 'stopped', 'hiding'] as const
+const MASCOT = ['on', 'still', 'hidden'] as const
 
 /** When Evokai asks what to do with a message, and what it does not ask about any more. */
 function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['decide']; by: string | null; busy: boolean; onChange: (when: DesktopProtection['decide']['when']) => void; set: (d: DesktopProtection['decide']) => void }) {
@@ -351,6 +352,26 @@ function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['dec
           <p class="hint">{t(d.window ? `dk.decide.${d.when}.hint` : 'dk.decide.noWindow')}</p>
         </>
       )}
+      {d.window && (by ? d.on : d.when !== 'never') ? (
+        <>
+          <div class="dkswitch">
+            <Switch on={!d.waits} aria={t('dk.window.timer')} onChange={(on) => send('/decide/window', { waits: !on })} />
+            <div>
+              <b>{t('dk.window.timer')}</b>
+              <p class="hint">{t(d.waits ? 'dk.window.timerOff' : 'dk.window.timerOn')}</p>
+            </div>
+          </div>
+          <h3 class="dksent">{t('dk.window.mascot')}</h3>
+          <Seg
+            options={MASCOT}
+            value={d.mascot}
+            label={t('dk.window.mascot')}
+            labels={{ on: t('dk.window.mascot.on'), still: t('dk.window.mascot.still'), hidden: t('dk.window.mascot.hidden') }}
+            onChange={(mascot) => send('/decide/window', { mascot })}
+          />
+          {d.mascot === 'on' ? <p class="hint">{t('dk.window.mascotHint')}</p> : null}
+        </>
+      ) : null}
       {known.map((k) =>
         k.rows.length ? (
           <div key={k.title}>

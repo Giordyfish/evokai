@@ -10,10 +10,7 @@
   </head>
   <body>
     <main role="alertdialog" aria-labelledby="title" aria-describedby="line">
-      <picture id="wizard">
-        <source media="(prefers-reduced-motion: reduce)" srcset="wizard.png" />
-        <img src="wizard.webp" width="112" height="112" alt="Evokai" draggable="false" />
-      </picture>
+      <div id="wizard"><img id="mage" width="112" height="112" alt="Evokai" draggable="false" /></div>
       <p id="where"></p>
       <section>
         <h1 id="title"></h1>
@@ -28,7 +25,7 @@
           <button id="send"></button>
           <button id="stop"></button>
         </div>
-        <div id="left" aria-hidden="true"><i></i></div>
+        <div id="left" aria-hidden="true"><i id="time"></i></div>
       </section>
     </main>
   </body>

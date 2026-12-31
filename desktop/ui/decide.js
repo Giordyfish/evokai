@@ -9,19 +9,26 @@ const TEXT = {
     'input.size': ['This message is very long: {detail} characters'],
     scope: ['This message is about «{detail}»'],
     hiding: ['Shall I hide this?', 'Shall I hide these {n}?'],
+    some: 'Shall I hide {k} of these {n}?',
     'gateway.tool': ['You blocked {tool}. Let it work again?'],
     line: {
       stop: 'If you do not answer, it stays stopped.',
       hide: 'If you do not answer, it goes hidden.',
       'gateway.tool': 'If you do not answer, it stays blocked.',
+      waits: 'The message waits for your answer.',
     },
     wrote: 'You wrote',
     reads: 'The AI will read',
+    change: 'The AI will read (click to change)',
+    hidden: '{text}: hidden. Click to send it in clear.',
+    clear: '{text}: in clear. Click to hide it.',
     more: 'and {n} more',
     always: ['Remember the choice for this data'],
     hide: 'Hide and send',
     send: 'Send in clear',
     stop: 'Cancel',
+    mixed: 'Send like this',
+    all: 'All in clear',
     unblock: 'Unblock and send',
     leave: 'Leave it blocked',
   },
@@ -33,19 +40,26 @@ const TEXT = {
     'input.size': ['Questo messaggio è molto lungo: {detail} caratteri'],
     scope: ['Questo messaggio parla di «{detail}»'],
     hiding: ['Nascondo questo dato?', 'Nascondo questi {n} dati?'],
+    some: 'Nascondo {k} di questi {n} dati?',
     'gateway.tool': ['Hai bloccato {tool}. Lo riattivo?'],
     line: {
       stop: 'Se non rispondi, resta fermo.',
       hide: 'Se non rispondi, parte nascosto.',
       'gateway.tool': 'Se non rispondi, resta bloccato.',
+      waits: 'Il messaggio aspetta la tua risposta.',
     },
     wrote: 'Hai scritto',
     reads: 'L\'IA leggerà',
+    change: 'L\'IA leggerà (clicca per cambiare)',
+    hidden: '{text}: nascosto. Clicca per inviarlo in chiaro.',
+    clear: '{text}: in chiaro. Clicca per nasconderlo.',
     more: 'e altri {n}',
     always: ['Ricorda la scelta per questo dato', 'Ricorda la scelta per questi dati'],
     hide: 'Nascondi e invia',
     send: 'Invia in chiaro',
     stop: 'Annulla',
+    mixed: 'Invia così',
+    all: 'Tutto in chiaro',
     unblock: 'Riattiva e invia',
     leave: 'Lascia bloccato',
   },
@@ -61,45 +75,132 @@ const [one, many] = say[q.control]
 const [always, alwaysMany] = say.always
 const detail = q.control === 'input.size' ? Number(q.detail).toLocaleString(lang) : q.detail
 
-document.documentElement.lang = lang
+// Each value can be hidden or sent on its own, when there is more than one.
+const each = q.canHide && q.items.length > 1
+const clear = new Set()
+const root = document.documentElement
+root.lang = lang
 at('where').textContent = fill(say.where, { tool: q.tool })
 at('title').textContent = fill(n > 1 && many ? many : one, { n, detail, tool: q.tool })
-at('line').textContent = say.line[q.control] ?? say.line[q.otherwise] ?? say.line.stop
+at('line').textContent = q.seconds ? (say.line[q.control] ?? say.line[q.otherwise] ?? say.line.stop) : say.line.waits
 at('alwaysText').textContent = n > 1 && alwaysMany ? alwaysMany : always
 at('lasting').hidden = !q.lasting
 at('hide').hidden = !q.canHide
-at('left').style.setProperty('--for', `${q.seconds}s`)
+
+const words = q.control === 'gateway.tool' ? { send: say.unblock, stop: say.leave } : say
+const answers = ['hide', 'send', 'stop']
+for (const id of answers) at(id).textContent = words[id] ?? ''
+
 // What the person wrote, and what stands in its place: the number after the kind is the message's own.
 // Where nothing can be hidden, only what was written.
-const row = (text, reads, more) => {
-  const li = document.createElement('li')
-  const part = (tag, textContent) => li.append(Object.assign(document.createElement(tag), { textContent }))
-  if (reads) for (const [tag, said] of [['span', text], ['i', '→'], ['span', reads]]) part(tag, said)
-  else if (more) Object.assign(li, { textContent: text, className: 'more' })
-  else {
-    part('span', text)
-    li.className = 'only'
+const make = (tag, props) => Object.assign(document.createElement(tag), props)
+const change = (it, i, cell, said) => {
+  const draw = () => {
+    const shown = clear.has(i)
+    said.textContent = shown ? it.text : name(it)
+    cell.title = fill(shown ? say.clear : say.hidden, { text: it.text })
+    cell.setAttribute('aria-label', cell.title)
+    cell.setAttribute('aria-pressed', String(!shown))
+  }
+  cell.addEventListener('click', () => {
+    if (!clear.delete(i)) clear.add(i)
+    draw()
+    at('hide').textContent = clear.size ? say.mixed : say.hide
+    at('send').textContent = clear.size ? say.all : say.send
+    at('title').textContent = clear.size ? fill(say.some, { k: n - clear.size, n }) : fill(many, { n, detail, tool: q.tool })
+  })
+  draw()
+}
+const name = (it) => `[${it.type.toUpperCase()}_····]`
+q.items.forEach((it, i) => {
+  const li = make('li', q.canHide ? {} : { className: 'only' })
+  li.append(make('span', { textContent: it.text, title: it.text }))
+  if (q.canHide) {
+    li.append(make('i', { textContent: '→' }))
+    if (each) {
+      const cell = make('button', { type: 'button', className: 'reads' })
+      const said = make('b', {})
+      cell.append(said)
+      change(it, i, cell, said)
+      li.append(cell)
+    } else li.append(make('span', { textContent: name(it) }))
   }
   at('items').append(li)
-}
-for (const it of q.items) row(it.text, q.canHide && `[${it.type.toUpperCase()}_····]`)
-if (q.more) row(fill(say.more, { n: q.more }), '', true)
+})
+if (q.more) at('items').append(make('li', { textContent: fill(say.more, { n: q.more }), className: 'more' }))
 at('swap').hidden = !q.items.length
 at('wrote').textContent = say.wrote
-at('reads').textContent = q.canHide ? say.reads : ''
-document.documentElement.className = window.SOLID ? 'solid' : ''
-at('wizard').addEventListener('mousedown', () => {
-  location.href = 'evokai-do:drag'
-})
+at('reads').textContent = q.canHide ? (each ? say.change : say.reads) : ''
 
-const answers = ['hide', 'send', 'stop']
-const words = q.control === 'gateway.tool' ? { send: say.unblock, stop: say.leave } : say
+// The wizard: it moves, it stands still, or it is not there. It moves only where the computer lets things move.
+const mascot = q.mascot ?? 'on'
+const plays = mascot === 'on' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+at('wizard').hidden = mascot === 'hidden'
+if (mascot !== 'hidden') at('mage').src = plays ? 'wizard.webp' : 'wizard-still.png'
+const CAST = { hide: ['hide', 1700], send: ['send', 1650], mix: ['mix', 1400], stop: ['stop', 1600] }
+root.className = [window.SOLID && 'solid', mascot === 'hidden' && 'bare', q.items.length > 5 && 'long'].filter(Boolean).join(' ')
+for (const id of ['wizard', 'where'])
+  at(id).addEventListener('mousedown', () => {
+    hold()
+    location.href = 'evokai-do:drag'
+  })
+
+// The time left. It stops when the person touches the window, and goes on once they have done nothing for a while: the
+// service counts the same way (evokai.desktop.ask).
+let run = null
+let over = 0
+let idle = 0
+let told = 0
+const start = (seconds) => {
+  over = Date.now() + seconds * 1000
+  at('left').className = ''
+  run?.cancel()
+  run = at('time').animate([{ transform: `scaleX(${Math.min(1, seconds / q.seconds)})` }, { transform: 'scaleX(0)' }], { duration: seconds * 1000, fill: 'forwards' })
+}
+let left = q.seconds
+const hold = () => {
+  if (!q.seconds) return
+  if (!idle) left = Math.max((over - Date.now()) / 1000, q.least)
+  clearTimeout(idle)
+  at('left').className = 'held'
+  idle = setTimeout(() => {
+    idle = 0
+    start(left)
+  }, q.idle * 1000)
+}
+const touched = () => {
+  if (!q.seconds || answered) return
+  hold()
+  if (Date.now() - told < 1000) return
+  told = Date.now()
+  location.href = 'evokai-do:touched'
+}
+at('left').hidden = !q.seconds
+if (q.seconds) start(q.seconds)
+
+let answered = false
 const answer = (what) => {
+  if (answered) return
+  answered = true
+  clearTimeout(idle)
+  at('left').className = 'held'
   for (const id of answers) at(id).disabled = true
-  location.href = `evokai-do:decide?answer=${what}&always=${at('always').checked ? 1 : 0}`
+  const [clip, ms] = CAST[what === 'hide' && clear.size ? 'mix' : what]
+  if (plays) {
+    at('mage').src = `cast-${clip}.webp`
+    // Where the window cannot show what is behind it, an empty one would be a hole.
+    if (!window.SOLID) root.className += ' gone'
+    setTimeout(() => {
+      root.className += ' over'
+    }, ms - 220)
+    setTimeout(() => {
+      location.href = 'evokai-do:bye'
+    }, ms)
+  }
+  const rows = what === 'hide' ? [...clear].join(',') : ''
+  location.href = `evokai-do:decide?answer=${what}&always=${at('always').checked ? 1 : 0}&clear=${rows}&plays=${plays ? 1 : 0}`
 }
 for (const id of answers) {
-  at(id).textContent = words[id] ?? ''
   at(id).disabled = true
   at(id).addEventListener('click', () => answer(id))
 }
@@ -107,6 +208,9 @@ for (const id of answers) {
 setTimeout(() => {
   for (const id of answers) at(id).disabled = false
 }, 700)
+addEventListener('click', touched)
+addEventListener('wheel', touched, { passive: true })
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !at('stop').disabled) answer('stop')
+  else touched()
 })

@@ -191,7 +191,7 @@ says when it opens:
 Passwords and personal data are normally hidden, not stopped: with the default choice they open no window. When you
 change your mind, what you already chose still holds.
 
-- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send as it is* or *Cancel*. It
+- **A control stops the message**, or **something would be hidden**: *Hide and send*, *Send in clear* or *Cancel*. It
   covers passwords, personal data, requests Evokai cannot read, long texts and topics; a forbidden command or an address
   is never asked about.
 - **You blocked the tool**: *Let it work again*, which protects it as before and sends the message, or *Leave it
@@ -206,8 +206,16 @@ change your mind, what you already chose still holds.
   hidden. A Claude Code session opened before Evokai added its mark cannot ask either, nor can `claude -p`: *Protection*
   says so when one is in use; close it and open it again. Apps whose format nobody publishes (Gemini, Grok and the others) do not say which part you
   wrote, so there the window can also name something the app added.
-- The message waits for 55 seconds, for all the questions about it together. Closing the window is the same as not
-  answering.
+- The window lists all the data, and each value has its own switch: click what the AI will read to send it in clear, or to
+  hide it again. *Send like this* sends the message with your choices.
+- The message waits for 55 seconds. The time stops as soon as you click or scroll in the window, and goes on after a
+  minute without you doing anything. With *Timer* off, on the *Protection* page, the window stays until you answer: an app
+  that waits too long may show an error of its own, but the message does not go without your answer. Closing the window is the
+  same as not answering.
+- *Wizard in the window*, on the same page, keeps the wizard animated, still, or out of the window.
+- **A message you cancel, or that a control stops, in ChatGPT and Claude**: the site receives a request that only makes it
+  repeat Evokai's notice, never your text, and the page goes on showing what you wrote. Evokai keeps those words in memory
+  while it is open; after that, the conversation says *Message not sent*.
 - *Remember the choice for this data* remembers the choice for that value. *Protection* lists what goes as it is and
   what goes hidden without asking, and takes either back; *Activity* can choose to send a value that was hidden (*Send
   as it is next time*). What is kept is the name that took its place, never the value.

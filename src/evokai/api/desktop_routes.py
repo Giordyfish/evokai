@@ -163,6 +163,27 @@ async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+class Asked(BaseModel):
+    """The window that asks: what is left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+    mascot: Literal["on", "still", "hidden"] | None = None
+    """The wizard moves, stands still, or is not there."""
+    waits: bool | None = None
+    """A question stays until it is answered."""
+
+
+@router.put("/decide/window")
+async def decide_window(body: Asked, desk: Desk) -> dict[str, Any]:
+    """Choose how the window that asks looks, and whether it waits for the person.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.window_of_questions(mascot=body.mascot, waits=body.waits)
+    return await desk.deciding()
+
+
 class Through(BaseModel):
     """A value, by its placeholder, that goes as it is or is hidden again."""
 

@@ -20,7 +20,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - **The Protection page is short.** One row for each AI, whatever the ways to use it, instead of three lists; Microsoft
   Copilot has its own. All the other AIs are in one row, *Open*, *I choose* or *Blocked*, with a list to search.
-- **The window that asks has the wizard**, and shows what you wrote beside what the AI will read.
+- **The window that asks has the wizard**, and shows what you wrote beside what the AI will read. It lists every value, in
+  a list that scrolls, and each one can be hidden or sent in clear on its own. The wizard makes a different gesture for
+  each answer; *Protection* can keep it still, or do without it.
+- **The time of that window stops as soon as you touch it**, and goes on after a minute without you doing anything. The timer
+  can be turned off: then the window stays until you answer.
 - **Evokai asks again at every message.** Without *Remember the choice for this data*, a choice made in the window is
   about that message: until now it held for ten minutes, also for the next messages with the same value.
 - **The values put back in an answer have a lock**, in Claude Code, in Codex and in the chats, so that they do not look like
@@ -39,7 +43,9 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   it and Claude Code showed *500 Something went wrong*. A request Evokai cannot read is now refused once, with a sentence
   that says so, instead of being repeated ten times.
 - **Numbers in a program's output are not taken for phone numbers**: sizes, times, identifiers.
-- **Your own message in ChatGPT shows what you wrote**, not the placeholder.
+- **Your own message in ChatGPT shows what you wrote**, not the placeholder. One that did not go stays as you wrote it too,
+  in ChatGPT and in Claude, also when you open the conversation again: until now the page showed the request Evokai had
+  sent in its place, to have the notice repeated.
 - **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what
   it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
 - **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without

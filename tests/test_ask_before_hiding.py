@@ -612,6 +612,122 @@ async def test_the_window_says_what_happens_without_an_answer(
     assert (reply.do, reply.given, reply.seen) == ("hide", False, False)
 
 
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_each_value_is_hidden_or_sent_on_its_own(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    if stopped:
+        await desk.put("/hide", {"level": "off", "secrets": False})
+        await _stops(desk)
+    else:
+        await hiding(desk)
+    # A row that does not exist, or that is no number, sends nothing.
+    said = _window(desk, monkeypatch, {"answer": "hide", "clear": [1, 7, "0"], "always": True})
+    assert (await write(desk, f"from {EMAIL} to {OTHER}")).status_code == 200
+    [asked] = questions(said)
+    assert [i["text"] for i in asked["items"]] == [EMAIL, OTHER] and asked["canHide"]
+    assert EMAIL.encode() not in gone(desk) and OTHER.encode() in gone(desk)
+    # The choice for each is remembered as it was made.
+    await write(desk, f"again from {EMAIL} to {OTHER}")
+    assert len(questions(said)) == 1
+    assert EMAIL.encode() not in gone(desk) and OTHER.encode() in gone(desk)
+    if not stopped:
+        decide = (await desk.get("/protection"))["decide"]
+        assert (len(decide["sent"]), len(decide["hidden"])) == (1, 1)
+
+
+async def _stops(desk: Desk) -> None:
+    """The messages with personal data are stopped, not masked."""
+    svc = service.of(desk.app).svc
+    gw = await service.of(desk.app)._gateway()
+    policy = {**(gw.security or {}), "gateway": {"action": "refuse"}}
+    policy |= {"modes": {"pii.model": "enforce"}, "pii": {"model": {"level": "light"}}}
+    await svc.store.applications.update(gw.id, by="test", security=policy)
+    svc.gateway.forget(gw.id)
+
+
+async def test_every_value_is_in_the_list(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    await hiding(desk)
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    many = [f"p{n}" + "@" + "acme-widgets.com" for n in range(30)]
+    await write(desk, "write to " + ", ".join(many))
+    [asked] = questions(said)
+    assert ([i["text"] for i in asked["items"]], asked["more"]) == (many, 0)
+
+
+async def test_how_the_window_looks_and_waits_is_chosen(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hiding(desk)
+    decide = (await desk.get("/protection"))["decide"]
+    assert (decide["mascot"], decide["waits"]) == ("on", False)
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    await write(desk, f"write to {EMAIL}")
+    assert questions(said)[0]["mascot"] == "on" and 50 < questions(said)[0]["seconds"] <= 55
+    assert (await desk.put("/decide/window", {"mascot": "hidden"}))["waits"] is False
+    decide = await desk.put("/decide/window", {"waits": True})
+    assert (decide["mascot"], decide["waits"]) == ("hidden", True)
+    await desk.put("/decide/window", {"mascot": "dancing"}, 400)
+    said = _window(desk, monkeypatch)
+    mine = service.of(desk.app)
+    mine.asking.seconds = 0.05  # it would be over at once
+    sent = len(desk.sent)
+    waiting = asyncio.create_task(write(desk, f"now to {EMAIL}"))
+    await asyncio.sleep(0.5)
+    [asked] = questions(said)
+    assert (asked["mascot"], asked["seconds"]) == ("hidden", 0)
+    assert not waiting.done() and len(desk.sent) == sent
+    mine.hear({"do": "decide", "id": asked["id"], "answer": "send"})
+    assert (await asyncio.wait_for(waiting, 5)).status_code == 200
+    assert EMAIL.encode() in gone(desk)
+    # It is still so when Evokai is opened again.
+    mine.asking.waits, mine.asking.mascot = False, "on"
+    await mine._dress()
+    assert (mine.asking.waits, mine.asking.mascot) == (True, "hidden")
+
+
+async def test_the_time_stops_while_the_person_is_on_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ask, "IDLE_SECONDS", 0.3)
+    monkeypatch.setattr(ask, "RESUME_SECONDS", 0.2)
+    said: list[dict[str, Any]] = []
+    asking = ask.Asking(lambda e, **v: said.append(v) if e == "decide" else None, lambda: True)
+    asking.seconds = 0.2
+    question = Question(force.HIDING, "codex", ("a",), otherwise="hide", message="m")
+    begun = time.monotonic()
+    task = asyncio.create_task(asking.ask(question))
+    for _ in range(3):
+        await asyncio.sleep(0.1)
+        asking.answer({"id": said[0]["id"], "answer": "touched"})
+    asking.answer({"id": "another", "answer": "send"})
+    reply = await task  # nobody touched it any more: the time went on, and ended
+    assert (reply.do, reply.given, reply.seen) == ("hide", False, True)
+    assert 0.75 < time.monotonic() - begun < 2
+    # What else the message needs is asked with all the time, however long the first answer took.
+    task = asyncio.create_task(asking.ask(question))
+    await asyncio.sleep(0.05)
+    asking.answer({"id": said[1]["id"], "answer": "send"})
+    assert (await task).do == "send"
+    late = Question("scope", "codex", ("b",), message="m", by=time.monotonic() - 1)
+    task = asyncio.create_task(asking.ask(late))
+    await asyncio.sleep(0.05)
+    asking.answer({"id": said[2]["id"], "answer": "send"})
+    assert (await task).do == "send"
+
+
+async def test_a_title_waits_as_long_as_the_question() -> None:
+    who = typed.Typed()
+    who.asking("k", ["the plan"])
+    assert await who.cancelled("k", "title: the plan", time.monotonic() + 0.05) is False
+    title = asyncio.create_task(who.cancelled("k", "title: the plan", time.monotonic() + 0.05))
+    who.asking("k", ["the plan"], held=True)
+    await asyncio.sleep(0.2)
+    assert not title.done() and who.waits("k", "the plan", now=False)
+    who.answered("k", ["the plan"], cancelled=True)
+    assert await title is True and not who.waits("k", "the plan", now=False)
+
+
 def test_only_on_ones_own_computer() -> None:
     assert force.when({}) == "stopped"
     assert force.when({"personal": True, force.ASKS: False}) == "never"

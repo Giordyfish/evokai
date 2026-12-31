@@ -2,25 +2,38 @@
 @font-face{font-family:Bric;src:url(bric.woff2);font-weight:200 800}
 @font-face{font-family:Onest;src:url(onest.woff2);font-weight:100 900}
 @font-face{font-family:Frag;src:url(frag.woff2)}
-:root{color-scheme:light;--card:#fff;--soft:#faf9fd;--ln:#e3dfee;--hov:#eae7f4;--tx:#1b1530;--mu:#5f587a;--vi:#6a4cf0;--on:#fff;--vit:#5538d8;--vis:#efecfe;--bg:#f5f3fa}
-:root[data-theme=dark]{color-scheme:dark;--card:#1a1629;--soft:#161223;--ln:#3a3356;--hov:#2c2643;--tx:#efecfb;--mu:#b3adca;--vi:#8f77ff;--on:#140f26;--vit:#b7a7ff;--vis:#2a2250;--bg:#100d1c}
+:root{color-scheme:light;--card:#fff;--soft:#faf9fd;--ln:#e3dfee;--hov:#eae7f4;--tx:#1b1530;--mu:#5f587a;--vi:#6a4cf0;--on:#fff;--vit:#5538d8;--vis:#efecfe;--bg:#f5f3fa;--am:#fdf0cf;--amt:#6f4a00}
+:root[data-theme=dark]{color-scheme:dark;--card:#1a1629;--soft:#161223;--ln:#3a3356;--hov:#2c2643;--tx:#efecfb;--mu:#b3adca;--vi:#8f77ff;--on:#140f26;--vit:#b7a7ff;--vis:#2a2250;--bg:#100d1c;--am:#3b2d0f;--amt:#f3cb74}
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent;overflow:hidden}
 .solid,.solid body{background:var(--bg)}
 body{color:var(--tx);font:14.5px/1.5 Onest,system-ui,sans-serif;padding:8px 20px 28px;-webkit-user-select:none;user-select:none;cursor:default}
 main{position:relative;padding-top:98px}
 #wizard{position:absolute;top:0;left:20px;width:112px;height:112px;z-index:1;cursor:grab;filter:drop-shadow(0 8px 10px rgba(30,10,70,.3))}
+#wizard[hidden]{display:none}
 #wizard img{display:block;width:112px;height:112px;object-fit:contain;object-position:bottom}
-#where{position:absolute;top:58px;left:140px;max-width:calc(100% - 146px);background:var(--card);border:1px solid var(--ln);border-radius:9px;padding:4px 10px;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Without the wizard the sheet moves up, and the line that says which tool it is stands above the title. */
+.bare main{padding-top:40px}
+.bare #where{top:0;left:0;max-width:100%}
+#where{cursor:grab;position:absolute;top:58px;left:140px;max-width:calc(100% - 146px);background:var(--card);border:1px solid var(--ln);border-radius:9px;padding:4px 10px;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 section{background:var(--card);border:1px solid var(--ln);border-radius:20px;padding:20px 22px 18px;box-shadow:0 14px 26px -12px rgba(30,15,70,.45)}
 h1{font:700 19px/1.3 Bric,system-ui,sans-serif;letter-spacing:-.015em;text-wrap:balance;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 #swap{margin-top:12px}
 #swap[hidden]{display:none}
 .head{display:flex;gap:34px;font-size:12.5px;color:var(--mu)}
 .head span{flex:1}
-ul{list-style:none;padding:0}
+/* Five values and a piece of the next one: the rest scrolls. */
+ul{list-style:none;padding:0;max-height:226px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ln) transparent}
+.long ul{margin-right:-12px;padding-right:12px}
 li{display:grid;grid-template-columns:minmax(0,1fr) 14px minmax(0,1fr);gap:10px;align-items:center;margin-top:6px;font:13px/1.4 Frag,ui-monospace,monospace}
 li span{padding:7px 10px;border-radius:8px;background:var(--soft);border:1px solid var(--ln);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li .reads{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid transparent;background:var(--vis);color:var(--vit);font:inherit;text-align:left}
+li .reads b{flex:1;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li .reads::after{content:"";flex:none;width:14px;height:14px;background:currentColor;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat;--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6'%3E%3Crect x='3' y='7' width='10' height='7' rx='1.6'/%3E%3Cpath d='M5 7V5a3 3 0 0 1 6 0v2'/%3E%3C/svg%3E")}
+li .reads:hover:not(:disabled){background:var(--vis);border-color:var(--vi)}
+li .reads[aria-pressed=false],li .reads[aria-pressed=false]:hover:not(:disabled){background:var(--am);color:var(--amt)}
+li .reads[aria-pressed=false]:hover:not(:disabled){border-color:var(--amt)}
+li .reads[aria-pressed=false]::after{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6'%3E%3Cpath d='M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8 12.1 12.2 8 12.2 1.5 8 1.5 8z'/%3E%3Ccircle cx='8' cy='8' r='1.9'/%3E%3C/svg%3E")}
 li span:last-child{background:var(--vis);color:var(--vit);border-color:transparent}
 li i{font-style:normal;color:var(--mu)}
 li.only{grid-template-columns:minmax(0,1fr)}
@@ -39,6 +52,11 @@ button:disabled{opacity:.5;cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid var(--vi);outline-offset:2px}
 #stop{margin-left:auto;border-color:transparent;background:none;color:var(--mu)}
 #left{height:3px;margin-top:16px;border-radius:2px;background:var(--ln);overflow:hidden}
-#left i{display:block;height:100%;background:var(--vi);transform-origin:left;animation:left var(--for,55s) linear forwards}
-@keyframes left{to{transform:scaleX(0)}}
+#left[hidden]{display:none}
+/* The person is on the window: no time runs, and nothing moves on the sheet. */
+#left.held{visibility:hidden}
+#left i{display:block;height:100%;background:var(--vi);transform-origin:left}
 @media (prefers-reduced-motion:no-preference){main{animation:in .22s cubic-bezier(.2,.9,.3,1.1)}@keyframes in{from{opacity:0;transform:translateY(8px)}}}
+/* The answer is given: the wizard plays it alone, then the window closes. */
+.gone section,.gone #where{opacity:0;transition:opacity .22s}
+.over #wizard{opacity:0;transition:opacity .22s}
