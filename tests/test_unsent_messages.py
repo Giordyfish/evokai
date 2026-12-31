@@ -372,6 +372,23 @@ async def test_the_same_message_sent_again_is_read_again(
     assert status >= 400 and len(questions(said)) == 2
 
 
+async def test_a_title_does_not_ask_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """OpenCode names no conversation, and asks for the title in one of its own."""
+    await _topic(desk)
+    said = _window(desk, monkeypatch, {"answer": "send"})
+    ask_ = "about project falcon"
+    await _send(desk, monkeypatch, "opencode", [("user", ask_)])
+    path, made = TOOLS["opencode"]
+
+    def no_tools(turns: list[Turn]) -> dict[str, Any]:
+        return {k: v for k, v in made(turns).items() if k != "tools"}
+
+    monkeypatch.setitem(TOOLS, "opencode", (path, no_tools))
+    title = [("user", "Generate a title for this conversation:"), ("user", ask_)]
+    status, gone = await _send(desk, monkeypatch, "opencode", title)
+    assert status == 200 and "falcon" in gone and len(questions(said)) == 1
+
+
 async def test_a_folder_of_files_is_read_quickly() -> None:
     many = _parts(*(f"{n} " + "x" * 10_000 for n in range(1000)))
     begun = time.monotonic()

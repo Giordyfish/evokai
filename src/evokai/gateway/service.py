@@ -910,6 +910,8 @@ class GatewayService:
         tool = tools.tool_of(provider, surface)
         name = PROVIDER_NAMES.get(provider, provider)
         out.tool = tool
+        # What a choice for a moment holds in: a title has its message's name, if any.
+        where = (typed.named(body) if isinstance(body, dict) else "") or f"tool:{tool}"
         out.structured = isinstance(body, dict) and checks.structured(body)
 
         def refuse(control: str, rule: str, block: Block, **details: Any) -> checks.Checked:
@@ -1048,7 +1050,7 @@ class GatewayService:
                     return out
                 limited = True
                 may = force.allowed(settings, policy.floors)
-                let = force.held_to(await self._held(person, talk), may, can_hide=True)
+                let = force.held_to(await self._held(person, talk, where), may, can_hide=True)
                 looked = await pictures.look(
                     self.svc.guard,
                     policy,
@@ -1125,7 +1127,7 @@ class GatewayService:
         if beside:
             await self._ask_here(person, policy, beside, first, key, level, talk)
         while True:
-            chosen = force.held_to(await self._held(person, talk), may, can_hide=can_hide)
+            chosen = force.held_to(await self._held(person, talk, where), may, can_hide=can_hide)
             long = _too_long(policy, parts, chosen)
             unasked = tuple(n for n in unread_names if n not in chosen)
             seen_events = len(events)
@@ -1148,11 +1150,11 @@ class GatewayService:
             if out.block is None and first:
                 said = "\n".join(first), "\n".join(beside)
                 question = await self._before_hiding(
-                    out, policy, person, tool, clean, said, key, level, by, may, talk
+                    out, policy, person, tool, clean, said, key, level, by, may, talk, where
                 )
                 first = []  # once per message
                 if question is not None:
-                    reply = await self.asked(person, question, written, talk)
+                    reply = await self.asked(person, question, written, talk, where)
                     if reply.do == "send" or reply.clear:
                         del events[seen_events:]
                         continue
@@ -1170,9 +1172,9 @@ class GatewayService:
                 out, policy, person, tool, clean, key, level, by, can_hide=can_hide
             )
             before = {n: chosen.get(n) for n in question.names}
-            if not await self.decided(person, question, out, talk):
+            if not await self.decided(person, question, out, where):
                 break
-            again = force.held_to(await self._held(person, talk), may, can_hide=can_hide)
+            again = force.held_to(await self._held(person, talk, where), may, can_hide=can_hide)
             if before == {n: again.get(n) for n in question.names}:
                 break  # the answer changes nothing here: it stays stopped
             del events[seen_events:]
@@ -1514,13 +1516,15 @@ class GatewayService:
         if new:
             await self.choices.renew(person.key_id, new)
 
-    async def _held(self, person: GatewayPerson, talk: str) -> dict[str, dict[str, Any]]:
+    async def _held(
+        self, person: GatewayPerson, talk: str, where: str
+    ) -> dict[str, dict[str, Any]]:
         """The person's choices, with those that hold as long as this conversation.
 
         Returns:
             As ``Choices.every``.
         """
-        held = force.here(await self.choices.every(person.key_id), talk)
+        held = force.here(await self.choices.every(person.key_id), where)
         until = time.time() + force.ONCE_SECONDS
         for name, clear in self.typed.decided(person.key_id, talk).items():
             if clear and name not in held and force.QUIET + name not in held:
@@ -1551,6 +1555,7 @@ class GatewayService:
         by: float,
         may: tuple[str, ...],
         talk: str,
+        where: str,
     ) -> force.Question | None:
         """What the person is asked before their message goes with something hidden.
 
@@ -1573,7 +1578,9 @@ class GatewayService:
             )
             if it.value in wrote or (it.value in beside and it.token not in here)
         ]
-        new = self._undecided(await self._held(person, talk), [it.token for it in found], may)
+        new = self._undecided(
+            await self._held(person, talk, where), [it.token for it in found], may
+        )
         items = tuple(it for it in found if it.token in new)
         items = tuple(sorted(items, key=lambda it: it.value not in wrote))
         if not items:
@@ -1596,6 +1603,7 @@ class GatewayService:
         question: force.Question,
         written: tuple[str, ...],
         talk: str = "",
+        where: str | None = None,
     ) -> force.Reply:
         """Ask before hiding, and remember what the person chose.
 
@@ -1604,6 +1612,7 @@ class GatewayService:
             question: What to ask.
             written: The message.
             talk: Its conversation, which goes on as they chose.
+            where: What a choice for a moment holds in (``force.here``).
 
         Returns:
             Their reply; ``hide`` when nobody answered.
@@ -1621,7 +1630,7 @@ class GatewayService:
         if reply.do != "stop" and reply.seen:
             self.typed.decide(person.key_id, talk, {n: n in send for n in question.names})
         if send:
-            how: dict[str, Any] = {"always": reply.always, "answer": True, "talk": talk}
+            how: dict[str, Any] = {"always": reply.always, "answer": True, "where": where}
             await self.choices.add(person.key_id, send, "send", **how)
         if reply.do == "hide" and reply.seen:
             hide = [n for n in question.names if n not in send]
@@ -1647,7 +1656,7 @@ class GatewayService:
         person: GatewayPerson,
         question: force.Question,
         out: checks.Checked,
-        talk: str | None = None,
+        where: str | None = None,
     ) -> bool:
         """Ask the person about a message a control stopped, or leave them a link.
 
@@ -1655,7 +1664,7 @@ class GatewayService:
             person: Who sent it.
             question: What to ask.
             out: The request's result: it gets the link.
-            talk: The conversation: a choice for a moment holds there only.
+            where: What a choice for a moment holds in (``force.here``).
 
         Returns:
             True when they chose to send it, and what they chose is remembered.
@@ -1674,7 +1683,7 @@ class GatewayService:
             return False
         always = reply.always and question.lasting
         names = [n for n in question.names if n not in reply.clear]
-        how: dict[str, Any] = {"always": always, "answer": True, "talk": talk}
+        how: dict[str, Any] = {"always": always, "answer": True, "where": where}
         await self.choices.add(person.key_id, names, reply.do, **how)
         if reply.clear:
             await self.choices.add(person.key_id, reply.clear, "send", **how)

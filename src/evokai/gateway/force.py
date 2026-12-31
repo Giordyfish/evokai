@@ -198,26 +198,26 @@ def held_to(
     return out
 
 
-def _talk(talk: str) -> str:
-    return hashlib.sha256(talk.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+def _place(where: str) -> str:
+    return hashlib.sha256(where.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
-def here(held: Mapping[str, dict[str, Any]], talk: str) -> dict[str, dict[str, Any]]:
-    """The choices that hold in a conversation.
+def here(held: Mapping[str, dict[str, Any]], where: str) -> dict[str, dict[str, Any]]:
+    """The choices that hold in a conversation, or in a tool that does not name its own.
 
     Args:
         held: ``Choices.every``.
-        talk: The conversation; empty for a tool that does not repeat it.
+        where: The conversation, or the tool.
 
     Returns:
-        Them, without those made for a moment in another one.
+        Them, without those made for a moment elsewhere.
     """
-    this, out = _talk(talk), {}
+    this, out = _place(where), {}
     for name, c in held.items():
-        if c.get("talk", this) != this:
+        if c.get("where", this) != this:
             continue
         there = c.get("where_not_hidden")
-        if there is not None and there.get("talk", this) != this:
+        if there is not None and there.get("where", this) != this:
             c = {k: v for k, v in c.items() if k != "where_not_hidden"}
         out[name] = c
     return out
@@ -307,7 +307,7 @@ class Choices:
         *,
         always: bool = False,
         answer: bool = False,
-        talk: str | None = None,
+        where: str | None = None,
     ) -> None:
         """Remember a choice.
 
@@ -320,7 +320,7 @@ class Choices:
             answer: It answers a question. One about a value already hidden comes only from a tool
                 whose requests cannot be changed: the choice holds there, and the value stays
                 hidden in the conversations of the others.
-            talk: The conversation a choice for a moment holds in; None for any.
+            where: What a choice for a moment holds in (:func:`here`); None for everywhere.
         """
         now = time.time()
         until = None if always or do == "hide" else now + ONCE_SECONDS
@@ -331,8 +331,8 @@ class Choices:
                     held.pop(QUIET + name, None)
                 before = held.pop(name, None) or {}
                 new: dict[str, Any] = {"do": do, "until": until, "at": int(now)}
-                if until is not None and talk is not None:
-                    new["talk"] = _talk(talk)
+                if until is not None and where is not None:
+                    new["where"] = _place(where)
                 if answer and do == "send" and before.get("do") == "hide":
                     del new["do"]
                     new = {**before, "where_not_hidden": new}

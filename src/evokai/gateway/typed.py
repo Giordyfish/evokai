@@ -166,11 +166,11 @@ def place(body: dict[str, Any]) -> str:
     return "|".join([_session_of(body), str(body.get("prompt_cache_key") or ""), *thread])
 
 
-def conversation(body: dict[str, Any]) -> str:
-    """What tells a request's conversation from the person's others, the same at every message.
+def named(body: dict[str, Any]) -> str:
+    """The conversation as its tool names it, the same for the titles it asks for.
 
     Returns:
-        What the tool says of it, or its first message for a tool that says nothing.
+        It; empty for a tool that says nothing.
     """
     said = body.get("client_metadata")
     try:
@@ -178,8 +178,17 @@ def conversation(body: dict[str, Any]) -> str:
     except (KeyError, TypeError, ValueError):
         turn = None
     thread = turn.get("thread_id") if isinstance(turn, dict) else ""
-    if named := _session_of(body) or str(body.get("prompt_cache_key") or thread or ""):
-        return named
+    return _session_of(body) or str(body.get("prompt_cache_key") or thread or "")
+
+
+def conversation(body: dict[str, Any]) -> str:
+    """What tells a request's conversation from the person's others, the same at every message.
+
+    Returns:
+        What the tool says of it, or its first message for a tool that says nothing.
+    """
+    if told := named(body):
+        return told
     rows = body.get("messages") or body.get("contents") or body.get("input")
     for row in rows if isinstance(rows, list) else ():
         if isinstance(row, dict) and row.get("role") == "user":
