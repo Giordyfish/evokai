@@ -166,14 +166,17 @@ What to know:
 - the values that come back are kept in memory only: after a restart of Evokai, older conversations show placeholders;
 - ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
   reads both, and the page visitors without an account get. When the mark cannot be shown in an answer, it goes in the
-  next answer of the same app within fifteen minutes, and Evokai's log says which shape the answer had, never its text;
+  next answer of the same app, if you write there within fifteen minutes. An answer over the second connection may take
+  long, so its mark waits for it up to an hour, or until you write again in that conversation. In both cases Evokai's log
+  says which shape the answer had, never its text;
 - **Claude Desktop can be sent through another proxy** by whoever manages the computer, with the managed settings
   `egressProxyPacUrl` or `egressProxyUrl` (`/etc/claude-desktop/managed-settings.json` on Linux, a configuration profile on
   macOS, `SOFTWARE\Policies\Claude` in the registry on Windows). It then ignores the system's proxy and Evokai does not see
   its messages, while claude.ai in the browser is read as usual. *Protection* says so next to Claude and does not count it as
   protected. Evokai never changes that setting: ask who manages the computer to remove it, then close the app completely and
-  open it again, because it keeps the proxy it was opened with. On Linux Evokai also notices an app opened before the setting
-  was removed;
+  open it again, because it keeps the proxy it was opened with. On Linux Evokai also notices an app still open since before the
+  setting was removed, if Evokai had seen it. When the setting points to your own company's Evokai, and this computer has
+  joined it, *Protection* says that instead;
 - Claude's Cowork cannot be masked: a message with something to hide is stopped there. So is a request of Kiro's that Amazon's
   signature protects: changed, it would be refused;
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is

@@ -15,13 +15,15 @@ import getpass
 import json
 import os
 import plistlib
+import re
 import stat
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from xml.parsers.expat import ExpatError
 
 from evokai.desktop.system import ours
@@ -42,13 +44,14 @@ class Bypass:
     """Why the messages of an app are not seen."""
 
     why: str
-    """``managed``: a setting sends it elsewhere. ``restart``: it was opened before that setting
-    was taken away, and still follows it."""
+    """``managed``: a setting sends it elsewhere. ``company``: to the company's own Evokai.
+    ``restart``: it was opened before such a setting was taken away, and still follows it."""
     key: str = ""
     where: str = ""
     """The file, or the registry key, that holds the setting."""
     proxy: str = ""
-    """The host it goes through (nothing else of the address, which may hold a password)."""
+    """The host it goes through (nothing else of the address, which may hold a password), or the
+    file that says it."""
 
     def view(self) -> dict[str, str]:
         """As the Protection page gets it.
@@ -59,21 +62,65 @@ class Bypass:
         return {"why": self.why, "key": self.key, "where": self.where, "proxy": self.proxy}
 
 
-def claude(platform: str = sys.platform) -> Bypass | None:
-    """Whether Claude Desktop is sent elsewhere.
+def claude(platform: str = sys.platform, *, port: int = 0, company: str = "") -> Bypass | None:
+    """Whether a setting of an administrator's sends Claude Desktop elsewhere.
+
+    Args:
+        platform: The system.
+        port: Where this Evokai's own proxy listens.
+        company: The host of the company's Evokai, when there is one.
 
     Returns:
-        Why, or None when it follows the computer's proxy.
+        Why, or None when it follows the computer's proxy, or comes here all the same.
     """
     for where, settings in _settings(platform):
         for key in KEYS:
             url = _find(settings, key)
             if url:
-                # Evokai's own address, set by hand: the app comes here.
-                return None if ours(url) else Bypass("managed", key, where, _host(url))
-    if platform.startswith("linux") and _opened_before(LINUX):
-        return Bypass("restart")
+                if _here(url, port):
+                    return None
+                host = _host(url)
+                why = "company" if company and host == company.lower() else "managed"
+                return Bypass(why, key, where, host or _file(url) or key)
     return None
+
+
+def _here(url: str, port: int) -> bool:
+    """Whether an address set by hand is Evokai's own.
+
+    Returns:
+        True when it is.
+    """
+    if _host(url) not in ("127.0.0.1", "localhost"):
+        return False
+    try:
+        same = bool(port) and urlsplit(_whole(url)).port == port
+    except ValueError:
+        return False
+    return same or ours(re.sub(r"(?i)^http://localhost:", "http://127.0.0.1:", url))
+
+
+def changed() -> float:
+    """When the managed settings last changed on Linux: removing the file changes its folder.
+
+    Returns:
+        Seconds since 1970; now, where that is not known.
+    """
+    found = 0.0
+    for one in (LINUX, LINUX.parent):
+        with contextlib.suppress(OSError):
+            found = max(found, one.stat().st_mtime)
+    return found or time.time()
+
+
+def opened_before(moment: float) -> bool:
+    """Whether Claude Desktop runs since before a moment (known on Linux only).
+
+    Returns:
+        True when it does.
+    """
+    started = _started(PROCESS)
+    return started is not None and started < moment
 
 
 def _settings(platform: str) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -133,32 +180,36 @@ def _find(settings: Any, key: str) -> str:
         return ""
     if isinstance(found := settings.get(key), str) and found.strip():
         return found.strip()
-    return next((v for one in settings.values() if (v := _find(one, key))), "")
+    if "$schemaVersion" not in settings:
+        return ""
+    return next((v for one in settings.values() if (v := _inside(one, key))), "")
+
+
+def _inside(value: Any, key: str) -> str:
+    if not isinstance(value, dict):
+        return ""
+    if isinstance(found := value.get(key), str) and found.strip():
+        return found.strip()
+    return next((v for one in value.values() if (v := _inside(one, key))), "")
+
+
+def _whole(url: str) -> str:
+    return url if "://" in url or url.lower().startswith("file:") else f"//{url}"
 
 
 def _host(url: str) -> str:
     try:
-        return urlsplit(url).hostname or ""
+        return urlsplit(_whole(url)).hostname or ""
     except ValueError:
         return ""
 
 
-def _opened_before(path: Path) -> bool:
-    """Whether the app runs since before its managed settings last changed.
-
-    Removing the file changes its folder: that is how a setting taken away is still seen.
-
-    Returns:
-        True when it does.
-    """
-    changed = 0.0
-    for one in (path, path.parent):
-        with contextlib.suppress(OSError):
-            changed = max(changed, one.stat().st_mtime)
-    if not changed:
-        return False
-    started = _started(PROCESS)
-    return started is not None and started < changed
+def _file(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    return unquote(parts.path) if parts.scheme.lower() == "file" else ""
 
 
 def _started(name: str) -> float | None:

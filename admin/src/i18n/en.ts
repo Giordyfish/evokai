@@ -4392,6 +4392,8 @@ export const en = {
   'dk.chats.st.block': 'Blocked: every message is refused',
   'dk.chats.by.protect': 'Protected in the browser, not in the {name} app',
   'dk.chats.by.block': 'Blocked in the browser, not in the {name} app',
+  'dk.chats.by.there': "The {name} app goes through your company's Evokai",
+  'dk.chats.by.company': "Whoever manages this computer sends it to {proxy}, where your company's rules hold. This Evokai reads {name} in the browser. There is nothing to change.",
   'dk.chats.by.managed': 'A setting of whoever manages this computer sends the {name} app through another proxy ({proxy}), so Evokai does not see its messages. If it is no longer needed, ask them to remove {key} from {where}, then close the app completely and open it again.',
   'dk.chats.by.restart': 'The {name} app was opened before its settings changed, and may still follow the old proxy. Close it completely and open it again.',
   'dk.chats.limits': "Pictures and files are not read: «Unread requests», below, says what happens to them. If Evokai restarts, older conversations show a placeholder where the data was. Claude's Cowork is stopped when a message holds data to hide.",

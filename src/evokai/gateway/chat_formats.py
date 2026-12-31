@@ -16,7 +16,7 @@ import zlib
 from typing import Any
 
 from evokai.gateway import marks
-from evokai.gateway.chatgpt_stream import ChatGPTEvents
+from evokai.gateway.chatgpt_stream import ChatGPTEvents, without_plain
 from evokai.gateway.masking import (
     FORMATS,
     MAX_JSON,
@@ -132,15 +132,25 @@ def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
 
 
 def _guest_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
-    """What a visitor without an account wrote.
+    """What a visitor without an account wrote, and every other text of the form.
+
+    The earlier messages are among them: the page may send them again, with the values and the
+    marks it shows.
 
     Returns:
-        The text, and whether the mark was taken out of it.
+        The texts, and whether a mark was taken out of them.
     """
     found = _Texts()
     marked = _unmark(body, "prompt")
     if isinstance(body.get("prompt"), str):
         found.add(body, "prompt")
+    rest: list[str] = body.get("rest") or []
+    for i, text in enumerate(rest):
+        new = without_plain(marks.without_under(strip_notice(text)))
+        if new != text:
+            rest[i] = new
+            marked = True
+        found.add(rest, i, always=True)
     return found, marked
 
 

@@ -130,6 +130,27 @@ SHAPES = {
         delta(p=PART, o="truncate", v=len("Hello ")),
         delta(p=PART, o="append", v=SAID[len("Hello ") :]),
     ],
+    "opened half way through": [
+        delta(p="", o="add", v=message(SAID[:12])),
+        delta(p=PART, o="append", v=SAID[12:]),
+    ],
+    "replaced half way through": [
+        FIRST,
+        delta(p=PART, o="replace", v=SAID[:12]),
+        delta(p=PART, o="append", v=SAID[12:]),
+    ],
+    "cut half way through": [
+        FIRST,
+        delta(p=PART, o="append", v=SAID),
+        delta(p=PART, o="truncate", v=12),
+        delta(p=PART, o="append", v=SAID[12:]),
+    ],
+    "another part appended": [
+        FIRST,
+        delta(p=PART, o="append", v=SAID[:6]),
+        delta(p="/message/content/parts", o="append", v=[SAID[6:30]]),
+        delta(p="/message/content/parts", o="append", v=SAID[30:]),
+    ],
     "another channel between": [
         FIRST,
         delta(p="", o="add", v=message("{}", recipient="web"), c=1),
@@ -159,6 +180,72 @@ def test_every_shape_shows_the_value_and_the_notice_once(name: str) -> None:
     assert page.text() == f"{MARK}Hello Ada, written." and events.carried
     assert page.events == plain_page.events  # the app counts them to resume an answer
     assert page.values[0]["root"]["message"]["status"] == "done"
+
+
+def test_a_text_inside_a_part_can_be_cut() -> None:
+    parts = [{"content_type": "text", "text": "Hello "}]
+    said = message(content={"content_type": "multimodal_text", "parts": parts})
+    where = PART + "/text"
+    raw = [
+        delta(p="", o="add", v=said),
+        delta(p=where, o="append", v="World"),
+        delta(p=where, o="truncate", v=8),
+    ]
+    page = Page()
+    page.feed(through(ChatGPTEvents(masking.Restore(VALUES, MARK)), START + "".join(raw)))
+    shown_ = page.values[0]["root"]["message"]["content"]["parts"]
+    assert shown_ == [{"content_type": "text", "text": f"{MARK}Hello Wo"}]
+
+
+def test_a_cut_in_an_answer_taken_up_half_way_goes_as_it_is() -> None:
+    page = Page()
+    page.values = {0: {"root": message("Hello world, ")}}
+    raw = delta(p=PART, o="append", v="foo [EMA") + delta(p=PART, o="truncate", v=16)
+    page.feed(through(ChatGPTEvents(masking.Restore(VALUES, MARK), resumed=True), raw))
+    assert page.text() == "Hello world, foo"
+
+
+def test_held_text_goes_where_it_was_whatever_the_list_is_about() -> None:
+    more = [{"p": "/x", "o": "add", "v": 1}, {"p": "/y", "o": "add", "v": TOKEN}]
+    raw = (
+        delta(p="", o="add", v=message(metadata={}))
+        + delta(p=PART, o="append", v="see [A")
+        + delta(p="/message/metadata", o="patch", v=more)
+        + delta(v=[{"p": "/z", "o": "add", "v": 2}])
+    )
+    page = Page()
+    page.feed(through(ChatGPTEvents(masking.Restore(VALUES)), START + raw))
+    assert page.text() == "see [A"
+    assert page.values[0]["root"]["message"]["metadata"] == {"x": 1, "y": "Ada", "z": 2}
+
+
+def test_an_event_that_cannot_be_read_does_not_stop_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    halves = delta(p=PART, o="append", v="\ud83d") + delta(v="\ude00 hi")
+    for first in (FIRST, delta(p="", o="add", v=message(author="assistant"))):
+        page = Page()
+        page.feed(through(ChatGPTEvents(masking.Restore(VALUES, MARK)), START + first + halves))
+        assert (
+            page.text().encode("utf-16", "surrogatepass").decode("utf-16") == f"{MARK}\U0001f600 hi"
+        )
+    turns = Turns(VALUES, lambda _: None)
+    out = json.loads(turns.push(json.dumps([item(FIRST, "a"), item(halves[:80], "b")]).encode())[0])
+    assert len(out) == 2
+    # Whatever else goes wrong in one event, it passes, and says where it goes.
+    events = ChatGPTEvents(masking.Restore(VALUES, MARK))
+    real = events._one
+
+    def broken(channel: int, op: str, path: str, value: Any) -> Any:
+        if value == "bad":
+            raise RuntimeError(value)
+        return real(channel, op, path, value)
+
+    monkeypatch.setattr(events, "_one", broken)
+    page = Page()
+    parts = [delta(p=PART, o="append", v="a"), delta(v="bad"), delta(v=f" {TOKEN}")]
+    page.feed(through(events, START + FIRST + "".join(parts)))
+    assert page.text() == f"{MARK}abad Ada"
 
 
 @pytest.mark.parametrize(
@@ -285,6 +372,67 @@ def test_a_notice_no_answer_took_is_owed_to_the_next_one() -> None:
     assert owed == [MARK]
 
 
+OTHER = "00000000-0000-4000-8000-0000000000e4"
+
+
+def _read(turns: Turns, turn: str, where: str) -> str:
+    frames = json.loads(json.dumps(steps(turn)).replace(CONV, where))
+    return shown(json.loads(turns.push(json.dumps(frames).encode())[0]))
+
+
+def _asked(turns: Turns, notice: str, owed: list[str], where: str = "", *, known: str = "") -> Any:
+    """A message sent; ``known``: its own answer names the conversation and goes on elsewhere."""
+    r = masking.Restore(VALUES, notice, owed.append)
+    turns.expect(r, where)
+    events = ChatGPTEvents(r)
+    if known:
+        turns.follow(r, events)
+        through(events, typed("x", conversation_id=known) + typed("stream_handoff"))
+    return r
+
+
+def test_a_notice_never_opens_the_answer_of_another_conversation() -> None:
+    owed: list[str] = []
+    turns = Turns(VALUES, lambda _: None)
+    # Refused by the site (429): it is owed, and does not wait here.
+    r = _asked(turns, "A ", owed)
+    r.ended()
+    turns.ended(r)
+    assert owed == ["A "] and _read(turns, "t1", OTHER) == "Hello Ada, written."
+    # Two new chats at once: each its own.
+    _asked(turns, "B ", owed, known=CONV)
+    _asked(turns, "C ", owed, known=OTHER)
+    assert _read(turns, "t2", OTHER) == "C Hello Ada, written."
+    assert _read(turns, "t3", CONV) == "B Hello Ada, written."
+    # A new chat nobody can name yet, and a clean message in a known one.
+    r = _asked(turns, "D ", owed)
+    turns.expect(None, OTHER)
+    assert _read(turns, "t4", OTHER) == "Hello Ada, written."
+    events = ChatGPTEvents(r)
+    turns.follow(r, events)
+    through(events, typed("stream_handoff"))
+    turns.ended(r)
+    assert owed == ["A ", "D "]  # it went on elsewhere, and nobody knows where
+
+
+def test_what_is_held_comes_again_when_the_answer_is_asked_again() -> None:
+    for end in (item(DONE, "3"), frame({"type": "done", "conversation_id": CONV, "turn_id": "t1"})):
+        turns = Turns(VALUES, lambda _: None)
+        said = [START, FIRST, delta(p=PART, o="append", v="see [A")]
+        raw = json.dumps([*(item(s, str(i)) for i, s in enumerate(said)), end]).encode()
+        first, again = (json.loads(turns.push(raw)[0]) for _ in range(2))
+        assert first == again and shown(first) == "see [A"
+
+
+def test_an_event_inside_a_message_nobody_knows_stays_good_json() -> None:
+    turns = Turns({TOKEN: 'A"da'}, lambda _: None)
+    event = delta(p=PART, o="append", v=f"to {TOKEN}")
+    alone = json.loads(turns.push(json.dumps(item(event, None)).encode())[0])
+    odd = json.loads(turns.push(json.dumps([{"new": {"encoded_item": event}}]).encode())[0])
+    for said in (alone["payload"]["payload"]["encoded_item"], odd[0]["new"]["encoded_item"]):
+        assert masking._sse_data(said.encode())[1]["v"] == 'to A"da'
+
+
 def _socket(one: Pc) -> Any:
     port = one.desk.app.state.desktop.chats.engine.port
     return websockets.connect(
@@ -348,6 +496,21 @@ async def test_an_answer_handed_to_the_websocket(
         r = await app.post(url, json=fx.chatgpt_conversation("Thanks"))
         assert "🪄" not in r.text  # not owed: it was shown
         assert await on_the_socket("a2") == f"I wrote to {MAIL}."
+
+
+async def test_a_message_hidden_on_the_websocket_does_not_stop_the_answers(
+    pc: Pc,  # ruff: ignore[redefined-while-unused] (the fixture)
+) -> None:
+    def socket(command: list[dict[str, Any]]) -> list[Any]:
+        said = [START, FIRST, delta(p=PART, o="append", v=f"To {command[0]['text'].split()[-1]}")]
+        return [[item(s, str(i))] for i, s in enumerate(said)]
+
+    pc.up.chatgpt_socket = socket
+    async with _socket(pc) as ws:
+        await ws.send(json.dumps([{"id": 1, "text": f"Write to {MAIL}"}]))
+        got = [json.loads(await asyncio.wait_for(ws.recv(), 5))[0] for _ in range(3)]
+    assert MAIL not in str(pc.up.frames[-1])
+    assert shown(got) == f"To {MAIL}"
 
 
 async def test_a_shape_nobody_knows_is_logged_and_its_notice_owed(
@@ -453,9 +616,27 @@ async def test_a_visitor_without_an_account(
         assert text.startswith("🪄 Evokai") and text.endswith(f"\n\nWrite to {MAIL} & go")
         assert drawn[0]["constants"]["0"].startswith("🪄 Evokai")
         assert drawn[-1]["fallbackMarkdown"] == f"Write to {MAIL} & go"
+        # The next message, with the earlier ones as the page shows them.
+        state = {
+            "messages": [
+                {"role": "user", "content": f"Write to {MAIL} & go"},
+                {"role": "assistant", "content": {"parts": [text]}},
+            ],
+            "userMessageCount": 1,
+        }
+        more = {**form, "conversationState": json.dumps(state)}
+        await app.post(url, content=urlencode({**more, "prompt": "Thanks"}), headers=head)
+        sent = parse_qs(pc.up.seen[-1].body.decode(), keep_blank_values=True)
+        assert MAIL not in str(sent) and "🪄" not in str(sent) and sent["prompt"] == ["Thanks"]
+        said = json.loads(sent["conversationState"][0])["messages"]
+        token = masking.TOKEN.findall(said[0]["content"])[0]
+        assert said[0]["content"] == f"Write to {token} & go"
+        assert said[1]["content"]["parts"] == [f"Write to {token} & go"]
         await pc.desk.put("/tools/chatgpt", {"choice": "block"})
+        body = urlencode({**more, "prompt": f"Write to {MAIL} & go"})
         await app.post(url, content=body, headers=head)
-        assert "Write to" not in parse_qs(pc.up.seen[-1].body.decode())["prompt"][0]
+        sent = parse_qs(pc.up.seen[-1].body.decode(), keep_blank_values=True)
+        assert "Write to" not in str(sent) and MAIL not in str(sent)
     seen = await pc.desk.get("/activity?days=7")
     assert {t["tool"] for t in seen["byTool"]} == {"chatgpt"}
 

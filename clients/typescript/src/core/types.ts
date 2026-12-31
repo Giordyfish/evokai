@@ -1030,7 +1030,7 @@ export interface DesktopProtection {
       name: string
       choice: DesktopChoice
       /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
-      bypass?: { why: 'managed' | 'restart'; key: string; where: string; proxy: string } | null
+      bypass?: { why: 'managed' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
     }>
   }
   hide: {

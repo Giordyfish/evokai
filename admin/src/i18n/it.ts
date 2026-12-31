@@ -4390,6 +4390,8 @@ export const it: Messages = {
   'dk.chats.st.block': 'Bloccato: ogni messaggio viene rifiutato',
   'dk.chats.by.protect': "Protetto nel browser, non nell'app {name}",
   'dk.chats.by.block': "Bloccato nel browser, non nell'app {name}",
+  'dk.chats.by.there': "L'app {name} passa dall'Evokai della tua azienda",
+  'dk.chats.by.company': "Chi gestisce questo computer la manda a {proxy}, dove valgono le regole della tua azienda. Questo Evokai legge {name} nel browser. Non c'è niente da cambiare.",
   'dk.chats.by.managed': "Un'impostazione di chi gestisce questo computer manda l'app {name} attraverso un altro proxy ({proxy}), quindi Evokai non vede i suoi messaggi. Se non serve più, chiedi di togliere {key} da {where}, poi chiudi del tutto l'app e riaprila.",
   'dk.chats.by.restart': "L'app {name} è stata aperta prima che le sue impostazioni cambiassero, e può seguire ancora il vecchio proxy. Chiudila del tutto e riaprila.",
   'dk.chats.limits': 'Immagini e file non vengono letti: «Richieste non lette», qui sotto, dice che cosa succede. Se Evokai si riavvia, le vecchie conversazioni mostrano un segnaposto al posto del dato. Cowork di Claude viene fermato quando un messaggio contiene dati da nascondere.',

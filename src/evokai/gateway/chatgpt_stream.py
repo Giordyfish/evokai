@@ -20,6 +20,7 @@ own words for its fields and never the text, so that a notice that found no plac
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -34,8 +35,12 @@ from evokai.gateway.masking import (
     _event_end,
     _sse,
     _sse_data,
+    held,
+    restore,
     restore_any,
 )
+
+log = logging.getLogger("evokai.gateway")
 
 KEPT = 3600
 """Seconds a notice waits for its answer on the WebSocket: a long reasoning comes late."""
@@ -45,6 +50,8 @@ MAX_LINE = 8 * 1024 * 1024
 SHAPES = 24
 
 _PART = re.compile(r"^/message/content/(?:parts/\d+(?:/text)?|text)$")
+_PARTS = "/message/content/parts"
+_OBJECT = re.compile(r"^/message/content/parts/(\d+)$")
 _WORD = re.compile(r"^[a-z][a-z_]{0,39}$")
 _TEXT = ("text", "multimodal_text")
 
@@ -72,12 +79,41 @@ def _cut(text: str, n: int) -> str:
     return raw.decode("utf-16-le", "ignore")
 
 
+def _written(name: str | None, payload: dict[str, Any]) -> bytes:
+    """An event, also with half of a character (the other half comes in the next one).
+
+    Returns:
+        Its bytes.
+    """
+    try:
+        return _sse(name, payload)
+    except UnicodeEncodeError:
+        data = json.dumps(payload, separators=(",", ":"))
+        return (f"event: {name}\n" if name else "").encode() + f"data: {data}\n\n".encode()
+
+
+def _dumped(value: Any) -> bytes:
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+    except UnicodeEncodeError:
+        return json.dumps(value, separators=(",", ":")).encode()
+
+
+def _role(message: dict[str, Any], default: str = "assistant") -> Any:
+    author = message.get("author")
+    return author.get("role", default) if isinstance(author, dict) else author or default
+
+
 class _Message:
     """The message a channel is writing."""
 
-    def __init__(self, *, spoken: bool) -> None:
+    def __init__(self, *, spoken: bool, seen: bool = False) -> None:
         self.spoken = spoken
         """Whether it is the answer a person reads."""
+        self.seen = seen
+        """Whether it was seen from its start: a place nothing was written in is empty."""
+        self.parts = 0
+        """Its parts so far (when ``seen``)."""
         self.mark = ""
         self.at = ""
         """The path of the text that carries the mark."""
@@ -118,11 +154,31 @@ class ChatGPTEvents:
         self._open: dict[int, str] = {}
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
-        """One event.
+        """One event. One that cannot be read passes as it came: the answer goes on.
 
         Returns:
             What goes out for it.
         """
+        before = self._last
+        try:
+            return self._event(name, payload, raw)
+        except Exception as e:
+            log.warning("chatgpt_event_not_read", extra={"error": type(e).__name__})
+            return self._as_it_came(name, payload, raw, before)
+
+    def _as_it_came(
+        self, name: str | None, payload: Any, raw: bytes, before: tuple[int, str, str]
+    ) -> bytes:
+        if not isinstance(payload, dict) or "v" not in payload:
+            return raw
+        channel, op, path = before
+        full = {"c": channel, "o": op, "p": path, **payload}
+        same = before == self._sent
+        self._last = self._sent = (full["c"], full["o"], full["p"])
+        # What it leaves out may no longer be what the app was given last.
+        return raw if same else _written(name, full)
+
+    def _event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         if name == "delta_encoding":
             self._begin()  # an answer read again from its start
             return raw
@@ -138,12 +194,12 @@ class ChatGPTEvents:
             message.mark = self._older
             self._opening(new["message"], message)
             self._older = message.mark
-            return _sse(name, new)
+            return _written(name, new)
         if "v" not in payload:
             self._note(f"type {_word(payload.get('type'))}")
             return raw
         new = self._delta(payload)
-        return raw if new == payload else _sse(name, new)
+        return raw if new == payload else _written(name, new)
 
     def left(self, name: str | None = "delta") -> bytes:
         """What is still held back when nothing more comes.
@@ -154,7 +210,7 @@ class ChatGPTEvents:
         out = b""
         for channel in list(self._open):
             for item in self._tail(channel):
-                out += _sse(name or "delta", {**item, "c": channel})
+                out += _written(name or "delta", {**item, "c": channel})
                 self._sent = (channel, item["o"], item["p"])
         return out
 
@@ -172,7 +228,7 @@ class ChatGPTEvents:
         if message is not None:
             content = message.get("content")
             kind = content.get("content_type", "text") if isinstance(content, dict) else None
-            role = (message.get("author") or {}).get("role")
+            role = _role(message, "")
             to = "all" if message.get("recipient", "all") == "all" else "other"
             what += f" {_word(role)}/{_word(kind)}/{to}"
             if message.get("channel"):
@@ -199,8 +255,18 @@ class ChatGPTEvents:
             items: list[Any] = []
             for one in value:
                 items += self._item(channel, path, one) if isinstance(one, dict) else [one]
+            base = path
+            if any(isinstance(i, _Tail) for i in items):
+                # The end of another text: the list says where from the start of the message.
+                items = [
+                    {**i, "p": path + str(i.get("p", ""))}
+                    if isinstance(i, dict) and not isinstance(i, _Tail)
+                    else i
+                    for i in items
+                ]
+                path = ""
             new = {**payload, "v": items}
-            if self._sent != before:
+            if self._sent != before or path != base:
                 new |= {"p": path, "o": op}
         else:
             items = self._one(channel, op, path, value)
@@ -227,8 +293,6 @@ class ChatGPTEvents:
         if not isinstance(path, str) or "v" not in one:
             return [one]
         *more, last = self._one(channel, op if isinstance(op, str) else "", base + path, one["v"])
-        for item in more:
-            item["p"] = item["p"].removeprefix(base)
         new = {**one, "v": last["v"]}
         if last["o"] != op and isinstance(op, str):
             new["o"] = last["o"]
@@ -237,7 +301,7 @@ class ChatGPTEvents:
     def _tail(self, channel: int) -> list[dict[str, Any]]:
         path = self._open.pop(channel, "")
         text = self.ch.flush((channel, path)) if path else ""
-        return [{"p": path, "o": "append", "v": text}] if text else []
+        return [_Tail(p=path, o="append", v=text)] if text else []
 
     def _one(self, channel: int, op: str, path: str, value: Any) -> list[dict[str, Any]]:
         """One operation on one place.
@@ -250,8 +314,15 @@ class ChatGPTEvents:
         key = (channel, path)
         message = self._messages.setdefault(channel, _Message(spoken=not self.resumed))
         text = _PART.match(path) is not None
-        if op == "append" and isinstance(value, str):
-            self._raw[key] = self._raw.get(key, "") + value if text else ""
+        if op == "append" and path == _PARTS:
+            value = value if isinstance(value, list) else [value]
+            new = restore_any(value, self.r.values)
+            if message.seen:  # else nobody knows how many it has
+                self._parts(value, new, message, channel, after=message.parts)
+            value = new
+        elif op == "append" and isinstance(value, str):
+            if text and (key in self._raw or message.seen):
+                self._raw[key] = self._raw.get(key, "") + value
             value = self.ch.push(key, value, said=text)
             self._open[channel] = path
             if text and value and not message.mark and (mark := self._mark(message)):
@@ -260,45 +331,75 @@ class ChatGPTEvents:
         elif text and op in ("add", "replace") and isinstance(value, str):
             self.ch.flush(key)
             self._raw[key] = value
-            value = self._whole(message, path, value)
-        elif text and op == "truncate" and isinstance(value, int) and key in self._raw:
-            # Its length is that of the text without the values and the notice.
-            self.ch.flush(key)
-            self._raw[key] = _cut(self._raw[key], value)
-            op, value = "replace", self._whole(message, path, self._raw[key])
+            if found := _OBJECT.match(path):
+                message.parts = max(message.parts, int(found[1]) + 1)
+            value = self._whole(message, key, value)
+        elif text and op == "truncate" and isinstance(value, int):
+            if key in self._raw:
+                # Its length is that of the text without the values and the notice.
+                self.ch.flush(key)
+                self._raw[key] = _cut(self._raw[key], value)
+                op, value = "replace", self._whole(message, key, self._raw[key])
+            else:
+                out += self._tail(channel)  # its start was not seen: the app cuts what it has
         elif isinstance(value, dict | list | str):
-            value = restore_any(value, self.r.values)
-            self._object(channel, path, value, message)
+            new = restore_any(value, self.r.values)
+            self._object(channel, path, value, new, message)
+            value = new
         out.append({"p": path, "o": op, "v": value})
         return out
 
-    def _whole(self, message: _Message, path: str, text: str) -> str:
-        """A text given whole.
+    def _whole(self, message: _Message, key: tuple[int, str], text: str) -> str:
+        """A text given whole: the start of a placeholder at its end waits for the rest.
 
         Returns:
             It, with the values and the mark it has to carry.
         """
-        text = self.r.text(text)
+        path = key[1]
+        text = self.r.text(self._ready(key, text))
         if text and not message.mark and self._mark(message):
             message.at = path
         return message.mark + text if message.at == path else text
 
-    def _object(self, channel: int, path: str, value: Any, message: _Message) -> None:
-        """A message, or a part of one, given whole: the notice opens the answer's text."""
-        if path == "" and isinstance(value, dict) and isinstance(value.get("message"), dict):
-            value, path = value["message"], "/message"
-        if path == "/message" and isinstance(value, dict):
-            self._messages[channel] = message = _Message(spoken=True)
-            for key in [k for k in self._raw if k[0] == channel]:
-                del self._raw[key]
-            self._note("message", value)
-            self._opening(value, message, channel)
-        elif path == "/message/content" and isinstance(value, dict):
-            self._parts(value.get("parts"), message, channel)
-        elif path == "/message/content/parts":
-            self._parts(value, message, channel)
+    def _ready(self, key: tuple[int, str], text: str) -> str:
+        cut = held(text)
+        if cut < len(text):
+            self.ch._held[key] = text[cut:]
+            self._open[key[0]] = key[1]
+        return text[:cut]
+
+    def _object(self, channel: int, path: str, said: Any, new: Any, message: _Message) -> None:
+        """A message, or a part of one, given whole: the notice opens the answer's text.
+
+        Args:
+            channel: Its channel.
+            path: Where it goes.
+            said: It, as the site sent it.
+            new: The same with the values, changed in place.
+            message: The message being written there.
+        """
+        if path == "" and isinstance(said, dict) and isinstance(said.get("message"), dict):
+            said, new, path = said["message"], new["message"], "/message"
+        if path == "/message" and isinstance(said, dict):
+            self._messages[channel] = message = _Message(spoken=True, seen=True)
+            self._forget(channel)
+            self._note("message", said)
+            self._opening(new, message, channel, said)
+        elif path == "/message/content" and isinstance(said, dict):
+            self._forget(channel)
+            self._content(said, new, message, channel)
+        elif path == _PARTS and isinstance(said, list):
+            self._forget(channel)
+            self._parts(said, new, message, channel)
+        elif found := _OBJECT.match(path):
+            at = int(found[1])
+            self._parts([said], [new], message, channel, after=at)
         elif path == "/message/recipient":
-            message.spoken = message.spoken and value == "all"
+            message.spoken = message.spoken and said == "all"
+
+    def _forget(self, channel: int) -> None:
+        for key in [k for k in self._raw if k[0] == channel]:
+            del self._raw[key]
 
     def _mark(self, message: _Message) -> str:
         if message.spoken and not message.mark:
@@ -306,30 +407,75 @@ class ChatGPTEvents:
             self.carried = self.carried or bool(message.mark)
         return message.mark
 
-    def _opening(self, said: dict[str, Any], message: _Message, channel: int = 0) -> None:
+    def _opening(
+        self,
+        new: dict[str, Any],
+        message: _Message,
+        channel: int = 0,
+        said: dict[str, Any] | None = None,
+    ) -> None:
         """A message begins: is it what a person reads, and has it a text already."""
-        content = said.get("content")
+        content = new.get("content")
         content = content if isinstance(content, dict) else {}
-        meta = said.get("metadata")
+        meta = new.get("metadata")
         hidden = isinstance(meta, dict) and meta.get("is_visually_hidden_from_conversation")
         message.spoken = (
-            (said.get("author") or {}).get("role", "assistant") == "assistant"
-            and said.get("recipient", "all") == "all"
-            and (said.get("channel") or "final") == "final"
+            _role(new) == "assistant"
+            and new.get("recipient", "all") == "all"
+            and (new.get("channel") or "final") == "final"
             and content.get("content_type", "text") in _TEXT
             and not hidden
         )
-        self._parts(content.get("parts"), message, channel)
+        self._content(said["content"] if said and content else None, content, message, channel)
 
-    def _parts(self, parts: Any, message: _Message, channel: int) -> None:
-        for i, part in enumerate(parts if isinstance(parts, list) else []):
-            if not isinstance(part, str):
+    def _content(self, said: Any, new: Any, message: _Message, channel: int) -> None:
+        """What a message says, given whole (``said`` is None when more never comes to it)."""
+        parts = new.get("parts")
+        if isinstance(parts, list):
+            self._parts(said["parts"] if said else None, parts, message, channel)
+        if isinstance(new.get("text"), str):
+            path = "/message/content/text"
+            self._given(said["text"] if said else None, (new, "text"), message, (channel, path))
+
+    def _parts(
+        self, said: Any, new: list[Any], message: _Message, channel: int, after: int = 0
+    ) -> None:
+        last = len(new) - 1
+        for i, part in enumerate(new):
+            path = f"{_PARTS}/{after + i}"
+            where: tuple[Any, Any] = (new, i)
+            was = said[i] if said is not None else None
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                path, where = f"{path}/text", (part, "text")
+                was = was["text"] if was is not None else None
+            elif not isinstance(part, str):
                 continue
-            path = f"/message/content/parts/{i}"
-            self._raw[channel, path] = part
-            if part and message.spoken and message.at in ("", path) and self._mark(message):
-                message.at = path
-                parts[i] = message.mark + part
+            self._given(was, where, message, (channel, path), ends=i < last)
+        message.parts = max(after + len(new), message.parts if after else 0)
+
+    def _given(
+        self,
+        said: str | None,
+        where: tuple[Any, Any],
+        message: _Message,
+        key: tuple[int, str],
+        *,
+        ends: bool = False,
+    ) -> None:
+        """A text inside an object: remembered as it was sent, and opened by the mark."""
+        holder, name = where
+        if said is not None:
+            self._raw[key] = said
+            if not ends:
+                holder[name] = restore(self._ready(key, said), self.r.values)
+        text = holder[name]
+        if text and message.spoken and message.at in ("", key[1]) and self._mark(message):
+            message.at = key[1]
+            holder[name] = message.mark + text
+
+
+class _Tail(dict[str, Any]):
+    """The end of a text that was held back: its path is from the start of the message."""
 
 
 # The WebSocket
@@ -356,6 +502,11 @@ class _Due:
         """Whether the notice waits for the WebSocket alone."""
         return self.events is not None and self.events.handed and not self.events.carried
 
+    def owed(self) -> None:
+        """No answer carried it: the next one does."""
+        if self.r.owe is not None:
+            self.r.owe(self.notice)
+
 
 class _TurnRestore(Restore):
     """What a turn's answer needs: its notice is looked for when there is a text to carry it."""
@@ -365,22 +516,23 @@ class _TurnRestore(Restore):
         self.turns = turns
         self.events: ChatGPTEvents | None = None
         self.conversation = ""
-        self.told = 0
+        self.asked = 0
 
     def take_notice(self) -> str:
         """The notice of this conversation's last message: once each time the answer is read.
+
+        It opens the answer or does not come at all: a text already begun has none.
 
         Returns:
             The notice.
         """
         start = self.events.starts if self.events else 0
-        if self.told == start:
+        if self.asked == start:
             return ""
+        self.asked = start
         if not self.notice:
             known = self.conversation or (self.events.conversation if self.events else "")
             self.notice = self.turns.take(known)
-        if self.notice:
-            self.told = start
         return self.notice or ""
 
 
@@ -391,7 +543,10 @@ class _Turn:
         r = _TurnRestore(turns)
         r.conversation = conversation
         self.events = r.events = ChatGPTEvents(r, resumed=True)
-        self.sent: OrderedDict[str, str] = OrderedDict()
+        self.sent: dict[str, tuple[list[dict[str, Any]], str]] = {}
+        """Each step: those put before it, and its text."""
+        self.end: list[dict[str, Any]] = []
+        """The steps put before the end."""
 
 
 class Turns:
@@ -416,8 +571,8 @@ class Turns:
         self._turns: OrderedDict[str, _Turn] = OrderedDict()
         self._lock = threading.Lock()  # requests are decided on another thread
 
-    def expect(self, r: Restore, conversation: str) -> None:
-        """A message was sent: its answer, wherever it comes, carries this notice.
+    def expect(self, r: Restore | None, conversation: str) -> None:
+        """A message was sent: its answer, wherever it comes, carries this notice (if it has one).
 
         One that still waited in the same conversation, or for too long, is owed to the next answer.
         """
@@ -429,11 +584,11 @@ class Turns:
                 or (conversation and d.conversation == conversation)
             ]
             self._due = [d for d in self._due if d not in over]
-            if r.notice:
+            if r is not None and r.notice:
                 self._due.append(_Due(r, r.notice, conversation))
         for due in over:
-            if due.left and due.r.owe is not None:
-                due.r.owe(due.notice)
+            if due.left:
+                due.owed()
 
     def follow(self, r: Restore, events: ChatGPTEvents) -> None:
         """The request's own answer began: it may name the conversation, or go on here."""
@@ -443,17 +598,42 @@ class Turns:
                     due.events = events
                     events.follow = True
 
+    def ended(self, r: Restore) -> None:
+        """The request is over: its notice waits here only if the site said where it goes on.
+
+        An answer that carried it may be read again here, when its conversation is known.
+        """
+        with self._lock:
+            due = next((d for d in self._due if d.r is r), None)
+            if due is None:
+                return
+            stays = due.events is not None and (due.events.handed or due.events.carried)
+            if stays and due.conversation:
+                return
+            self._due.remove(due)
+        if due.left:
+            due.owed()  # nobody can tell which answer is its own
+
     def take(self, conversation: str) -> str:
         """The notice an answer on the WebSocket has to carry.
+
+        It names what was hidden in one conversation, so it is never given to another: a message
+        whose conversation is not known yet keeps it.
 
         Returns:
             It, or an empty text.
         """
         with self._lock:
-            fresh = [d for d in self._due if time.monotonic() - d.at < KEPT]
-            mine = [d for d in fresh if d.conversation and d.conversation == conversation]
-            new = [d for d in fresh if not d.conversation]
-            due = next(iter(mine or new[-1:]), None)
+            due = next(
+                (
+                    d
+                    for d in self._due
+                    if conversation
+                    and d.conversation == conversation
+                    and time.monotonic() - d.at < KEPT
+                ),
+                None,
+            )
             if due is None:
                 return ""
             self._due.remove(due)
@@ -485,10 +665,15 @@ class Turns:
             message = json.loads(data)
         except (ValueError, UnicodeDecodeError):
             return [data]
-        new = self._frames(message) if isinstance(message, list) else self._other(message)
-        if new == message:
+        try:
+            if not isinstance(message, list):
+                new = self._frames([message])
+                return [data] if new == [message] else [_dumped(one) for one in new]
+            new = self._frames(message)
+        except Exception as e:
+            log.warning("chatgpt_message_not_read", extra={"error": type(e).__name__})
             return [data]
-        return [json.dumps(new, ensure_ascii=False, separators=(",", ":")).encode()]
+        return [data] if new == message else [_dumped(new)]
 
     def finish(self) -> list[bytes]:
         """Nothing waits.
@@ -499,7 +684,23 @@ class Turns:
         return []
 
     def _other(self, value: Any) -> Any:
-        return restore_any(value, self.values) if self.values else value
+        """A message with nothing of an answer that is known: the values alone.
+
+        Returns:
+            It.
+        """
+        if isinstance(value, list):
+            return [self._other(v) for v in value]
+        if isinstance(value, dict):
+            return {
+                k: restore(v, self.values, escape=True)  # an event, with its JSON
+                if k == "encoded_item" and isinstance(v, str)
+                else self._other(v)
+                if isinstance(v, dict | list)
+                else restore_any(v, self.values, k)
+                for k, v in value.items()
+            }
+        return restore_any(value, self.values)
 
     def _frames(self, frames: list[Any]) -> list[Any]:
         out: list[Any] = []
@@ -532,7 +733,9 @@ class Turns:
         name = str(item.get("turn_id") or "")
         turn = self._turns.get(name)
         if item.get("type") == "done" and turn is not None:
-            return [*self._left(turn, item), item]
+            # Asked for again, the end comes after the same steps.
+            turn.end = self._left(turn, item) or turn.end
+            return [*turn.end, item]
         if item.get("type") != "stream-item" or not isinstance(item.get("encoded_item"), str):
             return [item]
         if turn is None:
@@ -542,14 +745,15 @@ class Turns:
                 self._turns.popitem(last=False)
         said, step = item["encoded_item"], item.get("stream_item_id")
         if isinstance(step, str) and step in turn.sent:
-            return [item if (again := turn.sent[step]) == said else {**item, "encoded_item": again}]
+            before, again = turn.sent[step]
+            return [*before, item if again == said else {**item, "encoded_item": again}]
         raw = said.encode("utf-8", "surrogatepass")
         ends = "[DONE]" in said and _sse_data(raw)[1] is None
         before = self._left(turn, item) if ends else []
         new = turn.events.event(*_sse_data(raw), raw)
         text = said if new is raw or ends else new.decode("utf-8", "surrogatepass")
         if isinstance(step, str) and len(turn.sent) < MAX_ITEMS:
-            turn.sent[step] = text
+            turn.sent[step] = (before, text)
         return [*before, item if text == said else {**item, "encoded_item": text}]
 
     @staticmethod
@@ -567,7 +771,7 @@ class Turns:
                 "turn_id": item.get("turn_id") or "",
                 "stream_item_id": None,
                 "parent_stream_item_id": None,
-                "encoded_item": rest[: cut[1]].decode(),
+                "encoded_item": rest[: cut[1]].decode("utf-8", "surrogatepass"),
             })
             rest = rest[cut[1] :]
         return out
@@ -590,6 +794,19 @@ _FIRST_TEXT = re.compile(r'__dil\.jsx\("text",null,__dilConstants\["(\d+)"\]\)')
 """In the small program that draws an answer, the first text a person reads."""
 _ESCAPED = re.compile(r"\\\[[A-Za-z0-9_\\]{3,60}\\\]")
 """A placeholder in Markdown that shows it as it is."""
+
+
+_PLAIN = re.compile(r"\A🪄[^\n]{0,3}Evokai · [^\n]*\n(?:(?:🔒|👀|⚠️|✋)[^\n]*\n)*\n")
+"""What ``plain`` wrote, at the start of an answer."""
+
+
+def without_plain(text: str) -> str:
+    """A visitor's earlier answer without the notice, when the page sends it again.
+
+    Returns:
+        The text (unchanged when it has none).
+    """
+    return _PLAIN.sub("", text, count=1)
 
 
 class GuestLines:

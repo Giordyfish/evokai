@@ -274,7 +274,7 @@ function ChatsPanel({ chats, choices, by, paused, busy, put }: { chats: DesktopP
                   <b>{x.name}</b>
                   {x.bypass && x.choice !== 'pass' && !paused ? (
                     <>
-                      <span class="dkline warn">{t(`dk.chats.by.${x.choice}`, { name: x.name })}</span>
+                      <span class={`dkline ${x.bypass.why === 'company' ? '' : 'warn'}`}>{t(`dk.chats.by.${x.bypass.why === 'company' ? 'there' : x.choice}`, { name: x.name })}</span>
                       <span class="dkline">{t(`dk.chats.by.${x.bypass.why}`, { ...x.bypass, name: x.name })}</span>
                     </>
                   ) : (

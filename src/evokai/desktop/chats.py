@@ -315,6 +315,12 @@ class OnePerson(ProxyService):
             self.turns.follow(out.r, out.events)
         return out
 
+    def unsaid(self, pending: Pending, transform: Any, content_type: str, outcome: str) -> None:
+        """An answer ended: its notice waits on the WebSocket only if the answer goes on there."""
+        super().unsaid(pending, transform, content_type, outcome)
+        if pending.restore is not None:
+            self.turns.ended(pending.restore[1])
+
     def joiner(self, adapter: FrameAdapter) -> Any:
         """What puts the values back in the server's messages.
 
@@ -384,6 +390,9 @@ class OnePerson(ProxyService):
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
+        if adapter.hides == chat_formats.CHATGPT and conversation(req.host, req.path):
+            sent = pending.restore[1] if pending is not None and pending.restore else None
+            self.turns.expect(sent, _conversation_of(req))
         if pending is None:
             return decision
         kind = pending.restore[0] if pending.restore is not None else self.masks(adapter, req)
@@ -394,8 +403,6 @@ class OnePerson(ProxyService):
             self.values.remember(restore.values)
             self.values.kinds |= restore.kinds
             restore.values = self.values
-            if kind == chat_formats.CHATGPT:
-                self.turns.expect(restore, _conversation_of(req))
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))

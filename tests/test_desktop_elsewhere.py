@@ -74,8 +74,36 @@ def test_a_file_the_app_ignores_is_ignored(tmp_path: Path, monkeypatch: pytest.M
     assert not elsewhere._administrators(link)
 
 
+def test_evokais_own_address_and_one_without_a_host(linux: Path) -> None:
+    def said(url: str, **more: Any) -> tuple[str, str] | None:
+        linux.write_text(json.dumps({"egressProxyUrl": url}))
+        found = elsewhere.claude("linux", port=18788, **more)
+        return (found.why, found.proxy) if found else None
+
+    assert said("http://127.0.0.1:18788") is None and said("http://localhost:18788") is None
+    assert said("localhost:18788") is None
+    assert said("http://127.0.0.1:9999") == ("managed", "127.0.0.1")  # another program's
+    assert said("http://127.0.0.1:port") == ("managed", "127.0.0.1")
+    assert said("proxy.example.com:3128") == ("managed", "proxy.example.com")
+    assert said("http://[broken") == ("managed", "egressProxyUrl")
+    assert said("https://evokai.example.com", company="evokai.example.com") == (
+        "company",
+        "evokai.example.com",
+    )
+    assert said("https://other.example.com", company="evokai.example.com") == (
+        "managed",
+        "other.example.com",
+    )
+    linux.write_text(json.dumps({"egressProxyPacUrl": f"http://localhost:18787{PATH_MARK}"}))
+    assert elsewhere.claude("linux") is None
+    linux.write_text(json.dumps({"egressProxyPacUrl": "file:///etc/my%20proxy.pac"}))
+    assert (found := elsewhere.claude("linux")) and found.proxy == "/etc/my proxy.pac"
+    linux.write_text(json.dumps({"note": {"egressProxyUrl": "http://a:1"}}))
+    assert elsewhere.claude("linux") is None  # not a setting of the app's
+
+
 @pytest.mark.skipif(not hasattr(os, "sysconf"), reason="Linux's /proc")
-def test_an_app_opened_before_the_setting_was_taken_away(linux: Path) -> None:
+def test_when_the_app_was_opened(linux: Path) -> None:
     one = elsewhere.PROC / "42"
     one.mkdir(parents=True)
     (elsewhere.PROC / "self").mkdir()
@@ -84,13 +112,11 @@ def test_an_app_opened_before_the_setting_was_taken_away(linux: Path) -> None:
     tick = os.sysconf("SC_CLK_TCK")
     (one / "stat").write_text(f"42 (claude-desktop) S {' '.join(after)} {500 * tick} 0\n")
     assert elsewhere._started("claude-desktop") == 1_000_500
+    assert elsewhere.opened_before(1_000_900) and not elsewhere.opened_before(1_000_400)
     os.utime(linux.parent, (1_000_900, 1_000_900))
-    assert elsewhere.claude("linux") == elsewhere.Bypass("restart")
-    os.utime(linux.parent, (1_000_400, 1_000_400))
-    assert elsewhere.claude("linux") is None  # opened since
-    os.utime(linux.parent, (1_000_900, 1_000_900))
+    assert elsewhere.changed() == 1_000_900
     (one / "stat").write_text(f"42 (claude) S {' '.join(after)} {500 * tick} 0\n")
-    assert elsewhere.claude("linux") is None  # another program
+    assert not elsewhere.opened_before(1_000_900)  # another program
 
 
 def test_macos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,8 +184,38 @@ async def test_the_page_says_it_and_the_app_is_not_counted(
     }
     assert "claude" in (await service.protecting())["tools"]
     found = elsewhere.Bypass("managed", "egressProxyPacUrl", "/etc/x.json", "proxy.example.com")
-    monkeypatch.setattr(elsewhere, "claude", lambda: found)
+    monkeypatch.setattr(elsewhere, "claude", lambda **_: found)
     tools = (await pc.desk.get("/protection"))["chats"]["tools"]
     assert tools[0]["bypass"] == found.view() and all(t["bypass"] is None for t in tools[1:])
     now = (await service.protecting())["tools"]
     assert "claude" not in now and "chatgpt" in now
+    # The company's Evokai reads it: it is protected, there.
+    there = elsewhere.Bypass("company", "egressProxyPacUrl", "/etc/x.json", "evokai.example.com")
+    monkeypatch.setattr(elsewhere, "claude", lambda **_: there)
+    assert "claude" in (await service.protecting())["tools"]
+
+
+async def test_an_app_still_open_since_a_setting_was_taken_away(
+    pc: Pc,  # ruff: ignore[redefined-while-unused] (the fixture)
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, setting = [1_000.0], [False]
+    found = elsewhere.Bypass("managed", "egressProxyPacUrl", "/etc/x.json", "proxy.example.com")
+    monkeypatch.setattr(elsewhere, "claude", lambda **_: found if setting[0] else None)
+    monkeypatch.setattr(elsewhere, "changed", lambda: 2_000.0)
+    monkeypatch.setattr(elsewhere, "_started", lambda _: started[0])
+
+    async def why() -> str | None:
+        bypass = (await pc.desk.get("/protection"))["chats"]["tools"][0]["bypass"]
+        return bypass and bypass["why"]
+
+    assert await why() is None  # other settings changed after it was opened: no proxy was seen
+    setting[0] = True
+    assert await why() == "managed"
+    setting[0] = False
+    assert await why() == "restart" and await why() == "restart"
+    assert "claude" not in (await pc.desk.app.state.desktop.protecting())["tools"]
+    started[0] = 3_000.0
+    assert await why() is None  # opened again
+    started[0] = 1_000.0
+    assert await why() is None  # and forgotten

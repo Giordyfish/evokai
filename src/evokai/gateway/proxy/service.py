@@ -1385,8 +1385,7 @@ class ProxyService:
             restore.ended()
         return out
 
-    @staticmethod
-    def unsaid(pending: Pending, transform: Any, content_type: str, outcome: str) -> None:
+    def unsaid(self, pending: Pending, transform: Any, content_type: str, outcome: str) -> None:
         """An answer ended, or was cut: a notice it did not carry is not lost, and the log says why.
 
         The log has the shape of the answer in the provider's own field names, never its text.
@@ -1553,7 +1552,8 @@ class ProxyService:
             if masked is None or masked.body is None:
                 return Frame()
             self.keep(masked.values)
-            back = (masked.values, None, None) if generic else None
+            # Kept with the others when something else reads the server's messages.
+            back = (masked.values, None, None) if generic and not self.joiner(adapter) else None
             return Frame(replace=found.write(found.data), restore=back)
         if checked.block is None:
             replace = restore = None

@@ -523,28 +523,47 @@ class ChatGPTGuest(ChatGPT):
         said = [v for k, v in fields if k == "prompt"]
         if len(said) != 1:
             raise FormatUnknown("a form without its message")
+        # The rest of the form may hold the earlier messages, inside JSON of the page's own.
+        others = urlencode([(k, v) for k, v in fields if k != "prompt"]).encode()
+        try:
+            rest = wire.read(others, "application/x-www-form-urlencoded")
+        except wire.Unreadable as e:
+            raise FormatUnknown(str(e)) from e
+        unread = Counter(rest.unread)
         pictures = next((v for k, v in fields if k == "imageAttachments"), "[]")
+        if pictures not in ("", "[]") and not unread:
+            unread["image"] = 1
 
         def write(changed: dict[str, Any]) -> bytes:
-            return _written(fields, changed["prompt"])
+            new = iter(parse_qsl(rest.write(changed["rest"]).decode(), keep_blank_values=True))
+            return urlencode([
+                (k, changed["prompt"]) if k == "prompt" else next(new) for k, _ in fields
+            ]).encode()
 
         return Inspection(
             text=said[0],
             check_model=False,
             surface="chatgpt",
-            data={"prompt": said[0]},
+            data={"prompt": said[0], "rest": list(rest.texts)},
             write=write,
-            unread=Counter() if pictures in ("", "[]") else Counter(image=1),
+            unread=unread,
         )
 
     def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """The message becomes the instruction to repeat the refusal; pictures go.
 
+        So do the earlier messages: what was hidden in them is there again as it was written.
+
         Returns:
             The rewritten request.
         """
-        fields = [(k, "[]" if k == "imageAttachments" else v) for k, v in _form(req)]
-        return Rewrite(_written(fields, texts.instruction(refusal)))
+        new = {"prompt": texts.instruction(refusal), "imageAttachments": "[]"}
+        fields = [(k, new.get(k, v)) for k, v in _form(req)]
+        return Rewrite(
+            urlencode([
+                (k, _without_messages(v) if k == "conversationState" else v) for k, v in fields
+            ]).encode()
+        )
 
 
 def _form(req: Request) -> list[tuple[str, str]]:
@@ -554,8 +573,14 @@ def _form(req: Request) -> list[tuple[str, str]]:
         raise FormatUnknown("a body that is not a form") from e
 
 
-def _written(fields: list[tuple[str, str]], prompt: str) -> bytes:
-    return urlencode([(k, prompt if k == "prompt" else v) for k, v in fields]).encode()
+def _without_messages(state: str) -> str:
+    try:
+        said = json.loads(state)
+    except ValueError:
+        return "{}"
+    if not isinstance(said, dict):
+        return "{}"
+    return json.dumps({**said, "messages": []}, separators=(",", ":"))
 
 
 class ChatGPTSocket(FrameAdapter):
